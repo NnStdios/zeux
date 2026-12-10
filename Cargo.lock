@@ -5837,6 +5837,7 @@ dependencies = [
  "fontique",
  "miniz_oxide 0.9.1",
  "png",
+ "regex",
  "serde",
  "slint",
  "slint-build",

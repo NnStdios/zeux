@@ -31,9 +31,20 @@ component Card inherits Rectangle {
     border-color: Theme.glass-border;
 }
 
+// A setting: its name and what it does on the left, the control on the right. Away from its
+// default it shows a small reset arrow by the name: give it the cursor setting (`caret-key`,
+// comma-separated when it is several), the theme value (`theme-key`), or say so (`off-default`)
+// and handle `reset`.
 component SettingRow inherits HorizontalLayout {
     in property <string> title;
     in property <string> desc;
+    in property <string> caret-key;
+    in property <string> theme-key;
+    in property <bool> off-default;
+    callback reset();
+    property <bool> modified: (root.caret-key != "" && AppState.caret-differs(root.caret-key, AppState.settings-rev))
+        || (root.theme-key != "" && AppState.theme-overridden(root.theme-key, AppState.settings-rev))
+        || root.off-default;
     spacing: 16px;
     padding-top: 8px;
     padding-bottom: 8px;
@@ -41,11 +52,41 @@ component SettingRow inherits HorizontalLayout {
         horizontal-stretch: 1;
         alignment: center;
         spacing: 2px;
-        Text {
-            text: root.title;
-            color: Theme.text;
-            font-size: Theme.fs-sm;
-            font-weight: 600;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if root.modified: Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: rta.has-hover ? Theme.hover-strong : transparent;
+                Text {
+                    text: "↺";
+                    color: rta.has-hover ? Theme.accent : Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                rta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (root.caret-key != "") {
+                            AppState.caret-reset-key(root.caret-key);
+                        } else if (root.theme-key != "") {
+                            AppState.theme-reset-key(root.theme-key);
+                        } else {
+                            root.reset();
+                        }
+                    }
+                }
+            }
         }
         if root.desc != "": Text {
             text: root.desc;
@@ -55,6 +96,49 @@ component SettingRow inherits HorizontalLayout {
         }
     }
     @children
+}
+
+// A titled group of settings that opens and closes. Each keeps its own state: opening one
+// leaves the others as they are.
+component Section inherits VerticalLayout {
+    in property <string> title;
+    in-out property <bool> open;
+    spacing: 8px;
+    Rectangle {
+        height: 26px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                width: 12px;
+                text: root.open ? "▾" : "▸";
+                color: sta.has-hover ? Theme.text : Theme.text-faint;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+            SectionLabel {
+                text: root.title;
+                color: sta.has-hover ? Theme.text-muted : Theme.text-faint;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+        sta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open = !root.open; }
+        }
+    }
+    Rectangle {
+        clip: true;
+        height: root.open ? body.preferred-height : 0px;
+        animate height { duration: Theme.animations ? 160ms : 0ms; easing: ease-out; }
+        body := VerticalLayout {
+            y: 0;
+            width: parent.width;
+            height: self.preferred-height;
+            spacing: 12px;
+            @children
+        }
+    }
 }
 
 component FakeSelect inherits Rectangle {
@@ -398,441 +482,560 @@ component AppearancePage inherits VerticalLayout {
         title: "Appearance";
         subtitle: "Everything is a token: colors, glass, radius, fonts, density. Presets live in the app; your own themes are .toml files in the themes folder below, applied live as you save them.";
     }
-    SectionLabel { text: "THEME"; }
-    Rectangle {
-        height: ceil(AppState.presets.length / 3) * 132px - 12px;
-        property <length> cw: (self.width - 24px) / 3;
-        for p[i] in AppState.presets: PresetCard {
-            x: mod(i, 3) * (parent.cw + 12px);
-            y: floor(i / 3) * 132px;
-            width: parent.cw;
-            p: p;
-            selected: i == AppState.active-preset;
-            clicked => { AppState.apply-preset(i); }
-        }
-    }
-    SectionLabel { text: "ACCENT"; }
-    HorizontalLayout {
-        spacing: 10px;
-        alignment: start;
-        for c in AppState.accent-swatches: Rectangle {
-            width: 34px;
-            height: 34px;
-            border-radius: 17px;
-            background: c;
-            border-width: Theme.accent == c ? 3px : 0px;
-            border-color: Theme.text;
-            drop-shadow-blur: Theme.accent == c ? 14px : 0px;
-            drop-shadow-color: c.with-alpha(0.7);
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => { AppState.set-accent(c); AppState.theme-touched("accent"); }
-            }
-        }
-        Rectangle { width: 10px; }
+    Section {
+        title: "THEME";
+        open: true;
         Rectangle {
-            width: 120px;
-            height: 34px;
-            border-radius: 17px;
-            background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-2 100%);
-            Text {
-                text: "Gradient";
-                color: Theme.accent-fg;
-                font-weight: 700;
-                font-size: Theme.fs-xs;
+            height: ceil(AppState.presets.length / 3) * 132px - 12px;
+            property <length> cw: (self.width - 24px) / 3;
+            for p[i] in AppState.presets: PresetCard {
+                x: mod(i, 3) * (parent.cw + 12px);
+                y: floor(i / 3) * 132px;
+                width: parent.cw;
+                p: p;
+                selected: i == AppState.active-preset;
+                clicked => { AppState.apply-preset(i); }
+            }
+        }
+        SectionLabel { text: "ACCENT"; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            for c in AppState.accent-swatches: Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                background: c;
+                border-width: Theme.accent == c ? 3px : 0px;
+                border-color: Theme.text;
+                drop-shadow-blur: Theme.accent == c ? 14px : 0px;
+                drop-shadow-color: c.with-alpha(0.7);
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.set-accent(c); AppState.theme-touched("accent"); }
+                }
+            }
+            Rectangle { width: 10px; }
+            Rectangle {
+                width: 120px;
+                height: 34px;
+                border-radius: 17px;
+                background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-2 100%);
+                Text {
+                    text: "Gradient";
+                    color: Theme.accent-fg;
+                    font-weight: 700;
+                    font-size: Theme.fs-xs;
+                }
             }
         }
     }
-    Card {
-        height: gl.preferred-height;
-        gl := VerticalLayout {
-            padding: 16px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            SettingRow {
-                title: "Glass opacity";
-                desc: "How 'milky' the panels are. Lower is more transparent.";
-                NumSlider {
-                    value: Theme.glass-alpha * 100;
-                    soft-min: 2; soft-max: 62; hard-min: 0; hard-max: 100; curve: 2; decimals: 1; unit: "%";
-                    changed(v) => { AppState.set-glass(v / 100); AppState.theme-touched("glass"); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Popovers";
-                desc: Theme.popup-style == "xray" ? "Xray: settings, menus and cards show the window's own background, not the app. Live and free. On a translucent window, Settings is see-through to the desktop while the app around it stays."
-                    : Theme.popup-style == "blur" ? "Blur: a blurred snapshot of the app. Not live (it is taken when a popover opens) and it costs a little each time."
-                    : "Solid: the app itself shows under the tint.";
-                Options {
-                    options: ["xray", "blur", "solid"];
-                    labels: ["Xray", "Blur", "Solid"];
-                    value: Theme.popup-style;
-                    picked(v) => {
-                        Theme.popup-style = v;
-                        AppState.theme-touched("popup_style");
+    Section {
+        title: "GLASS AND WINDOW";
+        open: false;
+        Card {
+            height: gw.preferred-height;
+            gw := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Translucent window";
+                    off-default: !Theme.translucent;
+                    reset => { AppState.set-translucent(true); }
+                    desc: AppState.system-blur-supported
+                        ? "The desktop shows through, blurred by the system (Windows 11 Acrylic), like macOS apps."
+                        : "See-through window (needs a compositor). The system blur needs Windows 11; KDE blur comes later.";
+                    Toggle {
+                        checked: Theme.translucent;
+                        toggled(on) => { AppState.set-translucent(on); }
                     }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Popover tint";
-                desc: Theme.popup-alpha < 0.01 ? "None: only the edge marks the popover." : "\{round(Theme.popup-alpha * 100)} % of the popover color over what is behind.";
-                NumSlider {
-                    value: Theme.popup-alpha * 100;
-                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                    changed(v) => {
-                        Theme.popup-alpha = v < 2 ? 0 : v / 100;
-                        AppState.theme-touched("popup_alpha");
-                    }
-                }
-            }
-            if Theme.popup-style == "blur": VerticalLayout {
                 Divider { }
                 SettingRow {
-                    title: "Blur size";
-                    desc: "\{round(Theme.popup-blur)} px";
+                    title: "Window tint";
+                    theme-key: "window_alpha";
+                    desc: Theme.translucent
+                        ? "How much of the theme color covers the blurred desktop. Lower is clearer glass."
+                        : "Only with a translucent window (above).";
                     NumSlider {
-                        value: Theme.popup-blur;
-                        soft-min: 0; soft-max: 80; hard-min: 0; hard-max: 400; step: 1; unit: "px";
-                        changed(v) => {
-                            Theme.popup-blur = round(v);
-                            AppState.theme-touched("popup_blur");
+                        enabled: Theme.translucent;
+                        value: Theme.window-alpha * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                        changed(v) => { Theme.window-alpha = v / 100; AppState.theme-touched("window_alpha"); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Glass opacity";
+                    theme-key: "glass";
+                    desc: "How 'milky' the panels are. Lower is more transparent.";
+                    NumSlider {
+                        value: Theme.glass-alpha * 100;
+                        soft-min: 2; soft-max: 62; hard-min: 0; hard-max: 100; curve: 2; decimals: 1; unit: "%";
+                        changed(v) => { AppState.set-glass(v / 100); AppState.theme-touched("glass"); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Popovers";
+                    theme-key: "popup_style";
+                    desc: Theme.popup-style == "xray" ? "Xray: settings, menus and cards show the window's own background, not the app. Live and free. On a translucent window, Settings is see-through to the desktop while the app around it stays."
+                        : Theme.popup-style == "blur" ? "Blur: a blurred snapshot of the app. Not live (it is taken when a popover opens) and it costs a little each time."
+                        : "Solid: the app itself shows under the tint.";
+                    Options {
+                        options: ["xray", "blur", "solid"];
+                        labels: ["Xray", "Blur", "Solid"];
+                        value: Theme.popup-style;
+                        picked(v) => {
+                            Theme.popup-style = v;
+                            AppState.theme-touched("popup_style");
                         }
                     }
                 }
                 Divider { }
                 SettingRow {
-                    title: "Blur passes";
-                    desc: Theme.popup-blur-passes + (Theme.popup-blur-passes == 1 ? " pass: boxy." : " passes. More is smoother.");
+                    title: "Popover tint";
+                    theme-key: "popup_alpha";
+                    desc: Theme.popup-alpha < 0.01 ? "None: only the edge marks the popover." : "\{round(Theme.popup-alpha * 100)} % of the popover color over what is behind.";
                     NumSlider {
-                        value: Theme.popup-blur-passes;
-                        soft-min: 1; soft-max: 6; hard-min: 1; hard-max: 12; step: 1;
+                        value: Theme.popup-alpha * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
                         changed(v) => {
-                            if (round(v) != Theme.popup-blur-passes) {
-                                Theme.popup-blur-passes = round(v);
-                                AppState.theme-touched("popup_blur_passes");
+                            Theme.popup-alpha = v < 2 ? 0 : v / 100;
+                            AppState.theme-touched("popup_alpha");
+                        }
+                    }
+                }
+                if Theme.popup-style == "blur": VerticalLayout {
+                    Divider { }
+                    SettingRow {
+                        title: "Blur size";
+                        theme-key: "popup_blur";
+                        desc: "\{round(Theme.popup-blur)} px";
+                        NumSlider {
+                            value: Theme.popup-blur;
+                            soft-min: 0; soft-max: 80; hard-min: 0; hard-max: 400; step: 1; unit: "px";
+                            changed(v) => {
+                                Theme.popup-blur = round(v);
+                                AppState.theme-touched("popup_blur");
+                            }
+                        }
+                    }
+                    Divider { }
+                    SettingRow {
+                        title: "Blur passes";
+                        theme-key: "popup_blur_passes";
+                        desc: Theme.popup-blur-passes + (Theme.popup-blur-passes == 1 ? " pass: boxy." : " passes. More is smoother.");
+                        NumSlider {
+                            value: Theme.popup-blur-passes;
+                            soft-min: 1; soft-max: 6; hard-min: 1; hard-max: 12; step: 1;
+                            changed(v) => {
+                                if (round(v) != Theme.popup-blur-passes) {
+                                    Theme.popup-blur-passes = round(v);
+                                    AppState.theme-touched("popup_blur_passes");
+                                }
                             }
                         }
                     }
                 }
             }
-            Divider { }
-            SettingRow {
-                title: "Window tint";
-                desc: Theme.translucent
-                    ? "How much of the theme color covers the blurred desktop. Lower is clearer glass."
-                    : "Only with a translucent window (below).";
-                NumSlider {
-                    enabled: Theme.translucent;
-                    value: Theme.window-alpha * 100;
-                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                    changed(v) => { Theme.window-alpha = v / 100; AppState.theme-touched("window_alpha"); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Corner radius";
-                desc: "\{round(Theme.radius / 1px)} px";
-                NumSlider {
-                    value: Theme.radius / 1px;
-                    soft-min: 0; soft-max: 24; hard-min: 0; hard-max: 200; step: 1; unit: "px";
-                    changed(v) => { AppState.set-radius(v); AppState.theme-touched("radius"); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Corner shape";
-                desc: abs(Theme.rounding-power - 2) < 0.05 ? "Power 2: round corners." : Theme.rounding-power > 2 ? "Power \{round(Theme.rounding-power * 10) / 10}: squarer corners (a squircle)." : "Power \{round(Theme.rounding-power * 10) / 10}: cut toward a straight corner.";
-                NumSlider {
-                    value: Theme.rounding-power;
-                    soft-min: 1; soft-max: 10; hard-min: 1; hard-max: 50; step: 0.1; decimals: 1;
-                    changed(v) => {
-                        Theme.rounding-power = abs(v - 2) < 0.25 ? 2 : v;
-                        AppState.theme-touched("rounding_power");
+        }
+    }
+    Section {
+        title: "SHAPE AND SELECTION";
+        open: false;
+        Card {
+            height: sh.preferred-height;
+            sh := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Corner radius";
+                    theme-key: "radius";
+                    desc: "\{round(Theme.radius / 1px)} px";
+                    NumSlider {
+                        value: Theme.radius / 1px;
+                        soft-min: 0; soft-max: 24; hard-min: 0; hard-max: 200; step: 1; unit: "px";
+                        changed(v) => { AppState.set-radius(v); AppState.theme-touched("radius"); }
                     }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Selection color";
-                desc: Theme.selection-custom ? "Selected text: " + AppState.color-hex(Theme.selection-color) + " at " + round(Theme.selection-color.alpha * 100 / 255) + " %." : "Selected text: the accent (the protocol's color in the message box).";
-                HorizontalLayout {
-                    spacing: 6px;
+                Divider { }
+                SettingRow {
+                    title: "Corner shape";
+                    theme-key: "rounding_power";
+                    desc: abs(Theme.rounding-power - 2) < 0.05 ? "Power 2: round corners." : Theme.rounding-power > 2 ? "Power \{round(Theme.rounding-power * 10) / 10}: squarer corners (a squircle)." : "Power \{round(Theme.rounding-power * 10) / 10}: cut toward a straight corner.";
+                    NumSlider {
+                        value: Theme.rounding-power;
+                        soft-min: 1; soft-max: 10; hard-min: 1; hard-max: 50; step: 0.1; decimals: 1;
+                        changed(v) => {
+                            Theme.rounding-power = abs(v - 2) < 0.25 ? 2 : v;
+                            AppState.theme-touched("rounding_power");
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Selection color";
+                    theme-key: "selection";
+                    desc: Theme.selection-custom ? "Selected text: " + AppState.color-hex(Theme.selection-color) + " at " + round(Theme.selection-color.alpha * 100 / 255) + " %." : "Selected text: the accent (the protocol's color in the message box).";
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+                        Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 12px;
+                            background: Theme.accent;
+                            border-width: !Theme.selection-custom ? 3px : 1px;
+                            border-color: !Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Theme.selection-custom = false;
+                                    root.picking-sel = false;
+                                    AppState.theme-touched("selection");
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 12px;
+                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                            border-width: root.picking-sel || Theme.selection-custom ? 3px : 1px;
+                            border-color: root.picking-sel ? Theme.accent : Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.picking-sel = !root.picking-sel; }
+                            }
+                        }
+                    }
+                }
+                if root.picking-sel: HorizontalLayout {
                     alignment: end;
-                    Rectangle {
-                        width: 24px;
-                        height: 24px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 12px;
-                        background: Theme.accent;
-                        border-width: !Theme.selection-custom ? 3px : 1px;
-                        border-color: !Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                Theme.selection-custom = false;
-                                root.picking-sel = false;
+                    padding-bottom: 8px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        Text {
+                            text: "Opacity";
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            horizontal-alignment: right;
+                        }
+                        NumSlider {
+                            slider-width: 140px;
+                            value: (Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38) * 100;
+                            soft-min: 5; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                            changed(v) => {
+                                let c = Theme.selection-custom ? Theme.selection-color : Theme.accent;
+                                Theme.selection-color = c.with-alpha(v / 100);
+                                Theme.selection-custom = true;
                                 AppState.theme-touched("selection");
                             }
                         }
                     }
-                    Rectangle {
-                        width: 24px;
-                        height: 24px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 12px;
-                        background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
-                        border-width: root.picking-sel || Theme.selection-custom ? 3px : 1px;
-                        border-color: root.picking-sel ? Theme.accent : Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.picking-sel = !root.picking-sel; }
-                        }
-                    }
-                }
-            }
-            if root.picking-sel: HorizontalLayout {
-                alignment: end;
-                padding-bottom: 8px;
-                spacing: 16px;
-                VerticalLayout {
-                    alignment: start;
-                    spacing: 6px;
-                    Text {
-                        text: "Opacity";
-                        color: Theme.text-muted;
-                        font-size: Theme.fs-xs;
-                        horizontal-alignment: right;
-                    }
-                    NumSlider {
-                        slider-width: 140px;
-                        value: (Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38) * 100;
-                        soft-min: 5; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                        changed(v) => {
-                            let c = Theme.selection-custom ? Theme.selection-color : Theme.accent;
-                            Theme.selection-color = c.with-alpha(v / 100);
+                    ColorPicker {
+                        width: 260px;
+                        value: (Theme.selection-custom ? Theme.selection-color : Theme.accent).with-alpha(1);
+                        changed(c) => {
+                            let a = Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38;
+                            Theme.selection-color = c.with-alpha(a);
                             Theme.selection-custom = true;
                             AppState.theme-touched("selection");
                         }
                     }
                 }
-                ColorPicker {
-                    width: 260px;
-                    value: (Theme.selection-custom ? Theme.selection-color : Theme.accent).with-alpha(1);
-                    changed(c) => {
-                        let a = Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38;
-                        Theme.selection-color = c.with-alpha(a);
-                        Theme.selection-custom = true;
-                        AppState.theme-touched("selection");
+            }
+        }
+    }
+    Section {
+        title: "TEXT AND MOTION";
+        open: false;
+        Card {
+            height: tm.preferred-height;
+            tm := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Font size";
+                    off-default: Theme.font-size != 16px;
+                    reset => { AppState.set-font-size(16); }
+                    desc: "\{round(Theme.font-size / 1px)} px";
+                    NumSlider {
+                        value: Theme.font-size / 1px;
+                        soft-min: 11; soft-max: 19; hard-min: 6; hard-max: 48; step: 1; unit: "px";
+                        changed(v) => { AppState.set-font-size(v); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Compact mode";
+                    off-default: Theme.compact;
+                    reset => { Theme.compact = false; AppState.theme-touched("compact"); }
+                    desc: "Denser timeline: more messages on screen.";
+                    Toggle { checked <=> Theme.compact; toggled => { AppState.theme-touched("compact"); } }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Animations";
+                    off-default: !Theme.animations;
+                    reset => { Theme.animations = true; AppState.theme-touched("animations"); }
+                    desc: "Turns off every transition (reduced motion).";
+                    Toggle { checked <=> Theme.animations; toggled => { AppState.theme-touched("animations"); } }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Pause animations when the window isn't focused";
+                    desc: "Zero idle work: nothing draws while you're not looking.";
+                    Toggle { checked <=> AppState.pause-gifs-unfocused; }
+                }
+            }
+        }
+    }
+    Section {
+        title: "TITLE BAR";
+        open: false;
+        Card {
+            height: tb.preferred-height;
+            tb := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Title bar";
+                    desc: "Zeux's own (search and profile in the bar) or the system's frame and buttons, on every platform.";
+                    Segmented {
+                        width: 200px;
+                        options: ["Zeux", "System"];
+                        selected: AppState.system-titlebar ? 1 : 0;
+                        picked(i) => { AppState.set-titlebar(i == 1); }
+                    }
+                }
+                if !AppState.system-titlebar: Divider { }
+                if !AppState.system-titlebar: SettingRow {
+                    title: "Drag the window by the title bar";
+                    desc: "Off: the bar doesn't move or maximize the window. Handy with a tiling window manager.";
+                    Toggle {
+                        checked: AppState.titlebar-drag;
+                        toggled(on) => {
+                            AppState.titlebar-drag = on;
+                            AppState.caret-changed();
+                        }
                     }
                 }
             }
-            Divider { }
-            SettingRow {
-                title: "Font size";
-                desc: "\{round(Theme.font-size / 1px)} px";
-                NumSlider {
-                    value: Theme.font-size / 1px;
-                    soft-min: 11; soft-max: 19; hard-min: 6; hard-max: 48; step: 1; unit: "px";
-                    changed(v) => { AppState.set-font-size(v); }
+        }
+    }
+    Section {
+        title: "FONT";
+        open: false;
+        Card {
+            height: fol.preferred-height;
+            fol := VerticalLayout {
+                padding: 12px;
+                spacing: 4px;
+                Text {
+                    text: "Zeux uses the first font in this list that is installed here. Characters it lacks (emoji, other scripts) still come from the system's fallback. Add fonts from the search below; \"System font\" is the desktop's UI font and follows its changes.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Compact mode";
-                desc: "Denser timeline: more messages on screen.";
-                Toggle { checked <=> Theme.compact; }
-            }
-            Divider { }
-            SettingRow {
-                title: "Animations";
-                desc: "Turns off every transition (reduced motion).";
-                Toggle { checked <=> Theme.animations; }
-            }
-            Divider { }
-            SettingRow {
-                title: "Pause animations when the window isn't focused";
-                desc: "Zero idle work: nothing draws while you're not looking.";
-                Toggle { checked <=> AppState.pause-gifs-unfocused; }
-            }
-            Divider { }
-            SettingRow {
-                title: "Translucent window";
-                desc: AppState.system-blur-supported
-                    ? "The desktop shows through, blurred by the system (Windows 11 Acrylic), like macOS apps."
-                    : "See-through window (needs a compositor). The system blur needs Windows 11; KDE blur comes later.";
-                Toggle {
-                    checked: Theme.translucent;
-                    toggled(on) => { AppState.set-translucent(on); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Title bar";
-                desc: "Zeux's own (search and profile in the bar) or the system's frame and buttons, on every platform.";
-                Segmented {
-                    width: 200px;
-                    options: ["Zeux", "System"];
-                    selected: AppState.system-titlebar ? 1 : 0;
-                    picked(i) => { AppState.set-titlebar(i == 1); }
-                }
-            }
-            if !AppState.system-titlebar: Divider { }
-            if !AppState.system-titlebar: SettingRow {
-                title: "Drag the window by the title bar";
-                desc: "Off: the bar doesn't move or maximize the window. Handy with a tiling window manager.";
-                Toggle {
-                    checked: AppState.titlebar-drag;
-                    toggled(on) => {
-                        AppState.titlebar-drag = on;
-                        AppState.caret-changed();
+                Rectangle { height: 4px; }
+                for f[i] in AppState.font-chain: Rectangle {
+                    height: 38px;
+                    border-radius: Theme.r-sm;
+                    background: f.used ? Theme.accent.with-alpha(0.13) : (fra.has-hover ? Theme.hover : transparent);
+                    fra := TouchArea { }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 6px;
+                        spacing: 8px;
+                        Text {
+                            width: 18px;
+                            text: (i + 1) + ".";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: f.label;
+                            font-family: f.family;
+                            font-size: 15px;
+                            color: f.installed ? Theme.text : Theme.text-faint;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: f.used ? "in use" : !f.installed ? "not installed: skipped" : "fallback";
+                            color: f.used ? Theme.accent : Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                        }
+                        for act[k] in ["↑", "↓", "✕"]: Rectangle {
+                            property <bool> able: k == 0 ? i > 0 : k == 1 ? i < AppState.font-chain.length - 1 : AppState.font-chain.length > 1;
+                            width: 26px;
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 13px;
+                            background: self.able && ata.has-hover ? Theme.hover-strong : transparent;
+                            opacity: self.able ? 1 : 0.3;
+                            Text {
+                                text: act;
+                                color: Theme.text-muted;
+                                font-size: Theme.fs-sm;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            ata := TouchArea {
+                                enabled: parent.able;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if (k == 2) {
+                                        AppState.font-remove(i);
+                                    } else {
+                                        AppState.font-shift(i, k == 0 ? -1 : 1);
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-    }
-    SettingRow {
-        title: "Use the system font";
-        desc: AppState.font-system ? "Following your desktop's UI font (" + Theme.font-family + "). Changes there show up here within a few seconds."
-            : "Follow the desktop's UI font, and its changes. Picking a font below turns this off.";
-        Toggle {
-            checked: AppState.font-system;
-            toggled(on) => {
-                AppState.set-font-system(on);
-                AppState.caret-changed();
-            }
-        }
-    }
-    HorizontalLayout {
-        SectionLabel {
-            text: "FONT · \{AppState.font-count} SYSTEM FONTS";
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
-        Text {
-            text: "Current: " + Theme.font-family;
-            color: Theme.text-muted;
-            font-size: Theme.fs-xs;
-        }
-    }
-    HorizontalLayout {
-        spacing: 16px;
-        VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 8px;
+        HorizontalLayout {
+            spacing: 6px;
             SearchField {
-                placeholder: "Search system fonts";
+                horizontal-stretch: 1;
+                placeholder: "Search fonts to add";
                 text <=> root.font-query;
                 edited(t) => { AppState.filter-fonts(t); }
             }
-            Card {
-                height: 260px;
-                ListView {
-                    for f in AppState.fonts-filtered: Rectangle {
-                        height: 38px;
-                        border-radius: Theme.r-sm;
-                        background: Theme.font-family == f ? Theme.accent.with-alpha(0.15) : (fta.has-hover ? Theme.hover : transparent);
-                        HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            Text {
-                                text: f;
-                                font-family: f;
-                                font-size: 15px;
-                                color: Theme.text;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: "Aa Šđčćž 123";
-                                font-family: f;
-                                color: Theme.text-faint;
-                                vertical-alignment: center;
-                            }
+            // where to look: more sources can join these later
+            for src[k] in ["System", "Bundled", "Google"]: Rectangle {
+                property <bool> on: k == 0 ? AppState.font-src-system : k == 1 ? AppState.font-src-bundled : AppState.font-src-google;
+                width: srt.preferred-width + 20px;
+                height: 30px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 15px;
+                background: self.on ? Theme.accent.with-alpha(0.16) : (sra.has-hover ? Theme.hover : transparent);
+                border-width: 1px;
+                border-color: self.on ? Theme.accent.with-alpha(0.45) : Theme.glass-border;
+                srt := Text {
+                    text: src;
+                    color: parent.on ? Theme.accent : Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                sra := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (k == 0) {
+                            AppState.font-src-system = !AppState.font-src-system;
+                        } else if (k == 1) {
+                            AppState.font-src-bundled = !AppState.font-src-bundled;
+                        } else {
+                            AppState.font-src-google = !AppState.font-src-google;
                         }
-                        fta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { AppState.set-font(f); }
-                        }
+                        AppState.filter-fonts(root.font-query);
                     }
                 }
             }
         }
-        VerticalLayout {
-            width: 300px;
-            spacing: 8px;
-            SearchField { placeholder: "Search Google Fonts"; }
-            Card {
-                height: 260px;
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
-                    alignment: start;
-                    Text {
-                        text: "Popular";
-                        color: Theme.text-muted;
-                        font-size: Theme.fs-xs;
-                    }
-                    for g in ["Inter", "Manrope", "Outfit", "Plus Jakarta Sans", "JetBrains Mono", "Space Grotesk"]: HorizontalLayout {
-                        spacing: 8px;
+        Card {
+            height: 260px;
+            ListView {
+                for h in AppState.font-hits: Rectangle {
+                    height: 38px;
+                    border-radius: Theme.r-sm;
+                    background: fta.has-hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
                         Text {
-                            text: g;
-                            color: Theme.text;
-                            font-size: Theme.fs-sm;
+                            text: h.label;
+                            font-family: h.family;
+                            font-size: 15px;
+                            color: h.installed ? Theme.text : Theme.text-muted;
+                            vertical-alignment: center;
                             horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: h.installed ? "Aa Šđčćž 123" : "not installed";
+                            font-family: h.family;
+                            color: Theme.text-faint;
                             vertical-alignment: center;
                         }
-                        Button {
-                            text: "Get";
-                            kind: "secondary";
-                            height: 24px;
+                        Text {
+                            width: 56px;
+                            text: h.source == "google" ? "Google" : h.source == "bundled" ? "Bundled" : "System";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
                         }
+                    }
+                    fta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.set-font(h.name); }
                     }
                 }
             }
         }
     }
-    SectionLabel { text: "THEME FILES"; }
-    Card {
-        height: 64px;
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 12px;
-            Image {
-                source: Icons.folder;
-                width: 20px;
-                height: 20px;
-                y: (parent.height - self.height) / 2;
-                colorize: Theme.accent;
-            }
-            Text {
-                text: AppState.themes-dir;
-                color: Theme.text-muted;
-                font-family: Theme.mono-family;
-                font-size: Theme.fs-xs;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            Button {
-                text: "Open folder";
-                kind: "secondary";
-                clicked => { AppState.open-themes-folder(); }
-            }
-            Button {
-                text: "Save current as theme file";
-                kind: "secondary";
-                clicked => { AppState.export-theme(); }
+    Section {
+        title: "THEME FILES";
+        open: false;
+        Card {
+            height: 64px;
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 12px;
+                Image {
+                    source: Icons.folder;
+                    width: 20px;
+                    height: 20px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.accent;
+                }
+                Text {
+                    text: AppState.themes-dir;
+                    color: Theme.text-muted;
+                    font-family: Theme.mono-family;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Button {
+                    text: "Open folder";
+                    kind: "secondary";
+                    clicked => { AppState.open-themes-folder(); }
+                }
+                Button {
+                    text: "Save current as theme file";
+                    kind: "secondary";
+                    clicked => { AppState.export-theme(); }
+                }
             }
         }
-    }
-    Text {
-        text: "Themes are .toml files. Saving one in this folder applies it right away, no reload. README.md there lists every key.";
-        color: Theme.text-faint;
-        font-size: Theme.fs-xs;
-        wrap: word-wrap;
+        Text {
+            text: "Themes are .toml files. Saving one in this folder applies it right away, no reload. README.md there lists every key.";
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            wrap: word-wrap;
+        }
     }
 }
 
@@ -1185,611 +1388,700 @@ component CursorPage inherits VerticalLayout {
         title: "Cursor";
         subtitle: "The text caret: its shape in each mode, how it looks, blinks and moves, and how it stretches as it travels. Try it in the box pinned at the bottom.";
     }
-    HorizontalLayout { SectionLabel { text: "SHAPE IN EACH MODE"; } }
-    Card {
-        height: sl.preferred-height;
-        sl := VerticalLayout {
-            padding: 16px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            SettingRow {
-                title: "Typing";
-                desc: "Insert mode, and every text field without vim.";
-                Options {
-                    options: ["line", "block", "hollow", "underline"];
-                    labels: ["Line", "Block", "Hollow", "Underline"];
-                    value: Caret.shape;
-                    picked(v) => { Caret.shape = v; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Vim normal";
-                desc: "Moving around, operators.";
-                Options {
-                    options: ["line", "block", "hollow", "underline"];
-                    labels: ["Line", "Block", "Hollow", "Underline"];
-                    value: Caret.normal-shape;
-                    picked(v) => { Caret.normal-shape = v; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Vim visual";
-                desc: "While selecting.";
-                Options {
-                    options: ["line", "block", "hollow", "underline"];
-                    labels: ["Line", "Block", "Hollow", "Underline"];
-                    value: Caret.visual-shape;
-                    picked(v) => { Caret.visual-shape = v; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Vim replace";
-                desc: "Typing over text.";
-                Options {
-                    options: ["line", "block", "hollow", "underline"];
-                    labels: ["Line", "Block", "Hollow", "Underline"];
-                    value: Caret.replace-shape;
-                    picked(v) => { Caret.replace-shape = v; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Vim command line";
-                desc: "After : / ?";
-                Options {
-                    options: ["line", "block", "hollow", "underline"];
-                    labels: ["Line", "Block", "Hollow", "Underline"];
-                    value: Caret.command-shape;
-                    picked(v) => { Caret.command-shape = v; AppState.caret-changed(); }
-                }
-            }
-        }
-    }
-    HorizontalLayout { SectionLabel { text: "LOOK"; } }
-    Card {
-        height: cl.preferred-height;
-        cl := VerticalLayout {
-            padding: 16px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            SettingRow {
-                title: "Line thickness";
-                desc: round(Caret.width / 1px * 10) / 10 + " px";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.width / 1px;
-                    soft-min: 1; soft-max: 6; hard-min: 0.5; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
-                    changed(v) => { Caret.width = v * 1px; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Line height";
-                desc: round(Caret.height * 100) + " % of the line";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.height * 100;
-                    soft-min: 30; soft-max: 120; hard-min: 5; hard-max: 300; step: 5; unit: "%";
-                    changed(v) => { Caret.height = v / 100; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Underline thickness";
-                desc: round(Caret.underline-width / 1px * 10) / 10 + " px";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.underline-width / 1px;
-                    soft-min: 1; soft-max: 8; hard-min: 0.5; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
-                    changed(v) => { Caret.underline-width = v * 1px; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Color";
-                desc: Caret.use-text ? "The text color, like a terminal's caret." : Caret.use-accent ? "The accent (the protocol's color in the message box)." : "Its own color: " + AppState.color-hex(Caret.color) + ".";
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: end;
-                    for c[i] in [Theme.text, Theme.accent, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
-                        property <bool> on: (i == 0 && Caret.use-text) || (i == 1 && Caret.use-accent)
-                            || (i > 1 && !Caret.use-text && !Caret.use-accent && Caret.color == c);
-                        width: 24px;
-                        height: 24px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 12px;
-                        background: c;
-                        border-width: self.on ? 3px : 1px;
-                        border-color: self.on ? Theme.text-muted : Theme.glass-border;
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                Caret.use-text = i == 0;
-                                Caret.use-accent = i == 1;
-                                if (i > 1) {
-                                    Caret.color = c;
-                                }
-                                AppState.caret-changed();
-                            }
-                        }
-                    }
-                    // your own color: opens the picker
-                    Rectangle {
-                        property <bool> custom: !Caret.use-text && !Caret.use-accent;
-                        width: 24px;
-                        height: 24px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 12px;
-                        background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
-                        border-width: root.picking || self.custom ? 3px : 1px;
-                        border-color: root.picking ? Theme.accent : self.custom ? Theme.text-muted : Theme.glass-border;
-                        Rectangle {
-                            z: -1;
-                            border-radius: 12px;
-                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
-                        }
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.picking = !root.picking; }
-                        }
+    Section {
+        title: "SHAPE IN EACH MODE";
+        open: true;
+        Card {
+            height: sl.preferred-height;
+            sl := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Typing";
+                    caret-key: "caret.shape";
+                    desc: "Insert mode, and every text field without vim.";
+                    Options {
+                        options: ["line", "block", "hollow", "underline"];
+                        labels: ["Line", "Block", "Hollow", "Underline"];
+                        value: Caret.shape;
+                        picked(v) => { Caret.shape = v; AppState.caret-changed(); }
                     }
                 }
-            }
-            if root.picking: HorizontalLayout {
-                alignment: end;
-                padding-bottom: 8px;
-                ColorPicker {
-                    width: 260px;
-                    value: Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color;
-                    changed(c) => {
-                        Caret.use-text = false;
-                        Caret.use-accent = false;
-                        Caret.color = c;
-                        AppState.caret-changed();
+                Divider { }
+                SettingRow {
+                    title: "Vim normal";
+                    caret-key: "caret.normal_shape";
+                    desc: "Moving around, operators.";
+                    Options {
+                        options: ["line", "block", "hollow", "underline"];
+                        labels: ["Line", "Block", "Hollow", "Underline"];
+                        value: Caret.normal-shape;
+                        picked(v) => { Caret.normal-shape = v; AppState.caret-changed(); }
                     }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Opacity";
-                desc: round(Caret.opacity * 100) + " %";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.opacity * 100;
-                    soft-min: 10; soft-max: 100; hard-min: 1; hard-max: 100; unit: "%";
-                    changed(v) => { Caret.opacity = v / 100; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Rounded corners";
-                Toggle { checked: Caret.rounded; toggled(on) => { Caret.rounded = on; AppState.caret-changed(); } }
-            }
-            if Caret.rounded: SettingRow {
-                title: "Corner radius";
-                desc: "Up to half the caret's width or height (a line caret is thin: it rounds only so far).";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.radius / 1px;
-                    soft-min: 0; soft-max: 10; hard-min: 0; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
-                    changed(v) => { Caret.radius = v * 1px; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Glow";
-                desc: Caret.glow-strength > 0 ? "How strong the light around the caret is." : "Off. Slide it up for light around the caret.";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.glow-strength * 100;
-                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                    changed(v) => { Caret.glow-strength = v / 100; AppState.caret-changed(); }
-                }
-            }
-            if Caret.glow-strength > 0: SettingRow {
-                title: "Glow size";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.glow-size / 1px;
-                    soft-min: 1; soft-max: 40; hard-min: 0; hard-max: 200; unit: "px";
-                    changed(v) => { Caret.glow-size = v * 1px; AppState.caret-changed(); }
-                }
-            }
-            if Caret.glow-strength > 0: SettingRow {
-                title: "Glow color";
-                desc: Caret.glow-use-caret ? "The caret's own color." : AppState.color-hex(Caret.glow-color) + ".";
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: end;
-                    // the first: whatever color the caret has
-                    for c[i] in [Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color, #56d8f5, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
-                        property <bool> on: (i == 0 && Caret.glow-use-caret) || (i > 0 && !Caret.glow-use-caret && Caret.glow-color == c);
-                        width: 24px;
-                        height: 24px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 12px;
-                        background: c;
-                        border-width: self.on ? 3px : 1px;
-                        border-color: self.on ? Theme.text-muted : Theme.glass-border;
-                        if i == 0: Text {
-                            text: "=";
-                            color: Theme.bg;
-                            font-size: 13px;
-                            font-weight: 800;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                Caret.glow-use-caret = i == 0;
-                                if (i > 0) {
-                                    Caret.glow-color = c;
-                                }
-                                AppState.caret-changed();
-                            }
-                        }
-                    }
-                    Rectangle {
-                        width: 24px;
-                        height: 24px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 12px;
-                        background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
-                        border-width: root.picking-glow ? 3px : 1px;
-                        border-color: root.picking-glow ? Theme.accent : Theme.glass-border;
-                        Rectangle {
-                            z: -1;
-                            border-radius: 12px;
-                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
-                        }
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.picking-glow = !root.picking-glow; }
-                        }
+                Divider { }
+                SettingRow {
+                    title: "Vim visual";
+                    caret-key: "caret.visual_shape";
+                    desc: "While selecting.";
+                    Options {
+                        options: ["line", "block", "hollow", "underline"];
+                        labels: ["Line", "Block", "Hollow", "Underline"];
+                        value: Caret.visual-shape;
+                        picked(v) => { Caret.visual-shape = v; AppState.caret-changed(); }
                     }
                 }
-            }
-            if Caret.glow-strength > 0 && root.picking-glow: HorizontalLayout {
-                alignment: end;
-                padding-bottom: 8px;
-                ColorPicker {
-                    width: 260px;
-                    value: Caret.glow-use-caret ? (Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color) : Caret.glow-color;
-                    changed(c) => {
-                        Caret.glow-use-caret = false;
-                        Caret.glow-color = c;
-                        AppState.caret-changed();
+                Divider { }
+                SettingRow {
+                    title: "Vim replace";
+                    caret-key: "caret.replace_shape";
+                    desc: "Typing over text.";
+                    Options {
+                        options: ["line", "block", "hollow", "underline"];
+                        labels: ["Line", "Block", "Hollow", "Underline"];
+                        value: Caret.replace-shape;
+                        picked(v) => { Caret.replace-shape = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Vim command line";
+                    caret-key: "caret.command_shape";
+                    desc: "After : / ?";
+                    Options {
+                        options: ["line", "block", "hollow", "underline"];
+                        labels: ["Line", "Block", "Hollow", "Underline"];
+                        value: Caret.command-shape;
+                        picked(v) => { Caret.command-shape = v; AppState.caret-changed(); }
                     }
                 }
             }
         }
     }
-    HorizontalLayout { SectionLabel { text: "BLINK"; } }
-    Card {
-        height: bl.preferred-height;
-        bl := VerticalLayout {
-            padding: 16px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            SettingRow {
-                title: "Blink";
-                desc: "Stays solid while you type, blinks when you stop. A solid block never blinks.";
-                Toggle { checked: Caret.blink; toggled(on) => { Caret.blink = on; AppState.caret-changed(); } }
-            }
-            Divider { }
-            SettingRow {
-                title: "Blink speed";
-                desc: round(Caret.blink-time / 1ms) + " ms per blink";
-                NumSlider {
-                    slider-width: 220px;
-                    enabled: Caret.blink;
-                    value: Caret.blink-time / 1ms;
-                    soft-min: 300; soft-max: 2500; hard-min: 50; hard-max: 20000; step: 50; unit: "ms";
-                    changed(v) => { Caret.blink-time = v * 1ms; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Wait before blinking";
-                desc: round(Caret.blink-delay / 1ms) + " ms after it moves";
-                NumSlider {
-                    slider-width: 220px;
-                    enabled: Caret.blink;
-                    value: Caret.blink-delay / 1ms;
-                    soft-min: 0; soft-max: 3000; hard-min: 0; hard-max: 60000; step: 100; unit: "ms";
-                    changed(v) => { Caret.blink-delay = v * 1ms; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Fade";
-                desc: "Fades in and out instead of switching.";
-                Toggle { checked: Caret.blink-fade; toggled(on) => { Caret.blink-fade = on; AppState.caret-changed(); } }
-            }
-        }
-    }
-    HorizontalLayout { SectionLabel { text: "MOVEMENT"; } }
-    Card {
-        height: ml.preferred-height;
-        ml := VerticalLayout {
-            padding: 16px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            SettingRow {
-                title: "Animate";
-                desc: "Each corner springs to where it goes, so the caret stretches on the way and lands in one piece (like Neovide).";
-                Toggle { checked: Caret.smooth; toggled(on) => { Caret.smooth = on; AppState.caret-changed(); } }
-            }
-            Divider { }
-            SettingRow {
-                title: "Move time";
-                desc: round(Caret.anim-time / 1ms) + " ms for a jump (Neovide: 150)";
-                NumSlider {
-                    slider-width: 220px;
-                    enabled: Caret.smooth;
-                    value: Caret.anim-time / 1ms;
-                    soft-min: 0; soft-max: 400; hard-min: 0; hard-max: 5000; step: 10; unit: "ms";
-                    changed(v) => { Caret.anim-time = v * 1ms; AppState.caret-changed(); }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Typing and short moves";
-                desc: !Caret.short-override ? "Off: like any other move (" + round(Caret.anim-time / 1ms) + " ms)."
-                    : Caret.short-time <= 0 ? "Up to two characters on a line: no animation, they jump."
-                    : round(Caret.short-time / 1ms) + " ms for up to two characters on a line (Neovide: 40).";
-                HorizontalLayout {
-                    spacing: 12px;
-                    alignment: end;
+    Section {
+        title: "LOOK";
+        open: false;
+        Card {
+            height: cl.preferred-height;
+            cl := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Line thickness";
+                    caret-key: "caret.width";
+                    desc: round(Caret.width / 1px * 10) / 10 + " px";
                     NumSlider {
-                        slider-width: 160px;
-                        enabled: Caret.smooth && Caret.short-override;
-                        value: Caret.short-time / 1ms;
-                        soft-min: 0; soft-max: 150; hard-min: 0; hard-max: 2000; step: 5; unit: "ms";
-                        changed(v) => { Caret.short-time = v * 1ms; AppState.caret-changed(); }
-                    }
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        checked: Caret.short-override;
-                        toggled(on) => { Caret.short-override = on; AppState.caret-changed(); }
+                        slider-width: 220px;
+                        value: Caret.width / 1px;
+                        soft-min: 1; soft-max: 6; hard-min: 0.5; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
+                        changed(v) => { Caret.width = v * 1px; AppState.caret-changed(); }
                     }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Motion curve";
-                desc: Caret.easing == "spring" ? "Neovide's springs: soft landing, bounce and trail as set here."
-                    : Caret.easing == "linear" ? "Constant speed over the move time."
-                    : "Fast start, gentle stop (ease-out), over exactly the move time. Bounce doesn't apply.";
-                Options {
-                    options: ["spring", "expo", "quart", "cubic", "sine", "linear"];
-                    labels: ["Spring", "Expo", "Quart", "Cubic", "Sine", "Linear"];
-                    value: Caret.easing;
-                    picked(v) => { Caret.easing = v; AppState.caret-changed(); }
+                Divider { }
+                SettingRow {
+                    title: "Line height";
+                    caret-key: "caret.height";
+                    desc: round(Caret.height * 100) + " % of the line";
+                    NumSlider {
+                        slider-width: 220px;
+                        value: Caret.height * 100;
+                        soft-min: 30; soft-max: 120; hard-min: 5; hard-max: 300; step: 5; unit: "%";
+                        changed(v) => { Caret.height = v / 100; AppState.caret-changed(); }
+                    }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Trail";
-                desc: Caret.trail-size < 0.01 ? "None: it moves as one block." : round(Caret.trail-size * 100) + " %: the front gets there " + (Caret.trail-size > 0.99 ? "at once" : "first") + ", the back follows.";
-                NumSlider {
-                    slider-width: 220px;
-                    enabled: Caret.smooth;
-                    value: Caret.trail-size * 100;
-                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; step: 5; unit: "%";
-                    changed(v) => { Caret.trail-size = v / 100; AppState.caret-changed(); }
+                Divider { }
+                SettingRow {
+                    title: "Underline thickness";
+                    caret-key: "caret.underline_width";
+                    desc: round(Caret.underline-width / 1px * 10) / 10 + " px";
+                    NumSlider {
+                        slider-width: 220px;
+                        value: Caret.underline-width / 1px;
+                        soft-min: 1; soft-max: 8; hard-min: 0.5; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
+                        changed(v) => { Caret.underline-width = v * 1px; AppState.caret-changed(); }
+                    }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Bounce";
-                desc: Caret.bounce < 0.01 ? "None: it lands softly." : round(Caret.bounce * 100) + " %: overshoots and settles back.";
-                NumSlider {
-                    slider-width: 220px;
-                    enabled: Caret.smooth;
-                    value: Caret.bounce * 100;
-                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                    changed(v) => { Caret.bounce = v < 3 ? 0 : v / 100; AppState.caret-changed(); }
+                Divider { }
+                SettingRow {
+                    title: "Color";
+                    caret-key: "caret.color";
+                    desc: Caret.use-text ? "The text color, like a terminal's caret." : Caret.use-accent ? "The accent (the protocol's color in the message box)." : "Its own color: " + AppState.color-hex(Caret.color) + ".";
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+                        for c[i] in [Theme.text, Theme.accent, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
+                            property <bool> on: (i == 0 && Caret.use-text) || (i == 1 && Caret.use-accent)
+                                || (i > 1 && !Caret.use-text && !Caret.use-accent && Caret.color == c);
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 12px;
+                            background: c;
+                            border-width: self.on ? 3px : 1px;
+                            border-color: self.on ? Theme.text-muted : Theme.glass-border;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Caret.use-text = i == 0;
+                                    Caret.use-accent = i == 1;
+                                    if (i > 1) {
+                                        Caret.color = c;
+                                    }
+                                    AppState.caret-changed();
+                                }
+                            }
+                        }
+                        // your own color: opens the picker
+                        Rectangle {
+                            property <bool> custom: !Caret.use-text && !Caret.use-accent;
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 12px;
+                            background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
+                            border-width: root.picking || self.custom ? 3px : 1px;
+                            border-color: root.picking ? Theme.accent : self.custom ? Theme.text-muted : Theme.glass-border;
+                            Rectangle {
+                                z: -1;
+                                border-radius: 12px;
+                                background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.picking = !root.picking; }
+                            }
+                        }
+                    }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Taper";
-                desc: Caret.taper > 0 ? "The tail narrows to a point on long moves: " + round(Caret.taper * 100) + " %" : "Off: the stretch keeps its width.";
-                NumSlider {
-                    slider-width: 220px;
-                    enabled: Caret.smooth;
-                    value: Caret.taper * 100;
-                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                    changed(v) => { Caret.taper = v < 5 ? 0 : v / 100; AppState.caret-changed(); }
+                if root.picking: HorizontalLayout {
+                    alignment: end;
+                    padding-bottom: 8px;
+                    ColorPicker {
+                        width: 260px;
+                        value: Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color;
+                        changed(c) => {
+                            Caret.use-text = false;
+                            Caret.use-accent = false;
+                            Caret.color = c;
+                            AppState.caret-changed();
+                        }
+                    }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Longest stretch";
-                desc: Caret.smear-max > 0 ? round(Caret.smear-max) + " px" : "No limit.";
-                NumSlider {
-                    slider-width: 220px;
-                    enabled: Caret.smooth;
-                    value: Caret.smear-max;
-                    soft-min: 0; soft-max: 400; hard-min: 0; hard-max: 10000; step: 10; unit: "px";
-                    changed(v) => { Caret.smear-max = v < 10 ? 0 : v; AppState.caret-changed(); }
-                }
-            }
-        }
-    }
-    HorizontalLayout { SectionLabel { text: "EFFECTS"; } }
-    Card {
-        height: fl.preferred-height;
-        fl := VerticalLayout {
-            padding: 16px;
-            padding-top: 6px;
-            padding-bottom: 6px;
-            SettingRow {
-                title: "Effect";
-                desc: Caret.vfx == "railgun" ? "Particles spiral off along the way."
-                    : Caret.vfx == "torpedo" ? "Particles stream out behind it."
-                    : Caret.vfx == "pixiedust" ? "Dust falls from it as it moves."
-                    : Caret.vfx == "sonicboom" ? "An outline grows from where it lands."
-                    : Caret.vfx == "ripple" ? "A ring spreads from where it lands."
-                    : Caret.vfx == "wireframe" ? "The stretch is drawn as an outline."
-                    : "Just the caret.";
-                Options {
-                    options: ["none", "railgun", "torpedo", "pixiedust", "sonicboom", "ripple", "wireframe"];
-                    labels: ["None", "Railgun", "Torpedo", "Pixie dust", "Sonic boom", "Ripple", "Wireframe"];
-                    value: Caret.vfx;
-                    picked(v) => { Caret.vfx = v; AppState.caret-changed(); }
-                }
-            }
-            if Caret.vfx != "none" && Caret.vfx != "wireframe": VerticalLayout {
                 Divider { }
                 SettingRow {
                     title: "Opacity";
-                    desc: round(Caret.vfx-opacity * 100) + " %";
+                    caret-key: "caret.opacity";
+                    desc: round(Caret.opacity * 100) + " %";
                     NumSlider {
                         slider-width: 220px;
-                        value: Caret.vfx-opacity * 100;
-                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                        changed(v) => { Caret.vfx-opacity = v / 100; AppState.caret-changed(); }
+                        value: Caret.opacity * 100;
+                        soft-min: 10; soft-max: 100; hard-min: 1; hard-max: 100; unit: "%";
+                        changed(v) => { Caret.opacity = v / 100; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
                 SettingRow {
-                    title: "Lifetime";
-                    desc: round(Caret.vfx-lifetime / 1ms) + " ms";
-                    NumSlider {
-                        slider-width: 220px;
-                        value: Caret.vfx-lifetime / 1ms;
-                        soft-min: 100; soft-max: 2000; hard-min: 20; hard-max: 20000; step: 50; unit: "ms";
-                        changed(v) => { Caret.vfx-lifetime = v * 1ms; AppState.caret-changed(); }
-                    }
+                    title: "Rounded corners";
+                    caret-key: "caret.rounded";
+                    Toggle { checked: Caret.rounded; toggled(on) => { Caret.rounded = on; AppState.caret-changed(); } }
                 }
-            }
-            if Caret.vfx == "railgun" || Caret.vfx == "torpedo" || Caret.vfx == "pixiedust": VerticalLayout {
-                Divider { }
-                SettingRow {
-                    title: "Density";
-                    desc: round(Caret.vfx-density * 100) + " %";
+                if Caret.rounded: SettingRow {
+                    title: "Corner radius";
+                    caret-key: "caret.radius";
+                    desc: "Up to half the caret's width or height (a line caret is thin: it rounds only so far).";
                     NumSlider {
                         slider-width: 220px;
-                        value: Caret.vfx-density * 100;
-                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 1000; unit: "%";
-                        changed(v) => { Caret.vfx-density = v / 100; AppState.caret-changed(); }
+                        value: Caret.radius / 1px;
+                        soft-min: 0; soft-max: 10; hard-min: 0; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
+                        changed(v) => { Caret.radius = v * 1px; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
                 SettingRow {
-                    title: "Speed";
-                    desc: round(Caret.vfx-speed * 100) + " %";
-                    NumSlider {
-                        slider-width: 220px;
-                        value: Caret.vfx-speed * 100;
-                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 1000; unit: "%";
-                        changed(v) => { Caret.vfx-speed = v / 100; AppState.caret-changed(); }
-                    }
+                    title: "Glow";
+                    caret-key: "caret.glow";
+                    desc: "Light around the caret, and along its trail as it moves.";
+                    Toggle { checked: Caret.glow; toggled(on) => { Caret.glow = on; AppState.caret-changed(); } }
                 }
-                Divider { }
-                SettingRow {
-                    title: "Curl";
-                    desc: "How much the particles swirl: " + round(Caret.vfx-curl * 10) / 10;
-                    NumSlider {
-                        slider-width: 220px;
-                        value: Caret.vfx-curl;
-                        soft-min: -3; soft-max: 3; hard-min: -50; hard-max: 50; step: 0.1; decimals: 1;
-                        changed(v) => { Caret.vfx-curl = v; AppState.caret-changed(); }
+                // its own settings, only while it is on
+                if Caret.glow: HorizontalLayout {
+                    padding-left: 4px;
+                    spacing: 14px;
+                    Rectangle {
+                        width: 2px;
+                        border-radius: 1px;
+                        background: Theme.accent.with-alpha(0.35);
                     }
-                }
-                if Caret.vfx == "railgun": VerticalLayout {
-                    Divider { }
+                    VerticalLayout {
+                        SettingRow {
+                            title: "Strength";
+                            caret-key: "caret.glow_strength";
+                            NumSlider {
+                                slider-width: 220px;
+                                value: Caret.glow-strength * 100;
+                                soft-min: 5; soft-max: 100; hard-min: 1; hard-max: 100; unit: "%";
+                                changed(v) => { Caret.glow-strength = v / 100; AppState.caret-changed(); }
+                            }
+                        }
+                        SettingRow {
+                            title: "Falloff";
+                            caret-key: "caret.glow_falloff";
+                            desc: "How fast it fades: 1 is even, higher keeps it close to the caret, lower spreads it out.";
+                            NumSlider {
+                                slider-width: 220px;
+                                value: Caret.glow-falloff;
+                                soft-min: 0.25; soft-max: 4; hard-min: 0.1; hard-max: 8; step: 0.05; decimals: 2;
+                                changed(v) => { Caret.glow-falloff = v; AppState.caret-changed(); }
+                            }
+                        }
                     SettingRow {
-                        title: "Spiral";
-                        desc: "How tight the spiral turns: " + round(Caret.vfx-phase * 10) / 10;
+                        title: "Size";
+                        caret-key: "caret.glow_size";
                         NumSlider {
                             slider-width: 220px;
-                            value: Caret.vfx-phase;
-                            soft-min: 0; soft-max: 6; hard-min: 0; hard-max: 50; step: 0.1; decimals: 1;
-                            changed(v) => { Caret.vfx-phase = v; AppState.caret-changed(); }
+                            value: Caret.glow-size / 1px;
+                            soft-min: 1; soft-max: 40; hard-min: 0; hard-max: 200; unit: "px";
+                            changed(v) => { Caret.glow-size = v * 1px; AppState.caret-changed(); }
                         }
                     }
+                    SettingRow {
+                        title: "Color";
+                        caret-key: "caret.glow_color";
+                        desc: Caret.glow-use-caret ? "The caret's own color." : AppState.color-hex(Caret.glow-color) + ".";
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: end;
+                            // the first: whatever color the caret has
+                            for c[i] in [Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color, #56d8f5, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
+                                property <bool> on: (i == 0 && Caret.glow-use-caret) || (i > 0 && !Caret.glow-use-caret && Caret.glow-color == c);
+                                width: 24px;
+                                height: 24px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 12px;
+                                background: c;
+                                border-width: self.on ? 3px : 1px;
+                                border-color: self.on ? Theme.text-muted : Theme.glass-border;
+                                if i == 0: Text {
+                                    text: "=";
+                                    color: Theme.bg;
+                                    font-size: 13px;
+                                    font-weight: 800;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        Caret.glow-use-caret = i == 0;
+                                        if (i > 0) {
+                                            Caret.glow-color = c;
+                                        }
+                                        AppState.caret-changed();
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 12px;
+                                background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
+                                border-width: root.picking-glow ? 3px : 1px;
+                                border-color: root.picking-glow ? Theme.accent : Theme.glass-border;
+                                Rectangle {
+                                    z: -1;
+                                    border-radius: 12px;
+                                    background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.picking-glow = !root.picking-glow; }
+                                }
+                            }
+                        }
+                    }
+                    if root.picking-glow: HorizontalLayout {
+                        alignment: end;
+                        padding-bottom: 8px;
+                        ColorPicker {
+                            width: 260px;
+                            value: Caret.glow-use-caret ? (Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color) : Caret.glow-color;
+                            changed(c) => {
+                                Caret.glow-use-caret = false;
+                                Caret.glow-color = c;
+                                AppState.caret-changed();
+                            }
+                        }
+                    }
+                    }
                 }
-            }
-            Divider { }
-            SettingRow {
-                title: "Outline when Zeux isn't focused";
-                desc: "While another window has the focus the caret is an outline and doesn't blink.";
-                Toggle { checked: Caret.unfocused-outline; toggled(on) => { Caret.unfocused-outline = on; AppState.caret-changed(); } }
             }
         }
     }
-    HorizontalLayout { SectionLabel { text: "IMPORT FROM CURSOR SMITH (OBSIDIAN)"; } }
-    Card {
-        height: il.preferred-height;
-        il := VerticalLayout {
-            padding: 16px;
-            spacing: 10px;
-            Text {
-                text: "Paste a cursor-smith share code (1|name|… or a vim preset 2|name|…). The shape of every vim mode, colors, sizes, glow and blink come over as they are. Its glide and smear are translated to the motion above (move time, trail, bounce, taper), so it feels alike, not the same. Pop letters and the torch have no match and are skipped.";
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 34px;
-                    border-radius: Theme.r-sm + 2px;
-                    background: Theme.hover;
-                    border-width: 1px;
-                    border-color: code.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-                    clip: true;
-                    code := TextInput {
-                        x: 10px;
-                        width: parent.width - 20px;
-                        color: Theme.text;
-                        font-family: Theme.mono-family;
-                        font-size: Theme.fs-xs;
-                        vertical-alignment: center;
-                        single-line: true;
-                        accepted => { root.import-result = AppState.import-cursor(self.text); }
-                    }
-                    if code.text == "" && !code.has-focus: Text {
-                        x: 10px;
-                        text: "1|Typer|0sLine~1c31edae~…";
-                        color: Theme.text-faint;
-                        font-family: Theme.mono-family;
-                        font-size: Theme.fs-xs;
-                        vertical-alignment: center;
+    Section {
+        title: "BLINK";
+        open: false;
+        Card {
+            height: bl.preferred-height;
+            bl := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Blink";
+                    caret-key: "caret.blink";
+                    desc: "Stays solid while you type, blinks when you stop. A solid block never blinks.";
+                    Toggle { checked: Caret.blink; toggled(on) => { Caret.blink = on; AppState.caret-changed(); } }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Blink speed";
+                    caret-key: "caret.blink_ms";
+                    desc: round(Caret.blink-time / 1ms) + " ms per blink";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: Caret.blink;
+                        value: Caret.blink-time / 1ms;
+                        soft-min: 300; soft-max: 2500; hard-min: 50; hard-max: 20000; step: 50; unit: "ms";
+                        changed(v) => { Caret.blink-time = v * 1ms; AppState.caret-changed(); }
                     }
                 }
-                Button {
-                    text: "Paste";
-                    kind: "secondary";
-                    clicked => { code.text = AppState.paste-text(); }
+                Divider { }
+                SettingRow {
+                    title: "Wait before blinking";
+                    caret-key: "caret.blink_delay_ms";
+                    desc: round(Caret.blink-delay / 1ms) + " ms after it moves";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: Caret.blink;
+                        value: Caret.blink-delay / 1ms;
+                        soft-min: 0; soft-max: 3000; hard-min: 0; hard-max: 60000; step: 100; unit: "ms";
+                        changed(v) => { Caret.blink-delay = v * 1ms; AppState.caret-changed(); }
+                    }
                 }
-                Button {
-                    text: "Import";
-                    clicked => { root.import-result = AppState.import-cursor(code.text); }
+                Divider { }
+                SettingRow {
+                    title: "Fade";
+                    caret-key: "caret.blink_fade";
+                    desc: "Fades in and out instead of switching.";
+                    Toggle { checked: Caret.blink-fade; toggled(on) => { Caret.blink-fade = on; AppState.caret-changed(); } }
                 }
             }
-            if root.import-result != "": Text {
-                text: root.import-result;
-                color: Theme.text-muted;
-                font-size: Theme.fs-xs;
-                wrap: word-wrap;
+        }
+    }
+    Section {
+        title: "MOVEMENT";
+        open: false;
+        Card {
+            height: ml.preferred-height;
+            ml := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Animate";
+                    caret-key: "caret.smooth";
+                    desc: "Each corner springs to where it goes, so the caret stretches on the way and lands in one piece (like Neovide).";
+                    Toggle { checked: Caret.smooth; toggled(on) => { Caret.smooth = on; AppState.caret-changed(); } }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Move time";
+                    caret-key: "caret.anim_ms";
+                    desc: round(Caret.anim-time / 1ms) + " ms for a jump (Neovide: 150)";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: Caret.smooth;
+                        value: Caret.anim-time / 1ms;
+                        soft-min: 0; soft-max: 400; hard-min: 0; hard-max: 5000; step: 10; unit: "ms";
+                        changed(v) => { Caret.anim-time = v * 1ms; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Typing and short moves";
+                    caret-key: "caret.short_ms,caret.short_override";
+                    desc: !Caret.short-override ? "Off: like any other move (" + round(Caret.anim-time / 1ms) + " ms)."
+                        : Caret.short-time <= 0 ? "Up to two characters on a line: no animation, they jump."
+                        : round(Caret.short-time / 1ms) + " ms for up to two characters on a line (Neovide: 40).";
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: end;
+                        NumSlider {
+                            slider-width: 160px;
+                            enabled: Caret.smooth && Caret.short-override;
+                            value: Caret.short-time / 1ms;
+                            soft-min: 0; soft-max: 150; hard-min: 0; hard-max: 2000; step: 5; unit: "ms";
+                            changed(v) => { Caret.short-time = v * 1ms; AppState.caret-changed(); }
+                        }
+                        Toggle {
+                            y: (parent.height - self.height) / 2;
+                            checked: Caret.short-override;
+                            toggled(on) => { Caret.short-override = on; AppState.caret-changed(); }
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Motion curve";
+                    caret-key: "caret.easing";
+                    desc: Caret.easing == "spring" ? "Neovide's springs: soft landing, bounce and trail as set here."
+                        : Caret.easing == "linear" ? "Constant speed over the move time."
+                        : "Fast start, gentle stop (ease-out), over exactly the move time. Bounce doesn't apply.";
+                    Options {
+                        options: ["spring", "expo", "quart", "cubic", "sine", "linear"];
+                        labels: ["Spring", "Expo", "Quart", "Cubic", "Sine", "Linear"];
+                        value: Caret.easing;
+                        picked(v) => { Caret.easing = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Trail";
+                    caret-key: "caret.trail_size";
+                    desc: Caret.trail-size < 0.01 ? "None: it moves as one block." : round(Caret.trail-size * 100) + " %: the front gets there " + (Caret.trail-size > 0.99 ? "at once" : "first") + ", the back follows.";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: Caret.smooth;
+                        value: Caret.trail-size * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; step: 5; unit: "%";
+                        changed(v) => { Caret.trail-size = v / 100; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Bounce";
+                    caret-key: "caret.bounce";
+                    desc: Caret.bounce < 0.01 ? "None: it lands softly." : round(Caret.bounce * 100) + " %: overshoots and settles back.";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: Caret.smooth;
+                        value: Caret.bounce * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                        changed(v) => { Caret.bounce = v < 3 ? 0 : v / 100; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Taper";
+                    caret-key: "caret.taper";
+                    desc: Caret.taper > 0 ? "The tail narrows to a point on long moves: " + round(Caret.taper * 100) + " %" : "Off: the stretch keeps its width.";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: Caret.smooth;
+                        value: Caret.taper * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                        changed(v) => { Caret.taper = v < 5 ? 0 : v / 100; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Longest stretch";
+                    caret-key: "caret.smear_max";
+                    desc: Caret.smear-max > 0 ? round(Caret.smear-max) + " px" : "No limit.";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: Caret.smooth;
+                        value: Caret.smear-max;
+                        soft-min: 0; soft-max: 400; hard-min: 0; hard-max: 10000; step: 10; unit: "px";
+                        changed(v) => { Caret.smear-max = v < 10 ? 0 : v; AppState.caret-changed(); }
+                    }
+                }
             }
-            HorizontalLayout {
-                alignment: start;
-                Button {
-                    text: "Reset to Zeux's default";
-                    kind: "ghost";
-                    clicked => {
-                        AppState.caret-reset();
-                        root.import-result = "";
+        }
+    }
+    Section {
+        title: "EFFECTS";
+        open: false;
+        Card {
+            height: fl.preferred-height;
+            fl := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Effect";
+                    caret-key: "caret.vfx";
+                    desc: Caret.vfx == "railgun" ? "Particles spiral off along the way."
+                        : Caret.vfx == "torpedo" ? "Particles stream out behind it."
+                        : Caret.vfx == "pixiedust" ? "Dust falls from it as it moves."
+                        : Caret.vfx == "sonicboom" ? "An outline grows from where it lands."
+                        : Caret.vfx == "ripple" ? "A ring spreads from where it lands."
+                        : Caret.vfx == "wireframe" ? "The stretch is drawn as an outline."
+                        : "Just the caret.";
+                    Options {
+                        options: ["none", "railgun", "torpedo", "pixiedust", "sonicboom", "ripple", "wireframe"];
+                        labels: ["None", "Railgun", "Torpedo", "Pixie dust", "Sonic boom", "Ripple", "Wireframe"];
+                        value: Caret.vfx;
+                        picked(v) => { Caret.vfx = v; AppState.caret-changed(); }
+                    }
+                }
+                if Caret.vfx != "none" && Caret.vfx != "wireframe": VerticalLayout {
+                    Divider { }
+                    SettingRow {
+                        title: "Opacity";
+                        caret-key: "caret.vfx_opacity";
+                        desc: round(Caret.vfx-opacity * 100) + " %";
+                        NumSlider {
+                            slider-width: 220px;
+                            value: Caret.vfx-opacity * 100;
+                            soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                            changed(v) => { Caret.vfx-opacity = v / 100; AppState.caret-changed(); }
+                        }
+                    }
+                    Divider { }
+                    SettingRow {
+                        title: "Lifetime";
+                        caret-key: "caret.vfx_lifetime_ms";
+                        desc: round(Caret.vfx-lifetime / 1ms) + " ms";
+                        NumSlider {
+                            slider-width: 220px;
+                            value: Caret.vfx-lifetime / 1ms;
+                            soft-min: 100; soft-max: 2000; hard-min: 20; hard-max: 20000; step: 50; unit: "ms";
+                            changed(v) => { Caret.vfx-lifetime = v * 1ms; AppState.caret-changed(); }
+                        }
+                    }
+                }
+                if Caret.vfx == "railgun" || Caret.vfx == "torpedo" || Caret.vfx == "pixiedust": VerticalLayout {
+                    Divider { }
+                    SettingRow {
+                        title: "Density";
+                        caret-key: "caret.vfx_density";
+                        desc: round(Caret.vfx-density * 100) + " %";
+                        NumSlider {
+                            slider-width: 220px;
+                            value: Caret.vfx-density * 100;
+                            soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 1000; unit: "%";
+                            changed(v) => { Caret.vfx-density = v / 100; AppState.caret-changed(); }
+                        }
+                    }
+                    Divider { }
+                    SettingRow {
+                        title: "Speed";
+                        caret-key: "caret.vfx_speed";
+                        desc: round(Caret.vfx-speed * 100) + " %";
+                        NumSlider {
+                            slider-width: 220px;
+                            value: Caret.vfx-speed * 100;
+                            soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 1000; unit: "%";
+                            changed(v) => { Caret.vfx-speed = v / 100; AppState.caret-changed(); }
+                        }
+                    }
+                    Divider { }
+                    SettingRow {
+                        title: "Curl";
+                        caret-key: "caret.vfx_curl";
+                        desc: "How much the particles swirl: " + round(Caret.vfx-curl * 10) / 10;
+                        NumSlider {
+                            slider-width: 220px;
+                            value: Caret.vfx-curl;
+                            soft-min: -3; soft-max: 3; hard-min: -50; hard-max: 50; step: 0.1; decimals: 1;
+                            changed(v) => { Caret.vfx-curl = v; AppState.caret-changed(); }
+                        }
+                    }
+                    if Caret.vfx == "railgun": VerticalLayout {
+                        Divider { }
+                        SettingRow {
+                            title: "Spiral";
+                            caret-key: "caret.vfx_phase";
+                            desc: "How tight the spiral turns: " + round(Caret.vfx-phase * 10) / 10;
+                            NumSlider {
+                                slider-width: 220px;
+                                value: Caret.vfx-phase;
+                                soft-min: 0; soft-max: 6; hard-min: 0; hard-max: 50; step: 0.1; decimals: 1;
+                                changed(v) => { Caret.vfx-phase = v; AppState.caret-changed(); }
+                            }
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Outline when Zeux isn't focused";
+                    caret-key: "caret.unfocused_outline";
+                    desc: "While another window has the focus the caret is an outline and doesn't blink.";
+                    Toggle { checked: Caret.unfocused-outline; toggled(on) => { Caret.unfocused-outline = on; AppState.caret-changed(); } }
+                }
+            }
+        }
+    }
+    Section {
+        title: "SHARE AND IMPORT";
+        open: false;
+        Card {
+            height: il.preferred-height;
+            il := VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text {
+                    text: "Share your cursor: Copy puts a Zeux code with only the cursor settings on the clipboard, and Import takes one back (a full settings code gives only its cursor part). It also takes a cursor-smith share code (1|name|… or a vim preset 2|name|…). The shape of every vim mode, colors, sizes, glow and blink come over as they are. Its glide and smear are translated to the motion above (move time, trail, bounce, taper), so it feels alike, not the same. Pop letters and the torch have no match and are skipped.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.r-sm + 2px;
+                        background: Theme.hover;
+                        border-width: 1px;
+                        border-color: code.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                        clip: true;
+                        code := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            color: Theme.text;
+                            font-family: Theme.mono-family;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                            single-line: true;
+                            accepted => { root.import-result = AppState.import-cursor(self.text); }
+                        }
+                        if code.text == "" && !code.has-focus: Text {
+                            x: 10px;
+                            text: "ZEUX1.… or 1|Typer|0sLine~…";
+                            color: Theme.text-faint;
+                            font-family: Theme.mono-family;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Button {
+                        text: "Paste";
+                        kind: "secondary";
+                        clicked => { code.text = AppState.paste-text(); }
+                    }
+                    Button {
+                        text: "Import";
+                        clicked => { root.import-result = AppState.import-cursor(code.text); }
+                    }
+                    Button {
+                        text: "Copy";
+                        kind: "secondary";
+                        clicked => {
+                            AppState.export-cursor();
+                            root.import-result = "Copied a code with your cursor settings to the clipboard.";
+                        }
+                    }
+                }
+                if root.import-result != "": Text {
+                    text: root.import-result;
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: "Reset to Zeux's default";
+                        kind: "ghost";
+                        clicked => {
+                            AppState.caret-reset();
+                            root.import-result = "";
+                        }
                     }
                 }
             }
@@ -2186,7 +2478,9 @@ component CursorTestBar inherits Rectangle {
     function apply(r: VimResult) {
         root.mode = r.mode;
         root.cmdline = r.cmdline;
-        root.marks = r.marks;
+        if (r.handled) {
+            root.marks = r.marks;
+        }
     }
     // a key through the test box's vim; what vim leaves to the field (typing) is typed here
     function feed(k: string, ctrl: bool) {

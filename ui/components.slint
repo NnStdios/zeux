@@ -403,8 +403,9 @@ export component FSlider inherits Rectangle {
     // dragging past the ends reports below 0 / above 1
     in property <bool> overshoot: false;
     callback changed(float);
-    // a drag starts
+    // a drag starts, ends
     callback grabbed();
+    callback released();
     property <length> knob-w: 18px;
     property <length> travel: max(1px, root.width - root.knob-w);
     property <length> grab;
@@ -452,6 +453,9 @@ export component FSlider inherits Rectangle {
                 root.grabbed();
                 root.drag-to(self.mouse-x);
             }
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                root.released();
+            }
         }
         moved => {
             if (self.pressed) {
@@ -481,10 +485,15 @@ export component NumSlider inherits HorizontalLayout {
     callback changed(float);
     spacing: 8px;
     alignment: end;
-    // the slider's range: the soft one, stretched to a value beyond it (typed, or dragged past
-    // an end: keep pushing and it keeps going, up to the hard limits)
-    property <float> lo: min(root.soft-min, root.value);
-    property <float> hi: max(root.soft-max, root.value);
+    // the slider's range: the soft one, stretched to a value beyond it (typed), and grown by half
+    // each time a drag is let go while pushed past an end (up to the hard limits). While you drag
+    // the value stays on the track, under the knob.
+    property <float> lo: min(root.soft-min, root.value, root.ext-lo);
+    property <float> hi: max(root.soft-max, root.value, root.ext-hi);
+    property <float> ext-lo: root.soft-min;
+    property <float> ext-hi: root.soft-max;
+    // -1 / 1: the drag is pushed past the low / high end
+    property <int> pushed;
     property <float> span: max(0.000001, root.hi - root.lo);
     // the range when the drag started: it holds still while you drag
     property <float> drag-lo;
@@ -507,11 +516,22 @@ export component NumSlider inherits HorizontalLayout {
         grabbed => {
             root.drag-lo = root.lo;
             root.drag-hi = root.hi;
+            root.pushed = 0;
         }
         changed(v) => {
+            root.pushed = v > 1.03 ? 1 : v < -0.03 ? -1 : 0;
             let span = max(0.000001, root.drag-hi - root.drag-lo);
-            let raw = v >= 0 ? root.drag-lo + pow(v, root.curve) * span : root.drag-lo + v * span;
+            let raw = root.drag-lo + pow(max(0, min(1, v)), root.curve) * span;
             root.apply(root.step > 0 ? round(raw / root.step) * root.step : raw);
+        }
+        released => {
+            let span = root.drag-hi - root.drag-lo;
+            if (root.pushed > 0 && root.drag-hi < root.hard-max) {
+                root.ext-hi = min(root.hard-max, root.drag-hi + span * 0.5);
+            } else if (root.pushed < 0 && root.drag-lo > root.hard-min) {
+                root.ext-lo = max(root.hard-min, root.drag-lo - span * 0.5);
+            }
+            root.pushed = 0;
         }
     }
     box := Rectangle {
@@ -807,6 +827,32 @@ export component Skeleton inherits Rectangle {
 // color, blink, glide and a trail ("smear" stretches it from where it was, like Neovide; "ghosts"
 // leaves fading copies behind). It covers its parent and draws at (target-x, target-y), the top
 // of the text line, in the parent's coordinates.
+// The caret's glow around a box: four shadows from tight to wide. The falloff exponent weighs
+// them (1 even, higher keeps the light close, lower spreads it out).
+component GlowBox inherits Rectangle {
+    in property <length> spread;
+    in property <float> strength;
+    in property <float> falloff: 1;
+    in property <color> tone;
+    in property <length> radius;
+    property <float> w0: 1;
+    property <float> w1: pow(0.75, root.falloff);
+    property <float> w2: pow(0.5, root.falloff);
+    property <float> w3: pow(0.25, root.falloff);
+    property <float> total: root.w0 + root.w1 + root.w2 + root.w3;
+    for w[i] in [root.w0, root.w1, root.w2, root.w3]: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        // a shadow needs something to cast it: a fill too faint to see
+        background: root.tone.with-alpha(0.01);
+        drop-shadow-blur: root.spread * (i + 1) / 4;
+        drop-shadow-color: root.tone.with-alpha(min(1, root.strength * 1.6 * w / root.total));
+    }
+}
+
 export component SmoothCaret inherits Rectangle {
     in property <length> target-x;
     in property <length> target-y;
@@ -921,6 +967,34 @@ export component SmoothCaret inherits Rectangle {
         triggered => { root.on = !root.on; }
     }
 
+    // the glow: around the resting caret, and along the trail while it moves
+    property <color> glow-tone: Caret.glow-use-caret ? root.tone : Caret.glow-color;
+    if Caret.glow && Caret.glow-strength > 0 && !root.stretched: GlowBox {
+        x: root.hx;
+        y: root.hy;
+        width: root.hw;
+        height: root.hh;
+        spread: Caret.glow-size;
+        strength: Caret.glow-strength * root.op;
+        falloff: Caret.glow-falloff;
+        tone: root.glow-tone;
+        radius: root.radius;
+        opacity: root.visible-now ? 1 : 0;
+        animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
+    }
+    if Caret.glow && Caret.glow-strength > 0 && root.stretched && root.active: Rectangle {
+        for g in CaretFx.glows: GlowBox {
+            x: g.x * 1px;
+            y: g.y * 1px;
+            width: g.w * 1px;
+            height: g.h * 1px;
+            spread: Caret.glow-size;
+            strength: Caret.glow-strength * root.op * g.alpha;
+            falloff: Caret.glow-falloff;
+            tone: root.glow-tone;
+            radius: root.radius;
+        }
+    }
     // effects: particles and the landing ring
     if root.mine && Caret.vfx != "none": Rectangle {
         for p in CaretFx.particles: Rectangle {
@@ -994,8 +1068,6 @@ export component SmoothCaret inherits Rectangle {
         background: root.hollow ? transparent : root.tone;
         border-width: root.hollow ? root.stroke : 0px;
         border-color: root.tone;
-        drop-shadow-blur: Caret.glow-strength > 0 ? Caret.glow-size : 0px;
-        drop-shadow-color: Caret.glow-strength > 0 ? (Caret.glow-use-caret ? root.tone : Caret.glow-color).with-alpha(Caret.glow-strength) : transparent;
         opacity: root.visible-now ? root.op : 0;
         animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
         // the character under a solid block, in the background color so it stays readable

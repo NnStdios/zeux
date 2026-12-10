@@ -349,6 +349,11 @@ Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
 - Birač boja postoji samo za boju kursora; teme (accent, tinta…) bi mogle da ga koriste isto.
 - Poslate poruke (i njihovi embedovi) su samo u memoriji i nestaju sa zatvaranjem; sa backendom idu u `zeux-store` (SQLite keš) po chatu. Nacrti po chatu se već čuvaju (`drafts.toml`).
 - Pretraga u chatu radi nad učitanim porukama; sa backendom ide na server-side search (Matrix `/search`).
+- **Pregledi linkova** (OpenCloud, YouTube, obični sajtovi): kartica sa naslovom, slikom i opisom (OpenGraph / oEmbed), YouTube sa plejerom ili bar sličicom i trajanjem, OpenCloud sa imenom fajla, veličinom i pregledom. Dohvatanje ide preko backenda (ne otkriva IP svakom sajtu, kešira se u `zeux-store`). Ugrađeno blokiranje reklama i trackera za te preglede i ugrađeni pregledač, po uzoru na uBlock Origin: iste liste filtera (EasyList, EasyPrivacy), npr. preko `adblock-rust` (Brave-ov engine, MPL).
+- **Nalozi deljeni između profila**: sada svaki profil ima svoje naloge (mock `ProfileData.accounts`). Treba: nalozi se dodaju (login) jednom, na nivou aplikacije; profil je samo spisak šta se gde prikazuje (koji nalozi, serveri, sobe) i njihov redosled, posebno za svaki profil. Isti nalog može biti u više profila, sa drugačijim redosledom.
+- **Backend: deafen bez mute**: opcija da isključiš zvuk drugih a da tebe i dalje čuju (sada deafen uvek povlači i mute, kao u Discordu).
+- **Backend: biranje izvora zvuka za screenshare** kao u Equibop-u: ceo sistem, jedna aplikacija (po procesu), ili bez zvuka; na Windowsu preko WASAPI process loopback, na Linuxu preko PipeWire čvorova.
+- Fontovi sa Google Fonts: u pretrazi su za sada samo popularni, i ne mogu da se preuzmu (u listi fontova se preskaču dok nisu instalirani). Treba preuzimanje i keš u folderu aplikacije.
 
 ## 12. Otvorena pitanja
 - Konačno ime i logo.

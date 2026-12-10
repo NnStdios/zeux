@@ -22,7 +22,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::{AppWindow, Caret, CaretFx, CaretParticle};
+use crate::{AppWindow, Caret, CaretFx, CaretGlow, CaretParticle};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 struct V {
@@ -149,6 +149,7 @@ struct State {
     prev_center: V,
     rng: u32,
     model: Rc<VecModel<CaretParticle>>,
+    glows: Rc<VecModel<CaretGlow>>,
 }
 
 impl Default for State {
@@ -171,6 +172,7 @@ impl Default for State {
             prev_center: V::default(),
             rng: 0x9e37_79b9,
             model: Rc::new(VecModel::default()),
+            glows: Rc::new(VecModel::default()),
         }
     }
 }
@@ -260,7 +262,10 @@ fn settings(ui: &AppWindow) -> Settings {
 /// Hooks `CaretFx` up. Call once at startup.
 pub fn init(ui: &AppWindow) {
     let fx = ui.global::<CaretFx>();
-    S.with(|s| fx.set_particles(ModelRc::from(s.borrow().model.clone())));
+    S.with(|s| {
+        fx.set_particles(ModelRc::from(s.borrow().model.clone()));
+        fx.set_glows(ModelRc::from(s.borrow().glows.clone()));
+    });
     fx.on_claim(|| {
         S.with(|s| {
             let mut s = s.borrow_mut();
@@ -539,6 +544,50 @@ fn quad_path(c: &[V; 4], r: f32) -> String {
     out
 }
 
+/// Glow along the stretched caret: spots the caret's size from the far end of the trail to
+/// where it goes, fading toward the tail (Slint can't blur the quad itself). Spots closer
+/// together than the glow reaches are dimmer, so the overlap doesn't add up to a brighter streak.
+fn trail_glow(s: &State, c: &[V; 4], spread: f32) -> Vec<CaretGlow> {
+    let size = s.ts;
+    let head = s.t.add(size.mul(0.5));
+    let mut far: Vec<V> = c.to_vec();
+    far.sort_by(|a, b| b.sub(head).len().total_cmp(&a.sub(head).len()));
+    let tail_edge = far[0].add(far[1]).mul(0.5);
+    let d = head.sub(tail_edge);
+    let len = d.len();
+    let dir = d.norm();
+    // from the tail edge to the center of a caret-sized spot there
+    let half = 0.5 * (dir.x.abs() * size.x + dir.y.abs() * size.y);
+    let tail = if len > half { tail_edge.add(dir.mul(half)) } else { head };
+    let span = head.sub(tail).len();
+    let step = size.x.min(size.y).max(3.0);
+    let n = ((span / step).ceil() as usize + 1).clamp(1, 14);
+    let gap = if n > 1 { span / (n - 1) as f32 } else { span };
+    let dim = if n > 1 { (gap / spread.max(1.0)).clamp(0.25, 1.0) } else { 1.0 };
+    (0..n)
+        .map(|i| {
+            let k = if n > 1 { i as f32 / (n - 1) as f32 } else { 1.0 };
+            let p = tail.add(head.sub(tail).mul(k)).sub(size.mul(0.5));
+            let alpha = if i + 1 == n { 1.0 } else { dim * (0.3 + 0.7 * k) };
+            CaretGlow { x: p.x, y: p.y, w: size.x, h: size.y, alpha }
+        })
+        .collect()
+}
+
+/// Updates a model's rows in place, growing or shrinking it at the end.
+fn sync_model<T: Clone + 'static>(m: &VecModel<T>, rows: Vec<T>) {
+    for (i, r) in rows.iter().enumerate() {
+        if i < m.row_count() {
+            m.set_row_data(i, r.clone());
+        } else {
+            m.push(r.clone());
+        }
+    }
+    while m.row_count() > rows.len() {
+        m.remove(m.row_count() - 1);
+    }
+}
+
 fn publish(ui: &AppWindow, st: &Settings) {
     let fx = ui.global::<CaretFx>();
     S.with(|s| {
@@ -567,6 +616,8 @@ fn publish(ui: &AppWindow, st: &Settings) {
             fx.set_quad_path(quad_path(&c, r).into());
         }
         fx.set_moving(s.moving);
+        let spread = ui.global::<Caret>().get_glow_size();
+        sync_model(&s.glows, if quad { trail_glow(&s, &c, spread) } else { Vec::new() });
         // particles: update rows in place, grow or shrink at the end
         let rows: Vec<CaretParticle> = s
             .particles

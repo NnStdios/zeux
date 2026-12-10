@@ -6,6 +6,7 @@ mod backdrop;
 mod caret;
 mod drafts;
 mod features;
+mod fontchain;
 mod fonts;
 mod images;
 pub mod launch;
@@ -16,6 +17,7 @@ mod splash;
 mod sysfont;
 mod theme;
 mod vim;
+mod vimre;
 
 pub use launch::Launch;
 
@@ -624,8 +626,10 @@ pub fn run(launch: Launch) {
     let blur = material::blur_supported();
     let prefs = prefs::load();
     let system_titlebar = prefs.system_titlebar;
+    // the setting decides; window.txt (what the loading screen showed) only when it has none
     let translucent = std::env::var_os("ZEUX_OPAQUE").is_none()
-        && if launch.has_placement { launch.translucent } else { blur };
+        && blur
+        && prefs.theme.translucent.unwrap_or(!launch.has_placement || launch.translucent);
     let _ = slint::BackendSelector::new()
         .with_winit_window_attributes_hook(move |a| material::window_attributes(a, translucent, true).with_decorations(system_titlebar))
         .select();
@@ -969,7 +973,12 @@ fn scan_system_fonts(weak: slint::Weak<AppWindow>) {
             let s = st(&ui);
             s.set_font_count(fams.len() as i32);
             s.set_fonts_filtered(model(fams.iter().map(SharedString::from).collect()));
-            with_app(|app, _| app.fonts = fams);
+            with_app(|app, ui| {
+                app.fonts = fams;
+                // a font in the list may not be installed here: now we know
+                features::apply_font_chain(app, ui);
+                features::font_hits(app, ui);
+            });
         });
     });
 }
@@ -1351,6 +1360,8 @@ fn wire_callbacks(win: &AppWindow) {
         let t = ui.global::<Theme>();
         t.set_translucent(on);
         material::apply(ui.window(), on, t.get_dark());
+        // kept right away (the loading screen reads window.txt), not only on a clean close
+        save_look(&ui);
     });
     s.on_set_accent(|col| {
         with_app(|_, ui| {
@@ -1360,12 +1371,40 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_set_font(|f| {
-        with_app(|_, ui| {
-            features::follow_system_font(ui, false);
-            ui.global::<Theme>().set_font_family(f);
+        with_app(|app, ui| {
+            fontchain::add(&mut app.x.font_chain, &f);
+            features::apply_font_chain(app, ui);
+            features::save_soon(ui);
         })
     });
-    s.on_set_font_system(|on| with_app(|_, ui| features::follow_system_font(ui, on)));
+    // from before the font list: on puts the system font first, off takes it to the end
+    s.on_set_font_system(|on| {
+        with_app(|app, ui| {
+            let c = &mut app.x.font_chain;
+            if on {
+                fontchain::add(c, fontchain::SYSTEM);
+            } else if let Some(i) = c.iter().position(|f| f == fontchain::SYSTEM) {
+                let f = c.remove(i);
+                c.push(f);
+            }
+            features::apply_font_chain(app, ui);
+            features::save_soon(ui);
+        })
+    });
+    s.on_font_remove(|i| {
+        with_app(|app, ui| {
+            fontchain::remove(&mut app.x.font_chain, i.max(0) as usize);
+            features::apply_font_chain(app, ui);
+            features::save_soon(ui);
+        })
+    });
+    s.on_font_shift(|i, d| {
+        with_app(|app, ui| {
+            fontchain::shift(&mut app.x.font_chain, i.max(0) as usize, d);
+            features::apply_font_chain(app, ui);
+            features::save_soon(ui);
+        })
+    });
     // the desktop font changed while we follow it
     sysfont::watch(|f| {
         let _ = slint::invoke_from_event_loop(move || {
@@ -1378,14 +1417,18 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_filter_fonts(|q| {
         with_app(|app, ui| {
-            let q = q.to_lowercase();
-            let v: Vec<SharedString> = app.fonts.iter().filter(|f| f.to_lowercase().contains(&q)).map(SharedString::from).collect();
-            st(ui).set_fonts_filtered(model(v));
+            app.x.font_query = q.to_string();
+            features::font_hits(app, ui);
         })
     });
     s.on_set_glass(|v| with_app(|_, ui| ui.global::<Theme>().set_glass_alpha(v.clamp(0.0, 1.0))));
     s.on_set_radius(|v| with_app(|_, ui| ui.global::<Theme>().set_radius(v.round().clamp(0.0, 200.0))));
-    s.on_set_font_size(|v| with_app(|_, ui| ui.global::<Theme>().set_font_size(v.round().clamp(6.0, 48.0))));
+    s.on_set_font_size(|v| {
+        with_app(|_, ui| {
+            ui.global::<Theme>().set_font_size(v.round().clamp(6.0, 48.0));
+            features::save_soon(ui);
+        })
+    });
     s.on_reload_themes(|| {
         let user = theme::load_user_themes();
         add_user_themes(&ui(), user);

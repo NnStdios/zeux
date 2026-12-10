@@ -1,6 +1,26 @@
 // Zeux: the contract between the UI and the backend.
 // The backend fills these models and implements these callbacks. src/mock.rs shows what the data looks like.
 
+// an entry of the font list in Settings
+export struct FontEntry {
+    // "system" for the desktop's font
+    name: string,
+    label: string,
+    // the family to show it in
+    family: string,
+    installed: bool,
+    used: bool,
+}
+
+// a font search result: its source is "system", "bundled" or "google"
+export struct FontHit {
+    name: string,
+    label: string,
+    family: string,
+    source: string,
+    installed: bool,
+}
+
 export struct Workspace {
     kind: string,        // "home" | "matrix" | "mumble" | "discord"
     name: string,
@@ -454,11 +474,22 @@ export global AppState {
     callback switcher-pick(int);
     callback apply-preset(int);
     callback set-accent(color);
+    // puts a font first in the font list
     callback set-font(string);
-    // follow the desktop's UI font, and its changes
+    // the font in use is the desktop's UI font (and follows its changes)
     in-out property <bool> font-system;
     callback set-font-system(bool);
     callback filter-fonts(string);
+    // the font list: the first installed one is used (src/fontchain.rs)
+    in-out property <[FontEntry]> font-chain;
+    callback font-remove(int);
+    // index, -1 up / 1 down
+    callback font-shift(int, int);
+    // the search below it, and which sources it looks in
+    in-out property <[FontHit]> font-hits;
+    in-out property <bool> font-src-system: true;
+    in-out property <bool> font-src-bundled: true;
+    in-out property <bool> font-src-google: true;
     callback set-glass(float);
     callback set-translucent(bool);
     // ---- vim mode in the composer ----
@@ -571,8 +602,18 @@ export global AppState {
     // ---- cursor and settings sharing ----
     callback caret-changed();
     callback caret-reset();
-    // a cursor-smith code; returns what happened
+    // a cursor-smith code or a Zeux code; returns what happened
     callback import-cursor(string) -> string;
+    // a Zeux code with only the cursor settings, copied to the clipboard
+    callback export-cursor() -> string;
+    // bumped on every settings change, so the "not the default" checks run again
+    in-out property <int> settings-rev;
+    // a cursor setting ("caret.width"…) isn't at Zeux's default; the int is settings-rev
+    pure callback caret-differs(string, int) -> bool;
+    callback caret-reset-key(string);
+    // a theme value was set over the theme ("radius"…); reset goes back to the theme's
+    pure callback theme-overridden(string, int) -> bool;
+    callback theme-reset-key(string);
     in-out property <bool> share-theme: true;
     in-out property <bool> share-cursor: true;
     in-out property <bool> share-vim: true;

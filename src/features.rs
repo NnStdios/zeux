@@ -41,11 +41,20 @@ pub struct State {
     pub overrides: std::collections::BTreeSet<String>,
     /// The saved theme when it is a user theme: picked once its file has been read.
     pub startup_theme: Option<String>,
+    /// The font list (src/fontchain.rs) and the font search.
+    pub font_chain: Vec<String>,
+    pub font_query: String,
 }
 
 impl State {
     pub fn new(p: &Prefs) -> Self {
-        State { filters: p.filters.clone(), prefs: p.clone(), startup_theme: p.theme.preset.clone(), ..Default::default() }
+        State {
+            filters: p.filters.clone(),
+            prefs: p.clone(),
+            startup_theme: p.theme.preset.clone(),
+            font_chain: fontchain::parse(p.theme.font.as_deref(), theme::default_font(), theme::LEGACY_FONT),
+            ..Default::default()
+        }
     }
 }
 
@@ -734,8 +743,10 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         hollow: k.get_hollow(),
         rounded: k.get_rounded(),
         radius: k.get_radius(),
+        glow: k.get_glow(),
         glow_strength: k.get_glow_strength(),
         glow_size: k.get_glow_size(),
+        glow_falloff: k.get_glow_falloff(),
         glow_color: if k.get_glow_use_caret() { "caret".into() } else { hex_of(k.get_glow_color()) },
         blink: k.get_blink(),
         blink_ms: k.get_blink_time().max(0) as u32,
@@ -764,7 +775,39 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
     }
 }
 
+/// Tells the "not the default" checks in Settings to look again.
+fn bump_rev(ui: &AppWindow) {
+    let s = st(ui);
+    s.set_settings_rev(s.get_settings_rev().wrapping_add(1));
+}
+
+/// A cursor setting's saved form (`caret.width` → "2").
+fn caret_value(c: &CaretPrefs, key: &str) -> Option<String> {
+    let p = Prefs { caret: c.clone(), ..Prefs::default() };
+    let cursor = Sections { theme: false, cursor: true, vim: false, layout: false };
+    p.to_lines(cursor, false).into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
+}
+
+fn caret_differs(ui: &AppWindow, key: &str) -> bool {
+    key.split(',').any(|k| caret_value(&caret_from_ui(ui), k) != caret_value(&CaretPrefs::default(), k))
+}
+
+/// Puts cursor settings (comma-separated keys) back to Zeux's default.
+fn caret_reset_key(ui: &AppWindow, key: &str) {
+    let cur = caret_from_ui(ui);
+    let def = CaretPrefs::default();
+    let mut p = Prefs { caret: cur.clone(), ..Prefs::default() };
+    let pairs: Vec<(String, String)> = key.split(',').filter_map(|k| caret_value(&def, k).map(|v| (k.to_string(), v))).collect();
+    p.merge_pairs(&pairs);
+    // the strength alone looks like an old file, where 0 meant off: keep the switch
+    if !key.split(',').any(|k| k == "caret.glow") {
+        p.caret.glow = cur.glow;
+    }
+    caret_to_ui(ui, &p.caret);
+}
+
 fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
+    bump_rev(ui);
     let k = ui.global::<Caret>();
     k.set_smooth(c.smooth);
     k.set_shape(c.shape.as_str().into());
@@ -782,8 +825,10 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_hollow(c.hollow);
     k.set_rounded(c.rounded);
     k.set_radius(c.radius);
+    k.set_glow(c.glow);
     k.set_glow_strength(c.glow_strength);
     k.set_glow_size(c.glow_size);
+    k.set_glow_falloff(c.glow_falloff);
     let own = (c.glow_color != "caret").then(|| theme::hex(&c.glow_color)).flatten();
     k.set_glow_use_caret(own.is_none());
     if let Some(col) = own {
@@ -817,12 +862,12 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
 
 /// Applies a theme, then puts back what the user set over it (and the font, unless the theme
 /// names one). Asks for a new popover backdrop.
-pub fn apply_theme_keeping_overrides(app: &App, ui: &AppWindow, spec: &theme::ThemeSpec) {
+pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme::ThemeSpec) {
     let t = ui.global::<Theme>();
     let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
     let keep3 = (t.get_selection_custom(), t.get_selection_color());
-    let (font, size) = (t.get_font_family(), t.get_font_size());
+    let size = t.get_font_size();
     theme::apply(ui, spec);
     let o = |k: &str| app.x.overrides.contains(k);
     if o("accent") {
@@ -857,15 +902,12 @@ pub fn apply_theme_keeping_overrides(app: &App, ui: &AppWindow, spec: &theme::Th
         t.set_selection_custom(keep3.0);
         t.set_selection_color(keep3.1);
     }
-    match spec.font.as_deref() {
-        Some("system") => follow_system_font(ui, true),
-        Some(f) => {
-            follow_system_font(ui, false);
-            t.set_font_family(if f == theme::LEGACY_FONT { theme::default_font() } else { f }.into());
-        }
-        None if st(ui).get_font_system() => follow_system_font(ui, true),
-        None => t.set_font_family(font),
+    // a theme that names a font puts it first in the list
+    if let Some(f) = spec.font.as_deref() {
+        let f = if f == theme::LEGACY_FONT { theme::default_font() } else { f };
+        fontchain::add(&mut app.x.font_chain, f);
     }
+    apply_font_chain(app, ui);
     if spec.font_size.is_none() {
         t.set_font_size(size);
     }
@@ -879,6 +921,83 @@ pub fn popover_open(ui: &AppWindow) -> bool {
     s.get_show_settings() || s.get_show_switcher() || s.get_show_user() || s.get_show_user_menu()
         || s.get_show_add_account() || s.get_show_stream_picker() || s.get_show_profile_menu()
         || s.get_show_emoji() || s.get_show_gif()
+}
+
+/// A font is installed here (or bundled). Before the system's fonts are listed, any is.
+fn font_installed(app: &App, f: &str) -> bool {
+    f == fontchain::SYSTEM || app.fonts.is_empty() || crate::fonts::family() == Some(f) || app.fonts.iter().any(|x| x.eq_ignore_ascii_case(f))
+}
+
+fn font_label(f: &str) -> (String, String) {
+    if f == fontchain::SYSTEM {
+        let cur = crate::sysfont::current().unwrap_or_else(|| theme::LEGACY_FONT.into());
+        (format!("System font ({cur})"), cur)
+    } else if crate::fonts::family() == Some(f) {
+        (format!("{f} (bundled)"), f.to_string())
+    } else {
+        (f.to_string(), f.to_string())
+    }
+}
+
+/// Uses the first installed font of the list, and shows the list.
+pub fn apply_font_chain(app: &mut App, ui: &AppWindow) {
+    let used = fontchain::resolve(&app.x.font_chain, |f| font_installed(app, f)).map(String::from);
+    match used.as_deref() {
+        Some(f) if f != fontchain::SYSTEM => {
+            follow_system_font(ui, false);
+            ui.global::<Theme>().set_font_family(f.into());
+        }
+        _ => follow_system_font(ui, true),
+    }
+    let rows: Vec<FontEntry> = app
+        .x
+        .font_chain
+        .iter()
+        .map(|f| {
+            let (label, family) = font_label(f);
+            FontEntry {
+                name: f.into(),
+                label: label.into(),
+                family: family.into(),
+                installed: font_installed(app, f),
+                used: used.as_deref() == Some(f.as_str()),
+            }
+        })
+        .collect();
+    st(ui).set_font_chain(model(rows));
+}
+
+/// The font search: what matches, from the sources that are on.
+pub fn font_hits(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    let q = app.x.font_query.to_lowercase();
+    let hit = |name: &str| name.to_lowercase().contains(&q);
+    let bundled = crate::fonts::family();
+    let mut v: Vec<FontHit> = Vec::new();
+    let mut push = |name: &str, source: &str, installed: bool| {
+        let (label, family) = font_label(name);
+        v.push(FontHit { name: name.into(), label: label.into(), family: family.into(), source: source.into(), installed });
+    };
+    if s.get_font_src_bundled() {
+        if let Some(b) = bundled.filter(|b| hit(b)) {
+            push(b, "bundled", true);
+        }
+    }
+    if s.get_font_src_system() {
+        if q.is_empty() || "system".contains(&q) || font_label(fontchain::SYSTEM).0.to_lowercase().contains(&q) {
+            push(fontchain::SYSTEM, "system", true);
+        }
+        for f in app.fonts.iter().filter(|f| Some(f.as_str()) != bundled && hit(f)) {
+            push(f, "system", true);
+        }
+    }
+    if s.get_font_src_google() {
+        for f in fontchain::GOOGLE.iter().filter(|f| hit(f)) {
+            let installed = app.fonts.iter().any(|x| x.eq_ignore_ascii_case(f));
+            push(f, "google", installed);
+        }
+    }
+    s.set_font_hits(model(v));
 }
 
 /// Turns "Use the system font" on or off; on, the font is the desktop's right away.
@@ -906,7 +1025,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
     th.accent = o("accent").then(|| hex_of(t.get_accent()));
-    th.font = Some(if s.get_font_system() { "system".into() } else { t.get_font_family().into() });
+    th.font = Some(fontchain::join(&app.x.font_chain));
     th.font_size = Some(t.get_font_size());
     th.radius = o("radius").then(|| t.get_radius());
     th.glass = o("glass").then(|| t.get_glass_alpha());
@@ -1045,11 +1164,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             }
         }
         if let Some(f) = &th.font {
-            follow_system_font(ui, f == "system");
-            if f != "system" {
-                let f = if f == theme::LEGACY_FONT { theme::default_font() } else { f.as_str() };
-                t.set_font_family(f.into());
-            }
+            app.x.font_chain = fontchain::parse(Some(f), theme::default_font(), theme::LEGACY_FONT);
+            apply_font_chain(app, ui);
         }
         if let Some(v) = th.font_size {
             t.set_font_size(v.clamp(6.0, 48.0));
@@ -1341,10 +1457,42 @@ pub fn wire(win: &AppWindow) {
     });
 
     // cursor and sharing
-    s.on_caret_changed(|| save_soon(&ui()));
+    s.on_caret_changed(|| {
+        let ui = ui();
+        bump_rev(&ui);
+        save_soon(&ui);
+    });
+    s.on_caret_differs(|key, _| caret_differs(&ui(), &key));
+    s.on_caret_reset_key(|key| {
+        let ui = ui();
+        caret_reset_key(&ui, &key);
+        save_soon(&ui);
+    });
+    // asked while drawing; never inside another `with_app`, but don't panic if it ever is
+    s.on_theme_overridden(|key, _| {
+        APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|app| app.x.overrides.contains(key.as_str()))).unwrap_or(false))
+    });
+    s.on_theme_reset_key(|key| {
+        with_app(|app, ui| {
+            if app.x.overrides.remove(key.as_str()) {
+                let p = collect(app, ui);
+                apply_prefs(app, ui, &p, Sections { theme: true, cursor: false, vim: false, layout: false }, false);
+                crate::backdrop::request_soon(ui);
+                store_prefs(app, ui);
+            }
+        })
+    });
+    s.on_export_cursor(|| {
+        with_app(|app, ui| {
+            let code = prefs::share_code(&collect(app, ui), Sections { theme: false, cursor: true, vim: false, layout: false });
+            copy_text(ui, &code);
+            code.into()
+        })
+    });
     s.on_theme_touched(|k| {
         with_app(|app, ui| {
             app.x.overrides.insert(k.to_string());
+            bump_rev(ui);
             // the tint is drawn live; only the blur itself needs work
             match k.as_str() {
                 "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
@@ -1399,6 +1547,21 @@ pub fn wire(win: &AppWindow) {
     });
     s.on_import_cursor(|code| {
         with_app(|app, ui| {
+            // a Zeux code: only its cursor settings
+            if code.trim().starts_with("ZEUX1.") {
+                let text = match prefs::read_share_code(&code) {
+                    Ok(t) => t,
+                    Err(e) => return e.into(),
+                };
+                let mut p = collect(app, ui);
+                let seen = p.merge_text(&text);
+                if !seen.cursor {
+                    return "That code has no cursor settings.".into();
+                }
+                caret_to_ui(ui, &p.caret);
+                store_prefs(app, ui);
+                return "Imported the cursor settings.".into();
+            }
             let dark = ui.global::<Theme>().get_dark();
             match prefs::import_cursor_smith(&code, &caret_from_ui(ui), dark) {
                 Ok((c, name)) => {

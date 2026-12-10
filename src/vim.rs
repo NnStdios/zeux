@@ -681,6 +681,7 @@ pub struct Vim {
     last_search: Option<(String, bool)>,
     pub hlsearch: bool,
     last_visual: Option<(usize, usize)>,
+    last_area: Option<Area>,
     last_insert: usize,
     recording: Option<(char, Vec<Tok>)>,
     last_macro: Option<char>,
@@ -745,6 +746,7 @@ impl Default for Vim {
             last_search: None,
             hlsearch: false,
             last_visual: None,
+            last_area: None,
             last_insert: 0,
             recording: None,
             last_macro: None,
@@ -1424,7 +1426,7 @@ impl Vim {
             Mode::Insert => Mode::Insert,
             Mode::Visual | Mode::VisualLine | Mode::VisualBlock if kind != ':' => self.mode,
             Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
-                self.last_visual = Some(self.visual_bounds());
+                self.remember_visual();
                 self.cmd_vis = Some(self.mode);
                 Mode::Normal
             }
@@ -1535,9 +1537,8 @@ impl Vim {
         }
         let pat = self.cmd.clone();
         let fwd = self.cmd_kind == '/';
-        if let Some(q) = self.find_pattern(&pat, self.cmd_origin, fwd, false) {
-            let len = Self::pattern_len(&pat);
-            self.inc = Some((q, (q + len).min(self.b.len())));
+        if let Some((q, e)) = self.find_pattern(&pat, self.cmd_origin, fwd, false) {
+            self.inc = Some((q, e.max(q + 1).min(self.b.len())));
         }
     }
 
@@ -1574,72 +1575,66 @@ impl Vim {
         self.last_search = Some((pat.clone(), fwd));
         self.hlsearch = true;
         self.cur = self.cmd_origin;
-        if let Some(q) = self.find_pattern(&pat, self.cur, fwd, true) {
+        if let Some((q, _)) = self.find_pattern(&pat, self.cur, fwd, true) {
             self.cur = q;
         }
     }
 
     // ---- search ----
 
-    /// Length in chars of what a pattern matches (its text without `\<` `\>` `\c`).
-    fn pattern_len(pat: &str) -> usize {
-        pat.replace("\\<", "").replace("\\>", "").replace("\\c", "").replace("\\C", "").chars().count()
-    }
-
-    /// Literal search (`\<` `\>` word bounds, `\c` `\C` case; ignorecase / smartcase).
-    /// From `from` (not at it), wrapping around. `report`: say "not found" / "hit BOTTOM".
-    fn find_pattern(&mut self, pat: &str, from: usize, fwd: bool, report: bool) -> Option<usize> {
-        let (mut p, mut ic_force) = (pat.to_string(), None);
-        if p.contains("\\c") {
-            ic_force = Some(true);
-        } else if p.contains("\\C") {
-            ic_force = Some(false);
-        }
-        p = p.replace("\\c", "").replace("\\C", "");
-        let wstart = p.starts_with("\\<");
-        let wend = p.ends_with("\\>");
-        let p = p.trim_start_matches("\\<").trim_end_matches("\\>").to_string();
-        if p.is_empty() {
-            return None;
-        }
-        let ic = ic_force.unwrap_or(self.opts.ignorecase && !(self.opts.smartcase && p.chars().any(|c| c.is_uppercase())));
-        let low = |c: char| if ic { c.to_lowercase().next().unwrap_or(c) } else { c };
-        let needle: Vec<char> = p.chars().map(low).collect();
-        let hay: Vec<char> = self.b.iter().map(|&c| low(c)).collect();
-        let n = hay.len();
-        let k = needle.len();
-        if k > n {
-            if report {
-                self.message = format!("E486: Pattern not found: {pat}");
+    /// Search (Vim patterns, src/vimre.rs; ignorecase / smartcase). From `from` (not at it),
+    /// wrapping around. Returns the match's (start, end) in chars. `report`: say "not found" /
+    /// "hit BOTTOM", or what is wrong with the pattern.
+    fn find_pattern(&mut self, pat: &str, from: usize, fwd: bool, report: bool) -> Option<(usize, usize)> {
+        let re = match self.compile_pat(pat, None) {
+            Ok(r) => r,
+            Err(e) => {
+                if report {
+                    self.message = e;
+                }
+                return None;
             }
-            return None;
+        };
+        let text: String = self.b.iter().collect();
+        // char offset of each byte offset that starts a char
+        let mut at = vec![0usize; text.len() + 1];
+        for (ci, (bi, _)) in text.char_indices().enumerate() {
+            at[bi] = ci;
         }
-        let is_kw = |c: char| c.is_alphanumeric() || c == '_';
-        let at = |i: usize| {
-            hay[i..i + k] == needle[..]
-                && (!wstart || i == 0 || !is_kw(hay[i - 1]))
-                && (!wend || i + k >= n || !is_kw(hay[i + k]))
-        };
-        let last = n - k;
-        let order: Vec<usize> = if fwd {
-            let start = from + 1;
-            (start..=last).chain(if self.opts.wrapscan { 0..start.min(last + 1) } else { 0..0 }).collect()
+        at[text.len()] = self.b.len();
+        let area = self.last_area;
+        let mut all: Vec<(usize, usize)> = Vec::new();
+        for c in re.captures(&text) {
+            let (s, e) = crate::vimre::Pat::span(&c);
+            let (cs, ce) = (at[s], at[e]);
+            let inside = |p: usize| area.is_some_and(|a| a.inside(&self.b, p));
+            if (re.vis_start && !inside(cs)) || (re.vis_end && !(ce > cs && inside(ce - 1))) {
+                continue;
+            }
+            all.push((cs, ce));
+            if all.len() > 100_000 {
+                break;
+            }
+        }
+        let pick = if fwd {
+            all.iter().find(|m| m.0 > from).or(if self.opts.wrapscan { all.first() } else { None })
         } else {
-            let start = from.min(last + 1);
-            (0..start).rev().chain(if self.opts.wrapscan { (start..=last).rev().collect::<Vec<_>>() } else { vec![] }).collect()
+            all.iter().rev().find(|m| m.0 < from).or(if self.opts.wrapscan { all.last() } else { None })
         };
-        for i in order {
-            if i <= last && at(i) {
-                if report && ((fwd && i <= from) || (!fwd && i >= from)) {
+        match pick.copied() {
+            Some(m) => {
+                if report && ((fwd && m.0 <= from) || (!fwd && m.0 >= from)) {
                     self.message = if fwd { "search hit BOTTOM, continuing at TOP".into() } else { "search hit TOP, continuing at BOTTOM".into() };
                 }
-                return Some(i);
+                Some(m)
+            }
+            None => {
+                if report {
+                    self.message = format!("E486: Pattern not found: {pat}");
+                }
+                None
             }
         }
-        if report {
-            self.message = format!("E486: Pattern not found: {pat}");
-        }
-        None
     }
 
     fn word_under_cursor(&self) -> Option<String> {
@@ -1705,8 +1700,20 @@ impl Vim {
         }
     }
 
-    fn leave_visual(&mut self) {
+    /// Keeps the visual area for `'<` `'>` and `\%V`.
+    fn remember_visual(&mut self) {
         self.last_visual = Some(self.visual_bounds());
+        self.last_area = Some(if self.mode == Mode::VisualBlock {
+            let (l0, l1, c0, c1, dollar) = self.block_rect();
+            Area::Block(l0, l1, c0, c1, dollar)
+        } else {
+            let (a, z) = self.visual_bounds();
+            Area::Chars(a, z)
+        });
+    }
+
+    fn leave_visual(&mut self) {
+        self.remember_visual();
         self.mode = Mode::Normal;
         self.cur = clamp_normal(&self.b, self.cur);
     }
@@ -2535,7 +2542,7 @@ impl Vim {
                 let mut q = p;
                 for _ in 0..count {
                     match self.find_pattern(&pat, q, fwd, true) {
-                        Some(x) => q = x,
+                        Some((x, _)) => q = x,
                         None => return M::Invalid,
                     }
                 }
@@ -2554,7 +2561,7 @@ impl Vim {
                 }
                 for _ in 0..count {
                     match self.find_pattern(&pat, q, fwd, true) {
-                        Some(x) => q = x,
+                        Some((x, _)) => q = x,
                         None => return M::Invalid,
                     }
                 }
@@ -3225,24 +3232,19 @@ impl Vim {
         }
     }
 
-    /// Reads a `:s` pattern and its flags. None: nothing to look for.
-    fn sub_spec(&self, pat: &str, rep: Option<String>, flags: &str) -> Option<SubSpec> {
-        let ic = if flags.contains('I') {
-            false
-        } else {
-            flags.contains('i')
-                || pat.contains("\\c")
-                || (self.opts.ignorecase && !(self.opts.smartcase && pat.chars().any(|c| c.is_uppercase())))
-        };
-        let needle: Vec<char> = pat.replace("\\<", "").replace("\\>", "").replace("\\c", "").replace("\\C", "").chars().collect();
-        (!needle.is_empty()).then(|| SubSpec {
-            needle,
-            rep,
-            global: flags.contains('g'),
-            ic,
-            wstart: pat.contains("\\<"),
-            wend: pat.contains("\\>"),
-        })
+    /// Reads a `:s` pattern and its flags.
+    fn sub_spec(&self, pat: &str, rep: Option<String>, flags: &str) -> Result<SubSpec, String> {
+        let force = if flags.contains('I') { Some(false) } else if flags.contains('i') { Some(true) } else { None };
+        Ok(SubSpec { pat: self.compile_pat(pat, force)?, rep, global: flags.contains('g') })
+    }
+
+    /// A Vim pattern compiled for this buffer's options (ignorecase, smartcase).
+    fn compile_pat(&self, pat: &str, force_ic: Option<bool>) -> Result<crate::vimre::Pat, String> {
+        if pat.is_empty() {
+            return Err("E35: No previous regular expression".into());
+        }
+        let ic = force_ic.unwrap_or(self.opts.ignorecase && !(self.opts.smartcase && crate::vimre::has_upper(pat)));
+        crate::vimre::compile(pat, ic)
     }
 
     /// The `:s` being typed, run on a copy of the text (Neovim's `inccommand`): before the
@@ -3261,10 +3263,10 @@ impl Vim {
         let parts = split_sub(it.as_str(), delim);
         let pat = if parts[0].is_empty() { self.last_search.as_ref().map(|s| s.0.clone()).unwrap_or_default() } else { parts[0].clone() };
         let flags = parts.get(2).map(|s| s.as_str()).unwrap_or("");
-        let sp = self.sub_spec(&pat, parts.get(1).cloned(), flags)?;
+        let sp = self.sub_spec(&pat, parts.get(1).cloned(), flags).ok()?;
         let cur_line = line_no(&self.b, self.cur.min(self.b.len()));
         let (l0, l1) = range.unwrap_or((cur_line, cur_line));
-        let (text, hits) = sub_run(&self.b, l0, l1, &sp);
+        let (text, hits) = sub_run(&self.b, l0, l1, &sp, self.last_area.as_ref());
         Some(SubPreview { rep: sp.rep.is_some(), text, hits })
     }
 
@@ -3284,9 +3286,15 @@ impl Vim {
         }
         let rep = parts.get(1).cloned().unwrap_or_default();
         let flags = parts.get(2).cloned().unwrap_or_default();
-        let Some(sp) = self.sub_spec(&pat, Some(rep), &flags) else { return };
+        let sp = match self.sub_spec(&pat, Some(rep), &flags) {
+            Ok(sp) => sp,
+            Err(e) => {
+                self.message = e;
+                return;
+            }
+        };
         self.last_search = Some((pat.clone(), true));
-        let (text, hits) = sub_run(&self.b, l0, l1, &sp);
+        let (text, hits) = sub_run(&self.b, l0, l1, &sp, self.last_area.as_ref());
         if hits.is_empty() {
             self.message = format!("E486: Pattern not found: {pat}");
             return;
@@ -3671,13 +3679,32 @@ impl Vim {
 /// `pat/rep/flags` of a `:s` (after its delimiter), `\\delim` unescaped.
 /// What a `:s` looks for and puts in.
 struct SubSpec {
-    needle: Vec<char>,
+    pat: crate::vimre::Pat,
     /// None: only the pattern is typed so far
     rep: Option<String>,
     global: bool,
-    ic: bool,
-    wstart: bool,
-    wend: bool,
+}
+
+/// The last visual area, for `\%V`.
+#[derive(Clone, Copy, Debug)]
+enum Area {
+    /// first and last char (inclusive)
+    Chars(usize, usize),
+    /// lines, columns (end exclusive), to the line ends (`$`)
+    Block(usize, usize, usize, usize, bool),
+}
+
+impl Area {
+    fn inside(&self, b: &[char], p: usize) -> bool {
+        match *self {
+            Area::Chars(s, e) => p >= s && p <= e,
+            Area::Block(l0, l1, c0, c1, dollar) => {
+                let l = line_no(b, p.min(b.len()));
+                let c = p - ls(b, p.min(b.len()));
+                l >= l0 && l <= l1 && c >= c0 && (dollar || c < c1)
+            }
+        }
+    }
 }
 
 /// A `:s` being typed, run on a copy of the text.
@@ -3690,37 +3717,40 @@ struct SubPreview {
 }
 
 /// Runs a `:s` over lines `l0..=l1`: the new text and where each match went.
-fn sub_run(b: &[char], l0: usize, l1: usize, sp: &SubSpec) -> (Vec<char>, Vec<(usize, usize, usize, usize)>) {
-    let low = |c: char| if sp.ic { c.to_lowercase().next().unwrap_or(c) } else { c };
-    let is_kw = |c: char| c.is_alphanumeric() || c == '_';
-    let k = sp.needle.len();
+fn sub_run(b: &[char], l0: usize, l1: usize, sp: &SubSpec, area: Option<&Area>) -> (Vec<char>, Vec<(usize, usize, usize, usize)>) {
     let mut out: Vec<char> = Vec::with_capacity(b.len());
     let mut hits = Vec::new();
     let mut s = line_start_n(b, l0);
     out.extend_from_slice(&b[..s]);
     for _ in l0..=l1.min(last_line(b)) {
         let e = le(b, s);
-        let line = &b[s..e];
-        let (mut i, mut hit) = (0, false);
-        while i < line.len() {
-            let m = k > 0
-                && (sp.global || !hit)
-                && hits.len() < 10_000
-                && i + k <= line.len()
-                && line[i..i + k].iter().map(|&c| low(c)).eq(sp.needle.iter().map(|&c| low(c)))
-                && (!sp.wstart || i == 0 || !is_kw(line[i - 1]))
-                && (!sp.wend || i + k >= line.len() || !is_kw(line[i + k]));
-            if m {
-                let ns = out.len();
-                out.extend(expand_rep(sp.rep.as_deref().unwrap_or(""), &line[i..i + k]));
-                hits.push((s + i, s + i + k, ns, out.len()));
-                i += k;
-                hit = true;
-            } else {
-                out.push(line[i]);
-                i += 1;
+        let line: String = b[s..e].iter().collect();
+        // byte offset -> char offset in this line
+        let ch = |byte: usize| line[..byte].chars().count();
+        let mut last = 0;
+        for c in sp.pat.captures(&line) {
+            if hits.len() >= 10_000 {
+                break;
+            }
+            let (ms, me) = crate::vimre::Pat::span(&c);
+            if ms < last {
+                continue;
+            }
+            let (cs, ce) = (s + ch(ms), s + ch(me));
+            let ok_area = |p: usize| area.is_some_and(|a| a.inside(b, p));
+            if (sp.pat.vis_start && !ok_area(cs)) || (sp.pat.vis_end && !(ce > cs && ok_area(ce - 1))) {
+                continue;
+            }
+            out.extend(line[last..ms].chars());
+            let ns = out.len();
+            out.extend(crate::vimre::expand(sp.rep.as_deref().unwrap_or(""), &c).chars());
+            hits.push((cs, ce, ns, out.len()));
+            last = me;
+            if !sp.global {
+                break;
             }
         }
+        out.extend(line[last..].chars());
         s = e;
         if s < b.len() {
             out.push(b[s]);
@@ -3731,25 +3761,6 @@ fn sub_run(b: &[char], l0: usize, l1: usize, sp: &SubSpec) -> (Vec<char>, Vec<(u
     }
     out.extend_from_slice(&b[s.min(b.len())..]);
     (out, hits)
-}
-
-/// A `:s` replacement for one match: `&` is the match, `\n` a line break, `\t` a tab.
-fn expand_rep(rep: &str, matched: &[char]) -> Vec<char> {
-    let mut out = Vec::new();
-    let mut chars = rep.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '&' => out.extend_from_slice(matched),
-            '\\' => match chars.next() {
-                Some('n') | Some('r') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some(o) => out.push(o),
-                None => out.push('\\'),
-            },
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 /// A position in the text before a `:s` preview, in the preview.
@@ -4117,6 +4128,43 @@ mod tests {
             key(&mut v, &mut t, &mut c, &mut a, k);
         }
         assert_eq!(t, "add\nbod dd");
+    }
+
+    #[test]
+    fn patterns_and_visual_area() {
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        // \%V: only inside the block (columns 1-2 of both lines)
+        let (mut t, mut c, mut a) = ("aaaa\naaaa".to_string(), 0, 0);
+        for k in ["l", "C-v", "j", "l", ":"] {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        for k in "s/\\%Va/d/g".chars() {
+            key(&mut v, &mut t, &mut c, &mut a, &k.to_string());
+        }
+        key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert_eq!(t, "adda\nadda");
+        // groups and case in the replacement
+        let (mut t, mut c, mut a) = ("hello world".to_string(), 0, 0);
+        for k in ":s/\\(\\w\\+\\) \\(\\w\\+\\)/\\u\\2 \\1/".chars() {
+            key(&mut v, &mut t, &mut c, &mut a, &k.to_string());
+        }
+        key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert_eq!(t, "World hello");
+        // a regex search
+        let (mut t, mut c, mut a) = ("ab 12 cd 345".to_string(), 0, 0);
+        for k in ["/", "\\", "d", "\\", "+", "CR", "n"] {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        assert_eq!(c, 9);
+        // a bad pattern says so and changes nothing
+        let (mut t, mut c, mut a) = ("abc".to_string(), 0, 0);
+        for k in ":s/\\(a/x/".chars() {
+            key(&mut v, &mut t, &mut c, &mut a, &k.to_string());
+        }
+        assert_eq!(t, "abc");
+        let o = key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert!(o.message.starts_with("E54"), "{}", o.message);
     }
 
     #[test]

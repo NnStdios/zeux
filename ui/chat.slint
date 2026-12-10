@@ -1177,16 +1177,31 @@ export component ChatPanel inherits Glass {
                             icon-size: 20px;
                             y: parent.height - self.height - 7px;
                         }
-                        // the text: grows with its lines (Shift+Enter) up to 8, then scrolls
+                        // the text: grows smoothly with its lines (Shift+Enter) up to 40 % of the
+                        // window's height, then scrolls inside
                         box := Rectangle {
                             horizontal-stretch: 1;
                             property <length> line-h: input.font-size * 1.36;
-                            property <length> max-h: self.line-h * 8 + 16px;
+                            property <length> max-h: max(self.line-h * 8 + 16px, Theme.win-h * 0.4);
                             property <length> want: max(36px, input.preferred-height + 16px);
                             height: min(self.want, self.max-h);
+                            animate height { duration: Theme.animations ? 140ms : 0ms; easing: ease-out; }
                             clip: true;
-                            // keeps the caret's line in view
-                            property <length> scroll: max(0px, min(self.want - self.height, root.caret-y + self.line-h + 8px - self.height));
+                            // keeps the caret's line in view, moving only when it would leave it
+                            // (up as well as down)
+                            in-out property <length> scroll;
+                            function keep() {
+                                let top = root.caret-y;
+                                let bottom = root.caret-y + self.line-h + 16px;
+                                if (top < self.scroll) {
+                                    self.scroll = top;
+                                } else if (bottom - self.scroll > self.height) {
+                                    self.scroll = bottom - self.height;
+                                }
+                                self.scroll = max(0px, min(self.want - self.height, self.scroll));
+                            }
+                            changed height => { self.keep(); }
+                            changed want => { self.keep(); }
                             VimMarks {
                                 x: input.x;
                                 y: input.y;
@@ -1204,6 +1219,9 @@ export component ChatPanel inherits Glass {
                                 x: 6px;
                                 y: 8px - box.scroll;
                                 width: parent.width - 12px;
+                                // all of its lines, always: the box scrolls it (a shorter field cut
+                                // the lines below off and lost the caret)
+                                height: self.preferred-height;
                                 text <=> AppState.draft;
                                 single-line: false;
                                 wrap: word-wrap;
@@ -1215,6 +1233,7 @@ export component ChatPanel inherits Glass {
                                 cursor-position-changed(pos) => {
                                     root.caret-x = pos.x;
                                     root.caret-y = pos.y;
+                                    box.keep();
                                     caret.wake();
                                 }
                                 changed has-focus => {
@@ -1249,7 +1268,11 @@ export component ChatPanel inherits Glass {
                                     AppState.vim-pending = r.pending;
                                     AppState.vim-cmdline = r.cmdline;
                                     AppState.vim-recording = r.recording;
-                                    root.vim-marks = r.marks;
+                                    // a key vim leaves alone (Shift, before the : it makes) keeps
+                                    // what is drawn: a block, a :s preview
+                                    if (r.handled) {
+                                        root.vim-marks = r.marks;
+                                    }
                                     if (r.message != "" || r.handled) {
                                         AppState.vim-message = r.message;
                                     }

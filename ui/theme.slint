@@ -208,9 +208,11 @@ export global Caret {
     in-out property <bool> rounded: true;
     // corner radius when rounded (up to half the caret's width or height)
     in-out property <length> radius: 3px;
-    // how strong the glow is (0..1, 0: none) and how far it reaches
-    in-out property <float> glow-strength: 0;
+    in-out property <bool> glow: false;
+    // how strong the glow is (0..1), how far it reaches, how fast it fades (an exponent)
+    in-out property <float> glow-strength: 0.8;
     in-out property <length> glow-size: 10px;
+    in-out property <float> glow-falloff: 1;
     // the caret's own color, or glow-color
     in-out property <bool> glow-use-caret: true;
     in-out property <color> glow-color: #56d8f5;
@@ -253,6 +255,15 @@ export global Caret {
     in-out property <bool> unfocused-outline: true;
 }
 
+// a spot of glow along the caret's trail while it moves (src/caret.rs)
+export struct CaretGlow {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    alpha: float,
+}
+
 export struct CaretParticle {
     x: float,
     y: float,
@@ -286,6 +297,7 @@ export global CaretFx {
     // the same quad as an SVG path, corners rounded like the resting caret's
     in-out property <string> quad-path;
     in-out property <[CaretParticle]> particles;
+    in-out property <[CaretGlow]> glows;
     in-out property <bool> ring-on;
     in-out property <bool> ring-round;
     in-out property <float> ring-x;

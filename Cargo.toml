@@ -27,6 +27,8 @@ miniz_oxide = "0.9"
 # Copy and save images from the image viewer. arboard is what Slint itself uses for text.
 arboard = { version = "3.7", default-features = false, features = ["image-data"] }
 png = "0.18"
+# Vim search patterns (src/vimre.rs); already in the tree.
+regex = "1"
 
 # Windows only: the instant-start snapshot window (src/splash.rs). Same version winit already uses.
 # Linux: load fontconfig at run time like Wayland/X11/EGL already are, so the binary needs no
