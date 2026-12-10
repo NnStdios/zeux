@@ -1277,9 +1277,9 @@ fn wire_callbacks(win: &AppWindow) {
             st(ui).set_fonts_filtered(model(v));
         })
     });
-    s.on_set_glass(|v| with_app(|_, ui| ui.global::<Theme>().set_glass_alpha(0.02 + v * v * 0.6)));
-    s.on_set_radius(|v| with_app(|_, ui| ui.global::<Theme>().set_radius((v * 24.0).round())));
-    s.on_set_font_size(|v| with_app(|_, ui| ui.global::<Theme>().set_font_size((11.0 + v * 8.0).round())));
+    s.on_set_glass(|v| with_app(|_, ui| ui.global::<Theme>().set_glass_alpha(v.clamp(0.0, 1.0))));
+    s.on_set_radius(|v| with_app(|_, ui| ui.global::<Theme>().set_radius(v.round().clamp(0.0, 200.0))));
+    s.on_set_font_size(|v| with_app(|_, ui| ui.global::<Theme>().set_font_size(v.round().clamp(6.0, 48.0))));
     s.on_reload_themes(|| {
         let user = theme::load_user_themes();
         add_user_themes(&ui(), user);

@@ -1,11 +1,16 @@
-//! Blurred popovers (`popup_style = "blur"` in a theme). Slint has no backdrop filter, so when
-//! a popover opens we take a snapshot of the window without popovers, blur it on the CPU and
-//! give it to the popovers as an image they show behind their tint. It is a still image: what
-//! changes behind a popover while it is open shows up at the next snapshot (opening another
-//! popover, a theme change, a resize). The default style, xray, needs none of this.
+//! Snapshots of the app behind popovers. Slint has no backdrop filter and can't cut holes,
+//! so we take a snapshot of the window without popovers and let them draw it:
 //!
-//! The snapshot is kept, so changing the blur size or passes only blurs it again (debounced);
-//! the tint is drawn live by the popovers and never needs a new one.
+//! - `popup_style = "blur"`: blurred on the CPU, shown behind a popover's tint.
+//! - xray on a see-through window, while Settings or Add account is open: the app around the
+//!   dialog is drawn from the snapshot (without the window background and title bar) and the
+//!   live app is hidden, so the dialog shows the real window background and nothing else.
+//!
+//! Either is a still image: what changes in the app while the dialog is open shows up at the
+//! next snapshot (a theme setting, a resize, opening another popover). The capture always shows
+//! the whole app, whatever the popovers were doing to it a moment ago.
+//!
+//! The blur snapshot is kept, so changing the blur size or passes only blurs it again.
 
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer};
 use std::cell::{Cell, RefCell};
@@ -13,23 +18,49 @@ use std::time::Duration;
 
 use crate::{AppWindow, Theme};
 
-thread_local! {
-    static PENDING: Cell<bool> = const { Cell::new(false) };
-    static SHOT: RefCell<Option<(SharedPixelBuffer<Rgba8Pixel>, f32)>> = const { RefCell::new(None) };
-    static REBLUR: RefCell<Option<Timer>> = const { RefCell::new(None) };
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Blur,
+    Xray,
 }
 
-fn wanted(ui: &AppWindow) -> bool {
+struct Shot {
+    px: SharedPixelBuffer<Rgba8Pixel>,
+    scale: f32,
+    kind: Kind,
+}
+
+thread_local! {
+    static PENDING: Cell<bool> = const { Cell::new(false) };
+    static SHOT: RefCell<Option<Shot>> = const { RefCell::new(None) };
+    static REBLUR: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    static SOON: RefCell<Option<Timer>> = const { RefCell::new(None) };
+}
+
+fn wanted(ui: &AppWindow) -> Option<Kind> {
     let t = ui.global::<Theme>();
-    t.get_popup_style() == "blur" && t.get_popup_blur() > 0.0
+    if t.get_xray_dialog() {
+        Some(Kind::Xray)
+    } else if t.get_popup_style() == "blur" && t.get_popup_blur() > 0.0 {
+        Some(Kind::Blur)
+    } else {
+        None
+    }
+}
+
+fn clear(ui: &AppWindow) {
+    let t = ui.global::<Theme>();
+    t.set_backdrop_on(false);
+    t.set_shot_on(false);
+    t.set_shot(Image::default());
+    t.set_backdrop(Image::default());
+    SHOT.with(|s| s.borrow_mut().take());
 }
 
 /// Takes a new snapshot soon (once per event loop turn, however often it is asked).
 pub fn request(ui: &AppWindow) {
-    if !wanted(ui) {
-        ui.global::<Theme>().set_backdrop_on(false);
-        SHOT.with(|s| s.borrow_mut().take());
-        return;
+    if wanted(ui).is_none() {
+        return clear(ui);
     }
     if PENDING.with(|p| p.replace(true)) {
         return;
@@ -43,9 +74,26 @@ pub fn request(ui: &AppWindow) {
     });
 }
 
+/// Something in the app's look changed (a theme setting): a new snapshot once it rests a moment.
+pub fn request_soon(ui: &AppWindow) {
+    if wanted(ui).is_none() {
+        return clear(ui);
+    }
+    let weak = ui.as_weak();
+    SOON.with(|r| {
+        let mut r = r.borrow_mut();
+        let t = r.get_or_insert_with(Timer::default);
+        t.start(slint::TimerMode::SingleShot, Duration::from_millis(120), move || {
+            if let Some(ui) = weak.upgrade() {
+                request(&ui);
+            }
+        });
+    });
+}
+
 /// The blur size or passes changed: blur the kept snapshot again, once the slider rests a moment.
 pub fn reblur_soon(ui: &AppWindow) {
-    if !wanted(ui) {
+    if wanted(ui) != Some(Kind::Blur) {
         return request(ui);
     }
     let weak = ui.as_weak();
@@ -54,7 +102,7 @@ pub fn reblur_soon(ui: &AppWindow) {
         let t = r.get_or_insert_with(Timer::default);
         t.start(slint::TimerMode::SingleShot, Duration::from_millis(90), move || {
             let Some(ui) = weak.upgrade() else { return };
-            if SHOT.with(|s| s.borrow().is_some()) {
+            if SHOT.with(|s| s.borrow().as_ref().is_some_and(|s| s.kind == Kind::Blur)) {
                 show(&ui);
             } else {
                 refresh(&ui);
@@ -64,20 +112,19 @@ pub fn reblur_soon(ui: &AppWindow) {
 }
 
 fn refresh(ui: &AppWindow) {
-    if !wanted(ui) {
-        ui.global::<Theme>().set_backdrop_on(false);
-        return;
-    }
+    let Some(kind) = wanted(ui) else { return clear(ui) };
     let t = ui.global::<Theme>();
     t.set_capturing(true);
+    t.set_capture_shell(kind == Kind::Xray);
     let shot = ui.window().take_snapshot();
     t.set_capturing(false);
+    t.set_capture_shell(false);
     match shot {
-        Ok(shot) => {
-            SHOT.with(|s| *s.borrow_mut() = Some((shot, ui.window().scale_factor())));
+        Ok(px) => {
+            SHOT.with(|s| *s.borrow_mut() = Some(Shot { px, scale: ui.window().scale_factor(), kind }));
             show(ui);
         }
-        Err(_) => t.set_backdrop_on(false),
+        Err(_) => clear(ui),
     }
     // the snapshot frame showed no popovers: draw again with them
     ui.window().request_redraw();
@@ -85,16 +132,28 @@ fn refresh(ui: &AppWindow) {
 
 fn show(ui: &AppWindow) {
     let t = ui.global::<Theme>();
-    let radius = t.get_popup_blur();
-    let passes = t.get_popup_blur_passes().clamp(1, 6) as usize;
     SHOT.with(|s| {
         let s = s.borrow();
-        let Some((shot, scale)) = s.as_ref() else { return };
-        let (w, h) = (shot.width(), shot.height());
-        t.set_backdrop(Image::from_rgba8(blur(shot, radius * scale, passes)));
-        t.set_backdrop_width(w as f32 / scale);
-        t.set_backdrop_height(h as f32 / scale);
-        t.set_backdrop_on(true);
+        let Some(shot) = s.as_ref() else { return };
+        let (w, h) = (shot.px.width() as f32 / shot.scale, shot.px.height() as f32 / shot.scale);
+        match shot.kind {
+            Kind::Xray => {
+                t.set_backdrop_on(false);
+                t.set_shot(Image::from_rgba8(shot.px.clone()));
+                t.set_shot_width(w);
+                t.set_shot_height(h);
+                t.set_shot_on(true);
+            }
+            Kind::Blur => {
+                let radius = t.get_popup_blur();
+                let passes = t.get_popup_blur_passes().clamp(1, 12) as usize;
+                t.set_shot_on(false);
+                t.set_backdrop(Image::from_rgba8(blur(&shot.px, radius * shot.scale, passes)));
+                t.set_backdrop_width(w);
+                t.set_backdrop_height(h);
+                t.set_backdrop_on(true);
+            }
+        }
     });
 }
 

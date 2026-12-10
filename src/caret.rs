@@ -104,8 +104,10 @@ struct Corner {
     sy: Spring,
     /// how long this corner's current move takes
     len: f32,
-    /// 0 = trails the most … 3 = leads
+    /// 0 = trails the most … 3 = leads; corners that face the travel equally share a rank
     rank: usize,
+    /// how much this corner faces the way it travels (−1 … 1)
+    align: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -212,6 +214,7 @@ struct Settings {
     zeta: f32,
     taper: f32,
     max_len: f32,
+    rounded: bool,
     animate_typing: bool,
     vfx: String,
     lifetime: f32,
@@ -233,6 +236,7 @@ fn settings(ui: &AppWindow) -> Settings {
         zeta: 1.0 - 0.8 * c.get_bounce().clamp(0.0, 1.0),
         taper: c.get_taper().clamp(0.0, 1.0),
         max_len: c.get_smear_max().max(0.0),
+        rounded: c.get_rounded(),
         animate_typing: c.get_animate_typing(),
         vfx: if anims { c.get_vfx().to_string() } else { "none".into() },
         lifetime: (c.get_vfx_lifetime() as f32 / 1000.0).max(0.05),
@@ -311,21 +315,24 @@ fn target(ui: &AppWindow, id: i32, t: V, ts: V, char_w: f32) {
 }
 
 /// Points every corner's spring at its new goal. Corners facing the way it goes lead (short),
-/// the ones behind trail (the full length).
+/// the ones behind trail (the full length). A corner's rank is how many corners face the travel
+/// less than it does, as in Neovide: on a straight move both back corners tie at 0 and trail
+/// together, on a diagonal the two side corners tie in the middle.
 fn aim(s: &mut State, st: &Settings, short: bool) {
-    let mut align = [(0f32, 0usize); 4];
-    for i in 0..4 {
+    let mut align = [0f32; 4];
+    for (i, a) in align.iter_mut().enumerate() {
         let c = s.corners[i];
         let travel = s.dest(&c).sub(c.pos).norm();
         let facing = c.rel.sub(V::new(0.5, 0.5)).norm();
-        align[i] = (travel.dot(facing), i);
+        *a = travel.dot(facing);
     }
-    align.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let lead = st.anim * (1.0 - st.trail);
-    for (rank, &(_, i)) in align.iter().enumerate() {
+    for i in 0..4 {
+        let rank = align.iter().filter(|&&o| o < align[i] - 0.02).count();
         let d = s.dest(&s.corners[i]);
         let c = &mut s.corners[i];
         c.rank = rank;
+        c.align = align[i];
         c.len = if short {
             st.short
         } else {
@@ -457,9 +464,11 @@ fn step(s: &mut State, st: &Settings, dt: f32) {
 fn shape(s: &State, st: &Settings) -> [V; 4] {
     let mut c = s.corners.map(|c| c.pos);
     if st.taper > 0.0 {
-        let tail: Vec<usize> = (0..4).filter(|&i| s.corners[i].rank <= 1).collect();
-        if tail.len() == 2 {
-            let (a, b) = (tail[0], tail[1]);
+        // the two corners facing the travel least
+        let mut order = [0usize, 1, 2, 3];
+        order.sort_by(|&a, &b| s.corners[a].align.partial_cmp(&s.corners[b].align).unwrap_or(std::cmp::Ordering::Equal));
+        {
+            let (a, b) = (order[0], order[1]);
             let stretch = (0..4).map(|i| s.corners[i].pos.sub(s.dest(&s.corners[i])).len()).fold(0.0, f32::max);
             let reach = (stretch / (s.ts.x.max(s.ts.y) * 3.0).max(1.0)).clamp(0.0, 1.0);
             let k = st.taper * reach * 0.9;
@@ -469,6 +478,31 @@ fn shape(s: &State, st: &Settings) -> [V; 4] {
         }
     }
     c
+}
+
+/// An SVG path of the quad with its corners rounded by `r` (as the resting caret's are): each
+/// corner becomes a curve from `r` before it to `r` after it, never more than half an edge.
+fn quad_path(c: &[V; 4], r: f32) -> String {
+    use std::fmt::Write;
+    if r <= 0.05 {
+        return format!(
+            "M {} {} L {} {} L {} {} L {} {} Z",
+            c[0].x, c[0].y, c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y
+        );
+    }
+    let mut out = String::new();
+    for i in 0..4 {
+        let p = c[i];
+        let prev = c[(i + 3) % 4];
+        let next = c[(i + 1) % 4];
+        let ra = r.min(prev.sub(p).len() / 2.0);
+        let rb = r.min(next.sub(p).len() / 2.0);
+        let a = p.add(prev.sub(p).norm().mul(ra));
+        let b = p.add(next.sub(p).norm().mul(rb));
+        let _ = write!(out, "{} {} {} Q {} {} {} {} ", if i == 0 { "M" } else { "L" }, a.x, a.y, p.x, p.y, b.x, b.y);
+    }
+    out.push('Z');
+    out
 }
 
 fn publish(ui: &AppWindow, st: &Settings) {
@@ -495,6 +529,8 @@ fn publish(ui: &AppWindow, st: &Settings) {
             fx.set_y2(c[2].y);
             fx.set_x3(c[3].x);
             fx.set_y3(c[3].y);
+            let r = if st.rounded { (s.ts.x.min(s.ts.y) / 4.0).min(3.0) } else { 0.0 };
+            fx.set_quad_path(quad_path(&c, r).into());
         }
         fx.set_moving(s.moving);
         // particles: update rows in place, grow or shrink at the end
@@ -551,6 +587,7 @@ mod tests {
             zeta: 1.0,
             taper: 0.0,
             max_len: 0.0,
+            rounded: true,
             animate_typing: true,
             vfx: "none".into(),
             lifetime: 0.5,
@@ -578,6 +615,32 @@ mod tests {
             step(s, st, 1.0 / 120.0);
             t += 1.0 / 120.0;
         }
+    }
+
+    #[test]
+    fn a_straight_move_stretches_both_back_corners_alike() {
+        let mut st = st();
+        st.trail = 0.6;
+        // right, then down: the two back corners trail together (top and bottom, left and right)
+        for to in [V::new(400.0, 0.0), V::new(0.0, 300.0), V::new(-300.0, 0.0)] {
+            let mut s = moved(&st, V::new(0.0, 0.0), to);
+            run(&mut s, &st, 0.04);
+            let (tl, tr, br, bl) = (s.corners[0].pos, s.corners[1].pos, s.corners[2].pos, s.corners[3].pos);
+            if to.y == 0.0 {
+                assert!((tl.x - bl.x).abs() < 0.01 && (tr.x - br.x).abs() < 0.01, "{to:?}: {:?}", s.corners);
+            } else {
+                assert!((tl.y - tr.y).abs() < 0.01 && (bl.y - br.y).abs() < 0.01, "{to:?}: {:?}", s.corners);
+            }
+        }
+    }
+
+    #[test]
+    fn the_stretch_is_rounded_like_the_caret() {
+        let c = [V::new(0.0, 0.0), V::new(40.0, 0.0), V::new(40.0, 18.0), V::new(0.0, 18.0)];
+        let p = quad_path(&c, 3.0);
+        assert_eq!(p.matches('Q').count(), 4, "{p}");
+        assert!(p.starts_with("M 0 3 Q 0 0 3 0"), "{p}");
+        assert!(!quad_path(&c, 0.0).contains('Q'));
     }
 
     #[test]

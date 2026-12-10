@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, Segmented, SearchField, Kbd, SmoothCaret } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -451,16 +451,16 @@ component AppearancePage inherits VerticalLayout {
             SettingRow {
                 title: "Glass opacity";
                 desc: "How 'milky' the panels are. Lower is more transparent.";
-                FSlider {
-                    width: 240px;
-                    value: sqrt(max(0, Theme.glass-alpha - 0.02) / 0.6);
-                    changed(v) => { AppState.set-glass(v); AppState.theme-touched("glass"); }
+                NumSlider {
+                    value: Theme.glass-alpha * 100;
+                    soft-min: 2; soft-max: 62; hard-min: 0; hard-max: 100; curve: 2; decimals: 1; unit: "%";
+                    changed(v) => { AppState.set-glass(v / 100); AppState.theme-touched("glass"); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Popovers";
-                desc: Theme.popup-style == "xray" ? "Xray: settings, menus and cards show the window's own background, not the app. Live and free. Behind Settings the app steps aside, so you see through the window."
+                desc: Theme.popup-style == "xray" ? "Xray: settings, menus and cards show the window's own background, not the app. Live and free. On a translucent window, Settings is see-through to the desktop while the app around it stays."
                     : Theme.popup-style == "blur" ? "Blur: a blurred snapshot of the app. Not live (it is taken when a popover opens) and it costs a little each time."
                     : "Solid: the app itself shows under the tint.";
                 Options {
@@ -477,11 +477,11 @@ component AppearancePage inherits VerticalLayout {
             SettingRow {
                 title: "Popover tint";
                 desc: Theme.popup-alpha < 0.01 ? "None: only the edge marks the popover." : "\{round(Theme.popup-alpha * 100)} % of the popover color over what is behind.";
-                FSlider {
-                    width: 240px;
-                    value: Theme.popup-alpha;
+                NumSlider {
+                    value: Theme.popup-alpha * 100;
+                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
                     changed(v) => {
-                        Theme.popup-alpha = v < 0.02 ? 0 : v;
+                        Theme.popup-alpha = v < 2 ? 0 : v / 100;
                         AppState.theme-touched("popup_alpha");
                     }
                 }
@@ -491,11 +491,11 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Blur size";
                     desc: "\{round(Theme.popup-blur)} px";
-                    FSlider {
-                        width: 240px;
-                        value: Theme.popup-blur / 80;
+                    NumSlider {
+                        value: Theme.popup-blur;
+                        soft-min: 0; soft-max: 80; hard-min: 0; hard-max: 400; step: 1; unit: "px";
                         changed(v) => {
-                            Theme.popup-blur = round(v * 80);
+                            Theme.popup-blur = round(v);
                             AppState.theme-touched("popup_blur");
                         }
                     }
@@ -504,12 +504,12 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Blur passes";
                     desc: Theme.popup-blur-passes + (Theme.popup-blur-passes == 1 ? " pass: boxy." : " passes. More is smoother.");
-                    FSlider {
-                        width: 240px;
-                        value: (Theme.popup-blur-passes - 1) / 5;
+                    NumSlider {
+                        value: Theme.popup-blur-passes;
+                        soft-min: 1; soft-max: 6; hard-min: 1; hard-max: 12; step: 1;
                         changed(v) => {
-                            if (round(1 + v * 5) != Theme.popup-blur-passes) {
-                                Theme.popup-blur-passes = round(1 + v * 5);
+                            if (round(v) != Theme.popup-blur-passes) {
+                                Theme.popup-blur-passes = round(v);
                                 AppState.theme-touched("popup_blur_passes");
                             }
                         }
@@ -522,20 +522,20 @@ component AppearancePage inherits VerticalLayout {
                 desc: Theme.translucent
                     ? "How much of the theme color covers the blurred desktop. Lower is clearer glass."
                     : "Only with a translucent window (below).";
-                FSlider {
-                    width: 240px;
+                NumSlider {
                     enabled: Theme.translucent;
-                    value: Theme.window-alpha;
-                    changed(v) => { Theme.window-alpha = v; AppState.theme-touched("window_alpha"); }
+                    value: Theme.window-alpha * 100;
+                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                    changed(v) => { Theme.window-alpha = v / 100; AppState.theme-touched("window_alpha"); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Corner radius";
                 desc: "\{round(Theme.radius / 1px)} px";
-                FSlider {
-                    width: 240px;
-                    value: Theme.radius / 24px;
+                NumSlider {
+                    value: Theme.radius / 1px;
+                    soft-min: 0; soft-max: 24; hard-min: 0; hard-max: 200; step: 1; unit: "px";
                     changed(v) => { AppState.set-radius(v); AppState.theme-touched("radius"); }
                 }
             }
@@ -543,12 +543,11 @@ component AppearancePage inherits VerticalLayout {
             SettingRow {
                 title: "Corner shape";
                 desc: abs(Theme.rounding-power - 2) < 0.05 ? "Power 2: round corners." : Theme.rounding-power > 2 ? "Power \{round(Theme.rounding-power * 10) / 10}: squarer corners (a squircle)." : "Power \{round(Theme.rounding-power * 10) / 10}: cut toward a straight corner.";
-                FSlider {
-                    width: 240px;
-                    value: (Theme.rounding-power - 1) / 9;
+                NumSlider {
+                    value: Theme.rounding-power;
+                    soft-min: 1; soft-max: 10; hard-min: 1; hard-max: 50; step: 0.1; decimals: 1;
                     changed(v) => {
-                        let p = round((1 + v * 9) * 10) / 10;
-                        Theme.rounding-power = abs(p - 2) < 0.25 ? 2 : p;
+                        Theme.rounding-power = abs(v - 2) < 0.25 ? 2 : v;
                         AppState.theme-touched("rounding_power");
                     }
                 }
@@ -557,9 +556,9 @@ component AppearancePage inherits VerticalLayout {
             SettingRow {
                 title: "Font size";
                 desc: "\{round(Theme.font-size / 1px)} px";
-                FSlider {
-                    width: 240px;
-                    value: (Theme.font-size / 1px - 11) / 8;
+                NumSlider {
+                    value: Theme.font-size / 1px;
+                    soft-min: 11; soft-max: 19; hard-min: 6; hard-max: 48; step: 1; unit: "px";
                     changed(v) => { AppState.set-font-size(v); }
                 }
             }
@@ -577,7 +576,7 @@ component AppearancePage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
-                title: "Pause GIFs when the window isn't focused";
+                title: "Pause animations when the window isn't focused";
                 desc: "Zero idle work: nothing draws while you're not looking.";
                 Toggle { checked <=> AppState.pause-gifs-unfocused; }
             }
@@ -1104,6 +1103,7 @@ component KeybindsPage inherits VerticalLayout {
 component CursorPage inherits VerticalLayout {
     spacing: 18px;
     property <string> import-result;
+    property <bool> picking;
     PageTitle {
         title: "Cursor";
         subtitle: "The text caret: its shape in each mode, how it looks, blinks and moves, and how it stretches as it travels. Try it in the box pinned at the bottom.";
@@ -1181,58 +1181,97 @@ component CursorPage inherits VerticalLayout {
             SettingRow {
                 title: "Line thickness";
                 desc: round(Caret.width / 1px * 10) / 10 + " px";
-                FSlider {
-                    width: 220px;
-                    enabled: true;
-                    value: (Caret.width / 1px - 1) / 5;
-                    changed(v) => { Caret.width = (1 + v * 5) * 1px; AppState.caret-changed(); }
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.width / 1px;
+                    soft-min: 1; soft-max: 6; hard-min: 0.5; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
+                    changed(v) => { Caret.width = v * 1px; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Line height";
                 desc: round(Caret.height * 100) + " % of the line";
-                FSlider {
-                    width: 220px;
-                    enabled: true;
-                    value: (Caret.height - 0.3) / 0.9;
-                    changed(v) => { Caret.height = 0.3 + v * 0.9; AppState.caret-changed(); }
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.height * 100;
+                    soft-min: 30; soft-max: 120; hard-min: 5; hard-max: 300; step: 5; unit: "%";
+                    changed(v) => { Caret.height = v / 100; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Underline thickness";
                 desc: round(Caret.underline-width / 1px * 10) / 10 + " px";
-                FSlider {
-                    width: 220px;
-                    enabled: true;
-                    value: (Caret.underline-width / 1px - 1) / 7;
-                    changed(v) => { Caret.underline-width = (1 + v * 7) * 1px; AppState.caret-changed(); }
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.underline-width / 1px;
+                    soft-min: 1; soft-max: 8; hard-min: 0.5; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
+                    changed(v) => { Caret.underline-width = v * 1px; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Color";
-                desc: Caret.use-accent ? "The accent (the protocol's color in the message box)." : "Its own color.";
+                desc: Caret.use-text ? "The text color, like a terminal's caret." : Caret.use-accent ? "The accent (the protocol's color in the message box)." : "Its own color: " + AppState.color-hex(Caret.color) + ".";
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: end;
-                    for c[i] in [Theme.accent, #ffffff, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
+                    for c[i] in [Theme.text, Theme.accent, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
+                        property <bool> on: (i == 0 && Caret.use-text) || (i == 1 && Caret.use-accent)
+                            || (i > 1 && !Caret.use-text && !Caret.use-accent && Caret.color == c);
                         width: 24px;
                         height: 24px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 12px;
                         background: c;
-                        border-width: (i == 0 && Caret.use-accent) || (i > 0 && !Caret.use-accent && Caret.color == c) ? 3px : 1px;
-                        border-color: (i == 0 && Caret.use-accent) || (i > 0 && !Caret.use-accent && Caret.color == c) ? Theme.text-muted : Theme.glass-border;
+                        border-width: self.on ? 3px : 1px;
+                        border-color: self.on ? Theme.text-muted : Theme.glass-border;
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                Caret.use-accent = i == 0;
-                                Caret.color = c;
+                                Caret.use-text = i == 0;
+                                Caret.use-accent = i == 1;
+                                if (i > 1) {
+                                    Caret.color = c;
+                                }
                                 AppState.caret-changed();
                             }
                         }
+                    }
+                    // your own color: opens the picker
+                    Rectangle {
+                        property <bool> custom: !Caret.use-text && !Caret.use-accent;
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
+                        border-width: root.picking || self.custom ? 3px : 1px;
+                        border-color: root.picking ? Theme.accent : self.custom ? Theme.text-muted : Theme.glass-border;
+                        Rectangle {
+                            z: -1;
+                            border-radius: 12px;
+                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.picking = !root.picking; }
+                        }
+                    }
+                }
+            }
+            if root.picking: HorizontalLayout {
+                alignment: end;
+                padding-bottom: 8px;
+                ColorPicker {
+                    width: 260px;
+                    value: Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color;
+                    changed(c) => {
+                        Caret.use-text = false;
+                        Caret.use-accent = false;
+                        Caret.color = c;
+                        AppState.caret-changed();
                     }
                 }
             }
@@ -1240,11 +1279,11 @@ component CursorPage inherits VerticalLayout {
             SettingRow {
                 title: "Opacity";
                 desc: round(Caret.opacity * 100) + " %";
-                FSlider {
-                    width: 220px;
-                    enabled: true;
-                    value: (Caret.opacity - 0.1) / 0.9;
-                    changed(v) => { Caret.opacity = 0.1 + v * 0.9; AppState.caret-changed(); }
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.opacity * 100;
+                    soft-min: 10; soft-max: 100; hard-min: 1; hard-max: 100; unit: "%";
+                    changed(v) => { Caret.opacity = v / 100; AppState.caret-changed(); }
                 }
             }
             Divider { }
@@ -1275,22 +1314,24 @@ component CursorPage inherits VerticalLayout {
             SettingRow {
                 title: "Blink speed";
                 desc: round(Caret.blink-time / 1ms) + " ms per blink";
-                FSlider {
-                    width: 220px;
+                NumSlider {
+                    slider-width: 220px;
                     enabled: Caret.blink;
-                    value: (Caret.blink-time / 1ms - 300) / 2200;
-                    changed(v) => { Caret.blink-time = (300 + v * 2200) * 1ms; AppState.caret-changed(); }
+                    value: Caret.blink-time / 1ms;
+                    soft-min: 300; soft-max: 2500; hard-min: 50; hard-max: 20000; step: 50; unit: "ms";
+                    changed(v) => { Caret.blink-time = v * 1ms; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Wait before blinking";
                 desc: round(Caret.blink-delay / 1ms) + " ms after it moves";
-                FSlider {
-                    width: 220px;
+                NumSlider {
+                    slider-width: 220px;
                     enabled: Caret.blink;
-                    value: Caret.blink-delay / 3000ms;
-                    changed(v) => { Caret.blink-delay = round(v * 30) * 100ms; AppState.caret-changed(); }
+                    value: Caret.blink-delay / 1ms;
+                    soft-min: 0; soft-max: 3000; hard-min: 0; hard-max: 60000; step: 100; unit: "ms";
+                    changed(v) => { Caret.blink-delay = v * 1ms; AppState.caret-changed(); }
                 }
             }
             Divider { }
@@ -1317,11 +1358,12 @@ component CursorPage inherits VerticalLayout {
             SettingRow {
                 title: "Move time";
                 desc: round(Caret.anim-time / 1ms) + " ms for a jump (Neovide: 150)";
-                FSlider {
-                    width: 220px;
+                NumSlider {
+                    slider-width: 220px;
                     enabled: Caret.smooth;
-                    value: Caret.anim-time / 400ms;
-                    changed(v) => { Caret.anim-time = round(v * 40) * 10ms; AppState.caret-changed(); }
+                    value: Caret.anim-time / 1ms;
+                    soft-min: 0; soft-max: 400; hard-min: 0; hard-max: 5000; step: 10; unit: "ms";
+                    changed(v) => { Caret.anim-time = v * 1ms; AppState.caret-changed(); }
                 }
             }
             Divider { }
@@ -1331,11 +1373,12 @@ component CursorPage inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 12px;
                     alignment: end;
-                    FSlider {
-                        width: 160px;
+                    NumSlider {
+                        slider-width: 160px;
                         enabled: Caret.smooth && Caret.animate-typing;
-                        value: Caret.short-time / 150ms;
-                        changed(v) => { Caret.short-time = round(v * 30) * 5ms; AppState.caret-changed(); }
+                        value: Caret.short-time / 1ms;
+                        soft-min: 0; soft-max: 150; hard-min: 0; hard-max: 2000; step: 5; unit: "ms";
+                        changed(v) => { Caret.short-time = v * 1ms; AppState.caret-changed(); }
                     }
                     Toggle {
                         y: (parent.height - self.height) / 2;
@@ -1348,44 +1391,48 @@ component CursorPage inherits VerticalLayout {
             SettingRow {
                 title: "Trail";
                 desc: Caret.trail-size < 0.01 ? "None: it moves as one block." : round(Caret.trail-size * 100) + " %: the front gets there " + (Caret.trail-size > 0.99 ? "at once" : "first") + ", the back follows.";
-                FSlider {
-                    width: 220px;
+                NumSlider {
+                    slider-width: 220px;
                     enabled: Caret.smooth;
-                    value: Caret.trail-size;
-                    changed(v) => { Caret.trail-size = round(v * 20) / 20; AppState.caret-changed(); }
+                    value: Caret.trail-size * 100;
+                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; step: 5; unit: "%";
+                    changed(v) => { Caret.trail-size = v / 100; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Bounce";
                 desc: Caret.bounce < 0.01 ? "None: it lands softly." : round(Caret.bounce * 100) + " %: overshoots and settles back.";
-                FSlider {
-                    width: 220px;
+                NumSlider {
+                    slider-width: 220px;
                     enabled: Caret.smooth;
-                    value: Caret.bounce;
-                    changed(v) => { Caret.bounce = v < 0.03 ? 0 : v; AppState.caret-changed(); }
+                    value: Caret.bounce * 100;
+                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                    changed(v) => { Caret.bounce = v < 3 ? 0 : v / 100; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Taper";
                 desc: Caret.taper > 0 ? "The tail narrows to a point on long moves: " + round(Caret.taper * 100) + " %" : "Off: the stretch keeps its width.";
-                FSlider {
-                    width: 220px;
+                NumSlider {
+                    slider-width: 220px;
                     enabled: Caret.smooth;
-                    value: Caret.taper;
-                    changed(v) => { Caret.taper = v < 0.05 ? 0 : v; AppState.caret-changed(); }
+                    value: Caret.taper * 100;
+                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                    changed(v) => { Caret.taper = v < 5 ? 0 : v / 100; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Longest stretch";
                 desc: Caret.smear-max > 0 ? round(Caret.smear-max) + " px" : "No limit.";
-                FSlider {
-                    width: 220px;
+                NumSlider {
+                    slider-width: 220px;
                     enabled: Caret.smooth;
-                    value: Caret.smear-max / 400;
-                    changed(v) => { Caret.smear-max = v < 0.03 ? 0 : round(v * 400); AppState.caret-changed(); }
+                    value: Caret.smear-max;
+                    soft-min: 0; soft-max: 400; hard-min: 0; hard-max: 10000; step: 10; unit: "px";
+                    changed(v) => { Caret.smear-max = v < 10 ? 0 : v; AppState.caret-changed(); }
                 }
             }
         }
@@ -1418,20 +1465,22 @@ component CursorPage inherits VerticalLayout {
                 SettingRow {
                     title: "Opacity";
                     desc: round(Caret.vfx-opacity * 100) + " %";
-                    FSlider {
-                        width: 220px;
-                        value: Caret.vfx-opacity;
-                        changed(v) => { Caret.vfx-opacity = v; AppState.caret-changed(); }
+                    NumSlider {
+                        slider-width: 220px;
+                        value: Caret.vfx-opacity * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                        changed(v) => { Caret.vfx-opacity = v / 100; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
                 SettingRow {
                     title: "Lifetime";
                     desc: round(Caret.vfx-lifetime / 1ms) + " ms";
-                    FSlider {
-                        width: 220px;
-                        value: (Caret.vfx-lifetime / 1ms - 100) / 1900;
-                        changed(v) => { Caret.vfx-lifetime = (100 + round(v * 38) * 50) * 1ms; AppState.caret-changed(); }
+                    NumSlider {
+                        slider-width: 220px;
+                        value: Caret.vfx-lifetime / 1ms;
+                        soft-min: 100; soft-max: 2000; hard-min: 20; hard-max: 20000; step: 50; unit: "ms";
+                        changed(v) => { Caret.vfx-lifetime = v * 1ms; AppState.caret-changed(); }
                     }
                 }
             }
@@ -1440,30 +1489,33 @@ component CursorPage inherits VerticalLayout {
                 SettingRow {
                     title: "Density";
                     desc: round(Caret.vfx-density * 100) + " %";
-                    FSlider {
-                        width: 220px;
-                        value: Caret.vfx-density;
-                        changed(v) => { Caret.vfx-density = v; AppState.caret-changed(); }
+                    NumSlider {
+                        slider-width: 220px;
+                        value: Caret.vfx-density * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 1000; unit: "%";
+                        changed(v) => { Caret.vfx-density = v / 100; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
                 SettingRow {
                     title: "Speed";
                     desc: round(Caret.vfx-speed * 100) + " %";
-                    FSlider {
-                        width: 220px;
-                        value: Caret.vfx-speed;
-                        changed(v) => { Caret.vfx-speed = v; AppState.caret-changed(); }
+                    NumSlider {
+                        slider-width: 220px;
+                        value: Caret.vfx-speed * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 1000; unit: "%";
+                        changed(v) => { Caret.vfx-speed = v / 100; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
                 SettingRow {
                     title: "Curl";
                     desc: "How much the particles swirl: " + round(Caret.vfx-curl * 10) / 10;
-                    FSlider {
-                        width: 220px;
-                        value: (Caret.vfx-curl + 3) / 6;
-                        changed(v) => { Caret.vfx-curl = round((v * 6 - 3) * 10) / 10; AppState.caret-changed(); }
+                    NumSlider {
+                        slider-width: 220px;
+                        value: Caret.vfx-curl;
+                        soft-min: -3; soft-max: 3; hard-min: -50; hard-max: 50; step: 0.1; decimals: 1;
+                        changed(v) => { Caret.vfx-curl = v; AppState.caret-changed(); }
                     }
                 }
                 if Caret.vfx == "railgun": VerticalLayout {
@@ -1471,10 +1523,11 @@ component CursorPage inherits VerticalLayout {
                     SettingRow {
                         title: "Spiral";
                         desc: "How tight the spiral turns: " + round(Caret.vfx-phase * 10) / 10;
-                        FSlider {
-                            width: 220px;
-                            value: Caret.vfx-phase / 6;
-                            changed(v) => { Caret.vfx-phase = round(v * 60) / 10; AppState.caret-changed(); }
+                        NumSlider {
+                            slider-width: 220px;
+                            value: Caret.vfx-phase;
+                            soft-min: 0; soft-max: 6; hard-min: 0; hard-max: 50; step: 0.1; decimals: 1;
+                            changed(v) => { Caret.vfx-phase = v; AppState.caret-changed(); }
                         }
                     }
                 }

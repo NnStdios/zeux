@@ -287,7 +287,7 @@ export component UserProfileCard inherits Glass {
     popup: true;
     width: 360px;
     height: pl.preferred-height;
-    border-radius: Theme.r-lg + 4px;
+    radius: Theme.r-lg + 4px;
     clip: true;
     property <UserProfile> u: AppState.user;
     property <color> pc: Theme.proto(root.u.protocol);
@@ -478,7 +478,7 @@ export component UserMenu inherits Glass {
     popup: true;
     width: 230px;
     height: ml.preferred-height;
-    border-radius: Theme.r-md;
+    radius: Theme.r-md;
     TouchArea { }
     ml := VerticalLayout {
         padding: 5px;

@@ -345,7 +345,8 @@ Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
 - Jačina glasa i beleške po osobi su samo u memoriji; čuvati ih u `zeux-store` uz nalog.
 - Cursor Smith uvoz: oblik po vim modu, izgled, glow i treptanje 1:1; klizanje i smear se prevode u Neovide-ov model (vreme, trail, bounce, taper). Pop slova, baklja i typewriter se preskaču.
 - Vim u poljima podešavanja: sada samo u polju za probu kursora. Ostala polja (pretraga, uvoz koda) su obična.
-- Xray popoveri: pravi „see-through“ postoji samo iza velikih dijaloga (aplikacija se skloni). Mali meniji crtaju boju pozadine prozora, bez desktopa ispod. Za pravi efekat svuda bi trebali posebni prozori za popovere.
+- Xray popoveri: pravi „see-through“ postoji samo kod velikih dijaloga na providnom prozoru; aplikacija oko njih je tada mirna slika (ne vide se nove poruke dok je dijalog otvoren). Mali meniji crtaju kopiju pozadine prozora (boja + aurora), bez desktopa ispod. Za pravi efekat svuda bi trebali posebni prozori za popovere.
+- Birač boja postoji samo za boju kursora; teme (accent, tinta…) bi mogle da ga koriste isto.
 - Pretraga u chatu radi nad učitanim porukama; sa backendom ide na server-side search (Matrix `/search`).
 
 ## 12. Otvorena pitanja

@@ -640,6 +640,9 @@ const HELP: &str = "Vim in Zeux: modes n/i/v/V, counts, registers, d c y g~ gu g
 // ------------------------------------------------------------------ the engine
 
 pub struct Vim {
+    /// a plain text box, not the message box: Enter is a new line (insert mode) or the next
+    /// line (normal mode), never "send"
+    pub editor: bool,
     mode: Mode,
     b: Vec<char>,
     cur: usize,
@@ -692,6 +695,7 @@ pub struct Vim {
 impl Default for Vim {
     fn default() -> Self {
         Vim {
+            editor: false,
             mode: Mode::Insert,
             b: Vec::new(),
             cur: 0,
@@ -745,7 +749,7 @@ impl Vim {
     /// A fresh engine with this one's mappings, leader and options (and none of its text,
     /// history or registers): for a second text field that wants the user's vim.
     pub fn twin(&self) -> Vim {
-        Vim { maps: self.maps.clone(), leader: self.leader.clone(), opts: self.opts, ..Vim::default() }
+        Vim { maps: self.maps.clone(), leader: self.leader.clone(), opts: self.opts, editor: true, ..Vim::default() }
     }
 }
 
@@ -820,6 +824,7 @@ impl Vim {
         } else {
             match tok_from_key(key, ctrl, shift, alt) {
                 Some(t) => {
+                    let t = if self.editor && t == Tok::Cr { Tok::SCr } else { t };
                     if let Some((_, rec)) = &mut self.recording {
                         rec.push(t);
                     }
@@ -3466,6 +3471,21 @@ mod tests {
         assert_eq!(run("hello world", 0, &["g", "U", "i", "w"]).0, "HELLO world");
         assert_eq!(run("x 41 y", 0, &["C-a"]).0, "x 42 y");
         assert_eq!(run("x 41 y", 0, &["5", "C-x"]).0, "x 36 y");
+    }
+
+    #[test]
+    fn enter_in_a_plain_text_box_is_a_new_line() {
+        let mut v = Vim { editor: true, ..Vim::default() };
+        // not sent: left to the text box, which adds the line itself
+        let o = v.key("ab", "\n", 2, 2, false, false, false);
+        assert!(!o.handled && o.text == "ab", "{:?}", o.text);
+        // normal mode: down a line
+        v.key("ab\ncd", "\u{1b}", 1, 1, false, false, false);
+        let o = v.key("ab\ncd", "\n", 1, 1, false, false, false);
+        assert_eq!((o.text.as_str(), o.cursor), ("ab\ncd", 3));
+        let mut m = Vim::default();
+        let o = m.key("ab", "\n", 2, 2, false, false, false);
+        assert_eq!(o.text, "", "the message box sends");
     }
 
     #[test]

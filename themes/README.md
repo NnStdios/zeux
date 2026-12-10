@@ -33,7 +33,7 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `glass_border` | color | Panel edges. |
 | `sheen` | color | The light at the top of each panel (fades down). |
 | `popup` | color | Base color of popovers: settings, menus, the switcher, profile cards. |
-| `popup_style` | `"xray"`, `"blur"`, `"solid"` | What popovers show behind their tint. **xray** (default): the window's own background, not the app; live and free. Behind Settings and Add account the app steps aside, so a translucent window is see-through there. **blur**: a blurred snapshot of the app (taken when a popover opens, not live). **solid**: the app itself. |
+| `popup_style` | `"xray"`, `"blur"`, `"solid"` | What popovers show behind their tint. **xray** (default): the window's own background, not the app; live and free. On a translucent window, Settings and Add account are see-through to the desktop like Hyprland's xray, while the app around them stays (as a still snapshot with a hole where the dialog is, refreshed on theme changes and resizes). **blur**: a blurred snapshot of the app (taken when a popover opens, not live). **solid**: the app itself. |
 | `popup_tint` | color | The tint over that (default: `popup`). |
 | `popup_alpha` | 0–1 | How much the tint covers. 0 = no tint, only the edge. |
 | `popup_blur` | px, 0–80 | Blur radius for `popup_style = "blur"`. |

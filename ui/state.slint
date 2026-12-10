@@ -272,6 +272,8 @@ export struct Macro {
     keys: string,
 }
 
+export struct ParsedColor { valid: bool, color: color }
+
 export global AppState {
     // ---- identity / profiles ----
     in-out property <[Profile]> profiles;
@@ -452,6 +454,9 @@ export global AppState {
     callback vim-key-test(string, string, int, int, bool, bool, bool) -> VimResult;
     // the character at a byte offset ("" at a line end): what a block caret covers
     pure callback char-at(string, int) -> string;
+    // "#rrggbb" for a color, and back (`valid` false when the text isn't a color)
+    pure callback color-hex(color) -> string;
+    pure callback parse-color(string) -> ParsedColor;
     // saved macros (vim registers a–z), editable in Settings → Keybinds
     in-out property <[Macro]> macros;
     callback set-macro(string, string);

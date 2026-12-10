@@ -35,8 +35,24 @@ export global Theme {
     // "blur" style: radius in px and box-blur passes (more is smoother)
     in-out property <float> popup-blur: 24;
     in-out property <int> popup-blur-passes: 3;
-    // a dialog that covers the app is open in xray style: the app steps aside (set by app.slint)
+    // a dialog that covers the app is open in xray style on a see-through window (set by
+    // app.slint): the app around it becomes a still snapshot with a hole where the dialog is,
+    // so the dialog shows the real window background and the rest of the app stays in place
     in-out property <bool> xray-dialog;
+    // that snapshot (the app without its background, title bar and popovers) and its size
+    in-out property <image> shot;
+    in-out property <length> shot-width;
+    in-out property <length> shot-height;
+    in-out property <bool> shot-on;
+    // where the covering dialog is (window coordinates) and its corner radius
+    in-out property <length> hole-x;
+    in-out property <length> hole-y;
+    in-out property <length> hole-w;
+    in-out property <length> hole-h;
+    in-out property <length> hole-r;
+    // the window size (popovers draw a copy of the window background, positioned to line up)
+    in-out property <length> win-w;
+    in-out property <length> win-h;
     in-out property <color> popup-border: #ffffff1a;
     in-out property <color> scrim: #00000073;
     // the blurred snapshot of the window, and its size in logical px
@@ -46,6 +62,8 @@ export global Theme {
     in-out property <bool> backdrop-on;
     // true for the moment the snapshot is taken: popovers hide so they aren't in it
     in-out property <bool> capturing;
+    // ...and for the xray snapshot also the window background and title bar
+    in-out property <bool> capture-shell;
     // a popover opened: Rust takes a fresh snapshot
     callback backdrop-wanted();
     in-out property <color> glass-border: #ffffff1a;
@@ -96,6 +114,21 @@ export global Theme {
             + "L \{c} \{d - r} C \{c} \{d - r + k} \{c - r + k} \{d} \{c - r} \{d} "
             + "L \{a + r} \{d} C \{a + r - k} \{d} \{a} \{d - r + k} \{a} \{d - r} "
             + "L \{a} \{b + r} C \{a} \{b + r - k} \{a + r - k} \{b} \{a + r} \{b} Z";
+    }
+
+    // The radius of a plain rounded corner that best matches a `rounding-power` corner of
+    // radius r (same depth at 45°): for clips and shadows, which can only be round.
+    public pure function corner-eq(r: length) -> length {
+        if (abs(rounding-power - 2) < 0.05) { return r; }
+        return r * (1 - pow(2, -1 / max(1, rounding-power))) / (1 - 0.7071068);
+    }
+    // How far in from the edge a `rounding-power` corner of radius r is, `d` px from its end
+    // (0 at the corner's tip, 0 again once d ≥ r). Used to cut the xray hole along the corner.
+    public pure function corner-inset(r: float, d: float) -> float {
+        if (r <= 0 || d >= r) { return 0; }
+        let n = max(1, rounding-power);
+        let u = (r - d) / r;
+        return r - r * pow(max(0, 1 - pow(u, n)), 1 / n);
     }
 
     // Typography
@@ -152,9 +185,11 @@ export global Caret {
     in-out property <length> width: 2px;
     // height of the line shape, as a share of the text line
     in-out property <float> height: 1.0;
-    // false: `color` below; true: the accent (the protocol's color in the message box)
-    in-out property <bool> use-accent: true;
-    in-out property <color> color: #56d8f5;
+    // the caret's color: the text color (white on a dark theme, like a terminal's caret), the
+    // accent (the protocol's color in the message box), or `color` below
+    in-out property <bool> use-text: true;
+    in-out property <bool> use-accent: false;
+    in-out property <color> color: #ffffff;
     in-out property <float> opacity: 1.0;
     in-out property <bool> hollow: false;
     in-out property <bool> rounded: true;
@@ -225,6 +260,8 @@ export global CaretFx {
     in-out property <float> y2;
     in-out property <float> x3;
     in-out property <float> y3;
+    // the same quad as an SVG path, corners rounded like the resting caret's
+    in-out property <string> quad-path;
     in-out property <[CaretParticle]> particles;
     in-out property <bool> ring-on;
     in-out property <bool> ring-round;

@@ -620,7 +620,13 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         normal_shape: k.get_normal_shape().into(),
         width: k.get_width(),
         height: k.get_height(),
-        color: if k.get_use_accent() { "accent".into() } else { hex_of(k.get_color()) },
+        color: if k.get_use_accent() {
+            "accent".into()
+        } else if k.get_use_text() {
+            "text".into()
+        } else {
+            hex_of(k.get_color())
+        },
         opacity: k.get_opacity(),
         hollow: k.get_hollow(),
         rounded: k.get_rounded(),
@@ -659,8 +665,10 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_width(c.width);
     k.set_height(c.height);
     let accent = c.color == "accent";
+    let text = c.color == "text";
     k.set_use_accent(accent);
-    if let Some(col) = (!accent).then(|| theme::hex(&c.color)).flatten() {
+    k.set_use_text(text);
+    if let Some(col) = (!accent && !text).then(|| theme::hex(&c.color)).flatten() {
         k.set_color(col);
     }
     k.set_opacity(c.opacity);
@@ -885,16 +893,16 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             t.set_popup_alpha(v.clamp(0.0, 1.0));
         }
         if let Some(v) = th.popup_blur {
-            t.set_popup_blur(v.clamp(0.0, 80.0));
+            t.set_popup_blur(v.clamp(0.0, 400.0));
         }
         if let Some(v) = th.popup_style.as_deref().filter(|v| matches!(*v, "xray" | "blur" | "solid")) {
             t.set_popup_style(v.into());
         }
         if let Some(v) = th.popup_passes {
-            t.set_popup_blur_passes((v as i32).clamp(1, 6));
+            t.set_popup_blur_passes((v as i32).clamp(1, 12));
         }
         if let Some(v) = th.rounding_power {
-            t.set_rounding_power(v.clamp(1.0, 10.0));
+            t.set_rounding_power(v.clamp(1.0, 50.0));
         }
         if let Some(f) = &th.font {
             follow_system_font(ui, f == "system");
@@ -903,13 +911,13 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             }
         }
         if let Some(v) = th.font_size {
-            t.set_font_size(v.clamp(10.0, 22.0));
+            t.set_font_size(v.clamp(6.0, 48.0));
         }
         if let Some(v) = th.radius {
-            t.set_radius(v.clamp(0.0, 30.0));
+            t.set_radius(v.clamp(0.0, 200.0));
         }
         if let Some(v) = th.glass {
-            t.set_glass_alpha(v.clamp(0.0, 0.7));
+            t.set_glass_alpha(v.clamp(0.0, 1.0));
         }
         if let Some(v) = th.window_alpha {
             t.set_window_alpha(v.clamp(0.0, 1.0));
@@ -1118,6 +1126,11 @@ pub fn wire(win: &AppWindow) {
             wait: false,
         }
     });
+    s.on_color_hex(|c| hex_of(c).into());
+    s.on_parse_color(|t| match theme::hex(t.trim()) {
+        Some(color) => crate::ParsedColor { valid: true, color },
+        None => crate::ParsedColor { valid: false, color: Default::default() },
+    });
     s.on_char_at(|text, at| {
         let at = at.max(0) as usize;
         text.get(at..).and_then(|t| t.chars().next()).filter(|c| *c != '\n').map(|c| c.to_string()).unwrap_or_default().into()
@@ -1174,7 +1187,9 @@ pub fn wire(win: &AppWindow) {
             match k.as_str() {
                 "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
                 "popup_style" => crate::backdrop::request(ui),
-                _ => {}
+                // the tint and the popovers' own look are live; the app behind them isn't
+                "popup_alpha" | "popup_tint" | "popup_border" => {}
+                _ => crate::backdrop::request_soon(ui),
             }
             save_soon(ui);
         })
