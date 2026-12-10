@@ -1,0 +1,751 @@
+// Zeux: Ctrl+K quick switcher, the add-account modal, profile cards, the image viewer, toasts.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, UserProfile } from "state.slint";
+import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, Toggle } from "components.slint";
+
+export component QuickSwitcher inherits Glass {
+    popup: true;
+    width: 640px;
+    height: ql.preferred-height;
+    property <string> query;
+    init => { field.focus(); }
+    ql := VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        keys := FocusScope {
+            height: 44px;
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    AppState.show-switcher = false;
+                    return accept;
+                }
+                if (e.text == Key.DownArrow) {
+                    AppState.switcher-index = min(AppState.switcher-items.length - 1, AppState.switcher-index + 1);
+                    return accept;
+                }
+                if (e.text == Key.UpArrow) {
+                    AppState.switcher-index = max(0, AppState.switcher-index - 1);
+                    return accept;
+                }
+                return reject;
+            }
+            field := SearchField {
+                height: 44px;
+                placeholder: "Where to? Rooms, channels, people, servers, settings…";
+                text <=> root.query;
+                edited(t) => { AppState.switcher-query(t); }
+                accepted => { AppState.switcher-pick(AppState.switcher-index); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            padding-left: 4px;
+            SectionLabel { text: root.query == "" ? "RECENT & UNREAD · ALL PROTOCOLS" : "RESULTS"; }
+        }
+        for it[i] in AppState.switcher-items: Rectangle {
+            height: 44px;
+            border-radius: Theme.r-sm + 2px;
+            background: i == AppState.switcher-index ? Theme.accent.with-alpha(0.16) : (ita.has-hover ? Theme.hover : transparent);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 12px;
+                spacing: 12px;
+                if it.kind == "dm": Avatar {
+                    size: 28px;
+                    y: (parent.height - self.height) / 2;
+                    initials: it.initials;
+                    tone: it.color;
+                }
+                if it.kind != "dm": Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.r-sm;
+                    background: Theme.proto(it.protocol).with-alpha(0.18);
+                    Image {
+                        source: it.kind == "voice" ? Icons.volume : it.kind == "server" ? Icons.proto(it.protocol) : Icons.hash;
+                        width: 15px;
+                        height: 15px;
+                        colorize: Theme.proto(it.protocol);
+                    }
+                }
+                Text {
+                    text: it.label;
+                    color: Theme.text;
+                    font-weight: it.unread ? 700 : 550;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: it.context;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Chip {
+                    y: (parent.height - self.height) / 2;
+                    text: Theme.proto-name(it.protocol);
+                    tone: Theme.proto(it.protocol);
+                }
+                if i == AppState.switcher-index: Kbd {
+                    y: (parent.height - self.height) / 2;
+                    text: "Enter";
+                }
+            }
+            ita := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.switcher-pick(i); }
+            }
+        }
+        Divider { }
+        HorizontalLayout {
+            spacing: 14px;
+            padding-left: 4px;
+            HorizontalLayout { spacing: 6px; Kbd { text: "↑↓"; } Text { text: "navigate"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
+            HorizontalLayout { spacing: 6px; Kbd { text: "Enter"; } Text { text: "open"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
+            HorizontalLayout { spacing: 6px; Kbd { text: "Esc"; } Text { text: "close"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: "Fuzzy search across every account in this profile"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; }
+        }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text;
+    spacing: 6px;
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.fs-xs;
+        font-weight: 650;
+    }
+    SearchField {
+        show-icon: false;
+        placeholder: root.placeholder;
+        text <=> root.text;
+    }
+}
+
+export component AddAccountModal inherits Glass {
+    popup: true;
+    width: 560px;
+    height: ml.preferred-height;
+    property <string> p: AppState.add-account-protocol;
+    property <string> handle;
+    property <string> server;
+    ml := VerticalLayout {
+        padding: 22px;
+        spacing: 16px;
+        HorizontalLayout {
+            Text {
+                text: "Add account";
+                color: Theme.text;
+                font-size: Theme.fs-xl;
+                font-weight: 750;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.show-add-account = false; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            for pr in ["matrix", "mumble", "discord"]: Rectangle {
+                horizontal-stretch: 1;
+                height: 74px;
+                border-radius: Theme.r-md;
+                background: root.p == pr ? Theme.proto(pr).with-alpha(0.16) : (pta.has-hover ? Theme.hover-strong : Theme.hover);
+                border-width: root.p == pr ? 2px : 1px;
+                border-color: root.p == pr ? Theme.proto(pr) : Theme.glass-border;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.proto(pr);
+                            width: 24px;
+                            height: 24px;
+                            colorize: Theme.proto(pr);
+                        }
+                    }
+                    Text {
+                        text: Theme.proto-name(pr);
+                        color: Theme.text;
+                        font-weight: 650;
+                        horizontal-alignment: center;
+                    }
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.add-account-protocol = pr; }
+                }
+            }
+        }
+        if root.p == "matrix": VerticalLayout {
+            spacing: 12px;
+            Field { label: "Homeserver"; placeholder: "matrix.org"; text <=> root.server; }
+            Field { label: "Username"; placeholder: "@you:matrix.org"; text <=> root.handle; }
+            Text {
+                text: "Password, SSO or OIDC (MAS) login. Then we verify the device (emoji/QR) for E2EE.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                wrap: word-wrap;
+            }
+        }
+        if root.p == "mumble": VerticalLayout {
+            spacing: 12px;
+            Field { label: "Server"; placeholder: "voice.example.net:64738"; text <=> root.server; }
+            Field { label: "Username"; placeholder: "trowe"; text <=> root.handle; }
+            HorizontalLayout {
+                spacing: 8px;
+                Button { text: "Generate certificate"; kind: "secondary"; height: 30px; }
+                Button { text: "Import .p12"; kind: "ghost"; height: 30px; }
+            }
+        }
+        if root.p == "discord": VerticalLayout {
+            spacing: 12px;
+            Rectangle {
+                height: wl.preferred-height;
+                border-radius: Theme.r-md;
+                background: Theme.warning.with-alpha(0.1);
+                border-width: 1px;
+                border-color: Theme.warning.with-alpha(0.4);
+                wl := HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    Image {
+                        source: Icons.shield;
+                        width: 20px;
+                        height: 20px;
+                        colorize: Theme.warning;
+                    }
+                    Text {
+                        text: "Low-risk mode: Zeux behaves like the official client (no automation, no captcha solving, official rate limits). Third-party clients are a ToS grey area, so the risk is low, not zero. Try it on a secondary account first.";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 16px;
+                Rectangle {
+                    width: 120px;
+                    height: 120px;
+                    border-radius: Theme.r-md;
+                    background: #ffffff;
+                    // QR placeholder
+                    for q[i] in [1,0,1,1,0,1,0,0,1,1,0,1,0,1,1,0,0,1,1,0,1,1,0,1,0,1,0,0,1,1,0,1,1,0,1,0,1,1,0,0,1,0,1,1,0,1,0,1,1]: Rectangle {
+                        x: 11px + mod(i, 7) * 14px;
+                        y: 11px + floor(i / 7) * 14px;
+                        width: 14px;
+                        height: 14px;
+                        background: q == 1 ? #111111 : transparent;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text { text: "Scan with the Discord mobile app"; color: Theme.text; font-weight: 650; }
+                    Text { text: "QR login (remote auth): your password never touches Zeux."; color: Theme.text-faint; font-size: Theme.fs-xs; wrap: word-wrap; }
+                    Button { text: "Or sign in on the official page"; kind: "ghost"; height: 28px; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Button {
+                text: "Cancel";
+                kind: "ghost";
+                clicked => { AppState.show-add-account = false; }
+            }
+            Button {
+                text: "Connect";
+                clicked => {
+                    AppState.add-account(root.p, root.handle);
+                    AppState.show-add-account = false;
+                }
+            }
+        }
+    }
+}
+
+// Someone's profile, all in one place: who they are, and what you can do about them
+// (message, mention, call, their voice volume and a private note). Opens right away when you
+// click a name or an avatar (or from the small menu, if Settings → Appearance says so).
+export component UserProfileCard inherits Glass {
+    popup: true;
+    width: 360px;
+    height: pl.preferred-height;
+    border-radius: Theme.r-lg + 4px;
+    clip: true;
+    property <UserProfile> u: AppState.user;
+    property <color> pc: Theme.proto(root.u.protocol);
+    // the card eats clicks (so the scrim behind it doesn't close it)
+    TouchArea { }
+    pl := VerticalLayout {
+        // banner
+        Rectangle {
+            height: 86px;
+            background: @linear-gradient(135deg, root.u.color.with-alpha(0.85) 0%, root.u.color.darker(0.5).with-alpha(0.6) 60%, root.pc.with-alpha(0.35) 100%);
+            IconButton {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                icon: Icons.x;
+                size: 28px;
+                icon-size: 15px;
+                tint: #ffffffcc;
+                clicked => { AppState.show-user = false; }
+            }
+        }
+        VerticalLayout {
+            padding: 18px;
+            padding-top: 0px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                height: 52px;
+                Rectangle {
+                    width: 84px;
+                    Rectangle {
+                        y: -38px;
+                        width: 84px;
+                        height: 84px;
+                        border-radius: 42px;
+                        background: Theme.popup;
+                        Avatar {
+                            size: 74px;
+                            initials: root.u.initials;
+                            tone: root.u.color;
+                            status: root.u.status;
+                            protocol: root.u.protocol;
+                            ring: Theme.popup;
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if !root.u.is-me: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    padding-top: 10px;
+                    IconButton { icon: Icons.message; filled: true; clicked => { AppState.user-message(); } }
+                    IconButton { icon: Icons.at; clicked => { AppState.user-mention(); } }
+                    IconButton { icon: Icons.phone; clicked => { AppState.toast = "Calling " + root.u.name + " … (prototype)"; AppState.toast-tick += 1; } }
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: root.u.name;
+                        color: Theme.text;
+                        font-size: Theme.fs-xl;
+                        font-weight: 750;
+                    }
+                    if root.u.role != "": Chip {
+                        text: root.u.role;
+                        tone: root.u.role-color == transparent ? Theme.accent : root.u.role-color;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Image {
+                        source: Icons.proto(root.u.protocol);
+                        width: 13px;
+                        height: 13px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: root.pc;
+                    }
+                    Text {
+                        text: root.u.handle;
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-sm;
+                    }
+                }
+                if root.u.activity != "": Text {
+                    text: root.u.activity;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                }
+            }
+            Rectangle {
+                height: about.preferred-height;
+                border-radius: Theme.r-md;
+                background: Theme.hover;
+                about := VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    if root.u.about != "": Text {
+                        text: root.u.about;
+                        color: Theme.text.with-alpha(0.9);
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        VerticalLayout {
+                            SectionLabel { text: "MEMBER SINCE"; }
+                            Text { text: root.u.joined; color: Theme.text-muted; font-size: Theme.fs-xs; }
+                        }
+                        VerticalLayout {
+                            SectionLabel { text: "IN COMMON"; }
+                            Text { text: root.u.mutual; color: Theme.text-muted; font-size: Theme.fs-xs; }
+                        }
+                    }
+                }
+            }
+            // voice, for this person only
+            if !root.u.is-me: VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    SectionLabel { text: "VOICE"; horizontal-stretch: 1; }
+                    Text {
+                        text: root.u.muted ? "muted for you" : round(root.u.volume * 100) + " %";
+                        color: root.u.muted ? Theme.danger : Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    IconButton {
+                        icon: root.u.muted ? Icons.volume-x : Icons.volume;
+                        size: 28px;
+                        icon-size: 16px;
+                        active: root.u.muted;
+                        active-tint: Theme.danger;
+                        clicked => { AppState.toggle-user-mute(); }
+                    }
+                    FSlider {
+                        horizontal-stretch: 1;
+                        y: (parent.height - self.height) / 2;
+                        // 0..200 %
+                        value: root.u.volume / 2;
+                        enabled: !root.u.muted;
+                        changed(v) => { AppState.set-user-volume(v * 2); }
+                    }
+                }
+            }
+            // a note only you can see
+            VerticalLayout {
+                spacing: 6px;
+                SectionLabel { text: "NOTE"; }
+                Rectangle {
+                    height: 32px;
+                    border-radius: Theme.r-sm + 2px;
+                    background: Theme.hover;
+                    border-width: 1px;
+                    border-color: note.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                    note := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: root.u.note;
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => { AppState.set-user-note(self.text); }
+                    }
+                    if note.text == "" && !note.has-focus: Text {
+                        x: 10px;
+                        text: "Click to add a note";
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The small menu a click on a name opens instead, when Settings → Appearance → "Clicking a
+// name" is set to "Menu first".
+export component UserMenu inherits Glass {
+    popup: true;
+    width: 190px;
+    height: ml.preferred-height;
+    border-radius: Theme.r-md;
+    TouchArea { }
+    ml := VerticalLayout {
+        padding: 5px;
+        spacing: 1px;
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 8px;
+            Avatar {
+                size: 26px;
+                initials: AppState.user.initials;
+                tone: AppState.user.color;
+            }
+            Text {
+                text: AppState.user.name;
+                color: Theme.text;
+                font-weight: 650;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Divider { }
+        for item[i] in [
+            { label: "Profile", icon: Icons.users },
+            { label: "Message", icon: Icons.message },
+            { label: "Mention", icon: Icons.at },
+            { label: "Copy name", icon: Icons.copy },
+        ]: Rectangle {
+            height: 30px;
+            border-radius: Theme.r-sm;
+            background: mta.has-hover ? Theme.hover-strong : transparent;
+            HorizontalLayout {
+                padding-left: 8px;
+                spacing: 10px;
+                Image {
+                    source: item.icon;
+                    width: 15px;
+                    height: 15px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    text: item.label;
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+            }
+            mta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    AppState.show-user-menu = false;
+                    if (i == 0) {
+                        AppState.user-profile();
+                    } else if (i == 1) {
+                        AppState.user-message();
+                    } else if (i == 2) {
+                        AppState.user-mention();
+                    } else {
+                        AppState.user-copy-name();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Full-size image: wheel or +/- to zoom (around the pointer), drag to pan, double-click for 1:1
+// and back, 0 to fit. Save puts it in Pictures/Zeux, Copy on the clipboard.
+export component ImageViewer inherits Rectangle {
+    background: #000000.with-alpha(0.82);
+    forward-focus: keys;
+    property <length> iw: AppState.viewer-image.width * 1px;
+    property <length> ih: AppState.viewer-image.height * 1px;
+    // fits the window (never enlarges)
+    property <float> fit: min(1, min((self.width - 120px) / max(1px, root.iw), (self.height - 140px) / max(1px, root.ih)));
+    in-out property <float> zoom: root.fit;
+    // image center relative to the view center
+    in-out property <length> ox;
+    in-out property <length> oy;
+    property <length> dx;
+    property <length> dy;
+    property <bool> dragging;
+    animate zoom, ox, oy { duration: root.dragging ? 0ms : Theme.anim; easing: ease-out; }
+    init => {
+        keys.focus();
+    }
+    // zoom to `z` keeping the point (px, py) (in this element) where it is
+    function zoom-at(z: float, px: length, py: length) {
+        let nz = max(0.05, min(16, z));
+        let cx = px - self.width / 2;
+        let cy = py - self.height / 2;
+        root.ox = cx - (cx - root.ox) * nz / root.zoom;
+        root.oy = cy - (cy - root.oy) * nz / root.zoom;
+        root.zoom = nz;
+    }
+    function reset() {
+        root.zoom = root.fit;
+        root.ox = 0;
+        root.oy = 0;
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape || e.text == "q") {
+                AppState.show-image = false;
+            } else if (e.text == "+" || e.text == "=") {
+                root.zoom-at(root.zoom * 1.25, root.width / 2, root.height / 2);
+            } else if (e.text == "-") {
+                root.zoom-at(root.zoom / 1.25, root.width / 2, root.height / 2);
+            } else if (e.text == "0") {
+                root.reset();
+            } else if (e.text == "1") {
+                root.zoom-at(1, root.width / 2, root.height / 2);
+            } else if (e.modifiers.control && e.text == "c") {
+                AppState.copy-image();
+            } else if (e.modifiers.control && e.text == "s") {
+                AppState.save-image();
+            } else if (e.text == "h" || e.text == Key.LeftArrow) {
+                root.ox += 60px;
+            } else if (e.text == "l" || e.text == Key.RightArrow) {
+                root.ox -= 60px;
+            } else if (e.text == "k" || e.text == Key.UpArrow) {
+                root.oy += 60px;
+            } else if (e.text == "j" || e.text == Key.DownArrow) {
+                root.oy -= 60px;
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.dragging ? grabbing : grab;
+        scroll-event(e) => {
+            root.zoom-at(e.delta-y > 0 ? root.zoom * 1.15 : root.zoom / 1.15, self.mouse-x, self.mouse-y);
+            return accept;
+        }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.dragging = true;
+                root.dx = self.mouse-x - root.ox;
+                root.dy = self.mouse-y - root.oy;
+            } else if (e.kind == PointerEventKind.up) {
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if (root.dragging) {
+                root.ox = self.mouse-x - root.dx;
+                root.oy = self.mouse-y - root.dy;
+            }
+        }
+        double-clicked => {
+            if (abs(root.zoom - 1) < 0.01) {
+                root.reset();
+            } else {
+                root.zoom-at(1, self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+    Image {
+        source: AppState.viewer-image;
+        width: root.iw * root.zoom;
+        height: root.ih * root.zoom;
+        x: (root.width - self.width) / 2 + root.ox;
+        y: (root.height - self.height) / 2 + root.oy;
+        image-rendering: root.zoom > 2.5 ? pixelated : smooth;
+    }
+    // title
+    Text {
+        x: 24px;
+        y: 18px;
+        text: AppState.viewer-title;
+        color: #ffffffcc;
+        font-size: Theme.fs-sm;
+        font-weight: 600;
+    }
+    IconButton {
+        x: parent.width - self.width - 18px;
+        y: 12px;
+        icon: Icons.x;
+        tint: #ffffffcc;
+        clicked => { AppState.show-image = false; }
+    }
+    // toolbar
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 22px;
+        width: tb.preferred-width;
+        height: 44px;
+        border-radius: 22px;
+        background: #16181f.with-alpha(0.92);
+        border-width: 1px;
+        border-color: #ffffff22;
+        TouchArea { }
+        tb := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 2px;
+            alignment: center;
+            IconButton { icon: Icons.zoom-out; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { root.zoom-at(root.zoom / 1.25, root.width / 2, root.height / 2); } }
+            Rectangle {
+                width: 58px;
+                Text {
+                    text: round(root.zoom * 100) + " %";
+                    color: #ffffffdd;
+                    font-size: Theme.fs-sm;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            IconButton { icon: Icons.zoom-in; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { root.zoom-at(root.zoom * 1.25, root.width / 2, root.height / 2); } }
+            IconButton { icon: Icons.fit; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { root.reset(); } }
+            Rectangle {
+                width: 34px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.r-sm;
+                background: ota.has-hover ? #ffffff18 : transparent;
+                Text {
+                    text: "1:1";
+                    color: #ffffffcc;
+                    font-size: Theme.fs-xs;
+                    font-weight: 700;
+                }
+                ota := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.zoom-at(1, root.width / 2, root.height / 2); }
+                }
+            }
+            Rectangle { width: 1px; height: 22px; y: (parent.height - self.height) / 2; background: #ffffff22; }
+            IconButton { icon: Icons.copy; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-image(); } }
+            IconButton { icon: Icons.download; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.save-image(); } }
+        }
+    }
+}
+
+// A short note at the bottom ("Copied", "Saved to …"); fades out on its own.
+export component Toast inherits Rectangle {
+    property <int> tick: AppState.toast-tick;
+    property <bool> shown;
+    changed tick => {
+        self.shown = true;
+        hide.restart();
+    }
+    hide := Timer {
+        interval: 2600ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.shown = false;
+        }
+    }
+    width: tl.preferred-width + 28px;
+    height: 36px;
+    border-radius: 18px;
+    background: Theme.popup.with-alpha(0.97);
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000066;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: Theme.anim-slow; }
+    tl := Text {
+        text: AppState.toast;
+        color: Theme.text;
+        font-size: Theme.fs-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

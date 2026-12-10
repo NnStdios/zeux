@@ -1,0 +1,76 @@
+[package]
+name = "zeux"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: brz, nativni multi-protokol chat klijent (Matrix, Mumble, Discord). UI prototip."
+license = "MIT OR Apache-2.0"
+
+# The UI is a library: on Windows it ships as zeux_ui.dll, loaded by the tiny zeux.exe
+# launcher after the instant-start snapshot is on screen (see src/splash.rs). On Linux the
+# launcher links it statically, so there it is still a single binary.
+[lib]
+name = "zeux_ui"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "zeux"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "1.19.1", features = ["unstable-winit-030", "unstable-fontique-012"] }
+fontdb = "0.24.0"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+# Settings share codes (deflate); already in the tree through png.
+miniz_oxide = "0.9"
+# Copy and save images from the image viewer. arboard is what Slint itself uses for text.
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
+png = "0.18"
+
+# Windows only: the instant-start snapshot window (src/splash.rs). Same version winit already uses.
+# Linux: load fontconfig at run time like Wayland/X11/EGL already are, so the binary needs no
+# -dev packages to build (cross-compiles from Windows with cargo-zigbuild) and runs anywhere.
+[target.'cfg(target_os = "linux")'.dependencies]
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# Skia renderer (Direct3D on Windows, OpenGL/Vulkan on Linux). Experimental here: see docs/PLAN.md.
+skia = ["slint/renderer-skia"]
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+# Release: maksimalna brzina pokretanja i mali binary.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Dev build ali sa optimizovanim zavisnostima, da UI ne bude trom tokom razvoja.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Fast build for iteration (no LTO). `cargo build --profile fastrel`
+[profile.fastrel]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

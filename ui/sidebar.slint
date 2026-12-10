@@ -1,0 +1,596 @@
+// Zeux: sidebar (channel list, Home navigation, DM list) plus the voice card and the user panel.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, Channel, VoiceUser, DmItem } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem } from "components.slint";
+
+component VoiceUserRow inherits Rectangle {
+    in property <VoiceUser> u;
+    in property <length> indent;
+    height: 28px;
+    border-radius: Theme.r-sm;
+    background: ta.has-hover ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.open-user(u.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+    }
+    HorizontalLayout {
+        padding-left: root.indent;
+        padding-right: 6px;
+        spacing: 8px;
+        Avatar {
+            size: 20px;
+            y: (parent.height - self.height) / 2;
+            initials: u.initials;
+            tone: u.color;
+            talking: u.talking && !u.muted;
+        }
+        Text {
+            text: u.name;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            font-size: Theme.fs-sm;
+            color: u.talking ? Theme.text : Theme.text-muted;
+            font-weight: u.is-me ? 650 : 500;
+            overflow: elide;
+        }
+        if u.streaming: Rectangle {
+            width: live.preferred-width;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            live := Chip {
+                text: lta.has-hover ? "WATCH" : "LIVE";
+                tone: Theme.danger;
+                solid: true;
+                height: 16px;
+            }
+            lta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.watch-stream(u.name); }
+            }
+        }
+        if u.muted: Image {
+            source: Icons.mic-off;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.danger.with-alpha(0.85);
+        }
+        if u.deafened: Image {
+            source: Icons.headphones-off;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.danger.with-alpha(0.85);
+        }
+    }
+}
+
+component ChannelRow inherits VerticalLayout {
+    in property <Channel> ch;
+    in property <int> index;
+    in property <bool> selected;
+    // the keyboard cursor (j / k in the sidebar)
+    in property <bool> cursor;
+    in property <string> protocol;
+    property <bool> is-category: ch.kind == "category";
+    property <length> indent: ch.depth * 14px;
+    spacing: 1px;
+
+    if is-category: Rectangle {
+        height: 30px;
+        border-radius: Theme.r-sm;
+        border-width: root.cursor ? 1px : 0px;
+        border-color: Theme.accent.with-alpha(0.6);
+        HorizontalLayout {
+            padding-left: 4px + root.indent;
+            padding-top: 8px;
+            spacing: 4px;
+            Image {
+                source: ch.collapsed ? Icons.chevron-right : Icons.chevron-down;
+                width: 12px;
+                height: 12px;
+                y: (parent.height - self.height) / 2 + 4px;
+                colorize: cta.has-hover ? Theme.text : Theme.text-faint;
+            }
+            Text {
+                text: ch.name;
+                color: cta.has-hover ? Theme.text : Theme.text-faint;
+                font-size: Theme.fs-xs;
+                font-weight: 750;
+                letter-spacing: 0.6px;
+                vertical-alignment: center;
+            }
+        }
+        cta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { AppState.toggle-category(root.index); }
+        }
+    }
+    if !is-category: Rectangle {
+        height: 32px;
+        border-radius: Theme.r-sm + 1px;
+        background: root.selected ? Theme.hover-strong : (rta.has-hover ? Theme.hover : transparent);
+        border-width: root.cursor ? 1px : 0px;
+        border-color: Theme.accent.with-alpha(0.6);
+        animate background { duration: Theme.anim; }
+        if root.selected: Rectangle {
+            x: 0;
+            width: 3px;
+            height: 14px;
+            border-radius: 2px;
+            background: Theme.proto(root.protocol);
+        }
+        HorizontalLayout {
+            padding-left: 10px + root.indent;
+            padding-right: 8px;
+            spacing: 8px;
+            Image {
+                source: ch.kind == "voice" ? Icons.volume : ch.kind == "announce" ? Icons.megaphone : ch.kind == "rules" ? Icons.shield : Icons.hash;
+                width: 17px;
+                height: 17px;
+                y: (parent.height - self.height) / 2;
+                colorize: root.selected || ch.unread ? Theme.text : Theme.text-faint;
+            }
+            Text {
+                text: ch.name;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+                font-size: Theme.fs-md * 0.96;
+                font-weight: ch.unread || root.selected ? 650 : 500;
+                color: root.selected || ch.unread ? Theme.text : Theme.text-muted;
+            }
+            if ch.kind == "voice" && ch.users.length > 0 && !rta.has-hover: Text {
+                text: "\{ch.users.length}";
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+            }
+            if ch.mentions > 0: Badge {
+                count: ch.mentions;
+                y: (parent.height - self.height) / 2;
+            }
+            if ch.unread && ch.mentions == 0 && !root.selected: Rectangle {
+                width: 6px;
+                height: 6px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 3px;
+                background: Theme.text;
+            }
+        }
+        rta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                if (ch.kind == "voice") {
+                    AppState.join-voice(root.index);
+                } else {
+                    AppState.select-channel(root.index);
+                }
+            }
+        }
+    }
+    for u in ch.users: VoiceUserRow {
+        u: u;
+        indent: 30px + root.indent;
+    }
+}
+
+export component VoiceCard inherits Rectangle {
+    height: vl.preferred-height;
+    border-radius: Theme.r-md;
+    background: Theme.success.with-alpha(0.08);
+    border-width: 1px;
+    border-color: Theme.success.with-alpha(0.25);
+    vl := VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            Image {
+                source: Icons.signal;
+                width: 15px;
+                height: 15px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.success;
+            }
+            VerticalLayout {
+                spacing: 1px;
+                Text {
+                    text: AppState.streaming ? "Live · Voice connected" : "Voice connected";
+                    color: Theme.success;
+                    font-size: Theme.fs-sm;
+                    font-weight: 700;
+                }
+                Text {
+                    text: AppState.voice-channel + " / " + AppState.voice-server;
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "\{AppState.ping} ms";
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 32px;
+                border-radius: Theme.r-sm;
+                background: AppState.streaming ? Theme.danger.with-alpha(0.2) : (sta.has-hover ? Theme.hover-strong : Theme.hover);
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Image {
+                        source: Icons.screen;
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: AppState.streaming ? Theme.danger : Theme.text;
+                    }
+                    Text {
+                        text: AppState.streaming ? "Stop" : "Share";
+                        color: AppState.streaming ? Theme.danger : Theme.text;
+                        font-size: Theme.fs-sm;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if (AppState.streaming) {
+                            AppState.stop-stream();
+                        } else {
+                            AppState.show-stream-picker = true;
+                        }
+                    }
+                }
+            }
+            IconButton {
+                icon: Icons.video;
+                size: 32px;
+            }
+            IconButton {
+                icon: Icons.hangup;
+                size: 32px;
+                danger: true;
+                active: true;
+                clicked => { AppState.leave-voice(); }
+            }
+        }
+    }
+}
+
+export component UserPanel inherits Rectangle {
+    height: 52px;
+    border-radius: Theme.r-md;
+    background: Theme.hover;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 8px;
+        Avatar {
+            size: 34px;
+            y: (parent.height - self.height) / 2;
+            initials: AppState.me-initials;
+            tone: AppState.me-color;
+            status: AppState.me-status;
+            ring: Theme.popup;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 0px;
+            Text {
+                text: AppState.me-name;
+                color: Theme.text;
+                font-weight: 650;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+            Text {
+                text: AppState.me-handle;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+        IconButton {
+            icon: AppState.mic-muted ? Icons.mic-off : Icons.mic;
+            size: 30px;
+            danger: AppState.mic-muted;
+            active: AppState.mic-muted;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.toggle-mute(); }
+        }
+        IconButton {
+            icon: AppState.deafened ? Icons.headphones-off : Icons.headphones;
+            size: 30px;
+            danger: AppState.deafened;
+            active: AppState.deafened;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.toggle-deafen(); }
+        }
+        IconButton {
+            icon: Icons.settings;
+            size: 30px;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.open-settings(1); }
+        }
+    }
+}
+
+component SidebarFooter inherits VerticalLayout {
+    spacing: 8px;
+    padding: 8px;
+    if AppState.in-voice: VoiceCard { }
+    UserPanel { }
+}
+
+export component ChannelSidebar inherits Glass {
+    width: 264px;
+    clip: true;
+    property <color> pc: Theme.proto(AppState.server-protocol);
+    VerticalLayout {
+        // header with banner
+        Rectangle {
+            height: 104px;
+            Rectangle {
+                background: @linear-gradient(150deg, AppState.server-c1.with-alpha(0.75) 0%, AppState.server-c2.with-alpha(0.25) 70%, transparent 100%);
+            }
+            // protocol stripe
+            Rectangle {
+                x: 0;
+                y: 0;
+                height: 3px;
+                background: @linear-gradient(90deg, root.pc 0%, root.pc.with-alpha(0) 100%);
+            }
+            VerticalLayout {
+                padding: 14px;
+                padding-top: 16px;
+                spacing: 6px;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: AppState.server-name;
+                        color: #ffffff;
+                        font-size: Theme.fs-lg;
+                        font-weight: 750;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Image {
+                        source: Icons.chevron-down;
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: #ffffffcc;
+                    }
+                }
+                Text {
+                    text: AppState.server-meta;
+                    color: #ffffffb0;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Chip {
+                        text: Theme.proto-name(AppState.server-protocol);
+                        tone: root.pc;
+                        icon: Icons.proto(AppState.server-protocol);
+                        has-icon: true;
+                    }
+                    Rectangle {
+                        height: 22px;
+                        width: al.preferred-width;
+                        border-radius: 11px;
+                        background: #00000040;
+                        al := HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 8px;
+                            spacing: 5px;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                background: AppState.server-account-color;
+                            }
+                            Text {
+                                text: AppState.server-account;
+                                color: #ffffffd0;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if AppState.server-protocol == "discord": Rectangle {
+            height: 30px;
+            background: Theme.discord.with-alpha(0.12);
+            HorizontalLayout {
+                padding-left: 14px;
+                spacing: 6px;
+                Image {
+                    source: Icons.shield;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.discord.brighter(0.3);
+                }
+                Text {
+                    text: "Low-risk mode · official client fingerprint";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 8px;
+                padding-top: 6px;
+                spacing: 1px;
+                alignment: start;
+                for ch[i] in AppState.channels: ChannelRow {
+                    ch: ch;
+                    index: i;
+                    protocol: AppState.server-protocol;
+                    selected: i == AppState.active-channel;
+                    cursor: i == AppState.side-cursor && AppState.pane == "sidebar";
+                }
+            }
+        }
+        SidebarFooter { }
+    }
+}
+
+component DmRow inherits Rectangle {
+    in property <DmItem> dm;
+    in property <bool> selected;
+    in property <bool> cursor;
+    border-width: root.cursor ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.6);
+    callback clicked();
+    height: 48px;
+    border-radius: Theme.r-sm + 2px;
+    background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.anim; }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Avatar {
+            size: 34px;
+            y: (parent.height - self.height) / 2;
+            initials: dm.initials;
+            tone: dm.color;
+            protocol: dm.protocol;
+            ring: Theme.popup;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: dm.name;
+                    color: dm.unread > 0 || selected ? Theme.text : Theme.text-muted;
+                    font-weight: dm.unread > 0 ? 700 : 550;
+                    font-size: Theme.fs-sm;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: dm.time;
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                }
+            }
+            Text {
+                text: dm.preview;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+        if dm.unread > 0: Badge {
+            count: dm.unread;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component HomeSidebar inherits Glass {
+    width: 264px;
+    clip: true;
+    VerticalLayout {
+        VerticalLayout {
+            padding: 14px;
+            padding-bottom: 8px;
+            spacing: 2px;
+            Text {
+                text: "Home";
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 750;
+            }
+            Text {
+                text: "Everything, from every account";
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+            }
+        }
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 2px;
+            NavItem {
+                text: "Overview";
+                icon: Icons.home;
+                selected: AppState.home-page == "overview";
+                clicked => { AppState.go-home-overview(); }
+            }
+            NavItem {
+                text: "Inbox · mentions & replies";
+                icon: Icons.inbox;
+                badge: 7;
+                clicked => { AppState.go-home-overview(); }
+            }
+            NavItem {
+                text: "Live now";
+                icon: Icons.live;
+                tone: Theme.danger;
+                clicked => { AppState.go-home-overview(); }
+            }
+        }
+        HorizontalLayout {
+            padding: 14px;
+            padding-bottom: 6px;
+            SectionLabel {
+                text: "DIRECT MESSAGES";
+                horizontal-stretch: 1;
+            }
+            Image {
+                source: Icons.plus;
+                width: 14px;
+                height: 14px;
+                colorize: Theme.text-faint;
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 2px;
+                alignment: start;
+                for d[i] in AppState.dms: DmRow {
+                    dm: d;
+                    selected: AppState.home-page == "dm" && i == AppState.active-dm;
+                    cursor: i == AppState.side-cursor && AppState.pane == "sidebar";
+                    clicked => { AppState.open-dm(i); }
+                }
+            }
+        }
+        SidebarFooter { }
+    }
+}

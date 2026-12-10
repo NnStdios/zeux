@@ -1,0 +1,383 @@
+// Zeux: Home workspace. The shared view of all protocols and accounts.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, InboxItem, LiveItem, FavItem } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button } from "components.slint";
+
+component LiveCard inherits Rectangle {
+    in property <LiveItem> item;
+    in property <int> index;
+    width: 300px;
+    height: 150px;
+    border-radius: Theme.r-lg;
+    clip: true;
+    background: @linear-gradient(140deg, item.color.with-alpha(0.55) 0%, Theme.glass-strong 70%);
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.proto(item.protocol).with-alpha(0.7) : Theme.glass-border;
+    animate border-color { duration: Theme.anim; }
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            Chip {
+                text: Theme.proto-name(item.protocol);
+                tone: Theme.proto(item.protocol);
+                icon: Icons.proto(item.protocol);
+                has-icon: true;
+            }
+            if item.streaming != "": Chip {
+                text: "LIVE";
+                tone: Theme.danger;
+                solid: true;
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Text {
+            text: item.channel;
+            color: Theme.text;
+            font-size: Theme.fs-lg;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: item.server + (item.streaming != "" ? " · " + item.streaming + " is sharing their screen" : "");
+            color: Theme.text-muted;
+            font-size: Theme.fs-xs;
+            overflow: elide;
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: -8px;
+            alignment: start;
+            for u in item.users: Avatar {
+                size: 28px;
+                initials: u.initials;
+                tone: u.color;
+                talking: u.talking;
+            }
+            Rectangle { width: 22px; }
+            Text {
+                text: "\{item.users.length} in voice";
+                color: Theme.text-muted;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    Button {
+        x: parent.width - self.width - 14px;
+        y: parent.height - self.height - 12px;
+        width: 76px;
+        height: 30px;
+        text: "Join";
+        clicked => { AppState.join-live(root.index); }
+    }
+    ta := TouchArea { }
+}
+
+component InboxRow inherits Rectangle {
+    in property <InboxItem> item;
+    callback clicked();
+    height: 64px;
+    border-radius: Theme.r-md;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.anim; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        Avatar {
+            size: 40px;
+            y: (parent.height - self.height) / 2;
+            initials: item.initials;
+            tone: item.color;
+            protocol: item.protocol;
+            ring: Theme.popup;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: item.title;
+                    color: Theme.text;
+                    font-weight: item.unread ? 700 : 550;
+                    font-size: Theme.fs-sm;
+                }
+                Text {
+                    text: item.context;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 4px;
+                    background: item.account-color;
+                }
+                Text {
+                    text: item.account;
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: item.time;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: item.preview;
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+        }
+        if item.unread: Rectangle {
+            width: 8px;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: Theme.accent;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FavCard inherits Rectangle {
+    in property <FavItem> fav;
+    callback clicked();
+    height: 64px;
+    border-radius: Theme.r-md;
+    background: ta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    animate background { duration: Theme.anim; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        Rectangle {
+            width: 42px;
+            height: 42px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-md;
+            background: @linear-gradient(140deg, fav.color 0%, fav.color2 100%);
+            Text {
+                text: fav.initials;
+                color: #ffffff;
+                font-weight: 750;
+            }
+            Rectangle {
+                x: parent.width - 14px;
+                y: parent.height - 14px;
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.proto(fav.protocol);
+                border-width: 2px;
+                border-color: Theme.popup;
+                Image {
+                    source: Icons.proto(fav.protocol);
+                    width: 11px;
+                    height: 11px;
+                    colorize: #ffffff;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: fav.name;
+                color: Theme.text;
+                font-weight: 650;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+            Text {
+                text: fav.subtitle;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+        if fav.mentions > 0: Badge {
+            count: fav.mentions;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component HomeDashboard inherits Glass {
+    clip: true;
+    hfl := Flickable {
+        VerticalLayout {
+            width: hfl.width;
+            padding: 28px;
+            padding-top: 24px;
+            spacing: 22px;
+            alignment: start;
+            // greeting
+            HorizontalLayout {
+                spacing: 14px;
+                VerticalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: "Good evening, " + AppState.me-name;
+                        color: Theme.text;
+                        font-size: Theme.fs-2xl;
+                        font-weight: 750;
+                    }
+                    Text {
+                        text: "7 new mentions · 3 people live · " + "\{AppState.accounts.length}" + " accounts connected in this profile";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-sm;
+                    }
+                }
+                for ws in AppState.workspaces: Rectangle {
+                    visible: ws.kind != "home";
+                    width: ws.kind != "home" ? 112px : 0px;
+                    height: 56px;
+                    border-radius: Theme.r-md;
+                    background: Theme.proto(ws.kind).with-alpha(0.12);
+                    border-width: 1px;
+                    border-color: Theme.proto(ws.kind).with-alpha(0.35);
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        spacing: 10px;
+                        Image {
+                            source: Icons.proto(ws.kind);
+                            width: 20px;
+                            height: 20px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.proto(ws.kind);
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: ws.name;
+                                color: Theme.text;
+                                font-weight: 650;
+                                font-size: Theme.fs-sm;
+                            }
+                            Text {
+                                text: "\{ws.accounts} acc · \{ws.mentions} @";
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                            }
+                        }
+                    }
+                }
+            }
+            // live
+            VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Image {
+                        source: Icons.live;
+                        width: 16px;
+                        height: 16px;
+                        colorize: Theme.danger;
+                    }
+                    SectionLabel {
+                        text: "LIVE NOW · ACROSS ALL SERVERS";
+                        vertical-alignment: center;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    for l[i] in AppState.live: LiveCard {
+                        item: l;
+                        index: i;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 22px;
+                // inbox
+                VerticalLayout {
+                    horizontal-stretch: 3;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Image {
+                            source: Icons.inbox;
+                            width: 16px;
+                            height: 16px;
+                            colorize: Theme.accent;
+                        }
+                        SectionLabel {
+                            text: "INBOX · MENTIONS, REPLIES, CALLS";
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Chip { text: "All"; solid: true; tone: Theme.accent-2; }
+                        Chip { text: "Matrix"; tone: Theme.matrix; }
+                        Chip { text: "Mumble"; tone: Theme.mumble; }
+                        Chip { text: "Discord"; tone: Theme.discord; }
+                    }
+                    Rectangle {
+                        height: il.preferred-height;
+                        border-radius: Theme.r-lg;
+                        background: Theme.glass;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        il := VerticalLayout {
+                            padding: 6px;
+                            spacing: 2px;
+                            for it[i] in AppState.inbox: InboxRow {
+                                item: it;
+                                clicked => { AppState.open-inbox(i); }
+                            }
+                        }
+                    }
+                }
+                // favorites
+                VerticalLayout {
+                    horizontal-stretch: 2;
+                    min-width: 260px;
+                    spacing: 8px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Image {
+                            source: Icons.star;
+                            width: 16px;
+                            height: 16px;
+                            colorize: Theme.idle;
+                        }
+                        SectionLabel {
+                            text: "FAVORITES · ANY PROTOCOL";
+                            vertical-alignment: center;
+                        }
+                    }
+                    for f[i] in AppState.favorites: FavCard {
+                        fav: f;
+                        clicked => { AppState.open-favorite(i); }
+                    }
+                }
+            }
+        }
+    }
+}

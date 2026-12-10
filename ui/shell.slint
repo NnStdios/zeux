@@ -1,0 +1,557 @@
+// Zeux: window shell: aurora background, title bar, workspace/server rail, profile menu.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, Workspace, Server } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip } from "components.slint";
+
+export component Aurora inherits Rectangle {
+    background: Theme.base;
+    clip: true;
+    Rectangle {
+        x: -parent.width * 0.15;
+        y: -parent.height * 0.35;
+        width: parent.width * 0.75;
+        height: self.width;
+        background: @radial-gradient(circle, Theme.aurora-1.with-alpha(Theme.aurora-strength) 0%, Theme.aurora-1.with-alpha(0) 68%);
+    }
+    Rectangle {
+        x: parent.width * 0.48;
+        y: -parent.height * 0.2;
+        width: parent.width * 0.7;
+        height: self.width;
+        background: @radial-gradient(circle, Theme.aurora-2.with-alpha(Theme.aurora-strength * 0.9) 0%, Theme.aurora-2.with-alpha(0) 66%);
+    }
+    Rectangle {
+        x: parent.width * 0.15;
+        y: parent.height * 0.45;
+        width: parent.width * 0.8;
+        height: self.width;
+        background: @radial-gradient(circle, Theme.aurora-3.with-alpha(Theme.aurora-strength * 0.85) 0%, Theme.aurora-3.with-alpha(0) 64%);
+    }
+    // a light veil for depth
+    Rectangle {
+        background: @linear-gradient(180deg, Theme.bg.with-alpha(0.0) 0%, Theme.bg.with-alpha(0.35) 100%);
+    }
+}
+
+component WindowButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> close;
+    callback clicked();
+    width: 46px;
+    background: ta.has-hover ? (close ? #e81123 : Theme.hover-strong) : transparent;
+    animate background { duration: 90ms; }
+    Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: ta.has-hover && close ? #ffffff : Theme.text-muted;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component TitleBar inherits Rectangle {
+    height: 46px;
+    // drag + double-click maximize (underneath everything); with the system's title bar the
+    // OS does that, and this bar is just a toolbar
+    if !AppState.system-titlebar: TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                AppState.window-drag();
+            }
+        }
+        double-clicked => { AppState.window-maximize(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 10px;
+        // logo + name
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Image {
+                source: Icons.logo;
+                width: 22px;
+                height: 22px;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: "Zeux";
+                font-size: Theme.fs-md;
+                font-weight: 750;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+        }
+        // profile chip
+        Rectangle {
+            width: pl.preferred-width;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: pta.has-hover || AppState.show-profile-menu ? Theme.hover-strong : Theme.hover;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            pl := HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 10px;
+                spacing: 7px;
+                Avatar {
+                    size: 22px;
+                    y: (parent.height - self.height) / 2;
+                    initials: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].initials : "";
+                    tone: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].color : Theme.accent;
+                }
+                Text {
+                    text: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].name : "";
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Image {
+                    source: Icons.chevron-down;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-muted;
+                }
+            }
+            pta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.show-profile-menu = !AppState.show-profile-menu; }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        // global search / quick switcher
+        Rectangle {
+            min-width: 240px;
+            max-width: 460px;
+            horizontal-stretch: 3;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 9px;
+            background: sta.has-hover ? Theme.hover-strong : Theme.hover;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 8px;
+                Image {
+                    source: Icons.search;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-faint;
+                }
+                Text {
+                    text: "Jump to any room, channel, person…";
+                    horizontal-stretch: 1;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Kbd { text: "Ctrl K"; y: (parent.height - self.height) / 2; }
+            }
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.show-switcher = true; AppState.switcher-query(""); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        HorizontalLayout {
+            spacing: 2px;
+            IconButton {
+                icon: Icons.inbox;
+                y: (parent.height - self.height) / 2;
+                clicked => { AppState.select-workspace(0); AppState.go-home-overview(); }
+            }
+            IconButton {
+                icon: Icons.settings;
+                y: (parent.height - self.height) / 2;
+                clicked => { AppState.open-settings(1); }
+            }
+        }
+        if AppState.system-titlebar: Rectangle { width: 6px; }
+        if !AppState.system-titlebar: HorizontalLayout {
+            WindowButton { icon: Icons.minimize; clicked => { AppState.window-minimize(); } }
+            WindowButton { icon: Icons.maximize; clicked => { AppState.window-maximize(); } }
+            WindowButton { icon: Icons.close; close: true; clicked => { AppState.window-close(); } }
+        }
+    }
+}
+
+component WorkspaceButton inherits Rectangle {
+    in property <Workspace> ws;
+    // Home: you're there. A protocol: its filter is on.
+    in property <bool> selected;
+    // a protocol: what you have open is on it (a thin mark, it changes nothing)
+    in property <bool> here;
+    callback clicked();
+    width: 52px;
+    height: 54px;
+    property <color> c: Theme.proto(ws.kind);
+    // selection indicator on the left
+    Rectangle {
+        x: -10px;
+        y: (parent.height - self.height) / 2;
+        width: 4px;
+        height: root.selected && ws.kind == "home" ? 30px : root.here ? 8px : (ta.has-hover ? 14px : 0px);
+        border-radius: 2px;
+        background: ws.kind == "home" ? root.c : root.c.with-alpha(0.7);
+        animate height { duration: Theme.anim; easing: ease-out; }
+    }
+    Rectangle {
+        y: 2px;
+        width: 40px;
+        height: 34px;
+        border-radius: Theme.r-md;
+        background: root.selected ? root.c.with-alpha(0.22) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
+        border-width: 1px;
+        border-color: root.selected ? root.c.with-alpha(0.6) : Theme.glass-border;
+        animate background, border-color { duration: Theme.anim; }
+        if ws.kind == "home": Image {
+            source: Icons.logo;
+            width: 20px;
+            height: 20px;
+        }
+        if ws.kind != "home": Image {
+            source: Icons.proto(ws.kind);
+            width: 19px;
+            height: 19px;
+            colorize: root.selected ? root.c : Theme.text-muted;
+        }
+        // filter on
+        if ws.kind != "home" && root.selected: Rectangle {
+            x: parent.width - 11px;
+            y: -3px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.c;
+            border-width: 2px;
+            border-color: Theme.bg;
+            Image {
+                source: Icons.check;
+                width: 8px;
+                height: 8px;
+                colorize: #ffffff;
+            }
+        }
+    }
+    Text {
+        y: 38px;
+        width: parent.width;
+        text: ws.name;
+        font-size: 10px;
+        font-weight: root.selected ? 700 : 550;
+        color: root.selected ? Theme.text : Theme.text-faint;
+        horizontal-alignment: center;
+    }
+    if ws.mentions > 0 && !(root.selected && ws.kind != "home"): Badge {
+        x: parent.width - self.width + 2px;
+        y: -3px;
+        count: ws.mentions;
+        ring: Theme.bg;
+    }
+    if ws.mentions == 0 && ws.unread: Rectangle {
+        x: parent.width - 10px;
+        y: 0px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component ServerButton inherits Rectangle {
+    in property <Server> server;
+    in property <bool> selected;
+    in property <bool> show-protocol;
+    in property <bool> show-account;
+    callback clicked();
+    width: 46px;
+    height: 46px;
+    // indicator
+    Rectangle {
+        x: -12px;
+        y: (parent.height - self.height) / 2;
+        width: 4px;
+        height: root.selected ? 32px : (ta.has-hover ? 16px : (server.unread ? 8px : 0px));
+        border-radius: 2px;
+        background: Theme.text;
+        animate height { duration: Theme.anim; easing: ease-out; }
+    }
+    Rectangle {
+        border-radius: root.selected || ta.has-hover ? Theme.r-md : self.width / 2;
+        animate border-radius { duration: Theme.anim; easing: ease-out; }
+        background: @linear-gradient(140deg, server.color 0%, server.color2 100%);
+        border-width: root.selected ? 2px : 0px;
+        border-color: #ffffffaa;
+        clip: true;
+        Text {
+            text: server.initials;
+            color: #ffffff;
+            font-size: 15px;
+            font-weight: 750;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if show-protocol: Rectangle {
+        x: parent.width - self.width + 4px;
+        y: parent.height - self.height + 4px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.proto(server.protocol);
+        border-width: 2px;
+        border-color: Theme.bg;
+        Image {
+            source: Icons.proto(server.protocol);
+            width: 12px;
+            height: 12px;
+            colorize: #ffffff;
+        }
+    }
+    if show-account && !show-protocol: Rectangle {
+        x: parent.width - self.width + 3px;
+        y: -2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: server.account-color;
+        border-width: 2px;
+        border-color: Theme.bg;
+    }
+    if server.mentions > 0: Badge {
+        x: parent.width - self.width + 5px;
+        y: parent.height - self.height + 4px;
+        count: server.mentions;
+        ring: Theme.bg;
+        visible: !root.show-protocol;
+    }
+    if server.live: Rectangle {
+        x: -3px;
+        y: parent.height - 14px;
+        width: lt.preferred-width + 8px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.danger;
+        border-width: 1.5px;
+        border-color: Theme.bg;
+        lt := Text {
+            text: "LIVE";
+            color: #ffffff;
+            font-size: 8px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Rail inherits Glass {
+    width: 74px;
+    property <bool> home: AppState.active-kind == "home";
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        alignment: start;
+        // Home, then the protocol filters: click to show only those (several at once is fine),
+        // none on shows everything. Opening a room never changes them.
+        for ws[i] in AppState.workspaces: HorizontalLayout {
+            alignment: center;
+            WorkspaceButton {
+                ws: ws;
+                selected: ws.kind == "home" ? root.home : ws.filtered;
+                here: !root.home && ws.kind == AppState.active-kind;
+                clicked => {
+                    if (ws.kind == "home") {
+                        AppState.select-workspace(i);
+                    } else {
+                        AppState.toggle-filter(i);
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            Rectangle {
+                width: 34px;
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.divider;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                property <bool> any: AppState.workspaces[1].filtered || AppState.workspaces[2].filtered || AppState.workspaces[3].filtered;
+                width: ft.preferred-width + 8px;
+                height: 14px;
+                border-radius: 4px;
+                background: self.any && fta.has-hover ? Theme.hover-strong : transparent;
+                ft := Text {
+                    text: parent.any ? (fta.has-hover ? "CLEAR" : "FILTERED") : "SERVERS";
+                    font-size: 9px;
+                    font-weight: 800;
+                    letter-spacing: 0.8px;
+                    color: parent.any ? Theme.accent : Theme.text-faint;
+                }
+                fta := TouchArea {
+                    mouse-cursor: parent.any ? pointer : default;
+                    clicked => { AppState.clear-filters(); }
+                }
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding-top: 4px;
+                spacing: 10px;
+                alignment: start;
+                for s[i] in AppState.servers: HorizontalLayout {
+                    alignment: center;
+                    ServerButton {
+                        server: s;
+                        selected: !root.home && i == AppState.active-server;
+                        show-protocol: true;
+                        show-account: true;
+                        clicked => { AppState.select-server(i); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 46px;
+                        height: 46px;
+                        border-radius: ata.has-hover ? Theme.r-md : 23px;
+                        background: ata.has-hover ? Theme.success.with-alpha(0.2) : Theme.hover;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        animate border-radius, background { duration: Theme.anim; }
+                        Image {
+                            source: Icons.plus;
+                            width: 20px;
+                            height: 20px;
+                            colorize: ata.has-hover ? Theme.success : Theme.text-muted;
+                        }
+                        ata := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { AppState.open-settings(0); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ProfileMenu inherits Glass {
+    popup: true;
+    width: 320px;
+    height: pl.preferred-height;
+    pl := VerticalLayout {
+        padding: 10px;
+        spacing: 4px;
+        HorizontalLayout {
+            padding: 6px;
+            SectionLabel { text: "APP PROFILES"; }
+        }
+        for p[i] in AppState.profiles: Rectangle {
+            height: 58px;
+            border-radius: Theme.r-md;
+            background: i == AppState.active-profile ? Theme.accent.with-alpha(0.12) : (pta.has-hover ? Theme.hover : transparent);
+            border-width: i == AppState.active-profile ? 1px : 0px;
+            border-color: Theme.accent.with-alpha(0.35);
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 12px;
+                spacing: 12px;
+                Avatar {
+                    size: 38px;
+                    y: (parent.height - self.height) / 2;
+                    initials: p.initials;
+                    tone: p.color;
+                    square: true;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: p.name;
+                        color: Theme.text;
+                        font-weight: 650;
+                    }
+                    Text {
+                        text: p.description + " · \{p.accounts} accounts";
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        overflow: elide;
+                    }
+                }
+                if i == AppState.active-profile: Image {
+                    source: Icons.check;
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.accent;
+                }
+            }
+            pta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    AppState.select-profile(i);
+                    AppState.show-profile-menu = false;
+                }
+            }
+        }
+        Divider { }
+        Rectangle {
+            height: 36px;
+            border-radius: Theme.r-sm;
+            background: mta.has-hover ? Theme.hover : transparent;
+            HorizontalLayout {
+                padding-left: 12px;
+                spacing: 10px;
+                Image {
+                    source: Icons.users;
+                    width: 16px;
+                    height: 16px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    text: "Manage profiles & accounts";
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Kbd { text: "Ctrl Shift P"; y: (parent.height - self.height) / 2; }
+                Rectangle { width: 4px; }
+            }
+            mta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    AppState.show-profile-menu = false;
+                    AppState.open-settings(0);
+                }
+            }
+        }
+    }
+}

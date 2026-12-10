@@ -1,0 +1,251 @@
+// Zeux: main window.
+import { Theme, Caret } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState } from "state.slint";
+import { Scrim, SearchField } from "components.slint";
+import { Aurora, TitleBar, Rail, ProfileMenu } from "shell.slint";
+import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
+import { ChatPanel, MembersPanel } from "chat.slint";
+import { HomeDashboard } from "home.slint";
+import { StreamViewer, StreamPicker } from "stream.slint";
+import { SettingsView } from "settings.slint";
+import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ImageViewer, Toast } from "overlays.slint";
+
+export { Theme, Caret }
+export * from "state.slint";
+
+component ResizeEdge inherits TouchArea {
+    in property <string> dir;
+    pointer-event(e) => {
+        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+            AppState.window-resize(root.dir);
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Zeux";
+    icon: @image-url("icons/logo.svg");
+    // Zeux's own title bar, or the system's (Settings → Appearance → Window)
+    no-frame: !AppState.system-titlebar;
+    background: Theme.translucent ? transparent : Theme.bg;
+    preferred-width: 1440px;
+    preferred-height: 900px;
+    min-width: 1060px;
+    min-height: 660px;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.font-size;
+    forward-focus: keys;
+
+    property <bool> home: AppState.active-kind == "home";
+    property <bool> home-overview: home && AppState.home-page == "overview";
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "k" || e.text == "K")) {
+                AppState.show-switcher = true;
+                AppState.switcher-query("");
+                return accept;
+            }
+            if (e.modifiers.control && e.text == ",") {
+                AppState.open-settings(1);
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                if (AppState.show-image) { AppState.show-image = false; return accept; }
+                if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }
+                if (AppState.show-user) { AppState.show-user = false; return accept; }
+                if (AppState.show-switcher) { AppState.show-switcher = false; return accept; }
+                if (AppState.show-add-account) { AppState.show-add-account = false; return accept; }
+                if (AppState.show-stream-picker) { AppState.show-stream-picker = false; return accept; }
+                if (AppState.show-settings) { AppState.show-settings = false; return accept; }
+                if (AppState.viewing-stream) { AppState.close-stream(); return accept; }
+                if (AppState.show-emoji || AppState.show-gif) {
+                    AppState.show-emoji = false;
+                    AppState.show-gif = false;
+                    return accept;
+                }
+                AppState.show-profile-menu = false;
+                return accept;
+            }
+            return reject;
+        }
+
+        Aurora { }
+
+        VerticalLayout {
+            TitleBar { }
+            HorizontalLayout {
+                padding: 10px;
+                padding-top: 0px;
+                spacing: 10px;
+                Rail { }
+                // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
+                side := FocusScope {
+                    width: 264px;
+                    property <int> tick: AppState.pane-tick;
+                    property <bool> w-pending;
+                    changed tick => {
+                        if (AppState.pane == "sidebar") {
+                            self.focus();
+                        }
+                    }
+                    focus-changed-event => {
+                        if (self.has-focus) {
+                            AppState.pane = "sidebar";
+                            if (AppState.side-cursor < 0) {
+                                AppState.side-move(0);
+                            }
+                        }
+                    }
+                    key-pressed(e) => {
+                        if (self.w-pending) {
+                            self.w-pending = false;
+                            AppState.pane-move(e.text == "l" || e.text == Key.RightArrow ? "l" : e.text == "j" ? "j" : e.text == "k" ? "k" : "next");
+                            return accept;
+                        }
+                        if (e.modifiers.control && e.text == "w") {
+                            self.w-pending = true;
+                            return accept;
+                        }
+                        if (e.modifiers.control || e.modifiers.alt) {
+                            return reject;
+                        }
+                        if (e.text == "j" || e.text == Key.DownArrow) {
+                            AppState.side-move(1);
+                        } else if (e.text == "k" || e.text == Key.UpArrow) {
+                            AppState.side-move(-1);
+                        } else if (e.text == "G") {
+                            AppState.side-move(9999);
+                        } else if (e.text == "g") {
+                            AppState.side-move(-9999);
+                        } else if (e.text == Key.Return || e.text == "o") {
+                            AppState.side-open();
+                        } else if (e.text == "/") {
+                            AppState.side-filter-open = true;
+                        } else if (e.text == "l" || e.text == Key.RightArrow) {
+                            AppState.pane-move("l");
+                        } else if (e.text == "i" || e.text == Key.Escape) {
+                            AppState.pane-move("composer");
+                        } else {
+                            return reject;
+                        }
+                        return accept;
+                    }
+                    if root.home: HomeSidebar { }
+                    if !root.home: ChannelSidebar { }
+                    if side.has-focus: Rectangle {
+                        border-radius: Theme.r-lg;
+                        border-width: 1px;
+                        border-color: Theme.accent.with-alpha(0.45);
+                    }
+                    if AppState.side-filter-open: Rectangle {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        height: 36px;
+                        border-radius: Theme.r-sm + 3px;
+                        background: Theme.popup;
+                        drop-shadow-blur: 12px;
+                        drop-shadow-color: #00000055;
+                        SearchField {
+                            x: 1px;
+                            y: 1px;
+                            width: parent.width - 2px;
+                            height: parent.height - 2px;
+                            placeholder: root.home ? "Filter conversations" : "Filter channels";
+                            text <=> AppState.side-filter;
+                            edited(t) => { AppState.side-filter-changed(t); }
+                            accepted => { side.focus(); }
+                            escape => {
+                                AppState.side-filter = "";
+                                AppState.side-filter-changed("");
+                                AppState.side-filter-open = false;
+                                side.focus();
+                            }
+                            init => { self.grab(); }
+                        }
+                    }
+                }
+                if root.home-overview: HomeDashboard { horizontal-stretch: 1; }
+                if !root.home-overview: ChatPanel { horizontal-stretch: 1; }
+                if AppState.show-members && !root.home: MembersPanel { }
+            }
+        }
+
+        // ---- overlays ----
+        if AppState.viewing-stream: StreamViewer {
+            x: 94px;
+            y: 50px;
+            width: parent.width - 104px;
+            height: parent.height - 60px;
+        }
+        if AppState.show-profile-menu: Scrim {
+            background: transparent;
+            dismiss => { AppState.show-profile-menu = false; }
+        }
+        if AppState.show-profile-menu: ProfileMenu {
+            x: 96px;
+            y: 44px;
+        }
+        if AppState.show-stream-picker: Scrim {
+            dismiss => { AppState.show-stream-picker = false; }
+        }
+        if AppState.show-stream-picker: StreamPicker {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if AppState.show-settings: Scrim {
+            dismiss => { AppState.show-settings = false; }
+        }
+        if AppState.show-settings: SettingsView {
+            x: 48px;
+            y: 52px;
+            width: parent.width - 96px;
+            height: parent.height - 92px;
+        }
+        if AppState.show-add-account: Scrim {
+            dismiss => { AppState.show-add-account = false; }
+        }
+        if AppState.show-add-account: AddAccountModal {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if AppState.show-switcher: Scrim {
+            dismiss => { AppState.show-switcher = false; }
+        }
+        if AppState.show-switcher: QuickSwitcher {
+            x: (parent.width - self.width) / 2;
+            y: 90px;
+        }
+        if AppState.show-user-menu: Scrim {
+            background: transparent;
+            dismiss => { AppState.show-user-menu = false; }
+        }
+        if AppState.show-user-menu: UserMenu {
+            x: max(8px, min(parent.width - self.width - 8px, AppState.user-menu-x));
+            y: max(8px, min(parent.height - self.height - 8px, AppState.user-menu-y));
+        }
+        if AppState.show-user: Scrim {
+            dismiss => { AppState.show-user = false; }
+        }
+        if AppState.show-user: UserProfileCard {
+            x: (parent.width - self.width) / 2;
+            y: max(40px, (parent.height - self.height) / 2 - 20px);
+        }
+        if AppState.show-image: ImageViewer { }
+        Toast {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - (AppState.show-image ? 86px : 28px);
+        }
+
+        // ---- resize edges for the frameless window ----
+        if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: 0; y: 6px; width: 5px; height: parent.height - 12px; dir: "w"; mouse-cursor: ew-resize; }
+        if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: parent.width - 5px; y: 6px; width: 5px; height: parent.height - 12px; dir: "e"; mouse-cursor: ew-resize; }
+        if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: 6px; y: parent.height - 5px; width: parent.width - 12px; height: 5px; dir: "s"; mouse-cursor: ns-resize; }
+        if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: 6px; y: 0; width: parent.width - 150px; height: 4px; dir: "n"; mouse-cursor: ns-resize; }
+        if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: parent.width - 8px; y: parent.height - 8px; width: 8px; height: 8px; dir: "se"; mouse-cursor: nwse-resize; }
+        if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: 0; y: parent.height - 8px; width: 8px; height: 8px; dir: "sw"; mouse-cursor: nesw-resize; }
+        if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: 0; y: 0; width: 6px; height: 6px; dir: "nw"; mouse-cursor: nwse-resize; }
+    }
+}

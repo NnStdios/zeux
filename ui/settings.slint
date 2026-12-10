@@ -1,0 +1,1745 @@
+// Zeux: settings. Accounts and profiles, appearance (themes), voice/video, notifications, shortcuts, plugins, about.
+import { ListView } from "std-widgets.slint";
+import { Theme, Caret } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, Plugin, Account, Profile, ThemePreset, Macro } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, Segmented, SearchField, Kbd, SmoothCaret } from "components.slint";
+
+component PageTitle inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 4px;
+    padding-bottom: 6px;
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.fs-xl;
+        font-weight: 750;
+    }
+    Text {
+        text: root.subtitle;
+        color: Theme.text-muted;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: Theme.r-lg;
+    background: Theme.glass;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+}
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> desc;
+    spacing: 16px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.fs-sm;
+            font-weight: 600;
+        }
+        if root.desc != "": Text {
+            text: root.desc;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+component FakeSelect inherits Rectangle {
+    in property <string> text;
+    width: 280px;
+    height: 34px;
+    border-radius: Theme.r-sm + 2px;
+    background: ta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Image {
+            source: Icons.chevron-down;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.text-muted;
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; }
+}
+
+// ---------------- Accounts and profiles ----------------
+component AccountsPage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle {
+        title: "Accounts & profiles";
+        subtitle: "A profile is a group of protocol accounts (e.g. Personal / Work). Switching profiles swaps the whole context instantly. Every protocol supports multiple accounts at once.";
+    }
+    SectionLabel { text: "APP PROFILES"; }
+    HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        for p[i] in AppState.profiles: Rectangle {
+            width: 230px;
+            height: 112px;
+            border-radius: Theme.r-lg;
+            background: i == AppState.active-profile ? Theme.accent.with-alpha(0.12) : Theme.glass;
+            border-width: 1px;
+            border-color: i == AppState.active-profile ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Avatar {
+                        size: 36px;
+                        initials: p.initials;
+                        tone: p.color;
+                        square: true;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: p.name;
+                            color: Theme.text;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "\{p.accounts} accounts";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                        }
+                    }
+                }
+                Text {
+                    text: p.description;
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    if i == AppState.active-profile: Chip { text: "Active"; tone: Theme.accent; icon: Icons.check; has-icon: true; }
+                    if i != AppState.active-profile: Button {
+                        text: "Switch";
+                        kind: "secondary";
+                        height: 26px;
+                        clicked => { AppState.select-profile(i); }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            width: 160px;
+            height: 112px;
+            border-radius: Theme.r-lg;
+            border-width: 1.5px;
+            border-color: nta.has-hover ? Theme.accent : Theme.glass-border;
+            background: nta.has-hover ? Theme.hover : transparent;
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: Icons.plus;
+                        width: 22px;
+                        height: 22px;
+                        colorize: Theme.text-muted;
+                    }
+                }
+                Text {
+                    text: "New profile";
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    font-size: Theme.fs-sm;
+                }
+            }
+            nta := TouchArea { mouse-cursor: pointer; }
+        }
+    }
+    HorizontalLayout {
+        SectionLabel {
+            text: "PROTOCOL ACCOUNTS";
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            for pr in ["matrix", "mumble", "discord"]: Button {
+                text: "+ " + Theme.proto-name(pr);
+                kind: "secondary";
+                height: 30px;
+                clicked => {
+                    AppState.add-account-protocol = pr;
+                    AppState.show-add-account = true;
+                }
+            }
+        }
+    }
+    Card {
+        height: al.preferred-height;
+        al := VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            for a in AppState.accounts: Rectangle {
+                height: 58px;
+                border-radius: Theme.r-md;
+                background: ata.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Avatar {
+                        size: 38px;
+                        y: (parent.height - self.height) / 2;
+                        initials: a.initials;
+                        tone: a.color;
+                        protocol: a.protocol;
+                        ring: Theme.popup;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: a.handle;
+                                color: Theme.text;
+                                font-weight: 650;
+                                font-size: Theme.fs-sm;
+                            }
+                            Rectangle {
+                                width: 9px;
+                                height: 9px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4.5px;
+                                background: a.color;
+                            }
+                        }
+                        Text {
+                            text: a.server + (a.note != "" ? " · " + a.note : "");
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                        }
+                    }
+                    Chip {
+                        y: (parent.height - self.height) / 2;
+                        text: a.status == "connected" ? "Connected" : a.status == "connecting" ? "Connecting…" : "Offline";
+                        tone: a.status == "connected" ? Theme.success : a.status == "connecting" ? Theme.warning : Theme.text-faint;
+                    }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        checked: a.in-profile;
+                    }
+                    IconButton {
+                        icon: Icons.more;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                ata := TouchArea { }
+            }
+        }
+    }
+}
+
+// ---------------- Appearance ----------------
+component PresetCard inherits Rectangle {
+    in property <ThemePreset> p;
+    in property <bool> selected;
+    callback clicked();
+    height: 120px;
+    border-radius: Theme.r-lg;
+    background: Theme.glass;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.accent : (ta.has-hover ? Theme.text-faint : Theme.glass-border);
+    VerticalLayout {
+        padding: 8px;
+        spacing: 7px;
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.r-md;
+            background: p.bg;
+            clip: true;
+            Rectangle {
+                x: -20px;
+                y: -30px;
+                width: 120px;
+                height: 120px;
+                background: @radial-gradient(circle, p.a1 0%, p.a1.with-alpha(0) 65%);
+            }
+            Rectangle {
+                x: parent.width - 90px;
+                y: -20px;
+                width: 120px;
+                height: 120px;
+                background: @radial-gradient(circle, p.a2 0%, p.a2.with-alpha(0) 65%);
+            }
+            Rectangle {
+                x: 30px;
+                y: 20px;
+                width: 110px;
+                height: 120px;
+                background: @radial-gradient(circle, p.a3 0%, p.a3.with-alpha(0) 65%);
+            }
+            Rectangle {
+                x: 10px;
+                y: 12px;
+                width: parent.width * 0.42;
+                height: parent.height - 24px;
+                border-radius: 8px;
+                background: p.glass;
+                border-width: 1px;
+                border-color: p.text.with-alpha(0.15);
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 5px;
+                    alignment: start;
+                    Rectangle { height: 5px; width: 60%; border-radius: 2.5px; background: p.text.with-alpha(0.6); }
+                    Rectangle { height: 5px; width: 80%; border-radius: 2.5px; background: p.text.with-alpha(0.3); }
+                    Rectangle { height: 5px; width: 50%; border-radius: 2.5px; background: p.accent; }
+                }
+            }
+            Rectangle {
+                x: parent.width * 0.42 + 18px;
+                y: 12px;
+                width: parent.width * 0.58 - 28px;
+                height: parent.height - 24px;
+                border-radius: 8px;
+                background: p.glass;
+                border-width: 1px;
+                border-color: p.text.with-alpha(0.15);
+                Rectangle {
+                    x: parent.width - 30px;
+                    y: parent.height - 18px;
+                    width: 22px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: p.accent;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: p.name;
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                font-weight: 600;
+                horizontal-stretch: 1;
+            }
+            if selected: Image {
+                source: Icons.check;
+                width: 16px;
+                height: 16px;
+                colorize: Theme.accent;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component AppearancePage inherits VerticalLayout {
+    spacing: 18px;
+    property <string> font-query;
+    PageTitle {
+        title: "Appearance";
+        subtitle: "Everything is a token: colors, glass, radius, fonts, density. Presets live in the app; your own themes go in .toml files in the themes folder (see docs/PLAN.md §5).";
+    }
+    SectionLabel { text: "THEME"; }
+    Rectangle {
+        height: ceil(AppState.presets.length / 3) * 132px - 12px;
+        property <length> cw: (self.width - 24px) / 3;
+        for p[i] in AppState.presets: PresetCard {
+            x: mod(i, 3) * (parent.cw + 12px);
+            y: floor(i / 3) * 132px;
+            width: parent.cw;
+            p: p;
+            selected: i == AppState.active-preset;
+            clicked => { AppState.apply-preset(i); }
+        }
+    }
+    SectionLabel { text: "ACCENT"; }
+    HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        for c in AppState.accent-swatches: Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 17px;
+            background: c;
+            border-width: Theme.accent == c ? 3px : 0px;
+            border-color: Theme.text;
+            drop-shadow-blur: Theme.accent == c ? 14px : 0px;
+            drop-shadow-color: c.with-alpha(0.7);
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.set-accent(c); }
+            }
+        }
+        Rectangle { width: 10px; }
+        Rectangle {
+            width: 120px;
+            height: 34px;
+            border-radius: 17px;
+            background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-2 100%);
+            Text {
+                text: "Gradient";
+                color: Theme.accent-fg;
+                font-weight: 700;
+                font-size: Theme.fs-xs;
+            }
+        }
+    }
+    Card {
+        height: gl.preferred-height;
+        gl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Glass opacity";
+                desc: "How 'milky' the panels are. Lower is more transparent.";
+                FSlider {
+                    width: 240px;
+                    value: sqrt(max(0, Theme.glass-alpha - 0.02) / 0.6);
+                    changed(v) => { AppState.set-glass(v); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Window tint";
+                desc: Theme.translucent
+                    ? "How much of the theme color covers the blurred desktop. Lower is clearer glass."
+                    : "Only with a translucent window (below).";
+                FSlider {
+                    width: 240px;
+                    enabled: Theme.translucent;
+                    value: Theme.window-alpha;
+                    changed(v) => { Theme.window-alpha = v; }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Corner radius";
+                desc: "\{round(Theme.radius / 1px)} px";
+                FSlider {
+                    width: 240px;
+                    value: Theme.radius / 24px;
+                    changed(v) => { AppState.set-radius(v); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Font size";
+                desc: "\{round(Theme.font-size / 1px)} px";
+                FSlider {
+                    width: 240px;
+                    value: (Theme.font-size / 1px - 11) / 8;
+                    changed(v) => { AppState.set-font-size(v); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Compact mode";
+                desc: "Denser timeline: more messages on screen.";
+                Toggle { checked <=> Theme.compact; }
+            }
+            Divider { }
+            SettingRow {
+                title: "Animations";
+                desc: "Turns off every transition (reduced motion).";
+                Toggle { checked <=> Theme.animations; }
+            }
+            Divider { }
+            SettingRow {
+                title: "Pause GIFs when the window isn't focused";
+                desc: "Zero idle work: nothing draws while you're not looking.";
+                Toggle { checked <=> AppState.pause-gifs-unfocused; }
+            }
+            Divider { }
+            SettingRow {
+                title: "Translucent window";
+                desc: AppState.system-blur-supported
+                    ? "The desktop shows through, blurred by the system (Windows 11 Acrylic), like macOS apps."
+                    : "See-through window (needs a compositor). The system blur needs Windows 11; KDE blur comes later.";
+                Toggle {
+                    checked: Theme.translucent;
+                    toggled(on) => { AppState.set-translucent(on); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Title bar";
+                desc: "Zeux's own (search and profile in the bar) or the system's frame and buttons, on every platform.";
+                Segmented {
+                    width: 200px;
+                    options: ["Zeux", "System"];
+                    selected: AppState.system-titlebar ? 1 : 0;
+                    picked(i) => { AppState.set-titlebar(i == 1); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Clicking a name or avatar";
+                desc: AppState.profile-menu-mode ? "Opens a small menu first (Profile, Message, Mention, Copy name)." : "Opens the profile right away: volume, mute, message, note, all in one place.";
+                Segmented {
+                    width: 200px;
+                    options: ["Profile", "Menu first"];
+                    selected: AppState.profile-menu-mode ? 1 : 0;
+                    picked(i) => {
+                        AppState.profile-menu-mode = i == 1;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        SectionLabel {
+            text: "FONT · \{AppState.font-count} SYSTEM FONTS";
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "Current: " + Theme.font-family;
+            color: Theme.text-muted;
+            font-size: Theme.fs-xs;
+        }
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            SearchField {
+                placeholder: "Search system fonts";
+                text <=> root.font-query;
+                edited(t) => { AppState.filter-fonts(t); }
+            }
+            Card {
+                height: 260px;
+                ListView {
+                    for f in AppState.fonts-filtered: Rectangle {
+                        height: 38px;
+                        border-radius: Theme.r-sm;
+                        background: Theme.font-family == f ? Theme.accent.with-alpha(0.15) : (fta.has-hover ? Theme.hover : transparent);
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Text {
+                                text: f;
+                                font-family: f;
+                                font-size: 15px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: "Aa Šđčćž 123";
+                                font-family: f;
+                                color: Theme.text-faint;
+                                vertical-alignment: center;
+                            }
+                        }
+                        fta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { AppState.set-font(f); }
+                        }
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            width: 300px;
+            spacing: 8px;
+            SearchField { placeholder: "Search Google Fonts"; }
+            Card {
+                height: 260px;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: "Popular";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                    }
+                    for g in ["Inter", "Manrope", "Outfit", "Plus Jakarta Sans", "JetBrains Mono", "Space Grotesk"]: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: g;
+                            color: Theme.text;
+                            font-size: Theme.fs-sm;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Button {
+                            text: "Get";
+                            kind: "secondary";
+                            height: 24px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    SectionLabel { text: "THEME FILES"; }
+    Card {
+        height: 64px;
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 12px;
+            Image {
+                source: Icons.folder;
+                width: 20px;
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.accent;
+            }
+            Text {
+                text: AppState.themes-dir;
+                color: Theme.text-muted;
+                font-family: Theme.mono-family;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Button {
+                text: "Reload themes";
+                kind: "secondary";
+                clicked => { AppState.reload-themes(); }
+            }
+        }
+    }
+}
+
+// ---------------- Voice & video ----------------
+component VoicePage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle {
+        title: "Voice & video";
+        subtitle: "Low-latency Opus audio, noise suppression and native screenshare (hardware encoding, QUIC transport).";
+    }
+    Card {
+        height: vl.preferred-height;
+        vl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Input device";
+                desc: "WASAPI (Windows) · PipeWire (Linux)";
+                FakeSelect { text: "Microphone (Shure MV7)"; }
+            }
+            Divider { }
+            SettingRow {
+                title: "Output device";
+                FakeSelect { text: "Headphones (USB DAC)"; }
+            }
+            Divider { }
+            SettingRow {
+                title: "Input sensitivity";
+                desc: "Voice activity threshold";
+                VerticalLayout {
+                    spacing: 6px;
+                    width: 280px;
+                    Rectangle {
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.hover-strong;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * (0.35 + 0.3 * abs(sin(animation-tick() / 600ms * 180deg)));
+                            border-radius: 4px;
+                            background: self.width / parent.width > AppState.input-sensitivity ? Theme.success : Theme.warning;
+                        }
+                    }
+                    FSlider { value <=> AppState.input-sensitivity; }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Noise suppression";
+                desc: "DeepFilterNet (local, real-time)";
+                Toggle { checked <=> AppState.noise-suppression; }
+            }
+            Divider { }
+            SettingRow {
+                title: "Echo cancellation";
+                Toggle { checked <=> AppState.echo-cancel; }
+            }
+            Divider { }
+            SettingRow {
+                title: "Push to talk";
+                desc: "Global system shortcut";
+                HorizontalLayout {
+                    spacing: 10px;
+                    Kbd { text: "Mouse 4"; y: (parent.height - self.height) / 2; }
+                    Toggle { checked <=> AppState.ptt; }
+                }
+            }
+        }
+    }
+    SectionLabel { text: "SCREENSHARE (ZEUX STREAM)"; }
+    Card {
+        height: sl.preferred-height;
+        sl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Encoder";
+                desc: "Hardware encoding, zero-copy from capture";
+                Segmented {
+                    width: 360px;
+                    options: ["Auto", "NVENC", "AMF", "QSV", "VAAPI"];
+                    selected <=> AppState.stream-encoder-choice;
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Preferred codec";
+                desc: "AV1 > HEVC > H.264, negotiated with viewers";
+                Segmented {
+                    width: 360px;
+                    options: ["Auto", "AV1", "HEVC", "H.264"];
+                    selected <=> AppState.stream-codec-choice;
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Frame rate";
+                Segmented {
+                    width: 360px;
+                    options: ["30", "60", "120", "144"];
+                    selected <=> AppState.stream-fps-choice;
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Max bitrate";
+                desc: "\{round(5 + AppState.stream-bitrate * 75)} Mbps · simulcast low layer is added automatically";
+                FSlider {
+                    width: 360px;
+                    value <=> AppState.stream-bitrate;
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "App audio only";
+                desc: "Per-process loopback. Music mode: Opus 510 kbps stereo.";
+                Toggle { checked <=> AppState.app-audio-only; }
+            }
+        }
+    }
+}
+
+// ---------------- Notifications ----------------
+component NotificationsPage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle {
+        title: "Notifications";
+        subtitle: "Per protocol, per account, per profile. Mentions always reach the Home inbox.";
+    }
+    Card {
+        height: nl.preferred-height;
+        nl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow { title: "Matrix"; desc: "Mentions, DMs, keywords"; Toggle { checked <=> AppState.notify-matrix; } }
+            Divider { }
+            SettingRow { title: "Mumble"; desc: "Text messages and when people join your channel"; Toggle { checked <=> AppState.notify-mumble; } }
+            Divider { }
+            SettingRow { title: "Discord"; desc: "Mentions and DMs only"; Toggle { checked <=> AppState.notify-discord; } }
+            Divider { }
+            SettingRow { title: "Sounds"; desc: "Message, join/leave, mute"; Toggle { checked <=> AppState.notify-sounds; } }
+        }
+    }
+}
+
+// ---------------- Keybinds (and Vim) ----------------
+component MacroRow inherits HorizontalLayout {
+    in property <Macro> m;
+    spacing: 10px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    Rectangle {
+        width: 30px;
+        height: 30px;
+        border-radius: Theme.r-sm;
+        background: Theme.accent.with-alpha(0.16);
+        Text {
+            text: "@" + root.m.reg;
+            color: Theme.accent;
+            font-family: Theme.mono-family;
+            font-weight: 700;
+            font-size: Theme.fs-sm;
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        height: 30px;
+        border-radius: Theme.r-sm;
+        background: Theme.hover;
+        border-width: 1px;
+        border-color: keys.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        keys := TextInput {
+            x: 10px;
+            width: parent.width - 20px;
+            text: root.m.keys;
+            color: Theme.text;
+            font-family: Theme.mono-family;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            single-line: true;
+            accepted => { AppState.set-macro(root.m.reg, self.text); }
+            changed has-focus => {
+                if (!self.has-focus && self.text != root.m.keys) {
+                    AppState.set-macro(root.m.reg, self.text);
+                }
+            }
+        }
+    }
+    IconButton {
+        icon: Icons.x;
+        size: 30px;
+        icon-size: 14px;
+        danger: true;
+        clicked => { AppState.set-macro(root.m.reg, ""); }
+    }
+}
+
+component KeybindsPage inherits VerticalLayout {
+    spacing: 18px;
+    property <string> new-reg: "a";
+    PageTitle {
+        title: "Keybinds";
+        subtitle: "Keyboard-first. Everything is reachable without the mouse.";
+    }
+    Card {
+        height: el.preferred-height;
+        el := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Vim mode";
+                desc: "Modal editing in the message box, like Neovim: modes, counts, operators + motions and text objects, registers, . repeat, macros, / search, : commands (:s :d :m :norm :sort :let :map …). Enter sends, Shift+Enter is a new line. :help lists the rest.";
+                Toggle {
+                    checked: AppState.vim-enabled;
+                    toggled(on) => { AppState.set-vim(on); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Use my vim / nvim config";
+                desc: AppState.vimrc-info != "" ? AppState.vimrc-info : "Reads mappings, mapleader and a few options (ignorecase, smartcase, clipboard) from init.lua / init.vim / .vimrc. Plugins, functions and autocommands are skipped.";
+                Toggle {
+                    checked: AppState.vimrc-enabled;
+                    toggled(on) => { AppState.set-vimrc(on); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        SectionLabel {
+            text: "MACROS · RECORD WITH q{a–z} … q, RUN WITH @{a–z}. THEY'RE KEPT ACROSS RESTARTS.";
+            horizontal-stretch: 1;
+        }
+    }
+    Card {
+        height: ml.preferred-height;
+        ml := VerticalLayout {
+            padding: 16px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            if AppState.macros.length == 0: Text {
+                text: "No macros yet. In the message box (vim mode, normal mode) type qa, do something, then q: it shows up here, and @a plays it back. Or write one below in vim notation, e.g. ciwhello<Esc>";
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                wrap: word-wrap;
+            }
+            for m in AppState.macros: MacroRow { m: m; }
+            Divider { }
+            HorizontalLayout {
+                spacing: 10px;
+                padding-top: 8px;
+                padding-bottom: 4px;
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.hover;
+                    border-width: 1px;
+                    border-color: reg.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                    reg := TextInput {
+                        text <=> root.new-reg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        color: Theme.text;
+                        font-family: Theme.mono-family;
+                        single-line: true;
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 30px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.hover;
+                    border-width: 1px;
+                    border-color: nk.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                    nk := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        color: Theme.text;
+                        font-family: Theme.mono-family;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accepted => {
+                            if (self.text != "") {
+                                AppState.set-macro(root.new-reg, self.text);
+                                self.text = "";
+                            }
+                        }
+                    }
+                    if nk.text == "" && !nk.has-focus: Text {
+                        x: 10px;
+                        text: "New macro, e.g. A 👍<Esc>  (Enter to save)";
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                    }
+                }
+                Button {
+                    text: "Add";
+                    kind: "secondary";
+                    clicked => {
+                        if (nk.text != "") {
+                            AppState.set-macro(root.new-reg, nk.text);
+                            nk.text = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        SectionLabel { text: "SHORTCUTS"; horizontal-stretch: 1; }
+    }
+    Card {
+        height: kl.preferred-height;
+        kl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            for k[i] in AppState.keybinds: VerticalLayout {
+                if i > 0: Divider { }
+                HorizontalLayout {
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    Text {
+                        text: k.action;
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        horizontal-stretch: 1;
+                    }
+                    Kbd { text: k.keys; }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Cursor ----------------
+component Options inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in property <string> value;
+    callback picked(string);
+    spacing: 4px;
+    alignment: end;
+    for o[i] in root.options: Rectangle {
+        width: ot.preferred-width + 20px;
+        height: 28px;
+        border-radius: Theme.r-sm;
+        background: o == root.value ? Theme.accent.with-alpha(0.2) : ota.has-hover ? Theme.hover-strong : Theme.hover;
+        border-width: 1px;
+        border-color: o == root.value ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        ot := Text {
+            text: root.labels.length > i ? root.labels[i] : o;
+            color: o == root.value ? Theme.accent : Theme.text-muted;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+        }
+        ota := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(o); }
+        }
+    }
+}
+
+component CursorPage inherits VerticalLayout {
+    spacing: 18px;
+    // the preview's caret wanders over this
+    property <string> sample: "The quick brown fox jumps over the lazy dog";
+    property <int> at: 4;
+    property <string> import-result;
+    PageTitle {
+        title: "Cursor";
+        subtitle: "The text caret: its shape, color, blink and how it moves. A trail can smear it from where it was, or leave fading ghosts.";
+    }
+    // live preview
+    Card {
+        height: 92px;
+        property <string> sample: "The quick brown fox jumps over the lazy dog";
+        property <int> at: 4;
+        Timer {
+            interval: 700ms;
+            running: true;
+            triggered => {
+                parent.at = parent.at >= 40 ? 0 : parent.at + 5 + mod(parent.at, 3);
+            }
+        }
+        Rectangle {
+            x: 20px;
+            y: 18px;
+            width: parent.width - 40px;
+            height: 56px;
+            border-radius: Theme.r-md;
+            background: Theme.glass-strong;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            pv := Text {
+                x: 14px;
+                y: (parent.height - self.height) / 2;
+                text: root.sample;
+                color: Theme.text;
+                font-size: Theme.fs-md;
+                font-family: Theme.mono-family;
+            }
+            SmoothCaret {
+                target-x: pv.x + root.at * pv.font-size * 0.6;
+                target-y: pv.y + 1px;
+                line-height: pv.font-size * 1.2;
+                char-width: pv.font-size * 0.6;
+                active: true;
+                mode: AppState.vim-enabled && mod(root.at, 2) == 1 ? "normal" : "insert";
+            }
+        }
+    }
+    Card {
+        height: cl.preferred-height;
+        cl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Shape";
+                desc: "While typing.";
+                Options {
+                    options: ["line", "block", "underline"];
+                    labels: ["Line", "Block", "Underline"];
+                    value: Caret.shape;
+                    picked(v) => { Caret.shape = v; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Shape in vim normal mode";
+                desc: "Visual mode too.";
+                Options {
+                    options: ["line", "block", "underline"];
+                    labels: ["Line", "Block", "Underline"];
+                    value: Caret.normal-shape;
+                    picked(v) => { Caret.normal-shape = v; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Thickness";
+                desc: round(Caret.width / 1px * 10) / 10 + " px";
+                FSlider {
+                    width: 220px;
+                    value: (Caret.width / 1px - 1) / 5;
+                    changed(v) => { Caret.width = (1 + v * 5) * 1px; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Height";
+                desc: round(Caret.height * 100) + " % of the line";
+                FSlider {
+                    width: 220px;
+                    value: (Caret.height - 0.3) / 0.9;
+                    changed(v) => { Caret.height = 0.3 + v * 0.9; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Color";
+                desc: Caret.use-accent ? "The accent (the protocol's color in the message box)." : "Its own color.";
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    for c[i] in [Theme.accent, #39ff14, #ff3b6b, #ffb020, #c792ea, #ffffff]: Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: c;
+                        border-width: (i == 0 && Caret.use-accent) || (i > 0 && !Caret.use-accent && Caret.color == c) ? 3px : 1px;
+                        border-color: (i == 0 && Caret.use-accent) || (i > 0 && !Caret.use-accent && Caret.color == c) ? Theme.text : Theme.glass-border;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                Caret.use-accent = i == 0;
+                                Caret.color = c;
+                                AppState.caret-changed();
+                            }
+                        }
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Opacity";
+                desc: round(Caret.opacity * 100) + " %";
+                FSlider {
+                    width: 220px;
+                    value: (Caret.opacity - 0.1) / 0.9;
+                    changed(v) => { Caret.opacity = 0.1 + v * 0.9; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Hollow block";
+                desc: "Only the outline of the block.";
+                Toggle { checked: Caret.hollow; toggled(on) => { Caret.hollow = on; AppState.caret-changed(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Rounded";
+                Toggle { checked: Caret.rounded; toggled(on) => { Caret.rounded = on; AppState.caret-changed(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Glow";
+                Toggle { checked: Caret.glow; toggled(on) => { Caret.glow = on; AppState.caret-changed(); } }
+            }
+        }
+    }
+    HorizontalLayout { SectionLabel { text: "BLINK AND MOVEMENT"; } }
+    Card {
+        height: bl.preferred-height;
+        bl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Blink";
+                desc: "Stays solid while you type, blinks when you stop.";
+                Toggle { checked: Caret.blink; toggled(on) => { Caret.blink = on; AppState.caret-changed(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Blink speed";
+                desc: round(Caret.blink-time / 1ms) + " ms per blink";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.blink;
+                    value: (Caret.blink-time / 1ms - 300) / 2200;
+                    changed(v) => { Caret.blink-time = (300 + v * 2200) * 1ms; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Fade";
+                desc: "Fades in and out instead of switching.";
+                Toggle { checked: Caret.blink-fade; toggled(on) => { Caret.blink-fade = on; AppState.caret-changed(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Smooth movement";
+                desc: "Glides to where it goes instead of jumping.";
+                Toggle { checked: Caret.smooth; toggled(on) => { Caret.smooth = on; AppState.caret-changed(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Glide time";
+                desc: round(Caret.move-time / 1ms) + " ms";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.smooth;
+                    value: (Caret.move-time / 1ms - 30) / 270;
+                    changed(v) => { Caret.move-time = (30 + v * 270) * 1ms; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Easing";
+                Options {
+                    options: ["ease", "smooth", "springy", "linear"];
+                    labels: ["Ease", "Smooth", "Springy", "Linear"];
+                    value: Caret.easing;
+                    picked(v) => { Caret.easing = v; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Trail";
+                desc: Caret.trail == "smear" ? "Stretches from where it was to where it goes, then snaps together." : Caret.trail == "ghosts" ? "Fading copies follow it." : "Just the caret.";
+                Options {
+                    options: ["none", "smear", "ghosts"];
+                    labels: ["None", "Smear", "Ghosts"];
+                    value: Caret.trail;
+                    picked(v) => { Caret.trail = v; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Trail length";
+                desc: Caret.trail == "ghosts" ? Caret.trail-len + " ghosts" : "\{Caret.trail-len}";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.trail != "none";
+                    value: (Caret.trail-len - 1) / 11;
+                    changed(v) => { Caret.trail-len = round(1 + v * 11); AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Trail fade";
+                desc: round(Caret.trail-time / 1ms) + " ms";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.trail != "none";
+                    value: (Caret.trail-time / 1ms - 40) / 960;
+                    changed(v) => { Caret.trail-time = (40 + v * 960) * 1ms; AppState.caret-changed(); }
+                }
+            }
+        }
+    }
+    HorizontalLayout { SectionLabel { text: "IMPORT FROM CURSOR SMITH (OBSIDIAN)"; } }
+    Card {
+        height: il.preferred-height;
+        il := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: "Paste a cursor-smith share code (1|name|… or a vim preset 2|name|…). Shape, colors, size, blink, smooth movement and the smear / CRT trail come over; the rest has no match here.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    border-radius: Theme.r-sm + 2px;
+                    background: Theme.hover;
+                    border-width: 1px;
+                    border-color: code.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                    clip: true;
+                    code := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        color: Theme.text;
+                        font-family: Theme.mono-family;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accepted => { root.import-result = AppState.import-cursor(self.text); }
+                    }
+                    if code.text == "" && !code.has-focus: Text {
+                        x: 10px;
+                        text: "1|Typer|0sLine~1c31edae~…";
+                        color: Theme.text-faint;
+                        font-family: Theme.mono-family;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+                }
+                Button {
+                    text: "Paste";
+                    kind: "secondary";
+                    clicked => { code.text = AppState.paste-text(); }
+                }
+                Button {
+                    text: "Import";
+                    clicked => { root.import-result = AppState.import-cursor(code.text); }
+                }
+            }
+            if root.import-result != "": Text {
+                text: root.import-result;
+                color: Theme.text-muted;
+                font-size: Theme.fs-xs;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: "Reset to Zeux's default";
+                    kind: "ghost";
+                    clicked => {
+                        AppState.caret-reset();
+                        root.import-result = "";
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Share & sync ----------------
+component SharePage inherits VerticalLayout {
+    spacing: 18px;
+    property <string> result;
+    PageTitle {
+        title: "Share settings";
+        subtitle: "Your look, cursor, vim setup and macros as one code: send it to a friend or paste it on your other computer. Nothing leaves the app unless you copy it.";
+    }
+    Card {
+        height: sl.preferred-height;
+        sl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            spacing: 0px;
+            SettingRow {
+                title: "Theme";
+                desc: "Preset, accent, font, size, corners, glass, translucency.";
+                Toggle { checked <=> AppState.share-theme; toggled => { AppState.make-share-code(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Cursor";
+                desc: "Shape, color, blink, glide and trail.";
+                Toggle { checked <=> AppState.share-cursor; toggled => { AppState.make-share-code(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Vim and macros";
+                desc: "Vim mode on/off and your saved macros (not your vimrc: that stays on this computer).";
+                Toggle { checked <=> AppState.share-vim; toggled => { AppState.make-share-code(); } }
+            }
+            Divider { }
+            SettingRow {
+                title: "Layout";
+                desc: "Title bar, profile clicks, protocol filters.";
+                Toggle { checked <=> AppState.share-layout; toggled => { AppState.make-share-code(); } }
+            }
+            Rectangle { height: 8px; }
+            Rectangle {
+                height: 72px;
+                border-radius: Theme.r-sm + 2px;
+                background: Theme.hover;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                clip: true;
+                out-code := TextInput {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    height: parent.height - 16px;
+                    text: AppState.share-code;
+                    read-only: true;
+                    single-line: false;
+                    wrap: char-wrap;
+                    color: Theme.text-muted;
+                    font-family: Theme.mono-family;
+                    font-size: Theme.fs-xs;
+                }
+            }
+            HorizontalLayout {
+                padding-top: 10px;
+                spacing: 8px;
+                alignment: start;
+                Button {
+                    text: "Copy code";
+                    has-icon: true;
+                    icon: Icons.copy;
+                    clicked => {
+                        AppState.make-share-code();
+                        AppState.copy-text(AppState.share-code);
+                    }
+                }
+                Text {
+                    text: AppState.share-code.character-count + " characters";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    HorizontalLayout { SectionLabel { text: "IMPORT A CODE"; } }
+    Card {
+        height: il.preferred-height;
+        il := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Rectangle {
+                height: 72px;
+                border-radius: Theme.r-sm + 2px;
+                background: Theme.hover;
+                border-width: 1px;
+                border-color: code.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                clip: true;
+                code := TextInput {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    height: parent.height - 16px;
+                    single-line: false;
+                    wrap: char-wrap;
+                    color: Theme.text;
+                    font-family: Theme.mono-family;
+                    font-size: Theme.fs-xs;
+                }
+                if code.text == "" && !code.has-focus: Text {
+                    x: 10px;
+                    y: 8px;
+                    text: "ZEUX1.…";
+                    color: Theme.text-faint;
+                    font-family: Theme.mono-family;
+                    font-size: Theme.fs-xs;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button {
+                    text: "Paste";
+                    kind: "secondary";
+                    clicked => { code.text = AppState.paste-text(); }
+                }
+                Button {
+                    text: "Import";
+                    clicked => { root.result = AppState.import-share-code(code.text); }
+                }
+            }
+            if root.result != "": Text {
+                text: root.result;
+                color: Theme.text-muted;
+                font-size: Theme.fs-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// ---------------- Plugins ----------------
+component PluginCard inherits Rectangle {
+    in property <Plugin> p;
+    in property <bool> store;
+    callback toggled();
+    callback install();
+    height: pl.preferred-height;
+    border-radius: Theme.r-lg;
+    background: Theme.glass;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    pl := HorizontalLayout {
+        padding: 14px;
+        spacing: 14px;
+        Rectangle {
+            width: 46px;
+            height: 46px;
+            border-radius: Theme.r-md;
+            background: @linear-gradient(140deg, p.color 0%, p.color.darker(0.4) 100%);
+            Text {
+                text: p.glyph;
+                font-size: 22px;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: p.name;
+                    color: Theme.text;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "v" + p.version + " · " + p.author + (store ? " · " + p.downloads + " installs" : "");
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: p.description;
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                padding-top: 2px;
+                for perm in p.permissions: Chip {
+                    text: perm;
+                    tone: Theme.text-muted;
+                    icon: Icons.lock;
+                    has-icon: true;
+                }
+            }
+        }
+        if !store: Toggle {
+            y: 4px;
+            checked: p.enabled;
+            toggled => { root.toggled(); }
+        }
+        if store: Button {
+            text: p.installed ? "Installed" : "Install";
+            kind: p.installed ? "secondary" : "primary";
+            height: 30px;
+            enabled: !p.installed;
+            clicked => { root.install(); }
+        }
+    }
+}
+
+component PluginsPage inherits VerticalLayout {
+    spacing: 16px;
+    PageTitle {
+        title: "Plugins";
+        subtitle: "WASM plugins in a sandbox (wasmtime + WIT). Each plugin declares permissions you approve. They can add commands, buttons, panels, embeds and themes.";
+    }
+    Segmented {
+        width: 300px;
+        options: ["Installed", "Plugin store"];
+        selected <=> AppState.plugin-tab;
+    }
+    if AppState.plugin-tab == 0: VerticalLayout {
+        spacing: 10px;
+        for p[i] in AppState.plugins: PluginCard {
+            p: p;
+            toggled => { AppState.toggle-plugin(i); }
+        }
+    }
+    if AppState.plugin-tab == 1: VerticalLayout {
+        spacing: 10px;
+        SearchField { placeholder: "Search plugins & themes"; }
+        for p[i] in AppState.store-plugins: PluginCard {
+            p: p;
+            store: true;
+            install => { AppState.install-plugin(i); }
+        }
+    }
+}
+
+// ---------------- About ----------------
+component AboutPage inherits VerticalLayout {
+    spacing: 18px;
+    HorizontalLayout {
+        spacing: 18px;
+        Image {
+            source: Icons.logo;
+            width: 72px;
+            height: 72px;
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: "Zeux";
+                color: Theme.text;
+                font-size: Theme.fs-2xl;
+                font-weight: 800;
+            }
+            Text {
+                text: "Version " + AppState.version + " · UI prototype (mock data, no backend)";
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 14px;
+        Card {
+            height: 120px;
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 4px;
+                SectionLabel { text: "FIRST FRAME"; }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    Text {
+                        text: AppState.startup-ms;
+                        color: Theme.accent;
+                        font-size: 40px;
+                        font-weight: 800;
+                    }
+                    Text {
+                        text: "ms";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-lg;
+                        vertical-alignment: bottom;
+                    }
+                }
+                Text {
+                    text: AppState.splash-ms >= 0
+                        ? "live UI, from process start · loading screen after " + AppState.splash-ms + " ms"
+                        : "from process start to the first rendered frame";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
+        }
+        Card {
+            height: 120px;
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 18px;
+                spacing: 6px;
+                SectionLabel { text: "RENDERER"; }
+                Text {
+                    text: "Slint · " + AppState.renderer;
+                    color: Theme.text;
+                    font-size: Theme.fs-lg;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "UI compiled to native code: no webview, no JS, no runtime parsing";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+    Card {
+        height: al.preferred-height;
+        al := VerticalLayout {
+            padding: 18px;
+            spacing: 8px;
+            Text { text: "Protocols: Matrix (matrix-rust-sdk) · Mumble (own Rust impl) · Discord (low-risk mode)"; color: Theme.text-muted; font-size: Theme.fs-sm; }
+            Text { text: "Screenshare: Zeux Stream: native capture, HW encode (AV1/HEVC/H.264), QUIC/MoQ relay"; color: Theme.text-muted; font-size: Theme.fs-sm; }
+            Text { text: "Plan & architecture: docs/PLAN.md"; color: Theme.text-muted; font-size: Theme.fs-sm; }
+        }
+    }
+}
+
+export component SettingsView inherits Glass {
+    popup: true;
+    background: Theme.popup.with-alpha(0.975);
+    clip: true;
+    HorizontalLayout {
+        Rectangle {
+            width: 250px;
+            background: Theme.hover;
+            VerticalLayout {
+                padding: 16px;
+                padding-top: 22px;
+                spacing: 2px;
+                alignment: start;
+                HorizontalLayout {
+                    padding-bottom: 14px;
+                    spacing: 10px;
+                    Avatar {
+                        size: 40px;
+                        initials: AppState.me-initials;
+                        tone: AppState.me-color;
+                        status: AppState.me-status;
+                        ring: Theme.popup;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: AppState.me-name; color: Theme.text; font-weight: 700; }
+                        Text { text: "Edit profile"; color: Theme.text-faint; font-size: Theme.fs-xs; }
+                    }
+                }
+                SectionLabel { text: "USER"; }
+                NavItem { text: "Accounts & profiles"; icon: Icons.users; selected: AppState.settings-page == 0; clicked => { AppState.settings-page = 0; } }
+                Rectangle { height: 10px; }
+                SectionLabel { text: "APP"; }
+                NavItem { text: "Appearance"; icon: Icons.palette; selected: AppState.settings-page == 1; clicked => { AppState.settings-page = 1; } }
+                NavItem { text: "Voice & video"; icon: Icons.mic; selected: AppState.settings-page == 2; clicked => { AppState.settings-page = 2; } }
+                NavItem { text: "Notifications"; icon: Icons.bell; selected: AppState.settings-page == 3; clicked => { AppState.settings-page = 3; } }
+                NavItem { text: "Keybinds & vim"; icon: Icons.keyboard; selected: AppState.settings-page == 4; clicked => { AppState.settings-page = 4; } }
+                NavItem { text: "Cursor"; icon: Icons.cursor; selected: AppState.settings-page == 7; clicked => { AppState.settings-page = 7; } }
+                NavItem { text: "Share settings"; icon: Icons.share; selected: AppState.settings-page == 8; clicked => { AppState.settings-page = 8; AppState.make-share-code(); } }
+                Rectangle { height: 10px; }
+                SectionLabel { text: "EXTEND"; }
+                NavItem { text: "Plugins"; icon: Icons.puzzle; selected: AppState.settings-page == 5; clicked => { AppState.settings-page = 5; } }
+                Rectangle { height: 10px; }
+                SectionLabel { text: "ZEUX"; }
+                NavItem { text: "About"; icon: Icons.info; selected: AppState.settings-page == 6; clicked => { AppState.settings-page = 6; } }
+            }
+        }
+        Rectangle {
+            width: root.width - 250px;
+            sfl := Flickable {
+                VerticalLayout {
+                    width: sfl.width;
+                    padding: 36px;
+                    padding-right: 70px;
+                    alignment: start;
+                    if AppState.settings-page == 0: AccountsPage { }
+                    if AppState.settings-page == 1: AppearancePage { }
+                    if AppState.settings-page == 2: VoicePage { }
+                    if AppState.settings-page == 3: NotificationsPage { }
+                    if AppState.settings-page == 4: KeybindsPage { }
+                    if AppState.settings-page == 5: PluginsPage { }
+                    if AppState.settings-page == 6: AboutPage { }
+                    if AppState.settings-page == 7: CursorPage { }
+                    if AppState.settings-page == 8: SharePage { }
+                }
+            }
+            VerticalLayout {
+                x: parent.width - 64px;
+                y: 22px;
+                width: 44px;
+                height: 60px;
+                spacing: 4px;
+                IconButton {
+                    icon: Icons.x;
+                    size: 38px;
+                    clicked => { AppState.show-settings = false; }
+                }
+                Text {
+                    text: "ESC";
+                    color: Theme.text-faint;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,630 @@
+// Zeux: basic building blocks. Every color, radius and font comes from Theme.
+import { Theme, Caret } from "theme.slint";
+import { Icons } from "icons.slint";
+
+// Glass panel: translucent background, light edge, top "sheen".
+export component Glass inherits Rectangle {
+    in property <bool> strong: false;
+    in property <bool> popup: false;
+    in property <bool> elevated: popup;
+    background: popup ? Theme.popup.with-alpha(Theme.popup-alpha) : (strong ? Theme.glass-strong : Theme.glass);
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    border-radius: Theme.r-lg;
+    drop-shadow-blur: elevated ? 48px : 0px;
+    drop-shadow-offset-y: elevated ? 18px : 0px;
+    drop-shadow-color: elevated ? Theme.shadow : transparent;
+    Rectangle {
+        x: 0; y: 0;
+        width: parent.width;
+        height: min(parent.height, 90px);
+        border-radius: root.border-radius;
+        background: @linear-gradient(180deg, Theme.sheen 0%, transparent 100%);
+    }
+}
+
+export component Avatar inherits Rectangle {
+    in property <string> initials;
+    in property <color> tone: #8b7bff;
+    in property <length> size: 36px;
+    in property <string> status: "";
+    in property <string> protocol: "";
+    in property <bool> talking: false;
+    in property <bool> square: false;
+    in property <color> ring: Theme.bg;
+    width: size;
+    height: size;
+
+    if talking: Rectangle {
+        width: size + 6px; height: size + 6px;
+        border-radius: square ? Theme.r-md + 3px : (size + 6px) / 2;
+        border-width: 2px;
+        border-color: Theme.success;
+        opacity: 0.65 + 0.35 * sin(animation-tick() / 900ms * 360deg);
+    }
+    Rectangle {
+        border-radius: square ? Theme.r-md : size / 2;
+        background: @linear-gradient(140deg, root.tone.brighter(0.25) 0%, root.tone.darker(0.35) 100%);
+        clip: true;
+        Text {
+            text: root.initials;
+            color: #ffffff;
+            font-size: size * 0.4;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if status != "" && protocol == "": Rectangle {
+        x: size - self.width + 2px;
+        y: size - self.height + 2px;
+        width: max(10px, size * 0.32);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.status-color(status);
+        border-width: max(2px, size * 0.07);
+        border-color: root.ring;
+    }
+    if protocol != "": Rectangle {
+        x: size - self.width + 3px;
+        y: size - self.height + 3px;
+        width: max(16px, size * 0.44);
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.proto(protocol);
+        border-width: 2px;
+        border-color: root.ring;
+        Image {
+            source: Icons.proto(protocol);
+            width: parent.width * 0.62;
+            height: self.width;
+            colorize: #ffffff;
+        }
+    }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 32px;
+    in property <length> icon-size: 18px;
+    in property <bool> active: false;
+    in property <bool> danger: false;
+    in property <color> tint: Theme.text-muted;
+    in property <color> active-tint: Theme.accent;
+    in property <bool> filled: false;
+    out property <bool> hovered: ta.has-hover;
+    callback clicked();
+    width: size;
+    height: size;
+    border-radius: Theme.r-sm;
+    background: filled ? (danger ? Theme.danger : Theme.accent)
+        : ta.pressed ? Theme.hover-strong
+        : ta.has-hover ? Theme.hover
+        : active ? (danger ? Theme.danger.with-alpha(0.16) : Theme.accent.with-alpha(0.14)) : transparent;
+    animate background { duration: Theme.anim; }
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: filled ? (danger ? #ffffff : Theme.accent-fg) : danger && active ? Theme.danger : active ? root.active-tint : ta.has-hover ? Theme.text : root.tint;
+        animate colorize { duration: Theme.anim; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Badge inherits Rectangle {
+    in property <int> count;
+    in property <color> tone: Theme.danger;
+    in property <color> ring: transparent;
+    height: 18px;
+    width: max(18px, t.preferred-width + 10px);
+    border-radius: 9px;
+    background: tone;
+    border-width: ring == transparent ? 0px : 2px;
+    border-color: ring;
+    t := Text {
+        text: count > 99 ? "99+" : "\{count}";
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.accent;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <bool> solid: false;
+    height: 22px;
+    border-radius: 11px;
+    background: solid ? tone : tone.with-alpha(0.16);
+    border-width: 1px;
+    border-color: tone.with-alpha(solid ? 0 : 0.35);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 5px;
+        alignment: center;
+        if has-icon: Image {
+            source: root.icon;
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2;
+            colorize: solid ? #ffffff : root.tone;
+        }
+        Text {
+            text: root.text;
+            color: solid ? #ffffff : root.tone;
+            font-size: 11px;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <string> kind: "primary"; // primary | secondary | danger | ghost
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 36px;
+    min-width: l.preferred-width;
+    border-radius: Theme.r-sm + 2px;
+    opacity: enabled ? 1 : 0.45;
+    background: kind == "primary" ? (ta.has-hover ? Theme.accent.brighter(0.12) : Theme.accent)
+        : kind == "danger" ? (ta.has-hover ? Theme.danger.brighter(0.1) : Theme.danger)
+        : kind == "secondary" ? (ta.has-hover ? Theme.hover-strong : Theme.hover)
+        : (ta.has-hover ? Theme.hover : transparent);
+    border-width: kind == "secondary" ? 1px : 0px;
+    border-color: Theme.glass-border;
+    animate background { duration: Theme.anim; }
+    l := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        alignment: center;
+        if has-icon: Image {
+            source: root.icon;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            colorize: kind == "primary" ? Theme.accent-fg : kind == "danger" ? #ffffff : Theme.text;
+        }
+        Text {
+            text: root.text;
+            font-weight: 650;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            color: kind == "primary" ? Theme.accent-fg : kind == "danger" ? #ffffff : Theme.text;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    opacity: enabled ? 1 : 0.4;
+    background: checked ? Theme.accent : Theme.hover-strong;
+    border-width: 1px;
+    border-color: checked ? Theme.accent : Theme.glass-border;
+    animate background { duration: Theme.anim; }
+    Rectangle {
+        x: root.checked ? root.width - self.width - 3px : 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.checked ? Theme.accent-fg : Theme.text-muted;
+        animate x { duration: Theme.anim; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        enabled: root.enabled;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+// Slider: value 0..1
+export component FSlider inherits Rectangle {
+    in-out property <float> value: 0.5;
+    in property <bool> enabled: true;
+    callback changed(float);
+    height: 22px;
+    min-width: 120px;
+    opacity: enabled ? 1 : 0.4;
+    track := Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.hover-strong;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.value;
+            border-radius: 3px;
+            background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-2 100%);
+        }
+    }
+    knob := Rectangle {
+        x: (root.width - self.width) * root.value;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: #ffffff;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000066;
+        border-width: ta.pressed ? 4px : 0px;
+        border-color: Theme.accent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        enabled: root.enabled;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.value = max(0, min(1, self.mouse-x / root.width));
+                root.changed(root.value);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.value = max(0, min(1, self.mouse-x / root.width));
+                root.changed(root.value);
+            }
+        }
+    }
+}
+
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> selected;
+    callback picked(int);
+    height: 34px;
+    border-radius: Theme.r-sm + 2px;
+    background: Theme.hover;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for opt[i] in root.options: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.r-sm;
+            background: i == root.selected ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.hover : transparent;
+            border-width: i == root.selected ? 1px : 0px;
+            border-color: Theme.accent.with-alpha(0.5);
+            animate background { duration: Theme.anim; }
+            Text {
+                text: opt;
+                font-size: Theme.fs-sm;
+                font-weight: i == root.selected ? 650 : 500;
+                color: i == root.selected ? Theme.text : Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.selected = i;
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+export component SectionLabel inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.fs-xs;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+// Skeleton block with a "shimmer" effect (runs only while it is visible).
+export component Skeleton inherits Rectangle {
+    border-radius: 6px;
+    background: Theme.hover-strong;
+    clip: true;
+    Rectangle {
+        width: 40%;
+        x: (mod(animation-tick() / 1ms, 1400) / 1400) * (parent.width * 1.6) - parent.width * 0.4;
+        background: @linear-gradient(90deg, transparent 0%, Theme.text.with-alpha(0.07) 50%, transparent 100%);
+    }
+}
+
+// The text caret, drawn instead of the TextInput's own (set its text-cursor-width to 0 and feed
+// this from cursor-position-changed). Everything about it comes from the Caret global: shape,
+// color, blink, glide and a trail ("smear" stretches it from where it was, like Neovide; "ghosts"
+// leaves fading copies behind). It covers its parent and draws at (target-x, target-y), the top
+// of the text line, in the parent's coordinates.
+export component SmoothCaret inherits Rectangle {
+    in property <length> target-x;
+    in property <length> target-y;
+    in property <length> line-height: 18px;
+    in property <bool> active;
+    // vim mode ("normal", "visual", "command"…), or "insert" without vim
+    in property <string> mode: "insert";
+    in property <length> char-width: 8px;
+    // the accent to use when Caret.use-accent
+    in property <color> tint: Theme.accent;
+    property <bool> on: true;
+
+    property <string> shape: root.mode == "normal" || root.mode == "visual" || root.mode == "visual-line" ? Caret.normal-shape : Caret.shape;
+    property <bool> block: root.shape == "block";
+    property <bool> under: root.shape == "underline";
+    property <length> cw: root.block || root.under ? root.char-width : Caret.width;
+    property <length> ch: root.block ? root.line-height : root.under ? max(2px, Caret.width) : root.line-height * Caret.height;
+    property <length> oy: root.under ? root.line-height - root.ch : (root.line-height - root.ch) / 2;
+    property <color> tone: Caret.use-accent ? root.tint : Caret.color;
+    property <float> op: Caret.opacity * (root.mode == "command" ? 0.35 : 1);
+    property <bool> blinks: Caret.blink && !root.block && root.mode != "command";
+
+    // where it goes
+    property <length> tx: root.target-x - (root.block || root.under ? 0px : Caret.width / 2);
+    property <length> ty: root.target-y + root.oy;
+    property <duration> move: Theme.animations && Caret.smooth ? Caret.move-time : 0ms;
+    // one driver per easing (an animation's easing can't change at run time)
+    property <length> x-ease: root.tx;
+    property <length> y-ease: root.ty;
+    animate x-ease, y-ease { duration: root.move; easing: ease-out; }
+    property <length> x-smooth: root.tx;
+    property <length> y-smooth: root.ty;
+    animate x-smooth, y-smooth { duration: root.move; easing: ease-in-out; }
+    property <length> x-spring: root.tx;
+    property <length> y-spring: root.ty;
+    animate x-spring, y-spring { duration: root.move * 1.7; easing: ease-out-back; }
+    property <length> x-linear: root.tx;
+    property <length> y-linear: root.ty;
+    animate x-linear, y-linear { duration: root.move; easing: linear; }
+    property <length> hx: Caret.easing == "smooth" ? root.x-smooth : Caret.easing == "springy" ? root.x-spring : Caret.easing == "linear" ? root.x-linear : root.x-ease;
+    property <length> hy: Caret.easing == "smooth" ? root.y-smooth : Caret.easing == "springy" ? root.y-spring : Caret.easing == "linear" ? root.y-linear : root.y-ease;
+
+    // smear: the tail catches up later than the head
+    property <duration> tail-time: Theme.animations ? root.move + Caret.trail-time * Caret.trail-len / 6 : 0ms;
+    property <length> tail-x: root.tx;
+    property <length> tail-y: root.ty;
+    animate tail-x, tail-y { duration: root.tail-time; easing: ease-out; }
+    property <float> ax: root.tail-x / 1px;
+    property <float> ay: root.tail-y / 1px;
+    property <float> bx: root.hx / 1px;
+    property <float> by: root.hy / 1px;
+    property <float> w: root.cw / 1px;
+    property <float> h: root.ch / 1px;
+    property <bool> smearing: Caret.trail == "smear" && root.active && abs(root.ax - root.bx) + abs(root.ay - root.by) > 0.75;
+
+    // Call when the caret moves: it stays solid while you type and blinks once you stop.
+    public function wake() {
+        root.on = true;
+        blink.restart();
+    }
+    blink := Timer {
+        interval: Caret.blink-time / 2;
+        running: root.active && root.blinks;
+        triggered => { root.on = !root.on; }
+    }
+
+    // trail: ghosts
+    if Caret.trail == "ghosts" && root.active && Theme.animations: Rectangle {
+        for g[i] in Caret.trail-len: Rectangle {
+            property <length> gx: root.tx;
+            property <length> gy: root.ty;
+            animate gx, gy { duration: root.move + (i + 1) * Caret.trail-time / Caret.trail-len; easing: ease-out; }
+            x: self.gx;
+            y: self.gy;
+            width: root.cw;
+            height: root.ch;
+            border-radius: Caret.rounded ? min(root.cw, root.ch) / 2.5 : 0px;
+            background: root.tone;
+            // only shows while it lags behind the caret
+            opacity: abs(self.gx - root.hx) + abs(self.gy - root.hy) > 0.5px ? root.op * 0.45 * (1 - (i + 1) / (Caret.trail-len + 1)) : 0;
+        }
+    }
+    // trail: smear (the outline of both caret boxes, joined)
+    if root.smearing: Path {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        fill: root.tone.with-alpha(0.55 * root.op);
+        stroke-width: 0px;
+        commands: root.bx >= root.ax
+            ? (root.by >= root.ay
+                ? "M \{root.ax} \{root.ay} L \{root.ax + root.w} \{root.ay} L \{root.bx + root.w} \{root.by} L \{root.bx + root.w} \{root.by + root.h} L \{root.bx} \{root.by + root.h} L \{root.ax} \{root.ay + root.h} Z"
+                : "M \{root.ax} \{root.ay + root.h} L \{root.ax} \{root.ay} L \{root.bx} \{root.by} L \{root.bx + root.w} \{root.by} L \{root.bx + root.w} \{root.by + root.h} L \{root.ax + root.w} \{root.ay + root.h} Z")
+            : (root.by >= root.ay
+                ? "M \{root.ax + root.w} \{root.ay} L \{root.ax + root.w} \{root.ay + root.h} L \{root.bx + root.w} \{root.by + root.h} L \{root.bx} \{root.by + root.h} L \{root.bx} \{root.by} L \{root.ax} \{root.ay} Z"
+                : "M \{root.ax + root.w} \{root.ay + root.h} L \{root.ax} \{root.ay + root.h} L \{root.bx} \{root.by + root.h} L \{root.bx} \{root.by} L \{root.bx + root.w} \{root.by} L \{root.ax + root.w} \{root.ay} Z");
+    }
+    // the caret itself
+    Rectangle {
+        x: root.hx;
+        y: root.hy;
+        width: root.cw;
+        height: root.ch;
+        border-radius: Caret.rounded ? min(root.cw, root.ch) / 2.5 : 0px;
+        background: Caret.hollow && !root.under ? transparent : root.block ? root.tone.with-alpha(0.5) : root.tone;
+        border-width: Caret.hollow && !root.under ? max(1px, Caret.width * 0.6) : 0px;
+        border-color: root.tone;
+        drop-shadow-blur: Caret.glow ? 10px : 0px;
+        drop-shadow-color: Caret.glow ? root.tone.with-alpha(0.8) : transparent;
+        opacity: root.active && (root.on || !root.blinks) ? root.op : 0;
+        animate width { duration: Theme.animations ? 110ms : 0ms; easing: ease-out; }
+        animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
+    }
+}
+
+export component SearchField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "Search";
+    in property <bool> show-icon: true;
+    callback edited(string);
+    callback accepted(string);
+    // Esc pressed in it
+    callback escape();
+    out property <bool> focused: input.has-focus;
+    forward-focus: input;
+    // puts the keyboard focus in it
+    public function grab() {
+        input.focus();
+    }
+    property <length> caret-x;
+    height: 34px;
+    border-radius: Theme.r-sm + 2px;
+    background: Theme.hover;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        if show-icon: Image {
+            source: Icons.search;
+            width: 15px;
+            height: 15px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.text-faint;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            input := TextInput {
+                text <=> root.text;
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                single-line: true;
+                text-cursor-width: 0px; // drawn by SmoothCaret
+                selection-background-color: Theme.accent.with-alpha(0.4);
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+                cursor-position-changed(pos) => {
+                    root.caret-x = pos.x;
+                    caret.wake();
+                }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        root.escape();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            caret := SmoothCaret {
+                target-x: root.text == "" ? 0px : root.caret-x;
+                target-y: (parent.height - self.line-height) / 2;
+                line-height: input.font-metrics.ascent - input.font-metrics.descent;
+                char-width: input.font-size * 0.58;
+                active: input.has-focus && !input.has-selection;
+            }
+            if root.text == "": Text {
+                x: 0;
+                text: root.placeholder;
+                color: Theme.text-faint;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                height: parent.height;
+            }
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <int> badge;
+    in property <color> tone: Theme.accent;
+    callback clicked();
+    height: 34px;
+    border-radius: Theme.r-sm + 2px;
+    background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.anim; }
+    if selected: Rectangle {
+        x: 0;
+        width: 3px;
+        height: 16px;
+        border-radius: 2px;
+        background: root.tone;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 10px;
+        Image {
+            source: root.icon;
+            width: 17px;
+            height: 17px;
+            y: (parent.height - self.height) / 2;
+            colorize: selected ? root.tone : Theme.text-muted;
+        }
+        Text {
+            text: root.text;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            color: selected ? Theme.text : Theme.text-muted;
+            font-weight: selected ? 600 : 500;
+            font-size: Theme.fs-sm;
+            overflow: elide;
+        }
+        if badge > 0: Badge {
+            count: root.badge;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Darkened backdrop for modals; a click outside closes.
+export component Scrim inherits Rectangle {
+    callback dismiss();
+    background: #000000.with-alpha(0.45);
+    TouchArea {
+        clicked => { root.dismiss(); }
+    }
+}
+
+export component Kbd inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    width: kt.preferred-width + 12px;
+    border-radius: 5px;
+    background: Theme.hover-strong;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    kt := Text {
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

@@ -1,0 +1,3604 @@
+//! Vim for the message composer.
+//!
+//! Modes: normal, insert, visual, visual-line and the command line (`:` commands and `/` `?`
+//! search). The text can have several lines (Shift+Enter), and motions, operators and text objects
+//! work across them like in Vim: counts, registers (`"a`–`"z`, `"0`, `"+`), `d c y g~ gu gU > <` with
+//! any motion or `iw aw i" a( ip …`, `x X s S D C Y p P J r ~ u Ctrl+R Ctrl+A/X`, `.` repeat,
+//! macros (`q{reg}` … `q`, `@{reg}`, `@@`), search (`/ ? n N * #`) and key mappings (`:map` and
+//! friends, or loaded from the user's vimrc / init.lua, see [`Vim::source_vimscript`]).
+//!
+//! Keys that have no meaning inside the message box drive the app instead and come back as
+//! [`Effect`]s: Enter in normal mode sends, Ctrl+D/U/F/B/E/Y scroll the chat, Ctrl+W h/j/k/l moves
+//! between panes, and `:` commands the editor doesn't know (`:e #general`, `:theme Frost` …) go to
+//! the app.
+//!
+//! Positions come from Slint as UTF-8 byte offsets; inside, everything is in chars.
+
+use slint::platform::Key;
+use std::collections::HashMap;
+
+// ------------------------------------------------------------------ keys
+
+/// One key press, the way Vim sees it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Tok {
+    Ch(char),
+    Ctrl(char),
+    Esc,
+    Cr,
+    /// Shift+Enter: a new line in the message.
+    SCr,
+    Bs,
+    Del,
+    Tab,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    /// `<Cmd>` in a mapping: starts a `:` command without changing the mode.
+    Cmd,
+    Nop,
+}
+
+/// Turns a Slint key event into a [`Tok`]. None: not a key Vim cares about (function keys, IME text).
+pub fn tok_from_key(key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Tok> {
+    let mut it = key.chars();
+    let c = it.next()?;
+    if it.next().is_some() {
+        return None;
+    }
+    let k = char::from;
+    Some(match c {
+        '\u{1b}' => Tok::Esc,
+        '\n' | '\r' => {
+            if shift {
+                Tok::SCr
+            } else {
+                Tok::Cr
+            }
+        }
+        '\u{8}' => Tok::Bs,
+        '\u{7f}' => Tok::Del,
+        '\t' => Tok::Tab,
+        _ if c == k(Key::LeftArrow) => Tok::Left,
+        _ if c == k(Key::RightArrow) => Tok::Right,
+        _ if c == k(Key::UpArrow) => Tok::Up,
+        _ if c == k(Key::DownArrow) => Tok::Down,
+        _ if c == k(Key::Home) => Tok::Home,
+        _ if c == k(Key::End) => Tok::End,
+        _ if c == k(Key::PageUp) => Tok::PageUp,
+        _ if c == k(Key::PageDown) => Tok::PageDown,
+        _ if c == k(Key::Return) => {
+            if shift {
+                Tok::SCr
+            } else {
+                Tok::Cr
+            }
+        }
+        _ if (0xf700..=0xf8ff).contains(&(c as u32)) => return None,
+        _ if ctrl && (1..=26).contains(&(c as u32)) => Tok::Ctrl((b'a' + c as u8 - 1) as char),
+        _ if c.is_control() => return None,
+        _ if ctrl => Tok::Ctrl(c.to_ascii_lowercase()),
+        _ if alt => return None,
+        _ => Tok::Ch(c),
+    })
+}
+
+/// Keys in Vim's notation (`ciwhello<Esc>`), the way macros are shown and stored.
+pub fn notation(toks: &[Tok]) -> String {
+    let mut s = String::new();
+    for t in toks {
+        match t {
+            Tok::Ch('<') => s.push_str("<lt>"),
+            Tok::Ch(c) => s.push(*c),
+            Tok::Ctrl(c) => {
+                s.push_str("<C-");
+                s.push(*c);
+                s.push('>');
+            }
+            Tok::Esc => s.push_str("<Esc>"),
+            Tok::Cr => s.push_str("<CR>"),
+            Tok::SCr => s.push_str("<S-CR>"),
+            Tok::Bs => s.push_str("<BS>"),
+            Tok::Del => s.push_str("<Del>"),
+            Tok::Tab => s.push_str("<Tab>"),
+            Tok::Left => s.push_str("<Left>"),
+            Tok::Right => s.push_str("<Right>"),
+            Tok::Up => s.push_str("<Up>"),
+            Tok::Down => s.push_str("<Down>"),
+            Tok::Home => s.push_str("<Home>"),
+            Tok::End => s.push_str("<End>"),
+            Tok::PageUp => s.push_str("<PageUp>"),
+            Tok::PageDown => s.push_str("<PageDown>"),
+            Tok::Cmd => s.push_str("<Cmd>"),
+            Tok::Nop => s.push_str("<Nop>"),
+        }
+    }
+    s
+}
+
+fn special(name: &str, leader: &[Tok]) -> Option<Vec<Tok>> {
+    let l = name.to_ascii_lowercase();
+    let one = |t| Some(vec![t]);
+    match l.as_str() {
+        "esc" => one(Tok::Esc),
+        "cr" | "enter" | "return" => one(Tok::Cr),
+        "s-cr" | "s-enter" | "s-return" => one(Tok::SCr),
+        "bs" | "backspace" => one(Tok::Bs),
+        "del" | "delete" => one(Tok::Del),
+        "tab" => one(Tok::Tab),
+        "left" => one(Tok::Left),
+        "right" => one(Tok::Right),
+        "up" => one(Tok::Up),
+        "down" => one(Tok::Down),
+        "home" => one(Tok::Home),
+        "end" => one(Tok::End),
+        "pageup" => one(Tok::PageUp),
+        "pagedown" => one(Tok::PageDown),
+        "space" => one(Tok::Ch(' ')),
+        "lt" => one(Tok::Ch('<')),
+        "bar" => one(Tok::Ch('|')),
+        "bslash" => one(Tok::Ch('\\')),
+        "leader" => Some(leader.to_vec()),
+        "cmd" => one(Tok::Cmd),
+        "nop" => one(Tok::Nop),
+        _ => {
+            let (pre, key) = l.split_at(l.find('-')? + 1);
+            let orig = &name[pre.len()..];
+            let mut cs = orig.chars();
+            let c = cs.next()?;
+            let single = cs.next().is_none();
+            match pre {
+                "c-" if single => one(if c == '[' { Tok::Esc } else { Tok::Ctrl(c.to_ascii_lowercase()) }),
+                "s-" if single => one(Tok::Ch(c.to_ascii_uppercase())),
+                "s-" => special(key, leader),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Parses Vim key notation. `<Esc>`, `<CR>`, `<C-r>`, `<leader>`… become keys; anything else is
+/// typed as it is.
+pub fn parse_keys(s: &str, leader: &[Tok]) -> Vec<Tok> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '<' {
+            if let Some(j) = chars[i + 1..].iter().position(|&c| c == '>') {
+                let name: String = chars[i + 1..i + 1 + j].iter().collect();
+                if let Some(ts) = special(&name, leader) {
+                    out.extend(ts);
+                    i += j + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(Tok::Ch(chars[i]));
+        i += 1;
+    }
+    out
+}
+
+// ------------------------------------------------------------------ text helpers
+
+/// 0: blank, 1: keyword (letters, digits, _), 2: other. `big`: just blank / non-blank.
+fn class(c: char, big: bool) -> u8 {
+    if c.is_whitespace() {
+        0
+    } else if big || c.is_alphanumeric() || c == '_' {
+        1
+    } else {
+        2
+    }
+}
+
+fn byte_of(chars: &[char], i: usize) -> usize {
+    chars[..i.min(chars.len())].iter().map(|c| c.len_utf8()).sum()
+}
+
+fn char_of(text: &str, byte: usize) -> usize {
+    text.char_indices().take_while(|(b, _)| *b < byte).count()
+}
+
+/// Start of the line `p` is on.
+fn ls(b: &[char], p: usize) -> usize {
+    let p = p.min(b.len());
+    b[..p].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1)
+}
+
+/// End of the line `p` is on: its '\n', or the end of the text.
+fn le(b: &[char], p: usize) -> usize {
+    let p = p.min(b.len());
+    b[p..].iter().position(|&c| c == '\n').map_or(b.len(), |i| p + i)
+}
+
+fn line_no(b: &[char], p: usize) -> usize {
+    b[..p.min(b.len())].iter().filter(|&&c| c == '\n').count()
+}
+
+fn last_line(b: &[char]) -> usize {
+    b.iter().filter(|&&c| c == '\n').count()
+}
+
+fn line_start_n(b: &[char], n: usize) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    let mut seen = 0;
+    for (i, &c) in b.iter().enumerate() {
+        if c == '\n' {
+            seen += 1;
+            if seen == n {
+                return i + 1;
+            }
+        }
+    }
+    b.len()
+}
+
+/// First non-blank of the line starting at `s` (its end if it's all blank).
+fn fnb(b: &[char], s: usize) -> usize {
+    let e = le(b, s);
+    (s..e).find(|&i| !b[i].is_whitespace()).unwrap_or(e)
+}
+
+/// Where a normal-mode cursor may sit: on a char of its line, never on the line break.
+fn clamp_normal(b: &[char], p: usize) -> usize {
+    let p = p.min(b.len());
+    let (s, e) = (ls(b, p), le(b, p));
+    if e > s { p.clamp(s, e - 1) } else { s }
+}
+
+fn next_word_start(s: &[char], mut p: usize, big: bool) -> usize {
+    let n = s.len();
+    if p < n {
+        let c = class(s[p], big);
+        if c != 0 {
+            while p < n && class(s[p], big) == c {
+                p += 1;
+            }
+        }
+    }
+    while p < n && class(s[p], big) == 0 {
+        p += 1;
+    }
+    p
+}
+
+fn word_end(s: &[char], p: usize, big: bool) -> usize {
+    let n = s.len();
+    if n == 0 {
+        return 0;
+    }
+    let mut p = p + 1;
+    while p < n && class(s[p], big) == 0 {
+        p += 1;
+    }
+    if p >= n {
+        return n - 1;
+    }
+    let c = class(s[p], big);
+    while p + 1 < n && class(s[p + 1], big) == c {
+        p += 1;
+    }
+    p
+}
+
+fn prev_word_start(s: &[char], p: usize, big: bool) -> usize {
+    if p == 0 {
+        return 0;
+    }
+    let mut p = p - 1;
+    while p > 0 && class(s[p], big) == 0 {
+        p -= 1;
+    }
+    let c = class(s[p], big);
+    while p > 0 && class(s[p - 1], big) == c {
+        p -= 1;
+    }
+    p
+}
+
+fn prev_word_end(s: &[char], p: usize, big: bool) -> usize {
+    if p == 0 || s.is_empty() {
+        return 0;
+    }
+    let mut p = p.min(s.len() - 1);
+    let c = class(s[p], big);
+    // leave the current word
+    while p > 0 && class(s[p], big) == c && c != 0 {
+        p -= 1;
+    }
+    while p > 0 && class(s[p], big) == 0 {
+        p -= 1;
+    }
+    p
+}
+
+/// `f`/`F`/`t`/`T` on one line (`s` is the line): the count-th `ch` after (or before) `p`.
+/// `repeat` (`;` `,`) makes `t`/`T` skip a match right next to the cursor, as Vim does.
+fn find(s: &[char], p: usize, ch: char, forward: bool, till: bool, count: usize, repeat: bool) -> Option<usize> {
+    let mut at = p;
+    for i in 0..count {
+        let skip_adjacent = till && (repeat || i > 0);
+        let mut q = at;
+        loop {
+            if forward {
+                q += 1;
+                if q >= s.len() {
+                    return None;
+                }
+            } else {
+                if q == 0 {
+                    return None;
+                }
+                q -= 1;
+            }
+            let adjacent = if forward { q == at + 1 } else { q + 1 == at };
+            if s[q] == ch && !(skip_adjacent && adjacent) {
+                break;
+            }
+        }
+        at = q;
+    }
+    Some(if !till {
+        at
+    } else if forward {
+        at - 1
+    } else {
+        at + 1
+    })
+}
+
+/// Charwise text object `i`/`a` + `obj` around `p`: the char range [start, end).
+fn text_object(s: &[char], p: usize, around: bool, obj: char) -> Option<(usize, usize)> {
+    let n = s.len();
+    if n == 0 {
+        return None;
+    }
+    let p = p.min(n - 1);
+    match obj {
+        'w' | 'W' => {
+            let big = obj == 'W';
+            let c = class(s[p], big);
+            let (mut a, mut b) = (p, p + 1);
+            while a > 0 && class(s[a - 1], big) == c && s[a - 1] != '\n' {
+                a -= 1;
+            }
+            while b < n && class(s[b], big) == c && s[b] != '\n' {
+                b += 1;
+            }
+            if around {
+                if b < n && class(s[b], big) == 0 && s[b] != '\n' && c != 0 {
+                    while b < n && class(s[b], big) == 0 && s[b] != '\n' {
+                        b += 1;
+                    }
+                } else {
+                    while a > 0 && class(s[a - 1], big) == 0 && s[a - 1] != '\n' {
+                        a -= 1;
+                    }
+                }
+            }
+            Some((a, b))
+        }
+        '"' | '\'' | '`' => {
+            // quotes: on the cursor's line only
+            let (l0, l1) = (ls(s, p), le(s, p));
+            let line = &s[l0..l1];
+            let p = p - l0;
+            let positions: Vec<usize> = (0..line.len()).filter(|&i| line[i] == obj).collect();
+            let pair = positions.chunks(2).filter(|c| c.len() == 2).find(|c| c[1] >= p)?;
+            let (a, b) = (pair[0], pair[1]);
+            Some(if around { (l0 + a, l0 + b + 1) } else { (l0 + a + 1, l0 + b) })
+        }
+        '(' | ')' | 'b' | '[' | ']' | '{' | '}' | 'B' | '<' | '>' => {
+            let (open, close) = match obj {
+                '(' | ')' | 'b' => ('(', ')'),
+                '[' | ']' => ('[', ']'),
+                '{' | '}' | 'B' => ('{', '}'),
+                _ => ('<', '>'),
+            };
+            let mut depth = 0i32;
+            let mut a = None;
+            let mut i = p as isize;
+            if s[p] == close {
+                i -= 1;
+            }
+            while i >= 0 {
+                let c = s[i as usize];
+                if c == close && i as usize != p {
+                    depth += 1;
+                } else if c == open {
+                    if depth == 0 {
+                        a = Some(i as usize);
+                        break;
+                    }
+                    depth -= 1;
+                }
+                i -= 1;
+            }
+            let a = a?;
+            let mut depth = 0;
+            let mut b = None;
+            for (j, &c) in s.iter().enumerate().skip(a + 1) {
+                if c == open {
+                    depth += 1;
+                } else if c == close {
+                    if depth == 0 {
+                        b = Some(j);
+                        break;
+                    }
+                    depth -= 1;
+                }
+            }
+            let b = b?;
+            Some(if around { (a, b + 1) } else { (a + 1, b) })
+        }
+        _ => None,
+    }
+}
+
+// ------------------------------------------------------------------ engine types
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Insert,
+    Normal,
+    Visual,
+    VisualLine,
+    Cmdline,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Insert => "insert",
+            Mode::Normal => "normal",
+            Mode::Visual => "visual",
+            Mode::VisualLine => "visual-line",
+            Mode::Cmdline => "command",
+        }
+    }
+}
+
+/// Something for the app to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// Send this message (the box is empty afterwards).
+    Send(String),
+    /// "half-down" "half-up" "page-down" "page-up" "down" "up" (scroll the chat),
+    /// "pane-h" "pane-j" "pane-k" "pane-l" "pane-next" (move the focus), "blur".
+    Ui(&'static str),
+    /// A `:` command the editor doesn't know: the app's (`:e general`, `:theme Frost`, `:set novim`).
+    Ex(String),
+    /// Put this on the system clipboard (`"+y`, or `set clipboard=unnamedplus`).
+    Copy(String),
+}
+
+/// What the composer has to do after a key.
+#[derive(Debug)]
+pub struct Out {
+    /// false: let the text field (or the window) handle the key as usual.
+    pub handled: bool,
+    pub text: String,
+    /// Selection to set on the text field, in bytes (equal when nothing is selected).
+    pub anchor: usize,
+    pub cursor: usize,
+    pub mode: Mode,
+    /// Keys of an unfinished command ("2d", "\"a", "ci"), like Vim's showcmd.
+    pub pending: String,
+    /// The command line being typed (":s/a/b", "/foo"), empty otherwise.
+    pub cmdline: String,
+    /// A result or an error to show ("3 substitutions on 1 line", "E492: …").
+    pub message: String,
+    /// The register a macro is being recorded into.
+    pub recording: Option<char>,
+    pub effects: Vec<Effect>,
+    /// Waiting for more keys of a mapping: if none come soon, call `key` with an empty key.
+    pub wait: bool,
+    /// A named register (a macro) changed: worth saving.
+    pub regs_changed: bool,
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Reg {
+    pub text: String,
+    pub linewise: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mapping {
+    /// Mode letters it applies in: n (normal), x (visual), o (after an operator), i (insert).
+    pub modes: String,
+    pub lhs: Vec<Tok>,
+    pub rhs: Vec<Tok>,
+    pub noremap: bool,
+    /// Loaded from the user's vimrc (dropped when that is switched off).
+    pub from_config: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Opts {
+    pub ignorecase: bool,
+    pub smartcase: bool,
+    pub wrapscan: bool,
+    /// Yanks and puts go through the system clipboard (`set clipboard=unnamedplus`).
+    pub unnamedplus: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { ignorecase: false, smartcase: false, wrapscan: true, unnamedplus: false }
+    }
+}
+
+/// What reading a vimrc / init.lua did.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SourceReport {
+    pub maps: usize,
+    pub options: usize,
+    pub skipped: usize,
+}
+
+enum M {
+    Pending,
+    Invalid,
+    /// Target; an operator stops before it.
+    Excl(usize),
+    /// Target; an operator includes it.
+    Incl(usize),
+    /// Target; an operator works on whole lines.
+    Lines(usize),
+}
+
+#[derive(Clone, Copy)]
+enum Range {
+    Chars(usize, usize),
+    Lines(usize, usize),
+}
+
+struct Pre {
+    reg: Option<char>,
+    count: Option<usize>,
+    i: usize,
+}
+
+fn read_count(ks: &[Tok], i: usize) -> (Option<usize>, usize) {
+    let mut j = i;
+    let mut n: usize = 0;
+    while let Some(Tok::Ch(c)) = ks.get(j) {
+        if c.is_ascii_digit() && !(j == i && *c == '0') {
+            n = n.saturating_mul(10).saturating_add(*c as usize - '0' as usize);
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    (if j > i { Some(n.clamp(1, 99_999)) } else { None }, j)
+}
+
+/// `"x` and a count in front of a command. None: needs more keys.
+fn prefix(ks: &[Tok]) -> Option<Pre> {
+    let mut i = 0;
+    let mut reg = None;
+    if ks.first() == Some(&Tok::Ch('"')) {
+        match ks.get(1) {
+            None => return None,
+            Some(Tok::Ch(r)) => reg = Some(*r),
+            Some(_) => reg = Some('\0'),
+        }
+        i = 2;
+    }
+    let (count, j) = read_count(ks, i);
+    Some(Pre { reg, count, i: j })
+}
+
+/// Name, mode letters, noremap; for the `:map` family.
+fn map_cmd(name: &str, bang: bool) -> Option<(&'static str, bool, u8)> {
+    // 0: map, 1: unmap, 2: mapclear
+    Some(match name {
+        "map" if bang => ("i", false, 0),
+        "map" => ("nxo", false, 0),
+        "nm" | "nmap" => ("n", false, 0),
+        "vm" | "vmap" | "xm" | "xmap" => ("x", false, 0),
+        "om" | "omap" => ("o", false, 0),
+        "im" | "imap" => ("i", false, 0),
+        "no" | "nor" | "noremap" if bang => ("i", true, 0),
+        "no" | "nor" | "noremap" => ("nxo", true, 0),
+        "nn" | "nno" | "nnoremap" => ("n", true, 0),
+        "vn" | "vno" | "vnoremap" | "xn" | "xno" | "xnoremap" => ("x", true, 0),
+        "ono" | "onoremap" => ("o", true, 0),
+        "ino" | "inor" | "inoremap" => ("i", true, 0),
+        "unm" | "unmap" => ("nxo", false, 1),
+        "nun" | "nunmap" => ("n", false, 1),
+        "vu" | "vunmap" | "xu" | "xunmap" => ("x", false, 1),
+        "iu" | "iunmap" => ("i", false, 1),
+        "mapc" | "mapclear" => ("nxo", false, 2),
+        "nmapc" | "nmapclear" => ("n", false, 2),
+        "imapc" | "imapclear" => ("i", false, 2),
+        _ => return None,
+    })
+}
+
+const EX_COMMANDS: &[&str] = &[
+    "delete", "yank", "join", "normal", "nohlsearch", "registers", "let", "set", "undo", "redo", "write", "xit",
+    "quit", "send", "sort", "substitute", "move", "copy", "help", "echo", "map", "noremap", "nnoremap", "inoremap",
+    "vnoremap", "unmap", "startinsert", "edit", "buffer", "theme", "settings", "home", "join-voice", "leave",
+    "mute", "deafen", "members", "reply", "search", "filter", "me",
+];
+
+const HELP: &str = "Vim in Zeux: modes n/i/v/V, counts, registers, d c y g~ gu gU > < + motions / text objects, \
+. q @ / ? n N * #, :s :d :y :m :t :j :norm :sort :let :set :map … App: :e {room}  :theme {name}  :settings  \
+:home  :filter {protocol}  :search {text}  :reply  :mute  :deafen  :leave  :q (leave the box)  :w (send)";
+
+// ------------------------------------------------------------------ the engine
+
+pub struct Vim {
+    mode: Mode,
+    b: Vec<char>,
+    cur: usize,
+    ins_anchor: usize,
+    vstart: usize,
+    want_col: Option<usize>,
+    pending: Vec<Tok>,
+    regs: HashMap<char, Reg>,
+    undo: Vec<(Vec<char>, usize)>,
+    redo: Vec<(Vec<char>, usize)>,
+    last_find: Option<(char, bool, bool)>,
+    last_search: Option<(String, bool)>,
+    pub hlsearch: bool,
+    last_visual: Option<(usize, usize)>,
+    last_insert: usize,
+    recording: Option<(char, Vec<Tok>)>,
+    last_macro: Option<char>,
+    last_ex: Option<String>,
+    dot_cap: Option<Vec<Tok>>,
+    dot_changed: bool,
+    last_change: Vec<Tok>,
+    dot_replaying: bool,
+    cmd: String,
+    cmd_kind: char,
+    cmd_prev: Mode,
+    cmd_origin: usize,
+    hist: Vec<(char, String)>,
+    hist_pos: Option<usize>,
+    inc: Option<(usize, usize)>,
+    maps: Vec<Mapping>,
+    mapbuf: Vec<Tok>,
+    pub leader: Vec<Tok>,
+    pub opts: Opts,
+    depth: u32,
+    budget: u32,
+    sourcing: bool,
+    // per call
+    effects: Vec<Effect>,
+    message: String,
+    passthrough: bool,
+    unhandled: bool,
+    processed: u32,
+    wait: bool,
+    regs_changed: bool,
+    last_set: Option<(usize, usize)>,
+    /// Reads the system clipboard, for `"+p` (set by the app).
+    pub clipboard: Option<Box<dyn FnMut() -> Option<String>>>,
+}
+
+impl Default for Vim {
+    fn default() -> Self {
+        Vim {
+            mode: Mode::Insert,
+            b: Vec::new(),
+            cur: 0,
+            ins_anchor: 0,
+            vstart: 0,
+            want_col: None,
+            pending: Vec::new(),
+            regs: HashMap::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_find: None,
+            last_search: None,
+            hlsearch: false,
+            last_visual: None,
+            last_insert: 0,
+            recording: None,
+            last_macro: None,
+            last_ex: None,
+            dot_cap: None,
+            dot_changed: false,
+            last_change: Vec::new(),
+            dot_replaying: false,
+            cmd: String::new(),
+            cmd_kind: ':',
+            cmd_prev: Mode::Normal,
+            cmd_origin: 0,
+            hist: Vec::new(),
+            hist_pos: None,
+            inc: None,
+            maps: Vec::new(),
+            mapbuf: Vec::new(),
+            leader: vec![Tok::Ch('\\')],
+            opts: Opts::default(),
+            depth: 0,
+            budget: 0,
+            sourcing: false,
+            effects: Vec::new(),
+            message: String::new(),
+            passthrough: false,
+            unhandled: false,
+            processed: 0,
+            wait: false,
+            regs_changed: false,
+            last_set: None,
+            clipboard: None,
+        }
+    }
+}
+
+impl Vim {
+    #[allow(dead_code)] // tests, and the backend later
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// Forgets the unfinished command and goes back to insert mode (vim switched on or off).
+    pub fn reset(&mut self) {
+        self.mode = Mode::Insert;
+        self.pending.clear();
+        self.mapbuf.clear();
+        self.recording = None;
+        self.last_set = None;
+        self.inc = None;
+    }
+
+    // ---- registers (macros) and mappings, for the app ----
+
+    /// Named registers a–z that hold something, as text (macros are in key notation).
+    pub fn registers(&self) -> Vec<(char, String)> {
+        let mut v: Vec<(char, String)> =
+            self.regs.iter().filter(|(c, r)| c.is_ascii_lowercase() && !r.text.is_empty()).map(|(c, r)| (*c, r.text.clone())).collect();
+        v.sort();
+        v
+    }
+
+    pub fn set_register(&mut self, c: char, text: &str) {
+        let c = c.to_ascii_lowercase();
+        if !c.is_ascii_lowercase() {
+            return;
+        }
+        if text.is_empty() {
+            self.regs.remove(&c);
+        } else {
+            self.regs.insert(c, Reg { text: text.to_string(), linewise: false });
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn mappings(&self) -> &[Mapping] {
+        &self.maps
+    }
+
+    /// Drops the mappings that came from the vimrc (and the options it set).
+    pub fn clear_config(&mut self) {
+        self.maps.retain(|m| !m.from_config);
+        self.leader = vec![Tok::Ch('\\')];
+        self.opts = Opts::default();
+    }
+
+    // ---- one key ----
+
+    /// One key press. `text` is the field's text, `cursor`/`anchor` its selection in bytes.
+    /// An empty `key` means "no more keys came": finish a half-typed mapping.
+    #[allow(clippy::too_many_arguments)]
+    pub fn key(&mut self, text: &str, key: &str, cursor: usize, anchor: usize, ctrl: bool, shift: bool, alt: bool) -> Out {
+        self.effects.clear();
+        self.message.clear();
+        self.passthrough = false;
+        self.unhandled = false;
+        self.processed = 0;
+        self.wait = false;
+        self.regs_changed = false;
+        self.depth = 0;
+        self.budget = 20_000;
+        self.sync(text, cursor, anchor);
+        if key.is_empty() {
+            self.flush_maps();
+        } else {
+            match tok_from_key(key, ctrl, shift, alt) {
+                Some(t) => {
+                    if let Some((_, rec)) = &mut self.recording {
+                        rec.push(t);
+                    }
+                    self.input(t, true);
+                }
+                None => self.unhandled = true,
+            }
+        }
+        self.finish(text, cursor, anchor)
+    }
+
+    /// Takes over what the text field shows: typing in insert mode and mouse clicks happen there.
+    fn sync(&mut self, text: &str, cursor: usize, anchor: usize) {
+        if self.b.iter().copied().eq(text.chars()) && self.last_set == Some((anchor, cursor)) {
+            return;
+        }
+        self.b = text.chars().collect();
+        let (c, a) = (char_of(text, cursor), char_of(text, anchor));
+        match self.mode {
+            Mode::Insert => {
+                self.cur = c;
+                self.ins_anchor = a;
+            }
+            Mode::Cmdline => self.cur = c,
+            Mode::Normal | Mode::Visual | Mode::VisualLine => {
+                if a != c {
+                    // selected with the mouse: visual mode over it
+                    if self.mode == Mode::Normal {
+                        self.mode = Mode::Visual;
+                    }
+                    self.vstart = if c > a { a } else { a.saturating_sub(1) };
+                    self.cur = if c > a { c - 1 } else { c };
+                } else {
+                    self.mode = Mode::Normal;
+                    self.cur = c;
+                }
+            }
+        }
+    }
+
+    fn finish(&mut self, text: &str, cursor: usize, anchor: usize) -> Out {
+        let handled = !(self.passthrough || self.unhandled);
+        let mut o = Out {
+            handled,
+            text: String::new(),
+            anchor,
+            cursor,
+            mode: self.mode,
+            pending: self.showcmd(),
+            cmdline: if self.mode == Mode::Cmdline { format!("{}{}", self.cmd_kind, self.cmd) } else { String::new() },
+            message: std::mem::take(&mut self.message),
+            recording: self.recording.as_ref().map(|r| r.0),
+            effects: std::mem::take(&mut self.effects),
+            wait: self.wait,
+            regs_changed: self.regs_changed,
+        };
+        if !handled {
+            o.text = text.to_string();
+            return o;
+        }
+        let (a, c) = self.selection();
+        let (ab, cb) = (byte_of(&self.b, a), byte_of(&self.b, c));
+        self.last_set = Some((ab, cb));
+        o.text = self.b.iter().collect();
+        o.anchor = ab;
+        o.cursor = cb;
+        o
+    }
+
+    fn showcmd(&self) -> String {
+        let mut s = notation(&self.pending);
+        s.push_str(&notation(&self.mapbuf));
+        let n = s.chars().count();
+        if n > 12 { s.chars().skip(n - 12).collect() } else { s }
+    }
+
+    /// (anchor, cursor) in chars for the text field.
+    fn selection(&mut self) -> (usize, usize) {
+        let n = self.b.len();
+        match self.mode {
+            Mode::Normal => {
+                let p = clamp_normal(&self.b, self.cur);
+                self.cur = p;
+                (p, p)
+            }
+            Mode::Insert => (self.ins_anchor.min(n), self.cur.min(n)),
+            Mode::Visual => {
+                let (s, e) = (self.vstart.min(self.cur), self.vstart.max(self.cur));
+                let e = (e + 1).min(n);
+                if self.cur >= self.vstart { (s, e) } else { (e, s) }
+            }
+            Mode::VisualLine => {
+                let (s, e) = (ls(&self.b, self.vstart.min(self.cur)), le(&self.b, self.vstart.max(self.cur)));
+                if self.cur >= self.vstart { (s, e) } else { (e, s) }
+            }
+            Mode::Cmdline => match self.inc {
+                Some((s, e)) => (s, e),
+                None if self.cmd_prev == Mode::Insert => (self.cur.min(n), self.cur.min(n)),
+                None => {
+                    let p = clamp_normal(&self.b, self.cur);
+                    (p, p)
+                }
+            },
+        }
+    }
+
+    // ---- mappings ----
+
+    fn map_mode(&self) -> char {
+        match self.mode {
+            Mode::Insert => 'i',
+            Mode::Visual | Mode::VisualLine => 'x',
+            Mode::Cmdline => '-',
+            Mode::Normal => match self.pending.last() {
+                Some(Tok::Ch(c)) if "fFtTrq@\"mZ".contains(*c) => '-',
+                Some(Tok::Ch('d' | 'c' | 'y' | '<' | '>' | '~' | 'u' | 'U')) if !self.pending.is_empty() => {
+                    // after an operator (but `u` and `~` alone are commands, not operators)
+                    let ops = self.pending.iter().filter(|t| matches!(t, Tok::Ch('d' | 'c' | 'y' | '<' | '>'))).count();
+                    let g = self.pending.contains(&Tok::Ch('g'));
+                    if ops > 0 || g { 'o' } else { 'n' }
+                }
+                None => 'n',
+                _ => {
+                    if self.pending.iter().any(|t| matches!(t, Tok::Ch('d' | 'c' | 'y' | '<' | '>'))) {
+                        'o'
+                    } else {
+                        'n'
+                    }
+                }
+            },
+        }
+    }
+
+    fn input(&mut self, t: Tok, live: bool) {
+        let mm = self.map_mode();
+        if mm == '-' || !self.maps.iter().any(|m| m.modes.contains(mm)) {
+            if self.mapbuf.is_empty() {
+                self.process(t, live);
+                return;
+            }
+        }
+        self.mapbuf.push(t);
+        self.resolve_maps(mm, live);
+    }
+
+    fn resolve_maps(&mut self, mm: char, live: bool) {
+        let exact = self.maps.iter().position(|m| m.modes.contains(mm) && m.lhs == self.mapbuf);
+        let longer =
+            self.maps.iter().any(|m| m.modes.contains(mm) && m.lhs.len() > self.mapbuf.len() && m.lhs.starts_with(&self.mapbuf));
+        if longer {
+            self.wait = true;
+            return;
+        }
+        let buf = std::mem::take(&mut self.mapbuf);
+        if let Some(i) = exact {
+            let m = self.maps[i].clone();
+            self.replay(&m.rhs, !m.noremap);
+            return;
+        }
+        // No mapping: the first key as it is, the rest gets another look (it may start one).
+        let single = buf.len() == 1;
+        let mut it = buf.into_iter();
+        if let Some(first) = it.next() {
+            self.process(first, live && single);
+        }
+        for t in it {
+            self.input(t, false);
+        }
+    }
+
+    /// No more keys came while a mapping was half-typed.
+    fn flush_maps(&mut self) {
+        if self.mapbuf.is_empty() {
+            return;
+        }
+        let mm = self.map_mode();
+        let exact = self.maps.iter().position(|m| m.modes.contains(mm) && m.lhs == self.mapbuf);
+        let buf = std::mem::take(&mut self.mapbuf);
+        if let Some(i) = exact {
+            let m = self.maps[i].clone();
+            self.replay(&m.rhs, !m.noremap);
+        } else {
+            for t in buf {
+                self.process(t, false);
+            }
+        }
+    }
+
+    /// Feeds keys (a macro, a mapping, `.`). `remap`: mappings apply to them.
+    fn replay(&mut self, toks: &[Tok], remap: bool) -> bool {
+        self.depth += 1;
+        if self.depth > 40 {
+            self.message = "E169: Command too recursive".into();
+            self.depth -= 1;
+            return false;
+        }
+        let mut ok = true;
+        for &t in toks {
+            if self.budget == 0 {
+                self.message = "Stopped: too many keys".into();
+                ok = false;
+                break;
+            }
+            self.budget -= 1;
+            if remap {
+                self.input(t, false);
+            } else {
+                self.process(t, false);
+            }
+        }
+        if self.depth == 1 && remap {
+            self.flush_maps();
+        }
+        self.depth -= 1;
+        ok
+    }
+
+    // ---- dispatch ----
+
+    fn process(&mut self, t: Tok, live: bool) {
+        self.processed += 1;
+        let starts = self.mode == Mode::Normal && self.pending.is_empty() && !self.dot_replaying;
+        if starts {
+            self.dot_cap = Some(Vec::new());
+            self.dot_changed = false;
+        }
+        if let Some(c) = &mut self.dot_cap {
+            c.push(t);
+        }
+        match self.mode {
+            Mode::Insert => self.insert_key(t, live),
+            Mode::Cmdline => self.cmdline_key(t),
+            _ => self.normal_key(t, live),
+        }
+        match self.mode {
+            Mode::Normal if self.pending.is_empty() => {
+                if let Some(c) = self.dot_cap.take() {
+                    if self.dot_changed && !self.dot_replaying {
+                        self.last_change = c;
+                    }
+                }
+            }
+            Mode::Visual | Mode::VisualLine | Mode::Cmdline => self.dot_cap = None,
+            _ => {}
+        }
+    }
+
+    fn native_ok(&self, live: bool) -> bool {
+        live && self.processed == 1 && self.effects.is_empty()
+    }
+
+    fn ui(&mut self, a: &'static str) {
+        self.effects.push(Effect::Ui(a));
+    }
+
+    fn snapshot(&mut self) {
+        self.dot_changed = true;
+        if self.undo.last().is_some_and(|(t, _)| *t == self.b) {
+            return;
+        }
+        self.undo.push((self.b.clone(), self.cur));
+        if self.undo.len() > 300 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    fn undo_once(&mut self) {
+        match self.undo.pop() {
+            Some((t, c)) => {
+                self.redo.push((std::mem::replace(&mut self.b, t), self.cur));
+                self.cur = c;
+            }
+            None => self.message = "Already at oldest change".into(),
+        }
+    }
+
+    fn redo_once(&mut self) {
+        match self.redo.pop() {
+            Some((t, c)) => {
+                self.undo.push((std::mem::replace(&mut self.b, t), self.cur));
+                self.cur = c;
+            }
+            None => self.message = "Already at newest change".into(),
+        }
+    }
+
+    fn send(&mut self) {
+        let text: String = self.b.iter().collect();
+        if text.trim().is_empty() {
+            return;
+        }
+        self.effects.push(Effect::Send(text));
+        self.b.clear();
+        self.cur = 0;
+        self.ins_anchor = 0;
+        self.undo.clear();
+        self.redo.clear();
+        self.mode = Mode::Insert;
+    }
+
+    // ---- insert mode ----
+
+    fn start_insert(&mut self, p: usize) {
+        self.snapshot();
+        self.start_insert_nosnap(p);
+    }
+
+    fn start_insert_nosnap(&mut self, p: usize) {
+        self.dot_changed = true;
+        self.mode = Mode::Insert;
+        self.cur = p.min(self.b.len());
+        self.ins_anchor = self.cur;
+        self.want_col = None;
+    }
+
+    fn leave_insert(&mut self) {
+        self.mode = Mode::Normal;
+        if self.undo.last().is_some_and(|(t, _)| *t == self.b) {
+            self.undo.pop();
+        }
+        self.cur = self.cur.min(self.b.len());
+        self.last_insert = self.cur;
+        if self.cur > ls(&self.b, self.cur) {
+            self.cur -= 1;
+        }
+        self.want_col = None;
+    }
+
+    fn ins_text(&mut self, cs: &[char]) {
+        let (a, c) = (self.ins_anchor.min(self.cur), self.ins_anchor.max(self.cur).min(self.b.len()));
+        if c > a {
+            self.b.drain(a..c);
+        }
+        self.cur = a;
+        for (i, ch) in cs.iter().enumerate() {
+            self.b.insert(a + i, *ch);
+        }
+        self.cur = a + cs.len();
+        self.ins_anchor = self.cur;
+    }
+
+    fn ins_delete(&mut self, from: usize, to: usize) {
+        let (a, b) = (from.min(to), to.max(from).min(self.b.len()));
+        if b > a {
+            self.b.drain(a..b);
+        }
+        self.cur = a;
+        self.ins_anchor = a;
+    }
+
+    fn insert_key(&mut self, t: Tok, live: bool) {
+        use Tok::*;
+        match t {
+            Esc | Ctrl('[') | Ctrl('c') => return self.leave_insert(),
+            Cmd => return self.enter_cmdline(':', String::new()),
+            _ => {}
+        }
+        let native = self.native_ok(live);
+        let sel = self.ins_anchor != self.cur;
+        match t {
+            Ctrl('w') => {
+                let s = ls(&self.b, self.cur);
+                let mut p = self.cur;
+                while p > s && self.b[p - 1].is_whitespace() {
+                    p -= 1;
+                }
+                if p > s {
+                    let c = class(self.b[p - 1], false);
+                    while p > s && class(self.b[p - 1], false) == c {
+                        p -= 1;
+                    }
+                }
+                self.ins_delete(p, self.cur);
+            }
+            Ctrl('u') => {
+                let s = ls(&self.b, self.cur);
+                self.ins_delete(s, self.cur);
+            }
+            Ctrl('h') => {
+                if sel {
+                    self.ins_delete(self.ins_anchor, self.cur)
+                } else if self.cur > 0 {
+                    self.ins_delete(self.cur - 1, self.cur)
+                }
+            }
+            Ctrl(_) => {
+                if native {
+                    self.unhandled = true; // Ctrl+A/C/V/X/Z: the text field's own
+                }
+            }
+            Cr => self.send(),
+            _ if native => self.passthrough = true,
+            Ch(c) => self.ins_text(&[c]),
+            SCr => self.ins_text(&['\n']),
+            Tab => self.ins_text(&['\t']),
+            Bs => {
+                if sel {
+                    self.ins_delete(self.ins_anchor, self.cur)
+                } else if self.cur > 0 {
+                    self.ins_delete(self.cur - 1, self.cur)
+                }
+            }
+            Del => {
+                if sel {
+                    self.ins_delete(self.ins_anchor, self.cur)
+                } else {
+                    self.ins_delete(self.cur, self.cur + 1)
+                }
+            }
+            Left => {
+                self.cur = self.cur.saturating_sub(1).max(ls(&self.b, self.cur));
+                self.ins_anchor = self.cur;
+            }
+            Right => {
+                self.cur = (self.cur + 1).min(le(&self.b, self.cur));
+                self.ins_anchor = self.cur;
+            }
+            Home => {
+                self.cur = ls(&self.b, self.cur);
+                self.ins_anchor = self.cur;
+            }
+            End => {
+                self.cur = le(&self.b, self.cur);
+                self.ins_anchor = self.cur;
+            }
+            Up | Down => {
+                let ln = line_no(&self.b, self.cur);
+                let target = if t == Down { ln + 1 } else { ln.wrapping_sub(1) };
+                if target <= last_line(&self.b) {
+                    let col = self.cur - ls(&self.b, self.cur);
+                    let s = line_start_n(&self.b, target);
+                    self.cur = (s + col).min(le(&self.b, s));
+                    self.ins_anchor = self.cur;
+                }
+            }
+            PageUp => self.ui("page-up"),
+            PageDown => self.ui("page-down"),
+            _ => {}
+        }
+    }
+
+    // ---- command line ----
+
+    fn enter_cmdline(&mut self, kind: char, pre: String) {
+        self.cmd_prev = match self.mode {
+            Mode::Insert => Mode::Insert,
+            Mode::Visual | Mode::VisualLine if kind != ':' => self.mode,
+            Mode::Visual | Mode::VisualLine => {
+                self.last_visual = Some(self.visual_bounds());
+                Mode::Normal
+            }
+            _ => Mode::Normal,
+        };
+        self.mode = Mode::Cmdline;
+        self.cmd_kind = kind;
+        self.cmd = pre;
+        self.cmd_origin = self.cur;
+        self.hist_pos = None;
+        self.inc = None;
+    }
+
+    fn cmdline_key(&mut self, t: Tok) {
+        use Tok::*;
+        match t {
+            Esc | Ctrl('[') | Ctrl('c') => {
+                self.inc = None;
+                self.cur = self.cmd_origin;
+                self.mode = self.cmd_prev;
+                self.cmd.clear();
+            }
+            Cr | SCr => self.exec_cmdline(),
+            Bs | Ctrl('h') => {
+                if self.cmd.is_empty() {
+                    self.cmdline_key(Esc);
+                    return;
+                }
+                self.cmd.pop();
+                self.incsearch();
+            }
+            Ctrl('u') => {
+                self.cmd.clear();
+                self.incsearch();
+            }
+            Ctrl('w') => {
+                let t = self.cmd.trim_end_matches(|c: char| !c.is_whitespace()).trim_end().len();
+                self.cmd.truncate(t);
+                self.incsearch();
+            }
+            Ctrl('v') | Ctrl('r') => {
+                if let Some(f) = &mut self.clipboard {
+                    if let Some(t) = f() {
+                        self.cmd.push_str(t.lines().next().unwrap_or(""));
+                        self.incsearch();
+                    }
+                }
+            }
+            Up | Down => {
+                let kind = self.cmd_kind;
+                let idx: Vec<usize> = (0..self.hist.len()).filter(|&i| self.hist[i].0 == kind).collect();
+                if idx.is_empty() {
+                    return;
+                }
+                let pos = match (self.hist_pos, t == Up) {
+                    (None, true) => Some(idx.len() - 1),
+                    (None, false) => None,
+                    (Some(p), true) => Some(p.saturating_sub(1)),
+                    (Some(p), false) => (p + 1 < idx.len()).then_some(p + 1),
+                };
+                self.hist_pos = pos;
+                self.cmd = pos.map(|p| self.hist[idx[p]].1.clone()).unwrap_or_default();
+                self.incsearch();
+            }
+            Tab => {
+                if self.cmd_kind == ':' && !self.cmd.contains(' ') {
+                    if let Some(c) = EX_COMMANDS.iter().find(|c| c.starts_with(self.cmd.as_str()) && c.len() > self.cmd.len()) {
+                        self.cmd = format!("{c} ");
+                    }
+                }
+            }
+            Ch(c) => {
+                self.cmd.push(c);
+                self.incsearch();
+            }
+            _ => {}
+        }
+    }
+
+    fn incsearch(&mut self) {
+        self.inc = None;
+        if self.cmd_kind == ':' || self.cmd.is_empty() {
+            return;
+        }
+        let pat = self.cmd.clone();
+        let fwd = self.cmd_kind == '/';
+        if let Some(q) = self.find_pattern(&pat, self.cmd_origin, fwd, false) {
+            let len = Self::pattern_len(&pat);
+            self.inc = Some((q, (q + len).min(self.b.len())));
+        }
+    }
+
+    fn exec_cmdline(&mut self) {
+        let cmd = std::mem::take(&mut self.cmd);
+        self.inc = None;
+        self.mode = self.cmd_prev;
+        let kind = self.cmd_kind;
+        if !cmd.is_empty() && self.hist.last() != Some(&(kind, cmd.clone())) {
+            self.hist.push((kind, cmd.clone()));
+            if self.hist.len() > 100 {
+                self.hist.remove(0);
+            }
+        }
+        if kind == ':' {
+            self.last_ex = Some(cmd.clone());
+            self.ex(&cmd);
+            return;
+        }
+        let pat = if cmd.is_empty() {
+            match &self.last_search {
+                Some((p, _)) => p.clone(),
+                None => {
+                    self.message = "E35: No previous regular expression".into();
+                    return;
+                }
+            }
+        } else {
+            cmd
+        };
+        let fwd = kind == '/';
+        self.last_search = Some((pat.clone(), fwd));
+        self.hlsearch = true;
+        self.cur = self.cmd_origin;
+        if let Some(q) = self.find_pattern(&pat, self.cur, fwd, true) {
+            self.cur = q;
+        }
+    }
+
+    // ---- search ----
+
+    /// Length in chars of what a pattern matches (its text without `\<` `\>` `\c`).
+    fn pattern_len(pat: &str) -> usize {
+        pat.replace("\\<", "").replace("\\>", "").replace("\\c", "").replace("\\C", "").chars().count()
+    }
+
+    /// Literal search (`\<` `\>` word bounds, `\c` `\C` case; ignorecase / smartcase).
+    /// From `from` (not at it), wrapping around. `report`: say "not found" / "hit BOTTOM".
+    fn find_pattern(&mut self, pat: &str, from: usize, fwd: bool, report: bool) -> Option<usize> {
+        let (mut p, mut ic_force) = (pat.to_string(), None);
+        if p.contains("\\c") {
+            ic_force = Some(true);
+        } else if p.contains("\\C") {
+            ic_force = Some(false);
+        }
+        p = p.replace("\\c", "").replace("\\C", "");
+        let wstart = p.starts_with("\\<");
+        let wend = p.ends_with("\\>");
+        let p = p.trim_start_matches("\\<").trim_end_matches("\\>").to_string();
+        if p.is_empty() {
+            return None;
+        }
+        let ic = ic_force.unwrap_or(self.opts.ignorecase && !(self.opts.smartcase && p.chars().any(|c| c.is_uppercase())));
+        let low = |c: char| if ic { c.to_lowercase().next().unwrap_or(c) } else { c };
+        let needle: Vec<char> = p.chars().map(low).collect();
+        let hay: Vec<char> = self.b.iter().map(|&c| low(c)).collect();
+        let n = hay.len();
+        let k = needle.len();
+        if k > n {
+            if report {
+                self.message = format!("E486: Pattern not found: {pat}");
+            }
+            return None;
+        }
+        let is_kw = |c: char| c.is_alphanumeric() || c == '_';
+        let at = |i: usize| {
+            hay[i..i + k] == needle[..]
+                && (!wstart || i == 0 || !is_kw(hay[i - 1]))
+                && (!wend || i + k >= n || !is_kw(hay[i + k]))
+        };
+        let last = n - k;
+        let order: Vec<usize> = if fwd {
+            let start = from + 1;
+            (start..=last).chain(if self.opts.wrapscan { 0..start.min(last + 1) } else { 0..0 }).collect()
+        } else {
+            let start = from.min(last + 1);
+            (0..start).rev().chain(if self.opts.wrapscan { (start..=last).rev().collect::<Vec<_>>() } else { vec![] }).collect()
+        };
+        for i in order {
+            if i <= last && at(i) {
+                if report && ((fwd && i <= from) || (!fwd && i >= from)) {
+                    self.message = if fwd { "search hit BOTTOM, continuing at TOP".into() } else { "search hit TOP, continuing at BOTTOM".into() };
+                }
+                return Some(i);
+            }
+        }
+        if report {
+            self.message = format!("E486: Pattern not found: {pat}");
+        }
+        None
+    }
+
+    fn word_under_cursor(&self) -> Option<String> {
+        let n = self.b.len();
+        let mut p = self.cur.min(n.saturating_sub(1));
+        let e = le(&self.b, p);
+        while p < e && class(self.b[p], false) != 1 {
+            p += 1;
+        }
+        if p >= e {
+            return None;
+        }
+        let (mut a, mut z) = (p, p);
+        while a > 0 && class(self.b[a - 1], false) == 1 {
+            a -= 1;
+        }
+        while z < n && class(self.b[z], false) == 1 {
+            z += 1;
+        }
+        Some(self.b[a..z].iter().collect())
+    }
+
+    // ---- normal and visual mode ----
+
+    fn normal_key(&mut self, t: Tok, live: bool) {
+        let visual = matches!(self.mode, Mode::Visual | Mode::VisualLine);
+        if matches!(t, Tok::Esc | Tok::Ctrl('[') | Tok::Ctrl('c')) {
+            if !self.pending.is_empty() || visual {
+                self.pending.clear();
+                if visual {
+                    self.leave_visual();
+                }
+                return;
+            }
+            if self.native_ok(live) {
+                self.unhandled = true; // Esc in normal mode: close popups etc.
+            }
+            return;
+        }
+        if t == Tok::Nop {
+            return;
+        }
+        self.pending.push(t);
+        let ks = self.pending.clone();
+        let done = if visual { self.visual_cmd(&ks) } else { self.normal_cmd(&ks, live) };
+        if done {
+            self.pending.clear();
+        }
+    }
+
+    fn enter_visual(&mut self, m: Mode) {
+        self.mode = m;
+        self.vstart = clamp_normal(&self.b, self.cur);
+        self.cur = self.vstart;
+    }
+
+    fn visual_bounds(&self) -> (usize, usize) {
+        let (s, e) = (self.vstart.min(self.cur), self.vstart.max(self.cur));
+        if self.mode == Mode::VisualLine {
+            (ls(&self.b, s), le(&self.b, e).saturating_sub(1).max(ls(&self.b, e)))
+        } else {
+            (s, e)
+        }
+    }
+
+    fn leave_visual(&mut self) {
+        self.last_visual = Some(self.visual_bounds());
+        self.mode = Mode::Normal;
+        self.cur = clamp_normal(&self.b, self.cur);
+    }
+
+    fn normal_cmd(&mut self, ks: &[Tok], live: bool) -> bool {
+        use Tok::*;
+        let Some(pre) = prefix(ks) else { return false };
+        let Some(&c) = ks.get(pre.i) else { return false };
+        let count = pre.count.unwrap_or(1);
+        let rest = &ks[pre.i + 1..];
+        let n = self.b.len();
+        let p = self.cur.min(n);
+        match c {
+            Ctrl('d') => self.ui("half-down"),
+            Ctrl('u') => self.ui("half-up"),
+            Ctrl('f') | PageDown => self.ui("page-down"),
+            Ctrl('b') | PageUp => self.ui("page-up"),
+            Ctrl('e') => self.ui("down"),
+            Ctrl('y') => self.ui("up"),
+            Ctrl('r') => {
+                for _ in 0..count {
+                    self.redo_once();
+                }
+            }
+            Ctrl('a') => self.increment(count as i64),
+            Ctrl('x') => self.increment(-(count as i64)),
+            Ctrl('w') => {
+                let Some(&d) = rest.first() else { return false };
+                let a = match d {
+                    Ch('h') | Left | Ctrl('h') => "pane-h",
+                    Ch('j') | Down | Ctrl('j') => "pane-j",
+                    Ch('k') | Up | Ctrl('k') => "pane-k",
+                    Ch('l') | Right | Ctrl('l') => "pane-l",
+                    Ch('w') | Ch('p') | Ctrl('w') => "pane-next",
+                    _ => "",
+                };
+                if !a.is_empty() {
+                    self.ui(a);
+                }
+            }
+            Ctrl('v') => self.enter_visual(Mode::Visual),
+            Ctrl('g') => {
+                self.message = format!("{} lines, {} characters", last_line(&self.b) + 1, n);
+            }
+            Ctrl(_) => {
+                if self.native_ok(live) && ks.len() == 1 {
+                    self.unhandled = true; // Ctrl+K etc: the window's
+                }
+            }
+            Cr => self.send(),
+            Ch(':') => {
+                let pre = match pre.count {
+                    None => String::new(),
+                    Some(1) => ".".into(),
+                    Some(k) => format!(".,.+{}", k - 1),
+                };
+                self.enter_cmdline(':', pre);
+            }
+            Ch('/') => self.enter_cmdline('/', String::new()),
+            Ch('?') => self.enter_cmdline('?', String::new()),
+            Ch('q') => {
+                if let Some((r, mut keys)) = self.recording.take() {
+                    keys.pop(); // the q that stopped it
+                    let text = notation(&keys);
+                    if r.is_ascii_uppercase() {
+                        let e = self.regs.entry(r.to_ascii_lowercase()).or_default();
+                        e.text.push_str(&text);
+                    } else {
+                        self.regs.insert(r, Reg { text, linewise: false });
+                    }
+                    self.regs_changed = true;
+                } else {
+                    let Some(&x) = rest.first() else { return false };
+                    if let Ch(r) = x {
+                        if r.is_ascii_alphanumeric() || r == '"' {
+                            self.recording = Some((r, Vec::new()));
+                        }
+                    }
+                }
+            }
+            Ch('@') => {
+                let Some(&x) = rest.first() else { return false };
+                self.pending.clear();
+                match x {
+                    Ch(':') => {
+                        if let Some(cmd) = self.last_ex.clone() {
+                            for _ in 0..count {
+                                self.ex(&cmd);
+                            }
+                        }
+                    }
+                    Ch(r) => {
+                        let r = if r == '@' { self.last_macro } else { Some(r) };
+                        if let Some(r) = r {
+                            self.last_macro = Some(r);
+                            self.run_macro(r, count);
+                        }
+                    }
+                    _ => {}
+                }
+                self.dot_cap = None;
+            }
+            Ch('.') => {
+                if !self.last_change.is_empty() && !self.dot_replaying {
+                    let keys = self.last_change.clone();
+                    self.pending.clear();
+                    self.dot_replaying = true;
+                    for _ in 0..count {
+                        self.replay(&keys, false);
+                        if self.mode == Mode::Insert {
+                            self.leave_insert();
+                        }
+                    }
+                    self.dot_replaying = false;
+                }
+                self.dot_cap = None;
+            }
+            Ch('u') => {
+                for _ in 0..count {
+                    self.undo_once();
+                }
+            }
+            Ch('U') => self.undo_once(),
+            Ch('i') => self.start_insert(p),
+            Ch('a') => {
+                let q = if p < n && self.b[p] != '\n' { p + 1 } else { p };
+                self.start_insert(q);
+            }
+            Ch('I') => {
+                let s = fnb(&self.b, ls(&self.b, p));
+                self.start_insert(s);
+            }
+            Ch('A') => {
+                let e = le(&self.b, p);
+                self.start_insert(e);
+            }
+            Ch('o') => {
+                self.snapshot();
+                let e = le(&self.b, p);
+                self.b.insert(e, '\n');
+                self.start_insert_nosnap(e + 1);
+            }
+            Ch('O') => {
+                self.snapshot();
+                let s = ls(&self.b, p);
+                self.b.insert(s, '\n');
+                self.start_insert_nosnap(s);
+            }
+            Ch('v') => self.enter_visual(Mode::Visual),
+            Ch('V') => self.enter_visual(Mode::VisualLine),
+            Ch('x') => {
+                let e = le(&self.b, p);
+                self.apply_op('d', Range::Chars(p, (p + count).min(e)), pre.reg);
+            }
+            Ch('X') => {
+                let s = ls(&self.b, p);
+                self.apply_op('d', Range::Chars(p.saturating_sub(count).max(s), p), pre.reg);
+            }
+            Ch('s') => {
+                let e = le(&self.b, p);
+                self.apply_op('c', Range::Chars(p, (p + count).min(e)), pre.reg);
+            }
+            Ch('S') => {
+                let l = line_no(&self.b, p);
+                self.apply_op('c', Range::Lines(l, (l + count - 1).min(last_line(&self.b))), pre.reg);
+            }
+            Ch('D') => {
+                let e = le(&self.b, p);
+                self.apply_op('d', Range::Chars(p, e), pre.reg);
+            }
+            Ch('C') => {
+                let e = le(&self.b, p);
+                self.apply_op('c', Range::Chars(p, e), pre.reg);
+            }
+            Ch('Y') => {
+                let l = line_no(&self.b, p);
+                self.apply_op('y', Range::Lines(l, (l + count - 1).min(last_line(&self.b))), pre.reg);
+            }
+            Ch('p') => self.put(pre.reg, count, false),
+            Ch('P') => self.put(pre.reg, count, true),
+            Ch('J') => self.join(count.max(2), true),
+            Ch('r') => {
+                let Some(&x) = rest.first() else { return false };
+                let ch = match x {
+                    Ch(ch) => ch,
+                    Cr | SCr => '\n',
+                    _ => return true,
+                };
+                let e = le(&self.b, p);
+                if p + count <= e && e > ls(&self.b, p) {
+                    self.snapshot();
+                    if ch == '\n' {
+                        self.b.splice(p..p + count, ['\n']);
+                        self.cur = p + 1;
+                    } else {
+                        for c in &mut self.b[p..p + count] {
+                            *c = ch;
+                        }
+                        self.cur = p + count - 1;
+                    }
+                }
+            }
+            Ch('~') => {
+                let e = (p + count).min(le(&self.b, p));
+                if e > p {
+                    self.apply_op('~', Range::Chars(p, e), None);
+                    self.cur = e;
+                }
+            }
+            Ch('Z') => {
+                let Some(&x) = rest.first() else { return false };
+                match x {
+                    Ch('Z') => self.send(),
+                    Ch('Q') => {
+                        self.snapshot();
+                        self.b.clear();
+                        self.cur = 0;
+                        self.ui("blur");
+                    }
+                    _ => {}
+                }
+            }
+            Ch('g') => {
+                let Some(&x) = rest.first() else { return false };
+                match x {
+                    Ch('~') | Ch('u') | Ch('U') => {
+                        let op = match x {
+                            Ch('~') => '~',
+                            Ch('u') => 'u',
+                            _ => 'U',
+                        };
+                        return self.operator(op, &pre, &rest[1..], x);
+                    }
+                    Ch('J') => self.join(count.max(2), false),
+                    Ch('i') => self.start_insert(self.last_insert),
+                    Ch('v') => {
+                        if let Some((s, e)) = self.last_visual {
+                            self.mode = Mode::Visual;
+                            self.vstart = s.min(n.saturating_sub(1));
+                            self.cur = e.min(n.saturating_sub(1));
+                        }
+                    }
+                    _ => return self.move_by(&ks[pre.i..], count, pre.count.is_some()),
+                }
+            }
+            Ch('d') | Ch('c') | Ch('y') | Ch('<') | Ch('>') => {
+                let Ch(op) = c else { unreachable!() };
+                return self.operator(op, &pre, rest, c);
+            }
+            Ch('=') => {
+                // no formatting in a chat box: just finish the command
+                let Some(_) = rest.first() else { return false };
+            }
+            _ => return self.move_by(&ks[pre.i..], count, pre.count.is_some()),
+        }
+        true
+    }
+
+    /// A motion in normal mode: move the cursor. Returns "done".
+    fn move_by(&mut self, m: &[Tok], count: usize, has_count: bool) -> bool {
+        match self.motion(m, count, has_count, None) {
+            M::Pending => false,
+            M::Invalid => true,
+            M::Excl(q) | M::Incl(q) | M::Lines(q) => {
+                self.cur = q;
+                true
+            }
+        }
+    }
+
+    /// `op` + [count] + motion / text object / `op` again (whole lines).
+    fn operator(&mut self, op: char, pre: &Pre, after: &[Tok], dbl: Tok) -> bool {
+        use Tok::*;
+        let (c2, j) = read_count(after, 0);
+        let count = pre.count.unwrap_or(1) * c2.unwrap_or(1);
+        let has_count = pre.count.is_some() || c2.is_some();
+        let m = &after[j..];
+        let Some(&first) = m.first() else { return false };
+        let is_g = matches!(op, '~' | 'u' | 'U');
+        let mut doubled = first == dbl;
+        if is_g && first == Ch('g') {
+            match m.get(1) {
+                None => return false,
+                Some(x) if *x == dbl => doubled = true,
+                _ => {}
+            }
+        }
+        let p = self.cur.min(self.b.len());
+        if doubled {
+            let l = line_no(&self.b, p);
+            let l1 = (l + count - 1).min(last_line(&self.b));
+            self.apply_op(op, Range::Lines(l, l1), pre.reg);
+            return true;
+        }
+        if let Ch('i') | Ch('a') = first {
+            let Some(&x) = m.get(1) else { return false };
+            if let Ch(obj) = x {
+                if let Some(r) = self.textobj(p, first == Ch('a'), obj) {
+                    self.apply_op(op, r, pre.reg);
+                }
+            }
+            return true;
+        }
+        let mut mm: Vec<Tok> = m.to_vec();
+        // `cw` is `ce` on a word (Vim's own special case)
+        if op == 'c' && matches!(first, Ch('w') | Ch('W')) && p < self.b.len() && !self.b[p].is_whitespace() {
+            mm[0] = if first == Ch('w') { Ch('e') } else { Ch('E') };
+        }
+        match self.motion(&mm, count, has_count, Some(op)) {
+            M::Pending => false,
+            M::Invalid => true,
+            M::Excl(q) => {
+                let (a, b) = (p.min(q), p.max(q));
+                self.apply_op(op, Range::Chars(a, b), pre.reg);
+                true
+            }
+            M::Incl(q) => {
+                let (a, b) = (p.min(q), (p.max(q) + 1).min(self.b.len()));
+                self.apply_op(op, Range::Chars(a, b), pre.reg);
+                true
+            }
+            M::Lines(q) => {
+                let (l0, l1) = (line_no(&self.b, p.min(q)), line_no(&self.b, p.max(q)));
+                self.apply_op(op, Range::Lines(l0, l1), pre.reg);
+                true
+            }
+        }
+    }
+
+    fn textobj(&self, p: usize, around: bool, obj: char) -> Option<Range> {
+        if obj == 'p' {
+            // paragraph: lines between blank lines
+            let blank = |l: usize| {
+                let s = line_start_n(&self.b, l);
+                self.b[s..le(&self.b, s)].iter().all(|c| c.is_whitespace())
+            };
+            let last = last_line(&self.b);
+            let l = line_no(&self.b, p);
+            let kind = blank(l);
+            let (mut a, mut z) = (l, l);
+            while a > 0 && blank(a - 1) == kind {
+                a -= 1;
+            }
+            while z < last && blank(z + 1) == kind {
+                z += 1;
+            }
+            if around {
+                while z < last && blank(z + 1) != kind {
+                    z += 1;
+                }
+            }
+            return Some(Range::Lines(a, z));
+        }
+        text_object(&self.b, p, around, obj).map(|(a, b)| Range::Chars(a, b))
+    }
+
+    fn motion(&mut self, m: &[Tok], count: usize, has_count: bool, op: Option<char>) -> M {
+        use Tok::*;
+        let n = self.b.len();
+        let p = self.cur.min(n);
+        let (s, e) = (ls(&self.b, p), le(&self.b, p));
+        let Some(&k) = m.first() else { return M::Pending };
+        let vertical = matches!(k, Ch('j') | Ch('k') | Down | Up | Ctrl('j') | Ctrl('n') | Ctrl('p'))
+            || (k == Ch('g') && matches!(m.get(1), Some(Ch('j')) | Some(Ch('k'))));
+        if !vertical {
+            self.want_col = None;
+        }
+        let lines = |me: &mut Self, down: bool| -> M {
+            let ln = line_no(&me.b, p);
+            let last = last_line(&me.b);
+            let target = if down {
+                if ln == last {
+                    return M::Invalid;
+                }
+                (ln + count).min(last)
+            } else {
+                if ln == 0 {
+                    return M::Invalid;
+                }
+                ln.saturating_sub(count)
+            };
+            let col = me.want_col.unwrap_or(p - s);
+            me.want_col = Some(col);
+            let ts = line_start_n(&me.b, target);
+            let te = le(&me.b, ts);
+            let lim = if te > ts { te - 1 } else { ts };
+            M::Lines(if col == usize::MAX { lim } else { (ts + col).min(lim) })
+        };
+        match k {
+            Ch('h') | Left | Bs | Ctrl('h') => M::Excl(p.saturating_sub(count).max(s)),
+            Ch('l') | Right | Ch(' ') => {
+                let lim = if op.is_some() { e } else { e.saturating_sub(1).max(s) };
+                M::Excl((p + count).min(lim))
+            }
+            Ch('0') | Home => M::Excl(s),
+            Ch('^') => M::Excl(fnb(&self.b, s)),
+            Ch('$') | End => {
+                let mut q = p;
+                for _ in 1..count {
+                    let e2 = le(&self.b, q);
+                    if e2 < n {
+                        q = e2 + 1;
+                    }
+                }
+                let (s2, e2) = (ls(&self.b, q), le(&self.b, q));
+                self.want_col = Some(usize::MAX);
+                if e2 > s2 { M::Incl(e2 - 1) } else { M::Excl(s2) }
+            }
+            Ch('w') | Ch('W') => {
+                let big = k == Ch('W');
+                let mut q = p;
+                for _ in 0..count {
+                    let before = q;
+                    q = next_word_start(&self.b, q, big);
+                    if op.is_some() {
+                        // the last word of a line: stop at its end, not on the next line
+                        let end = le(&self.b, before);
+                        if q > end && before < end {
+                            q = end;
+                            break;
+                        }
+                    }
+                }
+                M::Excl(q)
+            }
+            Ch('b') | Ch('B') => {
+                let mut q = p;
+                for _ in 0..count {
+                    q = prev_word_start(&self.b, q, k == Ch('B'));
+                }
+                M::Excl(q)
+            }
+            Ch('e') | Ch('E') => {
+                let mut q = p;
+                for _ in 0..count {
+                    q = word_end(&self.b, q, k == Ch('E'));
+                }
+                M::Incl(q)
+            }
+            Ch('f') | Ch('F') | Ch('t') | Ch('T') => {
+                let Some(&x) = m.get(1) else { return M::Pending };
+                let Ch(ch) = x else { return M::Invalid };
+                let (fwd, till) = (k == Ch('f') || k == Ch('t'), k == Ch('t') || k == Ch('T'));
+                self.last_find = Some((ch, fwd, till));
+                match find(&self.b[s..e], p - s, ch, fwd, till, count, false) {
+                    Some(q) => {
+                        if fwd {
+                            M::Incl(s + q)
+                        } else {
+                            M::Excl(s + q)
+                        }
+                    }
+                    None => M::Invalid,
+                }
+            }
+            Ch(';') | Ch(',') => {
+                let Some((ch, fwd, till)) = self.last_find else { return M::Invalid };
+                let fwd = if k == Ch(';') { fwd } else { !fwd };
+                match find(&self.b[s..e], p - s, ch, fwd, till, count, true) {
+                    Some(q) => {
+                        if fwd {
+                            M::Incl(s + q)
+                        } else {
+                            M::Excl(s + q)
+                        }
+                    }
+                    None => M::Invalid,
+                }
+            }
+            Ch('j') | Down | Ctrl('j') | Ctrl('n') => lines(self, true),
+            Ch('k') | Up | Ctrl('p') => lines(self, false),
+            Ch('+') | SCr => {
+                let last = last_line(&self.b);
+                let ln = line_no(&self.b, p);
+                if ln == last {
+                    return M::Invalid;
+                }
+                M::Lines(fnb(&self.b, line_start_n(&self.b, (ln + count).min(last))))
+            }
+            Ch('-') => {
+                let ln = line_no(&self.b, p);
+                if ln == 0 {
+                    return M::Invalid;
+                }
+                M::Lines(fnb(&self.b, line_start_n(&self.b, ln.saturating_sub(count))))
+            }
+            Ch('_') => {
+                let ln = (line_no(&self.b, p) + count - 1).min(last_line(&self.b));
+                M::Lines(fnb(&self.b, line_start_n(&self.b, ln)))
+            }
+            Ch('G') => {
+                let last = last_line(&self.b);
+                let ln = if has_count { (count - 1).min(last) } else { last };
+                M::Lines(fnb(&self.b, line_start_n(&self.b, ln)))
+            }
+            Ch('%') => {
+                let pairs = ['(', ')', '[', ']', '{', '}'];
+                let Some(q) = (p..e).find(|&i| pairs.contains(&self.b[i])) else { return M::Invalid };
+                let c = self.b[q];
+                let i = pairs.iter().position(|&x| x == c).unwrap();
+                let (open, close) = (pairs[i & !1], pairs[i | 1]);
+                let fwd = c == open;
+                let mut depth = 0i32;
+                let mut j = q as isize;
+                loop {
+                    let ch = self.b[j as usize];
+                    if ch == open {
+                        depth += 1;
+                    } else if ch == close {
+                        depth -= 1;
+                    }
+                    if depth == 0 {
+                        return M::Incl(j as usize);
+                    }
+                    j += if fwd { 1 } else { -1 };
+                    if j < 0 || j as usize >= n {
+                        return M::Invalid;
+                    }
+                }
+            }
+            Ch('n') | Ch('N') => {
+                let Some((pat, fwd)) = self.last_search.clone() else {
+                    self.message = "E35: No previous regular expression".into();
+                    return M::Invalid;
+                };
+                let fwd = if k == Ch('n') { fwd } else { !fwd };
+                self.hlsearch = true;
+                let mut q = p;
+                for _ in 0..count {
+                    match self.find_pattern(&pat, q, fwd, true) {
+                        Some(x) => q = x,
+                        None => return M::Invalid,
+                    }
+                }
+                M::Excl(q)
+            }
+            Ch('*') | Ch('#') => {
+                let Some(w) = self.word_under_cursor() else { return M::Invalid };
+                let pat = format!("\\<{w}\\>");
+                let fwd = k == Ch('*');
+                self.last_search = Some((pat.clone(), fwd));
+                self.hlsearch = true;
+                // start from the word's beginning so `#` skips the word itself
+                let mut q = prev_word_start(&self.b, (p + 1).min(n), false).min(p);
+                if fwd {
+                    q = p;
+                }
+                for _ in 0..count {
+                    match self.find_pattern(&pat, q, fwd, true) {
+                        Some(x) => q = x,
+                        None => return M::Invalid,
+                    }
+                }
+                M::Excl(q)
+            }
+            Ch('g') => {
+                let Some(&x) = m.get(1) else { return M::Pending };
+                match x {
+                    Ch('g') => {
+                        let last = last_line(&self.b);
+                        let ln = if has_count { (count - 1).min(last) } else { 0 };
+                        M::Lines(fnb(&self.b, line_start_n(&self.b, ln)))
+                    }
+                    Ch('e') | Ch('E') => {
+                        let mut q = p;
+                        for _ in 0..count {
+                            q = prev_word_end(&self.b, q, x == Ch('E'));
+                        }
+                        M::Incl(q)
+                    }
+                    Ch('_') => {
+                        let mut q = e;
+                        while q > s && self.b[q - 1].is_whitespace() {
+                            q -= 1;
+                        }
+                        M::Incl(q.saturating_sub(1).max(s))
+                    }
+                    Ch('j') | Down => lines(self, true),
+                    Ch('k') | Up => lines(self, false),
+                    Ch('0') => M::Excl(s),
+                    Ch('$') => M::Incl(e.saturating_sub(1).max(s)),
+                    _ => M::Invalid,
+                }
+            }
+            _ => M::Invalid,
+        }
+    }
+
+    fn visual_cmd(&mut self, ks: &[Tok]) -> bool {
+        use Tok::*;
+        let Some(pre) = prefix(ks) else { return false };
+        let Some(&c) = ks.get(pre.i) else { return false };
+        let rest = &ks[pre.i + 1..];
+        let count = pre.count.unwrap_or(1);
+        let n = self.b.len();
+        let lw = self.mode == Mode::VisualLine;
+        let (s, e) = (self.vstart.min(self.cur), self.vstart.max(self.cur));
+        let (l0, l1) = (line_no(&self.b, s), line_no(&self.b, e));
+        let sel = if lw { Range::Lines(l0, l1) } else { Range::Chars(s, (e + 1).min(n)) };
+        let lines = Range::Lines(l0, l1);
+        match c {
+            Ch('v') => {
+                if lw {
+                    self.mode = Mode::Visual
+                } else {
+                    self.leave_visual()
+                }
+            }
+            Ch('V') => {
+                if lw {
+                    self.leave_visual()
+                } else {
+                    self.mode = Mode::VisualLine
+                }
+            }
+            Ctrl('v') => self.mode = Mode::Visual,
+            Ch('o') | Ch('O') => std::mem::swap(&mut self.vstart, &mut self.cur),
+            Ch('d') | Ch('x') | Del => {
+                self.leave_visual();
+                self.apply_op('d', sel, pre.reg);
+            }
+            Ch('X') | Ch('D') => {
+                self.leave_visual();
+                self.apply_op('d', lines, pre.reg);
+            }
+            Ch('y') => {
+                self.leave_visual();
+                self.apply_op('y', sel, pre.reg);
+                self.cur = if lw { self.cur.min(ls(&self.b, s)).max(ls(&self.b, s)) } else { s };
+            }
+            Ch('Y') => {
+                self.leave_visual();
+                self.apply_op('y', lines, pre.reg);
+            }
+            Ch('c') | Ch('s') => {
+                self.leave_visual();
+                self.apply_op('c', sel, pre.reg);
+            }
+            Ch('S') | Ch('C') | Ch('R') => {
+                self.leave_visual();
+                self.apply_op('c', lines, pre.reg);
+            }
+            Ch('~') | Ch('u') | Ch('U') => {
+                let Ch(op) = c else { unreachable!() };
+                self.leave_visual();
+                self.apply_op(op, sel, None);
+            }
+            Ch('>') | Ch('<') => {
+                let Ch(op) = c else { unreachable!() };
+                self.leave_visual();
+                for _ in 0..count {
+                    self.apply_op(op, lines, None);
+                }
+            }
+            Ch('J') => {
+                self.leave_visual();
+                self.cur = s;
+                self.join((l1 - l0 + 1).max(2), true);
+            }
+            Ch('p') | Ch('P') => {
+                let Some(reg) = self.read_reg(pre.reg) else {
+                    self.leave_visual();
+                    return true;
+                };
+                self.leave_visual();
+                self.snapshot();
+                let (a, b) = match sel {
+                    Range::Chars(a, b) => (a, b),
+                    Range::Lines(_, _) => (ls(&self.b, s), le(&self.b, e)),
+                };
+                let old: String = self.b[a..b].iter().collect();
+                self.b.drain(a..b);
+                let ins: Vec<char> = reg.text.chars().collect();
+                let len = ins.len();
+                self.b.splice(a..a, ins);
+                self.cur = (a + len).saturating_sub(1);
+                if c == Ch('p') {
+                    self.write_reg(None, old, lw, false);
+                }
+            }
+            Ch('r') => {
+                let Some(&x) = rest.first() else { return false };
+                if let Ch(ch) = x {
+                    self.leave_visual();
+                    self.snapshot();
+                    let (a, b) = match sel {
+                        Range::Chars(a, b) => (a, b),
+                        Range::Lines(_, _) => (ls(&self.b, s), le(&self.b, e)),
+                    };
+                    for c in &mut self.b[a..b] {
+                        if *c != '\n' {
+                            *c = ch;
+                        }
+                    }
+                    self.cur = a;
+                } else {
+                    self.leave_visual();
+                }
+            }
+            Ch(':') => self.enter_cmdline(':', "'<,'>".into()),
+            Ch('/') => self.enter_cmdline('/', String::new()),
+            Ch('?') => self.enter_cmdline('?', String::new()),
+            Ch('I') => {
+                self.leave_visual();
+                let at = if lw { fnb(&self.b, ls(&self.b, s)) } else { s };
+                self.start_insert(at);
+            }
+            Ch('A') => {
+                self.leave_visual();
+                let at = if lw { le(&self.b, e) } else { (e + 1).min(n) };
+                self.start_insert(at);
+            }
+            Ch('i') | Ch('a') => {
+                let Some(&x) = rest.first() else { return false };
+                if let Ch(obj) = x {
+                    match self.textobj(self.cur, c == Ch('a'), obj) {
+                        Some(Range::Chars(a, b)) if b > a => {
+                            self.vstart = a;
+                            self.cur = b - 1;
+                        }
+                        Some(Range::Lines(a, b)) => {
+                            self.mode = Mode::VisualLine;
+                            self.vstart = line_start_n(&self.b, a);
+                            self.cur = line_start_n(&self.b, b);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Ch('g') if matches!(rest.first(), Some(Ch('J'))) => {
+                self.leave_visual();
+                self.cur = s;
+                self.join((l1 - l0 + 1).max(2), false);
+            }
+            Ctrl('c') => self.leave_visual(),
+            _ => match self.motion(&ks[pre.i..], count, pre.count.is_some(), None) {
+                M::Pending => return false,
+                M::Invalid => {}
+                M::Excl(q) | M::Incl(q) | M::Lines(q) => self.cur = q.min(n.saturating_sub(1)),
+            },
+        }
+        true
+    }
+
+    // ---- editing ----
+
+    fn write_reg(&mut self, reg: Option<char>, text: String, linewise: bool, yank: bool) {
+        let r = Reg { text, linewise };
+        match reg {
+            Some('_') => return,
+            Some(c) if c.is_ascii_lowercase() => {
+                self.regs.insert(c, r.clone());
+                self.regs_changed = true;
+            }
+            Some(c) if c.is_ascii_uppercase() => {
+                let e = self.regs.entry(c.to_ascii_lowercase()).or_default();
+                if r.linewise && !e.text.is_empty() {
+                    e.text.push('\n');
+                }
+                e.text.push_str(&r.text);
+                e.linewise |= r.linewise;
+                let merged = e.clone();
+                self.regs.insert('"', merged);
+                self.regs_changed = true;
+                return;
+            }
+            Some('+') | Some('*') => self.effects.push(Effect::Copy(r.text.clone())),
+            _ => {
+                if self.opts.unnamedplus {
+                    self.effects.push(Effect::Copy(r.text.clone()));
+                }
+            }
+        }
+        if yank {
+            self.regs.insert('0', r.clone());
+        }
+        self.regs.insert('"', r);
+    }
+
+    fn read_reg(&mut self, reg: Option<char>) -> Option<Reg> {
+        let c = reg.unwrap_or(if self.opts.unnamedplus { '+' } else { '"' });
+        match c {
+            '+' | '*' => {
+                let unnamed = self.regs.get(&'"').cloned();
+                if let Some(f) = &mut self.clipboard {
+                    if let Some(t) = f() {
+                        if unnamed.as_ref().is_some_and(|u| u.text == t) {
+                            return unnamed;
+                        }
+                        let linewise = t.ends_with('\n');
+                        return Some(Reg { text: t.trim_end_matches('\n').to_string(), linewise });
+                    }
+                }
+                unnamed
+            }
+            '/' => self.last_search.as_ref().map(|(p, _)| Reg { text: p.clone(), linewise: false }),
+            ':' => self.last_ex.as_ref().map(|t| Reg { text: t.clone(), linewise: false }),
+            c => self.regs.get(&c.to_ascii_lowercase()).cloned(),
+        }
+    }
+
+    fn apply_op(&mut self, op: char, r: Range, reg: Option<char>) {
+        let n = self.b.len();
+        match r {
+            Range::Chars(a, b) => {
+                let (a, b) = (a.min(n), b.min(n));
+                let text: String = self.b[a..b].iter().collect();
+                match op {
+                    'y' => {
+                        self.write_reg(reg, text, false, true);
+                        self.cur = a;
+                    }
+                    'd' => {
+                        if b > a {
+                            self.snapshot();
+                            self.write_reg(reg, text, false, false);
+                            self.b.drain(a..b);
+                        }
+                        self.cur = a;
+                    }
+                    'c' => {
+                        self.snapshot();
+                        if b > a {
+                            self.write_reg(reg, text, false, false);
+                            self.b.drain(a..b);
+                        }
+                        self.start_insert_nosnap(a);
+                    }
+                    '~' | 'u' | 'U' => {
+                        if b > a {
+                            self.snapshot();
+                            for c in &mut self.b[a..b] {
+                                *c = case(*c, op);
+                            }
+                        }
+                        self.cur = a;
+                    }
+                    '<' | '>' => {
+                        let (l0, l1) = (line_no(&self.b, a), line_no(&self.b, b.saturating_sub(1).max(a)));
+                        self.apply_op(op, Range::Lines(l0, l1), reg);
+                    }
+                    _ => {}
+                }
+            }
+            Range::Lines(l0, l1) => {
+                let s = line_start_n(&self.b, l0);
+                let e = le(&self.b, line_start_n(&self.b, l1));
+                let text: String = self.b[s..e].iter().collect();
+                match op {
+                    'y' => {
+                        self.write_reg(reg, text, true, true);
+                        if line_no(&self.b, self.cur) != l0 {
+                            self.cur = s;
+                        }
+                    }
+                    'd' => {
+                        self.snapshot();
+                        self.write_reg(reg, text, true, false);
+                        if e < n {
+                            self.b.drain(s..=e);
+                        } else if s > 0 {
+                            self.b.drain(s - 1..e);
+                        } else {
+                            self.b.drain(s..e);
+                        }
+                        let q = s.min(self.b.len());
+                        self.cur = fnb(&self.b, ls(&self.b, q));
+                    }
+                    'c' => {
+                        self.snapshot();
+                        self.write_reg(reg, text, true, false);
+                        self.b.drain(s..e);
+                        self.start_insert_nosnap(s);
+                    }
+                    '~' | 'u' | 'U' => {
+                        self.snapshot();
+                        for c in &mut self.b[s..e] {
+                            *c = case(*c, op);
+                        }
+                        self.cur = s;
+                    }
+                    '>' | '<' => {
+                        self.snapshot();
+                        for l in (l0..=l1).rev() {
+                            let ls_ = line_start_n(&self.b, l);
+                            let le_ = le(&self.b, ls_);
+                            if op == '>' {
+                                if le_ > ls_ {
+                                    self.b.splice(ls_..ls_, "    ".chars());
+                                }
+                            } else {
+                                let mut k = 0;
+                                while k < 4 && ls_ + k < le_ && self.b[ls_ + k] == ' ' {
+                                    k += 1;
+                                }
+                                if k == 0 && ls_ < le_ && self.b[ls_] == '\t' {
+                                    k = 1;
+                                }
+                                self.b.drain(ls_..ls_ + k);
+                            }
+                        }
+                        self.cur = fnb(&self.b, line_start_n(&self.b, l0));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn put(&mut self, reg: Option<char>, count: usize, before: bool) {
+        let Some(r) = self.read_reg(reg) else { return };
+        if r.text.is_empty() {
+            return;
+        }
+        self.snapshot();
+        let p = self.cur.min(self.b.len());
+        if r.linewise {
+            let block: Vec<char> = vec![r.text.as_str(); count].join("\n").chars().collect();
+            if before {
+                let s = ls(&self.b, p);
+                let mut ins = block;
+                ins.push('\n');
+                self.b.splice(s..s, ins);
+                self.cur = fnb(&self.b, s);
+            } else {
+                let e = le(&self.b, p);
+                let mut ins = vec!['\n'];
+                ins.extend(block);
+                self.b.splice(e..e, ins);
+                self.cur = fnb(&self.b, e + 1);
+            }
+        } else {
+            let block: Vec<char> = r.text.repeat(count).chars().collect();
+            let len = block.len();
+            let at = if before || self.b.get(p).is_none_or(|&c| c == '\n') { p } else { p + 1 };
+            self.b.splice(at..at, block);
+            self.cur = (at + len).saturating_sub(1);
+        }
+    }
+
+    fn join(&mut self, count: usize, spaces: bool) {
+        let mut joined = false;
+        for _ in 1..count {
+            let e = le(&self.b, self.cur);
+            if e >= self.b.len() {
+                break;
+            }
+            if !joined {
+                self.snapshot();
+                joined = true;
+            }
+            self.b.remove(e);
+            if spaces {
+                let mut k = e;
+                while k < self.b.len() && self.b[k] != '\n' && self.b[k].is_whitespace() {
+                    k += 1;
+                }
+                self.b.drain(e..k);
+                let left_blank = e == ls(&self.b, e) || self.b[e - 1].is_whitespace();
+                let next = self.b.get(e).copied();
+                if !left_blank && next.is_some_and(|c| c != '\n' && c != ')') {
+                    self.b.insert(e, ' ');
+                }
+            }
+            self.cur = e;
+        }
+    }
+
+    fn increment(&mut self, by: i64) {
+        let p = self.cur.min(self.b.len());
+        let e = le(&self.b, p);
+        let Some(mut d) = (p..e).find(|&i| self.b[i].is_ascii_digit()) else { return };
+        // the start of that number
+        while d > 0 && self.b[d - 1].is_ascii_digit() {
+            d -= 1;
+        }
+        let neg = d > 0 && self.b[d - 1] == '-';
+        let start = if neg { d - 1 } else { d };
+        let mut z = d;
+        while z < e && self.b[z].is_ascii_digit() {
+            z += 1;
+        }
+        let s: String = self.b[start..z].iter().collect();
+        let Ok(v) = s.parse::<i64>() else { return };
+        self.snapshot();
+        let nv: Vec<char> = v.saturating_add(by).to_string().chars().collect();
+        let len = nv.len();
+        self.b.splice(start..z, nv);
+        self.cur = start + len - 1;
+    }
+
+    fn run_macro(&mut self, r: char, count: usize) {
+        let Some(reg) = self.read_reg(Some(r)) else { return };
+        let toks = parse_keys(&reg.text, &self.leader);
+        for _ in 0..count {
+            if !self.replay(&toks, true) {
+                break;
+            }
+        }
+    }
+
+    // ---- : commands ----
+
+    fn parse_addr<'a>(&self, s: &'a str) -> (Option<usize>, &'a str) {
+        let last = last_line(&self.b);
+        let cur = line_no(&self.b, self.cur);
+        let bytes = s.as_bytes();
+        let (mut base, mut i): (Option<usize>, usize) = match bytes.first() {
+            Some(b'.') => (Some(cur), 1),
+            Some(b'$') => (Some(last), 1),
+            Some(b'\'') if bytes.get(1) == Some(&b'<') => (self.last_visual.map(|v| line_no(&self.b, v.0)), 2),
+            Some(b'\'') if bytes.get(1) == Some(&b'>') => (self.last_visual.map(|v| line_no(&self.b, v.1)), 2),
+            Some(c) if c.is_ascii_digit() => {
+                let k = bytes.iter().take_while(|c| c.is_ascii_digit()).count();
+                (s[..k].parse::<usize>().ok().map(|v| v.saturating_sub(1)), k)
+            }
+            Some(b'+') | Some(b'-') => (Some(cur), 0),
+            _ => (None, 0),
+        };
+        if base.is_none() {
+            return (None, &s[i..]);
+        }
+        // +N -N offsets
+        while let Some(&c) = bytes.get(i) {
+            if c != b'+' && c != b'-' {
+                break;
+            }
+            i += 1;
+            let k = bytes[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+            let v = if k == 0 { 1 } else { s[i..i + k].parse::<usize>().unwrap_or(1) };
+            i += k;
+            let b = base.unwrap();
+            base = Some(if c == b'+' { b + v } else { b.saturating_sub(v) });
+        }
+        (base.map(|b| b.min(last)), &s[i..])
+    }
+
+    fn parse_range<'a>(&self, s: &'a str) -> (Option<(usize, usize)>, &'a str) {
+        if let Some(r) = s.strip_prefix('%') {
+            return (Some((0, last_line(&self.b))), r);
+        }
+        let (a, r) = self.parse_addr(s);
+        let Some(a) = a else { return (None, s) };
+        if let Some(r2) = r.strip_prefix(',').or_else(|| r.strip_prefix(';')) {
+            let (b, r3) = self.parse_addr(r2);
+            let b = b.unwrap_or(a);
+            (Some((a.min(b), a.max(b))), r3)
+        } else {
+            (Some((a, a)), r)
+        }
+    }
+
+    /// Runs a `:` command line.
+    pub fn ex(&mut self, line: &str) {
+        let line = line.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+        if line.is_empty() {
+            return;
+        }
+        let (range, rest) = self.parse_range(line);
+        let rest = rest.trim_start();
+        let name_len = rest.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
+        let name = &rest[..name_len];
+        let mut raw = &rest[name_len..];
+        let bang = raw.starts_with('!');
+        if bang {
+            raw = &raw[1..];
+        }
+        let args = raw.trim();
+        let cur_line = line_no(&self.b, self.cur);
+        let (l0, l1) = range.unwrap_or((cur_line, cur_line));
+        let is = |full: &str, min: usize| name.len() >= min && full.starts_with(name);
+        let last = last_line(&self.b);
+
+        if name.is_empty() {
+            if let Some((_, l)) = range {
+                self.cur = fnb(&self.b, line_start_n(&self.b, l));
+            } else if !rest.is_empty() {
+                self.effects.push(Effect::Ex(line.to_string()));
+            }
+            return;
+        }
+        if let Some((modes, noremap, kind)) = map_cmd(name, bang) {
+            match kind {
+                0 => {
+                    if let Err(e) = self.map_command(modes, noremap, args, self.sourcing) {
+                        self.message = e;
+                    }
+                }
+                1 => {
+                    let lhs = parse_keys(args, &self.leader);
+                    let before = self.maps.len();
+                    self.maps.retain(|m| !(m.lhs == lhs && m.modes.chars().any(|c| modes.contains(c))));
+                    if self.maps.len() == before {
+                        self.message = "E31: No such mapping".into();
+                    }
+                }
+                _ => self.maps.retain(|m| !m.modes.chars().any(|c| modes.contains(c))),
+            }
+            return;
+        }
+        if is("set", 2) && name != "s" {
+            self.set_options(args);
+        } else if is("sort", 3) {
+            let (l0, l1) = range.unwrap_or((0, last));
+            self.snapshot();
+            let s = line_start_n(&self.b, l0);
+            let e = le(&self.b, line_start_n(&self.b, l1));
+            let text: String = self.b[s..e].iter().collect();
+            let mut v: Vec<&str> = text.split('\n').collect();
+            v.sort();
+            if bang {
+                v.reverse();
+            }
+            let joined: Vec<char> = v.join("\n").chars().collect();
+            self.b.splice(s..e, joined);
+            self.cur = s;
+        } else if is("startinsert", 4) {
+            let p = if bang { le(&self.b, self.cur) } else { self.cur };
+            self.start_insert(p);
+        } else if is("substitute", 1) {
+            self.substitute(l0, l1, raw);
+        } else if is("delete", 1) {
+            let reg = args.chars().next().filter(|c| c.is_ascii_alphabetic() || *c == '_' || *c == '+');
+            self.apply_op('d', Range::Lines(l0, l1), reg);
+        } else if is("yank", 1) {
+            let reg = args.chars().next().filter(|c| c.is_ascii_alphabetic() || *c == '+');
+            self.apply_op('y', Range::Lines(l0, l1), reg);
+        } else if is("join", 1) {
+            self.cur = line_start_n(&self.b, l0);
+            self.join((l1 - l0 + 1).max(2), !bang);
+        } else if is("normal", 4) {
+            let keys = parse_keys(raw.trim_start(), &self.leader);
+            let saved = std::mem::replace(&mut self.mode, Mode::Normal);
+            let _ = saved;
+            for l in l0..=l1.min(last) {
+                self.mode = Mode::Normal;
+                self.pending.clear();
+                self.cur = line_start_n(&self.b, l);
+                self.replay(&keys, !bang);
+                if self.mode == Mode::Insert {
+                    self.leave_insert();
+                }
+                if matches!(self.mode, Mode::Visual | Mode::VisualLine) {
+                    self.leave_visual();
+                }
+                if self.mode == Mode::Cmdline {
+                    self.mode = Mode::Normal;
+                }
+            }
+            self.mode = Mode::Normal;
+            self.pending.clear();
+        } else if is("nohlsearch", 3) {
+            self.hlsearch = false;
+        } else if is("registers", 3) || is("display", 2) {
+            let mut v: Vec<(char, String)> = self.regs.iter().map(|(c, r)| (*c, r.text.clone())).collect();
+            v.sort();
+            self.message = v.iter().map(|(c, t)| format!("\"{c} {}", t.replace('\n', "^J"))).collect::<Vec<_>>().join("   ");
+            if self.message.is_empty() {
+                self.message = "All registers are empty".into();
+            }
+        } else if is("let", 3) {
+            self.let_cmd(args);
+        } else if is("undo", 1) {
+            self.undo_once();
+        } else if is("redo", 3) {
+            self.redo_once();
+        } else if name == "wq" || is("write", 1) || is("xit", 1) || name == "send" {
+            self.send();
+        } else if is("quit", 1) || name == "qa" || name == "qall" {
+            if bang {
+                self.snapshot();
+                self.b.clear();
+                self.cur = 0;
+            }
+            self.ui("blur");
+        } else if is("move", 1) {
+            let (dest, _) = self.parse_addr(args);
+            let dest = if args.trim() == "0" { Some(usize::MAX) } else { dest };
+            if let Some(d) = dest {
+                self.move_lines(l0, l1, d);
+            } else {
+                self.message = "E14: Invalid address".into();
+            }
+        } else if is("copy", 2) || name == "t" {
+            let (dest, _) = self.parse_addr(args);
+            let dest = if args.trim() == "0" { Some(usize::MAX) } else { dest };
+            if let Some(d) = dest {
+                self.copy_lines(l0, l1, d);
+            } else {
+                self.message = "E14: Invalid address".into();
+            }
+        } else if is("help", 1) {
+            self.message = HELP.into();
+        } else if is("echo", 2) {
+            self.message = args.trim_matches(|c| c == '"' || c == '\'').to_string();
+        } else {
+            // the app's command (`:e general`, `:theme Frost`, …)
+            self.effects.push(Effect::Ex(rest.to_string()));
+        }
+    }
+
+    fn substitute(&mut self, l0: usize, l1: usize, raw: &str) {
+        let raw = raw.trim_start();
+        let mut it = raw.chars();
+        let Some(delim) = it.next().filter(|c| !c.is_alphanumeric() && !c.is_whitespace()) else {
+            // `:s` alone repeats nothing here
+            self.message = "E35: No previous regular expression".into();
+            return;
+        };
+        let parts: Vec<String> = {
+            let mut v = vec![String::new()];
+            let mut esc = false;
+            for c in it {
+                if esc {
+                    if c != delim {
+                        v.last_mut().unwrap().push('\\');
+                    }
+                    v.last_mut().unwrap().push(c);
+                    esc = false;
+                } else if c == '\\' {
+                    esc = true;
+                } else if c == delim && v.len() < 3 {
+                    v.push(String::new());
+                } else {
+                    v.last_mut().unwrap().push(c);
+                }
+            }
+            v
+        };
+        let pat = if parts[0].is_empty() { self.last_search.as_ref().map(|s| s.0.clone()).unwrap_or_default() } else { parts[0].clone() };
+        if pat.is_empty() {
+            self.message = "E35: No previous regular expression".into();
+            return;
+        }
+        let rep = parts.get(1).cloned().unwrap_or_default();
+        let flags = parts.get(2).cloned().unwrap_or_default();
+        let global = flags.contains('g');
+        let ic = if flags.contains('I') {
+            false
+        } else {
+            flags.contains('i')
+                || pat.contains("\\c")
+                || (self.opts.ignorecase && !(self.opts.smartcase && pat.chars().any(|c| c.is_uppercase())))
+        };
+        let wstart = pat.contains("\\<");
+        let wend = pat.contains("\\>");
+        let needle: Vec<char> = pat.replace("\\<", "").replace("\\>", "").replace("\\c", "").replace("\\C", "").chars().collect();
+        if needle.is_empty() {
+            return;
+        }
+        let low = |c: char| if ic { c.to_lowercase().next().unwrap_or(c) } else { c };
+        let is_kw = |c: char| c.is_alphanumeric() || c == '_';
+        let mut subs = 0;
+        let mut lines_hit = 0;
+        let mut first_change = None;
+        self.last_search = Some((pat.clone(), true));
+        let before = self.b.clone();
+        for l in l0..=l1 {
+            let s = line_start_n(&self.b, l);
+            let e = le(&self.b, s);
+            let line: Vec<char> = self.b[s..e].to_vec();
+            let mut out: Vec<char> = Vec::new();
+            let mut i = 0;
+            let mut hit = false;
+            while i < line.len() {
+                let k = needle.len();
+                let m = i + k <= line.len()
+                    && line[i..i + k].iter().map(|&c| low(c)).eq(needle.iter().map(|&c| low(c)))
+                    && (!wstart || i == 0 || !is_kw(line[i - 1]))
+                    && (!wend || i + k >= line.len() || !is_kw(line[i + k]))
+                    && (global || !hit);
+                if m {
+                    let matched: String = line[i..i + k].iter().collect();
+                    let mut chars = rep.chars().peekable();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '&' => out.extend(matched.chars()),
+                            '\\' => match chars.next() {
+                                Some('n') | Some('r') => out.push('\n'),
+                                Some('t') => out.push('\t'),
+                                Some(o) => out.push(o),
+                                None => out.push('\\'),
+                            },
+                            c => out.push(c),
+                        }
+                    }
+                    i += k;
+                    hit = true;
+                    subs += 1;
+                } else {
+                    out.push(line[i]);
+                    i += 1;
+                }
+            }
+            if hit {
+                lines_hit += 1;
+                first_change.get_or_insert(s);
+                self.b.splice(s..e, out);
+            }
+        }
+        if subs == 0 {
+            self.message = format!("E486: Pattern not found: {pat}");
+            return;
+        }
+        self.b = {
+            let after = std::mem::replace(&mut self.b, before);
+            self.snapshot();
+            after
+        };
+        self.cur = first_change.unwrap_or(self.cur);
+        if subs > 1 || lines_hit > 1 {
+            self.message = format!("{subs} substitution{} on {lines_hit} line{}", if subs == 1 { "" } else { "s" }, if lines_hit == 1 { "" } else { "s" });
+        }
+    }
+
+    fn move_lines(&mut self, l0: usize, l1: usize, dest: usize) {
+        // dest: line to put them after (usize::MAX: before the first line)
+        if dest != usize::MAX && dest >= l0 && dest <= l1 {
+            return;
+        }
+        self.snapshot();
+        let s = line_start_n(&self.b, l0);
+        let e = le(&self.b, line_start_n(&self.b, l1));
+        let block: Vec<char> = self.b[s..e].to_vec();
+        let count = l1 - l0 + 1;
+        // remove with a line break
+        if e < self.b.len() {
+            self.b.drain(s..=e);
+        } else if s > 0 {
+            self.b.drain(s - 1..e);
+        } else {
+            self.b.drain(s..e);
+        }
+        let dest = if dest == usize::MAX {
+            usize::MAX
+        } else if dest > l1 {
+            dest - count
+        } else {
+            dest
+        };
+        self.insert_lines_after(dest, block);
+    }
+
+    fn copy_lines(&mut self, l0: usize, l1: usize, dest: usize) {
+        self.snapshot();
+        let s = line_start_n(&self.b, l0);
+        let e = le(&self.b, line_start_n(&self.b, l1));
+        let block: Vec<char> = self.b[s..e].to_vec();
+        self.insert_lines_after(dest, block);
+    }
+
+    fn insert_lines_after(&mut self, dest: usize, block: Vec<char>) {
+        if dest == usize::MAX {
+            let mut ins = block;
+            ins.push('\n');
+            self.b.splice(0..0, ins);
+            self.cur = 0;
+        } else {
+            let at = le(&self.b, line_start_n(&self.b, dest.min(last_line(&self.b))));
+            let mut ins = vec!['\n'];
+            ins.extend(block);
+            self.b.splice(at..at, ins);
+            self.cur = fnb(&self.b, at + 1);
+        }
+    }
+
+    fn let_cmd(&mut self, args: &str) {
+        let Some((lhs, rhs)) = args.split_once('=') else {
+            self.message = "E15: Invalid expression".into();
+            return;
+        };
+        let lhs = lhs.trim();
+        let rhs = rhs.trim();
+        let value = if (rhs.starts_with('"') && rhs.ends_with('"') || rhs.starts_with('\'') && rhs.ends_with('\'')) && rhs.len() >= 2 {
+            let inner = &rhs[1..rhs.len() - 1];
+            if rhs.starts_with('"') { unescape_vim(inner) } else { inner.replace("''", "'") }
+        } else if let Some(r) = rhs.strip_prefix('@') {
+            match r.chars().next().and_then(|c| self.regs.get(&c)) {
+                Some(reg) => reg.text.clone(),
+                None => String::new(),
+            }
+        } else {
+            self.message = "E15: Invalid expression".into();
+            return;
+        };
+        if let Some(r) = lhs.strip_prefix('@') {
+            if let Some(c) = r.chars().next() {
+                self.write_reg(Some(c), value, false, false);
+                self.regs_changed |= c.is_ascii_alphabetic();
+            }
+        } else if lhs == "mapleader" || lhs == "g:mapleader" {
+            self.leader = parse_keys(&value, &[]);
+        } else if !self.sourcing {
+            self.message = format!("E121: Unsupported here: {lhs}");
+        }
+    }
+
+    fn map_command(&mut self, modes: &str, noremap: bool, args: &str, from_config: bool) -> Result<(), String> {
+        let mut a = args.trim_start();
+        loop {
+            let low = a.to_ascii_lowercase();
+            let mut hit = false;
+            for flag in ["<silent>", "<buffer>", "<nowait>", "<unique>", "<special>", "<script>"] {
+                if low.starts_with(flag) {
+                    a = a[flag.len()..].trim_start();
+                    hit = true;
+                }
+            }
+            if low.starts_with("<expr>") {
+                return Err("E1271: <expr> mappings aren't supported".into());
+            }
+            if !hit {
+                break;
+            }
+        }
+        let (lhs, rhs) = match a.find(|c: char| c.is_whitespace()) {
+            Some(i) => (&a[..i], a[i..].trim()),
+            None => (a, ""),
+        };
+        if lhs.is_empty() || rhs.is_empty() {
+            let list: Vec<String> = self
+                .maps
+                .iter()
+                .filter(|m| m.modes.chars().any(|c| modes.contains(c)))
+                .filter(|m| lhs.is_empty() || m.lhs == parse_keys(lhs, &self.leader))
+                .map(|m| format!("{} {} → {}", m.modes, notation(&m.lhs), notation(&m.rhs)))
+                .collect();
+            self.message = if list.is_empty() { "No mapping found".into() } else { list.join("   ") };
+            return Ok(());
+        }
+        let lhs = parse_keys(lhs, &self.leader);
+        let rhs = parse_keys(rhs, &self.leader);
+        self.maps.retain(|m| !(m.lhs == lhs && m.modes.chars().any(|c| modes.contains(c))));
+        self.maps.push(Mapping { modes: modes.into(), lhs, rhs, noremap, from_config });
+        Ok(())
+    }
+
+    /// `:set …`. Returns how many options it understood.
+    fn set_options(&mut self, args: &str) -> usize {
+        let mut known = 0;
+        for word in args.split_whitespace() {
+            let (w, val) = match word.split_once(['=', ':']) {
+                Some((k, v)) => (k.trim_end_matches(['+', '-', '^']), Some(v)),
+                None => (word, None),
+            };
+            let (name, on) = if let Some(n) = w.strip_prefix("no") {
+                (n, Some(false))
+            } else if let Some(n) = w.strip_prefix("inv").or_else(|| w.strip_suffix('!')) {
+                (n, None)
+            } else if let Some(n) = w.strip_suffix('?') {
+                let v = match n {
+                    "ic" | "ignorecase" => Some(self.opts.ignorecase),
+                    "scs" | "smartcase" => Some(self.opts.smartcase),
+                    "ws" | "wrapscan" => Some(self.opts.wrapscan),
+                    "hls" | "hlsearch" => Some(self.hlsearch),
+                    _ => None,
+                };
+                if let Some(v) = v {
+                    self.message = format!("{}{n}", if v { "  " } else { "no" });
+                    known += 1;
+                }
+                continue;
+            } else {
+                (w, Some(true))
+            };
+            let flag = |cur: bool| on.unwrap_or(!cur);
+            match name {
+                "ic" | "ignorecase" => self.opts.ignorecase = flag(self.opts.ignorecase),
+                "scs" | "smartcase" => self.opts.smartcase = flag(self.opts.smartcase),
+                "ws" | "wrapscan" => self.opts.wrapscan = flag(self.opts.wrapscan),
+                "hls" | "hlsearch" => self.hlsearch = flag(self.hlsearch),
+                "cb" | "clipboard" => {
+                    let v = val.unwrap_or("");
+                    self.opts.unnamedplus = v.contains("unnamed");
+                }
+                // harmless editor options from a vimrc: accepted, nothing to do in a chat box
+                "nu" | "number" | "rnu" | "relativenumber" | "incsearch" | "is" | "showcmd" | "sc" | "showmode" | "smd"
+                | "expandtab" | "et" | "tabstop" | "ts" | "shiftwidth" | "sw" | "softtabstop" | "sts" | "autoindent" | "ai"
+                | "smartindent" | "si" | "timeoutlen" | "tm" | "ttimeoutlen" | "ttm" | "mouse" | "encoding" | "enc" => {}
+                _ => {
+                    if !self.sourcing {
+                        self.effects.push(Effect::Ex(format!("set {word}")));
+                    }
+                    continue;
+                }
+            }
+            known += 1;
+        }
+        known
+    }
+
+    // ---- the user's vimrc ----
+
+    /// Reads mappings, `mapleader` and a few options from a vimrc / init.vim. Everything else
+    /// (plugins, autocommands, functions, colors) is skipped; a chat box has no use for it.
+    pub fn source_vimscript(&mut self, text: &str) -> SourceReport {
+        let mut rep = SourceReport::default();
+        self.sourcing = true;
+        let mut in_function = false;
+        let mut in_lua = false;
+        for raw in text.lines() {
+            let l = raw.trim().trim_start_matches(':').trim();
+            if in_lua {
+                if l == "EOF" {
+                    in_lua = false;
+                }
+                continue;
+            }
+            if l.is_empty() || l.starts_with('"') {
+                continue;
+            }
+            if in_function {
+                if l.starts_with("endf") {
+                    in_function = false;
+                }
+                continue;
+            }
+            if l.starts_with("fu") && l.split_whitespace().next().is_some_and(|w| "function!".starts_with(w.trim_end_matches('!'))) {
+                in_function = true;
+                rep.skipped += 1;
+                continue;
+            }
+            if l.starts_with("lua") && l.contains("<<") {
+                in_lua = true;
+                continue;
+            }
+            let word = l.split(|c: char| c.is_whitespace() || c == '!').next().unwrap_or("");
+            let bang = l[word.len()..].starts_with('!');
+            if let Some((modes, noremap, 0)) = map_cmd(word, bang) {
+                let args = l[word.len() + bang as usize..].trim();
+                let before = self.maps.len();
+                let ok = self.map_command(modes, noremap, args, true).is_ok();
+                if ok && self.maps.len() >= before && !args.split_whitespace().nth(1).unwrap_or("").is_empty() {
+                    rep.maps += 1;
+                } else {
+                    rep.skipped += 1;
+                }
+            } else if word == "let" && l.contains("mapleader") {
+                self.let_cmd(l[3..].trim());
+                rep.options += 1;
+            } else if word == "set" || word == "se" || word == "setglobal" {
+                let n = self.set_options(l[word.len()..].trim());
+                if n > 0 {
+                    rep.options += n;
+                } else {
+                    rep.skipped += 1;
+                }
+            } else {
+                rep.skipped += 1;
+            }
+        }
+        self.sourcing = false;
+        self.message.clear();
+        rep
+    }
+
+    /// The same for an init.lua: `vim.keymap.set(...)`, `vim.api.nvim_set_keymap(...)`,
+    /// `vim.g.mapleader = ...` and `vim.opt.<option> = ...`, with plain string arguments.
+    pub fn source_lua(&mut self, text: &str) -> SourceReport {
+        let mut rep = SourceReport::default();
+        self.sourcing = true;
+        // statements in file order
+        let mut events: Vec<(usize, u8)> = Vec::new();
+        for (pat, kind) in [("vim.keymap.set(", 0u8), ("vim.api.nvim_set_keymap(", 1), ("vim.g.mapleader", 2), ("vim.opt.", 3), ("vim.o.", 3)] {
+            let mut from = 0;
+            while let Some(i) = text[from..].find(pat) {
+                let at = from + i;
+                // skip comments
+                let line_start = text[..at].rfind('\n').map_or(0, |x| x + 1);
+                if !text[line_start..at].contains("--") {
+                    events.push((at + pat.len(), kind));
+                }
+                from = at + pat.len();
+            }
+        }
+        events.sort();
+        for (at, kind) in events {
+            let tail = &text[at..];
+            match kind {
+                0 | 1 => {
+                    let args = lua_args(tail);
+                    let (modes, lhs, rhs, opts) = (args.first(), args.get(1), args.get(2), args.get(3));
+                    let (Some(modes), Some(LuaVal::Str(lhs)), Some(LuaVal::Str(rhs))) = (modes, lhs, rhs) else {
+                        rep.skipped += 1;
+                        continue;
+                    };
+                    let modes: Vec<String> = match modes {
+                        LuaVal::Str(s) => vec![s.clone()],
+                        LuaVal::List(v) => v.clone(),
+                        LuaVal::Other(_) => {
+                            rep.skipped += 1;
+                            continue;
+                        }
+                    };
+                    let opt = |k: &str| match opts {
+                        Some(LuaVal::Other(o)) => {
+                            let o = o.replace(' ', "");
+                            if o.contains(&format!("{k}=true")) {
+                                Some(true)
+                            } else if o.contains(&format!("{k}=false")) {
+                                Some(false)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if opt("expr") == Some(true) {
+                        rep.skipped += 1;
+                        continue;
+                    }
+                    // keymap.set is noremap unless remap = true; nvim_set_keymap the other way round
+                    let noremap = if kind == 0 { opt("remap") != Some(true) } else { opt("noremap") == Some(true) };
+                    let mut m = String::new();
+                    for md in modes {
+                        m.push_str(match md.as_str() {
+                            "" => "nxo",
+                            "n" => "n",
+                            "v" | "x" => "x",
+                            "o" => "o",
+                            "i" => "i",
+                            "!" => "i",
+                            _ => "",
+                        });
+                    }
+                    if m.is_empty() {
+                        rep.skipped += 1;
+                        continue;
+                    }
+                    let lhs = parse_keys(lhs, &self.leader);
+                    let rhs = parse_keys(rhs, &self.leader);
+                    self.maps.retain(|x| !(x.lhs == lhs && x.modes.chars().any(|c| m.contains(c))));
+                    self.maps.push(Mapping { modes: m, lhs, rhs, noremap, from_config: true });
+                    rep.maps += 1;
+                }
+                2 => {
+                    let t = tail.trim_start();
+                    if let Some(v) = t.strip_prefix('=').map(str::trim_start) {
+                        if let Some(LuaVal::Str(s)) = lua_value(v).map(|x| x.0) {
+                            self.leader = parse_keys(&s, &[]);
+                            rep.options += 1;
+                        }
+                    }
+                }
+                _ => {
+                    let name: String = tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                    let rest = tail[name.len()..].trim_start();
+                    let Some(v) = rest.strip_prefix('=').map(str::trim_start) else {
+                        // vim.opt.clipboard:append("unnamedplus")
+                        if name == "clipboard" && rest.contains("unnamed") {
+                            self.opts.unnamedplus = true;
+                            rep.options += 1;
+                        }
+                        continue;
+                    };
+                    let val = if v.starts_with("true") {
+                        Some(true)
+                    } else if v.starts_with("false") {
+                        Some(false)
+                    } else {
+                        None
+                    };
+                    match (name.as_str(), val) {
+                        ("ignorecase", Some(b)) => self.opts.ignorecase = b,
+                        ("smartcase", Some(b)) => self.opts.smartcase = b,
+                        ("wrapscan", Some(b)) => self.opts.wrapscan = b,
+                        ("hlsearch", Some(b)) => self.hlsearch = b,
+                        ("clipboard", None) => self.opts.unnamedplus = v.contains("unnamed"),
+                        _ => continue,
+                    }
+                    rep.options += 1;
+                }
+            }
+        }
+        self.sourcing = false;
+        rep
+    }
+}
+
+fn case(c: char, op: char) -> char {
+    match op {
+        'u' => c.to_lowercase().next().unwrap_or(c),
+        'U' => c.to_uppercase().next().unwrap_or(c),
+        _ if c.is_uppercase() => c.to_lowercase().next().unwrap_or(c),
+        _ => c.to_uppercase().next().unwrap_or(c),
+    }
+}
+
+fn unescape_vim(s: &str) -> String {
+    let mut out = String::new();
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            match it.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('e') => out.push_str("<Esc>"),
+                Some('<') => out.push('<'),
+                Some(o) => out.push(o),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ a little Lua
+
+#[derive(Clone, Debug, PartialEq)]
+enum LuaVal {
+    Str(String),
+    List(Vec<String>),
+    Other(String),
+}
+
+/// One Lua value at the start of `s`: a string literal, a table of strings, or anything else
+/// (up to the next top-level `,` or `)`). Returns it and how many bytes it took.
+fn lua_value(s: &str) -> Option<(LuaVal, usize)> {
+    let b = s.as_bytes();
+    match b.first()? {
+        q @ (b'"' | b'\'') => {
+            let mut out = String::new();
+            let mut i = 1;
+            let chars: Vec<(usize, char)> = s.char_indices().collect();
+            let mut k = 1;
+            while k < chars.len() {
+                let (bi, c) = chars[k];
+                if c == '\\' {
+                    if let Some(&(_, n)) = chars.get(k + 1) {
+                        out.push(match n {
+                            'n' => '\n',
+                            't' => '\t',
+                            o => o,
+                        });
+                    }
+                    k += 2;
+                    continue;
+                }
+                if c as u32 == *q as u32 {
+                    i = bi + 1;
+                    return Some((LuaVal::Str(out), i));
+                }
+                out.push(c);
+                k += 1;
+            }
+            let _ = i;
+            None
+        }
+        b'[' if s.starts_with("[[") => {
+            let end = s[2..].find("]]")?;
+            Some((LuaVal::Str(s[2..2 + end].to_string()), end + 4))
+        }
+        _ => {
+            // a table or anything else: up to the matching close at depth 0
+            let mut depth = 0i32;
+            let mut in_str: Option<char> = None;
+            for (i, c) in s.char_indices() {
+                if let Some(q) = in_str {
+                    if c == q {
+                        in_str = None;
+                    }
+                    continue;
+                }
+                match c {
+                    '"' | '\'' => in_str = Some(c),
+                    '{' | '(' | '[' => depth += 1,
+                    '}' | ']' => depth -= 1,
+                    ')' if depth == 0 => return Some((classify(&s[..i]), i)),
+                    ')' => depth -= 1,
+                    ',' if depth == 0 => return Some((classify(&s[..i]), i)),
+                    _ => {}
+                }
+            }
+            None
+        }
+    }
+}
+
+fn classify(s: &str) -> LuaVal {
+    let t = s.trim();
+    if t.starts_with('{') && t.ends_with('}') {
+        let inner = &t[1..t.len() - 1];
+        let mut v = Vec::new();
+        let mut rest = inner.trim_start();
+        let mut strings_only = true;
+        while !rest.is_empty() {
+            match lua_value(rest) {
+                Some((LuaVal::Str(x), n)) => {
+                    v.push(x);
+                    rest = rest[n..].trim_start().trim_start_matches(',').trim_start();
+                }
+                _ => {
+                    strings_only = false;
+                    break;
+                }
+            }
+        }
+        if strings_only {
+            return LuaVal::List(v);
+        }
+    }
+    LuaVal::Other(t.to_string())
+}
+
+/// The arguments of a call, `s` being what follows its `(`.
+fn lua_args(s: &str) -> Vec<LuaVal> {
+    let mut out = Vec::new();
+    let mut rest = s.trim_start();
+    while !rest.is_empty() && !rest.starts_with(')') {
+        let Some((v, n)) = lua_value(rest) else { break };
+        out.push(v);
+        rest = rest[n..].trim_start();
+        if let Some(r) = rest.strip_prefix(',') {
+            rest = r.trim_start();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(v: &mut Vim, t: &mut String, c: &mut usize, a: &mut usize, k: &str) -> Out {
+        let (ctrl, k2) = match k.strip_prefix("C-") {
+            Some(x) => (true, x),
+            None => (false, k),
+        };
+        let (shift, k3) = match k2 {
+            "S-CR" => (true, "\n"),
+            "CR" => (false, "\n"),
+            "Esc" => (false, "\u{1b}"),
+            "BS" => (false, "\u{8}"),
+            x => (false, x),
+        };
+        let o = v.key(t, k3, *c, *a, ctrl, shift, false);
+        if o.handled {
+            *t = o.text.clone();
+            *c = o.cursor;
+            *a = o.anchor;
+        } else if v.mode() == Mode::Insert && k3.chars().count() == 1 && !ctrl {
+            // the text field types it
+            let ch = k3.chars().next().unwrap();
+            let at = (*c).min(t.len());
+            match ch {
+                '\u{8}' => {
+                    if at > 0 {
+                        let prev = t[..at].chars().last().unwrap().len_utf8();
+                        t.replace_range(at - prev..at, "");
+                        *c = at - prev;
+                    }
+                }
+                '\n' if !shift => {}
+                ch if !ch.is_control() || ch == '\n' => {
+                    t.insert(at, ch);
+                    *c = at + ch.len_utf8();
+                }
+                _ => {}
+            }
+            *a = *c;
+        }
+        o
+    }
+
+    /// Runs keys from normal mode at char `at`; returns (text, cursor char, mode).
+    fn run(text: &str, at: usize, keys: &[&str]) -> (String, usize, Mode) {
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let mut t = text.to_string();
+        let mut c = byte_of(&t.chars().collect::<Vec<_>>(), at);
+        let mut a = c;
+        for k in keys {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        (t.clone(), char_of(&t, c), v.mode())
+    }
+
+    fn typed(s: &str) -> Vec<&str> {
+        // one key per char, `<Esc>`-style names kept whole
+        let mut v = Vec::new();
+        let mut i = 0;
+        while i < s.len() {
+            if s[i..].starts_with('<') {
+                if let Some(j) = s[i..].find('>') {
+                    let name = &s[i + 1..i + j];
+                    v.push(match name {
+                        "Esc" => "Esc",
+                        "CR" => "CR",
+                        "S-CR" => "S-CR",
+                        "BS" => "BS",
+                        "C-r" => "C-r",
+                        "C-a" => "C-a",
+                        "C-w" => "C-w",
+                        _ => &s[i..i + j + 1],
+                    });
+                    i += j + 1;
+                    continue;
+                }
+            }
+            let ch = s[i..].chars().next().unwrap();
+            v.push(&s[i..i + ch.len_utf8()]);
+            i += ch.len_utf8();
+        }
+        v
+    }
+
+    #[test]
+    fn motions_and_operators() {
+        assert_eq!(run("hello world foo", 0, &["w"]).1, 6);
+        assert_eq!(run("hello world foo", 0, &["e"]).1, 4);
+        assert_eq!(run("hello world foo", 0, &["2", "w"]).1, 12);
+        assert_eq!(run("hello world foo", 12, &["b"]).1, 6);
+        assert_eq!(run("hello world foo", 0, &["$"]).1, 14);
+        assert_eq!(run("hello world foo", 0, &["d", "w"]).0, "world foo");
+        assert_eq!(run("hello world foo", 0, &["c", "w"]), (" world foo".into(), 0, Mode::Insert));
+        assert_eq!(run("hello world foo", 7, &["d", "i", "w"]).0, "hello  foo");
+        assert_eq!(run("hello world foo", 7, &["d", "a", "w"]).0, "hello foo");
+        assert_eq!(run("say (a, b) now", 6, &["c", "i", "("]).0, "say () now");
+        assert_eq!(run("say \"hi there\" ok", 1, &["d", "i", "\""]).0, "say \"\" ok");
+        assert_eq!(run("hello world", 0, &["f", "o"]).1, 4);
+        assert_eq!(run("hello world", 0, &["f", "o", ";"]).1, 7);
+        assert_eq!(run("hello world", 0, &["t", "w"]).1, 5);
+        assert_eq!(run("hello world", 0, &["d", "t", "w"]).0, "world");
+        assert_eq!(run("hello world", 3, &["D"]).0, "hel");
+        assert_eq!(run("hello", 0, &["x", "p"]).0, "ehllo");
+        assert_eq!(run("hello", 0, &["d", "d"]).0, "");
+        assert_eq!(run("hello", 0, &["y", "y", "P"]).0, "hello\nhello");
+        assert_eq!(run("hello", 0, &["~", "~"]).0, "HEllo");
+        assert_eq!(run("hello", 0, &["r", "j"]).0, "jello");
+        assert_eq!(run("hello world", 0, &["d", "w", "u"]).0, "hello world");
+        assert_eq!(run("hello world", 0, &["d", "w", "u", "C-r"]).0, "world");
+        assert_eq!(run("hello world", 0, &["v", "e", "d"]).0, " world");
+        assert_eq!(run("hello world", 0, &["v", "i", "w", "U"]).0, "HELLO world");
+        assert_eq!(run("héllo wörld", 0, &["w", "x"]).0, "héllo örld");
+        assert_eq!(run("hello world", 0, &["g", "U", "i", "w"]).0, "HELLO world");
+        assert_eq!(run("x 41 y", 0, &["C-a"]).0, "x 42 y");
+        assert_eq!(run("x 41 y", 0, &["5", "C-x"]).0, "x 36 y");
+    }
+
+    #[test]
+    fn lines() {
+        let t = "one\ntwo\nthree";
+        assert_eq!(run(t, 0, &["j"]).1, 4);
+        assert_eq!(run(t, 2, &["j", "j"]).1, 10);
+        assert_eq!(run(t, 0, &["G"]).1, 8);
+        assert_eq!(run(t, 9, &["g", "g"]).1, 0);
+        assert_eq!(run(t, 0, &["d", "d"]).0, "two\nthree");
+        assert_eq!(run(t, 4, &["d", "j"]).0, "one");
+        assert_eq!(run(t, 9, &["d", "d"]).0, "one\ntwo");
+        assert_eq!(run(t, 0, &["y", "y", "j", "p"]).0, "one\ntwo\none\nthree");
+        assert_eq!(run(t, 0, &["J"]).0, "one two\nthree");
+        assert_eq!(run(t, 0, &["3", "J"]).0, "one two three");
+        assert_eq!(run(t, 0, &["o", "x", "Esc"]).0, "one\nx\ntwo\nthree");
+        assert_eq!(run(t, 4, &["V", "j", "d"]).0, "one");
+        assert_eq!(run(t, 0, &["$"]).1, 2);
+        assert_eq!(run(t, 0, &["d", "G"]).0, "");
+        assert_eq!(run("a\n\nb\nc\n\nd", 3, &["d", "i", "p"]).0, "a\n\n\nd");
+    }
+
+    #[test]
+    fn insert_send_and_newlines() {
+        let mut v = Vim::default();
+        let (mut t, mut c, mut a) = (String::new(), 0, 0);
+        // typing goes to the text field (not handled), Shift+Enter is a newline there too
+        for k in typed("hi<S-CR>there") {
+            let o = key(&mut v, &mut t, &mut c, &mut a, k);
+            assert!(!o.handled, "{k}");
+        }
+        assert_eq!(t, "hi\nthere");
+        key(&mut v, &mut t, &mut c, &mut a, "Esc");
+        assert_eq!(v.mode(), Mode::Normal);
+        key(&mut v, &mut t, &mut c, &mut a, "k");
+        assert_eq!(char_of(&t, c), 1);
+        // Enter in normal mode sends and empties the box
+        let o = key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert_eq!(o.effects, vec![Effect::Send("hi\nthere".into())]);
+        assert_eq!((t.as_str(), v.mode()), ("", Mode::Insert));
+    }
+
+    #[test]
+    fn dot_repeat() {
+        assert_eq!(run("a b c d", 0, &["d", "w", "."]).0, "c d");
+        assert_eq!(run("x", 0, &typed("A!<Esc>..")).0, "x!!!");
+        assert_eq!(run("one\ntwo", 0, &typed("cwONE<Esc>j0.")).0, "ONE\nONE");
+    }
+
+    #[test]
+    fn macros() {
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let (mut t, mut c, mut a) = ("a1\na2\na3\na4".to_string(), 0, 0);
+        for k in typed("qqA!<Esc>jq") {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        assert_eq!(v.registers(), vec![('q', "A!<Esc>j".to_string())]);
+        for k in typed("2@q@@") {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        assert_eq!(t, "a1!\na2!\na3!\na4!");
+        // a macro stored as text (persistent macros from the settings)
+        v.set_register('w', "0iX<Esc>");
+        for k in typed("gg@w") {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        assert_eq!(t, "Xa1!\na2!\na3!\na4!");
+    }
+
+    #[test]
+    fn search_and_ex() {
+        let t = "foo bar\nbaz foo\nqux";
+        assert_eq!(run(t, 0, &typed("/foo<CR>")).1, 12);
+        assert_eq!(run(t, 0, &typed("/foo<CR>n")).1, 0);
+        assert_eq!(run(t, 0, &typed("*")).1, 12);
+        assert_eq!(run(t, 0, &typed(":%s/foo/X/g<CR>")).0, "X bar\nbaz X\nqux");
+        assert_eq!(run(t, 0, &typed(":s/o/0/g<CR>")).0, "f00 bar\nbaz foo\nqux");
+        assert_eq!(run(t, 0, &typed(":2d<CR>")).0, "foo bar\nqux");
+        assert_eq!(run(t, 0, &typed(":m$<CR>")).0, "baz foo\nqux\nfoo bar");
+        assert_eq!(run(t, 0, &typed(":3<CR>")).1, 16);
+        assert_eq!(run(t, 0, &typed(":%norm A;<CR>")).0, "foo bar;\nbaz foo;\nqux;");
+        assert_eq!(run("c\nb\na", 0, &typed(":sort<CR>")).0, "a\nb\nc");
+        assert_eq!(run(t, 0, &typed("Vj:s/a/A/g<CR>")).0, "foo bAr\nbAz foo\nqux");
+        // app commands come back as effects
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let (mut tt, mut c, mut a) = (String::new(), 0, 0);
+        let mut last = None;
+        for k in typed(":theme Frost<CR>") {
+            last = Some(key(&mut v, &mut tt, &mut c, &mut a, k));
+        }
+        assert_eq!(last.unwrap().effects, vec![Effect::Ex("theme Frost".into())]);
+    }
+
+    #[test]
+    fn mappings_and_vimrc() {
+        let mut v = Vim::default();
+        let rep = v.source_vimscript(
+            "\" comment\nlet mapleader = \" \"\nset ignorecase smartcase number\ninoremap jk <Esc>\nnnoremap <leader>w :w<CR>\nnnoremap Y y$\nfunction! Foo()\n  nnoremap x y\nendfunction\nautocmd BufRead * echo 1\n",
+        );
+        assert_eq!(rep, SourceReport { maps: 3, options: 4, skipped: 2 });
+        assert!(v.opts.ignorecase && v.opts.smartcase);
+        // jk leaves insert mode; j alone waits, then is typed
+        let (mut t, mut c, mut a) = ("ab".to_string(), 2, 2);
+        let o = key(&mut v, &mut t, &mut c, &mut a, "j");
+        assert!(o.handled && o.wait);
+        let o = key(&mut v, &mut t, &mut c, &mut a, "k");
+        assert!(o.handled);
+        assert_eq!((t.as_str(), v.mode()), ("ab", Mode::Normal));
+        key(&mut v, &mut t, &mut c, &mut a, "A");
+        key(&mut v, &mut t, &mut c, &mut a, "j");
+        let o = key(&mut v, &mut t, &mut c, &mut a, "x");
+        assert!(o.handled);
+        assert_eq!(t, "abjx");
+        // leader mapping runs an ex command
+        key(&mut v, &mut t, &mut c, &mut a, "Esc");
+        key(&mut v, &mut t, &mut c, &mut a, " ");
+        let o = key(&mut v, &mut t, &mut c, &mut a, "w");
+        assert_eq!(o.effects, vec![Effect::Send("abjx".into())]);
+
+        let mut l = Vim::default();
+        let rep = l.source_lua(
+            "vim.g.mapleader = ' '\nvim.opt.smartcase = true\nvim.keymap.set('i', 'jj', '<Esc>')\nvim.keymap.set({'n','v'}, '<leader>y', '\"+y')\nvim.keymap.set('n', '<leader>f', function() end)\n-- vim.keymap.set('n', 'a', 'b')\nvim.api.nvim_set_keymap('n', 'H', '^', { noremap = true })\n",
+        );
+        assert_eq!(rep, SourceReport { maps: 3, options: 2, skipped: 1 });
+        assert_eq!(l.mappings()[1].lhs, vec![Tok::Ch(' '), Tok::Ch('y')]);
+        assert_eq!(l.mappings()[1].modes, "nx");
+    }
+
+    #[test]
+    fn modes_and_effects() {
+        let mut v = Vim::default();
+        assert!(!v.key("hi", "x", 2, 2, false, false, false).handled);
+        let o = v.key("hi", "\u{1b}", 2, 2, false, false, false);
+        assert_eq!((o.mode, o.cursor), (Mode::Normal, 1));
+        assert_eq!(v.key("hi", "d", 1, 1, true, false, false).effects, vec![Effect::Ui("half-down")]);
+        assert!(!v.key("hi", "k", 1, 1, true, false, false).handled); // Ctrl+K: switcher
+        assert!(!v.key("hi", "\u{1b}", 1, 1, false, false, false).handled); // Esc: close popups
+        v.key("hi", "w", 1, 1, true, false, false);
+        assert_eq!(v.key("hi", "k", 1, 1, false, false, false).effects, vec![Effect::Ui("pane-k")]);
+        assert_eq!(notation(&parse_keys("ci\"x<Esc><lt><C-r><leader>", &[Tok::Ch(',')])), "ci\"x<Esc><lt><C-r>,");
+    }
+}

@@ -1,0 +1,129 @@
+// Zeux: theme tokens. NO component hardcodes colors, radius or font; everything reads from here.
+// Rust (src/theme.rs) sets these properties at runtime: presets, TOML themes, accent, font...
+
+export global Theme {
+    in-out property <bool> dark: true;
+
+    // Background ("aurora"): soft colored blobs that the glass sits on.
+    in-out property <color> bg: #080a12;
+    in-out property <color> aurora-1: #1d4ed8;
+    in-out property <color> aurora-2: #7c3aed;
+    in-out property <color> aurora-3: #0e7490;
+    in-out property <float> aurora-strength: 0.55;
+    // Translucent window: the OS blurs the desktop behind it (Windows 11 Acrylic), and the
+    // background only tints that blur. Set by Rust (setting + OS support), not by themes.
+    in-out property <bool> translucent: false;
+    // How much of the background color covers the blur in that mode (0 = clear glass).
+    in-out property <float> window-alpha: 0.62;
+    out property <color> base: translucent ? bg.with-alpha(window-alpha) : bg;
+
+    // Glass
+    in-out property <color> glass-tint: #ffffff;
+    in-out property <float> glass-alpha: 0.055;
+    out property <color> glass: glass-tint.with-alpha(glass-alpha);
+    out property <color> glass-strong: glass-tint.with-alpha(min(1.0, glass-alpha * 1.8));
+    in-out property <color> popup: #141826;          // opaque base for popups (readability)
+    in-out property <float> popup-alpha: 0.94;
+    in-out property <color> glass-border: #ffffff1a;
+    in-out property <color> sheen: #ffffff0c;
+
+    // Text
+    in-out property <color> text: #eef1f8;
+    in-out property <color> text-muted: #a4adc3;
+    in-out property <color> text-faint: #69728c;
+    out property <color> hover: text.with-alpha(0.055);
+    out property <color> hover-strong: text.with-alpha(0.10);
+    out property <color> divider: text.with-alpha(0.08);
+
+    // Accent and semantics
+    in-out property <color> accent: #56d8f5;
+    in-out property <color> accent-2: #8b7bff;
+    in-out property <color> accent-fg: #03131a;
+    in-out property <color> danger: #ff5d6c;
+    in-out property <color> warning: #f5a524;
+    in-out property <color> success: #3bd671;
+    in-out property <color> idle: #f5c542;
+    in-out property <color> shadow: #00000088;
+
+    // Protocol colors
+    in-out property <color> matrix: #0dbd8b;
+    in-out property <color> mumble: #f59e0b;
+    in-out property <color> discord: #5865f2;
+
+    // Shape
+    in-out property <length> radius: 14px;
+    out property <length> r-lg: radius;
+    out property <length> r-md: radius * 0.72;
+    out property <length> r-sm: radius * 0.5;
+
+    // Typography
+    in-out property <string> font-family: "Segoe UI";
+    in-out property <string> mono-family: "Cascadia Mono";
+    in-out property <length> font-size: 14px;
+    out property <length> fs-xs: font-size * 0.78;
+    out property <length> fs-sm: font-size * 0.88;
+    out property <length> fs-md: font-size;
+    out property <length> fs-lg: font-size * 1.14;
+    out property <length> fs-xl: font-size * 1.42;
+    out property <length> fs-2xl: font-size * 1.9;
+
+    // Density and motion
+    in-out property <bool> compact: false;
+    out property <length> row-pad: compact ? 2px : 5px;
+    in-out property <bool> animations: true;
+    out property <duration> anim: animations ? 160ms : 0ms;
+    out property <duration> anim-slow: animations ? 280ms : 0ms;
+
+    public pure function proto(p: string) -> color {
+        if (p == "matrix") { return matrix; }
+        if (p == "mumble") { return mumble; }
+        if (p == "discord") { return discord; }
+        return accent;
+    }
+    public pure function proto-name(p: string) -> string {
+        if (p == "matrix") { return "Matrix"; }
+        if (p == "mumble") { return "Mumble"; }
+        if (p == "discord") { return "Discord"; }
+        return "Home";
+    }
+    public pure function status-color(s: string) -> color {
+        if (s == "online") { return success; }
+        if (s == "idle") { return idle; }
+        if (s == "dnd") { return danger; }
+        return text-faint;
+    }
+}
+
+// The text caret (src/prefs.rs `Caret`). Rust sets it from the settings; the Cursor settings
+// page edits it. Shapes: "line" | "block" | "underline".
+export global Caret {
+    // glides to where it goes instead of jumping
+    in-out property <bool> smooth: true;
+    in-out property <string> shape: "line";
+    // the shape in Vim's normal mode
+    in-out property <string> normal-shape: "block";
+    // line width / underline thickness
+    in-out property <length> width: 2px;
+    // height of the line shape, as a share of the text line
+    in-out property <float> height: 1.0;
+    // false: `color` below; true: the accent (the protocol's color in the message box)
+    in-out property <bool> use-accent: true;
+    in-out property <color> color: #56d8f5;
+    in-out property <float> opacity: 1.0;
+    in-out property <bool> hollow: false;
+    in-out property <bool> rounded: true;
+    in-out property <bool> glow: false;
+    in-out property <bool> blink: true;
+    // one on + off cycle
+    in-out property <duration> blink-time: 1060ms;
+    // fade instead of a hard on / off
+    in-out property <bool> blink-fade: true;
+    in-out property <duration> move-time: 95ms;
+    // "ease" | "smooth" | "springy" | "linear"
+    in-out property <string> easing: "ease";
+    // "none" | "smear" (stretches from where it was) | "ghosts" (fading copies follow it)
+    in-out property <string> trail: "smear";
+    // smear length / number of ghosts
+    in-out property <int> trail-len: 4;
+    in-out property <duration> trail-time: 260ms;
+}

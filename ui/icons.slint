@@ -1,0 +1,75 @@
+export global Icons {
+    out property <image> bell: @image-url("icons/bell.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
+    out property <image> close: @image-url("icons/close.svg");
+    out property <image> cloud: @image-url("icons/cloud.svg");
+    out property <image> command: @image-url("icons/command.svg");
+    out property <image> download: @image-url("icons/download.svg");
+    out property <image> eye: @image-url("icons/eye.svg");
+    out property <image> file: @image-url("icons/file.svg");
+    out property <image> folder: @image-url("icons/folder.svg");
+    out property <image> globe: @image-url("icons/globe.svg");
+    out property <image> hangup: @image-url("icons/hangup.svg");
+    out property <image> hash: @image-url("icons/hash.svg");
+    out property <image> headphones-off: @image-url("icons/headphones-off.svg");
+    out property <image> headphones: @image-url("icons/headphones.svg");
+    out property <image> home: @image-url("icons/home.svg");
+    out property <image> inbox: @image-url("icons/inbox.svg");
+    out property <image> info: @image-url("icons/info.svg");
+    out property <image> keyboard: @image-url("icons/keyboard.svg");
+    out property <image> live: @image-url("icons/live.svg");
+    out property <image> lock: @image-url("icons/lock.svg");
+    out property <image> logo: @image-url("icons/logo.svg");
+    out property <image> logout: @image-url("icons/logout.svg");
+    out property <image> maximize-2: @image-url("icons/maximize-2.svg");
+    out property <image> maximize: @image-url("icons/maximize.svg");
+    out property <image> megaphone: @image-url("icons/megaphone.svg");
+    out property <image> message: @image-url("icons/message.svg");
+    out property <image> mic-off: @image-url("icons/mic-off.svg");
+    out property <image> mic: @image-url("icons/mic.svg");
+    out property <image> minimize: @image-url("icons/minimize.svg");
+    out property <image> more: @image-url("icons/more.svg");
+    out property <image> palette: @image-url("icons/palette.svg");
+    out property <image> paperclip: @image-url("icons/paperclip.svg");
+    out property <image> pin: @image-url("icons/pin.svg");
+    out property <image> plus: @image-url("icons/plus.svg");
+    out property <image> proto-discord: @image-url("icons/proto-discord.svg");
+    out property <image> proto-matrix: @image-url("icons/proto-matrix.svg");
+    out property <image> proto-mumble: @image-url("icons/proto-mumble.svg");
+    out property <image> puzzle: @image-url("icons/puzzle.svg");
+    out property <image> reply: @image-url("icons/reply.svg");
+    out property <image> screen: @image-url("icons/screen.svg");
+    out property <image> search: @image-url("icons/search.svg");
+    out property <image> send: @image-url("icons/send.svg");
+    out property <image> settings: @image-url("icons/settings.svg");
+    out property <image> shield: @image-url("icons/shield.svg");
+    out property <image> signal: @image-url("icons/signal.svg");
+    out property <image> smile: @image-url("icons/smile.svg");
+    out property <image> sound-wave: @image-url("icons/sound-wave.svg");
+    out property <image> sparkle: @image-url("icons/sparkle.svg");
+    out property <image> star: @image-url("icons/star.svg");
+    out property <image> thread: @image-url("icons/thread.svg");
+    out property <image> user: @image-url("icons/user.svg");
+    out property <image> users: @image-url("icons/users.svg");
+    out property <image> video: @image-url("icons/video.svg");
+    out property <image> volume: @image-url("icons/volume.svg");
+    out property <image> x: @image-url("icons/x.svg");
+    public pure function proto(p: string) -> image {
+        if (p == "matrix") { return proto-matrix; }
+        if (p == "mumble") { return proto-mumble; }
+        if (p == "discord") { return proto-discord; }
+        return home;
+    }
+    out property <image> copy: @image-url("icons/copy.svg");
+    out property <image> zoom-in: @image-url("icons/zoom-in.svg");
+    out property <image> zoom-out: @image-url("icons/zoom-out.svg");
+    out property <image> fit: @image-url("icons/fit.svg");
+    out property <image> filter: @image-url("icons/filter.svg");
+    out property <image> at: @image-url("icons/at.svg");
+    out property <image> share: @image-url("icons/share.svg");
+    out property <image> cursor: @image-url("icons/cursor.svg");
+    out property <image> phone: @image-url("icons/phone.svg");
+    out property <image> volume-x: @image-url("icons/volume-x.svg");
+}

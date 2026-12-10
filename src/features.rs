@@ -1,0 +1,1023 @@
+//! The newer parts of the UI's behaviour, kept apart from the navigation core in lib.rs:
+//! the rail's protocol filters, keyboard panes (sidebar / chat / members) with their `/` search
+//! and filters, profile cards, the image viewer, the vim engine's wiring (effects, `:` commands
+//! for the app, macros, the user's vimrc), and settings: persistence, share codes and the cursor.
+
+use super::*;
+use crate::prefs::{Caret as CaretPrefs, Prefs, Sections};
+
+#[derive(Clone)]
+struct PersonPrefs {
+    volume: f32,
+    muted: bool,
+    note: String,
+}
+
+impl Default for PersonPrefs {
+    fn default() -> Self {
+        PersonPrefs { volume: 1.0, muted: false, note: String::new() }
+    }
+}
+
+/// Lives in `App::x`.
+#[derive(Default)]
+pub struct State {
+    /// Protocols shown in the rail (empty: all).
+    pub filters: Vec<String>,
+    /// The rail's servers: (workspace, server).
+    pub rail: Vec<(usize, usize)>,
+    pub prefs: Prefs,
+    people: HashMap<String, PersonPrefs>,
+    /// Messages that match the chat search, and which one is current.
+    hits: Vec<usize>,
+    hit_pos: usize,
+    /// The DM list as shown (filtered): index into the profile's DMs.
+    pub dm_rows: Vec<usize>,
+    /// Whose profile is open.
+    user: String,
+    pub vim: Rc<RefCell<vim::Vim>>,
+}
+
+impl State {
+    pub fn new(p: &Prefs) -> Self {
+        State { filters: p.filters.clone(), prefs: p.clone(), ..Default::default() }
+    }
+}
+
+// ------------------------------------------------------------------ rail and filters
+
+pub fn rail_pos(app: &App) -> Option<usize> {
+    if app.ws == 0 || app.dm.is_some() {
+        return None;
+    }
+    app.x.rail.iter().position(|&r| r == (app.ws, app.server))
+}
+
+pub fn set_active_rail(app: &App, ui: &AppWindow) {
+    st(ui).set_active_server(rail_pos(app).map_or(-1, |i| i as i32));
+}
+
+/// The rail lists the servers of every protocol (each with its badge), or only of the protocols
+/// whose filter is on. Opening a room elsewhere doesn't change it.
+pub fn refresh_rail(app: &mut App, ui: &AppWindow) {
+    let p = &app.profiles[app.p];
+    let mut rail = Vec::new();
+    for (wi, w) in p.workspaces.iter().enumerate().skip(1) {
+        if !app.x.filters.is_empty() && !app.x.filters.iter().any(|f| f == w.kind) {
+            continue;
+        }
+        rail.extend((0..w.servers.len()).map(|si| (wi, si)));
+    }
+    let v: Vec<Server> = rail.iter().map(|&(w, s)| server_ui(&p.workspaces[w].servers[s])).collect();
+    app.x.rail = rail;
+    app.servers.set_vec(v);
+    st(ui).set_servers(ModelRc::from(app.servers.clone()));
+    set_active_rail(app, ui);
+}
+
+fn toggle_filter(app: &mut App, ui: &AppWindow, i: usize) {
+    let Some(kind) = app.prof().workspaces.get(i).map(|w| w.kind.to_string()) else { return };
+    if let Some(at) = app.x.filters.iter().position(|f| *f == kind) {
+        app.x.filters.remove(at);
+    } else {
+        app.x.filters.push(kind);
+    }
+    refresh_workspaces(app, ui);
+    refresh_rail(app, ui);
+    store_prefs(app, ui);
+}
+
+// ------------------------------------------------------------------ chat search
+
+/// Marks the messages that contain `q` (text, author, file, link) and selects the newest one.
+pub fn chat_search(app: &mut App, ui: &AppWindow, q: &str) {
+    let q = q.trim().to_lowercase();
+    app.x.hits.clear();
+    for i in 0..app.messages.row_count() {
+        let Some(mut m) = app.messages.row_data(i) else { continue };
+        let hit = !q.is_empty()
+            && !m.system
+            && [&m.text, &m.author, &m.file_name, &m.embed_title].iter().any(|t| t.to_lowercase().contains(&q));
+        if m.hit != hit {
+            m.hit = hit;
+            app.messages.set_row_data(i, m);
+        }
+        if hit {
+            app.x.hits.push(i);
+        }
+    }
+    app.x.hit_pos = app.x.hits.len().saturating_sub(1);
+    let s = st(ui);
+    if let Some(&last) = app.x.hits.last() {
+        s.set_cursor_msg(last as i32);
+    }
+    show_search_info(app, ui, &q);
+}
+
+fn show_search_info(app: &App, ui: &AppWindow, q: &str) {
+    let n = app.x.hits.len();
+    st(ui).set_chat_search_info(match (q.is_empty(), n) {
+        (true, _) => "".into(),
+        (false, 0) => "no matches".into(),
+        _ => format!("{} of {n}", app.x.hit_pos + 1).into(),
+    });
+}
+
+fn chat_search_step(app: &mut App, ui: &AppWindow, d: i32) {
+    let n = app.x.hits.len();
+    if n == 0 {
+        return;
+    }
+    app.x.hit_pos = (app.x.hit_pos as i32 + d).rem_euclid(n as i32) as usize;
+    st(ui).set_cursor_msg(app.x.hits[app.x.hit_pos] as i32);
+    let q = st(ui).get_chat_search().to_string();
+    show_search_info(app, ui, &q);
+}
+
+/// New messages on screen: the selection and search start over (but a search keeps its text).
+pub fn messages_changed(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    s.set_cursor_msg(-1);
+    let q = s.get_chat_search().to_string();
+    if q.is_empty() {
+        app.x.hits.clear();
+        s.set_chat_search_info("".into());
+    } else {
+        chat_search(app, ui, &q);
+    }
+}
+
+// ------------------------------------------------------------------ panes
+
+fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
+    let s = st(ui);
+    let home = s.get_active_kind() == "home";
+    let chat = !home || s.get_home_page() == "dm";
+    let members = s.get_show_members() && !home;
+    let cur = s.get_pane().to_string();
+    let next = match (cur.as_str(), dir) {
+        (_, "composer") => "composer",
+        ("composer" | "timeline", "h") => "sidebar",
+        ("composer" | "timeline", "l") if members => "members",
+        ("composer", "k") => "timeline",
+        ("timeline", "j") => "composer",
+        ("sidebar", "l") | ("members", "h") => "timeline",
+        ("sidebar", "next") => "timeline",
+        ("timeline", "next") => "composer",
+        ("composer", "next") if members => "members",
+        ("composer" | "members", "next") => "sidebar",
+        _ => return,
+    };
+    let next = if !chat && matches!(next, "timeline" | "composer") { "sidebar" } else { next };
+    let _ = app;
+    s.set_pane(next.into());
+    s.set_pane_tick(s.get_pane_tick() + 1);
+}
+
+/// Rows of the sidebar list (DMs at Home, channels elsewhere).
+fn side_len(app: &App, ui: &AppWindow) -> usize {
+    if st(ui).get_active_kind() == "home" { app.x.dm_rows.len() } else { app.channels.row_count() }
+}
+
+fn side_move(app: &App, ui: &AppWindow, d: i32) {
+    let s = st(ui);
+    let n = side_len(app, ui) as i32;
+    if n == 0 {
+        return;
+    }
+    let cur = s.get_side_cursor();
+    let next = if d == 0 || cur < 0 {
+        let active = if s.get_active_kind() == "home" { s.get_active_dm() } else { s.get_active_channel() };
+        active.max(0)
+    } else {
+        cur.saturating_add(d)
+    };
+    s.set_side_cursor(next.clamp(0, n - 1));
+}
+
+fn side_open(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    let i = s.get_side_cursor();
+    if i < 0 {
+        return;
+    }
+    if s.get_active_kind() == "home" {
+        if let Some(&d) = app.x.dm_rows.get(i as usize) {
+            open_dm(app, ui, d);
+            pane_move(app, ui, "composer");
+        }
+        return;
+    }
+    let Some(&real) = app.visible.get(i as usize) else { return };
+    let kind = app.prof().workspaces[app.ws].servers[app.server].channels[real].kind;
+    match kind {
+        "category" => {
+            let ch = &mut app.profiles[app.p].workspaces[app.ws].servers[app.server].channels[real];
+            ch.collapsed = !ch.collapsed;
+            refresh_channels(app, ui);
+        }
+        "voice" => join_voice(app, ui, real),
+        _ => {
+            select_channel(app, ui, real);
+            pane_move(app, ui, "composer");
+        }
+    }
+}
+
+/// The DM list, filtered by the sidebar's `/` filter.
+pub fn refresh_dms(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    let q = if s.get_active_kind() == "home" { s.get_side_filter().to_lowercase() } else { String::new() };
+    let dms = &app.profiles[app.p].dms;
+    let rows: Vec<usize> = (0..dms.len()).filter(|&i| q.is_empty() || dms[i].item.name.to_lowercase().contains(&q)).collect();
+    s.set_dms(model(rows.iter().map(|&i| dms[i].item.clone()).collect()));
+    s.set_active_dm(app.dm.and_then(|d| rows.iter().position(|&r| r == d)).map_or(-1, |p| p as i32));
+    app.x.dm_rows = rows;
+}
+
+/// The member list of the open server, filtered by the members pane's `/` filter.
+pub fn refresh_members(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    if app.ws == 0 {
+        return;
+    }
+    let all = &app.prof().workspaces[app.ws].servers[app.server].members;
+    let q = s.get_member_filter().to_lowercase();
+    if q.is_empty() {
+        s.set_members(model(all.clone()));
+        return;
+    }
+    let mut v: Vec<Member> = all.iter().filter(|m| m.name.to_lowercase().contains(&q)).cloned().collect();
+    for (i, m) in v.iter_mut().enumerate() {
+        m.section = if i == 0 { "MATCHES".into() } else { "".into() };
+    }
+    s.set_members(model(v));
+    s.set_member_cursor(0);
+}
+
+// ------------------------------------------------------------------ profiles
+
+const ABOUT: &[&str] = &[
+    "Rust, synths and too many browser tabs.",
+    "I mostly lurk. Ping me if it's urgent.",
+    "Building things that are fast. ☕ powered.",
+    "Night owl · mechanical keyboards · lo-fi",
+    "Here for the memes and the occasional code review.",
+    "",
+];
+
+fn hash(s: &str) -> usize {
+    s.bytes().fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize)
+}
+
+fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
+    let s = st(ui);
+    let is_me = name == mock::ME || name == s.get_me_name().as_str();
+    let protocol = s.get_server_protocol().to_string();
+    let handle = match protocol.as_str() {
+        "matrix" => format!("@{name}:matrix.org"),
+        "mumble" => format!("{name} · registered"),
+        _ => format!("{name}#{:04}", hash(name) % 10000),
+    };
+    let (color, status, activity, initials) = if is_me {
+        (s.get_me_color(), s.get_me_status(), SharedString::new(), s.get_me_initials())
+    } else {
+        let p = mock::person(name);
+        (c(p.color), p.status.into(), p.activity.into(), p.initials())
+    };
+    // role: the section the person is in on the open server (admins, mods …)
+    let (mut role, mut role_color) = (String::new(), Color::default());
+    if app.ws > 0 {
+        let members = &app.prof().workspaces[app.ws].servers[app.server].members;
+        if let Some(i) = members.iter().position(|m| m.name == name) {
+            let section = members[..=i].iter().rev().find(|m| !m.section.is_empty()).map(|m| m.section.to_string()).unwrap_or_default();
+            if section.starts_with("ADMINS") {
+                role = "Admin".into();
+                role_color = members[i].role_color;
+            }
+        }
+    }
+    let in_voice = app.ws > 0
+        && app.prof().workspaces[app.ws].servers[app.server].channels.iter().any(|c| c.users.iter().any(|u| u.name == name));
+    let h = hash(name);
+    let pp = app.x.people.get(name).cloned().unwrap_or_default();
+    let months = ["Jan", "Mar", "Apr", "Jun", "Aug", "Sep", "Nov", "Dec"];
+    UserProfile {
+        name: name.into(),
+        initials,
+        color,
+        handle: handle.into(),
+        protocol: protocol.into(),
+        status,
+        activity,
+        role: role.into(),
+        role_color,
+        about: if is_me { "This is you.".into() } else { ABOUT[h % ABOUT.len()].into() },
+        joined: format!("{} {}", months[h % months.len()], 2019 + h % 7).into(),
+        mutual: if is_me { "–".into() } else { format!("{} servers · {} friends", 1 + h % 4, h % 6).into() },
+        is_me,
+        in_voice,
+        volume: pp.volume,
+        muted: pp.muted,
+        note: pp.note.into(),
+    }
+}
+
+fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32) {
+    if name.is_empty() {
+        return;
+    }
+    let s = st(ui);
+    app.x.user = name.to_string();
+    s.set_user(profile_for(app, ui, name));
+    if s.get_profile_menu_mode() {
+        s.set_user_menu_x(x + 6.0);
+        s.set_user_menu_y(y + 6.0);
+        s.set_show_user_menu(true);
+    } else {
+        s.set_show_user(true);
+    }
+}
+
+fn update_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)) {
+    let name = app.x.user.clone();
+    f(app.x.people.entry(name.clone()).or_default());
+    let pp = app.x.people[&name].clone();
+    let s = st(ui);
+    let mut u = s.get_user();
+    u.volume = pp.volume;
+    u.muted = pp.muted;
+    u.note = pp.note.into();
+    s.set_user(u);
+}
+
+/// Runs `f` once the current callback is done: for AppState callbacks that would re-enter `with_app`.
+fn later(f: impl FnOnce(&AppState) + 'static) {
+    Timer::single_shot(Duration::ZERO, move || f(&st(&ui())));
+}
+
+fn toast(ui: &AppWindow, text: &str) {
+    let s = st(ui);
+    s.set_toast(text.into());
+    s.set_toast_tick(s.get_toast_tick() + 1);
+}
+
+// ------------------------------------------------------------------ clipboard and images
+
+fn copy_text(ui: &AppWindow, text: &str) {
+    match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())) {
+        Ok(()) => toast(ui, "Copied"),
+        Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
+    }
+}
+
+fn paste_text() -> String {
+    arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
+}
+
+fn pictures_dir() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
+    let pics = std::env::var_os("XDG_PICTURES_DIR").map(PathBuf::from).unwrap_or_else(|| home.join("Pictures"));
+    Some(pics.join("Zeux"))
+}
+
+fn rgba(img: &Image) -> Option<(u32, u32, Vec<u8>)> {
+    let buf = img.to_rgba8()?;
+    Some((buf.width(), buf.height(), buf.as_bytes().to_vec()))
+}
+
+fn save_image(ui: &AppWindow) {
+    let s = st(ui);
+    let Some((w, h, data)) = rgba(&s.get_viewer_image()) else {
+        toast(ui, "This image can't be saved yet");
+        return;
+    };
+    let Some(dir) = pictures_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let path = dir.join(format!("zeux-{secs}.png"));
+    let res = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        let mut enc = png::Encoder::new(f, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()?.write_image_data(&data)?;
+        Ok(())
+    })();
+    match res {
+        Ok(()) => toast(ui, &format!("Saved to {}", path.display())),
+        Err(e) => toast(ui, &format!("Couldn't save: {e}")),
+    }
+}
+
+fn copy_image(ui: &AppWindow) {
+    let s = st(ui);
+    let Some((w, h, data)) = rgba(&s.get_viewer_image()) else { return };
+    let img = arboard::ImageData { width: w as usize, height: h as usize, bytes: data.into() };
+    match arboard::Clipboard::new().and_then(|mut c| c.set_image(img)) {
+        Ok(()) => toast(ui, "Image copied"),
+        Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
+    }
+}
+
+// ------------------------------------------------------------------ vim
+
+/// A `:` command that isn't the editor's: the app's. Returns what to show in the status line.
+fn app_command(app: &mut App, ui: &AppWindow, cmd: &str) -> String {
+    let s = st(ui);
+    let cmd = cmd.trim();
+    let (name, arg) = match cmd.split_once(char::is_whitespace) {
+        Some((n, a)) => (n, a.trim()),
+        None => (cmd, ""),
+    };
+    let name = name.trim_end_matches('!');
+    match name {
+        "e" | "edit" | "b" | "buffer" | "go" | "join" => {
+            if arg.is_empty() {
+                s.set_show_switcher(true);
+                switcher_query(app, ui, "");
+                return String::new();
+            }
+            switcher_query(app, ui, arg.trim_start_matches('#'));
+            match app.switcher.first().copied() {
+                Some(t) => {
+                    open_target(app, ui, t);
+                    s.set_focus_composer(s.get_focus_composer() + 1);
+                    String::new()
+                }
+                None => format!("E94: No matching room for {arg}"),
+            }
+        }
+        "theme" | "colo" | "colorscheme" => {
+            if arg.is_empty() {
+                let names: Vec<String> = app.themes.iter().filter_map(|t| t.name.clone()).collect();
+                return names.join("  ");
+            }
+            let a = arg.to_lowercase();
+            match app.themes.iter().position(|t| t.name.as_deref().is_some_and(|n| n.to_lowercase().starts_with(&a))) {
+                Some(i) => {
+                    later(move |s| {
+                        s.invoke_apply_preset(i as i32);
+                        s.invoke_caret_changed();
+                    });
+                    String::new()
+                }
+                None => format!("E185: Cannot find color scheme '{arg}'"),
+            }
+        }
+        "settings" | "options" | "opt" => {
+            let page = match arg {
+                "accounts" => 0,
+                "voice" => 2,
+                "notifications" => 3,
+                "keys" | "keybinds" | "vim" => 4,
+                "plugins" => 5,
+                "about" => 6,
+                "cursor" => 7,
+                "share" => 8,
+                _ => 1,
+            };
+            open_settings(ui, page);
+            String::new()
+        }
+        "home" => {
+            select_workspace(app, ui, 0);
+            String::new()
+        }
+        "members" => {
+            s.set_show_members(!s.get_show_members());
+            String::new()
+        }
+        "filter" => {
+            match arg {
+                "" | "all" | "none" | "off" => app.x.filters.clear(),
+                a => {
+                    let Some(i) = app.prof().workspaces.iter().position(|w| w.kind.starts_with(a)) else {
+                        return format!("E475: No protocol {a} (matrix, mumble, discord)");
+                    };
+                    toggle_filter(app, ui, i);
+                    return String::new();
+                }
+            }
+            refresh_workspaces(app, ui);
+            refresh_rail(app, ui);
+            store_prefs(app, ui);
+            String::new()
+        }
+        "search" | "grep" => {
+            s.set_chat_search_open(true);
+            s.set_chat_search(arg.into());
+            chat_search(app, ui, arg);
+            s.set_pane("timeline".into());
+            s.set_pane_tick(s.get_pane_tick() + 1);
+            String::new()
+        }
+        "reply" => {
+            let n = app.messages.row_count();
+            if n > 0 {
+                later(move |s| s.invoke_reply(n as i32 - 1));
+            }
+            String::new()
+        }
+        "mute" => {
+            later(|s| s.invoke_toggle_mute());
+            String::new()
+        }
+        "deafen" | "deaf" => {
+            later(|s| s.invoke_toggle_deafen());
+            String::new()
+        }
+        "leave" | "hangup" => {
+            later(|s| s.invoke_leave_voice());
+            String::new()
+        }
+        "me" => {
+            let text = format!("* {} {arg}", s.get_me_name());
+            later(move |_| send_text(&text));
+            String::new()
+        }
+        "profile" | "whois" => {
+            let who = if arg.is_empty() { s.get_me_name().to_string() } else { arg.trim_start_matches('@').to_string() };
+            open_user(app, ui, &who, 300.0, 200.0);
+            String::new()
+        }
+        "set" | "se" => match arg {
+            "novim" => {
+                later(|s| s.invoke_set_vim(false));
+                String::new()
+            }
+            "titlebar=system" | "titlebar=zeux" => {
+                let on = arg.ends_with("system");
+                later(move |s| s.invoke_set_titlebar(on));
+                String::new()
+            }
+            a => format!("E518: Unknown option: {a}"),
+        },
+        _ => format!("E492: Not an editor command: {cmd}"),
+    }
+}
+
+fn send_text(text: &str) {
+    st(&ui()).invoke_send_message(text.into());
+}
+
+fn macros_model(app: &App, ui: &AppWindow) {
+    let regs = app.x.vim.borrow().registers();
+    st(ui).set_macros(model(regs.iter().map(|(r, k)| Macro { reg: r.to_string().into(), keys: k.into() }).collect()));
+}
+
+fn load_vimrc(app: &mut App, ui: &AppWindow, on: bool) {
+    let s = st(ui);
+    let mut v = app.x.vim.borrow_mut();
+    v.clear_config();
+    if !on {
+        s.set_vimrc_info("".into());
+        return;
+    }
+    match prefs::find_vimrc() {
+        Some((path, text, lua)) => {
+            let r = if lua { v.source_lua(&text) } else { v.source_vimscript(&text) };
+            s.set_vimrc_info(
+                format!(
+                    "{}: {} mappings, {} options{}",
+                    path.display(),
+                    r.maps,
+                    r.options,
+                    if r.skipped > 0 { format!(" ({} lines skipped: plugins, functions…)", r.skipped) } else { String::new() }
+                )
+                .into(),
+            );
+        }
+        None => s.set_vimrc_info("No init.lua, init.vim or .vimrc found.".into()),
+    }
+}
+
+// ------------------------------------------------------------------ settings
+
+fn hex_of(c: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue())
+}
+
+fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
+    let k = ui.global::<Caret>();
+    CaretPrefs {
+        smooth: k.get_smooth(),
+        shape: k.get_shape().into(),
+        normal_shape: k.get_normal_shape().into(),
+        width: k.get_width(),
+        height: k.get_height(),
+        color: if k.get_use_accent() { "accent".into() } else { hex_of(k.get_color()) },
+        opacity: k.get_opacity(),
+        hollow: k.get_hollow(),
+        rounded: k.get_rounded(),
+        glow: k.get_glow(),
+        blink: k.get_blink(),
+        blink_ms: k.get_blink_time().max(0) as u32,
+        blink_fade: k.get_blink_fade(),
+        move_ms: k.get_move_time().max(0) as u32,
+        easing: k.get_easing().into(),
+        trail: k.get_trail().into(),
+        trail_len: k.get_trail_len().max(1) as u32,
+        trail_ms: k.get_trail_time().max(0) as u32,
+    }
+}
+
+fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
+    let k = ui.global::<Caret>();
+    k.set_smooth(c.smooth);
+    k.set_shape(c.shape.as_str().into());
+    k.set_normal_shape(c.normal_shape.as_str().into());
+    k.set_width(c.width);
+    k.set_height(c.height);
+    let accent = c.color == "accent";
+    k.set_use_accent(accent);
+    if let Some(col) = (!accent).then(|| theme::hex(&c.color)).flatten() {
+        k.set_color(col);
+    }
+    k.set_opacity(c.opacity);
+    k.set_hollow(c.hollow);
+    k.set_rounded(c.rounded);
+    k.set_glow(c.glow);
+    k.set_blink(c.blink);
+    k.set_blink_time(c.blink_ms as i64);
+    k.set_blink_fade(c.blink_fade);
+    k.set_move_time(c.move_ms as i64);
+    k.set_easing(c.easing.as_str().into());
+    k.set_trail(c.trail.as_str().into());
+    k.set_trail_len(c.trail_len as i32);
+    k.set_trail_time(c.trail_ms as i64);
+}
+
+/// Everything the user set, as it is right now.
+fn collect(app: &App, ui: &AppWindow) -> Prefs {
+    let s = st(ui);
+    let t = ui.global::<Theme>();
+    let mut p = app.x.prefs.clone();
+    p.vim = s.get_vim_enabled();
+    p.vimrc = s.get_vimrc_enabled();
+    p.macros = app.x.vim.borrow().registers();
+    p.caret = caret_from_ui(ui);
+    p.system_titlebar = s.get_system_titlebar();
+    p.profile_menu = s.get_profile_menu_mode();
+    p.filters = app.x.filters.clone();
+    let th = &mut p.theme;
+    th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
+    th.accent = Some(hex_of(t.get_accent()));
+    th.font = Some(t.get_font_family().into());
+    th.font_size = Some(t.get_font_size());
+    th.radius = Some(t.get_radius());
+    th.glass = Some(t.get_glass_alpha());
+    th.window_alpha = Some(t.get_window_alpha());
+    th.compact = Some(t.get_compact());
+    th.animations = Some(t.get_animations());
+    th.translucent = Some(t.get_translucent());
+    p
+}
+
+/// Saves the settings now (inside `with_app`).
+pub fn store_prefs(app: &mut App, ui: &AppWindow) {
+    let p = collect(app, ui);
+    prefs::save(&p);
+    app.x.prefs = p;
+}
+
+/// Saves the settings now (outside `with_app`).
+pub fn save_prefs(_ui: &AppWindow) {
+    with_app(|app, ui| store_prefs(app, ui));
+}
+
+/// Puts settings into effect. `startup`: the window's look (translucency) is the launcher's.
+pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, startup: bool) {
+    let s = st(ui);
+    if seen.vim {
+        s.set_vim_enabled(p.vim);
+        {
+            let mut v = app.x.vim.borrow_mut();
+            for (r, _) in v.registers() {
+                v.set_register(r, "");
+            }
+            for (r, k) in &p.macros {
+                v.set_register(*r, k);
+            }
+        }
+        macros_model(app, ui);
+        if startup {
+            s.set_vimrc_enabled(p.vimrc);
+            if p.vimrc {
+                load_vimrc(app, ui, true);
+            }
+        }
+    }
+    if seen.cursor {
+        caret_to_ui(ui, &p.caret);
+    }
+    if seen.layout {
+        s.set_system_titlebar(p.system_titlebar);
+        material::set_custom_frame(ui.window(), !p.system_titlebar);
+        s.set_profile_menu_mode(p.profile_menu);
+        app.x.filters = p.filters.clone();
+        refresh_workspaces(app, ui);
+        refresh_rail(app, ui);
+    }
+    if seen.theme {
+        let th = &p.theme;
+        let t = ui.global::<Theme>();
+        if let Some(i) = th.preset.as_ref().and_then(|n| app.themes.iter().position(|t| t.name.as_ref() == Some(n))) {
+            let spec = app.themes[i].clone();
+            theme::apply(ui, &spec);
+            s.set_active_preset(i as i32);
+        }
+        if let Some(col) = th.accent.as_deref().and_then(theme::hex) {
+            t.set_accent(col);
+            t.set_accent_fg(theme::on_color(col));
+        }
+        if let Some(f) = &th.font {
+            t.set_font_family(f.as_str().into());
+        }
+        if let Some(v) = th.font_size {
+            t.set_font_size(v.clamp(10.0, 22.0));
+        }
+        if let Some(v) = th.radius {
+            t.set_radius(v.clamp(0.0, 30.0));
+        }
+        if let Some(v) = th.glass {
+            t.set_glass_alpha(v.clamp(0.0, 0.7));
+        }
+        if let Some(v) = th.window_alpha {
+            t.set_window_alpha(v.clamp(0.0, 1.0));
+        }
+        if let Some(v) = th.compact {
+            t.set_compact(v);
+        }
+        if let Some(v) = th.animations {
+            t.set_animations(v);
+        }
+        if !startup {
+            if let Some(v) = th.translucent {
+                t.set_translucent(v);
+            }
+        }
+        material::apply(ui.window(), t.get_translucent(), t.get_dark());
+    }
+}
+
+/// The share code for the current settings (for the Share page).
+pub fn share_preview(app: &App, ui: &AppWindow) -> String {
+    prefs::share_code(&collect(app, ui), sections(ui))
+}
+
+fn sections(ui: &AppWindow) -> Sections {
+    let s = st(ui);
+    Sections { theme: s.get_share_theme(), cursor: s.get_share_cursor(), vim: s.get_share_vim(), layout: s.get_share_layout() }
+}
+
+// ------------------------------------------------------------------ wiring
+
+pub fn wire(win: &AppWindow) {
+    let s = st(win);
+
+    // rail
+    s.on_toggle_filter(|i| with_app(|app, ui| toggle_filter(app, ui, i as usize)));
+    s.on_clear_filters(|| {
+        with_app(|app, ui| {
+            app.x.filters.clear();
+            refresh_workspaces(app, ui);
+            refresh_rail(app, ui);
+            store_prefs(app, ui);
+        })
+    });
+
+    // panes, search, filters
+    s.on_pane_move(|d| with_app(|app, ui| pane_move(app, ui, &d)));
+    s.on_chat_search_changed(|q| with_app(|app, ui| chat_search(app, ui, &q)));
+    s.on_chat_search_step(|d| with_app(|app, ui| chat_search_step(app, ui, d)));
+    s.on_side_move(|d| with_app(|app, ui| side_move(app, ui, d)));
+    s.on_side_open(|| with_app(side_open));
+    s.on_side_filter_changed(|_| {
+        with_app(|app, ui| {
+            if st(ui).get_active_kind() == "home" {
+                refresh_dms(app, ui);
+            } else {
+                refresh_channels(app, ui);
+            }
+            st(ui).set_side_cursor(0);
+        })
+    });
+    s.on_member_filter_changed(|_| with_app(|app, ui| refresh_members(app, ui)));
+    s.on_member_move(|d| {
+        let ui = ui();
+        let s = st(&ui);
+        let n = s.get_members().row_count() as i32;
+        if n > 0 {
+            s.set_member_cursor((s.get_member_cursor().max(0) + d).clamp(0, n - 1));
+        }
+    });
+    s.on_member_open(|| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            if let Some(m) = s.get_members().row_data(s.get_member_cursor().max(0) as usize) {
+                open_user(app, ui, &m.name, 900.0, 200.0);
+            }
+        })
+    });
+    s.on_message_copy(|i| {
+        with_app(|app, ui| {
+            if let Some(m) = app.messages.row_data(i.max(0) as usize) {
+                copy_text(ui, &m.text);
+            }
+        })
+    });
+
+    // profiles
+    s.on_open_user(|name, x, y| with_app(|app, ui| open_user(app, ui, &name, x, y)));
+    s.on_user_profile(|| {
+        let ui = ui();
+        st(&ui).set_show_user(true);
+    });
+    s.on_user_message(|| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            s.set_show_user(false);
+            let name = app.x.user.clone();
+            match app.prof().dms.iter().position(|d| d.item.name == name.as_str()) {
+                Some(i) => {
+                    open_dm(app, ui, i);
+                    s.set_focus_composer(s.get_focus_composer() + 1);
+                }
+                None => toast(ui, &format!("No conversation with {name} yet (prototype)")),
+            }
+        })
+    });
+    s.on_user_mention(|| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            s.set_show_user(false);
+            let d = s.get_draft();
+            let sep = if d.is_empty() || d.ends_with(' ') { "" } else { " " };
+            s.set_draft(format!("{d}{sep}@{} ", app.x.user).into());
+            s.set_focus_composer(s.get_focus_composer() + 1);
+        })
+    });
+    s.on_user_copy_name(|| with_app(|app, ui| copy_text(ui, &app.x.user)));
+    s.on_set_user_volume(|v| with_app(|app, ui| update_person(app, ui, |p| p.volume = v.clamp(0.0, 2.0))));
+    s.on_toggle_user_mute(|| with_app(|app, ui| update_person(app, ui, |p| p.muted = !p.muted)));
+    s.on_set_user_note(|n| {
+        with_app(|app, _| {
+            let name = app.x.user.clone();
+            app.x.people.entry(name).or_default().note = n.into();
+        })
+    });
+
+    // images
+    s.on_open_image(|i| {
+        with_app(|app, ui| {
+            let Some(m) = app.messages.row_data(i.max(0) as usize) else { return };
+            if !m.image_ready {
+                return;
+            }
+            let s = st(ui);
+            s.set_viewer_image(m.image.clone());
+            let what = if m.is_gif { "GIF" } else { "Image" };
+            s.set_viewer_title(format!("{what} from {} · {}", m.author, m.time).into());
+            s.set_show_image(true);
+        })
+    });
+    s.on_save_image(|| save_image(&ui()));
+    s.on_copy_image(|| copy_image(&ui()));
+    s.on_copy_text(|t| copy_text(&ui(), &t));
+    s.on_paste_text(|| paste_text().into());
+
+    // vim
+    let v = with_app(|app, _| app.x.vim.clone());
+    v.borrow_mut().clipboard = Some(Box::new(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()));
+    let vk = v.clone();
+    s.on_vim_key(move |text, key, cursor, anchor, ctrl, shift, alt| {
+        // the engine is done before the effects run (they may call back into it)
+        let o = vk.borrow_mut().key(&text, &key, cursor.max(0) as usize, anchor.max(0) as usize, ctrl, shift, alt);
+        let mut message = o.message.clone();
+        let mut action = "";
+        for e in &o.effects {
+            match e {
+                vim::Effect::Send(t) => send_text(t),
+                vim::Effect::Copy(t) => {
+                    let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(t.clone()));
+                }
+                vim::Effect::Ex(cmd) => {
+                    let m = with_app(|app, ui| app_command(app, ui, cmd));
+                    if !m.is_empty() {
+                        message = m;
+                    }
+                }
+                vim::Effect::Ui(a) => action = a,
+            }
+        }
+        if o.regs_changed {
+            with_app(|app, ui| {
+                macros_model(app, ui);
+                store_prefs(app, ui);
+            });
+        }
+        VimResult {
+            handled: o.handled,
+            text: o.text.into(),
+            anchor: o.anchor as i32,
+            cursor: o.cursor as i32,
+            mode: o.mode.name().into(),
+            action: action.into(),
+            pending: o.pending.into(),
+            cmdline: o.cmdline.into(),
+            message: message.into(),
+            recording: o.recording.map(|c| c.to_string()).unwrap_or_default().into(),
+            wait: o.wait,
+        }
+    });
+    let vs = v.clone();
+    s.on_set_vim(move |on| {
+        vs.borrow_mut().reset();
+        let ui = ui();
+        let s = st(&ui);
+        s.set_vim_enabled(on);
+        s.set_vim_mode("insert".into());
+        s.set_vim_pending("".into());
+        s.set_vim_cmdline("".into());
+        s.set_vim_message("".into());
+        s.set_vim_recording("".into());
+        save_prefs(&ui);
+    });
+    s.on_set_macro(|reg, keys| {
+        with_app(|app, ui| {
+            let Some(r) = reg.chars().next().filter(|c| c.is_ascii_alphabetic()) else {
+                toast(ui, "A macro needs a register a–z");
+                return;
+            };
+            app.x.vim.borrow_mut().set_register(r, &keys);
+            macros_model(app, ui);
+            store_prefs(app, ui);
+        })
+    });
+    s.on_set_vimrc(|on| {
+        with_app(|app, ui| {
+            st(ui).set_vimrc_enabled(on);
+            load_vimrc(app, ui, on);
+            store_prefs(app, ui);
+        })
+    });
+
+    // window
+    s.on_set_titlebar(|on| {
+        with_app(|app, ui| {
+            st(ui).set_system_titlebar(on);
+            material::set_custom_frame(ui.window(), !on);
+            let t = ui.global::<Theme>();
+            material::apply(ui.window(), t.get_translucent(), t.get_dark());
+            store_prefs(app, ui);
+        })
+    });
+
+    // cursor and sharing
+    s.on_caret_changed(|| save_prefs(&ui()));
+    s.on_caret_reset(|| {
+        with_app(|app, ui| {
+            caret_to_ui(ui, &CaretPrefs::default());
+            store_prefs(app, ui);
+        })
+    });
+    s.on_import_cursor(|code| {
+        with_app(|app, ui| {
+            let dark = ui.global::<Theme>().get_dark();
+            match prefs::import_cursor_smith(&code, &caret_from_ui(ui), dark) {
+                Ok((c, name)) => {
+                    caret_to_ui(ui, &c);
+                    store_prefs(app, ui);
+                    format!("Imported “{name}”: {} caret, {}, trail: {}.", c.shape, c.color, c.trail).into()
+                }
+                Err(e) => e.into(),
+            }
+        })
+    });
+    s.on_make_share_code(|| {
+        with_app(|app, ui| {
+            st(ui).set_share_code(share_preview(app, ui).into());
+        })
+    });
+    s.on_import_share_code(|code| {
+        with_app(|app, ui| {
+            let text = match prefs::read_share_code(&code) {
+                Ok(t) => t,
+                Err(e) => return e.into(),
+            };
+            let mut p = collect(app, ui);
+            let seen = p.merge_text(&text);
+            apply_prefs(app, ui, &p, seen, false);
+            store_prefs(app, ui);
+            let mut what = Vec::new();
+            for (on, name) in [(seen.theme, "theme"), (seen.cursor, "cursor"), (seen.vim, "vim and macros"), (seen.layout, "layout")] {
+                if on {
+                    what.push(name);
+                }
+            }
+            if what.is_empty() { "That code holds no settings.".into() } else { format!("Imported: {}.", what.join(", ")).into() }
+        })
+    });
+}

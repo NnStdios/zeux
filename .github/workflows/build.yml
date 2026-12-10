@@ -1,0 +1,43 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: zeux-windows-x64
+            # zeux.exe is the small launcher, the UI is in zeux_ui.dll (see src/splash.rs)
+            bin: zeux.exe zeux_ui.dll
+          - os: ubuntu-24.04
+            artifact: zeux-linux-x64
+            bin: zeux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      - name: Build (release)
+        run: cargo build --release --locked
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/zeux
+          for f in ${{ matrix.bin }}; do cp "target/release/$f" dist/zeux/; done
+          cp -r themes dist/zeux/
+          cp README.md dist/zeux/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/zeux

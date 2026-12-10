@@ -1,0 +1,642 @@
+//! User settings that outlive a session, and sharing them as a code.
+//!
+//! Stored as `key=value` lines in `prefs.txt`: `%LOCALAPPDATA%\Zeux` on Windows,
+//! `$XDG_CONFIG_HOME/zeux` (or `~/.config/zeux`) elsewhere. The same lines, compressed and
+//! base64url-encoded, are the share code (`ZEUX1.…`), so a code holds exactly what the file does,
+//! minus what only makes sense on one machine (window place, vimrc).
+
+use std::path::PathBuf;
+
+/// The text caret (see `Caret` in ui/theme.slint).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Caret {
+    /// Glides to where it goes instead of jumping.
+    pub smooth: bool,
+    /// "line" | "block" | "underline"
+    pub shape: String,
+    /// Shape in Vim's normal mode.
+    pub normal_shape: String,
+    /// Line width / underline thickness, px.
+    pub width: f32,
+    /// Height as a share of the line (line shape).
+    pub height: f32,
+    /// "accent" or a hex color.
+    pub color: String,
+    pub opacity: f32,
+    pub hollow: bool,
+    pub rounded: bool,
+    pub glow: bool,
+    pub blink: bool,
+    /// One on+off cycle.
+    pub blink_ms: u32,
+    /// Fade instead of a hard on/off.
+    pub blink_fade: bool,
+    pub move_ms: u32,
+    /// "ease" | "smooth" | "springy" | "linear"
+    pub easing: String,
+    /// "none" | "smear" | "ghosts"
+    pub trail: String,
+    /// Smear length / number of ghosts.
+    pub trail_len: u32,
+    pub trail_ms: u32,
+}
+
+impl Default for Caret {
+    fn default() -> Self {
+        Caret {
+            smooth: true,
+            shape: "line".into(),
+            normal_shape: "block".into(),
+            width: 2.0,
+            height: 1.0,
+            color: "accent".into(),
+            opacity: 1.0,
+            hollow: false,
+            rounded: true,
+            glow: false,
+            blink: true,
+            blink_ms: 1060,
+            blink_fade: true,
+            move_ms: 95,
+            easing: "ease".into(),
+            trail: "smear".into(),
+            trail_len: 4,
+            trail_ms: 260,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ThemePrefs {
+    /// Preset name; the rest overrides it.
+    pub preset: Option<String>,
+    pub accent: Option<String>,
+    pub font: Option<String>,
+    pub font_size: Option<f32>,
+    pub radius: Option<f32>,
+    pub glass: Option<f32>,
+    pub window_alpha: Option<f32>,
+    pub compact: Option<bool>,
+    pub animations: Option<bool>,
+    pub translucent: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prefs {
+    pub vim: bool,
+    /// Read mappings from the user's own vimrc / init.lua.
+    pub vimrc: bool,
+    /// Vim registers a–z (macros), in key notation.
+    pub macros: Vec<(char, String)>,
+    pub caret: Caret,
+    /// The system's title bar and frame instead of Zeux's own.
+    pub system_titlebar: bool,
+    /// Clicking a name or avatar opens a small menu first (otherwise: the profile right away).
+    pub profile_menu: bool,
+    /// Protocols shown in the rail (empty: all).
+    pub filters: Vec<String>,
+    pub theme: ThemePrefs,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            vim: false,
+            vimrc: false,
+            macros: Vec::new(),
+            caret: Caret::default(),
+            system_titlebar: false,
+            profile_menu: false,
+            filters: Vec::new(),
+            theme: ThemePrefs::default(),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ key=value
+
+fn esc(v: &str) -> String {
+    v.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "")
+}
+
+fn unesc(v: &str) -> String {
+    let mut out = String::new();
+    let mut it = v.chars();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            match it.next() {
+                Some('n') => out.push('\n'),
+                Some(o) => out.push(o),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Which groups of settings a share code carries.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sections {
+    pub theme: bool,
+    pub cursor: bool,
+    pub vim: bool,
+    pub layout: bool,
+}
+
+impl Sections {
+    pub const ALL: Sections = Sections { theme: true, cursor: true, vim: true, layout: true };
+}
+
+impl Prefs {
+    /// `local`: also what only makes sense on this machine (vimrc).
+    pub fn to_lines(&self, s: Sections, local: bool) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = Vec::new();
+        let mut put = |k: &str, val: String| v.push((k.to_string(), val));
+        if s.vim {
+            put("vim", self.vim.to_string());
+            if local {
+                put("vimrc", self.vimrc.to_string());
+            }
+            for (r, m) in &self.macros {
+                put(&format!("macro.{r}"), m.clone());
+            }
+        }
+        if s.cursor {
+            let c = &self.caret;
+            put("caret.smooth", c.smooth.to_string());
+            put("caret.shape", c.shape.clone());
+            put("caret.normal_shape", c.normal_shape.clone());
+            put("caret.width", c.width.to_string());
+            put("caret.height", c.height.to_string());
+            put("caret.color", c.color.clone());
+            put("caret.opacity", c.opacity.to_string());
+            put("caret.hollow", c.hollow.to_string());
+            put("caret.rounded", c.rounded.to_string());
+            put("caret.glow", c.glow.to_string());
+            put("caret.blink", c.blink.to_string());
+            put("caret.blink_ms", c.blink_ms.to_string());
+            put("caret.blink_fade", c.blink_fade.to_string());
+            put("caret.move_ms", c.move_ms.to_string());
+            put("caret.easing", c.easing.clone());
+            put("caret.trail", c.trail.clone());
+            put("caret.trail_len", c.trail_len.to_string());
+            put("caret.trail_ms", c.trail_ms.to_string());
+        }
+        if s.layout {
+            put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
+            put("profile_click", if self.profile_menu { "menu" } else { "profile" }.into());
+            put("filters", self.filters.join(","));
+        }
+        if s.theme {
+            let t = &self.theme;
+            if let Some(x) = &t.preset {
+                put("theme.preset", x.clone());
+            }
+            if let Some(x) = &t.accent {
+                put("theme.accent", x.clone());
+            }
+            if let Some(x) = &t.font {
+                put("theme.font", x.clone());
+            }
+            if let Some(x) = t.font_size {
+                put("theme.font_size", x.to_string());
+            }
+            if let Some(x) = t.radius {
+                put("theme.radius", x.to_string());
+            }
+            if let Some(x) = t.glass {
+                put("theme.glass", x.to_string());
+            }
+            if let Some(x) = t.window_alpha {
+                put("theme.window_alpha", x.to_string());
+            }
+            if let Some(x) = t.compact {
+                put("theme.compact", x.to_string());
+            }
+            if let Some(x) = t.animations {
+                put("theme.animations", x.to_string());
+            }
+            if let Some(x) = t.translucent {
+                put("theme.translucent", x.to_string());
+            }
+        }
+        v
+    }
+
+    pub fn to_text(&self) -> String {
+        self.to_lines(Sections::ALL, true).iter().map(|(k, v)| format!("{k}={}\n", esc(v))).collect()
+    }
+
+    /// Applies `key=value` lines over these settings. Returns which groups they touched.
+    pub fn merge_text(&mut self, text: &str) -> Sections {
+        let mut seen = Sections { theme: false, cursor: false, vim: false, layout: false };
+        let mut macros_cleared = false;
+        for line in text.lines() {
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let (k, v) = (k.trim(), unesc(v.trim_end_matches('\r')));
+            let b = v == "true";
+            let f = v.parse::<f32>().ok();
+            let u = v.parse::<u32>().ok();
+            let c = &mut self.caret;
+            let t = &mut self.theme;
+            match k {
+                "vim" => self.vim = b,
+                "vimrc" => self.vimrc = b,
+                // old prefs files
+                "smooth_caret" => c.smooth = b,
+                "titlebar" => self.system_titlebar = v == "system",
+                "profile_click" => self.profile_menu = v == "menu",
+                "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
+                "caret.smooth" => c.smooth = b,
+                "caret.shape" => c.shape = v.clone(),
+                "caret.normal_shape" => c.normal_shape = v.clone(),
+                "caret.width" => c.width = f.unwrap_or(c.width).clamp(1.0, 6.0),
+                "caret.height" => c.height = f.unwrap_or(c.height).clamp(0.3, 1.2),
+                "caret.color" => c.color = v.clone(),
+                "caret.opacity" => c.opacity = f.unwrap_or(c.opacity).clamp(0.1, 1.0),
+                "caret.hollow" => c.hollow = b,
+                "caret.rounded" => c.rounded = b,
+                "caret.glow" => c.glow = b,
+                "caret.blink" => c.blink = b,
+                "caret.blink_ms" => c.blink_ms = u.unwrap_or(c.blink_ms).clamp(200, 4000),
+                "caret.blink_fade" => c.blink_fade = b,
+                "caret.move_ms" => c.move_ms = u.unwrap_or(c.move_ms).clamp(0, 600),
+                "caret.easing" => c.easing = v.clone(),
+                "caret.trail" => c.trail = v.clone(),
+                "caret.trail_len" => c.trail_len = u.unwrap_or(c.trail_len).clamp(1, 12),
+                "caret.trail_ms" => c.trail_ms = u.unwrap_or(c.trail_ms).clamp(40, 2000),
+                "theme.preset" => t.preset = Some(v.clone()),
+                "theme.accent" => t.accent = Some(v.clone()),
+                "theme.font" => t.font = Some(v.clone()),
+                "theme.font_size" => t.font_size = f,
+                "theme.radius" => t.radius = f,
+                "theme.glass" => t.glass = f,
+                "theme.window_alpha" => t.window_alpha = f,
+                "theme.compact" => t.compact = Some(b),
+                "theme.animations" => t.animations = Some(b),
+                "theme.translucent" => t.translucent = Some(b),
+                k if k.starts_with("macro.") => {
+                    if !macros_cleared {
+                        self.macros.clear();
+                        macros_cleared = true;
+                    }
+                    if let Some(r) = k[6..].chars().next().filter(|c| c.is_ascii_lowercase()) {
+                        self.macros.retain(|(x, _)| *x != r);
+                        if !v.is_empty() {
+                            self.macros.push((r, v.clone()));
+                        }
+                    }
+                }
+                _ => continue,
+            }
+            if k.starts_with("theme.") {
+                seen.theme = true;
+            } else if k.starts_with("caret.") || k == "smooth_caret" {
+                seen.cursor = true;
+            } else if k.starts_with("macro.") || k.starts_with("vim") {
+                seen.vim = true;
+            } else {
+                seen.layout = true;
+            }
+        }
+        self.macros.sort();
+        seen
+    }
+}
+
+// ------------------------------------------------------------------ files
+
+pub fn config_dir() -> Option<PathBuf> {
+    let dir = dir_named("Zeux", "zeux")?;
+    // The app used to be called Facet: move its folder over once.
+    if !dir.exists() {
+        if let Some(old) = dir_named("Facet", "facet").filter(|o| o.exists()) {
+            let _ = std::fs::rename(old, &dir);
+        }
+    }
+    Some(dir)
+}
+
+fn dir_named(win: &str, unix: &str) -> Option<PathBuf> {
+    Some(if cfg!(windows) {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(win)
+    } else if let Some(x) = std::env::var_os("XDG_CONFIG_HOME").filter(|x| !x.is_empty()) {
+        PathBuf::from(x).join(unix)
+    } else {
+        PathBuf::from(std::env::var_os("HOME")?).join(".config").join(unix)
+    })
+}
+
+fn path() -> Option<PathBuf> {
+    Some(config_dir()?.join("prefs.txt"))
+}
+
+pub fn load() -> Prefs {
+    let mut p = Prefs::default();
+    if let Some(text) = path().and_then(|f| std::fs::read_to_string(f).ok()) {
+        p.merge_text(&text);
+    }
+    p
+}
+
+pub fn save(p: &Prefs) {
+    let text = p.to_text();
+    let Some(f) = path() else { return };
+    if std::fs::read_to_string(&f).is_ok_and(|old| old == text) {
+        return;
+    }
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(f, text);
+}
+
+/// The user's Vim / Neovim config, first found: (path, contents, is Lua).
+pub fn find_vimrc() -> Option<(PathBuf, String, bool)> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    let mut c: Vec<PathBuf> = Vec::new();
+    let nvim = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("nvim"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|x| !x.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|h| h.join(".config")))
+            .map(|d| d.join("nvim"))
+    };
+    if let Some(n) = &nvim {
+        c.push(n.join("init.lua"));
+        c.push(n.join("init.vim"));
+    }
+    if let Some(h) = &home {
+        c.push(h.join(".vimrc"));
+        c.push(h.join("_vimrc"));
+        c.push(h.join(".vim").join("vimrc"));
+        c.push(h.join("vimfiles").join("vimrc"));
+    }
+    c.into_iter().find_map(|p| {
+        let text = std::fs::read_to_string(&p).ok()?;
+        let lua = p.extension().is_some_and(|e| e == "lua");
+        Some((p, text, lua))
+    })
+}
+
+// ------------------------------------------------------------------ share codes
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+fn b64(data: &[u8]) -> String {
+    let mut s = String::new();
+    for ch in data.chunks(3) {
+        let n = (ch[0] as u32) << 16 | (*ch.get(1).unwrap_or(&0) as u32) << 8 | *ch.get(2).unwrap_or(&0) as u32;
+        for i in 0..=ch.len() {
+            s.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    s
+}
+
+fn unb64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let vals: Vec<u32> = s
+        .bytes()
+        .filter(|c| !c.is_ascii_whitespace() && *c != b'=')
+        .map(|c| B64.iter().position(|&x| x == c).or_else(|| match c {
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }).map(|v| v as u32))
+        .collect::<Option<_>>()?;
+    for ch in vals.chunks(4) {
+        let mut n = 0u32;
+        for (i, v) in ch.iter().enumerate() {
+            n |= v << (18 - 6 * i);
+        }
+        for i in 0..ch.len().saturating_sub(1) {
+            out.push((n >> (16 - 8 * i) & 255) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// A share code for these settings: `ZEUX1.` + base64url(deflate(lines)).
+pub fn share_code(p: &Prefs, s: Sections) -> String {
+    let text: String = p.to_lines(s, false).iter().map(|(k, v)| format!("{k}={}\n", esc(v))).collect();
+    let packed = miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 9);
+    format!("ZEUX1.{}", b64(&packed))
+}
+
+/// What a share code holds, as `key=value` text.
+pub fn read_share_code(code: &str) -> Result<String, String> {
+    let code = code.trim();
+    // FACET1. is the same format from before the app was renamed.
+    let body = code.strip_prefix("ZEUX1.").or_else(|| code.strip_prefix("FACET1.")).ok_or("Not a Zeux settings code (it starts with ZEUX1.)")?;
+    let packed = unb64(body).ok_or("The code is damaged (not base64)")?;
+    let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, 256 * 1024).map_err(|_| "The code is damaged")?;
+    String::from_utf8(raw).map_err(|_| "The code is damaged".into())
+}
+
+// ------------------------------------------------------------------ cursor-smith
+
+/// `LOOK_KEYS` indices of the cursor-smith settings Zeux understands
+/// (github.com/sadsnake1/cursor-smith, src/settings/settings.ts).
+const CS_KEYS: &[(usize, &str)] = &[
+    (0, "cursorStyle"),
+    (1, "colorDark"),
+    (2, "colorLight"),
+    (13, "crtEffect"),
+    (14, "glow"),
+    (28, "caretWidthPx"),
+    (52, "boxHollow"),
+    (70, "cursorOpacity"),
+    (74, "trailLength"),
+    (75, "trailFadeMs"),
+    (76, "blinkingEnabled"),
+    (77, "blinkSpeed"),
+    (80, "blinkFade"),
+    (85, "smear"),
+    (86, "smearStiffness"),
+    (87, "smearTrailingStiffness"),
+    (91, "smoothEnabled"),
+    (93, "smoothness"),
+    (117, "cursorRounded"),
+    (123, "caretHeightPct"),
+    (145, "smoothStyle"),
+];
+
+fn cs_default(key: &str) -> &'static str {
+    // cursor-smith's DEFAULT_SETTINGS
+    match key {
+        "cursorStyle" => "Box",
+        "colorDark" => "39ff14",
+        "colorLight" => "333333",
+        "crtEffect" => "0",
+        "glow" => "1",
+        "caretWidthPx" => "2",
+        "boxHollow" => "0",
+        "cursorOpacity" => "1",
+        "trailLength" => "10",
+        "trailFadeMs" => "450",
+        "blinkingEnabled" => "1",
+        "blinkSpeed" => "1.2",
+        "blinkFade" => "0.15",
+        "smear" => "1",
+        "smearStiffness" => "0.6",
+        "smearTrailingStiffness" => "0.4",
+        "smoothEnabled" => "0",
+        "smoothness" => "0.15",
+        "cursorRounded" => "0",
+        "caretHeightPct" => "100",
+        "smoothStyle" => "ease",
+        _ => "",
+    }
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// One cursor-smith look body (`0sLine~1cff0000~…`): key → raw value (tag dropped).
+fn cs_body(body: &str) -> std::collections::HashMap<&'static str, String> {
+    let mut m = std::collections::HashMap::new();
+    for field in body.split('~').filter(|f| !f.is_empty()) {
+        let digits = field.bytes().take_while(|c| c.is_ascii_digit()).count();
+        let Ok(idx) = field[..digits].parse::<usize>() else { continue };
+        let Some(&(_, key)) = CS_KEYS.iter().find(|(i, _)| *i == idx) else { continue };
+        let rest = &field[digits..];
+        let (tag, val) = rest.split_at(1.min(rest.len()));
+        let val = match tag {
+            "s" | "j" => pct_decode(val),
+            _ => val.to_string(),
+        };
+        m.insert(key, val);
+    }
+    m
+}
+
+fn cs_look(c: &mut Caret, m: &std::collections::HashMap<&'static str, String>, dark: bool) {
+    let get = |k: &str| m.get(k).cloned().unwrap_or_else(|| cs_default(k).to_string());
+    let num = |k: &str| get(k).parse::<f32>().unwrap_or(0.0);
+    let on = |k: &str| matches!(get(k).as_str(), "1" | "true");
+    c.shape = match get("cursorStyle").as_str() {
+        "Line" => "line",
+        "Underline" => "underline",
+        _ => "block",
+    }
+    .into();
+    c.color = format!("#{}", get(if dark { "colorDark" } else { "colorLight" }).trim_start_matches('#'));
+    c.width = num("caretWidthPx").clamp(1.0, 6.0);
+    c.height = (num("caretHeightPct") / 100.0).clamp(0.3, 1.2);
+    c.opacity = num("cursorOpacity").clamp(0.1, 1.0);
+    c.hollow = on("boxHollow");
+    c.rounded = on("cursorRounded");
+    c.glow = on("glow");
+    c.blink = on("blinkingEnabled");
+    c.blink_ms = (num("blinkSpeed") * 1000.0).clamp(300.0, 3000.0) as u32;
+    c.blink_fade = num("blinkFade") > 0.08;
+    c.smooth = on("smoothEnabled");
+    c.move_ms = (num("smoothness") * 700.0).clamp(30.0, 300.0) as u32;
+    c.easing = match get("smoothStyle").as_str() {
+        s @ ("ease" | "smooth" | "springy" | "linear") => s,
+        _ => "ease",
+    }
+    .into();
+    if on("smear") {
+        c.trail = "smear".into();
+        c.trail_len = ((1.0 - num("smearTrailingStiffness")) * 12.0).round().clamp(1.0, 12.0) as u32;
+        c.trail_ms = 260;
+    } else if on("crtEffect") {
+        c.trail = "ghosts".into();
+        c.trail_len = (num("trailLength") as u32).clamp(2, 12);
+        c.trail_ms = (num("trailFadeMs") as u32).clamp(40, 2000);
+    } else {
+        c.trail = "none".into();
+    }
+}
+
+/// Imports a cursor-smith share code (`1|name|…` look, or `2|name|normal|insert|…` Vim preset).
+/// Returns the caret and the preset's name.
+pub fn import_cursor_smith(code: &str, base: &Caret, dark: bool) -> Result<(Caret, String), String> {
+    let code = code.trim();
+    let parts: Vec<&str> = code.split('|').collect();
+    let err = || "Not a cursor-smith code (it starts with 1| or 2|)".to_string();
+    if parts.len() < 3 {
+        return Err(err());
+    }
+    let name = pct_decode(parts[1]);
+    let mut c = base.clone();
+    match parts[0] {
+        "1" => cs_look(&mut c, &cs_body(parts[2]), dark),
+        "2" => {
+            // normal | insert | visual | replace | command: insert is the everyday caret
+            let insert = parts.get(3).copied().unwrap_or("");
+            cs_look(&mut c, &cs_body(insert), dark);
+            let mut normal = c.clone();
+            cs_look(&mut normal, &cs_body(parts[2]), dark);
+            c.normal_shape = normal.shape;
+        }
+        _ => return Err(err()),
+    }
+    Ok((c, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_share() {
+        let mut p = Prefs::default();
+        p.vim = true;
+        p.macros = vec![('a', "ciwhi<Esc>\nx=1".into())];
+        p.caret.trail = "ghosts".into();
+        p.theme.preset = Some("Frost".into());
+        p.filters = vec!["matrix".into(), "discord".into()];
+        let mut q = Prefs::default();
+        q.merge_text(&p.to_text());
+        assert_eq!(p, q);
+
+        let code = share_code(&p, Sections::ALL);
+        assert!(code.starts_with("ZEUX1."));
+        let mut r = Prefs::default();
+        let seen = r.merge_text(&read_share_code(&code).unwrap());
+        assert_eq!(seen, Sections::ALL);
+        assert_eq!(r.macros, p.macros);
+        assert_eq!(r.caret, p.caret);
+        assert!(read_share_code("ZEUX1.@@@").is_err());
+        assert_eq!(unb64(&b64(b"hello!?")).unwrap(), b"hello!?");
+    }
+
+    #[test]
+    fn cursor_smith() {
+        // the "Typer" code from cursor-smith's sources
+        let typer = "1|Typer|0sLine~1c31edae~2c147133~3b1~5cededed~6cc2c2c2~9c949494~10c000000~21n0.7~22n0.1~24b0~28n2.7~29b0~31b0~41n4~72n1.4~77n0.8~78n0.55~79n550~80n0.35~85b0~86n0.65~87n0.15~88n0.4~91b1~94n0.6~95n0.9~103b0~119n3~124b1~125b1~126b1~127b1~128b1~129b1~130n14~131n0.7~132n10~133n170~135n1.15~142n1~144b1";
+        let (c, name) = import_cursor_smith(typer, &Caret::default(), true).unwrap();
+        assert_eq!(name, "Typer");
+        assert_eq!(c.shape, "line");
+        assert_eq!(c.color, "#31edae");
+        assert_eq!(c.width, 2.7);
+        assert!(c.smooth && c.blink && c.blink_fade);
+        assert_eq!(c.blink_ms, 800);
+        assert_eq!(c.trail, "none");
+        let (c, _) = import_cursor_smith("1|My%20cursor|0sLine~1cff0000", &Caret::default(), true).unwrap();
+        assert_eq!((c.shape.as_str(), c.color.as_str(), c.trail.as_str()), ("line", "#ff0000", "smear"));
+        assert!(import_cursor_smith("hello", &Caret::default(), true).is_err());
+    }
+}

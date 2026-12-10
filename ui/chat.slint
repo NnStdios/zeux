@@ -1,0 +1,1396 @@
+// Zeux: chat panel: timeline (virtualized), composer, emoji/GIF pickers, member list.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, Message, Reaction, Member, GifItem } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret } from "components.slint";
+
+component ReactionChip inherits Rectangle {
+    in property <Reaction> r;
+    callback clicked();
+    height: 26px;
+    width: rl.preferred-width;
+    border-radius: 13px;
+    background: r.mine ? Theme.accent.with-alpha(0.18) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
+    border-width: 1px;
+    border-color: r.mine ? Theme.accent.with-alpha(0.55) : Theme.glass-border;
+    animate background { duration: Theme.anim; }
+    rl := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 9px;
+        spacing: 5px;
+        Text {
+            text: r.emoji;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: "\{r.count}";
+            font-size: 12px;
+            font-weight: 650;
+            color: r.mine ? Theme.accent : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component MessageRow inherits Rectangle {
+    in property <Message> m;
+    in property <int> index;
+    // selected with j / k in the timeline
+    in property <bool> selected;
+    // y and height in the list, when it becomes selected (to scroll it into view)
+    callback reveal(length, length);
+    callback picked();
+    height: lay.preferred-height;
+    background: root.selected ? Theme.accent.with-alpha(0.10)
+        : m.hit ? Theme.warning.with-alpha(0.10)
+        : m.mentions-me ? Theme.warning.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
+    changed selected => {
+        if (self.selected) {
+            self.reveal(self.y, self.height);
+        }
+    }
+    init => {
+        if (self.selected) {
+            self.reveal(self.y, self.height);
+        }
+    }
+    if m.mentions-me || root.selected: Rectangle {
+        x: 0;
+        width: 3px;
+        background: root.selected ? Theme.accent : Theme.warning;
+    }
+    ta := TouchArea {
+        clicked => { root.picked(); }
+        lay := VerticalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: m.day-divider != "" ? 14px : (m.grouped ? 1px : (Theme.compact ? 6px : 12px));
+            padding-bottom: 2px;
+            spacing: 0px;
+            if m.day-divider != "": HorizontalLayout {
+                padding-bottom: 10px;
+                spacing: 12px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    y: (parent.height - 1px) / 2;
+                    background: Theme.divider;
+                }
+                Text {
+                    text: m.day-divider;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    font-weight: 650;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 1px;
+                    y: (parent.height - 1px) / 2;
+                    background: Theme.divider;
+                }
+            }
+            if m.system: HorizontalLayout {
+                spacing: 10px;
+                padding-left: 12px;
+                padding-top: 2px;
+                padding-bottom: 4px;
+                Image {
+                    source: Icons.chevron-right;
+                    width: 14px;
+                    height: 14px;
+                    colorize: Theme.success;
+                }
+                Text {
+                    text: m.text;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                }
+                Text {
+                    text: m.time;
+                    color: Theme.text-faint.with-alpha(0.7);
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if !m.system: HorizontalLayout {
+                spacing: 14px;
+                Rectangle {
+                    width: 40px;
+                    if !m.grouped: Avatar {
+                        x: 0;
+                        y: m.reply-author != "" ? 20px : 2px;
+                        size: 40px;
+                        initials: m.initials;
+                        tone: m.color;
+                    }
+                    if !m.grouped: TouchArea {
+                        x: 0;
+                        y: m.reply-author != "" ? 20px : 2px;
+                        width: 40px;
+                        height: 40px;
+                        mouse-cursor: pointer;
+                        clicked => { AppState.open-user(m.author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                    }
+                    if m.grouped && ta.has-hover: Text {
+                        x: 0;
+                        y: 3px;
+                        width: 40px;
+                        text: m.time;
+                        font-size: 10px;
+                        color: Theme.text-faint;
+                        horizontal-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    if m.reply-author != "": HorizontalLayout {
+                        spacing: 6px;
+                        Image {
+                            source: Icons.reply;
+                            width: 13px;
+                            height: 13px;
+                            colorize: Theme.text-faint;
+                        }
+                        Rectangle {
+                            width: rat.preferred-width;
+                            rat := Text {
+                                text: m.reply-author;
+                                color: rta.has-hover ? Theme.text : Theme.text-muted;
+                                font-size: Theme.fs-xs;
+                                font-weight: 650;
+                            }
+                            rta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.open-user(m.reply-author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                            }
+                        }
+                        Text {
+                            text: m.reply-text;
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    if !m.grouped: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Rectangle {
+                            width: at.preferred-width;
+                            at := Text {
+                                text: m.author;
+                                color: m.role-color == transparent ? Theme.text : (Theme.dark ? m.role-color : m.role-color.darker(0.45));
+                                font-weight: 650;
+                                font-size: Theme.fs-md;
+                            }
+                            // underline on hover, like a link
+                            if nta.has-hover: Rectangle {
+                                y: at.preferred-height - 1px;
+                                height: 1px;
+                                background: at.color;
+                            }
+                            nta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.open-user(m.author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                            }
+                        }
+                        if m.bot: Chip {
+                            text: "BOT";
+                            tone: Theme.accent-2;
+                            solid: true;
+                            height: 16px;
+                        }
+                        Text {
+                            text: m.time;
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                        }
+                    }
+                    if m.text != "": Text {
+                        text: m.text + (m.edited ? "  (edited)" : "");
+                        wrap: word-wrap;
+                        color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
+                        font-size: Theme.fs-md;
+                    }
+                    if m.has-image: HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        Rectangle {
+                            width: m.image-w;
+                            height: m.image-h;
+                            border-radius: Theme.r-md;
+                            clip: true;
+                            background: @linear-gradient(135deg, m.placeholder-1 0%, m.placeholder-2 100%);
+                            if m.image-ready: Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: m.image;
+                                image-fit: cover;
+                            }
+                            if !m.image-ready: Skeleton {
+                                width: parent.width;
+                                height: parent.height;
+                                background: transparent;
+                            }
+                            if m.is-gif: Chip {
+                                x: 8px;
+                                y: 8px;
+                                text: "GIF";
+                                tone: #000000a0;
+                                solid: true;
+                            }
+                            Rectangle {
+                                border-radius: Theme.r-md;
+                                border-width: 1px;
+                                border-color: ita.has-hover ? Theme.text.with-alpha(0.3) : Theme.glass-border;
+                            }
+                            ita := TouchArea {
+                                mouse-cursor: m.image-ready ? pointer : default;
+                                clicked => {
+                                    if (m.image-ready) {
+                                        AppState.open-image(root.index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if m.file-name != "": HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        Rectangle {
+                            width: 400px;
+                            height: 64px;
+                            border-radius: Theme.r-md;
+                            background: Theme.glass-strong;
+                            border-width: 1px;
+                            border-color: m.zeux-cloud ? Theme.accent.with-alpha(0.4) : Theme.glass-border;
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 12px;
+                                Rectangle {
+                                    width: 40px;
+                                    border-radius: Theme.r-sm;
+                                    background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-2 100%);
+                                    Image {
+                                        source: m.zeux-cloud ? Icons.cloud : Icons.file;
+                                        width: 20px;
+                                        height: 20px;
+                                        colorize: Theme.accent-fg;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: m.file-name;
+                                        color: Theme.accent;
+                                        font-weight: 650;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: m.file-size + (m.zeux-cloud ? " · Zeux Cloud · no size limit" : "");
+                                        color: Theme.text-faint;
+                                        font-size: Theme.fs-xs;
+                                    }
+                                }
+                                IconButton {
+                                    icon: Icons.download;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                            }
+                        }
+                    }
+                    if m.embed-title != "": HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        Rectangle {
+                            width: min(460px, root.width - 110px);
+                            height: el.preferred-height;
+                            border-radius: Theme.r-sm + 2px;
+                            background: Theme.glass-strong;
+                            clip: true;
+                            Rectangle {
+                                x: 0;
+                                width: 4px;
+                                background: m.embed-color;
+                            }
+                            el := VerticalLayout {
+                                padding: 12px;
+                                padding-left: 16px;
+                                spacing: 4px;
+                                Text {
+                                    text: m.embed-site;
+                                    color: Theme.text-faint;
+                                    font-size: Theme.fs-xs;
+                                }
+                                Text {
+                                    text: m.embed-title;
+                                    color: Theme.accent;
+                                    font-weight: 650;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: m.embed-desc;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.fs-sm;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                    if m.reactions.length > 0: HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        padding-top: 2px;
+                        for r[ri] in m.reactions: ReactionChip {
+                            r: r;
+                            clicked => { AppState.toggle-reaction(root.index, ri); }
+                        }
+                        if ta.has-hover: Rectangle {
+                            width: 30px;
+                            height: 26px;
+                            border-radius: 13px;
+                            background: Theme.hover;
+                            border-width: 1px;
+                            border-color: Theme.glass-border;
+                            Image {
+                                source: Icons.smile;
+                                width: 14px;
+                                height: 14px;
+                                colorize: Theme.text-muted;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // hover toolbar
+        if ta.has-hover && !m.system: Rectangle {
+            x: parent.width - self.width - 20px;
+            y: m.day-divider != "" ? 34px : 2px;
+            width: tl.preferred-width;
+            height: 34px;
+            border-radius: Theme.r-sm + 2px;
+            background: Theme.popup.with-alpha(0.96);
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000055;
+            tl := HorizontalLayout {
+                padding: 2px;
+                spacing: 0px;
+                for e in ["👍", "🔥", "😂"]: Rectangle {
+                    width: 30px;
+                    border-radius: Theme.r-sm;
+                    background: qta.has-hover ? Theme.hover-strong : transparent;
+                    Text {
+                        text: e;
+                        font-size: 15px;
+                    }
+                    qta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.quick-react(root.index, e); }
+                    }
+                }
+                Rectangle {
+                    width: 1px;
+                    background: Theme.divider;
+                }
+                IconButton {
+                    icon: Icons.reply;
+                    size: 30px;
+                    icon-size: 16px;
+                    clicked => { AppState.reply(root.index); }
+                }
+                IconButton {
+                    icon: Icons.thread;
+                    size: 30px;
+                    icon-size: 16px;
+                }
+                IconButton {
+                    icon: Icons.more;
+                    size: 30px;
+                    icon-size: 16px;
+                }
+            }
+        }
+    }
+}
+
+component SkeletonRow inherits HorizontalLayout {
+    in property <length> w1: 120px;
+    in property <length> w2: 380px;
+    in property <bool> image;
+    padding-left: 18px;
+    padding-top: 14px;
+    spacing: 14px;
+    Skeleton {
+        width: 40px;
+        height: 40px;
+        border-radius: 20px;
+    }
+    VerticalLayout {
+        spacing: 8px;
+        alignment: start;
+        Skeleton {
+            width: root.w1;
+            height: 12px;
+        }
+        Skeleton {
+            width: root.w2;
+            height: 12px;
+        }
+        Skeleton {
+            width: root.w2 * 0.6;
+            height: 12px;
+        }
+        if image: Skeleton {
+            width: 320px;
+            height: 180px;
+            border-radius: Theme.r-md;
+        }
+    }
+}
+
+export component EmojiPicker inherits Glass {
+    popup: true;
+    width: 384px;
+    height: 430px;
+    property <string> query;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        SearchField {
+            placeholder: "Find the perfect emoji";
+            text <=> root.query;
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            for c[i] in AppState.emoji-categories: Rectangle {
+                height: 34px;
+                horizontal-stretch: 1;
+                border-radius: Theme.r-sm;
+                background: i == AppState.emoji-category ? Theme.accent.with-alpha(0.18) : (cta.has-hover ? Theme.hover : transparent);
+                Text {
+                    text: c.icon;
+                    font-size: 17px;
+                }
+                cta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.emoji-category = i; }
+                }
+            }
+        }
+        if AppState.recent-emoji.length > 0: VerticalLayout {
+            spacing: 4px;
+            SectionLabel { text: "RECENT"; }
+            HorizontalLayout {
+                spacing: 0px;
+                alignment: start;
+                for e in AppState.recent-emoji: Rectangle {
+                    width: 38px;
+                    height: 36px;
+                    border-radius: Theme.r-sm;
+                    background: rta.has-hover ? Theme.hover-strong : transparent;
+                    Text {
+                        text: e;
+                        font-size: 22px;
+                    }
+                    rta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.emoji-picked(e); }
+                    }
+                }
+            }
+        }
+        SectionLabel {
+            text: AppState.emoji-categories.length > 0 ? AppState.emoji-categories[AppState.emoji-category].name : "";
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: ceil(AppState.emoji-categories[AppState.emoji-category].emojis.length / 9) * 40px;
+            for e[i] in AppState.emoji-categories[AppState.emoji-category].emojis: Rectangle {
+                x: mod(i, 9) * 40px;
+                y: floor(i / 9) * 40px;
+                width: 38px;
+                height: 38px;
+                border-radius: Theme.r-sm;
+                background: eta.has-hover ? Theme.hover-strong : transparent;
+                Text {
+                    text: e;
+                    font-size: 23px;
+                }
+                eta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.emoji-picked(e); }
+                }
+            }
+        }
+    }
+}
+
+export component GifPicker inherits Glass {
+    popup: true;
+    width: 420px;
+    height: 460px;
+    property <string> query;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            SearchField {
+                horizontal-stretch: 1;
+                placeholder: "Search GIFs (Tenor · Giphy · Zeux)";
+                text <=> root.query;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Chip { text: "Trending"; solid: true; tone: Theme.accent-2; }
+            Chip { text: "Favorites"; tone: Theme.text-muted; }
+            Chip { text: "Reactions"; tone: Theme.text-muted; }
+            Chip { text: "Stickers"; tone: Theme.text-muted; }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: ceil(AppState.gifs.length / 3) * 104px;
+            for g[i] in AppState.gifs: Rectangle {
+                x: mod(i, 3) * 132px;
+                y: floor(i / 3) * 104px;
+                width: 126px;
+                height: 98px;
+                border-radius: Theme.r-md;
+                clip: true;
+                background: @linear-gradient((animation-tick() / 25ms) * 1deg + i * 40deg, g.c1 0%, g.c2 55%, g.c3 100%);
+                Rectangle {
+                    x: (sin(animation-tick() / 2400ms * 360deg + i * 50deg) * 0.3 + 0.35) * parent.width;
+                    y: (cos(animation-tick() / 3100ms * 360deg + i * 30deg) * 0.25 + 0.25) * parent.height;
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: #ffffff30;
+                }
+                Rectangle {
+                    y: parent.height - 26px;
+                    height: 26px;
+                    background: @linear-gradient(180deg, #00000000 0%, #00000099 100%);
+                }
+                Text {
+                    x: 8px;
+                    y: parent.height - 20px;
+                    text: g.title;
+                    color: #ffffff;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+                Rectangle {
+                    border-radius: Theme.r-md;
+                    border-width: gta.has-hover ? 2px : 0px;
+                    border-color: Theme.accent;
+                }
+                gta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.send-gif(i); }
+                }
+            }
+        }
+        Text {
+            text: "Animated GIF / WebP / JXL · decoded off-thread · plays only while visible";
+            color: Theme.text-faint;
+            font-size: 10px;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component MemberRow inherits Rectangle {
+    in property <Member> mem;
+    in property <bool> selected;
+    height: mem.section != "" ? 72px : 44px;
+    VerticalLayout {
+        if mem.section != "": HorizontalLayout {
+            padding-left: 8px;
+            padding-top: 12px;
+            height: 28px;
+            SectionLabel { text: mem.section; }
+        }
+        Rectangle {
+            height: 44px;
+            border-radius: Theme.r-sm + 2px;
+            background: root.selected ? Theme.accent.with-alpha(0.14) : ta.has-hover ? Theme.hover : transparent;
+            opacity: mem.status == "offline" ? 0.45 : 1;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 10px;
+                Avatar {
+                    size: 32px;
+                    y: (parent.height - self.height) / 2;
+                    initials: mem.initials;
+                    tone: mem.color;
+                    status: mem.status;
+                    ring: Theme.popup;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0px;
+                    Text {
+                        text: mem.name;
+                        color: mem.role-color == transparent ? Theme.text : (Theme.dark ? mem.role-color : mem.role-color.darker(0.45));
+                        font-weight: 600;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                    }
+                    if mem.activity != "": Text {
+                        text: mem.activity;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        overflow: elide;
+                    }
+                }
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.open-user(mem.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            }
+        }
+    }
+}
+
+// The member list. Keyboard (Ctrl+W l from the chat): j / k, Enter opens the profile, / filters.
+export component MembersPanel inherits Glass {
+    width: 248px;
+    clip: true;
+    // bump: put the focus in the filter field (it may be open already)
+    property <int> filter-tick;
+    property <int> tick: AppState.pane-tick;
+    changed tick => {
+        if (AppState.pane == "members") {
+            scope.focus();
+        }
+    }
+    scope := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && e.text == "w") {
+                AppState.pane-move("h");
+                return accept;
+            }
+            if (e.modifiers.control || e.modifiers.alt) {
+                return reject;
+            }
+            if (e.text == "j" || e.text == Key.DownArrow) {
+                AppState.member-move(1);
+            } else if (e.text == "k" || e.text == Key.UpArrow) {
+                AppState.member-move(-1);
+            } else if (e.text == Key.Return || e.text == "o") {
+                AppState.member-open();
+            } else if (e.text == "/") {
+                AppState.member-filter-open = true;
+                root.filter-tick += 1;
+            } else if (e.text == "h" || e.text == Key.Escape || e.text == "i") {
+                AppState.pane-move(e.text == "h" ? "h" : "composer");
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        focus-changed-event => {
+            if (self.has-focus) {
+                AppState.pane = "members";
+            }
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 14px;
+                padding-bottom: 4px;
+                Text {
+                    text: "Members — \{AppState.member-count}";
+                    color: Theme.text;
+                    font-weight: 700;
+                    font-size: Theme.fs-sm;
+                }
+            }
+            if AppState.member-filter-open: HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 4px;
+                filter := SearchField {
+                    height: 30px;
+                    placeholder: "Filter members";
+                    text <=> AppState.member-filter;
+                    edited(t) => { AppState.member-filter-changed(t); }
+                    accepted => { scope.focus(); }
+                    escape => {
+                        AppState.member-filter = "";
+                        AppState.member-filter-changed("");
+                        AppState.member-filter-open = false;
+                        scope.focus();
+                    }
+                    init => { self.grab(); }
+                    property <int> want: root.filter-tick;
+                    changed want => { self.grab(); }
+                }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for m[i] in AppState.members: HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    MemberRow {
+                        mem: m;
+                        selected: i == AppState.member-cursor && AppState.pane == "members";
+                    }
+                }
+            }
+        }
+    }
+    if scope.has-focus: Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.45);
+    }
+}
+
+export component ChatPanel inherits Glass {
+    property <color> pc: Theme.proto(AppState.server-protocol);
+    property <int> tick: AppState.scroll-tick;
+    changed tick => {
+        list.content-y = min(0px, list.visible-height - list.content-height);
+    }
+    property <length> caret-x;
+    property <length> caret-y;
+    property <int> focus-tick: AppState.focus-composer;
+    changed focus-tick => {
+        input.focus();
+    }
+    property <int> ptick: AppState.pane-tick;
+    changed ptick => {
+        if (AppState.pane == "composer") {
+            input.focus();
+        } else if (AppState.pane == "timeline") {
+            timeline.focus();
+        }
+    }
+    init => {
+        if (AppState.focus-composer > 0) {
+            input.focus();
+        }
+    }
+    // the timeline is scrolling toward the selected message (-1 up, 1 down, 0 no)
+    property <int> reveal-dir;
+    // `g` typed in the timeline (for gg), Ctrl+W typed
+    property <bool> tl-g;
+    property <bool> tl-w;
+
+    function scroll-to-msg(y: length, h: length) {
+        let top = -list.content-y;
+        if (y < top) {
+            list.content-y = -y;
+        } else if (y + h > top + list.visible-height) {
+            list.content-y = max(list.visible-height - list.content-height, -(y + h - list.visible-height));
+        }
+        root.reveal-dir = 0;
+    }
+    function select-msg(i: int) {
+        let n = AppState.messages.length;
+        if (n == 0) {
+            return;
+        }
+        let j = max(0, min(n - 1, i));
+        root.reveal-dir = j < AppState.cursor-msg ? -1 : 1;
+        AppState.cursor-msg = j;
+        if (j == n - 1) {
+            list.content-y = min(0px, list.visible-height - list.content-height);
+            root.reveal-dir = 0;
+        } else if (j == 0) {
+            list.content-y = 0px;
+            root.reveal-dir = 0;
+        }
+    }
+    // A message that isn't on screen has no row yet: scroll toward it until it shows up.
+    Timer {
+        interval: 16ms;
+        running: root.reveal-dir != 0;
+        triggered => {
+            let lowest = min(0px, list.visible-height - list.content-height);
+            let y = list.content-y - root.reveal-dir * 90px;
+            list.content-y = max(lowest, min(0px, y));
+            if (list.content-y == lowest || list.content-y == 0px) {
+                root.reveal-dir = 0;
+            }
+        }
+    }
+    // Keys that act on the chat rather than the text (Ctrl+D/U/F/B/E/Y, Ctrl+W h/j/k/l).
+    function timeline-action(a: string) {
+        if (a == "pane-h" || a == "pane-j" || a == "pane-k" || a == "pane-l" || a == "pane-next") {
+            AppState.pane-move(a == "pane-next" ? "next" : a == "pane-h" ? "h" : a == "pane-j" ? "j" : a == "pane-k" ? "k" : "l");
+            return;
+        }
+        if (a == "blur") {
+            AppState.pane-move("k");
+            return;
+        }
+        let lowest = min(0px, list.visible-height - list.content-height);
+        let step = a == "down" || a == "up" ? 72px
+            : a == "half-down" || a == "half-up" ? list.visible-height / 2
+            : list.visible-height * 0.9;
+        if (a == "top") {
+            list.content-y = 0px;
+        } else if (a == "bottom") {
+            list.content-y = lowest;
+        } else if (a == "down" || a == "half-down" || a == "page-down") {
+            list.content-y = max(lowest, list.content-y - step);
+        } else {
+            list.content-y = min(0px, list.content-y + step);
+        }
+    }
+    function open-search() {
+        AppState.chat-search-open = true;
+        search.grab();
+    }
+    // a key in the vim command line (no text field in the way): same as in the box
+    clip: true;
+    VerticalLayout {
+        // header
+        Rectangle {
+            height: 54px;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 12px;
+                spacing: 10px;
+                Image {
+                    source: AppState.channel-kind == "dm" ? Icons.message : AppState.channel-kind == "voice" ? Icons.volume : AppState.channel-kind == "announce" ? Icons.megaphone : Icons.hash;
+                    width: 20px;
+                    height: 20px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    text: AppState.channel-name;
+                    color: Theme.text;
+                    font-weight: 700;
+                    font-size: Theme.fs-lg;
+                    vertical-alignment: center;
+                }
+                if AppState.channel-topic != "": Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.divider;
+                }
+                Text {
+                    text: AppState.channel-topic;
+                    horizontal-stretch: 1;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if AppState.server-protocol == "matrix": Chip {
+                    text: "E2EE";
+                    tone: Theme.success;
+                    icon: Icons.lock;
+                    has-icon: true;
+                    y: (parent.height - self.height) / 2;
+                }
+                IconButton { icon: Icons.thread; y: (parent.height - self.height) / 2; }
+                IconButton { icon: Icons.pin; y: (parent.height - self.height) / 2; }
+                IconButton { icon: Icons.bell; y: (parent.height - self.height) / 2; }
+                IconButton {
+                    icon: Icons.users;
+                    active: AppState.show-members;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { AppState.show-members = !AppState.show-members; }
+                }
+                if AppState.chat-search-info != "": Text {
+                    text: AppState.chat-search-info;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+                search := SearchField {
+                    width: search.focused || AppState.chat-search != "" ? 220px : 170px;
+                    height: 30px;
+                    y: (parent.height - self.height) / 2;
+                    placeholder: "Search this chat";
+                    text <=> AppState.chat-search;
+                    animate width { duration: Theme.anim; easing: ease-out; }
+                    edited(t) => { AppState.chat-search-changed(t); }
+                    // Enter: to the next match, and back to the chat (n / N for more)
+                    accepted => {
+                        AppState.chat-search-step(1);
+                        AppState.pane = "timeline";
+                        timeline.focus();
+                    }
+                    escape => {
+                        if (AppState.chat-search == "") {
+                            AppState.chat-search-open = false;
+                        }
+                        AppState.pane = "timeline";
+                        timeline.focus();
+                    }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+        // timeline: also a keyboard pane (Ctrl+W k from the box, or click a message)
+        Rectangle {
+            vertical-stretch: 1;
+            timeline := FocusScope {
+                focus-changed-event => {
+                    if (self.has-focus) {
+                        AppState.pane = "timeline";
+                        if (AppState.cursor-msg < 0 || AppState.cursor-msg >= AppState.messages.length) {
+                            AppState.cursor-msg = AppState.messages.length - 1;
+                        }
+                    }
+                }
+                key-pressed(e) => {
+                    if (root.tl-w) {
+                        root.tl-w = false;
+                        AppState.pane-move(e.text == "h" || e.text == Key.LeftArrow ? "h" : e.text == "l" || e.text == Key.RightArrow ? "l" : e.text == "j" || e.text == Key.DownArrow ? "j" : e.text == "k" || e.text == Key.UpArrow ? "k" : "next");
+                        return accept;
+                    }
+                    if (e.modifiers.control) {
+                        if (e.text == "w") {
+                            root.tl-w = true;
+                        } else if (e.text == "f") {
+                            root.open-search();
+                        } else if (e.text == "d") {
+                            root.select-msg(AppState.cursor-msg + 5);
+                        } else if (e.text == "u") {
+                            root.select-msg(AppState.cursor-msg - 5);
+                        } else if (e.text == "e") {
+                            root.timeline-action("down");
+                        } else if (e.text == "y") {
+                            root.timeline-action("up");
+                        } else {
+                            return reject;
+                        }
+                        return accept;
+                    }
+                    if (e.modifiers.alt) {
+                        return reject;
+                    }
+                    let was-g = root.tl-g;
+                    root.tl-g = false;
+                    if (e.text == "j" || e.text == Key.DownArrow) {
+                        root.select-msg(AppState.cursor-msg + 1);
+                    } else if (e.text == "k" || e.text == Key.UpArrow) {
+                        root.select-msg(AppState.cursor-msg - 1);
+                    } else if (e.text == "g") {
+                        if (was-g) {
+                            root.select-msg(0);
+                        } else {
+                            root.tl-g = true;
+                        }
+                    } else if (e.text == "G" || e.text == Key.End) {
+                        root.select-msg(AppState.messages.length - 1);
+                    } else if (e.text == Key.Home) {
+                        root.select-msg(0);
+                    } else if (e.text == Key.PageDown) {
+                        root.timeline-action("page-down");
+                    } else if (e.text == Key.PageUp) {
+                        root.timeline-action("page-up");
+                    } else if (e.text == "/" || e.text == "?") {
+                        root.open-search();
+                    } else if (e.text == "n") {
+                        AppState.chat-search-step(1);
+                    } else if (e.text == "N") {
+                        AppState.chat-search-step(-1);
+                    } else if (e.text == "r") {
+                        AppState.reply(AppState.cursor-msg);
+                        AppState.pane-move("composer");
+                    } else if (e.text == "y") {
+                        AppState.message-copy(AppState.cursor-msg);
+                    } else if (e.text == "o") {
+                        if (AppState.messages[AppState.cursor-msg].has-image) {
+                            AppState.open-image(AppState.cursor-msg);
+                        } else {
+                            AppState.open-user(AppState.messages[AppState.cursor-msg].author, root.absolute-position.x + 80px, root.absolute-position.y + 120px);
+                        }
+                    } else if (e.text == "i" || e.text == "a" || e.text == Key.Return || e.text == Key.Escape) {
+                        AppState.pane-move("composer");
+                    } else if (e.text == "h" || e.text == "l") {
+                        AppState.pane-move(e.text);
+                    } else {
+                        return reject;
+                    }
+                    return accept;
+                }
+                list := ListView {
+                    visible: !AppState.loading;
+                    for m[i] in AppState.messages: MessageRow {
+                        m: m;
+                        index: i;
+                        selected: i == AppState.cursor-msg && AppState.pane == "timeline";
+                        reveal(y, h) => { root.scroll-to-msg(y, h); }
+                        picked => {
+                            AppState.cursor-msg = i;
+                            timeline.focus();
+                        }
+                    }
+                }
+            }
+            if timeline.has-focus: Rectangle {
+                x: 4px;
+                width: parent.width - 8px;
+                border-radius: Theme.r-md;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.35);
+            }
+            if AppState.loading: VerticalLayout {
+                alignment: end;
+                padding-bottom: 12px;
+                SkeletonRow { w1: 110px; w2: 420px; }
+                SkeletonRow { w1: 90px; w2: 300px; image: true; }
+                SkeletonRow { w1: 140px; w2: 520px; }
+                SkeletonRow { w1: 80px; w2: 260px; }
+            }
+        }
+        // typing + composer
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            spacing: 5px;
+            HorizontalLayout {
+                height: 16px;
+                padding-left: 6px;
+                spacing: 6px;
+                if AppState.typing != "": HorizontalLayout {
+                    spacing: 3px;
+                    for d[i] in [0, 1, 2]: Rectangle {
+                        width: 5px;
+                        height: 5px;
+                        y: (parent.height - 5px) / 2 + sin(animation-tick() / 900ms * 360deg - i * 60deg) * 2px;
+                        border-radius: 2.5px;
+                        background: Theme.text-muted;
+                    }
+                }
+                Text {
+                    text: AppState.typing;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                height: cl.preferred-height;
+                border-radius: Theme.r-lg;
+                background: Theme.glass-strong;
+                border-width: 1px;
+                border-color: input.has-focus ? root.pc.with-alpha(0.55) : Theme.glass-border;
+                animate border-color { duration: Theme.anim; }
+                cl := VerticalLayout {
+                    if AppState.reply-to != "": HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 8px;
+                        padding-top: 6px;
+                        spacing: 8px;
+                        height: 30px;
+                        Image {
+                            source: Icons.reply;
+                            width: 14px;
+                            height: 14px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.accent;
+                        }
+                        Text {
+                            text: "Replying to " + AppState.reply-to;
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        IconButton {
+                            icon: Icons.x;
+                            size: 22px;
+                            icon-size: 14px;
+                            clicked => { AppState.reply-to = ""; }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding: 7px;
+                        spacing: 4px;
+                        alignment: stretch;
+                        IconButton {
+                            icon: Icons.plus;
+                            size: 36px;
+                            icon-size: 20px;
+                            y: parent.height - self.height - 7px;
+                        }
+                        // the text: grows with its lines (Shift+Enter) up to 8, then scrolls
+                        box := Rectangle {
+                            horizontal-stretch: 1;
+                            property <length> line-h: input.font-size * 1.36;
+                            property <length> max-h: self.line-h * 8 + 16px;
+                            property <length> want: max(36px, input.preferred-height + 16px);
+                            height: min(self.want, self.max-h);
+                            clip: true;
+                            // keeps the caret's line in view
+                            property <length> scroll: max(0px, min(self.want - self.height, root.caret-y + self.line-h + 8px - self.height));
+                            input := TextInput {
+                                x: 6px;
+                                y: 8px - box.scroll;
+                                width: parent.width - 12px;
+                                text <=> AppState.draft;
+                                single-line: false;
+                                wrap: word-wrap;
+                                color: Theme.text;
+                                font-size: Theme.fs-md;
+                                vertical-alignment: top;
+                                text-cursor-width: 0px; // drawn by SmoothCaret
+                                selection-background-color: root.pc.with-alpha(0.4);
+                                cursor-position-changed(pos) => {
+                                    root.caret-x = pos.x;
+                                    root.caret-y = pos.y;
+                                    caret.wake();
+                                }
+                                changed has-focus => {
+                                    if (self.has-focus) {
+                                        AppState.pane = "composer";
+                                    }
+                                }
+                                key-pressed(e) => {
+                                    if (!AppState.vim-enabled) {
+                                        // Enter sends, Shift+Enter is a new line
+                                        if (e.text == Key.Return && !e.modifiers.shift && !e.modifiers.control && !e.modifiers.alt) {
+                                            if (self.text != "") {
+                                                AppState.send-message(self.text);
+                                            }
+                                            return accept;
+                                        }
+                                        if (e.modifiers.control && e.text == "w" && self.text == "") {
+                                            root.tl-w = true;
+                                            timeline.focus();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+                                    let r = AppState.vim-key(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                                    AppState.vim-mode = r.mode;
+                                    AppState.vim-pending = r.pending;
+                                    AppState.vim-cmdline = r.cmdline;
+                                    AppState.vim-recording = r.recording;
+                                    if (r.message != "" || r.handled) {
+                                        AppState.vim-message = r.message;
+                                    }
+                                    if (r.wait) {
+                                        map-timer.restart();
+                                    } else {
+                                        map-timer.stop();
+                                    }
+                                    if (!r.handled) {
+                                        return reject;
+                                    }
+                                    if (r.text != self.text) {
+                                        self.text = r.text;
+                                    }
+                                    self.set-selection-offsets(r.anchor, r.cursor);
+                                    caret.wake();
+                                    if (r.action != "") {
+                                        root.timeline-action(r.action);
+                                    }
+                                    return accept;
+                                }
+                            }
+                            // half a mapping typed ("j" of "jk") and nothing followed: type it after all
+                            map-timer := Timer {
+                                interval: 800ms;
+                                running: false;
+                                triggered => {
+                                    self.stop();
+                                    let r = AppState.vim-key(input.text, "", input.cursor-position-byte-offset, input.anchor-position-byte-offset, false, false, false);
+                                    AppState.vim-mode = r.mode;
+                                    AppState.vim-pending = r.pending;
+                                    AppState.vim-cmdline = r.cmdline;
+                                    if (r.handled) {
+                                        if (r.text != input.text) {
+                                            input.text = r.text;
+                                        }
+                                        input.set-selection-offsets(r.anchor, r.cursor);
+                                    }
+                                }
+                            }
+                            caret := SmoothCaret {
+                                target-x: input.x + (AppState.draft == "" ? 0px : root.caret-x);
+                                target-y: input.y + (AppState.draft == "" ? 0px : root.caret-y) + (self.line-height - input.font-size * 1.36) / -2;
+                                line-height: input.font-metrics.ascent - input.font-metrics.descent;
+                                char-width: input.font-size * 0.58;
+                                active: input.has-focus && !input.has-selection;
+                                mode: AppState.vim-enabled ? AppState.vim-mode : "insert";
+                                tint: root.pc;
+                            }
+                            if AppState.draft == "": Text {
+                                x: 6px;
+                                y: 8px;
+                                text: AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
+                                color: Theme.text-faint;
+                                font-size: Theme.fs-md;
+                            }
+                        }
+                        Rectangle {
+                            width: 40px;
+                            height: 36px;
+                            y: parent.height - self.height - 7px;
+                            border-radius: Theme.r-sm;
+                            background: AppState.show-gif ? Theme.accent.with-alpha(0.16) : (gta.has-hover ? Theme.hover : transparent);
+                            Rectangle {
+                                width: 28px;
+                                height: 18px;
+                                border-radius: 4px;
+                                border-width: 1.6px;
+                                border-color: AppState.show-gif ? Theme.accent : (gta.has-hover ? Theme.text : Theme.text-muted);
+                                Text {
+                                    text: "GIF";
+                                    font-size: 9px;
+                                    font-weight: 800;
+                                    color: parent.border-color;
+                                }
+                            }
+                            gta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    AppState.show-gif = !AppState.show-gif;
+                                    AppState.show-emoji = false;
+                                }
+                            }
+                        }
+                        IconButton {
+                            icon: Icons.smile;
+                            size: 36px;
+                            icon-size: 20px;
+                            y: parent.height - self.height - 7px;
+                            active: AppState.show-emoji;
+                            clicked => {
+                                AppState.show-emoji = !AppState.show-emoji;
+                                AppState.show-gif = false;
+                            }
+                        }
+                        IconButton {
+                            icon: Icons.send;
+                            size: 36px;
+                            icon-size: 18px;
+                            y: parent.height - self.height - 7px;
+                            filled: AppState.draft != "";
+                            clicked => {
+                                if (AppState.draft != "") {
+                                    AppState.send-message(AppState.draft);
+                                }
+                                input.focus();
+                            }
+                        }
+                    }
+                }
+            }
+            // status line: vim's mode, command line and messages, out of the way under the box
+            HorizontalLayout {
+                height: 18px;
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 8px;
+                if AppState.vim-enabled: Text {
+                    property <string> m: AppState.vim-mode;
+                    text: self.m == "insert" ? "-- INSERT --" : self.m == "visual" ? "-- VISUAL --" : self.m == "visual-line" ? "-- VISUAL LINE --" : self.m == "command" ? "" : "NORMAL";
+                    color: self.m == "insert" ? Theme.text-faint : root.pc;
+                    font-size: 11px;
+                    font-weight: 700;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                }
+                if AppState.vim-enabled && AppState.vim-recording != "": Text {
+                    text: "recording @" + AppState.vim-recording;
+                    color: Theme.danger;
+                    font-size: 11px;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                }
+                // the : / ? line, with its own caret
+                if AppState.vim-enabled && AppState.vim-cmdline != "": HorizontalLayout {
+                    spacing: 0px;
+                    Text {
+                        text: AppState.vim-cmdline;
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-family: Theme.mono-family;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 7px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        background: root.pc;
+                        opacity: 0.85;
+                    }
+                }
+                Text {
+                    text: AppState.vim-enabled && AppState.vim-cmdline == "" ? AppState.vim-message : "";
+                    color: AppState.vim-message.character-count > 1 && (AppState.vim-message == "E" || AppState.vim-message.to-uppercase() == AppState.vim-message) ? Theme.danger : Theme.text-muted;
+                    font-size: 11px;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if AppState.vim-enabled && AppState.vim-pending != "": Text {
+                    text: AppState.vim-pending;
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    font-family: Theme.mono-family;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 3.5px;
+                    background: AppState.server-account-color;
+                }
+                Text {
+                    text: "Sending as " + AppState.server-account + " · " + Theme.proto-name(AppState.server-protocol);
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                if !AppState.vim-enabled: Image {
+                    source: Icons.cloud;
+                    width: 13px;
+                    height: 13px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-faint;
+                }
+                if !AppState.vim-enabled: Text {
+                    text: "Big files go through Zeux Cloud";
+                    color: Theme.text-faint;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    if AppState.show-emoji: EmojiPicker {
+        x: parent.width - self.width - 20px;
+        y: parent.height - self.height - 92px;
+    }
+    if AppState.show-gif: GifPicker {
+        x: parent.width - self.width - 20px;
+        y: parent.height - self.height - 92px;
+    }
+}

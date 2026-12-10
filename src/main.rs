@@ -1,0 +1,71 @@
+//! Zeux launcher.
+//!
+//! Windows: puts the loading screen on screen first (splash.rs), then loads the UI from
+//! `zeux_ui.dll` next to the .exe and runs it. This file stays tiny on purpose: Windows checks the
+//! whole .exe before `main()` runs, and that takes longer the bigger the file is.
+//! Elsewhere: runs the UI library directly.
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+#[path = "launch.rs"]
+mod launch;
+#[cfg(windows)]
+#[path = "splash.rs"]
+mod splash;
+
+#[cfg(not(windows))]
+fn main() {
+    zeux_ui::run(zeux_ui::Launch::none());
+}
+
+#[cfg(windows)]
+fn main() {
+    use launch::Launch;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+
+    let look = splash::start();
+    if std::env::var_os("ZEUX_SPLASH_ONLY").is_some() {
+        // Design review of the loading screen: keep it up, never load the UI.
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        return;
+    }
+
+    extern "C" fn close_splash() {
+        splash::close();
+    }
+    extern "C" fn splash_shown_us() -> u64 {
+        splash::shown_us()
+    }
+    let mut launch = Launch::none();
+    if let Some(l) = look {
+        launch.has_placement = true;
+        (launch.x, launch.y, launch.w, launch.h, launch.maximized) = (l.x, l.y, l.w, l.h, l.maximized);
+        launch.translucent = l.translucent;
+        launch.close_splash = Some(close_splash);
+        launch.splash_shown_us = Some(splash_shown_us);
+    }
+
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    // Full path: never pick up a zeux_ui.dll from the DLL search path.
+    let dll = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("zeux_ui.dll")));
+    let entry = dll.and_then(|path| unsafe {
+        let module = LoadLibraryW(wide(&path.to_string_lossy()).as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        GetProcAddress(module, c"zeux_run".as_ptr() as *const u8)
+    });
+    match entry {
+        Some(f) => {
+            // SAFETY: zeux_run in src/lib.rs has exactly this signature.
+            let run: extern "C" fn(&Launch) = unsafe { std::mem::transmute(f) };
+            run(&launch);
+        }
+        None => {
+            splash::close();
+            let text = wide("zeux_ui.dll is missing or damaged. It has to be next to zeux.exe.");
+            unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Zeux").as_ptr(), MB_ICONERROR) };
+        }
+    }
+}

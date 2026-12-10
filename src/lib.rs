@@ -1,0 +1,1421 @@
+//! Zeux UI: the whole app except the launcher (src/main.rs).
+//! UI prototype: all data is mock data (src/mock.rs); there is no backend.
+//! The backend later replaces `mock` and implements the same callbacks over AppState.
+
+mod features;
+mod images;
+pub mod launch;
+mod material;
+mod mock;
+mod prefs;
+mod splash;
+mod theme;
+mod vim;
+
+pub use launch::Launch;
+
+slint::include_modules!();
+
+use mock::{c, model, ProfileData, Target};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+// ------------------------------------------------------------------ state
+struct App {
+    profiles: Vec<ProfileData>,
+    p: usize,
+    ws: usize,
+    server: usize,
+    channel: usize,
+    dm: Option<usize>,
+    /// (profile, ws, server, channel)
+    voice: Option<(usize, usize, usize, usize)>,
+    visible: Vec<usize>,
+    messages: Rc<VecModel<Message>>,
+    channels: Rc<VecModel<Channel>>,
+    servers: Rc<VecModel<Server>>,
+    accounts: Rc<VecModel<Account>>,
+    plugins: Rc<VecModel<Plugin>>,
+    store: Rc<VecModel<Plugin>>,
+    images: HashMap<String, Image>,
+    last_server: HashMap<(usize, usize), usize>,
+    last_channel: HashMap<(usize, usize, usize), usize>,
+    switcher: Vec<Target>,
+    themes: Vec<theme::ThemeSpec>,
+    fonts: Vec<String>,
+    recent_emoji: Vec<SharedString>,
+    reply: Option<(String, String)>,
+    gifs: Vec<GifItem>,
+    rng: u64,
+    load_timer: Timer,
+    /// Filters, panes, profiles, vim, settings (src/features.rs).
+    x: features::State,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static UI: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
+}
+
+fn ui() -> AppWindow {
+    UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).expect("ui alive")
+}
+
+fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
+    let ui = ui();
+    APP.with(|a| f(a.borrow_mut().as_mut().expect("app"), &ui))
+}
+
+impl App {
+    fn rand(&mut self) -> u64 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        self.rng
+    }
+    fn prof(&self) -> &ProfileData {
+        &self.profiles[self.p]
+    }
+    fn prof_mut(&mut self) -> &mut ProfileData {
+        &mut self.profiles[self.p]
+    }
+    fn fill_images(&self, v: &mut [Message]) {
+        for m in v.iter_mut() {
+            if m.has_image && !m.image_ready {
+                if let Some(key) = m.id.split('|').nth(1) {
+                    if let Some(img) = self.images.get(key) {
+                        m.image = img.clone();
+                        m.image_ready = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn st(ui: &AppWindow) -> AppState<'_> {
+    ui.global::<AppState>()
+}
+
+// ------------------------------------------------------------------ helpers
+fn bump_scroll() {
+    for ms in [10u64, 60, 180] {
+        Timer::single_shot(Duration::from_millis(ms), move || {
+            let ui = ui();
+            let s = st(&ui);
+            s.set_scroll_tick(s.get_scroll_tick() + 1);
+        });
+    }
+}
+
+fn workspaces_ui(app: &App) -> Vec<Workspace> {
+    let p = app.prof();
+    p.workspaces
+        .iter()
+        .map(|w| {
+            if w.kind == "home" {
+                let m = p.inbox.iter().filter(|(i, _)| i.unread).count() as i32;
+                Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32 }
+            } else {
+                let mentions: i32 = w.servers.iter().map(|s| s.channels.iter().map(|c| c.mentions).sum::<i32>()).sum();
+                let unread = w.servers.iter().any(|s| s.channels.iter().any(|c| c.unread));
+                let accounts = p.accounts.iter().filter(|a| a.protocol == w.kind).count() as i32;
+                let filtered = app.x.filters.iter().any(|f| f == w.kind);
+                Workspace { kind: w.kind.into(), name: w.name.into(), filtered, unread, mentions, accounts }
+            }
+        })
+        .collect()
+}
+
+fn server_ui(sd: &mock::ServerData) -> Server {
+    let mut s = sd.server.clone();
+    s.unread = sd.channels.iter().any(|c| c.unread);
+    s.mentions = sd.channels.iter().map(|c| c.mentions).sum();
+    s.live = sd.channels.iter().any(|c| c.users.iter().any(|u| u.streaming));
+    s
+}
+
+fn refresh_workspaces(app: &App, ui: &AppWindow) {
+    st(ui).set_workspaces(model(workspaces_ui(app)));
+}
+
+/// The rail (see features::refresh_rail): it doesn't depend on where you are.
+fn refresh_servers(app: &mut App, ui: &AppWindow) {
+    features::refresh_rail(app, ui);
+}
+
+fn refresh_channels(app: &mut App, ui: &AppWindow) {
+    let sd = &app.profiles[app.p].workspaces[app.ws].servers[app.server];
+    let mut visible = Vec::new();
+    let mut hidden = false;
+    // `/` in the sidebar: only the channels whose name has it (collapsed ones too)
+    let q = st(ui).get_side_filter().to_lowercase();
+    for (i, ch) in sd.channels.iter().enumerate() {
+        if !q.is_empty() {
+            if ch.kind != "category" && ch.name.to_lowercase().contains(&q) {
+                visible.push(i);
+            }
+        } else if ch.kind == "category" {
+            hidden = ch.collapsed;
+            visible.push(i);
+        } else if !hidden {
+            visible.push(i);
+        }
+    }
+    let v: Vec<Channel> = visible.iter().map(|&i| sd.channels[i].to_ui()).collect();
+    app.visible = visible;
+    app.channels.set_vec(v);
+    let s = st(ui);
+    s.set_channels(ModelRc::from(app.channels.clone()));
+    s.set_active_channel(app.visible.iter().position(|&r| r == app.channel).map(|x| x as i32).unwrap_or(-1));
+}
+
+/// Updates only the channel rows that are visible (e.g. the voice users).
+fn refresh_channel_rows(app: &App) {
+    let sd = &app.profiles[app.p].workspaces[app.ws].servers[app.server];
+    for (vi, &ri) in app.visible.iter().enumerate() {
+        app.channels.set_row_data(vi, sd.channels[ri].to_ui());
+    }
+}
+
+fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
+    app.fill_images(&mut v);
+    app.messages.set_vec(v);
+    st(ui).set_messages(ModelRc::from(app.messages.clone()));
+    features::messages_changed(app, ui);
+    bump_scroll();
+}
+
+fn typing_for(server: &str, channel: &str) -> &'static str {
+    match (server, channel) {
+        ("rust", "general") => "ferris_fan and lifetimes_lena are typing…",
+        ("kafeterija", "opšte") => "ana is typing…",
+        ("kafana", "Lobby") => "luka is typing…",
+        ("gamenight", "general") => "vuk is typing…",
+        _ => "",
+    }
+}
+
+// ------------------------------------------------------------------ navigation
+fn apply_profile(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    let p = app.prof();
+    s.set_active_profile(app.p as i32);
+    let me_handle = p.accounts.first().map(|a| a.handle.clone()).unwrap_or_default();
+    s.set_me_handle(me_handle);
+    s.set_inbox(model(p.inbox.iter().map(|(i, _)| i.clone()).collect()));
+    s.set_live(model(p.live.iter().map(|(l, _)| l.clone()).collect()));
+    s.set_favorites(model(p.favorites.iter().map(|(f, _)| f.clone()).collect()));
+    app.accounts.set_vec(p.accounts.clone());
+    s.set_accounts(ModelRc::from(app.accounts.clone()));
+    let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
+    s.set_profiles(model(profiles));
+    features::refresh_dms(app, ui);
+    refresh_workspaces(app, ui);
+    refresh_servers(app, ui);
+    let start = app.prof().start;
+    open_target(app, ui, start);
+}
+
+fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
+    if i >= app.prof().workspaces.len() {
+        return;
+    }
+    let s = st(ui);
+    app.ws = i;
+    s.set_active_workspace(i as i32);
+    let kind = app.prof().workspaces[i].kind;
+    s.set_active_kind(kind.into());
+    s.set_show_emoji(false);
+    s.set_show_gif(false);
+    if i == 0 {
+        app.dm = None;
+        s.set_home_page("overview".into());
+        features::set_active_rail(app, ui);
+        features::refresh_dms(app, ui);
+        return;
+    }
+    let srv = *app.last_server.get(&(app.p, i)).unwrap_or(&0);
+    select_server(app, ui, srv);
+}
+
+fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
+    if app.ws == 0 {
+        // Home: rail shows favorites, so clicking opens the target.
+        if let Some((_, t)) = app.prof().favorites.get(i).cloned() {
+            open_target(app, ui, t);
+        }
+        return;
+    }
+    let s = st(ui);
+    app.server = i;
+    app.dm = None;
+    app.last_server.insert((app.p, app.ws), i);
+    features::set_active_rail(app, ui);
+    let sd = &app.profiles[app.p].workspaces[app.ws].servers[i];
+    s.set_server_name(sd.server.name.clone());
+    s.set_server_protocol(sd.server.protocol.clone());
+    s.set_server_account(sd.server.account.clone());
+    s.set_server_account_color(sd.server.account_color);
+    s.set_server_c1(sd.server.color);
+    s.set_server_c2(sd.server.color2);
+    s.set_server_meta(sd.meta.clone().into());
+    s.set_member_count(sd.member_count);
+    s.set_member_cursor(-1);
+    s.set_side_cursor(-1);
+    features::refresh_members(app, ui);
+    let ch = *app.last_channel.get(&(app.p, app.ws, i)).unwrap_or(&sd.default_channel);
+    app.channel = ch;
+    refresh_channels(app, ui);
+    select_channel(app, ui, ch);
+}
+
+fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
+    let s = st(ui);
+    app.dm = None;
+    s.set_home_page("overview".into());
+    s.set_show_emoji(false);
+    s.set_show_gif(false);
+    s.set_reply_to("".into());
+    app.reply = None;
+    app.channel = real;
+    app.last_channel.insert((app.p, app.ws, app.server), real);
+    let (p, ws, sv) = (app.p, app.ws, app.server);
+    let sd = &mut app.profiles[p].workspaces[ws].servers[sv];
+    let server_id = sd.server.id.to_string();
+    let Some(ch) = sd.channels.get_mut(real) else { return };
+    s.set_channel_name(ch.name.clone().into());
+    s.set_channel_kind(ch.kind.into());
+    s.set_channel_topic(ch.topic.clone().into());
+    s.set_typing(typing_for(&server_id, &ch.name).into());
+    // mark as read
+    let was_unread = ch.unread || ch.mentions > 0;
+    ch.unread = false;
+    ch.mentions = 0;
+    let loaded = ch.loaded;
+    let msgs = ch.messages.clone();
+    ch.loaded = true;
+    if was_unread {
+        let srv = server_ui(&app.profiles[p].workspaces[ws].servers[sv]);
+        if let Some(pos) = features::rail_pos(app) {
+            app.servers.set_row_data(pos, srv);
+        }
+        refresh_workspaces(app, ui);
+    }
+    refresh_channels(app, ui);
+
+    if loaded {
+        s.set_loading(false);
+        set_messages(app, ui, msgs);
+    } else {
+        // First open: async load (simulated). In production: SQLite cache, then the network.
+        s.set_loading(true);
+        app.messages.set_vec(vec![]);
+        let key = (p, ws, sv, real);
+        app.load_timer.start(TimerMode::SingleShot, Duration::from_millis(240), move || {
+            with_app(|app, ui| {
+                if (app.p, app.ws, app.server, app.channel) != key || app.dm.is_some() {
+                    return;
+                }
+                let msgs = app.profiles[key.0].workspaces[key.1].servers[key.2].channels[key.3].messages.clone();
+                st(ui).set_loading(false);
+                set_messages(app, ui, msgs);
+            });
+        });
+    }
+}
+
+fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
+    let s = st(ui);
+    if app.ws != 0 {
+        app.ws = 0;
+        s.set_active_workspace(0);
+        s.set_active_kind("home".into());
+    }
+    app.dm = Some(i);
+    s.set_home_page("dm".into());
+    features::set_active_rail(app, ui);
+    s.set_loading(false);
+    s.set_reply_to("".into());
+    let d = &mut app.profiles[app.p].dms[i];
+    d.item.unread = 0;
+    s.set_channel_name(d.item.name.clone());
+    s.set_channel_kind("dm".into());
+    s.set_channel_topic(format!("Direct message · {}", d.account).into());
+    s.set_server_protocol(d.item.protocol.clone());
+    s.set_server_account(d.account.clone().into());
+    s.set_server_account_color(d.account_color);
+    s.set_typing("".into());
+    let msgs = d.messages.clone();
+    features::refresh_dms(app, ui);
+    set_messages(app, ui, msgs);
+}
+
+fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
+    match t {
+        Target::Dm(i) => open_dm(app, ui, i),
+        Target::Channel { ws, server, channel } => {
+            let s = st(ui);
+            if app.ws != ws {
+                app.ws = ws;
+                s.set_active_workspace(ws as i32);
+                s.set_active_kind(app.prof().workspaces[ws].kind.into());
+            }
+            app.last_channel.insert((app.p, ws, server), channel);
+            let is_voice = app.prof().workspaces[ws].servers[server].channels[channel].kind == "voice";
+            select_server(app, ui, server);
+            if is_voice && app.prof().workspaces[ws].kind == "mumble" {
+                select_channel(app, ui, channel);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ voice
+fn remove_me_from_voice(app: &mut App) {
+    if let Some((p, ws, sv, ch)) = app.voice.take() {
+        app.profiles[p].workspaces[ws].servers[sv].channels[ch].users.retain(|u| !u.is_me);
+    }
+}
+
+fn me_user(ui: &AppWindow) -> VoiceUser {
+    let s = st(ui);
+    VoiceUser {
+        name: s.get_me_name(),
+        initials: s.get_me_initials(),
+        color: s.get_me_color(),
+        talking: false,
+        muted: s.get_mic_muted(),
+        deafened: s.get_deafened(),
+        streaming: s.get_streaming(),
+        is_me: true,
+    }
+}
+
+fn join_voice(app: &mut App, ui: &AppWindow, real: usize) {
+    let s = st(ui);
+    let (p, ws, sv) = (app.p, app.ws, app.server);
+    if ws == 0 || real >= app.profiles[p].workspaces[ws].servers[sv].channels.len() {
+        return;
+    }
+    if app.voice == Some((p, ws, sv, real)) {
+        if app.prof().workspaces[ws].kind == "mumble" {
+            select_channel(app, ui, real);
+        }
+        return;
+    }
+    remove_me_from_voice(app);
+    s.set_streaming(false);
+    let me = me_user(ui);
+    let sd = &mut app.profiles[p].workspaces[ws].servers[sv];
+    sd.channels[real].users.push(me);
+    s.set_in_voice(true);
+    s.set_voice_channel(sd.channels[real].name.clone().into());
+    s.set_voice_server(sd.server.name.clone());
+    s.set_voice_protocol(sd.server.protocol.clone());
+    s.set_ping(12 + (app.rand() % 20) as i32);
+    app.voice = Some((p, ws, sv, real));
+    if app.prof().workspaces[ws].kind == "mumble" {
+        select_channel(app, ui, real); // Mumble: every channel is voice + text
+    } else {
+        refresh_channel_rows(app);
+    }
+}
+
+fn update_me_in_voice(app: &mut App, ui: &AppWindow) {
+    let me = me_user(ui);
+    if let Some((p, ws, sv, ch)) = app.voice {
+        for u in app.profiles[p].workspaces[ws].servers[sv].channels[ch].users.iter_mut() {
+            if u.is_me {
+                *u = me.clone();
+            }
+        }
+        if (p, ws, sv) == (app.p, app.ws, app.server) {
+            refresh_channel_rows(app);
+        }
+    }
+}
+
+fn tick_voice(app: &mut App) {
+    if app.ws == 0 {
+        return;
+    }
+    let (p, ws, sv) = (app.p, app.ws, app.server);
+    let mut changed = false;
+    let n = app.visible.len();
+    for vi in 0..n {
+        let ri = app.visible[vi];
+        let len = app.profiles[p].workspaces[ws].servers[sv].channels[ri].users.len();
+        for ui_ in 0..len {
+            let r = app.rand();
+            let u = &mut app.profiles[p].workspaces[ws].servers[sv].channels[ri].users[ui_];
+            if u.is_me || u.muted || u.deafened {
+                continue;
+            }
+            if r % 100 < 22 {
+                u.talking = !u.talking;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        refresh_channel_rows(app);
+    }
+}
+
+// ------------------------------------------------------------------ switcher
+fn switcher_query(app: &mut App, ui: &AppWindow, q: &str) {
+    let q = q.to_lowercase();
+    let fuzzy = |hay: &str| {
+        let hay = hay.to_lowercase();
+        let mut it = hay.chars();
+        q.chars().all(|c| it.any(|h| h == c))
+    };
+    let mut items: Vec<(i32, SwitcherItem, Target)> = Vec::new();
+    let p = app.prof();
+    for (wi, w) in p.workspaces.iter().enumerate().skip(1) {
+        for (si, sd) in w.servers.iter().enumerate() {
+            for (ci, ch) in sd.channels.iter().enumerate() {
+                if ch.kind == "category" {
+                    continue;
+                }
+                let label = if ch.kind == "voice" { ch.name.clone() } else { format!("#{}", ch.name) };
+                let ctx = format!("{} · {}", sd.server.name, sd.server.account);
+                if !q.is_empty() && !fuzzy(&format!("{} {}", ch.name, sd.server.name)) {
+                    continue;
+                }
+                let score = (if ch.mentions > 0 { 3 } else { 0 }) + (if ch.unread { 2 } else { 0 }) + (if ch.name.to_lowercase().starts_with(&q) { 4 } else { 0 });
+                items.push((
+                    score,
+                    SwitcherItem {
+                        label: label.into(),
+                        context: ctx.into(),
+                        protocol: w.kind.into(),
+                        kind: ch.kind.into(),
+                        initials: sd.server.initials.clone(),
+                        color: sd.server.color,
+                        unread: ch.unread,
+                    },
+                    Target::Channel { ws: wi, server: si, channel: ci },
+                ));
+            }
+        }
+    }
+    for (di, d) in p.dms.iter().enumerate() {
+        if !q.is_empty() && !fuzzy(&d.item.name) {
+            continue;
+        }
+        let score = if d.item.unread > 0 { 5 } else { 1 } + if d.item.name.to_lowercase().starts_with(&q) { 4 } else { 0 };
+        items.push((
+            score,
+            SwitcherItem {
+                label: d.item.name.clone(),
+                context: format!("Direct message · {}", d.account).into(),
+                protocol: d.item.protocol.clone(),
+                kind: "dm".into(),
+                initials: d.item.initials.clone(),
+                color: d.item.color,
+                unread: d.item.unread > 0,
+            },
+            Target::Dm(di),
+        ));
+    }
+    items.sort_by(|a, b| b.0.cmp(&a.0));
+    items.truncate(8);
+    app.switcher = items.iter().map(|i| i.2).collect();
+    let s = st(ui);
+    s.set_switcher_items(model(items.into_iter().map(|i| i.1).collect()));
+    s.set_switcher_index(0);
+}
+
+// ------------------------------------------------------------------ entry points
+/// Entry point of `zeux_ui.dll`, called by the Windows launcher.
+#[unsafe(no_mangle)]
+pub extern "C" fn zeux_run(launch: &Launch) {
+    run(*launch);
+}
+
+/// Runs the app until its window closes.
+pub fn run(launch: Launch) {
+    let t0 = Instant::now();
+    let t_entry = splash::process_age_ms();
+    let bench = std::env::var("ZEUX_BENCH").ok();
+    let close_splash = launch.close_splash;
+    let splash_ms = move || {
+        let us = launch.splash_shown_us.map_or(0, |f| f());
+        (us > 0).then(|| us as f64 / 1000.0)
+    };
+
+    // Translucent glass window by default where the OS can blur behind it (Windows 11),
+    // unless the user switched it off last time or ZEUX_OPAQUE is set.
+    let blur = material::blur_supported();
+    let prefs = prefs::load();
+    let system_titlebar = prefs.system_titlebar;
+    let translucent = std::env::var_os("ZEUX_OPAQUE").is_none()
+        && if launch.has_placement { launch.translucent } else { blur };
+    let _ = slint::BackendSelector::new()
+        .with_winit_window_attributes_hook(move |a| material::window_attributes(a, translucent, true).with_decorations(system_titlebar))
+        .select();
+
+    let ui = AppWindow::new().expect("create window");
+    let t_new = t0.elapsed().as_secs_f64() * 1000.0;
+    UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+    if launch.has_placement {
+        // Open exactly under the loading screen, so the panels line up.
+        ui.window().set_position(slint::PhysicalPosition::new(launch.x, launch.y));
+        ui.window().set_size(slint::PhysicalSize::new(launch.w, launch.h));
+        if launch.maximized {
+            ui.window().set_maximized(true);
+            ui.global::<AppState>().set_maximized(true);
+        }
+    }
+
+    // Theme first (default), the rest of the presets in the background.
+    let themes = theme::builtin();
+    theme::apply(&ui, &themes[0]);
+    ui.global::<Theme>().set_translucent(translucent);
+    if let Some(a) = std::env::var("ZEUX_WINDOW_ALPHA").ok().and_then(|v| v.parse::<f32>().ok()) {
+        ui.global::<Theme>().set_window_alpha(a.clamp(0.0, 1.0));
+    }
+    let t = ui.global::<Theme>();
+    t.set_font_family(theme::default_font().into());
+    t.set_mono_family(theme::default_mono().into());
+
+    let s = st(&ui);
+    s.set_presets(model(themes.iter().map(theme::preview).collect()));
+    s.set_accent_swatches(model(mock::accent_swatches()));
+    s.set_emoji_categories(model(mock::emoji_categories()));
+    s.set_recent_emoji(model(["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"].iter().map(|e| mock::emoji(e)).collect()));
+    let gifs = mock::gifs();
+    s.set_gifs(model(gifs.clone()));
+    s.set_keybinds(model(mock::keybinds()));
+    s.set_stream_sources(model(mock::stream_sources()));
+    s.set_themes_dir(theme::theme_dirs().first().map(|p| p.display().to_string()).unwrap_or_default().into());
+    s.set_version(env!("CARGO_PKG_VERSION").into());
+    s.set_system_blur_supported(blur);
+    s.set_system_titlebar(system_titlebar);
+    material::set_custom_frame(ui.window(), !system_titlebar);
+
+    let app = App {
+        profiles: vec![mock::personal_profile(), mock::work_profile()],
+        p: 0,
+        ws: 0,
+        server: 0,
+        channel: 0,
+        dm: None,
+        voice: None,
+        visible: vec![],
+        messages: Rc::new(VecModel::default()),
+        channels: Rc::new(VecModel::default()),
+        servers: Rc::new(VecModel::default()),
+        accounts: Rc::new(VecModel::default()),
+        plugins: Rc::new(VecModel::from(mock::plugins())),
+        store: Rc::new(VecModel::from(mock::store_plugins())),
+        images: HashMap::new(),
+        last_server: HashMap::new(),
+        last_channel: HashMap::new(),
+        switcher: vec![],
+        themes,
+        fonts: vec![],
+        recent_emoji: vec![],
+        reply: None,
+        gifs,
+        rng: 0x9E3779B97F4A7C15,
+        load_timer: Timer::default(),
+        x: features::State::new(&prefs),
+    };
+    s.set_plugins(ModelRc::from(app.plugins.clone()));
+    s.set_store_plugins(ModelRc::from(app.store.clone()));
+    APP.with(|a| *a.borrow_mut() = Some(app));
+
+    with_app(|app, ui| {
+        features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);
+        apply_profile(app, ui);
+    });
+    wire_callbacks(&ui);
+    features::wire(&ui);
+
+    // ---- background work (never blocks the first frame) ----
+    // 1) "decoding" images
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let bufs = images::generate_all();
+        let _ = weak.upgrade_in_event_loop(move |_ui| {
+            with_app(|app, ui| {
+                for (k, b) in bufs {
+                    app.images.insert(k, Image::from_rgba8(b));
+                }
+                let mut v: Vec<Message> = app.messages.iter().collect();
+                app.fill_images(&mut v);
+                for (i, m) in v.into_iter().enumerate() {
+                    app.messages.set_row_data(i, m);
+                }
+                let _ = ui;
+            });
+        });
+    });
+    // 2) system fonts for the font picker: scanned after the first frame (see scan_system_fonts)
+    // 3) user themes from the themes/ folder
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let user = theme::load_user_themes();
+        let _ = weak.upgrade_in_event_loop(move |ui| add_user_themes(&ui, user));
+    });
+
+    // ---- timers (voice "talking" and stream stats) ----
+    let voice_timer = Timer::default();
+    voice_timer.start(TimerMode::Repeated, Duration::from_millis(380), || {
+        with_app(|app, _| tick_voice(app));
+    });
+    let stats_timer = Timer::default();
+    stats_timer.start(TimerMode::Repeated, Duration::from_millis(700), || {
+        with_app(|app, ui| {
+            let s = st(ui);
+            if !s.get_viewing_stream() {
+                return;
+            }
+            let target = [30, 60, 120, 144][s.get_stream_fps_choice().clamp(0, 3) as usize];
+            let r = app.rand();
+            s.set_stream_fps(target - (r % 3) as i32);
+            s.set_stream_latency(17 + (r >> 8) as i32 % 9);
+            s.set_stream_mbps(14.0 + ((r >> 16) % 80) as f32 / 10.0);
+        });
+    });
+
+    // ---- first frame: measure it, then hand over from the snapshot ----
+    // The rendering notifier only names the GPU renderer; the frame itself is timed from the
+    // first winit RedrawRequested: a zero timer queued there runs right after Slint painted it.
+    // Times are counted from process creation (so they include loading the .exe) when the OS
+    // can tell, otherwise from the start of main().
+    let since_start = move || splash::process_age_ms().unwrap_or_else(|| t0.elapsed().as_secs_f64() * 1000.0);
+    let t_setup = since_start();
+    let tracing = bench.is_some();
+    // Only the OpenGL renderer reports itself through the notifier; name the others up front.
+    let software = std::env::var("SLINT_BACKEND").is_ok_and(|b| b.contains("software"));
+    let renderer_name = Rc::new(std::cell::Cell::new(match () {
+        _ if software => "Software · CPU",
+        _ if cfg!(feature = "skia") => "Skia · Direct3D / Vulkan",
+        _ => "Software · CPU",
+    }));
+    {
+        let rn = renderer_name.clone();
+        let _ = ui.window().set_rendering_notifier(move |state, api| {
+            if tracing {
+                trace(since_start(), &format!("notifier {state:?}"));
+            }
+            if matches!(state, slint::RenderingState::RenderingSetup) {
+                rn.set(match api {
+                    slint::GraphicsAPI::NativeOpenGL { .. } => "FemtoVG · OpenGL",
+                    _ => "GPU",
+                });
+            }
+        });
+    }
+    {
+        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        let weak = ui.as_weak();
+        let done = std::cell::Cell::new(false);
+        let bench = bench.clone();
+        let material_done = std::cell::Cell::new(false);
+        ui.window().on_winit_window_event(move |win, ev| {
+            if !material_done.get() {
+                // The window exists now: stretch the blur over all of it.
+                material_done.set(true);
+                if let Some(ui) = weak.upgrade() {
+                    let t = ui.global::<Theme>();
+                    material::apply(win, t.get_translucent(), t.get_dark());
+                }
+            }
+            if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
+                material::refresh_frame(win);
+            }
+            if done.get() {
+                return EventResult::Propagate;
+            }
+            if tracing {
+                let name = format!("{ev:?}");
+                trace(since_start(), &format!("winit {}", name.split(['(', ' ', '{']).next().unwrap_or("")));
+            }
+            if matches!(ev, WindowEvent::RedrawRequested) {
+                done.set(true);
+                let (weak, rn, bench) = (weak.clone(), renderer_name.clone(), bench.clone());
+                Timer::single_shot(Duration::ZERO, move || {
+                    let ms = since_start();
+                    // Two frames of grace for the compositor, then remove the picture.
+                    // The user started the app: bring its window to the front before the loading
+                    // screen (which never takes the focus) goes away.
+                    if let Some(ui) = weak.upgrade() {
+                        use slint::winit_030::WinitWindowAccessor;
+                        ui.window().with_winit_window(|w| w.focus_window());
+                    }
+                    if let Some(close) = close_splash {
+                        Timer::single_shot(Duration::from_millis(30), move || close());
+                    }
+                    scan_system_fonts(weak.clone());
+                    if let Some(path) = &bench {
+                        // Benchmark run: quit shortly after the first frame.
+                        Timer::single_shot(Duration::from_millis(400), || {
+                            let _ = slint::quit_event_loop();
+                        });
+                        let splash = splash_ms().map_or("-".into(), |v| format!("{v:.1}"));
+                        let log = TRACE.with_borrow(|t| t.join("\n"));
+                        let _ = std::fs::write(
+                            path,
+                            format!(
+                                "{ms:.1} splash={splash} ui={:.1} renderer={} window+{t_new:.1} setup={t_setup:.1}\n{log}",
+                                t_entry.unwrap_or(0.0),
+                                rn.get()
+                            ),
+                        );
+                    }
+                    if let Some(ui) = weak.upgrade() {
+                        let s = st(&ui);
+                        s.set_startup_ms(format!("{ms:.0}").into());
+                        s.set_splash_ms(splash_ms().map_or(-1, |v| v.round() as i32));
+                        s.set_renderer(rn.get().into());
+                    }
+                });
+            }
+            EventResult::Propagate
+        });
+    }
+    // Remember the window and settings for the next start, whichever way the window is closed.
+    let weak = ui.as_weak();
+    ui.window().on_close_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            save_look(&ui);
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+
+    // Start view, for screenshots/demos: ZEUX_VIEW=home|mumble|discord|settings|accounts|plugins|stream|picker|emoji|gif|switcher|add|work|voice
+    if let Ok(view) = std::env::var("ZEUX_VIEW") {
+        apply_start_view(&view);
+    }
+
+    ui.run().expect("event loop");
+}
+
+/// Remembers where the window is and the theme colors, for the next loading screen.
+fn save_look(ui: &AppWindow) {
+    let t = ui.global::<Theme>();
+    let s = st(ui);
+    let rgb = |c: Color| (c.red() as u32) << 16 | (c.green() as u32) << 8 | c.blue() as u32;
+    let mut look = splash::Look::default_with(0, 0, 0, 0, ui.window().scale_factor(), t.get_translucent());
+    look.members = s.get_show_members() && s.get_active_kind() != "home";
+    look.dark = t.get_dark();
+    look.bg = rgb(t.get_bg());
+    look.window_alpha = t.get_window_alpha();
+    look.accent = rgb(t.get_accent());
+    look.accent_2 = rgb(t.get_accent_2());
+    splash::save(ui.window(), look);
+    save_prefs(ui);
+}
+
+fn save_prefs(ui: &AppWindow) {
+    features::save_prefs(ui);
+}
+
+/// Lists the system font families for the font picker (fontdb reads every font file, so this
+/// starts only after the first frame, to leave the CPU and disk to the startup path).
+fn scan_system_fonts(weak: slint::Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        let mut fams: Vec<String> = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
+        fams.sort_by_key(|a| a.to_lowercase());
+        fams.dedup();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let s = st(&ui);
+            s.set_font_count(fams.len() as i32);
+            s.set_fonts_filtered(model(fams.iter().map(SharedString::from).collect()));
+            with_app(|app, _| app.fonts = fams);
+        });
+    });
+}
+
+thread_local! {
+    static TRACE: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+fn trace(ms: f64, what: &str) {
+    TRACE.with_borrow_mut(|t| t.push(format!("{ms:8.1}  {what}")));
+}
+
+fn add_user_themes(ui: &AppWindow, user: Vec<theme::ThemeSpec>) {
+    with_app(|app, _| {
+        app.themes.truncate(theme::builtin().len());
+        app.themes.extend(user);
+        st(ui).set_presets(model(app.themes.iter().map(theme::preview).collect()));
+    });
+}
+
+fn apply_start_view(view: &str) {
+    for part in view.split(',') {
+        with_app(|app, ui| {
+            let s = st(ui);
+            match part.trim() {
+                "home" => select_workspace(app, ui, 0),
+                "matrix" => select_workspace(app, ui, 1),
+                "mumble" => {
+                    select_workspace(app, ui, 2);
+                    join_voice(app, ui, 0);
+                }
+                "discord" => select_workspace(app, ui, 3),
+                "voice" => {
+                    select_workspace(app, ui, 3);
+                    join_voice(app, ui, 8);
+                }
+                "vim" => {
+                    s.set_vim_enabled(true);
+                    s.set_focus_composer(s.get_focus_composer() + 1);
+                }
+                "settings" => open_settings(ui, 1),
+                "accounts" => open_settings(ui, 0),
+                "voicesettings" => open_settings(ui, 2),
+                "plugins" => open_settings(ui, 5),
+                "about" => open_settings(ui, 6),
+                "keybinds" => open_settings(ui, 4),
+                "cursor" => open_settings(ui, 7),
+                "share" => {
+                    open_settings(ui, 8);
+                    let p = features::share_preview(app, ui);
+                    s.set_share_code(p.into());
+                }
+                "stream" => {
+                    s.set_viewing_stream(true);
+                    s.set_stream_user("vuk".into());
+                    s.set_stream_initials("V".into());
+                    s.set_stream_color(c(0xef4444));
+                    s.set_stream_title("Raid · Lounge · Game Night".into());
+                }
+                "picker" => s.set_show_stream_picker(true),
+                "emoji" => s.set_show_emoji(true),
+                "gif" => s.set_show_gif(true),
+                "switcher" => {
+                    s.set_show_switcher(true);
+                    switcher_query(app, ui, "");
+                }
+                "add" => {
+                    s.set_add_account_protocol("discord".into());
+                    s.set_show_add_account(true);
+                }
+                "profile" => s.set_show_profile_menu(true),
+                "work" => {
+                    app.p = 1;
+                    apply_profile(app, ui);
+                }
+                "light" => {
+                    let i = app.themes.iter().position(|t| t.name.as_deref() == Some("Nordic Mist")).unwrap_or(0);
+                    let spec = app.themes[i].clone();
+                    theme::apply(ui, &spec);
+                    s.set_active_preset(i as i32);
+                    material::apply(ui.window(), ui.global::<Theme>().get_translucent(), false);
+                }
+                "opaque" => {
+                    ui.global::<Theme>().set_translucent(false);
+                    material::apply(ui.window(), false, true);
+                }
+                _ => {}
+            }
+        });
+    }
+}
+
+// ------------------------------------------------------------------ callbacks
+fn wire_callbacks(win: &AppWindow) {
+    let s = st(win);
+
+    s.on_select_profile(|i| {
+        with_app(|app, ui| {
+            if i as usize >= app.profiles.len() {
+                return;
+            }
+            remove_me_from_voice(app);
+            let s = st(ui);
+            s.set_in_voice(false);
+            s.set_streaming(false);
+            app.p = i as usize;
+            apply_profile(app, ui);
+        })
+    });
+    s.on_select_workspace(|i| with_app(|app, ui| select_workspace(app, ui, i as usize)));
+    // the rail lists servers of every protocol: open the one clicked, wherever it lives
+    s.on_select_server(|i| {
+        with_app(|app, ui| {
+            let Some(&(ws, sv)) = app.x.rail.get(i as usize) else { return };
+            if app.ws != ws {
+                app.ws = ws;
+                let s = st(ui);
+                s.set_active_workspace(ws as i32);
+                s.set_active_kind(app.prof().workspaces[ws].kind.into());
+            }
+            select_server(app, ui, sv);
+        })
+    });
+    s.on_select_channel(|vi| {
+        with_app(|app, ui| {
+            if let Some(&real) = app.visible.get(vi as usize) {
+                select_channel(app, ui, real);
+            }
+        })
+    });
+    s.on_toggle_category(|vi| {
+        with_app(|app, ui| {
+            let Some(&real) = app.visible.get(vi as usize) else { return };
+            let (p, ws, sv) = (app.p, app.ws, app.server);
+            let ch = &mut app.profiles[p].workspaces[ws].servers[sv].channels[real];
+            ch.collapsed = !ch.collapsed;
+            refresh_channels(app, ui);
+        })
+    });
+    s.on_open_dm(|i| {
+        with_app(|app, ui| {
+            if let Some(&d) = app.x.dm_rows.get(i as usize) {
+                open_dm(app, ui, d);
+            }
+        })
+    });
+    s.on_open_favorite(|i| {
+        with_app(|app, ui| {
+            if let Some((_, t)) = app.prof().favorites.get(i as usize).cloned() {
+                open_target(app, ui, t);
+            }
+        })
+    });
+    s.on_open_inbox(|i| {
+        with_app(|app, ui| {
+            let Some((item, t)) = app.prof().inbox.get(i as usize).cloned() else { return };
+            app.prof_mut().inbox[i as usize].0.unread = false;
+            let items: Vec<InboxItem> = app.prof().inbox.iter().map(|(i, _)| i.clone()).collect();
+            st(ui).set_inbox(model(items));
+            refresh_workspaces(app, ui);
+            open_target(app, ui, t);
+            if item.kind == "stream" {
+                if let Target::Channel { channel, .. } = t {
+                    join_voice(app, ui, channel);
+                }
+                watch_stream(ui, &item.title);
+            }
+        })
+    });
+    s.on_join_live(|i| {
+        with_app(|app, ui| {
+            let Some((_, t)) = app.prof().live.get(i as usize).cloned() else { return };
+            open_target(app, ui, t);
+            if let Target::Channel { channel, .. } = t {
+                join_voice(app, ui, channel);
+            }
+        })
+    });
+    s.on_go_home_overview(|| {
+        with_app(|app, ui| {
+            app.dm = None;
+            st(ui).set_home_page("overview".into());
+        })
+    });
+
+    s.on_send_message(|text| {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        with_app(|app, ui| {
+            let s = st(ui);
+            let now = chrono_like_now();
+            let mut m = mock::msg(mock::ME, &now, &text);
+            if let Some((a, t)) = app.reply.take() {
+                m = mock::with_reply(m, &a, &t);
+            }
+            if text.starts_with("/shrug") {
+                m.text = "¯\\_(ツ)_/¯".into();
+            }
+            push_message(app, ui, m);
+            s.set_draft("".into());
+            s.set_reply_to("".into());
+        })
+    });
+    s.on_send_gif(|i| {
+        with_app(|app, ui| {
+            let Some(g) = app.gifs.get(i as usize).cloned() else { return };
+            let key = format!("gif:{i}");
+            if !app.images.contains_key(&key) {
+                let to = |c: Color| ((c.red() as u32) << 16) | ((c.green() as u32) << 8) | c.blue() as u32;
+                let buf = images::mesh(320, 200, to(g.c1), to(g.c2), to(g.c3), i as f32);
+                app.images.insert(key.clone(), Image::from_rgba8(buf));
+            }
+            let mut m = mock::with_image(mock::msg(mock::ME, &chrono_like_now(), ""), &key, 300.0, 188.0, 0, 0);
+            m.placeholder_1 = g.c1;
+            m.placeholder_2 = g.c2;
+            m.is_gif = true;
+            push_message(app, ui, m);
+            st(ui).set_show_gif(false);
+        })
+    });
+    s.on_toggle_reaction(|mi, ri| {
+        with_app(|app, _| {
+            let Some(mut m) = app.messages.row_data(mi as usize) else { return };
+            let mut rs: Vec<Reaction> = m.reactions.iter().collect();
+            if let Some(r) = rs.get_mut(ri as usize) {
+                r.mine = !r.mine;
+                r.count += if r.mine { 1 } else { -1 };
+            }
+            rs.retain(|r| r.count > 0);
+            m.reactions = model(rs);
+            store_message(app, mi as usize, m);
+        })
+    });
+    s.on_quick_react(|mi, emoji| {
+        with_app(|app, _| {
+            let Some(mut m) = app.messages.row_data(mi as usize) else { return };
+            let mut rs: Vec<Reaction> = m.reactions.iter().collect();
+            if let Some(r) = rs.iter_mut().find(|r| r.emoji == emoji) {
+                if !r.mine {
+                    r.mine = true;
+                    r.count += 1;
+                }
+            } else {
+                rs.push(Reaction { emoji, count: 1, mine: true });
+            }
+            m.reactions = model(rs);
+            store_message(app, mi as usize, m);
+        })
+    });
+    s.on_reply(|mi| {
+        with_app(|app, ui| {
+            let Some(m) = app.messages.row_data(mi as usize) else { return };
+            let text = if m.text.is_empty() { "attachment".to_string() } else { m.text.to_string() };
+            app.reply = Some((m.author.to_string(), text));
+            st(ui).set_reply_to(m.author);
+        })
+    });
+
+    s.on_join_voice(|vi| {
+        with_app(|app, ui| {
+            if let Some(&real) = app.visible.get(vi as usize) {
+                join_voice(app, ui, real);
+            }
+        })
+    });
+    s.on_leave_voice(|| {
+        with_app(|app, ui| {
+            let voice = app.voice;
+            remove_me_from_voice(app);
+            let s = st(ui);
+            s.set_in_voice(false);
+            s.set_streaming(false);
+            if let Some((p, ws, sv, _)) = voice {
+                if (p, ws, sv) == (app.p, app.ws, app.server) {
+                    refresh_channel_rows(app);
+                }
+            }
+        })
+    });
+    s.on_toggle_mute(|| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            s.set_mic_muted(!s.get_mic_muted());
+            update_me_in_voice(app, ui);
+        })
+    });
+    s.on_toggle_deafen(|| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            let d = !s.get_deafened();
+            s.set_deafened(d);
+            s.set_mic_muted(d || s.get_mic_muted());
+            update_me_in_voice(app, ui);
+        })
+    });
+    s.on_start_stream(|src| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            s.set_show_stream_picker(false);
+            if !s.get_in_voice() {
+                return;
+            }
+            s.set_streaming(true);
+            update_me_in_voice(app, ui);
+            let srcs = mock::stream_sources();
+            let name = srcs.get(src as usize).map(|x| x.name.clone()).unwrap_or_default();
+            s.set_stream_user(s.get_me_name());
+            s.set_stream_initials(s.get_me_initials());
+            s.set_stream_color(s.get_me_color());
+            s.set_stream_title(format!("Your stream · {name}").into());
+            s.set_stream_viewers(3);
+            s.set_viewing_stream(true);
+        })
+    });
+    s.on_stop_stream(|| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            s.set_streaming(false);
+            if s.get_stream_user() == s.get_me_name() {
+                s.set_viewing_stream(false);
+            }
+            update_me_in_voice(app, ui);
+        })
+    });
+    s.on_watch_stream(|name| watch_stream(&ui(), &name));
+    s.on_close_stream(|| with_app(|_, ui| st(ui).set_viewing_stream(false)));
+
+    s.on_switcher_query(|q| with_app(|app, ui| switcher_query(app, ui, &q)));
+    s.on_switcher_pick(|i| {
+        with_app(|app, ui| {
+            if let Some(t) = app.switcher.get(i as usize).copied() {
+                st(ui).set_show_switcher(false);
+                open_target(app, ui, t);
+            }
+        })
+    });
+
+    // themes
+    s.on_apply_preset(|i| {
+        with_app(|app, ui| {
+            if let Some(spec) = app.themes.get(i as usize).cloned() {
+                let font = ui.global::<Theme>().get_font_family();
+                let size = ui.global::<Theme>().get_font_size();
+                theme::apply(ui, &spec);
+                if spec.font.is_none() {
+                    ui.global::<Theme>().set_font_family(font);
+                }
+                if spec.font_size.is_none() {
+                    ui.global::<Theme>().set_font_size(size);
+                }
+                st(ui).set_active_preset(i);
+                let t = ui.global::<Theme>();
+                material::apply(ui.window(), t.get_translucent(), t.get_dark());
+            }
+        })
+    });
+    s.on_set_translucent(|on| {
+        let ui = ui();
+        let t = ui.global::<Theme>();
+        t.set_translucent(on);
+        material::apply(ui.window(), on, t.get_dark());
+    });
+    s.on_set_accent(|col| {
+        with_app(|_, ui| {
+            let t = ui.global::<Theme>();
+            t.set_accent(col);
+            t.set_accent_fg(theme::on_color(col));
+        })
+    });
+    s.on_set_font(|f| with_app(|_, ui| ui.global::<Theme>().set_font_family(f)));
+    s.on_filter_fonts(|q| {
+        with_app(|app, ui| {
+            let q = q.to_lowercase();
+            let v: Vec<SharedString> = app.fonts.iter().filter(|f| f.to_lowercase().contains(&q)).map(SharedString::from).collect();
+            st(ui).set_fonts_filtered(model(v));
+        })
+    });
+    s.on_set_glass(|v| with_app(|_, ui| ui.global::<Theme>().set_glass_alpha(0.02 + v * v * 0.6)));
+    s.on_set_radius(|v| with_app(|_, ui| ui.global::<Theme>().set_radius((v * 24.0).round())));
+    s.on_set_font_size(|v| with_app(|_, ui| ui.global::<Theme>().set_font_size((11.0 + v * 8.0).round())));
+    s.on_reload_themes(|| {
+        let user = theme::load_user_themes();
+        add_user_themes(&ui(), user);
+    });
+
+    // plugins, accounts
+    s.on_toggle_plugin(|i| {
+        with_app(|app, _| {
+            if let Some(mut p) = app.plugins.row_data(i as usize) {
+                p.enabled = !p.enabled;
+                app.plugins.set_row_data(i as usize, p);
+            }
+        })
+    });
+    s.on_install_plugin(|i| {
+        with_app(|app, _| {
+            if let Some(mut p) = app.store.row_data(i as usize) {
+                p.installed = true;
+                app.store.set_row_data(i as usize, p.clone());
+                p.enabled = true;
+                app.plugins.push(p);
+            }
+        })
+    });
+    s.on_add_account(|protocol, handle| {
+        with_app(|app, ui| {
+            let handle = if handle.is_empty() {
+                match protocol.as_str() {
+                    "matrix" => "@new:matrix.org",
+                    "mumble" => "new_identity",
+                    _ => "new_account",
+                }
+                .to_string()
+            } else {
+                handle.to_string()
+            };
+            let a = Account {
+                protocol: protocol.clone(),
+                handle: handle.clone().into(),
+                server: match protocol.as_str() {
+                    "matrix" => "matrix.org",
+                    "mumble" => "voice.example.net",
+                    _ => "discord.com",
+                }
+                .into(),
+                initials: handle.trim_start_matches('@').chars().next().unwrap_or('?').to_uppercase().to_string().into(),
+                color: c(0x3bd671),
+                status: "connecting".into(),
+                note: if protocol == "discord" { "low-risk mode".into() } else { "new".into() },
+                in_profile: true,
+            };
+            app.prof_mut().accounts.push(a.clone());
+            app.accounts.push(a);
+            let n = app.prof().accounts.len() as i32;
+            app.prof_mut().profile.accounts = n;
+            let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
+            st(ui).set_profiles(model(profiles));
+            refresh_workspaces(app, ui);
+            let idx = app.accounts.row_count() - 1;
+            Timer::single_shot(Duration::from_millis(1400), move || {
+                with_app(|app, _| {
+                    if let Some(mut a) = app.accounts.row_data(idx) {
+                        a.status = "connected".into();
+                        app.accounts.set_row_data(idx, a);
+                    }
+                })
+            });
+        })
+    });
+    s.on_emoji_picked(|e| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            s.set_draft(format!("{}{}", s.get_draft(), e).into());
+            app.recent_emoji.retain(|x| x != &e);
+            app.recent_emoji.insert(0, e);
+            let mut rec = app.recent_emoji.clone();
+            for d in ["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"] {
+                let d = mock::emoji(d);
+                if rec.len() >= 9 {
+                    break;
+                }
+                if !rec.contains(&d) {
+                    rec.push(d);
+                }
+            }
+            rec.truncate(9);
+            s.set_recent_emoji(model(rec));
+        })
+    });
+    s.on_open_settings(|page| open_settings(&ui(), page));
+
+    // window (frameless, so the title bar is our own)
+    use slint::winit_030::WinitWindowAccessor;
+    use slint::winit_030::winit;
+    s.on_window_drag(|| {
+        ui().window().with_winit_window(|w: &winit::window::Window| {
+            let _ = w.drag_window();
+        });
+    });
+    s.on_window_minimize(|| {
+        ui().window().with_winit_window(|w: &winit::window::Window| w.set_minimized(true));
+    });
+    s.on_window_maximize(|| {
+        let ui = ui();
+        let max = ui.window().with_winit_window(|w: &winit::window::Window| {
+            let m = !w.is_maximized();
+            w.set_maximized(m);
+            m
+        });
+        if let Some(m) = max {
+            st(&ui).set_maximized(m);
+        }
+    });
+    s.on_window_close(|| {
+        save_look(&ui());
+        let _ = slint::quit_event_loop();
+    });
+    s.on_window_resize(|dir| {
+        use winit::window::ResizeDirection as D;
+        let d = match dir.as_str() {
+            "n" => D::North,
+            "s" => D::South,
+            "e" => D::East,
+            "w" => D::West,
+            "ne" => D::NorthEast,
+            "nw" => D::NorthWest,
+            "se" => D::SouthEast,
+            _ => D::SouthWest,
+        };
+        ui().window().with_winit_window(|w: &winit::window::Window| {
+            let _ = w.drag_resize_window(d);
+        });
+    });
+}
+
+fn open_settings(ui: &AppWindow, page: i32) {
+    let s = st(ui);
+    s.set_settings_page(page);
+    s.set_show_settings(true);
+    s.set_show_profile_menu(false);
+}
+
+fn watch_stream(ui: &AppWindow, name: &str) {
+    let s = st(ui);
+    let p = mock::person(name);
+    s.set_stream_user(name.into());
+    s.set_stream_initials(p.initials());
+    s.set_stream_color(c(p.color));
+    s.set_stream_title(format!("{} · {}", s.get_voice_channel(), s.get_voice_server()).into());
+    s.set_stream_viewers(4);
+    s.set_viewing_stream(true);
+}
+
+fn chrono_like_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // local time is not needed for the mock: UTC+1 is enough
+    let t = (secs + 3600) % 86400;
+    format!("{:02}:{:02}", t / 3600, (t % 3600) / 60)
+}
+
+fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {
+    // grouping with the previous message
+    if let Some(last) = app.messages.row_data(app.messages.row_count().wrapping_sub(1)) {
+        m.grouped = !last.system && last.author == m.author && m.reply_author.is_empty();
+    }
+    let mut one = [m];
+    app.fill_images(&mut one);
+    let m = one[0].clone();
+    app.messages.push(m.clone());
+    match app.dm {
+        Some(i) => {
+            let d = &mut app.profiles[app.p].dms[i];
+            d.messages.push(m.clone());
+            d.item.preview = if m.text.is_empty() { "GIF".into() } else { m.text.clone() };
+            d.item.time = m.time.clone();
+            features::refresh_dms(app, ui);
+        }
+        None => {
+            let (p, ws, sv, ch) = (app.p, app.ws, app.server, app.channel);
+            if ws > 0 {
+                app.profiles[p].workspaces[ws].servers[sv].channels[ch].messages.push(m);
+            }
+        }
+    }
+    bump_scroll();
+}
+
+fn store_message(app: &mut App, idx: usize, m: Message) {
+    app.messages.set_row_data(idx, m.clone());
+    match app.dm {
+        Some(i) => {
+            if let Some(x) = app.profiles[app.p].dms[i].messages.get_mut(idx) {
+                *x = m;
+            }
+        }
+        None => {
+            let (p, ws, sv, ch) = (app.p, app.ws, app.server, app.channel);
+            if ws > 0 {
+                if let Some(x) = app.profiles[p].workspaces[ws].servers[sv].channels[ch].messages.get_mut(idx) {
+                    *x = m;
+                }
+            }
+        }
+    }
+}

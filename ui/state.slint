@@ -1,0 +1,555 @@
+// Zeux: the contract between the UI and the backend.
+// The backend fills these models and implements these callbacks. src/mock.rs shows what the data looks like.
+
+export struct Workspace {
+    kind: string,        // "home" | "matrix" | "mumble" | "discord"
+    name: string,
+    filtered: bool,      // shown in the rail (no protocol filtered: all are)
+    unread: bool,
+    mentions: int,
+    accounts: int,
+}
+
+export struct Server {
+    id: string,
+    name: string,
+    initials: string,
+    color: color,
+    color2: color,
+    protocol: string,
+    account: string,      // handle of the account this server belongs to
+    account-color: color,
+    unread: bool,
+    mentions: int,
+    live: bool,           // someone is in voice / streaming
+}
+
+export struct VoiceUser {
+    name: string,
+    initials: string,
+    color: color,
+    talking: bool,
+    muted: bool,
+    deafened: bool,
+    streaming: bool,
+    is-me: bool,
+}
+
+export struct Channel {
+    id: string,
+    name: string,
+    kind: string,         // "category" | "text" | "voice" | "announce" | "rules"
+    topic: string,
+    unread: bool,
+    mentions: int,
+    depth: int,           // Mumble channel tree
+    collapsed: bool,
+    users: [VoiceUser],
+}
+
+export struct Reaction {
+    emoji: string,
+    count: int,
+    mine: bool,
+}
+
+export struct Message {
+    id: string,
+    author: string,
+    initials: string,
+    color: color,
+    role-color: color,
+    time: string,
+    text: string,
+    grouped: bool,        // continuation of the previous author's message
+    day-divider: string,
+    system: bool,
+    bot: bool,
+    edited: bool,
+    mentions-me: bool,
+    pending: bool,
+    reply-author: string,
+    reply-text: string,
+    has-image: bool,
+    image: image,
+    image-ready: bool,
+    image-w: length,
+    image-h: length,
+    placeholder-1: color,
+    placeholder-2: color,
+    is-gif: bool,
+    embed-site: string,
+    embed-title: string,
+    embed-desc: string,
+    embed-color: color,
+    file-name: string,
+    file-size: string,
+    zeux-cloud: bool,
+    reactions: [Reaction],
+    hit: bool,            // matches the chat search
+}
+
+export struct Member {
+    name: string,
+    initials: string,
+    color: color,
+    role-color: color,
+    status: string,       // online | idle | dnd | offline
+    activity: string,
+    section: string,      // non-empty = starts a new section
+    protocol: string,
+}
+
+export struct InboxItem {
+    protocol: string,
+    kind: string,         // mention | reply | dm | call | stream
+    title: string,
+    context: string,
+    preview: string,
+    time: string,
+    initials: string,
+    color: color,
+    unread: bool,
+    account: string,
+    account-color: color,
+}
+
+export struct DmItem {
+    name: string,
+    initials: string,
+    color: color,
+    protocol: string,
+    preview: string,
+    time: string,
+    unread: int,
+    status: string,
+    account-color: color,
+}
+
+export struct LiveItem {
+    protocol: string,
+    server: string,
+    channel: string,
+    streaming: string,
+    users: [VoiceUser],
+    color: color,
+}
+
+export struct FavItem {
+    name: string,
+    subtitle: string,
+    initials: string,
+    color: color,
+    color2: color,
+    protocol: string,
+    mentions: int,
+    unread: bool,
+}
+
+export struct Account {
+    protocol: string,
+    handle: string,
+    server: string,
+    initials: string,
+    color: color,
+    status: string,       // connected | connecting | offline
+    note: string,
+    in-profile: bool,
+}
+
+export struct Profile {
+    name: string,
+    description: string,
+    initials: string,
+    color: color,
+    accounts: int,
+}
+
+export struct Plugin {
+    name: string,
+    author: string,
+    version: string,
+    description: string,
+    permissions: [string],
+    color: color,
+    glyph: string,
+    enabled: bool,
+    installed: bool,
+    downloads: string,
+}
+
+export struct ThemePreset {
+    name: string,
+    bg: color,
+    a1: color,
+    a2: color,
+    a3: color,
+    accent: color,
+    text: color,
+    glass: color,
+    dark: bool,
+}
+
+export struct EmojiCategory {
+    name: string,
+    icon: string,
+    emojis: [string],
+}
+
+export struct GifItem {
+    title: string,
+    c1: color,
+    c2: color,
+    c3: color,
+    tall: bool,
+}
+
+export struct SwitcherItem {
+    label: string,
+    context: string,
+    protocol: string,
+    kind: string,
+    initials: string,
+    color: color,
+    unread: bool,
+}
+
+export struct StreamSource {
+    name: string,
+    kind: string,         // screen | window
+    c1: color,
+    c2: color,
+}
+
+export struct Keybind {
+    action: string,
+    keys: string,
+}
+
+// What the composer does after a key in vim mode (src/vim.rs).
+export struct VimResult {
+    handled: bool,
+    text: string,
+    anchor: int,
+    cursor: int,
+    mode: string,
+    // what to do in the window: scroll the chat ("half-down"…), move between panes ("pane-h"…)
+    action: string,
+    pending: string,
+    // the `:` or `/` line being typed
+    cmdline: string,
+    message: string,
+    // register a macro is being recorded into ("" when not recording)
+    recording: string,
+    // half of a mapping typed: call vim-key with an empty key if nothing follows soon
+    wait: bool,
+}
+
+// Someone's profile card (src/lib.rs `open_user`).
+export struct UserProfile {
+    name: string,
+    initials: string,
+    color: color,
+    handle: string,
+    protocol: string,
+    status: string,
+    activity: string,
+    role: string,
+    role-color: color,
+    about: string,
+    joined: string,
+    mutual: string,
+    is-me: bool,
+    in-voice: bool,
+    volume: float,        // 0..2, 1 = 100 %
+    muted: bool,          // muted for me only
+    note: string,
+}
+
+// A saved vim macro (register a–z, keys in vim notation).
+export struct Macro {
+    reg: string,
+    keys: string,
+}
+
+export global AppState {
+    // ---- identity / profiles ----
+    in-out property <[Profile]> profiles;
+    in-out property <int> active-profile;
+    in-out property <string> me-name: "trowe";
+    in-out property <string> me-initials: "T";
+    in-out property <color> me-color: #8b7bff;
+    in-out property <string> me-status: "online";
+    in-out property <string> me-handle: "@trowe:matrix.org";
+
+    // ---- navigation ----
+    in-out property <[Workspace]> workspaces;
+    in-out property <int> active-workspace;   // 0 = Home
+    in-out property <string> active-kind: "home";
+    in-out property <[Server]> servers;
+    in-out property <int> active-server: -1;
+    in-out property <[Channel]> channels;
+    in-out property <int> active-channel: -1;
+    in-out property <string> home-page: "overview";  // overview | dm
+    in-out property <int> active-dm: -1;
+
+    // ---- current server/channel header ----
+    in-out property <string> server-name;
+    in-out property <string> server-protocol;
+    in-out property <string> server-account;
+    in-out property <color> server-account-color;
+    in-out property <color> server-c1;
+    in-out property <color> server-c2;
+    in-out property <string> server-meta;
+    in-out property <string> channel-name;
+    in-out property <string> channel-kind: "text";
+    in-out property <string> channel-topic;
+    in-out property <string> typing;
+
+    // ---- content ----
+    in-out property <[Message]> messages;
+    in-out property <bool> loading;
+    in-out property <int> scroll-tick;
+    in-out property <[Member]> members;
+    in-out property <int> member-count;
+    in-out property <[InboxItem]> inbox;
+    in-out property <[DmItem]> dms;
+    in-out property <[LiveItem]> live;
+    in-out property <[FavItem]> favorites;
+    in-out property <[Account]> accounts;
+    in-out property <[Plugin]> plugins;
+    in-out property <[Plugin]> store-plugins;
+    in-out property <[ThemePreset]> presets;
+    in-out property <int> active-preset;
+    in-out property <[color]> accent-swatches;
+    in-out property <[string]> fonts;
+    in-out property <[string]> fonts-filtered;
+    in-out property <int> font-count;
+    in-out property <[EmojiCategory]> emoji-categories;
+    in-out property <[string]> recent-emoji;
+    in-out property <[GifItem]> gifs;
+    in-out property <[SwitcherItem]> switcher-items;
+    in-out property <int> switcher-index;
+    in-out property <[StreamSource]> stream-sources;
+    in-out property <[Keybind]> keybinds;
+    in-out property <string> draft;
+    in-out property <string> reply-to;
+
+    // ---- voice ----
+    in-out property <bool> in-voice;
+    in-out property <string> voice-channel;
+    in-out property <string> voice-server;
+    in-out property <string> voice-protocol;
+    in-out property <bool> mic-muted;
+    in-out property <bool> deafened;
+    in-out property <bool> streaming;
+    in-out property <int> ping: 18;
+
+    // ---- stream viewer ----
+    in-out property <bool> viewing-stream;
+    in-out property <string> stream-user;
+    in-out property <string> stream-initials;
+    in-out property <string> stream-title;
+    in-out property <color> stream-color: #8b7bff;
+    in-out property <int> stream-fps: 120;
+    in-out property <int> stream-latency: 21;
+    in-out property <float> stream-mbps: 18.4;
+    in-out property <string> stream-res: "2560×1440";
+    in-out property <string> stream-codec: "AV1";
+    in-out property <string> stream-encoder: "NVENC";
+    in-out property <int> stream-viewers: 4;
+
+    // ---- overlays / UI ----
+    in-out property <bool> show-members: true;
+    in-out property <bool> show-settings;
+    in-out property <int> settings-page: 1;
+    in-out property <bool> show-emoji;
+    in-out property <int> emoji-category;
+    in-out property <bool> show-gif;
+    in-out property <bool> show-switcher;
+    in-out property <bool> show-profile-menu;
+    in-out property <bool> show-stream-picker;
+    in-out property <bool> show-add-account;
+    in-out property <string> add-account-protocol: "matrix";
+    in-out property <int> plugin-tab;
+    in-out property <string> startup-ms: "…";
+    // When the loading screen appeared, ms since process start (-1: not shown).
+    in-out property <int> splash-ms: -1;
+    in-out property <string> renderer: "femtovg";
+    in-out property <string> version: "0.1.0-prototype";
+    in-out property <string> themes-dir;
+    in-out property <bool> maximized;
+
+    // settings values (mock)
+    in-out property <int> stream-codec-choice: 0;
+    in-out property <int> stream-encoder-choice: 0;
+    in-out property <int> stream-fps-choice: 2;
+    in-out property <int> stream-res-choice: 0;
+    in-out property <float> stream-bitrate: 0.55;
+    in-out property <bool> app-audio-only: true;
+    in-out property <bool> noise-suppression: true;
+    in-out property <bool> echo-cancel: true;
+    in-out property <bool> ptt: false;
+    in-out property <float> input-sensitivity: 0.42;
+    in-out property <bool> notify-matrix: true;
+    in-out property <bool> notify-mumble: true;
+    in-out property <bool> notify-discord: false;
+    in-out property <bool> notify-sounds: true;
+    in-out property <bool> pause-gifs-unfocused: true;
+    // Whether the OS can blur behind the window (Windows 11 22H2+). Set by Rust.
+    in-out property <bool> system-blur-supported: false;
+
+    // ---- callbacks (implemented in Rust) ----
+    callback select-profile(int);
+    callback select-workspace(int);
+    callback select-server(int);
+    callback select-channel(int);
+    callback toggle-category(int);
+    callback open-dm(int);
+    callback open-favorite(int);
+    callback open-inbox(int);
+    callback join-live(int);
+    callback go-home-overview();
+    callback send-message(string);
+    callback send-gif(int);
+    callback toggle-reaction(int, int);
+    callback quick-react(int, string);
+    callback reply(int);
+    callback join-voice(int);
+    callback leave-voice();
+    callback toggle-mute();
+    callback toggle-deafen();
+    callback start-stream(int);
+    callback stop-stream();
+    callback watch-stream(string);
+    callback close-stream();
+    callback switcher-query(string);
+    callback switcher-pick(int);
+    callback apply-preset(int);
+    callback set-accent(color);
+    callback set-font(string);
+    callback filter-fonts(string);
+    callback set-glass(float);
+    callback set-translucent(bool);
+    // ---- vim mode in the composer ----
+    in-out property <bool> vim-enabled: false;
+    // "insert", "normal" or "visual"
+    in-out property <string> vim-mode: "insert";
+    // keys of an unfinished command ("2d", "ci"), shown next to the mode
+    in-out property <string> vim-pending;
+    in-out property <string> vim-cmdline;
+    in-out property <string> vim-message;
+    in-out property <string> vim-recording;
+    callback set-vim(bool);
+    // Bump to put the keyboard focus into the message box.
+    in-out property <int> focus-composer;
+    // text, key, cursor (bytes), anchor (bytes), ctrl, shift, alt held
+    callback vim-key(string, string, int, int, bool, bool, bool) -> VimResult;
+    // saved macros (vim registers a–z), editable in Settings → Keybinds
+    in-out property <[Macro]> macros;
+    callback set-macro(string, string);
+    // mappings from the user's own vimrc / init.lua
+    in-out property <bool> vimrc-enabled;
+    in-out property <string> vimrc-info;
+    callback set-vimrc(bool);
+
+    // ---- keyboard panes (Ctrl+W h/j/k/l, or click) ----
+    // "composer" | "timeline" | "sidebar" | "members"
+    in-out property <string> pane: "composer";
+    // bump to move the keyboard focus to `pane`
+    in-out property <int> pane-tick;
+    // selected message in the timeline (j / k), -1: none
+    in-out property <int> cursor-msg: -1;
+    // selected row in the sidebar / member list
+    in-out property <int> side-cursor: -1;
+    in-out property <int> member-cursor: -1;
+    // `/` in the timeline: search this chat
+    in-out property <bool> chat-search-open;
+    in-out property <string> chat-search;
+    in-out property <string> chat-search-info;
+    callback chat-search-changed(string);
+    // +1 / -1: next / previous match (n / N)
+    callback chat-search-step(int);
+    // `/` in the sidebar or member list: filter it
+    in-out property <string> side-filter;
+    in-out property <bool> side-filter-open;
+    callback side-filter-changed(string);
+    in-out property <string> member-filter;
+    in-out property <bool> member-filter-open;
+    callback member-filter-changed(string);
+    // j / k / Enter in the sidebar and member list
+    callback side-move(int);
+    callback side-open();
+    callback member-move(int);
+    // "h" "j" "k" "l" "next": move the keyboard focus to the pane in that direction
+    callback pane-move(string);
+    callback member-open();
+    callback message-copy(int);
+
+    // ---- profiles and images ----
+    // true: clicking a name opens a small menu first (Profile, Message, Mention, Copy name)
+    in-out property <bool> profile-menu-mode;
+    in-out property <bool> show-user;
+    in-out property <bool> show-user-menu;
+    in-out property <UserProfile> user;
+    in-out property <length> user-menu-x;
+    in-out property <length> user-menu-y;
+    // name, protocol ("" = this chat's), where it was clicked
+    callback open-user(string, length, length);
+    callback user-profile();
+    callback user-message();
+    callback user-mention();
+    callback user-copy-name();
+    callback set-user-volume(float);
+    callback toggle-user-mute();
+    callback set-user-note(string);
+    in-out property <bool> show-image;
+    in-out property <image> viewer-image;
+    in-out property <string> viewer-title;
+    callback open-image(int);
+    callback save-image();
+    callback copy-image();
+    // a short note at the bottom of the window
+    in-out property <string> toast;
+    in-out property <int> toast-tick;
+
+    // ---- platform filters in the rail ----
+    callback toggle-filter(int);
+    callback clear-filters();
+
+    // ---- window ----
+    // the system's title bar instead of Zeux's own (takes effect after a restart)
+    in-out property <bool> system-titlebar;
+    in-out property <bool> titlebar-restart;
+    callback set-titlebar(bool);
+
+    // ---- cursor and settings sharing ----
+    callback caret-changed();
+    callback caret-reset();
+    // a cursor-smith code; returns what happened
+    callback import-cursor(string) -> string;
+    in-out property <bool> share-theme: true;
+    in-out property <bool> share-cursor: true;
+    in-out property <bool> share-vim: true;
+    in-out property <bool> share-layout: true;
+    in-out property <string> share-code;
+    callback make-share-code();
+    callback copy-text(string);
+    callback paste-text() -> string;
+    // returns what was imported
+    callback import-share-code(string) -> string;
+    callback set-radius(float);
+    callback set-font-size(float);
+    callback toggle-plugin(int);
+    callback install-plugin(int);
+    callback add-account(string, string);
+    callback emoji-picked(string);
+    callback reload-themes();
+    callback open-settings(int);
+    // window
+    callback window-drag();
+    callback window-minimize();
+    callback window-maximize();
+    callback window-close();
+    callback window-resize(string);
+}

@@ -1,0 +1,374 @@
+// Zeux: screenshare. Source picker ("Go Live") and stream viewer with live stats.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, StreamSource } from "state.slint";
+import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, Segmented, Toggle, FSlider } from "components.slint";
+
+component StatLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> color: Theme.text;
+    spacing: 10px;
+    Text {
+        text: root.label;
+        color: #ffffff90;
+        font-size: 11px;
+        width: 70px;
+    }
+    Text {
+        text: root.value;
+        color: root.color;
+        font-size: 11px;
+        font-weight: 650;
+        font-family: Theme.mono-family;
+    }
+}
+
+// Fake "desktop" that moves. In production this is a decoded GPU texture (zero-copy).
+component FakeScreen inherits Rectangle {
+    in property <color> c: #8b7bff;
+    clip: true;
+    background: @linear-gradient(160deg, #0d1020 0%, c.darker(0.6) 100%);
+    property <float> t: animation-tick() / 1ms;
+    Rectangle {
+        x: parent.width * (0.2 + 0.15 * sin(t / 3000 * 360deg));
+        y: parent.height * (0.1 + 0.1 * cos(t / 4100 * 360deg));
+        width: parent.width * 0.6;
+        height: self.width;
+        background: @radial-gradient(circle, c.with-alpha(0.55) 0%, c.with-alpha(0) 65%);
+    }
+    Rectangle {
+        x: parent.width * (0.55 + 0.1 * cos(t / 3700 * 360deg));
+        y: parent.height * (0.3 + 0.12 * sin(t / 2900 * 360deg));
+        width: parent.width * 0.45;
+        height: self.width;
+        background: @radial-gradient(circle, #56d8f580 0%, #56d8f500 65%);
+    }
+    // fake windows
+    Rectangle {
+        x: parent.width * 0.08;
+        y: parent.height * 0.12;
+        width: parent.width * 0.52;
+        height: parent.height * 0.62;
+        border-radius: 10px;
+        background: #0b0e19e0;
+        border-width: 1px;
+        border-color: #ffffff22;
+        VerticalLayout {
+            padding: 14px;
+            spacing: 9px;
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: #ff5f57; }
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: #febc2e; }
+                Rectangle { width: 10px; height: 10px; border-radius: 5px; background: #28c840; }
+            }
+            for w[i] in [0.7, 0.45, 0.82, 0.6, 0.35, 0.74, 0.52, 0.66]: Rectangle {
+                height: 8px;
+                width: parent.width * w * (0.85 + 0.15 * sin(t / 700 * 360deg + i * 45deg));
+                border-radius: 4px;
+                background: i == 2 ? #56d8f5aa : (i == 5 ? #8b7bffaa : #ffffff26);
+            }
+        }
+    }
+    Rectangle {
+        x: parent.width * 0.64;
+        y: parent.height * 0.18;
+        width: parent.width * 0.28;
+        height: parent.height * 0.4;
+        border-radius: 10px;
+        background: @linear-gradient(135deg, #f59e0bcc 0%, #ff5d6ccc 100%);
+        Text {
+            text: "▶";
+            color: #ffffffdd;
+            font-size: parent.height * 0.25;
+        }
+    }
+    // cursor (separate track: always sharp)
+    Path {
+        x: parent.width * (0.5 + 0.3 * sin(t / 2300 * 360deg));
+        y: parent.height * (0.5 + 0.25 * sin(t / 1700 * 360deg));
+        width: 18px;
+        height: 24px;
+        commands: "M 0 0 L 0 17 L 4.5 13 L 8 21 L 11 19.5 L 7.5 12 L 13 12 Z";
+        fill: #ffffff;
+        stroke: #000000;
+        stroke-width: 1px;
+    }
+}
+
+export component StreamViewer inherits Glass {
+    popup: true;
+    background: Theme.popup.with-alpha(0.985);
+    VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 10px;
+            Avatar {
+                size: 34px;
+                initials: AppState.stream-initials;
+                tone: AppState.stream-color;
+                talking: true;
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: AppState.stream-user + "'s screen";
+                    color: Theme.text;
+                    font-weight: 700;
+                }
+                Text {
+                    text: AppState.stream-title;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
+            Chip {
+                text: "LIVE";
+                tone: Theme.danger;
+                solid: true;
+                y: (parent.height - self.height) / 2;
+            }
+            Chip {
+                text: "\{AppState.stream-viewers} watching";
+                tone: Theme.text-muted;
+                icon: Icons.eye;
+                has-icon: true;
+                y: (parent.height - self.height) / 2;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Chip {
+                text: "Zeux Stream · QUIC";
+                tone: Theme.accent;
+                icon: Icons.sparkle;
+                has-icon: true;
+                y: (parent.height - self.height) / 2;
+            }
+            IconButton { icon: Icons.maximize-2; }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.close-stream(); }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            property <length> vw: min(self.width, self.height * 16 / 9);
+            property <length> vh: vw * 9 / 16;
+            FakeScreen {
+                x: (parent.width - parent.vw) / 2;
+                y: (parent.height - parent.vh) / 2;
+                width: parent.vw;
+                height: parent.vh;
+                border-radius: Theme.r-md;
+                c: AppState.stream-color;
+            }
+            // stats overlay
+            Rectangle {
+                x: (parent.width - parent.vw) / 2 + 14px;
+                y: (parent.height - parent.vh) / 2 + 14px;
+                width: sl.preferred-width;
+                height: sl.preferred-height;
+                border-radius: Theme.r-md;
+                background: #05070dcc;
+                border-width: 1px;
+                border-color: #ffffff1c;
+                sl := VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+                    Text {
+                        text: "STREAM STATS";
+                        color: Theme.accent;
+                        font-size: 10px;
+                        font-weight: 800;
+                        letter-spacing: 0.8px;
+                    }
+                    StatLine { label: "Codec"; value: AppState.stream-codec + " · " + AppState.stream-encoder + " (HW)"; }
+                    StatLine { label: "Resolution"; value: AppState.stream-res; }
+                    StatLine { label: "Frame rate"; value: "\{AppState.stream-fps} fps"; color: Theme.success; }
+                    StatLine { label: "Bitrate"; value: round(AppState.stream-mbps * 10) / 10 + " Mbps"; }
+                    StatLine { label: "Latency"; value: "\{AppState.stream-latency} ms glass-to-glass"; color: AppState.stream-latency < 30 ? Theme.success : Theme.warning; }
+                    StatLine { label: "Loss / FEC"; value: "0.02% · RS 10%"; }
+                    StatLine { label: "Audio"; value: "Opus 256 kbps · app-only"; }
+                    StatLine { label: "Decode"; value: "D3D11VA · zero-copy"; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Image {
+                source: Icons.volume;
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-muted;
+            }
+            FSlider {
+                width: 160px;
+                value: 0.8;
+                y: (parent.height - self.height) / 2;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Segmented {
+                width: 300px;
+                options: ["Source", "1080p", "720p", "Auto"];
+                selected: 0;
+            }
+            Button {
+                text: "Pop out";
+                kind: "secondary";
+                icon: Icons.maximize-2;
+                has-icon: true;
+            }
+        }
+    }
+}
+
+export component StreamPicker inherits Glass {
+    popup: true;
+    width: 680px;
+    height: pl.preferred-height;
+    property <int> tab: 0;
+    property <int> picked: 0;
+    pl := VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 10px;
+            Image {
+                source: Icons.screen;
+                width: 22px;
+                height: 22px;
+                colorize: Theme.accent;
+            }
+            Text {
+                text: "Share your screen";
+                color: Theme.text;
+                font-size: Theme.fs-xl;
+                font-weight: 750;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.show-stream-picker = false; }
+            }
+        }
+        Text {
+            text: "Native capture + hardware encoding (Sunshine-style), not WebRTC. Viewers get a low-latency QUIC stream through your Zeux relay.";
+            color: Theme.text-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        Segmented {
+            options: ["Screens", "Windows", "Apps (with audio)"];
+            selected <=> root.tab;
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            for s[i] in AppState.stream-sources: Rectangle {
+                horizontal-stretch: 1;
+                height: 132px;
+                border-radius: Theme.r-md;
+                background: i == root.picked ? Theme.accent.with-alpha(0.14) : (sta.has-hover ? Theme.hover-strong : Theme.hover);
+                border-width: i == root.picked ? 2px : 1px;
+                border-color: i == root.picked ? Theme.accent : Theme.glass-border;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: Theme.r-sm;
+                        background: @linear-gradient(135deg, s.c1 0%, s.c2 100%);
+                        Rectangle {
+                            x: 10px;
+                            y: 10px;
+                            width: parent.width * 0.55;
+                            height: parent.height * 0.5;
+                            border-radius: 5px;
+                            background: #00000055;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Image {
+                            source: s.kind == "screen" ? Icons.screen : Icons.file;
+                            width: 14px;
+                            height: 14px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.text-muted;
+                        }
+                        Text {
+                            text: s.name;
+                            color: Theme.text;
+                            font-size: Theme.fs-xs;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.picked = i; }
+                }
+            }
+        }
+        GridLayout {
+            spacing: 12px;
+            Row {
+                Text { text: "Resolution"; color: Theme.text-muted; font-size: Theme.fs-sm; vertical-alignment: center; }
+                Segmented { options: ["Source", "1440p", "1080p", "720p"]; selected <=> AppState.stream-res-choice; }
+            }
+            Row {
+                Text { text: "Frame rate"; color: Theme.text-muted; font-size: Theme.fs-sm; vertical-alignment: center; }
+                Segmented { options: ["30", "60", "120", "144"]; selected <=> AppState.stream-fps-choice; }
+            }
+            Row {
+                Text { text: "Codec"; color: Theme.text-muted; font-size: Theme.fs-sm; vertical-alignment: center; }
+                Segmented { options: ["Auto", "AV1", "HEVC", "H.264"]; selected <=> AppState.stream-codec-choice; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Toggle {
+                checked <=> AppState.app-audio-only;
+                y: (parent.height - self.height) / 2;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text {
+                    text: "Share audio from the shared app only";
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                }
+                Text {
+                    text: "Per-process loopback (Windows) / PipeWire node (Linux). Your voice chat is never echoed.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Text {
+                text: "Encoder: NVENC detected · est. 18 Mbps";
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Cancel";
+                kind: "ghost";
+                clicked => { AppState.show-stream-picker = false; }
+            }
+            Button {
+                text: "Go Live";
+                icon: Icons.live;
+                has-icon: true;
+                clicked => { AppState.start-stream(root.picked); }
+            }
+        }
+    }
+}

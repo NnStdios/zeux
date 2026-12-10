@@ -1,0 +1,125 @@
+# Zeux (radno ime)
+
+Brz, nativni klijent za **Matrix**, **Mumble** i **Discord** sa pravim multi-account modelom, glassmorphism dizajnom koji se potpuno menja kroz teme, i nativnim screenshare-om bez WebRTC-a.
+
+> **Status: UI/UX prototip.** Sve je mock: nema mreže ni backend-a. Podaci su u `src/mock.rs` i pokazuju tačan oblik onoga što UI očekuje od backend-a.
+
+Kompletan plan (UX, arhitektura, istraživanje screenshare-a, Discord „low-risk“, pluginovi, roadmap): **[docs/PLAN.md](docs/PLAN.md)**.
+
+## Pokretanje
+
+Potreban je Rust (stable, https://rustup.rs).
+
+**Windows**
+```powershell
+cargo run --release
+```
+Za pakovanje u `dist\zeux-windows\` (`zeux.exe`, `zeux_ui.dll` i teme): `scripts\build-windows.ps1`. Na Windowsu `zeux.exe` i `zeux_ui.dll` moraju biti u istom folderu (vidi „Brz start“).
+
+**Linux**, sa Windowsa (za slanje nekome): potrebni su `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) u PATH-u i python.
+```powershell
+scripts\build-linux.ps1         # pravi dist\zeux-linux-x86_64.tar.gz
+```
+Arhiva sadrži jedan binary `zeux`, teme i README. Radi na glibc 2.31+ (Ubuntu 20.04, Debian 11, Fedora 32 i novije), na Waylandu i na X11. Ne traži `-dev` pakete ni instalaciju: OpenGL/EGL, Wayland, X11, xkbcommon i fontconfig učitava pri pokretanju. Linker je `zig cc` preko `scripts/zig/zigcc.py`.
+
+Na samom Linuxu: `./scripts/build-linux.sh` (builduje u `dist/zeux-linux/`).
+
+**CI:** `.github/workflows/build.yml` builduje Windows `.exe` i Linux binary na svaki push i stavlja ih kao artifakte.
+
+Za brže iteracije tokom razvoja koristi `cargo run --profile fastrel` (bez LTO-a).
+
+## Šta možeš da probaš u prototipu
+
+| Gde | Šta |
+|---|---|
+| Rail levo | **Home** i workspace-ovi po protokolu (Matrix, Mumble, Discord) sa badge-ovima. Ispod su serveri aktivnog workspace-a, a u Home-u pinovani favoriti sa protokol-oznakom. |
+| Title bar | Prebacivanje **app profila** (Personal ↔ Work) menja ceo skup naloga. Tu je i pretraga (`Ctrl+K`). |
+| Kanali | Klik na tekst kanal ga otvara (prvi put uz skeleton „async“ učitavanje, posle trenutno iz keša). Klik na voice kanal te ubacuje u voice. Kategorije se skupljaju. |
+| Chat | Slanje poruke (Enter), reakcije (klik), quick-react i reply na hover, emoji picker, GIF picker (šalje GIF), slike, embed-ovi i Zeux Cloud fajlovi. |
+| Mumble | Stablo kanala, ko priča (animirano), mute/deaf. |
+| Voice kartica | **Share** otvara picker za screenshare, a **Go Live** pokreće stream i viewer sa statistikom. Klik na **LIVE** korisnika otvara njegov stream. |
+| Podešavanja | Nalozi i profili (dodavanje naloga), **Izgled** (7 tema, akcent, staklo, providan prozor i jačina tinte, radijus, font size i lista sistemskih fontova), glas i video, **prečice** (vim mod, glatki kursor), pluginovi (toggle i store), o aplikaciji (meri vreme do prvog frejma). |
+
+Prečice: `Ctrl+K` (quick switcher), `Ctrl+,` (podešavanja), `Esc` (zatvara popup), `Shift+Enter` (nov red), `Ctrl+W h/j/k/l` (panovi).
+
+### Providan prozor (Windows 11)
+Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza. Pozadina prozora je poluprovidna preko sistemskog Acrylic blura (kao na macOS-u), a paneli su staklo preko nje. **Podešavanja → Izgled**: „Translucent window“ i klizač „Window tint“ (koliko boje teme ide preko blura). Potreban je Windows 11 22H2 (build 22621) ili noviji. Na starijem Windowsu i na Linuxu prozor je neproziran, u boji teme. `ZEUX_OPAQUE=1` isključuje providnost.
+
+### Vim mod
+**Podešavanja → Keybinds & vim → Vim mode** uključuje modalno kucanje u polju za poruku (više redova; `Shift+Enter` je nov red i bez vima). Mod, započeta komanda, `recording @a` i `:` komandna linija stoje u statusnoj liniji ispod polja, ne u njemu.
+- Kretanje, operatori (`d c y g~ gu gU > <`), tekst-objekti (`iw a" i( ip`...), brojevi, registri (`"a`, `"A`, `"+` = clipboard), `.` ponavljanje, `u` / `Ctrl+R`, `Ctrl+A/X`.
+- **Makroi**: `qa ... q`, `@a`, `@@`. Snimljeni makroi se odmah pamte i vide u **Keybinds & vim → Macros**, gde mogu da se menjaju, dodaju i brišu.
+- **Pretraga u tekstu**: `/ ? n N * #`.
+- **`:` komande**: `:s/a/b/g`, `:d`, `:y`, `:j`, `:norm`, `:sort`, `:m`, `:t`, `:noh`, `:reg`, `:set`, `:let`, `:map` porodica, `:w` (šalje), `:q`... i komande aplikacije: `:e ime` (otvori sobu/osobu), `:theme ime`, `:settings`, `:search tekst`, `:reply`, `:mute`, `:deafen`, `:me`, `:profile ime`, `:filter matrix`, `:set titlebar=system`.
+- **Tvoj vim/nvim config** (opciono, toggle „Use my vim / nvim config“): čita `init.vim` / `init.lua` / `.vimrc` i uzima mapiranja (`map`, `noremap`, `vim.keymap.set`, `nvim_set_keymap`), `mapleader` i nekoliko `set` opcija. Ostalo (pluginovi, autocmd, Lua funkcije) se tiho preskače.
+
+**Panovi** (kao `Ctrl+W` u vimu): `Ctrl+W h/j/k/l` prelazi između sidebara, chata, polja za poruku i liste članova. U panelu: `j k gg G Enter`; `/` pretražuje taj panel (chat: pretraga poruka sa `n N`; sidebar i članovi: filter). U chatu `r` reply, `y` kopira, `o` otvara sliku ili profil, `i` vraća u polje.
+
+### Kursor
+**Podešavanja → Cursor**: oblik (line / block / underline, posebno za normal mod), debljina, visina, boja, providnost, hollow, glow, treptanje (brzina, fade), klizanje (trajanje i easing) i **trag**: *smear* (kursor se razvuče od starog mesta i skupi) ili *ghosts* (kopije koje blede). Uživo pregled na vrhu strane. Uvoz Cursor Smith (Obsidian) share koda: podržan je podskup podešavanja koja imaju smisla ovde.
+
+### Profili, slike, filteri, deljenje podešavanja
+- Klik na avatar ili ime (u chatu, listi članova, voice-u) direktno otvara profil: poruka, mention, poziv, jačina glasa te osobe (0–200 %), mute, beleška. **Izgled → Clicking a name or avatar → Menu first** prvo daje mali meni (Profile / Message / Mention / Copy name).
+- Klik na sliku otvara pregled: točkić zumira, prevlačenje pomera, dupli klik 1:1, `+ - 0 1`, `Ctrl+C` kopira, `Ctrl+S` čuva u `Pictures\Zeux`.
+- Protokol dugmad na railu su **filteri** (toggle, više odjednom). Otvaranje sobe ih ne menja; rail uvek pokazuje sve servere, a filter ih samo sužava.
+- **Share settings**: tema, kursor, vim + makroi i raspored kao jedan kod (`ZEUX1....`), sa izborom šta ide u kod.
+- **Izgled → Title bar**: Zeux (svoj) ili System (sistemski okvir), na svim platformama.
+
+Sva podešavanja se pamte u `prefs.txt` (`%LOCALAPPDATA%\Zeux`, odnosno `~/.config/zeux`). Testovi: `cargo test --lib` (vim i prefs).
+
+### Direktno na određeni ekran (za demo i screenshot-ove)
+```powershell
+$env:ZEUX_VIEW="home"; cargo run --release
+```
+Vrednosti (mogu se kombinovati zarezom): `home`, `matrix`, `mumble`, `discord`, `voice`, `stream`, `picker`, `emoji`, `gif`, `switcher`, `add`, `profile`, `settings`, `accounts`, `voicesettings`, `plugins`, `about`, `keybinds`, `cursor`, `share`, `work`, `light`, `opaque`, `vim` (uključi vim i fokusiraj polje za poruku).
+
+`ZEUX_BENCH=putanja.txt` upisuje u fajl vreme do prvog frejma živog UI-ja i vreme kad se pojavio start ekran (oba u ms od kreiranja procesa), plus vremensku liniju događaja, pa gasi aplikaciju.
+
+## Brz start
+
+Na Windowsu GPU drajver troši 0,5–1 s pre nego što bilo koji GPU prozor može da prikaže nešto. Izmereno je na RTX 2080 Ti, i za OpenGL i za Direct3D, čak i za prazan prozor. Zato Zeux prvo prikaže **mali start ekran**:
+
+1. Mali `zeux.exe` (0,2 MB) odmah otvori običan Win32 prozor, bez GPU-a.
+   - Prozor je na mestu i u veličini gde će biti aplikacija, sa istim materijalom (Acrylic blur ili boja teme) i zaobljenim uglovima.
+   - Na njemu je obris aplikacije: title bar, rail, sidebar, chat i members kao stakleni paneli, sa sivim „kostima“ umesto sadržaja i blagim sjajem koji prelazi preko njih.
+2. Tek tada učita UI iz `zeux_ui.dll`. Windows pre pokretanja proverava ceo .exe, a to traje duže što je fajl veći, pa je UI izdvojen u DLL.
+3. Pravi prozor se otvara tačno ispod start ekrana. Kad iscrta prvi frame, dobija fokus, a start ekran nestaje. Paneli se poklapaju, pa izgleda kao da je sadržaj samo stigao.
+
+Izmereno (release, od kreiranja procesa): start ekran posle **~55 ms**, živi UI posle **0,6–0,85 s**. Bez ovoga je ekran ostajao prazan 0,8–1,15 s.
+
+- Pamte se samo položaj prozora i boje teme (`%LOCALAPPDATA%\Zeux\window.txt`), nikad sadržaj.
+- `ZEUX_NO_SPLASH=1` isključuje start ekran; `ZEUX_SPLASH_ONLY=1` prikazuje samo njega 4 s (za dizajn).
+- Na Linuxu nema start ekrana jer Mesa drajveri obično kreću brzo. Tamo je i dalje jedan binary.
+- `cargo build --release --features skia` uključuje Skia renderer (na Windowsu preko Direct3D-a). U radu je brži (~155 prema ~90 fps pri punom crtanju), start je isti, a binary je oko 10 MB veći.
+- `examples/startup_probe.rs` meri koliko sam drajver troši na prazan prozor, odvojeno od našeg UI-ja.
+
+## Teme
+
+Ugrađene teme se nalaze u `src/theme.rs`. Svoje teme dodaješ kao `.toml` fajlove u `themes/` (pored exe-a ili u trenutnom direktorijumu); primer je `themes/aurora-borealis.toml`. Svi tokeni su u `ui/theme.slint`.
+
+## Struktura
+
+```
+ui/            Slint UI (kompajlira se u Rust kod u build.rs)
+  theme.slint    tokeni teme (Theme global)
+  state.slint    ugovor UI ↔ backend: strukture + AppState (property-ji i callback-ovi)
+  components.slint, shell.slint, sidebar.slint, chat.slint, home.slint,
+  stream.slint, settings.slint, overlays.slint, app.slint
+  icons/         SVG ikonice (sopstvene)
+src/
+  main.rs        pokretač: start ekran, pa učitavanje UI-ja (Windows: zeux_ui.dll)
+  lib.rs         kontroler: navigacija, voice, stream, teme, prozor
+  launch.rs      podaci koje pokretač predaje UI-ju
+  splash.rs      start ekran (Windows, CPU-crtan skelet aplikacije)
+  material.rs    providan prozor: Acrylic blur, tamni naslov, zaobljeni uglovi (Windows 11)
+  vim.rs         vim mod za polje za poruku (+ testovi)
+  prefs.rs       zapamćena podešavanja (vim, glatki kursor)
+  mock.rs        mock podaci (zameniti backend-om)
+  theme.rs       preset-i i učitavanje .toml tema
+  images.rs      proceduralne „slike“, generisane van UI niti
+docs/PLAN.md     plan
+```
+
+## Za backend developera
+- Ne diraj `ui/`. Popuni modele iz `ui/state.slint` (`AppState`) i implementiraj callback-ove (`select-channel`, `send-message`, `join-voice`, `start-stream`…). U `src/lib.rs` se vidi šta koji callback treba da uradi.
+- Sav mrežni rad ide van UI niti, a UI se ažurira preko `slint::invoke_from_event_loop` / `upgrade_in_event_loop`. Primer je učitavanje slika i fontova u `lib.rs`.
