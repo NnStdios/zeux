@@ -826,6 +826,15 @@ pub fn run(launch: Launch) {
     });
 
     // Start view, for screenshots/demos: ZEUX_VIEW=home|mumble|discord|settings|accounts|plugins|stream|picker|emoji|gif|switcher|add|work|voice
+    // the keyboard starts in the message box (once the panes exist and are drawn)
+    {
+        let weak = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(30), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<AppState>().invoke_pane_move("refocus".into());
+            }
+        });
+    }
     if let Ok(view) = std::env::var("ZEUX_VIEW") {
         apply_start_view(&view);
     }
@@ -843,6 +852,7 @@ fn save_look(ui: &AppWindow) {
     look.dark = t.get_dark();
     look.bg = rgb(t.get_bg());
     look.window_alpha = t.get_window_alpha();
+    look.radius = t.get_radius();
     look.accent = rgb(t.get_accent());
     look.accent_2 = rgb(t.get_accent_2());
     splash::save(ui.window(), look);

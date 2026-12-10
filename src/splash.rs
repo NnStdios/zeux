@@ -41,6 +41,8 @@ pub struct Look {
     pub window_alpha: f32,
     pub accent: u32,
     pub accent_2: u32,
+    /// panel corner radius, logical px
+    pub radius: f32,
 }
 
 impl Look {
@@ -57,17 +59,18 @@ impl Look {
             dark: true,
             scale,
             bg: 0x15171c,
-            window_alpha: 0.5,
+            window_alpha: 0.2,
             accent: 0x6cc4f0,
             accent_2: 0x9a8cff,
+            radius: 20.0,
         }
     }
 
     fn to_text(self) -> String {
         format!(
-            "x={}\ny={}\nw={}\nh={}\nmaximized={}\ntranslucent={}\nmembers={}\ndark={}\nscale={}\nbg={:06x}\nwindow_alpha={}\naccent={:06x}\naccent_2={:06x}\n",
+            "x={}\ny={}\nw={}\nh={}\nmaximized={}\ntranslucent={}\nmembers={}\ndark={}\nscale={}\nbg={:06x}\nwindow_alpha={}\naccent={:06x}\naccent_2={:06x}\nradius={}\n",
             self.x, self.y, self.w, self.h, self.maximized, self.translucent, self.members, self.dark,
-            self.scale, self.bg, self.window_alpha, self.accent, self.accent_2
+            self.scale, self.bg, self.window_alpha, self.accent, self.accent_2, self.radius
         )
     }
 
@@ -90,6 +93,7 @@ impl Look {
             window_alpha: get("window_alpha")?.parse().ok()?,
             accent: hex("accent").unwrap_or(0x6cc4f0),
             accent_2: hex("accent_2").unwrap_or(0x9a8cff),
+            radius: get("radius").and_then(|v| v.parse().ok()).filter(|r: &f32| (0.0..=64.0).contains(r)).unwrap_or(14.0),
         })
         .filter(|l| l.w >= 200 && l.h >= 200)
     }
@@ -485,7 +489,7 @@ mod imp {
             let tint = if look.dark { [1.0, 1.0, 1.0] } else { [0.06, 0.09, 0.16] };
 
             // ---- layout, mirroring ui/app.slint: title bar 46, padding 10, spacing 10 ----
-            let (pad, gap, top, rad) = (10.0 * s, 10.0 * s, 46.0 * s, 14.0 * s);
+            let (pad, gap, top, rad) = (10.0 * s, 10.0 * s, 46.0 * s, look.radius * s);
             let ph = fh - top - pad;
             let rail = RRect::new(pad, top, 74.0 * s, ph, rad);
             let side = RRect::new(rail.x + rail.w + gap, top, 264.0 * s, ph, rad);

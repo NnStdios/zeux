@@ -55,6 +55,13 @@ export component AppWindow inherits Window {
             Theme.backdrop-wanted();
         }
     }
+    // closing Settings (or any overlay) took the focus with it: give it back to a pane, so the
+    // keyboard keeps working without a click
+    changed modal => {
+        if (!self.modal) {
+            AppState.pane-move("refocus");
+        }
+    }
     changed width => { Theme.win-w = self.width; }
     changed height => { Theme.win-h = self.height; }
     init => {
@@ -98,6 +105,11 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 AppState.show-profile-menu = false;
+                return accept;
+            }
+            // a key nothing took (no pane has the focus): the first one puts it back in one
+            if (!root.modal && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta) {
+                AppState.pane-move("refocus");
                 return accept;
             }
             return reject;

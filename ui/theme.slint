@@ -147,7 +147,7 @@ export global Theme {
     // Typography
     in-out property <string> font-family: "Segoe UI";
     in-out property <string> mono-family: "Cascadia Mono";
-    in-out property <length> font-size: 14px;
+    in-out property <length> font-size: 16px;
     out property <length> fs-xs: font-size * 0.78;
     out property <length> fs-sm: font-size * 0.88;
     out property <length> fs-md: font-size;
@@ -206,17 +206,22 @@ export global Caret {
     in-out property <float> opacity: 1.0;
     in-out property <bool> hollow: false;
     in-out property <bool> rounded: true;
+    // corner radius when rounded (up to half the caret's width or height)
+    in-out property <length> radius: 3px;
     in-out property <bool> glow: false;
+    // how far the glow reaches and how strong it is (0..1)
+    in-out property <length> glow-size: 10px;
+    in-out property <float> glow-strength: 0.8;
     in-out property <bool> blink: true;
     // one on + off cycle
-    in-out property <duration> blink-time: 1060ms;
+    in-out property <duration> blink-time: 800ms;
     // stays solid this long after it moves, then blinks
-    in-out property <duration> blink-delay: 0ms;
+    in-out property <duration> blink-delay: 1200ms;
     // fade instead of a hard on / off
     in-out property <bool> blink-fade: true;
     // ---- motion (src/caret.rs, Neovide's model): each corner springs to where it goes
     // how long a move takes (Neovide's cursor_animation_length)
-    in-out property <duration> anim-time: 150ms;
+    in-out property <duration> anim-time: 100ms;
     // moves of up to two characters on a line (typing, h / l): with `short-override` they take
     // `short-time` (Neovide's cursor_short_animation_length), otherwise the same as any move
     in-out property <bool> short-override: false;
@@ -225,7 +230,7 @@ export global Caret {
     // "cubic", "sine", "linear"
     in-out property <string> easing: "spring";
     // how far the back lags behind the front: 0 moves as a block, 1 the front jumps there at once
-    in-out property <float> trail-size: 1.0;
+    in-out property <float> trail-size: 0.5;
     // 0 lands softly, more overshoots and wobbles back
     in-out property <float> bounce: 0;
     // the tail narrows on long moves (0 = off), and the longest stretch in px (0 = no cap)

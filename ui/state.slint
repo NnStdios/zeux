@@ -227,6 +227,25 @@ export struct Keybind {
 }
 
 // What the composer does after a key in vim mode (src/vim.rs).
+// A highlighted run of text the field can't show itself (a visual block, a `:s` preview),
+// relative to the cursor: lines down, first and end column.
+export struct VimMark {
+    dy: int,
+    from: int,
+    to: int,
+}
+
+// One move of the cursor demo (Settings > Cursor): a key for vim to handle, or (without vim)
+// a selection to set, then a wait. `text`: start over with this text.
+export struct DemoStep {
+    key: string,
+    ctrl: bool,
+    anchor: int,
+    cursor: int,
+    ms: int,
+    text: string,
+}
+
 export struct VimResult {
     handled: bool,
     text: string,
@@ -243,6 +262,7 @@ export struct VimResult {
     recording: string,
     // half of a mapping typed: call vim-key with an empty key if nothing follows soon
     wait: bool,
+    marks: [VimMark],
 }
 
 // Someone's profile card (src/lib.rs `open_user`).
@@ -452,6 +472,10 @@ export global AppState {
     callback vim-key(string, string, int, int, bool, bool, bool) -> VimResult;
     // the same for the cursor test box in Settings (its own vim, nothing is sent or run)
     callback vim-key-test(string, string, int, int, bool, bool, bool) -> VimResult;
+    // step n of the cursor demo, with vim on or off
+    pure callback cursor-demo(int, bool) -> DemoStep;
+    // text with s put in at byte offset at
+    pure callback text-insert(string, int, string) -> string;
     // the character at a byte offset ("" at a line end): what a block caret covers
     pure callback char-at(string, int) -> string;
     // "#rrggbb" for a color, and back (`valid` false when the text isn't a color)

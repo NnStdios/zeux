@@ -411,6 +411,8 @@ export component Rail inherits Glass {
             }
         }
         Flickable {
+            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+            mouse-drag-pan-enabled: false;
             vertical-stretch: 1;
             VerticalLayout {
                 padding-top: 4px;

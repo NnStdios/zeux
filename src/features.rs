@@ -154,6 +154,87 @@ pub fn messages_changed(app: &mut App, ui: &AppWindow) {
 
 // ------------------------------------------------------------------ panes
 
+/// The text the cursor demo starts from (also in ui/settings.slint, CursorTestBar).
+const DEMO_TEXT: &str = "Type here, click around, or switch on Demo.\nA jump to another line shows the stretch best.\nWith vim on: Esc, then h j k l w b, o for a new line.";
+
+/// The cursor demo: single steps, a held key, jumps between lines and words, and with vim every
+/// mode (visual, line, block, replace, insert, a `:s` preview).
+fn demo_steps(vim: bool) -> Vec<crate::DemoStep> {
+    let mut v = Vec::new();
+    let reset = crate::DemoStep { text: DEMO_TEXT.into(), ms: 700, ..Default::default() };
+    if vim {
+        fn k(v: &mut Vec<crate::DemoStep>, key: &str, ctrl: bool, ms: i32) {
+            v.push(crate::DemoStep { key: key.into(), ctrl, ms, ..Default::default() });
+        }
+        let esc = "\u{1b}";
+        k(&mut v, esc, false, 1);
+        for (keys, ms) in [("llll", 260), ("llllllllllllll", 38), ("wwb", 420), ("jjk", 520), ("$0", 480)] {
+            for c in keys.chars() {
+                k(&mut v, &c.to_string(), false, ms);
+            }
+        }
+        for (keys, ms, end) in [("vewwe", 330, 700), ("Vj", 450, 700)] {
+            for c in keys.chars() {
+                k(&mut v, &c.to_string(), false, ms);
+            }
+            v.last_mut().unwrap().ms = end;
+            k(&mut v, esc, false, 450);
+        }
+        k(&mut v, "k", false, 350);
+        k(&mut v, "k", false, 350);
+        k(&mut v, "v", true, 330);
+        for c in "jjllll".chars() {
+            k(&mut v, &c.to_string(), false, 260);
+        }
+        k(&mut v, "l", false, 900);
+        k(&mut v, esc, false, 450);
+        k(&mut v, "R", false, 380);
+        for c in "Zeux".chars() {
+            k(&mut v, &c.to_string(), false, 170);
+        }
+        k(&mut v, esc, false, 500);
+        k(&mut v, "u", false, 500);
+        k(&mut v, "i", false, 350);
+        for c in "hi ".chars() {
+            k(&mut v, &c.to_string(), false, 130);
+        }
+        k(&mut v, esc, false, 450);
+        k(&mut v, "u", false, 500);
+        for (c, ms) in [(":", 300), ("%", 220), ("s", 220), ("/", 220), ("e", 1400)] {
+            k(&mut v, c, false, ms);
+        }
+        k(&mut v, esc, false, 450);
+        k(&mut v, "g", false, 120);
+        k(&mut v, "g", false, 500);
+        v.insert(0, reset);
+    } else {
+        let mut at = |a: usize, c: usize, ms: i32| v.push(crate::DemoStep { anchor: a as i32, cursor: c as i32, ms, ..Default::default() });
+        let l2 = DEMO_TEXT.find('\n').unwrap() + 1;
+        let l3 = l2 + DEMO_TEXT[l2..].find('\n').unwrap() + 1;
+        for i in 1..=4 {
+            at(i, i, 260);
+        }
+        for i in 5..=19 {
+            at(i, i, 38);
+        }
+        for (p, ms) in [(l2 + 10, 520), (l2 + 31, 480), (24, 520), (l3 + 5, 520)] {
+            at(p, p, ms);
+        }
+        at(l2 + 2, l2 + 6, 380);
+        at(l2 + 2, l2 + 18, 380);
+        at(l2 + 2, l2 + 31, 700);
+        at(l2 + 31, l2 + 31, 500);
+        at(DEMO_TEXT.len(), DEMO_TEXT.len(), 600);
+        v.insert(0, crate::DemoStep { ms: 600, ..reset });
+    }
+    v
+}
+
+fn vim_marks(m: &[(i32, i32, i32)]) -> slint::ModelRc<crate::VimMark> {
+    let v: Vec<crate::VimMark> = m.iter().map(|&(dy, from, to)| crate::VimMark { dy, from, to }).collect();
+    slint::ModelRc::new(slint::VecModel::from(v))
+}
+
 fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let s = st(ui);
     let home = s.get_active_kind() == "home";
@@ -161,6 +242,9 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let members = s.get_show_members() && !home;
     let cur = s.get_pane().to_string();
     let next = match (cur.as_str(), dir) {
+        // an overlay closed: the keyboard back where it was (the message box at first)
+        ("rail" | "sidebar" | "timeline" | "members", "refocus") => cur.as_str(),
+        (_, "refocus") => "composer",
         (_, "composer") => "composer",
         ("composer" | "timeline", "h") => "sidebar",
         ("sidebar", "h") => "rail",
@@ -175,6 +259,7 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
         ("composer" | "members", "next") => "rail",
         _ => return,
     };
+    let next = if !members && next == "members" { "timeline" } else { next };
     let next = if !chat && matches!(next, "timeline" | "composer") { "sidebar" } else { next };
     let _ = app;
     s.set_pane(next.into());
@@ -647,7 +732,10 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         opacity: k.get_opacity(),
         hollow: k.get_hollow(),
         rounded: k.get_rounded(),
+        radius: k.get_radius(),
         glow: k.get_glow(),
+        glow_size: k.get_glow_size(),
+        glow_strength: k.get_glow_strength(),
         blink: k.get_blink(),
         blink_ms: k.get_blink_time().max(0) as u32,
         blink_fade: k.get_blink_fade(),
@@ -692,7 +780,10 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_opacity(c.opacity);
     k.set_hollow(c.hollow);
     k.set_rounded(c.rounded);
+    k.set_radius(c.radius);
     k.set_glow(c.glow);
+    k.set_glow_size(c.glow_size);
+    k.set_glow_strength(c.glow_strength);
     k.set_blink(c.blink);
     k.set_blink_time(c.blink_ms as i64);
     k.set_blink_fade(c.blink_fade);
@@ -1151,12 +1242,20 @@ pub fn wire(win: &AppWindow) {
             message: message.into(),
             recording: o.recording.map(|c| c.to_string()).unwrap_or_default().into(),
             wait: o.wait,
+            marks: vim_marks(&o.marks),
         }
     });
-    // the cursor test box in Settings: its own engine (with your mappings), nothing leaves it
+    // the cursor test box in Settings: its own engine (with your mappings); only Ctrl+Shift+C / V
+    // reach outside it, the clipboard
     let test = Rc::new(RefCell::new(v.borrow().twin()));
+    test.borrow_mut().clipboard = Some(Box::new(|| clipboard(|c| c.get_text()).ok()));
     s.on_vim_key_test(move |text, key, cursor, anchor, ctrl, shift, alt| {
         let o = test.borrow_mut().key(&text, &key, cursor.max(0) as usize, anchor.max(0) as usize, ctrl, shift, alt);
+        for e in &o.effects {
+            if let vim::Effect::Copy(t) = e {
+                let _ = clipboard(|c| c.set_text(t.clone()));
+            }
+        }
         VimResult {
             handled: o.handled,
             text: o.text.into(),
@@ -1169,12 +1268,25 @@ pub fn wire(win: &AppWindow) {
             message: o.message.into(),
             recording: o.recording.map(|c| c.to_string()).unwrap_or_default().into(),
             wait: false,
+            marks: vim_marks(&o.marks),
         }
     });
     s.on_color_hex(|c| hex_of(c).into());
     s.on_parse_color(|t| match theme::hex(t.trim()) {
         Some(color) => crate::ParsedColor { valid: true, color },
         None => crate::ParsedColor { valid: false, color: Default::default() },
+    });
+    s.on_cursor_demo(|n, vim| {
+        let steps = demo_steps(vim);
+        steps[(n.max(0) as usize) % steps.len()].clone()
+    });
+    s.on_text_insert(|text, at, ins| {
+        let mut t = text.to_string();
+        let at = (at.max(0) as usize).min(t.len());
+        if t.is_char_boundary(at) {
+            t.insert_str(at, &ins);
+        }
+        t.into()
     });
     s.on_char_at(|text, at| {
         let at = at.max(0) as usize;

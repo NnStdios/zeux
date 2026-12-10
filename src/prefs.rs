@@ -25,7 +25,12 @@ pub struct Caret {
     pub opacity: f32,
     pub hollow: bool,
     pub rounded: bool,
+    /// Corner radius when rounded, px.
+    pub radius: f32,
     pub glow: bool,
+    /// How far the glow reaches (px) and how strong it is (0..1).
+    pub glow_size: f32,
+    pub glow_strength: f32,
     pub blink: bool,
     /// One on+off cycle.
     pub blink_ms: u32,
@@ -72,18 +77,21 @@ impl Default for Caret {
             opacity: 1.0,
             hollow: false,
             rounded: true,
+            radius: 3.0,
             glow: false,
+            glow_size: 10.0,
+            glow_strength: 0.8,
             blink: true,
-            blink_ms: 1060,
+            blink_ms: 800,
             blink_fade: true,
             visual_shape: "hollow".into(),
             replace_shape: "underline".into(),
             command_shape: "line".into(),
             underline_width: 3.0,
-            blink_delay_ms: 0,
-            anim_ms: 150,
+            blink_delay_ms: 1200,
+            anim_ms: 100,
             short_ms: 40,
-            trail_size: 1.0,
+            trail_size: 0.5,
             bounce: 0.0,
             taper: 0.0,
             smear_max: 0.0,
@@ -216,7 +224,10 @@ impl Prefs {
             put("caret.opacity", c.opacity.to_string());
             put("caret.hollow", c.hollow.to_string());
             put("caret.rounded", c.rounded.to_string());
+            put("caret.radius", c.radius.to_string());
             put("caret.glow", c.glow.to_string());
+            put("caret.glow_size", c.glow_size.to_string());
+            put("caret.glow_strength", c.glow_strength.to_string());
             put("caret.blink", c.blink.to_string());
             put("caret.blink_ms", c.blink_ms.to_string());
             put("caret.blink_fade", c.blink_fade.to_string());
@@ -336,6 +347,9 @@ impl Prefs {
                 "caret.hollow" => c.hollow = b,
                 "caret.rounded" => c.rounded = b,
                 "caret.glow" => c.glow = b,
+                "caret.radius" => c.radius = f.unwrap_or(c.radius).clamp(0.0, 40.0),
+                "caret.glow_size" => c.glow_size = f.unwrap_or(c.glow_size).clamp(0.0, 200.0),
+                "caret.glow_strength" => c.glow_strength = f.unwrap_or(c.glow_strength).clamp(0.0, 1.0),
                 "caret.blink" => c.blink = b,
                 "caret.blink_ms" => c.blink_ms = u.unwrap_or(c.blink_ms).clamp(50, 20000),
                 "caret.blink_fade" => c.blink_fade = b,
@@ -449,7 +463,12 @@ pub fn save(p: &Prefs) {
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(f, text);
+    // a new file first, then swapped in: a crash or a full disk mid-write leaves the old one whole
+    let tmp = f.with_extension("txt.new");
+    if std::fs::write(&tmp, &text).is_ok() && std::fs::rename(&tmp, &f).is_err() {
+        let _ = std::fs::write(&f, text);
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// The user's Vim / Neovim config, first found: (path, contents, is Lua).

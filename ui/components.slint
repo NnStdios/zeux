@@ -1,7 +1,7 @@
 // Zeux: basic building blocks. Every color, radius and font comes from Theme.
 import { Theme, Motion, Caret, CaretFx } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState } from "state.slint";
+import { AppState, VimMark } from "state.slint";
 
 // The window's own background ("aurora"): soft colored blobs that the glass sits on.
 export component Aurora inherits Rectangle {
@@ -393,11 +393,29 @@ export component Toggle inherits Rectangle {
     }
 }
 
-// Slider: value 0..1
+// Slider: value 0..1. The knob keeps where you grabbed it (no jump), and a click elsewhere puts
+// its middle under the pointer.
 export component FSlider inherits Rectangle {
     in-out property <float> value: 0.5;
     in property <bool> enabled: true;
+    // the owner keeps `value` (it only hears `changed`)
+    in property <bool> controlled: false;
+    // dragging past the ends reports below 0 / above 1
+    in property <bool> overshoot: false;
     callback changed(float);
+    // a drag starts
+    callback grabbed();
+    property <length> knob-w: 18px;
+    property <length> travel: max(1px, root.width - root.knob-w);
+    property <length> grab;
+    function drag-to(x: length) {
+        let f = (x - root.grab - root.knob-w / 2) / root.travel;
+        let v = root.overshoot ? f : max(0, min(1, f));
+        if (!root.controlled) {
+            root.value = max(0, min(1, v));
+        }
+        root.changed(v);
+    }
     height: 22px;
     min-width: 120px;
     opacity: enabled ? 1 : 0.4;
@@ -414,8 +432,8 @@ export component FSlider inherits Rectangle {
         }
     }
     knob := Rectangle {
-        x: (root.width - self.width) * root.value;
-        width: 18px;
+        x: root.travel * max(0, min(1, root.value));
+        width: root.knob-w;
         height: 18px;
         border-radius: 9px;
         background: #ffffff;
@@ -428,15 +446,16 @@ export component FSlider inherits Rectangle {
         mouse-cursor: pointer;
         enabled: root.enabled;
         pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
-                root.value = max(0, min(1, self.mouse-x / root.width));
-                root.changed(root.value);
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                let mid = knob.x + root.knob-w / 2;
+                root.grab = abs(self.mouse-x - mid) <= root.knob-w / 2 + 3px ? self.mouse-x - mid : 0px;
+                root.grabbed();
+                root.drag-to(self.mouse-x);
             }
         }
         moved => {
             if (self.pressed) {
-                root.value = max(0, min(1, self.mouse-x / root.width));
-                root.changed(root.value);
+                root.drag-to(self.mouse-x);
             }
         }
     }
@@ -462,7 +481,14 @@ export component NumSlider inherits HorizontalLayout {
     callback changed(float);
     spacing: 8px;
     alignment: end;
-    property <float> span: max(0.000001, root.soft-max - root.soft-min);
+    // the slider's range: the soft one, stretched to a value beyond it (typed, or dragged past
+    // an end: keep pushing and it keeps going, up to the hard limits)
+    property <float> lo: min(root.soft-min, root.value);
+    property <float> hi: max(root.soft-max, root.value);
+    property <float> span: max(0.000001, root.hi - root.lo);
+    // the range when the drag started: it holds still while you drag
+    property <float> drag-lo;
+    property <float> drag-hi;
     pure function shown(v: float) -> string {
         let m = pow(10, root.decimals);
         return round(v * m) / m;
@@ -475,9 +501,16 @@ export component NumSlider inherits HorizontalLayout {
     FSlider {
         width: root.slider-width;
         enabled: root.enabled;
-        value: pow(max(0, min(1, (root.value - root.soft-min) / root.span)), 1 / root.curve);
+        controlled: true;
+        overshoot: true;
+        value: pow(max(0, min(1, (root.value - root.lo) / root.span)), 1 / root.curve);
+        grabbed => {
+            root.drag-lo = root.lo;
+            root.drag-hi = root.hi;
+        }
         changed(v) => {
-            let raw = root.soft-min + pow(v, root.curve) * root.span;
+            let span = max(0.000001, root.drag-hi - root.drag-lo);
+            let raw = v >= 0 ? root.drag-lo + pow(v, root.curve) * span : root.drag-lo + v * span;
             root.apply(root.step > 0 ? round(raw / root.step) * root.step : raw);
         }
     }
@@ -778,7 +811,18 @@ export component SmoothCaret inherits Rectangle {
     in property <length> target-x;
     in property <length> target-y;
     in property <length> line-height: 18px;
-    in property <bool> active;
+    // the field has the keyboard focus
+    in property <bool> focused;
+    // drawn at all (a selection hides it, outside vim's visual modes)
+    in property <bool> shown: true;
+    // had the focus when another window took it: stays, as an outline (see `away`)
+    property <bool> held;
+    changed focused => {
+        if (CaretFx.window-active) {
+            root.held = root.focused;
+        }
+    }
+    property <bool> active: (root.focused || (root.away && root.held)) && root.shown;
     // vim mode ("normal", "visual", "replace", "command"…), or "insert" without vim
     in property <string> mode: "insert";
     in property <length> char-width: 8px;
@@ -791,7 +835,7 @@ export component SmoothCaret inherits Rectangle {
     property <bool> on: true;
 
     property <string> shape: root.mode == "normal" ? Caret.normal-shape
-        : root.mode == "visual" || root.mode == "visual-line" ? Caret.visual-shape
+        : root.mode == "visual" || root.mode == "visual-line" || root.mode == "visual-block" ? Caret.visual-shape
         : root.mode == "replace" ? Caret.replace-shape
         : root.mode == "command" ? Caret.command-shape : Caret.shape;
     // Zeux isn't the focused window: an outline that doesn't blink (Neovide does the same)
@@ -805,7 +849,7 @@ export component SmoothCaret inherits Rectangle {
     property <color> tone: Caret.use-accent ? root.tint : Caret.use-text ? Theme.text : Caret.color;
     property <float> op: Caret.opacity;
     property <length> stroke: max(1px, Caret.width * 0.6);
-    property <bool> blinks: Caret.blink && !root.away && !(root.block && !root.hollow);
+    property <bool> blinks: Caret.blink && !root.away;
 
     // where it goes
     property <length> tx: root.target-x - (root.block || root.under ? 0px : Caret.width / 2);
@@ -814,6 +858,7 @@ export component SmoothCaret inherits Rectangle {
     // ---- motion: src/caret.rs moves it, CaretFx says where it is now (same coordinates)
     property <int> id: -1;
     init => {
+        root.held = root.focused;
         root.id = CaretFx.claim();
         root.report();
     }
@@ -823,8 +868,14 @@ export component SmoothCaret inherits Rectangle {
             CaretFx.target(root.id, root.tx / 1px, root.ty / 1px, root.cw / 1px, root.ch / 1px, root.char-width / 1px);
         }
     }
-    changed tx => { root.report(); }
-    changed ty => { root.report(); }
+    changed tx => {
+        root.report();
+        root.wake();
+    }
+    changed ty => {
+        root.report();
+        root.wake();
+    }
     changed cw => { root.report(); }
     changed ch => { root.report(); }
     changed active => { root.report(); }
@@ -835,21 +886,33 @@ export component SmoothCaret inherits Rectangle {
     property <length> hh: root.mine ? CaretFx.gh * 1px : root.ch;
     property <bool> stretched: root.mine && CaretFx.quad;
     property <bool> wire: Caret.vfx == "wireframe";
-    property <length> radius: Caret.rounded ? min(3px, min(root.hw, root.hh) / 4) : 0px;
+    property <length> radius: Caret.rounded ? min(Caret.radius, min(root.hw, root.hh) / 2) : 0px;
     property <bool> visible-now: root.active && (root.on || !root.blinks || root.stretched);
 
-    // Call when the caret moves: it stays solid while you type and blinks once you stop.
+    // Call when the caret moves: it stays solid while you type and blinks once you stop. Only a
+    // real move counts (a field reports its cursor again on every relayout, which would keep a
+    // blink delay from ever running out).
+    property <length> woke-x: -1000px;
+    property <length> woke-y: -1000px;
     public function wake() {
+        if (root.tx == root.woke-x && root.ty == root.woke-y) {
+            return;
+        }
+        root.woke-x = root.tx;
+        root.woke-y = root.ty;
         root.on = true;
         blink.running = false;
-        hold.restart();
+        hold.stop();
+        hold.start();
     }
+
     hold := Timer {
         interval: max(1ms, Caret.blink-delay);
         running: false;
         triggered => {
             self.running = false;
-            blink.restart();
+            blink.stop();
+            blink.start();
         }
     }
     blink := Timer {
@@ -896,6 +959,30 @@ export component SmoothCaret inherits Rectangle {
         stroke-width: root.hollow || root.wire ? root.stroke : 0px;
         commands: CaretFx.quad-path;
     }
+    // moving: the letter it is headed for, where the stretch already covers it (no letter
+    // hidden under a solid block while you hold a key)
+    if root.stretched && root.active && root.block && !root.hollow && !root.wire && root.glyph != "": Rectangle {
+        property <length> qx0: min(min(CaretFx.x0, CaretFx.x1), min(CaretFx.x2, CaretFx.x3)) * 1px;
+        property <length> qx1: max(max(CaretFx.x0, CaretFx.x1), max(CaretFx.x2, CaretFx.x3)) * 1px;
+        property <length> qy0: min(min(CaretFx.y0, CaretFx.y1), min(CaretFx.y2, CaretFx.y3)) * 1px;
+        property <length> qy1: max(max(CaretFx.y0, CaretFx.y1), max(CaretFx.y2, CaretFx.y3)) * 1px;
+        x: max(root.tx, self.qx0);
+        y: max(root.ty, self.qy0);
+        width: max(0px, min(root.tx + root.cw, self.qx1) - self.x);
+        height: max(0px, min(root.ty + root.ch, self.qy1) - self.y);
+        clip: true;
+        Text {
+            x: root.tx - parent.x;
+            y: root.ty - parent.y;
+            width: root.cw;
+            height: root.ch;
+            text: root.glyph;
+            color: Theme.bg;
+            font-size: root.glyph-size;
+            font-family: root.glyph-family;
+            vertical-alignment: center;
+        }
+    }
     // resting: a plain (rounded) rectangle
     Rectangle {
         x: root.hx;
@@ -907,8 +994,8 @@ export component SmoothCaret inherits Rectangle {
         background: root.hollow ? transparent : root.tone;
         border-width: root.hollow ? root.stroke : 0px;
         border-color: root.tone;
-        drop-shadow-blur: Caret.glow ? 10px : 0px;
-        drop-shadow-color: Caret.glow ? root.tone.with-alpha(0.8) : transparent;
+        drop-shadow-blur: Caret.glow ? Caret.glow-size : 0px;
+        drop-shadow-color: Caret.glow ? root.tone.with-alpha(Caret.glow-strength) : transparent;
         opacity: root.visible-now ? root.op : 0;
         animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
         // the character under a solid block, in the background color so it stays readable
@@ -922,6 +1009,31 @@ export component SmoothCaret inherits Rectangle {
             font-family: root.glyph-family;
             vertical-alignment: center;
         }
+    }
+}
+
+// Highlights a text field can't draw itself: vim's visual block, or what a `:s` being typed
+// will replace. Placed under the field (same x / y), measured from where the caret is, one
+// character cell at a time (exact for a monospaced font, close for others).
+export component VimMarks inherits Rectangle {
+    in property <[VimMark]> marks;
+    // the caret's top left, in the field's coordinates
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> font-size;
+    in property <string> font-family;
+    in property <color> tint;
+    one := Text { text: "0000000000"; font-size: root.font-size; font-family: root.font-family; visible: false; }
+    two := Text { text: "0\n0"; font-size: root.font-size; font-family: root.font-family; visible: false; }
+    property <length> cw: one.preferred-width / 10;
+    property <length> lh: two.preferred-height - one.preferred-height;
+    for m in root.marks: Rectangle {
+        x: root.cx + m.from * root.cw;
+        y: root.cy + m.dy * root.lh;
+        width: max(root.cw * 0.5, (m.to - m.from) * root.cw);
+        height: root.lh;
+        border-radius: 2px;
+        background: root.tint;
     }
 }
 
@@ -985,7 +1097,8 @@ export component SearchField inherits Rectangle {
                 target-y: (parent.height - self.line-height) / 2;
                 line-height: input.font-metrics.ascent - input.font-metrics.descent;
                 char-width: input.font-size * 0.58;
-                active: input.has-focus && !input.has-selection;
+                focused: input.has-focus;
+                shown: !input.has-selection;
             }
             if root.text == "": Text {
                 x: 0;

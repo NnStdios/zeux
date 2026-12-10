@@ -452,6 +452,8 @@ pub enum Mode {
     Normal,
     Visual,
     VisualLine,
+    VisualBlock,
+    Replace,
     Cmdline,
 }
 
@@ -462,6 +464,8 @@ impl Mode {
             Mode::Normal => "normal",
             Mode::Visual => "visual",
             Mode::VisualLine => "visual-line",
+            Mode::VisualBlock => "visual-block",
+            Mode::Replace => "replace",
             Mode::Cmdline => "command",
         }
     }
@@ -504,12 +508,31 @@ pub struct Out {
     pub wait: bool,
     /// A named register (a macro) changed: worth saving.
     pub regs_changed: bool,
+    /// Highlights the text field can't show, which the app draws: a visual block, or what a
+    /// `:s` being typed will replace. Relative to the cursor: (lines down, first column, end column).
+    pub marks: Vec<(i32, i32, i32)>,
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Reg {
     pub text: String,
     pub linewise: bool,
+    /// yanked from a visual block: put back as a block (one line per line)
+    pub block: bool,
+}
+
+/// Insert mode started on a visual block's first line (I, A, c): leaving it types the same text
+/// on the block's other lines.
+#[derive(Clone, Copy, Debug)]
+struct BlockIns {
+    start: usize,
+    l0: usize,
+    l1: usize,
+    col: usize,
+    /// A: lines shorter than the column are padded with spaces (I skips them)
+    pad: bool,
+    /// the block reached to the line ends ($): append at each line's end
+    dollar: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -690,6 +713,13 @@ pub struct Vim {
     last_set: Option<(usize, usize)>,
     /// Reads the system clipboard, for `"+p` (set by the app).
     pub clipboard: Option<Box<dyn FnMut() -> Option<String>>>,
+    block_ins: Option<BlockIns>,
+    /// what the `:s` being typed will replace, (start, end) in chars
+    marks: Vec<(usize, usize)>,
+    /// the next yank is a visual block
+    yank_block: bool,
+    /// insert mode, after Ctrl+V: the next key is typed as it is
+    literal: bool,
 }
 
 impl Default for Vim {
@@ -741,6 +771,10 @@ impl Default for Vim {
             regs_changed: false,
             last_set: None,
             clipboard: None,
+            block_ins: None,
+            marks: Vec::new(),
+            yank_block: false,
+            literal: false,
         }
     }
 }
@@ -787,7 +821,7 @@ impl Vim {
         if text.is_empty() {
             self.regs.remove(&c);
         } else {
-            self.regs.insert(c, Reg { text: text.to_string(), linewise: false });
+            self.regs.insert(c, Reg { text: text.to_string(), linewise: false, block: false });
         }
     }
 
@@ -823,6 +857,9 @@ impl Vim {
             self.flush_maps();
         } else {
             match tok_from_key(key, ctrl, shift, alt) {
+                // Ctrl+Shift+C / V copy and paste, as in a terminal (Ctrl+V is visual block)
+                Some(Tok::Ctrl('c')) if shift && !alt => self.copy_selection(),
+                Some(Tok::Ctrl('v')) if shift && !alt => self.paste_clipboard(),
                 Some(t) => {
                     let t = if self.editor && t == Tok::Cr { Tok::SCr } else { t };
                     if let Some((_, rec)) = &mut self.recording {
@@ -848,8 +885,8 @@ impl Vim {
                 self.cur = c;
                 self.ins_anchor = a;
             }
-            Mode::Cmdline => self.cur = c,
-            Mode::Normal | Mode::Visual | Mode::VisualLine => {
+            Mode::Cmdline | Mode::Replace => self.cur = c,
+            Mode::Normal | Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
                 if a != c {
                     // selected with the mouse: visual mode over it
                     if self.mode == Mode::Normal {
@@ -880,6 +917,7 @@ impl Vim {
             effects: std::mem::take(&mut self.effects),
             wait: self.wait,
             regs_changed: self.regs_changed,
+            marks: Vec::new(),
         };
         if !handled {
             o.text = text.to_string();
@@ -891,6 +929,21 @@ impl Vim {
         o.text = self.b.iter().collect();
         o.anchor = ab;
         o.cursor = cb;
+        let spans = match self.mode {
+            Mode::VisualBlock => self.block_spans(false),
+            Mode::Cmdline => self.marks.clone(),
+            _ => Vec::new(),
+        };
+        if !spans.is_empty() {
+            let p = c.min(self.b.len());
+            let (cl, cc) = (line_no(&self.b, p) as i32, (p - ls(&self.b, p)) as i32);
+            for (a, b) in spans {
+                if b > a {
+                    let s = ls(&self.b, a);
+                    o.marks.push((line_no(&self.b, a) as i32 - cl, (a - s) as i32 - cc, (b - s) as i32 - cc));
+                }
+            }
+        }
         o
     }
 
@@ -911,6 +964,7 @@ impl Vim {
                 (p, p)
             }
             Mode::Insert => (self.ins_anchor.min(n), self.cur.min(n)),
+            Mode::Replace => (self.cur.min(n), self.cur.min(n)),
             // forward, the field's cursor (where the caret is drawn) stays on vim's cursor and the
             // highlight stops before that character: the caret's block covers it, as in Neovide
             Mode::Visual => {
@@ -923,6 +977,11 @@ impl Vim {
             Mode::VisualLine => {
                 let (s, e) = (ls(&self.b, self.vstart.min(self.cur)), le(&self.b, self.vstart.max(self.cur)));
                 if self.cur >= self.vstart { (s, e) } else { (e, s) }
+            }
+            // no selection: the app draws the block (Out::block)
+            Mode::VisualBlock => {
+                let p = self.cur.min(n);
+                (p, p)
             }
             Mode::Cmdline => match self.inc {
                 Some((s, e)) => (s, e),
@@ -939,8 +998,8 @@ impl Vim {
 
     fn map_mode(&self) -> char {
         match self.mode {
-            Mode::Insert => 'i',
-            Mode::Visual | Mode::VisualLine => 'x',
+            Mode::Insert | Mode::Replace => 'i',
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock => 'x',
             Mode::Cmdline => '-',
             Mode::Normal => match self.pending.last() {
                 Some(Tok::Ch(c)) if "fFtTrq@\"mZ".contains(*c) => '-',
@@ -1060,6 +1119,7 @@ impl Vim {
         }
         match self.mode {
             Mode::Insert => self.insert_key(t, live),
+            Mode::Replace => self.replace_key(t),
             Mode::Cmdline => self.cmdline_key(t),
             _ => self.normal_key(t, live),
         }
@@ -1071,7 +1131,7 @@ impl Vim {
                     }
                 }
             }
-            Mode::Visual | Mode::VisualLine | Mode::Cmdline => self.dot_cap = None,
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock | Mode::Cmdline => self.dot_cap = None,
             _ => {}
         }
     }
@@ -1138,6 +1198,7 @@ impl Vim {
     }
 
     fn start_insert_nosnap(&mut self, p: usize) {
+        self.block_ins = None;
         self.dot_changed = true;
         self.mode = Mode::Insert;
         self.cur = p.min(self.b.len());
@@ -1146,6 +1207,10 @@ impl Vim {
     }
 
     fn leave_insert(&mut self) {
+        self.literal = false;
+        if let Some(bi) = self.block_ins.take() {
+            self.block_insert_rest(bi);
+        }
         self.mode = Mode::Normal;
         if self.undo.last().is_some_and(|(t, _)| *t == self.b) {
             self.undo.pop();
@@ -1156,6 +1221,31 @@ impl Vim {
             self.cur -= 1;
         }
         self.want_col = None;
+    }
+
+    /// Replace mode (R): typing overwrites, Backspace steps back.
+    fn replace_key(&mut self, t: Tok) {
+        use Tok::*;
+        let n = self.b.len();
+        let p = self.cur.min(n);
+        match t {
+            Esc | Ctrl('[') | Ctrl('c') => self.leave_insert(),
+            Ch(c) => {
+                if p < le(&self.b, p) {
+                    self.b[p] = c;
+                } else {
+                    self.b.insert(p, c);
+                }
+                self.cur = p + 1;
+            }
+            Cr | SCr => {
+                self.b.insert(p, '\n');
+                self.cur = p + 1;
+            }
+            Bs | Left => self.cur = p.saturating_sub(1).max(ls(&self.b, p)),
+            Right => self.cur = (p + 1).min(le(&self.b, p)),
+            _ => {}
+        }
     }
 
     fn ins_text(&mut self, cs: &[char]) {
@@ -1182,6 +1272,19 @@ impl Vim {
 
     fn insert_key(&mut self, t: Tok, live: bool) {
         use Tok::*;
+        if std::mem::take(&mut self.literal) {
+            match t {
+                Ch(c) => self.ins_text(&[c]),
+                Tab => self.ins_text(&['\t']),
+                Cr | SCr => self.ins_text(&['\n']),
+                _ => {}
+            }
+            return;
+        }
+        if t == Ctrl('v') {
+            self.literal = true;
+            return;
+        }
         match t {
             Esc | Ctrl('[') | Ctrl('c') => return self.leave_insert(),
             Cmd => return self.enter_cmdline(':', String::new()),
@@ -1276,8 +1379,8 @@ impl Vim {
     fn enter_cmdline(&mut self, kind: char, pre: String) {
         self.cmd_prev = match self.mode {
             Mode::Insert => Mode::Insert,
-            Mode::Visual | Mode::VisualLine if kind != ':' => self.mode,
-            Mode::Visual | Mode::VisualLine => {
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock if kind != ':' => self.mode,
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
                 self.last_visual = Some(self.visual_bounds());
                 Mode::Normal
             }
@@ -1289,6 +1392,7 @@ impl Vim {
         self.cmd_origin = self.cur;
         self.hist_pos = None;
         self.inc = None;
+        self.marks.clear();
     }
 
     fn cmdline_key(&mut self, t: Tok) {
@@ -1359,7 +1463,12 @@ impl Vim {
 
     fn incsearch(&mut self) {
         self.inc = None;
-        if self.cmd_kind == ':' || self.cmd.is_empty() {
+        self.marks.clear();
+        if self.cmd_kind == ':' {
+            self.marks = self.sub_preview();
+            return;
+        }
+        if self.cmd.is_empty() {
             return;
         }
         let pat = self.cmd.clone();
@@ -1492,7 +1601,7 @@ impl Vim {
     // ---- normal and visual mode ----
 
     fn normal_key(&mut self, t: Tok, live: bool) {
-        let visual = matches!(self.mode, Mode::Visual | Mode::VisualLine);
+        let visual = matches!(self.mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock);
         if matches!(t, Tok::Esc | Tok::Ctrl('[') | Tok::Ctrl('c')) {
             if !self.pending.is_empty() || visual {
                 self.pending.clear();
@@ -1538,6 +1647,298 @@ impl Vim {
         self.cur = clamp_normal(&self.b, self.cur);
     }
 
+    // ---- visual block ----
+
+    /// The block: first and last line, first column and end column (in chars), and whether it
+    /// reaches to the line ends (`$`, which keeps the wanted column at "end").
+    fn block_rect(&self) -> (usize, usize, usize, usize, bool) {
+        let n = self.b.len();
+        let (a, c) = (self.vstart.min(n), self.cur.min(n));
+        let (la, lc) = (line_no(&self.b, a), line_no(&self.b, c));
+        // on a short line the cursor's column is the one it wants (j / k keep it), as in Vim
+        let (ca, cc) = (a - ls(&self.b, a), self.want_col.filter(|&w| w != usize::MAX).unwrap_or(c - ls(&self.b, c)));
+        (la.min(lc), la.max(lc), ca.min(cc), ca.max(cc) + 1, self.want_col == Some(usize::MAX))
+    }
+
+    /// Each line's part of the block, (start, end) in chars; `to_end` stretches it to the line end.
+    fn block_spans(&self, to_end: bool) -> Vec<(usize, usize)> {
+        let (l0, l1, c0, c1, dollar) = self.block_rect();
+        (l0..=l1)
+            .map(|l| {
+                let s = line_start_n(&self.b, l);
+                let e = le(&self.b, s);
+                let a = (s + c0).min(e);
+                let b = if dollar || to_end { e } else { (s + c1).min(e) };
+                (a, b.max(a))
+            })
+            .collect()
+    }
+
+    fn block_text(&self, to_end: bool) -> String {
+        let lines: Vec<String> = self.block_spans(to_end).into_iter().map(|(a, b)| self.b[a..b].iter().collect()).collect();
+        lines.join("\n")
+    }
+
+    /// Takes the block out of the text (into `reg` unless it's None and `keep_reg`).
+    fn block_cut(&mut self, reg: Option<char>, to_end: bool, write: bool) {
+        let spans = self.block_spans(to_end);
+        self.snapshot();
+        if write {
+            let text = self.block_text(to_end);
+            self.yank_block = true;
+            self.write_reg(reg, text, false, false);
+            self.yank_block = false;
+        }
+        for &(a, b) in spans.iter().rev() {
+            self.b.drain(a..b);
+        }
+    }
+
+    /// The block's top left corner, as a position in the text.
+    fn block_corner(&self) -> usize {
+        let (l0, _, c0, ..) = self.block_rect();
+        let s = line_start_n(&self.b, l0);
+        (s + c0).min(le(&self.b, s))
+    }
+
+    /// Commands that work differently on a block; None: the usual visual command.
+    fn block_cmd(&mut self, c: Tok, rest: &[Tok], reg: Option<char>) -> Option<bool> {
+        use Tok::*;
+        let (l0, l1, c0, c1, dollar) = self.block_rect();
+        let corner = self.block_corner();
+        match c {
+            // the other corner on the same line
+            Ch('O') => {
+                let (a, p) = (self.vstart.min(self.b.len()), self.cur.min(self.b.len()));
+                let (sa, sp) = (ls(&self.b, a), ls(&self.b, p));
+                let (ca, cp) = (a - sa, p - sp);
+                let lim = |me: &Self, s: usize| le(&me.b, s).saturating_sub(1).max(s);
+                self.vstart = (sa + cp).min(lim(self, sa));
+                self.cur = (sp + ca).min(lim(self, sp));
+                self.want_col = None;
+            }
+            Ch('d') | Ch('x') | Del | Ch('D') | Ch('X') => {
+                let to_end = matches!(c, Ch('D') | Ch('X'));
+                self.block_cut(reg, to_end, true);
+                self.leave_visual();
+                self.cur = clamp_normal(&self.b, corner);
+            }
+            Ch('y') => {
+                let text = self.block_text(false);
+                self.yank_block = true;
+                self.write_reg(reg, text, false, true);
+                self.yank_block = false;
+                self.leave_visual();
+                self.cur = corner;
+            }
+            Ch('c') | Ch('s') | Ch('C') => {
+                let to_end = c == Ch('C');
+                self.block_cut(reg, to_end, true);
+                self.mode = Mode::Normal;
+                self.start_insert_nosnap(corner);
+                self.block_ins = Some(BlockIns { start: corner, l0, l1, col: c0, pad: false, dollar: dollar || to_end });
+            }
+            Ch('I') => {
+                self.mode = Mode::Normal;
+                self.start_insert(corner);
+                self.block_ins = Some(BlockIns { start: corner, l0, l1, col: c0, pad: false, dollar: false });
+            }
+            Ch('A') => {
+                self.mode = Mode::Normal;
+                self.snapshot();
+                let s = line_start_n(&self.b, l0);
+                let e = le(&self.b, s);
+                let at = if dollar {
+                    e
+                } else {
+                    if e - s < c1 {
+                        let pad = c1 - (e - s);
+                        self.b.splice(e..e, std::iter::repeat_n(' ', pad));
+                    }
+                    s + c1
+                };
+                self.start_insert_nosnap(at);
+                self.block_ins = Some(BlockIns { start: at, l0, l1, col: c1, pad: true, dollar });
+            }
+            Ch('r') => {
+                let Some(&x) = rest.first() else { return Some(false) };
+                if let Ch(ch) = x {
+                    let spans = self.block_spans(false);
+                    self.snapshot();
+                    for (a, b) in spans {
+                        for c in &mut self.b[a..b] {
+                            *c = ch;
+                        }
+                    }
+                }
+                self.leave_visual();
+                self.cur = corner;
+            }
+            Ch('~') | Ch('u') | Ch('U') => {
+                let Ch(op) = c else { unreachable!() };
+                let spans = self.block_spans(false);
+                self.snapshot();
+                for (a, b) in spans {
+                    for c in &mut self.b[a..b] {
+                        *c = case(*c, op);
+                    }
+                }
+                self.leave_visual();
+                self.cur = corner;
+            }
+            Ch('p') | Ch('P') => {
+                let r = self.read_reg(reg);
+                self.block_cut(None, false, c == Ch('p'));
+                self.leave_visual();
+                self.cur = corner;
+                if let Some(r) = r {
+                    if r.block {
+                        self.put_block(&r.text, 1, true);
+                    } else {
+                        let ins: Vec<char> = r.text.chars().collect();
+                        let len = ins.len();
+                        self.b.splice(corner..corner, ins);
+                        self.cur = (corner + len).saturating_sub(1);
+                    }
+                }
+            }
+            _ => return None,
+        }
+        Some(true)
+    }
+
+    /// Leaving insert mode after I / A / c on a block: the same text on its other lines.
+    fn block_insert_rest(&mut self, bi: BlockIns) {
+        let cur = self.cur.min(self.b.len());
+        if cur <= bi.start || line_no(&self.b, bi.start) != line_no(&self.b, cur) {
+            return;
+        }
+        let ins: Vec<char> = self.b[bi.start..cur].to_vec();
+        for l in (bi.l0 + 1..=bi.l1).rev() {
+            if l > last_line(&self.b) {
+                continue;
+            }
+            let s = line_start_n(&self.b, l);
+            let e = le(&self.b, s);
+            let at = if bi.dollar {
+                e
+            } else if e - s >= bi.col {
+                s + bi.col
+            } else if bi.pad {
+                self.b.splice(e..e, std::iter::repeat_n(' ', bi.col - (e - s)));
+                s + bi.col
+            } else {
+                continue;
+            };
+            self.b.splice(at..at, ins.iter().copied());
+        }
+    }
+
+    /// Puts a block's lines one under another, from the cursor's column (after it, unless
+    /// `before`), padding short lines and adding lines at the end as needed.
+    fn put_block(&mut self, text: &str, count: usize, before: bool) {
+        let p = self.cur.min(self.b.len());
+        let l0 = line_no(&self.b, p);
+        let col = p - ls(&self.b, p) + usize::from(!before);
+        for (i, line) in text.split('\n').enumerate() {
+            let l = l0 + i;
+            if l > last_line(&self.b) {
+                self.b.push('\n');
+            }
+            let s = line_start_n(&self.b, l);
+            let e = le(&self.b, s);
+            if e - s < col {
+                self.b.splice(e..e, std::iter::repeat_n(' ', col - (e - s)));
+            }
+            let ins: Vec<char> = line.repeat(count).chars().collect();
+            self.b.splice(s + col..s + col, ins);
+        }
+        self.cur = line_start_n(&self.b, l0) + col;
+    }
+
+    // ---- the system clipboard, terminal style ----
+
+    /// Ctrl+Shift+C: what is selected (visual modes, or a mouse selection while typing).
+    fn copy_selection(&mut self) {
+        let n = self.b.len();
+        let text: String = match self.mode {
+            Mode::Visual => {
+                let (s, e) = self.visual_bounds();
+                self.b[s.min(n)..(e + 1).min(n)].iter().collect()
+            }
+            Mode::VisualLine => {
+                let (s, e) = self.visual_bounds();
+                let mut t: String = self.b[s.min(n)..le(&self.b, e.min(n))].iter().collect();
+                t.push('\n');
+                t
+            }
+            Mode::VisualBlock => self.block_text(false),
+            Mode::Insert if self.ins_anchor != self.cur => {
+                let (a, c) = (self.ins_anchor.min(self.cur).min(n), self.ins_anchor.max(self.cur).min(n));
+                self.b[a..c].iter().collect()
+            }
+            _ => String::new(),
+        };
+        if !text.is_empty() {
+            self.effects.push(Effect::Copy(text));
+        }
+    }
+
+    /// Ctrl+Shift+V: the clipboard's text, typed in (insert), put before the cursor (normal),
+    /// over the selection (visual) or onto the command line.
+    fn paste_clipboard(&mut self) {
+        let Some(t) = self.clipboard.as_mut().and_then(|f| f()) else { return };
+        let t = t.replace("\r\n", "\n");
+        if t.is_empty() {
+            return;
+        }
+        let cs: Vec<char> = t.chars().collect();
+        let n = self.b.len();
+        match self.mode {
+            Mode::Insert => self.ins_text(&cs),
+            Mode::Replace => {
+                for c in cs {
+                    self.replace_key(Tok::Ch(c));
+                }
+            }
+            Mode::Cmdline => {
+                self.cmd.push_str(t.lines().next().unwrap_or(""));
+                self.incsearch();
+            }
+            Mode::Normal => {
+                self.snapshot();
+                let p = self.cur.min(n);
+                let len = cs.len();
+                self.b.splice(p..p, cs);
+                self.cur = (p + len).saturating_sub(1);
+            }
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
+                let (a, b) = match self.mode {
+                    Mode::VisualBlock => {
+                        let corner = self.block_corner();
+                        self.block_cut(None, false, false);
+                        (corner, corner)
+                    }
+                    Mode::VisualLine => {
+                        let (s, e) = self.visual_bounds();
+                        self.snapshot();
+                        (s, le(&self.b, e))
+                    }
+                    _ => {
+                        let (s, e) = self.visual_bounds();
+                        self.snapshot();
+                        (s, (e + 1).min(n))
+                    }
+                };
+                self.leave_visual();
+                self.b.drain(a..b);
+                let len = cs.len();
+                self.b.splice(a..a, cs);
+                self.cur = (a + len).saturating_sub(1);
+            }
+        }
+    }
+
     fn normal_cmd(&mut self, ks: &[Tok], live: bool) -> bool {
         use Tok::*;
         let Some(pre) = prefix(ks) else { return false };
@@ -1574,7 +1975,7 @@ impl Vim {
                     self.ui(a);
                 }
             }
-            Ctrl('v') => self.enter_visual(Mode::Visual),
+            Ctrl('v') => self.enter_visual(Mode::VisualBlock),
             Ctrl('g') => {
                 self.message = format!("{} lines, {} characters", last_line(&self.b) + 1, n);
             }
@@ -1602,7 +2003,7 @@ impl Vim {
                         let e = self.regs.entry(r.to_ascii_lowercase()).or_default();
                         e.text.push_str(&text);
                     } else {
-                        self.regs.insert(r, Reg { text, linewise: false });
+                        self.regs.insert(r, Reg { text, linewise: false, block: false });
                     }
                     self.regs_changed = true;
                 } else {
@@ -1684,6 +2085,12 @@ impl Vim {
             }
             Ch('v') => self.enter_visual(Mode::Visual),
             Ch('V') => self.enter_visual(Mode::VisualLine),
+            Ch('R') => {
+                self.snapshot();
+                self.dot_changed = true;
+                self.mode = Mode::Replace;
+                self.cur = p;
+            }
             Ch('x') => {
                 let e = le(&self.b, p);
                 self.apply_op('d', Range::Chars(p, (p + count).min(e)), pre.reg);
@@ -2134,12 +2541,17 @@ impl Vim {
         let (l0, l1) = (line_no(&self.b, s), line_no(&self.b, e));
         let sel = if lw { Range::Lines(l0, l1) } else { Range::Chars(s, (e + 1).min(n)) };
         let lines = Range::Lines(l0, l1);
+        if self.mode == Mode::VisualBlock {
+            if let Some(done) = self.block_cmd(c, rest, pre.reg) {
+                return done;
+            }
+        }
         match c {
             Ch('v') => {
-                if lw {
-                    self.mode = Mode::Visual
-                } else {
+                if self.mode == Mode::Visual {
                     self.leave_visual()
+                } else {
+                    self.mode = Mode::Visual
                 }
             }
             Ch('V') => {
@@ -2149,7 +2561,13 @@ impl Vim {
                     self.mode = Mode::VisualLine
                 }
             }
-            Ctrl('v') => self.mode = Mode::Visual,
+            Ctrl('v') => {
+                if self.mode == Mode::VisualBlock {
+                    self.leave_visual()
+                } else {
+                    self.mode = Mode::VisualBlock
+                }
+            }
             Ch('o') | Ch('O') => std::mem::swap(&mut self.vstart, &mut self.cur),
             Ch('d') | Ch('x') | Del => {
                 self.leave_visual();
@@ -2281,7 +2699,7 @@ impl Vim {
     // ---- editing ----
 
     fn write_reg(&mut self, reg: Option<char>, text: String, linewise: bool, yank: bool) {
-        let r = Reg { text, linewise };
+        let r = Reg { text, linewise, block: std::mem::take(&mut self.yank_block) };
         match reg {
             Some('_') => return,
             Some(c) if c.is_ascii_lowercase() => {
@@ -2324,13 +2742,13 @@ impl Vim {
                             return unnamed;
                         }
                         let linewise = t.ends_with('\n');
-                        return Some(Reg { text: t.trim_end_matches('\n').to_string(), linewise });
+                        return Some(Reg { text: t.trim_end_matches('\n').to_string(), linewise, block: false });
                     }
                 }
                 unnamed
             }
-            '/' => self.last_search.as_ref().map(|(p, _)| Reg { text: p.clone(), linewise: false }),
-            ':' => self.last_ex.as_ref().map(|t| Reg { text: t.clone(), linewise: false }),
+            '/' => self.last_search.as_ref().map(|(p, _)| Reg { text: p.clone(), linewise: false, block: false }),
+            ':' => self.last_ex.as_ref().map(|t| Reg { text: t.clone(), linewise: false, block: false }),
             c => self.regs.get(&c.to_ascii_lowercase()).cloned(),
         }
     }
@@ -2450,7 +2868,9 @@ impl Vim {
         }
         self.snapshot();
         let p = self.cur.min(self.b.len());
-        if r.linewise {
+        if r.block {
+            self.put_block(&r.text, count, before || self.b.get(p).is_none_or(|&c| c == '\n'));
+        } else if r.linewise {
             let block: Vec<char> = vec![r.text.as_str(); count].join("\n").chars().collect();
             if before {
                 let s = ls(&self.b, p);
@@ -2676,7 +3096,7 @@ impl Vim {
                 if self.mode == Mode::Insert {
                     self.leave_insert();
                 }
-                if matches!(self.mode, Mode::Visual | Mode::VisualLine) {
+                if matches!(self.mode, Mode::Visual | Mode::VisualLine | Mode::VisualBlock) {
                     self.leave_visual();
                 }
                 if self.mode == Mode::Cmdline {
@@ -2735,6 +3155,63 @@ impl Vim {
         }
     }
 
+    /// Where the `:s/pat/…` being typed matches, for a live preview of what it will replace.
+    fn sub_preview(&self) -> Vec<(usize, usize)> {
+        let line = self.cmd.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+        let (range, rest) = self.parse_range(line);
+        let rest = rest.trim_start();
+        let name_len = rest.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
+        let name = &rest[..name_len];
+        if name.is_empty() || !"substitute".starts_with(name) {
+            return Vec::new();
+        }
+        let mut it = rest[name_len..].chars();
+        let Some(delim) = it.next().filter(|c| !c.is_alphanumeric() && !c.is_whitespace()) else { return Vec::new() };
+        let parts = split_sub(it.as_str(), delim);
+        let pat = &parts[0];
+        let flags = parts.get(2).map(|s| s.as_str()).unwrap_or("");
+        let global = flags.contains('g');
+        let ic = if flags.contains('I') {
+            false
+        } else {
+            flags.contains('i')
+                || pat.contains("\\c")
+                || (self.opts.ignorecase && !(self.opts.smartcase && pat.chars().any(|c| c.is_uppercase())))
+        };
+        let wstart = pat.contains("\\<");
+        let wend = pat.contains("\\>");
+        let needle: Vec<char> = pat.replace("\\<", "").replace("\\>", "").replace("\\c", "").replace("\\C", "").chars().collect();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let low = |c: char| if ic { c.to_lowercase().next().unwrap_or(c) } else { c };
+        let is_kw = |c: char| c.is_alphanumeric() || c == '_';
+        let cur_line = line_no(&self.b, self.cur.min(self.b.len()));
+        let (l0, l1) = range.unwrap_or((cur_line, cur_line));
+        let k = needle.len();
+        let mut out = Vec::new();
+        for l in l0..=l1.min(last_line(&self.b)) {
+            let s = line_start_n(&self.b, l);
+            let line = &self.b[s..le(&self.b, s)];
+            let mut i = 0;
+            while i + k <= line.len() && out.len() < 5000 {
+                if line[i..i + k].iter().map(|&c| low(c)).eq(needle.iter().map(|&c| low(c)))
+                    && (!wstart || i == 0 || !is_kw(line[i - 1]))
+                    && (!wend || i + k >= line.len() || !is_kw(line[i + k]))
+                {
+                    out.push((s + i, s + i + k));
+                    if !global {
+                        break;
+                    }
+                    i += k;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        out
+    }
+
     fn substitute(&mut self, l0: usize, l1: usize, raw: &str) {
         let raw = raw.trim_start();
         let mut it = raw.chars();
@@ -2743,26 +3220,7 @@ impl Vim {
             self.message = "E35: No previous regular expression".into();
             return;
         };
-        let parts: Vec<String> = {
-            let mut v = vec![String::new()];
-            let mut esc = false;
-            for c in it {
-                if esc {
-                    if c != delim {
-                        v.last_mut().unwrap().push('\\');
-                    }
-                    v.last_mut().unwrap().push(c);
-                    esc = false;
-                } else if c == '\\' {
-                    esc = true;
-                } else if c == delim && v.len() < 3 {
-                    v.push(String::new());
-                } else {
-                    v.last_mut().unwrap().push(c);
-                }
-            }
-            v
-        };
+        let parts = split_sub(it.as_str(), delim);
         let pat = if parts[0].is_empty() { self.last_search.as_ref().map(|s| s.0.clone()).unwrap_or_default() } else { parts[0].clone() };
         if pat.is_empty() {
             self.message = "E35: No previous regular expression".into();
@@ -3213,6 +3671,28 @@ impl Vim {
     }
 }
 
+/// `pat/rep/flags` of a `:s` (after its delimiter), `\\delim` unescaped.
+fn split_sub(s: &str, delim: char) -> Vec<String> {
+    let mut v = vec![String::new()];
+    let mut esc = false;
+    for c in s.chars() {
+        if esc {
+            if c != delim {
+                v.last_mut().unwrap().push('\\');
+            }
+            v.last_mut().unwrap().push(c);
+            esc = false;
+        } else if c == '\\' {
+            esc = true;
+        } else if c == delim && v.len() < 3 {
+            v.push(String::new());
+        } else {
+            v.last_mut().unwrap().push(c);
+        }
+    }
+    v
+}
+
 fn case(c: char, op: char) -> char {
     match op {
         'u' => c.to_lowercase().next().unwrap_or(c),
@@ -3442,6 +3922,110 @@ mod tests {
             i += ch.len_utf8();
         }
         v
+    }
+
+    #[test]
+    fn visual_block() {
+        assert_eq!(run("abc\ndef\nghi", 0, &["C-v", "j", "l", "d"]).0, "c\nf\nghi");
+        assert_eq!(run("abc\ndef\nghi", 1, &["C-v", "j", "j", "r", "*"]).0, "a*c\nd*f\ng*i");
+        assert_eq!(run("abc\ndef\nghi", 0, &["C-v", "j", "I", "X", "Y", "Esc"]).0, "XYabc\nXYdef\nghi");
+        assert_eq!(run("ab\nlonger\nx", 0, &["C-v", "j", "j", "$", "A", "!", "Esc"]).0, "ab!\nlonger!\nx!");
+        // A pads short lines to the block's right edge
+        assert_eq!(run("abcd\nx", 1, &["C-v", "l", "j", "A", "|", "Esc"]).0, "abc|d\nx  |");
+        assert_eq!(run("abc\ndef", 0, &["C-v", "j", "y", "$", "p"]).0, "abca\ndefd");
+        assert_eq!(run("abc\ndef", 0, &["C-v", "j", "l", "c", "Z", "Esc"]).0, "Zc\nZf");
+        assert_eq!(run("abc\ndef", 0, &["C-v", "j", "l", "~"]).0, "ABc\nDEf");
+        // O: the other corner on the same line
+        let (_, at, m) = run("abc\ndef", 0, &["C-v", "j", "l", "O"]);
+        assert_eq!((at, m), (4, Mode::VisualBlock));
+        // v / V / Ctrl+V switch between the visual modes
+        assert_eq!(run("abc", 0, &["C-v", "v"]).2, Mode::Visual);
+        assert_eq!(run("abc", 0, &["v", "C-v"]).2, Mode::VisualBlock);
+        assert_eq!(run("abc", 0, &["C-v", "C-v"]).2, Mode::Normal);
+        // what the app draws: per line (lines down, first col, end col) from the cursor
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let (mut t, mut c, mut a) = ("abc\nd\nghi".to_string(), 0, 0);
+        key(&mut v, &mut t, &mut c, &mut a, "C-v");
+        key(&mut v, &mut t, &mut c, &mut a, "l");
+        key(&mut v, &mut t, &mut c, &mut a, "j");
+        let o = key(&mut v, &mut t, &mut c, &mut a, "j");
+        assert_eq!(o.marks, vec![(-2, -1, 1), (-1, -1, 0), (0, -1, 1)]);
+    }
+
+    #[test]
+    fn replace_mode() {
+        let (t, at, m) = run("abcd", 1, &["R", "X", "Y", "Esc"]);
+        assert_eq!((t.as_str(), at, m), ("aXYd", 2, Mode::Normal));
+        assert_eq!(run("ab", 1, &["R", "X", "Y", "Z", "Esc"]).0, "aXYZ");
+        assert_eq!(run("abcd", 0, &["R", "X", "Y", "Esc", "u"]).0, "abcd");
+    }
+
+    #[test]
+    fn dd_on_an_empty_line() {
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let (mut t, mut c, mut a) = ("a\n\nb".to_string(), 2, 2);
+        key(&mut v, &mut t, &mut c, &mut a, "d");
+        let o = key(&mut v, &mut t, &mut c, &mut a, "d");
+        // like Vim: the unnamed register gets the (empty) line, the system clipboard doesn't
+        // (only with `set clipboard=unnamedplus`)
+        assert_eq!(t, "a\nb");
+        assert!(o.effects.is_empty());
+    }
+
+    #[test]
+    fn substitute_preview() {
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let (mut t, mut c, mut a) = ("add\nbad dd".to_string(), 0, 0);
+        let mut o = key(&mut v, &mut t, &mut c, &mut a, ":");
+        for k in ["%", "s", "/", "d"] {
+            o = key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        // without g: the first on each line
+        assert_eq!(o.marks, vec![(0, 1, 2), (1, 2, 3)]);
+        for k in ["/", "a", "/", "g"] {
+            o = key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        assert_eq!(o.marks.len(), 5);
+        o = key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert!(o.marks.is_empty());
+        assert_eq!(t, "aaa\nbaa aa");
+        assert_eq!(o.anchor, o.cursor);
+    }
+
+    #[test]
+    fn terminal_style_copy_and_paste() {
+        let clip = std::rc::Rc::new(std::cell::RefCell::new(String::from("XY")));
+        let mut v = Vim::default();
+        let c2 = clip.clone();
+        v.clipboard = Some(Box::new(move || Some(c2.borrow().clone())));
+        v.mode = Mode::Normal;
+        let t = "hello world";
+        // normal: before the cursor
+        let o = v.key(t, "V", 6, 6, true, true, false);
+        assert_eq!(o.text, "hello XYworld");
+        // visual: copies the selection (the effect), Ctrl+V alone is visual block
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let o = v.key(t, "v", 0, 0, false, false, false);
+        let o = v.key(&o.text, "e", o.cursor, o.anchor, false, false, false);
+        let o = v.key(&o.text, "C", o.cursor, o.anchor, true, true, false);
+        assert_eq!(o.effects, vec![Effect::Copy("hello".into())]);
+        let o = v.key(&o.text, "\u{1b}", o.cursor, o.anchor, false, false, false);
+        let o = v.key(&o.text, "v", o.cursor, o.anchor, true, false, false);
+        assert_eq!(o.mode, Mode::VisualBlock);
+        // insert: Ctrl+V types the next key as it is, Ctrl+Shift+V pastes
+        let mut v = Vim::default();
+        let c3 = clip.clone();
+        v.clipboard = Some(Box::new(move || Some(c3.borrow().clone())));
+        let o = v.key("ab", "v", 1, 1, true, true, false);
+        assert_eq!((o.text.as_str(), o.cursor), ("aXYb", 3));
+        let o = v.key("ab", "v", 1, 1, true, false, false);
+        assert!(o.handled);
+        let o = v.key(&o.text, "\t", 1, 1, false, false, false);
+        assert_eq!(o.text, "a\tb");
     }
 
     #[test]

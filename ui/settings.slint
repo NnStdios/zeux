@@ -2,8 +2,8 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret } from "components.slint";
+import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret, VimMarks } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -1367,10 +1367,38 @@ component CursorPage inherits VerticalLayout {
                 title: "Rounded corners";
                 Toggle { checked: Caret.rounded; toggled(on) => { Caret.rounded = on; AppState.caret-changed(); } }
             }
+            if Caret.rounded: SettingRow {
+                title: "Corner radius";
+                desc: "Up to half the caret's width or height (a line caret is thin: it rounds only so far).";
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.radius / 1px;
+                    soft-min: 0; soft-max: 10; hard-min: 0; hard-max: 40; step: 0.5; decimals: 1; unit: "px";
+                    changed(v) => { Caret.radius = v * 1px; AppState.caret-changed(); }
+                }
+            }
             Divider { }
             SettingRow {
                 title: "Glow";
                 Toggle { checked: Caret.glow; toggled(on) => { Caret.glow = on; AppState.caret-changed(); } }
+            }
+            if Caret.glow: SettingRow {
+                title: "Glow size";
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.glow-size / 1px;
+                    soft-min: 1; soft-max: 40; hard-min: 0; hard-max: 200; unit: "px";
+                    changed(v) => { Caret.glow-size = v * 1px; AppState.caret-changed(); }
+                }
+            }
+            if Caret.glow: SettingRow {
+                title: "Glow strength";
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.glow-strength * 100;
+                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                    changed(v) => { Caret.glow-strength = v / 100; AppState.caret-changed(); }
+                }
             }
         }
     }
@@ -2039,14 +2067,15 @@ component AboutPage inherits VerticalLayout {
 }
 
 // Pinned at the bottom of the Cursor page: a real text box to try the caret in, whatever is
-// scrolled into view. Mode buttons show each vim mode's look; Demo makes it jump around.
+// scrolled into view. Mode buttons show each vim mode's look; Demo (on at first) moves it
+// around on its own, through vim's modes when vim is on, without taking the keyboard.
 component CursorTestBar inherits Rectangle {
     // the shape shown: the chips pick one; with vim on, vim's own mode wins as you type
     property <string> mode: "insert";
     property <string> cmdline;
-    property <bool> demo;
+    property <[VimMark]> marks;
+    property <bool> demo: true;
     property <int> step;
-    property <[int]> spots: [4, 61, 19, 120, 0, 44, 140, 9, 88, 33];
     callback leave();
     border-radius: Theme.r-lg;
     background: Theme.popup;
@@ -2056,21 +2085,57 @@ component CursorTestBar inherits Rectangle {
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.shadow;
     height: tl.preferred-height;
-    Timer {
-        interval: 900ms;
+    // vim on or off restarts it
+    changed vim => { root.restart(); }
+    property <bool> vim: AppState.vim-enabled;
+    function restart() {
+        root.step = 0;
+        root.mode = "insert";
+        root.cmdline = "";
+        demo-timer.interval = 50ms;
+        demo-timer.stop();
+        demo-timer.start();
+    }
+    demo-timer := Timer {
+        interval: 300ms;
         running: root.demo;
         triggered => {
-            root.step = mod(root.step + 1, root.spots.length);
-            let at = min(root.spots[root.step], box.text.character-count);
-            box.set-selection-offsets(at, at);
-            if (!box.has-focus) {
-                box.focus();
+            let d = AppState.cursor-demo(root.step, AppState.vim-enabled);
+            root.step += 1;
+            if (d.text != "") {
+                box.text = d.text;
+                box.set-selection-offsets(0, 0);
+                if (!AppState.vim-enabled) {
+                    root.mode = "insert";
+                }
+            } else if (d.key != "") {
+                root.feed(d.key, d.ctrl);
+            } else {
+                box.set-selection-offsets(d.anchor, d.cursor);
             }
+            caret.wake();
+            self.interval = d.ms * 1ms;
         }
     }
     function apply(r: VimResult) {
         root.mode = r.mode;
         root.cmdline = r.cmdline;
+        root.marks = r.marks;
+    }
+    // a key through the test box's vim; what vim leaves to the field (typing) is typed here
+    function feed(k: string, ctrl: bool) {
+        let r = AppState.vim-key-test(box.text, k, box.cursor-position-byte-offset, box.anchor-position-byte-offset, ctrl, false, false);
+        root.apply(r);
+        if (r.handled) {
+            if (r.text != box.text) {
+                box.text = r.text;
+            }
+            box.set-selection-offsets(r.anchor, r.cursor);
+        } else if (!ctrl && k != Key.Escape) {
+            let at = box.cursor-position-byte-offset;
+            box.text = AppState.text-insert(box.text, at, k);
+            box.set-selection-offsets(at + k.character-count, at + k.character-count);
+        }
     }
     tl := VerticalLayout {
         padding: 12px;
@@ -2109,6 +2174,7 @@ component CursorTestBar inherits Rectangle {
                 mta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
+                        root.demo = false;
                         root.mode = m;
                         box.focus();
                     }
@@ -2126,7 +2192,9 @@ component CursorTestBar inherits Rectangle {
                 checked: root.demo;
                 toggled(on) => {
                     root.demo = on;
-                    box.focus();
+                    if (on) {
+                        root.restart();
+                    }
                 }
             }
         }
@@ -2141,6 +2209,19 @@ component CursorTestBar inherits Rectangle {
             // keeps the caret's line in view as lines are added
             property <length> scroll: max(0px, root.cy + self.line-h + 10px - self.height);
             animate scroll { duration: Theme.anim; easing: Motion.ease; }
+            VimMarks {
+                x: box.x;
+                y: box.y;
+                width: box.width;
+                height: box.height;
+                visible: AppState.vim-enabled && (root.mode == "visual-block" || root.mode == "command");
+                marks: root.marks;
+                cx: root.cx;
+                cy: root.cy;
+                font-size: box.font-size;
+                font-family: box.font-family;
+                tint: root.mode == "command" ? Theme.warning.with-alpha(0.42) : Theme.selection(Theme.accent);
+            }
             box := TextInput {
                 x: 12px;
                 y: 10px - frame.scroll;
@@ -2153,12 +2234,19 @@ component CursorTestBar inherits Rectangle {
                 wrap: word-wrap;
                 text-cursor-width: 0px; // drawn by SmoothCaret
                 selection-background-color: Theme.selection(Theme.accent);
+                // you took over: the demo stops
+                changed has-focus => {
+                    if (self.has-focus) {
+                        root.demo = false;
+                    }
+                }
                 cursor-position-changed(pos) => {
                     caret.wake();
                     root.cx = pos.x;
                     root.cy = pos.y;
                 }
                 key-pressed(e) => {
+                    root.demo = false;
                     if (!AppState.vim-enabled) {
                         // Esc leaves the box (a second one closes Settings)
                         if (e.text == Key.Escape) {
@@ -2190,7 +2278,8 @@ component CursorTestBar inherits Rectangle {
                 target-y: box.y + root.cy;
                 line-height: box.font-metrics.ascent - box.font-metrics.descent;
                 char-width: box.font-size * 0.6;
-                active: box.has-focus && (!box.has-selection || root.mode == "visual" || root.mode == "visual-line");
+                focused: box.has-focus || root.demo;
+                shown: !box.has-selection || root.mode == "visual" || root.mode == "visual-line";
                 mode: root.mode;
                 glyph: AppState.char-at(box.text, box.cursor-position-byte-offset);
                 glyph-size: box.font-size;
@@ -2254,6 +2343,8 @@ export component SettingsView inherits Glass {
         Rectangle {
             width: root.width - 250px;
             sfl := Flickable {
+                // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+                mouse-drag-pan-enabled: false;
                 VerticalLayout {
                     width: sfl.width;
                     padding: 36px;

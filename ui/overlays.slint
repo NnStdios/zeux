@@ -763,7 +763,8 @@ export component Toast inherits Rectangle {
     property <bool> shown;
     changed tick => {
         self.shown = true;
-        hide.restart();
+        hide.stop();
+        hide.start();
     }
     hide := Timer {
         interval: 2600ms;
@@ -783,6 +784,8 @@ export component Toast inherits Rectangle {
     drop-shadow-color: #00000066;
     opacity: root.shown ? 1 : 0;
     animate opacity { duration: Theme.anim-slow; easing: Motion.ease; }
+    // not in the snapshot an xray dialog keeps of the app (it stayed there, stuck)
+    visible: !Theme.capturing;
     tl := Text {
         text: AppState.toast;
         color: Theme.text;

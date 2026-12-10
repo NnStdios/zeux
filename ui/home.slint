@@ -229,6 +229,8 @@ component FavCard inherits Rectangle {
 export component HomeDashboard inherits Glass {
     clip: true;
     hfl := Flickable {
+        // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+        mouse-drag-pan-enabled: false;
         VerticalLayout {
             width: hfl.width;
             padding: 28px;

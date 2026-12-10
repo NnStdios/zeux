@@ -2,8 +2,8 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, Reaction, Member, GifItem } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret } from "components.slint";
+import { AppState, Message, Reaction, Member, GifItem, VimMark } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, VimMarks } from "components.slint";
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -532,6 +532,8 @@ export component EmojiPicker inherits Glass {
             text: AppState.emoji-categories.length > 0 ? AppState.emoji-categories[AppState.emoji-category].name : "";
         }
         Flickable {
+            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+            mouse-drag-pan-enabled: false;
             vertical-stretch: 1;
             content-height: ceil(AppState.emoji-categories[AppState.emoji-category].emojis.length / 9) * 40px;
             for e[i] in AppState.emoji-categories[AppState.emoji-category].emojis: Rectangle {
@@ -579,6 +581,8 @@ export component GifPicker inherits Glass {
             Chip { text: "Stickers"; tone: Theme.text-muted; }
         }
         Flickable {
+            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+            mouse-drag-pan-enabled: false;
             vertical-stretch: 1;
             content-height: ceil(AppState.gifs.length / 3) * 104px;
             for g[i] in AppState.gifs: Rectangle {
@@ -791,6 +795,8 @@ export component ChatPanel inherits Glass {
     }
     property <length> caret-x;
     property <length> caret-y;
+    // vim's visual block / the `:s` preview (VimMarks)
+    property <[VimMark]> vim-marks;
     // Space above a chat shorter than the view. Set from a changed handler: a direct binding
     // would loop (the gap is part of the list's content height).
     property <length> list-gap;
@@ -1181,6 +1187,19 @@ export component ChatPanel inherits Glass {
                             clip: true;
                             // keeps the caret's line in view
                             property <length> scroll: max(0px, min(self.want - self.height, root.caret-y + self.line-h + 8px - self.height));
+                            VimMarks {
+                                x: input.x;
+                                y: input.y;
+                                width: input.width;
+                                height: input.height;
+                                visible: AppState.vim-enabled && (AppState.vim-mode == "visual-block" || AppState.vim-mode == "command");
+                                marks: root.vim-marks;
+                                cx: root.caret-x;
+                                cy: root.caret-y;
+                                font-size: input.font-size;
+                                font-family: Theme.font-family;
+                                tint: AppState.vim-mode == "command" ? Theme.warning.with-alpha(0.42) : Theme.selection(root.pc);
+                            }
                             input := TextInput {
                                 x: 6px;
                                 y: 8px - box.scroll;
@@ -1224,11 +1243,13 @@ export component ChatPanel inherits Glass {
                                     AppState.vim-pending = r.pending;
                                     AppState.vim-cmdline = r.cmdline;
                                     AppState.vim-recording = r.recording;
+                                    root.vim-marks = r.marks;
                                     if (r.message != "" || r.handled) {
                                         AppState.vim-message = r.message;
                                     }
                                     if (r.wait) {
-                                        map-timer.restart();
+                                        map-timer.stop();
+                                        map-timer.start();
                                     } else {
                                         map-timer.stop();
                                     }
@@ -1270,8 +1291,9 @@ export component ChatPanel inherits Glass {
                                 line-height: input.font-metrics.ascent - input.font-metrics.descent;
                                 char-width: input.font-size * 0.58;
                                 // a selection hides it, except vim's visual modes (the caret is vim's cursor)
-                                active: input.has-focus && (!input.has-selection
-                                    || (AppState.vim-enabled && (AppState.vim-mode == "visual" || AppState.vim-mode == "visual-line")));
+                                focused: input.has-focus;
+                                shown: (!input.has-selection
+                                    || (AppState.vim-enabled && (AppState.vim-mode == "visual" || AppState.vim-mode == "visual-line" || AppState.vim-mode == "visual-block")));
                                 mode: AppState.vim-enabled ? AppState.vim-mode : "insert";
                                 tint: root.pc;
                                 glyph: AppState.char-at(input.text, input.cursor-position-byte-offset);
@@ -1347,7 +1369,7 @@ export component ChatPanel inherits Glass {
                 spacing: 8px;
                 if AppState.vim-enabled: Text {
                     property <string> m: AppState.vim-mode;
-                    text: self.m == "insert" ? "-- INSERT --" : self.m == "visual" ? "-- VISUAL --" : self.m == "visual-line" ? "-- VISUAL LINE --" : self.m == "command" ? "" : "NORMAL";
+                    text: self.m == "insert" ? "-- INSERT --" : self.m == "visual" ? "-- VISUAL --" : self.m == "visual-line" ? "-- VISUAL LINE --" : self.m == "visual-block" ? "-- VISUAL BLOCK --" : self.m == "replace" ? "-- REPLACE --" : self.m == "command" ? "" : "NORMAL";
                     color: self.m == "insert" ? Theme.text-faint : root.pc;
                     font-size: 11px;
                     font-weight: 700;

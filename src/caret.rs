@@ -218,6 +218,8 @@ struct Settings {
     taper: f32,
     max_len: f32,
     rounded: bool,
+    /// the corner radius when rounded, px (up to half the caret's width or height)
+    radius: f32,
     /// short moves (typing, h / l) take their own time; off: the same as any move
     short_override: bool,
     /// "spring" (Neovide), or an ease-out curve: "expo", "quart", "cubic", "sine", "linear"
@@ -243,6 +245,7 @@ fn settings(ui: &AppWindow) -> Settings {
         taper: c.get_taper().clamp(0.0, 1.0),
         max_len: c.get_smear_max().max(0.0),
         rounded: c.get_rounded(),
+        radius: c.get_radius().max(0.0),
         short_override: c.get_short_override(),
         easing: c.get_easing().to_string(),
         vfx: if anims { c.get_vfx().to_string() } else { "none".into() },
@@ -560,7 +563,7 @@ fn publish(ui: &AppWindow, st: &Settings) {
             fx.set_y2(c[2].y);
             fx.set_x3(c[3].x);
             fx.set_y3(c[3].y);
-            let r = if st.rounded { (s.ts.x.min(s.ts.y) / 4.0).min(3.0) } else { 0.0 };
+            let r = if st.rounded { st.radius.min(s.ts.x.min(s.ts.y) / 2.0) } else { 0.0 };
             fx.set_quad_path(quad_path(&c, r).into());
         }
         fx.set_moving(s.moving);
@@ -619,6 +622,7 @@ mod tests {
             taper: 0.0,
             max_len: 0.0,
             rounded: true,
+            radius: 3.0,
             short_override: true,
             easing: "spring".into(),
             vfx: "none".into(),
