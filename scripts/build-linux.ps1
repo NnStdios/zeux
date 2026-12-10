@@ -1,5 +1,5 @@
 # Build Zeux for Linux (x86_64) on Windows, no Linux machine needed. Produces
-# dist\zeux-linux-x86_64.tar.gz with zeux (one binary), the themes and a README.
+# dist\zeux-linux-x86_64.tar.gz with zeux (one binary), the themes, the bundled font and a README.
 #
 # Needs: the Rust target (rustup target add x86_64-unknown-linux-gnu), zig on PATH
 # (https://ziglang.org) and python. scripts\zig\zigcc.py makes `zig cc` the linker, aimed at
@@ -16,6 +16,6 @@ cargo build --release --locked --target x86_64-unknown-linux-gnu --bin zeux
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 New-Item -ItemType Directory -Force dist | Out-Null
 # A tar made here must mark `zeux` executable itself (Windows files have no such bit).
-python -I (Join-Path $PSScriptRoot "package-linux.py") target\x86_64-unknown-linux-gnu\release\zeux themes dist\zeux-linux-x86_64.tar.gz
+python -I (Join-Path $PSScriptRoot "package-linux.py") target\x86_64-unknown-linux-gnu\release\zeux themes dist\zeux-linux-x86_64.tar.gz fonts\bundled
 if ($LASTEXITCODE -ne 0) { throw "packaging failed" }
 Write-Host "Done: dist\zeux-linux-x86_64.tar.gz"

@@ -15,4 +15,10 @@ cargo build --release --locked
 mkdir -p dist/zeux-linux
 cp target/release/zeux dist/zeux-linux/
 cp -r themes dist/zeux-linux/
+# the bundled font (scripts/build-font.sh); without it Zeux uses the system fonts
+if [ -f fonts/bundled/family.txt ]; then
+  rm -rf dist/zeux-linux/fonts && cp -r fonts/bundled dist/zeux-linux/fonts
+else
+  echo "note: no bundled font, run scripts/build-font.sh first (Zeux falls back to system fonts)" >&2
+fi
 echo "Done: dist/zeux-linux/zeux"

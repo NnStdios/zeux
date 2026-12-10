@@ -907,7 +907,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         if let Some(f) = &th.font {
             follow_system_font(ui, f == "system");
             if f != "system" {
-                t.set_font_family(f.as_str().into());
+                let f = if f == theme::LEGACY_FONT { theme::default_font() } else { f.as_str() };
+                t.set_font_family(f.into());
             }
         }
         if let Some(v) = th.font_size {

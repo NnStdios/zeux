@@ -2,3 +2,5 @@
 /dist
 *.png
 !docs/**/*.png
+/fonts/bundled
+/fonts/.venv

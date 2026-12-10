@@ -1,7 +1,9 @@
-"""Packs the Linux build: zeux-linux/{zeux (mode 755), themes/, README.txt} into a .tar.gz."""
+"""Packs the Linux build: zeux-linux/{zeux (mode 755), themes/, fonts/, README.txt} into a .tar.gz.
+fonts/ is the bundled font (fonts/bundled, from scripts/build-font.*), left out if it wasn't built."""
 import io, os, sys, tarfile, time
 
 binary, themes, out = sys.argv[1:4]
+fonts = sys.argv[4] if len(sys.argv) > 4 else None
 README = """Zeux (UI prototype, mock data) for Linux x86_64
 
 Run:   ./zeux
@@ -36,4 +38,9 @@ with tarfile.open(out, "w:gz") as tar:
             p = os.path.join(root, f)
             rel = os.path.relpath(p, os.path.dirname(themes.rstrip("/\\")) or ".").replace("\\", "/")
             add(tar, "zeux-linux/" + rel, path=p)
+    if fonts and os.path.isfile(os.path.join(fonts, "family.txt")):
+        for f in sorted(os.listdir(fonts)):
+            add(tar, "zeux-linux/fonts/" + f, path=os.path.join(fonts, f))
+    else:
+        print("note: no bundled font (scripts/build-font.*), the package uses system fonts")
 print("packed", out, os.path.getsize(out), "bytes")

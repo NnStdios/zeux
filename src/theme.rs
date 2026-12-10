@@ -391,10 +391,17 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     }
 }
 
+/// The UI font when nothing else is chosen: the bundled Maple Mono (src/fonts.rs), else the
+/// platform's usual one.
 pub fn default_font() -> &'static str {
-    if cfg!(windows) { "Segoe UI" } else { "Inter" }
+    crate::fonts::family().unwrap_or(LEGACY_FONT)
 }
 
+/// The font for code and the message box when the theme names none.
 pub fn default_mono() -> &'static str {
-    if cfg!(windows) { "Cascadia Mono" } else { "JetBrains Mono" }
+    crate::fonts::family().unwrap_or(if cfg!(windows) { "Cascadia Mono" } else { "JetBrains Mono" })
 }
+
+/// The default UI font before the bundled one. Saved settings hold the font in use, so a saved
+/// one equal to this was most likely never picked: it becomes the new default.
+pub const LEGACY_FONT: &str = if cfg!(windows) { "Segoe UI" } else { "Inter" };

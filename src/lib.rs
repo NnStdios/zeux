@@ -5,6 +5,7 @@
 mod backdrop;
 mod caret;
 mod features;
+mod fonts;
 mod images;
 pub mod launch;
 mod material;
@@ -543,6 +544,7 @@ pub extern "C" fn zeux_run(launch: &Launch) {
 
 /// Runs the app until its window closes.
 pub fn run(launch: Launch) {
+    fonts::install();
     let t0 = Instant::now();
     let t_entry = splash::process_age_ms();
     let bench = std::env::var("ZEUX_BENCH").ok();
@@ -860,6 +862,11 @@ fn scan_system_fonts(weak: slint::Weak<AppWindow>) {
         let mut fams: Vec<String> = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
         fams.sort_by_key(|a| a.to_lowercase());
         fams.dedup();
+        // the bundled font first (it isn't installed, so the system doesn't list it)
+        if let Some(f) = fonts::family() {
+            fams.retain(|x| x != f);
+            fams.insert(0, f.to_string());
+        }
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let s = st(&ui);
             s.set_font_count(fams.len() as i32);

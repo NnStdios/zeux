@@ -1,0 +1,4 @@
+[submodule "fonts/maple-font"]
+	path = fonts/maple-font
+	url = https://github.com/nnra6864/maple-font
+	shallow = true

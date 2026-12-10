@@ -14,7 +14,9 @@ Potreban je Rust (stable, https://rustup.rs).
 ```powershell
 cargo run --release
 ```
-Za pakovanje u `dist\zeux-windows\` (`zeux.exe`, `zeux_ui.dll` i teme): `scripts\build-windows.ps1`. Na Windowsu `zeux.exe` i `zeux_ui.dll` moraju biti u istom folderu (vidi „Brz start“).
+Za pakovanje u `dist\zeux-windows\` (`zeux.exe`, `zeux_ui.dll`, teme i font): `scripts\build-windows.ps1`.
+
+**Font**: podrazumevani font je Maple Mono, izgrađen iz submodula `fonts/maple-font` (fork sa podešavanjima u njegovom `config.json`). `git submodule update --init --depth 1`, pa `scripts\build-font.ps1` (ili `scripts/build-font.sh` na Linuxu; `-Cjk` / `--cjk` dodaje kineske glifove, fajlovi su tada mnogo veći). Treba Python 3.10+ (ili `uv`); paketi za build idu u `fonts/.venv`. Rezultat je `fonts/bundled/` (TTF-ovi, licenca i `family.txt`), koji build skripte kopiraju u `fonts/` pored programa. Fontovi se ne ugrađuju u binary: Zeux ih pri startu prijavi Slint-u (`SLINT_FONT_PATH`, `src/fonts.rs`). Bez tog foldera radi sa sistemskim fontovima kao ranije. Na Windowsu `zeux.exe` i `zeux_ui.dll` moraju biti u istom folderu (vidi „Brz start“).
 
 **Linux**, sa Windowsa (za slanje nekome): potrebni su `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) u PATH-u i python.
 ```powershell
@@ -70,7 +72,7 @@ Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza. Pozadina proz
 - Protokol dugmad na railu su **filteri** (toggle, više odjednom). Otvaranje sobe ih ne menja; rail uvek pokazuje sve servere, a filter ih samo sužava.
 - **Share settings**: tema, kursor, vim + makroi i raspored kao jedan kod (`ZEUX1....`), sa izborom šta ide u kod.
 - **Izgled → Title bar**: Zeux (svoj) ili System (sistemski okvir), na svim platformama. Prevlačenje prozora za title bar može da se isključi (za tiling WM).
-- **Izgled → Font → Use the system font**: prati font sistema i njegove promene (Windows, KDE, GNOME, fontconfig).
+- **Font**: podrazumevano ugrađeni Maple Mono (i za UI i za kod). **Izgled → Font → Use the system font** umesto njega prati font sistema i njegove promene (Windows, KDE, GNOME, fontconfig); lista fontova ga drži na vrhu.
 - Kratak chat stoji pri dnu, uz polje za poruku.
 
 Sva podešavanja se pamte u `prefs.txt` (`%LOCALAPPDATA%\Zeux`, odnosno `~/.config/zeux`). Testovi: `cargo test --lib` (vim, prefs, kursor).
@@ -126,6 +128,7 @@ src/
   prefs.rs       zapamćena podešavanja, share kodovi, Cursor Smith uvoz
   caret.rs       kretanje i deformacija kursora (opruge, kao Cursor Smith)
   backdrop.rs    zamagljeni popoveri (snimak prozora + blur)
+  fonts.rs       ugrađeni font (Maple Mono iz fonts/bundled)
   sysfont.rs     sistemski font i praćenje promena
   features.rs    filteri, panovi, profili, slike, podešavanja
   mock.rs        mock podaci (zameniti backend-om)

@@ -8,4 +8,11 @@ if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 New-Item -ItemType Directory -Force dist\zeux-windows | Out-Null
 Copy-Item target\release\zeux.exe, target\release\zeux_ui.dll dist\zeux-windows\ -Force
 Copy-Item themes dist\zeux-windows\ -Recurse -Force
+# the bundled font (scripts\build-font.ps1); without it Zeux uses the system fonts
+if (Test-Path fonts\bundled\family.txt) {
+    if (Test-Path dist\zeux-windows\fonts) { Remove-Item dist\zeux-windows\fonts -Recurse -Force }
+    Copy-Item fonts\bundled dist\zeux-windows\fonts -Recurse -Force
+} else {
+    Write-Warning "no bundled font: run scripts\build-font.ps1 first (Zeux falls back to system fonts)"
+}
 Write-Host "Done: dist\zeux-windows\zeux.exe (+ zeux_ui.dll)"
