@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Plugin, Account, Profile, ThemePreset, Macro } from "state.slint";
+import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, Segmented, SearchField, Kbd, SmoothCaret } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
@@ -88,6 +88,33 @@ component FakeSelect inherits Rectangle {
 }
 
 // ---------------- Accounts and profiles ----------------
+component Options inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in property <string> value;
+    callback picked(string);
+    spacing: 4px;
+    alignment: end;
+    for o[i] in root.options: Rectangle {
+        width: ot.preferred-width + 20px;
+        height: 28px;
+        border-radius: Theme.r-sm;
+        background: o == root.value ? Theme.accent.with-alpha(0.2) : ota.has-hover ? Theme.hover-strong : Theme.hover;
+        border-width: 1px;
+        border-color: o == root.value ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        ot := Text {
+            text: root.labels.length > i ? root.labels[i] : o;
+            color: o == root.value ? Theme.accent : Theme.text-muted;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+        }
+        ota := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(o); }
+        }
+    }
+}
+
 component AccountsPage inherits VerticalLayout {
     spacing: 18px;
     PageTitle {
@@ -432,27 +459,60 @@ component AppearancePage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
-                title: "Popover blur";
-                desc: Theme.popup-blur > 0 ? "Settings, menus and cards blur the app behind them (\{round(Theme.popup-blur)} px)." : "Off: popovers are solid.";
-                FSlider {
-                    width: 240px;
-                    value: Theme.popup-blur / 60;
-                    changed(v) => {
-                        Theme.popup-blur = round(v * 60);
-                        AppState.theme-touched("popup_blur");
+                title: "Popovers";
+                desc: Theme.popup-style == "xray" ? "Xray: settings, menus and cards show the window's own background, not the app. Live and free. Behind Settings the app steps aside, so you see through the window."
+                    : Theme.popup-style == "blur" ? "Blur: a blurred snapshot of the app. Not live (it is taken when a popover opens) and it costs a little each time."
+                    : "Solid: the app itself shows under the tint.";
+                Options {
+                    options: ["xray", "blur", "solid"];
+                    labels: ["Xray", "Blur", "Solid"];
+                    value: Theme.popup-style;
+                    picked(v) => {
+                        Theme.popup-style = v;
+                        AppState.theme-touched("popup_style");
                     }
                 }
             }
             Divider { }
             SettingRow {
-                title: "Popover opacity";
-                desc: "\{round(Theme.popup-alpha * 100)} %. Lower shows more of the blur.";
+                title: "Popover tint";
+                desc: Theme.popup-alpha < 0.01 ? "None: only the edge marks the popover." : "\{round(Theme.popup-alpha * 100)} % of the popover color over what is behind.";
                 FSlider {
                     width: 240px;
                     value: Theme.popup-alpha;
                     changed(v) => {
-                        Theme.popup-alpha = max(0.2, v);
+                        Theme.popup-alpha = v < 0.02 ? 0 : v;
                         AppState.theme-touched("popup_alpha");
+                    }
+                }
+            }
+            if Theme.popup-style == "blur": VerticalLayout {
+                Divider { }
+                SettingRow {
+                    title: "Blur size";
+                    desc: "\{round(Theme.popup-blur)} px";
+                    FSlider {
+                        width: 240px;
+                        value: Theme.popup-blur / 80;
+                        changed(v) => {
+                            Theme.popup-blur = round(v * 80);
+                            AppState.theme-touched("popup_blur");
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Blur passes";
+                    desc: Theme.popup-blur-passes + (Theme.popup-blur-passes == 1 ? " pass: boxy." : " passes. More is smoother.");
+                    FSlider {
+                        width: 240px;
+                        value: (Theme.popup-blur-passes - 1) / 5;
+                        changed(v) => {
+                            if (round(1 + v * 5) != Theme.popup-blur-passes) {
+                                Theme.popup-blur-passes = round(1 + v * 5);
+                                AppState.theme-touched("popup_blur_passes");
+                            }
+                        }
                     }
                 }
             }
@@ -477,6 +537,20 @@ component AppearancePage inherits VerticalLayout {
                     width: 240px;
                     value: Theme.radius / 24px;
                     changed(v) => { AppState.set-radius(v); AppState.theme-touched("radius"); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Corner shape";
+                desc: abs(Theme.rounding-power - 2) < 0.05 ? "Power 2: round corners." : Theme.rounding-power > 2 ? "Power \{round(Theme.rounding-power * 10) / 10}: squarer corners (a squircle)." : "Power \{round(Theme.rounding-power * 10) / 10}: cut toward a straight corner.";
+                FSlider {
+                    width: 240px;
+                    value: (Theme.rounding-power - 1) / 9;
+                    changed(v) => {
+                        let p = round((1 + v * 9) * 10) / 10;
+                        Theme.rounding-power = abs(p - 2) < 0.25 ? 2 : p;
+                        AppState.theme-touched("rounding_power");
+                    }
                 }
             }
             Divider { }
@@ -537,20 +611,6 @@ component AppearancePage inherits VerticalLayout {
                     checked: AppState.titlebar-drag;
                     toggled(on) => {
                         AppState.titlebar-drag = on;
-                        AppState.caret-changed();
-                    }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Clicking a name or avatar";
-                desc: AppState.profile-menu-mode ? "Opens a small menu: profile, message, mention, their volume. Right-click always opens it." : "Opens the full profile right away. Right-click still opens the menu.";
-                Segmented {
-                    width: 200px;
-                    options: ["Menu", "Profile"];
-                    selected: AppState.profile-menu-mode ? 0 : 1;
-                    picked(i) => {
-                        AppState.profile-menu-mode = i == 0;
                         AppState.caret-changed();
                     }
                 }
@@ -1041,33 +1101,6 @@ component KeybindsPage inherits VerticalLayout {
 }
 
 // ---------------- Cursor ----------------
-component Options inherits HorizontalLayout {
-    in property <[string]> options;
-    in property <[string]> labels;
-    in property <string> value;
-    callback picked(string);
-    spacing: 4px;
-    alignment: end;
-    for o[i] in root.options: Rectangle {
-        width: ot.preferred-width + 20px;
-        height: 28px;
-        border-radius: Theme.r-sm;
-        background: o == root.value ? Theme.accent.with-alpha(0.2) : ota.has-hover ? Theme.hover-strong : Theme.hover;
-        border-width: 1px;
-        border-color: o == root.value ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-        ot := Text {
-            text: root.labels.length > i ? root.labels[i] : o;
-            color: o == root.value ? Theme.accent : Theme.text-muted;
-            font-size: Theme.fs-xs;
-            font-weight: 650;
-        }
-        ota := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.picked(o); }
-        }
-    }
-}
-
 component CursorPage inherits VerticalLayout {
     spacing: 18px;
     property <string> import-result;
@@ -1276,139 +1309,181 @@ component CursorPage inherits VerticalLayout {
             padding-top: 6px;
             padding-bottom: 6px;
             SettingRow {
-                title: "Glide";
-                desc: "Moves to where it goes instead of jumping. While you type fast it speeds up so it never lags.";
+                title: "Animate";
+                desc: "Each corner springs to where it goes, so the caret stretches on the way and lands in one piece (like Neovide).";
                 Toggle { checked: Caret.smooth; toggled(on) => { Caret.smooth = on; AppState.caret-changed(); } }
             }
             Divider { }
             SettingRow {
-                title: "Glide speed";
-                desc: round(Caret.catch-up * 100) + " %";
+                title: "Move time";
+                desc: round(Caret.anim-time / 1ms) + " ms for a jump (Neovide: 150)";
                 FSlider {
                     width: 220px;
                     enabled: Caret.smooth;
-                    value: Caret.catch-up;
-                    changed(v) => { Caret.catch-up = v; AppState.caret-changed(); }
+                    value: Caret.anim-time / 400ms;
+                    changed(v) => { Caret.anim-time = round(v * 40) * 10ms; AppState.caret-changed(); }
                 }
             }
             Divider { }
             SettingRow {
-                title: "Glide style";
-                desc: Caret.easing == "springy" ? "Overshoots a little and settles." : Caret.easing == "smooth" ? "Speeds up, then slows down." : Caret.easing == "linear" ? "Even pace." : "Fast start, soft landing.";
-                Options {
-                    options: ["ease", "smooth", "springy", "linear"];
-                    labels: ["Ease", "Smooth", "Springy", "Linear"];
-                    value: Caret.easing;
-                    picked(v) => { Caret.easing = v; AppState.caret-changed(); }
+                title: "Typing and short moves";
+                desc: Caret.animate-typing ? round(Caret.short-time / 1ms) + " ms for up to two characters on a line (Neovide: 40)" : "Off: short moves jump.";
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: end;
+                    FSlider {
+                        width: 160px;
+                        enabled: Caret.smooth && Caret.animate-typing;
+                        value: Caret.short-time / 150ms;
+                        changed(v) => { Caret.short-time = round(v * 30) * 5ms; AppState.caret-changed(); }
+                    }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        checked: Caret.animate-typing;
+                        toggled(on) => { Caret.animate-typing = on; AppState.caret-changed(); }
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Trail";
+                desc: Caret.trail-size < 0.01 ? "None: it moves as one block." : round(Caret.trail-size * 100) + " %: the front gets there " + (Caret.trail-size > 0.99 ? "at once" : "first") + ", the back follows.";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.smooth;
+                    value: Caret.trail-size;
+                    changed(v) => { Caret.trail-size = round(v * 20) / 20; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Bounce";
+                desc: Caret.bounce < 0.01 ? "None: it lands softly." : round(Caret.bounce * 100) + " %: overshoots and settles back.";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.smooth;
+                    value: Caret.bounce;
+                    changed(v) => { Caret.bounce = v < 0.03 ? 0 : v; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Taper";
+                desc: Caret.taper > 0 ? "The tail narrows to a point on long moves: " + round(Caret.taper * 100) + " %" : "Off: the stretch keeps its width.";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.smooth;
+                    value: Caret.taper;
+                    changed(v) => { Caret.taper = v < 0.05 ? 0 : v; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Longest stretch";
+                desc: Caret.smear-max > 0 ? round(Caret.smear-max) + " px" : "No limit.";
+                FSlider {
+                    width: 220px;
+                    enabled: Caret.smooth;
+                    value: Caret.smear-max / 400;
+                    changed(v) => { Caret.smear-max = v < 0.03 ? 0 : round(v * 400); AppState.caret-changed(); }
                 }
             }
         }
     }
-    HorizontalLayout { SectionLabel { text: "DEFORM AND TRAIL"; } }
+    HorizontalLayout { SectionLabel { text: "EFFECTS"; } }
     Card {
-        height: tl.preferred-height;
-        tl := VerticalLayout {
+        height: fl.preferred-height;
+        fl := VerticalLayout {
             padding: 16px;
             padding-top: 6px;
             padding-bottom: 6px;
             SettingRow {
-                title: "While it moves";
-                desc: Caret.trail == "smear" ? "The caret stretches toward where it goes, then squashes back together." : Caret.trail == "ghosts" ? "Fading copies follow it." : "Just the caret.";
+                title: "Effect";
+                desc: Caret.vfx == "railgun" ? "Particles spiral off along the way."
+                    : Caret.vfx == "torpedo" ? "Particles stream out behind it."
+                    : Caret.vfx == "pixiedust" ? "Dust falls from it as it moves."
+                    : Caret.vfx == "sonicboom" ? "An outline grows from where it lands."
+                    : Caret.vfx == "ripple" ? "A ring spreads from where it lands."
+                    : Caret.vfx == "wireframe" ? "The stretch is drawn as an outline."
+                    : "Just the caret.";
                 Options {
-                    options: ["none", "smear", "ghosts"];
-                    labels: ["Nothing", "Stretch", "Ghosts"];
-                    value: Caret.trail;
-                    picked(v) => { Caret.trail = v; AppState.caret-changed(); }
+                    options: ["none", "railgun", "torpedo", "pixiedust", "sonicboom", "ripple", "wireframe"];
+                    labels: ["None", "Railgun", "Torpedo", "Pixie dust", "Sonic boom", "Ripple", "Wireframe"];
+                    value: Caret.vfx;
+                    picked(v) => { Caret.vfx = v; AppState.caret-changed(); }
                 }
             }
-            if Caret.trail == "smear": VerticalLayout {
+            if Caret.vfx != "none" && Caret.vfx != "wireframe": VerticalLayout {
                 Divider { }
-            SettingRow {
-                    title: "Front speed";
-                    desc: "How fast the leading edge follows: " + round(Caret.smear-lead * 100) + " %";
+                SettingRow {
+                    title: "Opacity";
+                    desc: round(Caret.vfx-opacity * 100) + " %";
                     FSlider {
                         width: 220px;
-                        enabled: true;
-                        value: Caret.smear-lead;
-                        changed(v) => { Caret.smear-lead = v; AppState.caret-changed(); }
-                    }
-                }
-                Divider { }
-            SettingRow {
-                    title: "Back speed";
-                    desc: "How fast the tail catches up. Lower is a longer stretch: " + round(Caret.smear-tail * 100) + " %";
-                    FSlider {
-                        width: 220px;
-                        enabled: true;
-                        value: Caret.smear-tail;
-                        changed(v) => { Caret.smear-tail = v; AppState.caret-changed(); }
-                    }
-                }
-                Divider { }
-            SettingRow {
-                    title: "Bounce";
-                    desc: Caret.smear-damping < 0.35 ? "Wobbly: overshoots and wobbles back." : Caret.smear-damping < 0.75 ? "A little bounce when it lands." : "No bounce.";
-                    FSlider {
-                        width: 220px;
-                        enabled: true;
-                        value: 1 - Caret.smear-damping;
-                        changed(v) => { Caret.smear-damping = 1 - v; AppState.caret-changed(); }
-                    }
-                }
-                Divider { }
-            SettingRow {
-                    title: "Taper";
-                    desc: Caret.smear-taper > 0 ? "The tail narrows to a point on long moves: " + round(Caret.smear-taper * 100) + " %" : "Off: the stretch keeps its width.";
-                    FSlider {
-                        width: 220px;
-                        enabled: true;
-                        value: Caret.smear-taper;
-                        changed(v) => { Caret.smear-taper = v < 0.05 ? 0 : v; AppState.caret-changed(); }
-                    }
-                }
-                Divider { }
-            SettingRow {
-                    title: "Keep its volume";
-                    desc: Caret.smear-volume > 0 ? "Long diagonal stretches get thinner: " + round(Caret.smear-volume * 100) + " %" : "Off.";
-                    FSlider {
-                        width: 220px;
-                        enabled: true;
-                        value: Caret.smear-volume;
-                        changed(v) => { Caret.smear-volume = v < 0.05 ? 0 : v; AppState.caret-changed(); }
+                        value: Caret.vfx-opacity;
+                        changed(v) => { Caret.vfx-opacity = v; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
                 SettingRow {
-                    title: "Longest stretch";
-                    desc: Caret.smear-max > 0 ? round(Caret.smear-max) + " px" : "No limit.";
+                    title: "Lifetime";
+                    desc: round(Caret.vfx-lifetime / 1ms) + " ms";
                     FSlider {
                         width: 220px;
-                        value: Caret.smear-max / 400;
-                        changed(v) => { Caret.smear-max = v < 0.03 ? 0 : round(v * 400); AppState.caret-changed(); }
+                        value: (Caret.vfx-lifetime / 1ms - 100) / 1900;
+                        changed(v) => { Caret.vfx-lifetime = (100 + round(v * 38) * 50) * 1ms; AppState.caret-changed(); }
                     }
                 }
             }
-            if Caret.trail == "ghosts": VerticalLayout {
+            if Caret.vfx == "railgun" || Caret.vfx == "torpedo" || Caret.vfx == "pixiedust": VerticalLayout {
                 Divider { }
                 SettingRow {
-                    title: "Ghosts";
-                    desc: Caret.trail-len + " copies";
+                    title: "Density";
+                    desc: round(Caret.vfx-density * 100) + " %";
                     FSlider {
                         width: 220px;
-                        value: (Caret.trail-len - 1) / 11;
-                        changed(v) => { Caret.trail-len = round(1 + v * 11); AppState.caret-changed(); }
+                        value: Caret.vfx-density;
+                        changed(v) => { Caret.vfx-density = v; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
                 SettingRow {
-                    title: "Ghost fade";
-                    desc: round(Caret.trail-time / 1ms) + " ms";
+                    title: "Speed";
+                    desc: round(Caret.vfx-speed * 100) + " %";
                     FSlider {
                         width: 220px;
-                        value: (Caret.trail-time / 1ms - 40) / 960;
-                        changed(v) => { Caret.trail-time = (40 + v * 960) * 1ms; AppState.caret-changed(); }
+                        value: Caret.vfx-speed;
+                        changed(v) => { Caret.vfx-speed = v; AppState.caret-changed(); }
                     }
                 }
+                Divider { }
+                SettingRow {
+                    title: "Curl";
+                    desc: "How much the particles swirl: " + round(Caret.vfx-curl * 10) / 10;
+                    FSlider {
+                        width: 220px;
+                        value: (Caret.vfx-curl + 3) / 6;
+                        changed(v) => { Caret.vfx-curl = round((v * 6 - 3) * 10) / 10; AppState.caret-changed(); }
+                    }
+                }
+                if Caret.vfx == "railgun": VerticalLayout {
+                    Divider { }
+                    SettingRow {
+                        title: "Spiral";
+                        desc: "How tight the spiral turns: " + round(Caret.vfx-phase * 10) / 10;
+                        FSlider {
+                            width: 220px;
+                            value: Caret.vfx-phase / 6;
+                            changed(v) => { Caret.vfx-phase = round(v * 60) / 10; AppState.caret-changed(); }
+                        }
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Outline when Zeux isn't focused";
+                desc: "While another window has the focus the caret is an outline and doesn't blink.";
+                Toggle { checked: Caret.unfocused-outline; toggled(on) => { Caret.unfocused-outline = on; AppState.caret-changed(); } }
             }
         }
     }
@@ -1419,7 +1494,7 @@ component CursorPage inherits VerticalLayout {
             padding: 16px;
             spacing: 10px;
             Text {
-                text: "Paste a cursor-smith share code (1|name|… or a vim preset 2|name|…). The shape of every vim mode, colors, sizes, blink, glide (speed and style) and the smear (stiffness, damping, taper, volume, length) come over. Effects like particles, pop letters and the torch have no match here and are skipped.";
+                text: "Paste a cursor-smith share code (1|name|… or a vim preset 2|name|…). The shape of every vim mode, colors, sizes, glow and blink come over as they are. Its glide and smear are translated to the motion above (move time, trail, bounce, taper), so it feels alike, not the same. Pop letters and the torch have no match and are skipped.";
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
                 wrap: word-wrap;
@@ -1822,10 +1897,13 @@ component AboutPage inherits VerticalLayout {
 // Pinned at the bottom of the Cursor page: a real text box to try the caret in, whatever is
 // scrolled into view. Mode buttons show each vim mode's look; Demo makes it jump around.
 component CursorTestBar inherits Rectangle {
+    // the shape shown: the chips pick one; with vim on, vim's own mode wins as you type
     property <string> mode: "insert";
+    property <string> cmdline;
     property <bool> demo;
     property <int> step;
-    property <[int]> spots: [4, 61, 19, 88, 0, 44, 70, 9, 33];
+    property <[int]> spots: [4, 61, 19, 120, 0, 44, 140, 9, 88, 33];
+    callback leave();
     border-radius: Theme.r-lg;
     background: Theme.popup;
     border-width: 1px;
@@ -1839,11 +1917,16 @@ component CursorTestBar inherits Rectangle {
         running: root.demo;
         triggered => {
             root.step = mod(root.step + 1, root.spots.length);
-            box.set-selection-offsets(root.spots[root.step], root.spots[root.step]);
+            let at = min(root.spots[root.step], box.text.character-count);
+            box.set-selection-offsets(at, at);
             if (!box.has-focus) {
                 box.focus();
             }
         }
+    }
+    function apply(r: VimResult) {
+        root.mode = r.mode;
+        root.cmdline = r.cmdline;
     }
     tl := VerticalLayout {
         padding: 12px;
@@ -1851,10 +1934,17 @@ component CursorTestBar inherits Rectangle {
         HorizontalLayout {
             spacing: 6px;
             Text {
-                text: "TRY IT";
+                text: AppState.vim-enabled ? "TRY IT · VIM: " + root.mode.to-uppercase() : "TRY IT";
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
                 font-weight: 700;
+                vertical-alignment: center;
+            }
+            if root.cmdline != "": Text {
+                text: root.cmdline;
+                color: Theme.text;
+                font-family: Theme.mono-family;
+                font-size: Theme.fs-xs;
                 vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; }
@@ -1896,20 +1986,24 @@ component CursorTestBar inherits Rectangle {
                 }
             }
         }
-        Rectangle {
-            height: 62px;
+        frame := Rectangle {
+            height: 92px;
             border-radius: Theme.r-md;
             background: Theme.hover;
             border-width: 1px;
             border-color: box.has-focus ? Theme.accent.with-alpha(0.5) : Theme.glass-border;
             clip: true;
+            property <length> line-h: box.font-size * 1.4;
+            // keeps the caret's line in view as lines are added
+            property <length> scroll: max(0px, root.cy + self.line-h + 10px - self.height);
+            animate scroll { duration: Theme.anim; easing: ease-out; }
             box := TextInput {
                 x: 12px;
-                y: 9px;
+                y: 10px - frame.scroll;
                 width: parent.width - 24px;
-                text: "Type here, click around, or switch on Demo.\nA jump to another line shows the stretch best.";
+                text: "Type here, click around, or switch on Demo.\nA jump to another line shows the stretch best.\nWith vim on: Esc, then h j k l w b, o for a new line.";
                 color: Theme.text;
-                font-size: Theme.fs-md;
+                font-size: Theme.fs-md + 1px;
                 font-family: Theme.mono-family;
                 single-line: false;
                 wrap: word-wrap;
@@ -1920,6 +2014,32 @@ component CursorTestBar inherits Rectangle {
                     root.cx = pos.x;
                     root.cy = pos.y;
                 }
+                key-pressed(e) => {
+                    if (!AppState.vim-enabled) {
+                        // Esc leaves the box (a second one closes Settings)
+                        if (e.text == Key.Escape) {
+                            root.leave();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    let r = AppState.vim-key-test(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                    root.apply(r);
+                    if (!r.handled) {
+                        // Esc in normal mode with nothing pending: leave the box
+                        if (e.text == Key.Escape) {
+                            root.leave();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                    if (r.text != self.text) {
+                        self.text = r.text;
+                    }
+                    self.set-selection-offsets(r.anchor, r.cursor);
+                    caret.wake();
+                    return accept;
+                }
             }
             caret := SmoothCaret {
                 target-x: box.x + root.cx;
@@ -1928,6 +2048,9 @@ component CursorTestBar inherits Rectangle {
                 char-width: box.font-size * 0.6;
                 active: box.has-focus && !box.has-selection;
                 mode: root.mode;
+                glyph: AppState.char-at(box.text, box.cursor-position-byte-offset);
+                glyph-size: box.font-size;
+                glyph-family: box.font-family;
             }
         }
     }
@@ -1937,6 +2060,9 @@ component CursorTestBar inherits Rectangle {
 
 export component SettingsView inherits Glass {
     popup: true;
+    covers-app: true;
+    // a text field let go of the keyboard (Esc): the window's keys take it back
+    callback leave-field();
     clip: true;
     HorizontalLayout {
         Rectangle {
@@ -1998,11 +2124,12 @@ export component SettingsView inherits Glass {
                     if AppState.settings-page == 6: AboutPage { }
                     if AppState.settings-page == 7: CursorPage { }
                     // room for the pinned test box
-                    if AppState.settings-page == 7: Rectangle { height: 130px; }
+                    if AppState.settings-page == 7: Rectangle { height: 170px; }
                     if AppState.settings-page == 8: SharePage { }
                 }
             }
             if AppState.settings-page == 7: CursorTestBar {
+                leave => { root.leave-field(); }
                 x: 36px;
                 width: parent.width - 106px;
                 y: parent.height - self.height - 16px;

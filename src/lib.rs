@@ -751,6 +751,12 @@ pub fn run(launch: Launch) {
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
                 material::refresh_frame(win);
             }
+            if let WindowEvent::Focused(f) = ev {
+                // the caret: an outline that doesn't blink while another window has the focus
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<CaretFx>().set_window_active(*f);
+                }
+            }
             if matches!(ev, WindowEvent::Resized(_)) {
                 if let Some(ui) = weak.upgrade() {
                     if features::popover_open(&ui) {

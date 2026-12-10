@@ -31,10 +31,6 @@ pub struct Caret {
     pub blink_ms: u32,
     /// Fade instead of a hard on/off.
     pub blink_fade: bool,
-    /// "ease" | "smooth" | "springy" | "linear"
-    pub easing: String,
-    /// "none" | "smear" | "ghosts"
-    pub trail: String,
     /// Shapes in the other vim modes ("line" | "block" | "hollow" | "underline").
     pub visual_shape: String,
     pub replace_shape: String,
@@ -42,19 +38,25 @@ pub struct Caret {
     pub underline_width: f32,
     /// Stays solid this long after moving before it blinks.
     pub blink_delay_ms: u32,
-    /// Glide speed, 0..1 (cursor-smith's catch-up speed).
-    pub catch_up: f32,
-    /// Smear: front and back stiffness, damping (0..1), taper and conserve volume (0 = off),
-    /// longest stretch in px (0 = no cap). See src/caret.rs.
-    pub smear_lead: f32,
-    pub smear_tail: f32,
-    pub smear_damping: f32,
-    pub smear_taper: f32,
-    pub smear_volume: f32,
+    /// Motion (src/caret.rs, Neovide's model): how long a move takes, and short moves (typing).
+    pub anim_ms: u32,
+    pub short_ms: u32,
+    /// How far the back lags (0..1), bounce (0..1), taper (0 = off), longest stretch in px.
+    pub trail_size: f32,
+    pub bounce: f32,
+    pub taper: f32,
     pub smear_max: f32,
-    /// Smear length / number of ghosts.
-    pub trail_len: u32,
-    pub trail_ms: u32,
+    pub animate_typing: bool,
+    /// Effects: "none" | "railgun" | "torpedo" | "pixiedust" | "sonicboom" | "ripple" | "wireframe"
+    pub vfx: String,
+    pub vfx_opacity: f32,
+    pub vfx_lifetime_ms: u32,
+    pub vfx_density: f32,
+    pub vfx_speed: f32,
+    pub vfx_phase: f32,
+    pub vfx_curl: f32,
+    /// An outline (no blinking) while Zeux isn't the focused window.
+    pub unfocused_outline: bool,
 }
 
 impl Default for Caret {
@@ -73,22 +75,26 @@ impl Default for Caret {
             blink: true,
             blink_ms: 1060,
             blink_fade: true,
-            easing: "ease".into(),
-            trail: "smear".into(),
-            trail_len: 4,
-            trail_ms: 260,
             visual_shape: "hollow".into(),
             replace_shape: "underline".into(),
             command_shape: "line".into(),
             underline_width: 3.0,
             blink_delay_ms: 0,
-            catch_up: 0.6,
-            smear_lead: 0.75,
-            smear_tail: 0.45,
-            smear_damping: 0.7,
-            smear_taper: 0.0,
-            smear_volume: 0.0,
+            anim_ms: 150,
+            short_ms: 40,
+            trail_size: 1.0,
+            bounce: 0.0,
+            taper: 0.0,
             smear_max: 0.0,
+            animate_typing: true,
+            vfx: "none".into(),
+            vfx_opacity: 0.8,
+            vfx_lifetime_ms: 500,
+            vfx_density: 0.5,
+            vfx_speed: 0.5,
+            vfx_phase: 1.5,
+            vfx_curl: 1.0,
+            unfocused_outline: true,
         }
     }
 }
@@ -105,6 +111,9 @@ pub struct ThemePrefs {
     pub window_alpha: Option<f32>,
     pub popup_alpha: Option<f32>,
     pub popup_blur: Option<f32>,
+    pub popup_style: Option<String>,
+    pub popup_passes: Option<f32>,
+    pub rounding_power: Option<f32>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
     pub translucent: Option<bool>,
@@ -120,8 +129,6 @@ pub struct Prefs {
     pub caret: Caret,
     /// The system's title bar and frame instead of Zeux's own.
     pub system_titlebar: bool,
-    /// Clicking a name or avatar opens a small menu first (otherwise: the profile right away).
-    pub profile_menu: bool,
     /// Drag the window by Zeux's title bar (off for tiling window managers).
     pub titlebar_drag: bool,
     /// Protocols shown in the rail (empty: all).
@@ -137,7 +144,6 @@ impl Default for Prefs {
             macros: Vec::new(),
             caret: Caret::default(),
             system_titlebar: false,
-            profile_menu: true,
             titlebar_drag: true,
             filters: Vec::new(),
             theme: ThemePrefs::default(),
@@ -210,26 +216,29 @@ impl Prefs {
             put("caret.blink", c.blink.to_string());
             put("caret.blink_ms", c.blink_ms.to_string());
             put("caret.blink_fade", c.blink_fade.to_string());
-            put("caret.easing", c.easing.clone());
-            put("caret.trail", c.trail.clone());
-            put("caret.trail_len", c.trail_len.to_string());
-            put("caret.trail_ms", c.trail_ms.to_string());
             put("caret.visual_shape", c.visual_shape.clone());
             put("caret.replace_shape", c.replace_shape.clone());
             put("caret.command_shape", c.command_shape.clone());
             put("caret.underline_width", c.underline_width.to_string());
             put("caret.blink_delay_ms", c.blink_delay_ms.to_string());
-            put("caret.catch_up", c.catch_up.to_string());
-            put("caret.smear_lead", c.smear_lead.to_string());
-            put("caret.smear_tail", c.smear_tail.to_string());
-            put("caret.smear_damping", c.smear_damping.to_string());
-            put("caret.smear_taper", c.smear_taper.to_string());
-            put("caret.smear_volume", c.smear_volume.to_string());
+            put("caret.anim_ms", c.anim_ms.to_string());
+            put("caret.short_ms", c.short_ms.to_string());
+            put("caret.trail_size", c.trail_size.to_string());
+            put("caret.bounce", c.bounce.to_string());
+            put("caret.taper", c.taper.to_string());
             put("caret.smear_max", c.smear_max.to_string());
+            put("caret.animate_typing", c.animate_typing.to_string());
+            put("caret.vfx", c.vfx.clone());
+            put("caret.vfx_opacity", c.vfx_opacity.to_string());
+            put("caret.vfx_lifetime_ms", c.vfx_lifetime_ms.to_string());
+            put("caret.vfx_density", c.vfx_density.to_string());
+            put("caret.vfx_speed", c.vfx_speed.to_string());
+            put("caret.vfx_phase", c.vfx_phase.to_string());
+            put("caret.vfx_curl", c.vfx_curl.to_string());
+            put("caret.unfocused_outline", c.unfocused_outline.to_string());
         }
         if s.layout {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
-            put("name_click", if self.profile_menu { "menu" } else { "profile" }.into());
             put("titlebar_drag", self.titlebar_drag.to_string());
             put("filters", self.filters.join(","));
         }
@@ -258,6 +267,15 @@ impl Prefs {
             }
             if let Some(x) = t.popup_blur {
                 put("theme.popup_blur", x.to_string());
+            }
+            if let Some(x) = &t.popup_style {
+                put("theme.popup_style", x.clone());
+            }
+            if let Some(x) = t.popup_passes {
+                put("theme.popup_blur_passes", x.to_string());
+            }
+            if let Some(x) = t.rounding_power {
+                put("theme.rounding_power", x.to_string());
             }
             if let Some(x) = t.window_alpha {
                 put("theme.window_alpha", x.to_string());
@@ -298,7 +316,6 @@ impl Prefs {
                 "smooth_caret" => c.smooth = b,
                 "titlebar" => self.system_titlebar = v == "system",
                 // was "profile_click", when the profile was the default
-                "name_click" => self.profile_menu = v == "menu",
                 "titlebar_drag" => self.titlebar_drag = b,
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "caret.smooth" => c.smooth = b,
@@ -314,22 +331,26 @@ impl Prefs {
                 "caret.blink" => c.blink = b,
                 "caret.blink_ms" => c.blink_ms = u.unwrap_or(c.blink_ms).clamp(200, 4000),
                 "caret.blink_fade" => c.blink_fade = b,
-                "caret.easing" => c.easing = v.clone(),
-                "caret.trail" => c.trail = v.clone(),
-                "caret.trail_len" => c.trail_len = u.unwrap_or(c.trail_len).clamp(1, 12),
-                "caret.trail_ms" => c.trail_ms = u.unwrap_or(c.trail_ms).clamp(40, 2000),
                 "caret.visual_shape" => c.visual_shape = v.clone(),
                 "caret.replace_shape" => c.replace_shape = v.clone(),
                 "caret.command_shape" => c.command_shape = v.clone(),
                 "caret.underline_width" => c.underline_width = f.unwrap_or(c.underline_width).clamp(1.0, 8.0),
                 "caret.blink_delay_ms" => c.blink_delay_ms = u.unwrap_or(c.blink_delay_ms).min(5000),
-                "caret.catch_up" => c.catch_up = f.unwrap_or(c.catch_up).clamp(0.0, 1.0),
-                "caret.smear_lead" => c.smear_lead = f.unwrap_or(c.smear_lead).clamp(0.0, 1.0),
-                "caret.smear_tail" => c.smear_tail = f.unwrap_or(c.smear_tail).clamp(0.0, 1.0),
-                "caret.smear_damping" => c.smear_damping = f.unwrap_or(c.smear_damping).clamp(0.0, 1.0),
-                "caret.smear_taper" => c.smear_taper = f.unwrap_or(c.smear_taper).clamp(0.0, 1.0),
-                "caret.smear_volume" => c.smear_volume = f.unwrap_or(c.smear_volume).clamp(0.0, 1.0),
+                "caret.anim_ms" => c.anim_ms = u.unwrap_or(c.anim_ms).min(1000),
+                "caret.short_ms" => c.short_ms = u.unwrap_or(c.short_ms).min(500),
+                "caret.trail_size" => c.trail_size = f.unwrap_or(c.trail_size).clamp(0.0, 1.0),
+                "caret.bounce" => c.bounce = f.unwrap_or(c.bounce).clamp(0.0, 1.0),
+                "caret.taper" => c.taper = f.unwrap_or(c.taper).clamp(0.0, 1.0),
                 "caret.smear_max" => c.smear_max = f.unwrap_or(c.smear_max).clamp(0.0, 1000.0),
+                "caret.animate_typing" => c.animate_typing = b,
+                "caret.vfx" => c.vfx = v.clone(),
+                "caret.vfx_opacity" => c.vfx_opacity = f.unwrap_or(c.vfx_opacity).clamp(0.0, 1.0),
+                "caret.vfx_lifetime_ms" => c.vfx_lifetime_ms = u.unwrap_or(c.vfx_lifetime_ms).clamp(50, 3000),
+                "caret.vfx_density" => c.vfx_density = f.unwrap_or(c.vfx_density).clamp(0.0, 1.0),
+                "caret.vfx_speed" => c.vfx_speed = f.unwrap_or(c.vfx_speed).clamp(0.0, 1.0),
+                "caret.vfx_phase" => c.vfx_phase = f.unwrap_or(c.vfx_phase).clamp(0.0, 10.0),
+                "caret.vfx_curl" => c.vfx_curl = f.unwrap_or(c.vfx_curl).clamp(-5.0, 5.0),
+                "caret.unfocused_outline" => c.unfocused_outline = b,
                 "theme.preset" => t.preset = Some(v.clone()),
                 "theme.accent" => t.accent = Some(v.clone()),
                 "theme.font" => t.font = Some(v.clone()),
@@ -339,6 +360,9 @@ impl Prefs {
                 "theme.window_alpha" => t.window_alpha = f,
                 "theme.popup_alpha" => t.popup_alpha = f,
                 "theme.popup_blur" => t.popup_blur = f,
+                "theme.popup_style" => t.popup_style = Some(v.clone()),
+                "theme.popup_blur_passes" => t.popup_passes = f,
+                "theme.rounding_power" => t.rounding_power = f,
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),
@@ -514,6 +538,7 @@ const CS_KEYS: &[(usize, &str)] = &[
     (13, "crtEffect"),
     (14, "glow"),
     (28, "caretWidthPx"),
+    (31, "flameTrail"),
     (52, "boxHollow"),
     (54, "underlineWidthPx"),
     (70, "cursorOpacity"),
@@ -547,7 +572,9 @@ fn cs_default(key: &str) -> &'static str {
         "colorDark" => "39ff14",
         "colorLight" => "333333",
         "crtEffect" => "0",
-        "glow" => "1",
+        // off unless the code says so (cursor-smith shows no glow without it)
+        "glow" => "0",
+        "flameTrail" => "0",
         "caretWidthPx" => "2",
         "boxHollow" => "0",
         "cursorOpacity" => "1",
@@ -649,27 +676,34 @@ fn cs_look(c: &mut Caret, m: &std::collections::HashMap<&'static str, String>, d
     c.blink_ms = (num("blinkSpeed") * 1000.0).clamp(300.0, 3000.0) as u32;
     c.blink_fade = num("blinkFade") > 0.08;
     c.blink_delay_ms = (num("blinkDelayMs") as u32).min(5000);
-    c.smooth = on("smoothEnabled");
-    c.catch_up = num("catchUpSpeed").clamp(0.0, 1.0);
-    c.easing = match get("smoothStyle").as_str() {
-        s @ ("ease" | "smooth" | "springy" | "linear") => s,
-        _ => "ease",
-    }
-    .into();
-    c.smear_lead = num("smearStiffness").clamp(0.0, 1.0);
-    c.smear_tail = num("smearTrailingStiffness").clamp(0.0, 1.0);
-    c.smear_damping = num("smearDamping").clamp(0.0, 1.0);
-    c.smear_taper = if on("smearTaper") { num("smearTaperAmount").clamp(0.0, 1.0) } else { 0.0 };
-    c.smear_volume = if on("smearConserveVolume") { num("smearVolumeStrength").clamp(0.0, 1.0) } else { 0.0 };
-    c.smear_max = num("smearMaxLength").clamp(0.0, 1000.0);
-    if on("smear") {
-        c.trail = "smear".into();
-    } else if on("crtEffect") {
-        c.trail = "ghosts".into();
-        c.trail_len = (num("trailLength") as u32).clamp(2, 12);
-        c.trail_ms = (num("trailFadeMs") as u32).clamp(40, 2000);
+    // Motion, translated to Neovide's model (src/caret.rs) rather than copied: cursor-smith
+    // glides a box at a catch-up rate and drags a smear behind it (a spring front, a lagging
+    // back). Here every corner is a spring; the stiffer the back, the shorter the move, and
+    // the more the front outruns the back, the longer the trail.
+    let glide = on("smoothEnabled");
+    let smear = on("smear");
+    c.smooth = glide || smear;
+    let rate = 10.0 * 9f32.powf((num("catchUpSpeed").clamp(0.0, 1.0) - 0.3) / 0.5);
+    c.short_ms = ((2.3 / rate * 1000.0).round() as u32).clamp(10, 120);
+    if smear {
+        let lead = num("smearStiffness").clamp(0.0, 1.0);
+        let tail = num("smearTrailingStiffness").clamp(0.0, 1.0);
+        c.anim_ms = (60.0 + (1.0 - tail) * 240.0).round() as u32;
+        c.trail_size = (0.4 + (lead - tail) * 1.5).clamp(0.0, 1.0);
+        let zeta = 0.15 + num("smearDamping").clamp(0.0, 1.0) * 1.15;
+        c.bounce = ((1.0 - zeta) / 0.8).clamp(0.0, 1.0);
     } else {
-        c.trail = "none".into();
+        c.anim_ms = ((2.3 / rate * 2000.0).round() as u32).clamp(40, 400);
+        c.trail_size = 0.0;
+        c.bounce = 0.0;
+    }
+    if get("smoothStyle") == "springy" {
+        c.bounce = c.bounce.max(0.45);
+    }
+    c.taper = if on("smearTaper") { num("smearTaperAmount").clamp(0.0, 1.0) } else { 0.0 };
+    c.smear_max = num("smearMaxLength").clamp(0.0, 1000.0);
+    if on("flameTrail") {
+        c.vfx = "torpedo".into();
     }
 }
 
@@ -722,7 +756,7 @@ mod tests {
         let mut p = Prefs::default();
         p.vim = true;
         p.macros = vec![('a', "ciwhi<Esc>\nx=1".into())];
-        p.caret.trail = "ghosts".into();
+        p.caret.vfx = "railgun".into();
         p.theme.preset = Some("Frost".into());
         p.filters = vec!["matrix".into(), "discord".into()];
         let mut q = Prefs::default();
@@ -751,9 +785,10 @@ mod tests {
         assert_eq!(c.width, 2.7);
         assert!(c.smooth && c.blink && c.blink_fade);
         assert_eq!(c.blink_ms, 800);
-        assert_eq!(c.trail, "none");
+        assert_eq!(c.trail_size, 0.0);
         let (c, _) = import_cursor_smith("1|My%20cursor|0sLine~1cff0000", &Caret::default(), true).unwrap();
-        assert_eq!((c.shape.as_str(), c.color.as_str(), c.trail.as_str()), ("line", "#ff0000", "smear"));
+        assert_eq!((c.shape.as_str(), c.color.as_str()), ("line", "#ff0000"));
+        assert!(c.smooth && c.trail_size > 0.0);
         assert!(import_cursor_smith("hello", &Caret::default(), true).is_err());
     }
 
@@ -767,9 +802,13 @@ mod tests {
         assert_eq!((c.replace_shape.as_str(), c.command_shape.as_str()), ("underline", "line"));
         assert_eq!(c.underline_width, 3.0);
         assert_eq!(c.color, "#ffffff");
-        assert!(c.rounded && c.glow && c.smooth && !c.blink);
-        assert_eq!(c.trail, "smear");
-        assert_eq!((c.smear_lead, c.smear_tail, c.smear_damping, c.catch_up), (1.0, 0.6, 0.6, 0.8));
+        // no glow: the code doesn't ask for it
+        assert!(c.rounded && !c.glow && c.smooth && !c.blink);
+        // a quick move with a long trail and a little bounce, typing near instant
+        assert_eq!(c.anim_ms, 156);
+        assert_eq!(c.trail_size, 1.0);
+        assert!(c.bounce > 0.1 && c.bounce < 0.3, "{}", c.bounce);
+        assert!(c.short_ms < 40, "{}", c.short_ms);
         assert_eq!(c.blink_delay_ms, 1200);
     }
 }

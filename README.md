@@ -53,18 +53,19 @@ Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza. Pozadina proz
 - **`:` komande**: `:s/a/b/g`, `:d`, `:y`, `:j`, `:norm`, `:sort`, `:m`, `:t`, `:noh`, `:reg`, `:set`, `:let`, `:map` porodica, `:w` (šalje), `:q`... i komande aplikacije: `:e ime` (otvori sobu/osobu), `:theme ime`, `:settings`, `:search tekst`, `:reply`, `:mute`, `:deafen`, `:me`, `:profile ime`, `:filter matrix`, `:set titlebar=system`.
 - **Tvoj vim/nvim config** (opciono, toggle „Use my vim / nvim config“): čita `init.vim` / `init.lua` / `.vimrc` i uzima mapiranja (`map`, `noremap`, `vim.keymap.set`, `nvim_set_keymap`), `mapleader` i nekoliko `set` opcija. Ostalo (pluginovi, autocmd, Lua funkcije) se tiho preskače.
 
-**Panovi** (kao `Ctrl+W` u vimu): `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) prelazi između sidebara, chata, polja za poruku i liste članova. U panelu: `j k gg G Enter`; `/` pretražuje taj panel (chat: pretraga poruka sa `n N`; sidebar i članovi: filter). U chatu `r` reply, `y` kopira, `o` otvara sliku ili profil, `i` vraća u polje.
+**Panovi** (kao `Ctrl+W` u vimu): `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) prelazi između raila sa serverima, sidebara, chata, polja za poruku i liste članova. Na railu: `j k` biraju, `Enter` otvara server ili pali filter, `l` nazad. U panelu: `j k gg G Enter`; `/` pretražuje taj panel (chat: pretraga poruka sa `n N`; sidebar i članovi: filter). U chatu `r` reply, `y` kopira, `o` otvara sliku ili profil, `i` vraća u polje.
 
 ### Kursor
-**Podešavanja → Cursor**, sa poljem za probu prikačenim na dnu strane (ostaje vidljivo dok skroluješ; dugmad za svaki vim mod i *Demo* koji ga šeta po tekstu):
-- **Oblik po modu**: kucanje (insert), vim normal, visual, replace i komandna linija; line / block / hollow / underline.
+**Podešavanja → Cursor**, sa poljem za probu prikačenim na dnu strane (ostaje vidljivo dok skroluješ, prati kursor kad dodaš redove; sa vimom ima pravi vim: `Esc`, `hjkl`, `w`, `o`…; dugmad za svaki mod i *Demo* koji ga šeta po tekstu):
+- **Oblik po modu**: kucanje (insert), vim normal, visual, replace i komandna linija; line / block / hollow / underline. Pun blok je neproziran, a slovo ispod njega se crta u boji pozadine (kao u Neovide-u).
 - **Izgled**: debljina linije, visina, debljina underline-a, boja, providnost, zaobljeni uglovi, glow. **Treptanje**: brzina, pauza pre treptanja, fade.
-- **Kretanje** (model kao u Cursor Smith-u, `src/caret.rs`): brzina klizanja (catch-up) i stil (ease, smooth, springy, linear); pri brzom kucanju ubrzava da ne kasni.
-- **Deformacija**: kursor se sam razvuče u četvorougao dok putuje (prednja ivica je opruga, zadnja kasni) i skupi se kad stigne. Podešava se brzina prednje i zadnje ivice, odskok, sužavanje repa (taper), čuvanje zapremine i najveća dužina. Ili *ghosts*: kopije koje blede.
-- Uvoz Cursor Smith (Obsidian) koda, i `2|…` vim preseta sa svih pet modova. Efekti kao čestice, „pop“ slova i baklja se preskaču.
+- **Kretanje** (Neovide-ov model, `src/caret.rs`): svaki ugao kursora je opruga. Uglovi okrenuti ka cilju stižu prvi, zadnji kasne, pa se kursor razvuče u četvorougao i skupi kad stigne. Podešava se **vreme pomeraja u ms** (150, kao Neovide), vreme za kratke pomeraje i kucanje (40 ms), **trail** (koliko zadnja ivica kasni), bounce, taper i najveća dužina.
+- **Efekti** (Neovide VFX): railgun, torpedo, pixie dust (čestice), sonic boom, ripple (prsten gde stane), wireframe; providnost, trajanje, gustina, brzina, uvijanje, spirala.
+- Kad Zeux nije fokusiran prozor, kursor je obris i ne trepće. Kad miruje, ne troši ništa: tajmer radi samo dok se kreće.
+- Uvoz Cursor Smith (Obsidian) koda, i `2|…` vim preseta sa svih pet modova. Oblik, boje, glow i treptanje prelaze kakvi jesu; klizanje i smear se prevode u kretanje iznad (nije 1:1, ali se slično oseća).
 
 ### Profili, slike, filteri, deljenje podešavanja
-- Klik na avatar ili ime otvara meni: Profile, Message, Mention, Copy name i **jačina glasa te osobe** (0–200 %, mute). Desni klik na osobu otvara isti meni svuda: chat, lista članova, voice, lista DM-ova. **Izgled → Clicking a name or avatar → Profile** otvara pun profil direktno.
+- Klik na avatar ili ime otvara meni: Profile, Message, Mention, Copy name i **jačina glasa te osobe** (0–200 %, mute). Desni klik na osobu otvara isti meni svuda: chat, lista članova, voice, lista DM-ova.
 - Klik na sliku otvara pregled: točkić zumira, prevlačenje pomera, dupli klik 1:1, `+ - 0 1`, `Ctrl+C` kopira, `Ctrl+S` čuva u `Pictures\Zeux`.
 - Protokol dugmad na railu su **filteri** (toggle, više odjednom). Otvaranje sobe ih ne menja; rail uvek pokazuje sve servere, a filter ih samo sužava.
 - **Share settings**: tema, kursor, vim + makroi i raspored kao jedan kod (`ZEUX1....`), sa izborom šta ide u kod.
@@ -104,7 +105,7 @@ Izmereno (release, od kreiranja procesa): start ekran posle **~55 ms**, živi UI
 
 Ugrađene teme se nalaze u `src/theme.rs`. Svoje teme su `.toml` fajlovi u folderu tema: `%LOCALAPPDATA%\Zeux\themes` (odnosno `~/.config/zeux/themes`), `themes/` pored exe-a ili u trenutnom direktorijumu. Folderi se prate: sačuvaš fajl i tema se odmah primeni, bez restarta. Svi ključevi su opisani u [themes/README.md](themes/README.md) (to se kopira i u folder tema), primer je `themes/aurora-borealis.toml`. **Izgled → Save current as theme file** upiše trenutni izgled sa svim ključevima.
 
-Teme mogu da imaju **zamagljene popovere** (`popup_blur`, `popup_alpha`): podešavanja, meniji i kartice prikazuju zamućenu aplikaciju iza sebe (`src/backdrop.rs`: snimak prozora, zamućen na CPU-u, kad se popover otvori). Frost, Glacier Glass, Nordic Mist i Sakura Night ga imaju uključeno; u Izgledu se podešava jačina i providnost.
+**Popoveri** (podešavanja, meniji, kartice) imaju tri stila (`popup_style`): **xray** (podrazumevano, i u Frost-u) pokazuje pozadinu samog prozora, ne aplikaciju; uživo je i ne košta ništa. Iza podešavanja i dodavanja naloga aplikacija se skloni, pa se kroz providan prozor vidi zamućen desktop. **blur** je zamućen snimak aplikacije (`src/backdrop.rs`, nije uživo; podešava se jačina i broj prolaza), **solid** je sama aplikacija ispod tinte. Tinta (boja i jačina, i 0) se podešava u Izgledu ili u temi. **Corner shape** (`rounding_power`, kao u Hyprland-u) menja oblik uglova panela: 2 je krug, više je „squircle“.
 
 ## Struktura
 

@@ -189,9 +189,20 @@ component WorkspaceButton inherits Rectangle {
     in property <bool> selected;
     // a protocol: what you have open is on it (a thin mark, it changes nothing)
     in property <bool> here;
+    // the keyboard is on it (rail pane)
+    in property <bool> kb;
     callback clicked();
     width: 52px;
     height: 54px;
+    if root.kb: Rectangle {
+        x: 4px;
+        y: -1px;
+        width: 44px;
+        height: 44px;
+        border-radius: Theme.r-md + 2px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
     property <color> c: Theme.proto(ws.kind);
     // selection indicator on the left
     Rectangle {
@@ -275,9 +286,19 @@ component ServerButton inherits Rectangle {
     in property <bool> selected;
     in property <bool> show-protocol;
     in property <bool> show-account;
+    in property <bool> kb;
     callback clicked();
     width: 46px;
     height: 46px;
+    if root.kb: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: 52px;
+        height: 52px;
+        border-radius: Theme.r-md + 3px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
     // indicator
     Rectangle {
         x: -12px;
@@ -376,6 +397,7 @@ export component Rail inherits Glass {
             WorkspaceButton {
                 ws: ws;
                 selected: ws.kind == "home" ? root.home : ws.filtered;
+                kb: AppState.pane == "rail" && AppState.rail-cursor == i;
                 here: !root.home && ws.kind == AppState.active-kind;
                 clicked => {
                     if (ws.kind == "home") {
@@ -429,6 +451,7 @@ export component Rail inherits Glass {
                     ServerButton {
                         server: s;
                         selected: !root.home && i == AppState.active-server;
+                        kb: AppState.pane == "rail" && AppState.rail-cursor == i + AppState.workspaces.length;
                         show-protocol: true;
                         show-account: true;
                         clicked => { AppState.select-server(i); }

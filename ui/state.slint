@@ -448,6 +448,10 @@ export global AppState {
     in-out property <int> focus-composer;
     // text, key, cursor (bytes), anchor (bytes), ctrl, shift, alt held
     callback vim-key(string, string, int, int, bool, bool, bool) -> VimResult;
+    // the same for the cursor test box in Settings (its own vim, nothing is sent or run)
+    callback vim-key-test(string, string, int, int, bool, bool, bool) -> VimResult;
+    // the character at a byte offset ("" at a line end): what a block caret covers
+    pure callback char-at(string, int) -> string;
     // saved macros (vim registers a–z), editable in Settings → Keybinds
     in-out property <[Macro]> macros;
     callback set-macro(string, string);
@@ -461,6 +465,8 @@ export global AppState {
     in-out property <string> pane: "composer";
     // bump to move the keyboard focus to `pane`
     in-out property <int> pane-tick;
+    // the rail as a keyboard pane: Home, the protocol filters, then the servers
+    in-out property <int> rail-cursor: -1;
     // selected message in the timeline (j / k), -1: none
     in-out property <int> cursor-msg: -1;
     // selected row in the sidebar / member list
@@ -490,8 +496,6 @@ export global AppState {
     callback message-copy(int);
 
     // ---- profiles and images ----
-    // true: clicking a name opens a small menu first (profile, message, volume…), false: the profile
-    in-out property <bool> profile-menu-mode;
     in-out property <bool> show-user;
     in-out property <bool> show-user-menu;
     in-out property <UserProfile> user;

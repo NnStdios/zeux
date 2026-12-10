@@ -1272,6 +1272,8 @@ export component ChatPanel inherits Glass {
                                 active: input.has-focus && !input.has-selection;
                                 mode: AppState.vim-enabled ? AppState.vim-mode : "insert";
                                 tint: root.pc;
+                                glyph: AppState.char-at(input.text, input.cursor-position-byte-offset);
+                                glyph-size: input.font-size;
                             }
                             if AppState.draft == "": Text {
                                 x: 6px;

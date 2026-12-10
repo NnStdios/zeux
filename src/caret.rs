@@ -1,28 +1,28 @@
-//! The caret's motion, modelled on cursor-smith (github.com/sadsnake1/cursor-smith,
-//! src/engine/carets.ts and src/paint/paint-smear.ts).
+//! The caret's motion, modelled on Neovide's cursor (src/renderer/cursor_renderer in
+//! github.com/neovide/neovide), with a few ideas from cursor-smith (taper, a stretch cap,
+//! bounce) on top.
 //!
 //! Only the focused text field shows a caret, so there is one motion state. The field's
 //! SmoothCaret reports where the caret should be (`CaretFx.target`, in its own coordinates),
-//! and a frame timer here moves it there and writes back what to draw, relative to that target:
+//! and a frame timer here moves it there and writes back what to draw (`CaretFx`, same
+//! coordinates):
 //!
-//! - **Glide**: the caret's box (position and size) chases the target. "ease" closes a share of
-//!   the gap each frame, "smooth" and "springy" are springs (critically damped and bouncy),
-//!   "linear" runs at a fixed pace. Catch-up speed sets the rate; while typing, a backlog of
-//!   several characters speeds it up so it never lags far behind.
-//! - **Smear** (the caret deforms): two points follow the glide box. The leading point is a damped
-//!   spring (it can overshoot and snap back), the trailing point a lag. Each corner of the box is
-//!   a blend of the two: corners on the side it moves toward ride the leading point, the others
-//!   the trailing one. So the caret itself stretches into a quad while it moves and squashes back
-//!   when it lands. Optional: taper (the tail narrows to a point), conserve volume (long streaks
-//!   get thinner) and a maximum length.
+//! - Each of the caret's four corners is its own critically damped spring (or a slightly bouncy
+//!   one) toward where that corner should be. Corners facing the way it travels lead and take
+//!   `anim × (1 − trail)`, the ones behind take the full `anim`, the two in between the middle.
+//!   So the caret stretches into a quad as it moves and squashes back as the tail lands.
+//!   Short moves (typing, `h` / `l`: up to two characters on one line) take `short` instead.
+//! - Effects (Neovide's VFX): particles thrown off along the way (railgun, torpedo, pixie dust),
+//!   a ring where it lands (ripple, sonic boom), or the stretch drawn as an outline (wireframe).
 //!
-//! The timer runs only while something moves.
+//! The timer runs only while something moves; a resting caret costs nothing here.
 
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::{AppWindow, Caret, CaretFx};
+use crate::{AppWindow, Caret, CaretFx, CaretParticle};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 struct V {
@@ -46,45 +46,207 @@ impl V {
     fn len(self) -> f32 {
         self.x.hypot(self.y)
     }
+    fn norm(self) -> V {
+        let l = self.len();
+        if l > 1e-6 { self.mul(1.0 / l) } else { V::default() }
+    }
+    fn dot(self, o: V) -> f32 {
+        self.x * o.x + self.y * o.y
+    }
+    fn rot(self, a: f32) -> V {
+        let (s, c) = a.sin_cos();
+        V::new(self.x * c - self.y * s, self.x * s + self.y * c)
+    }
 }
 
-#[derive(Default)]
+/// One axis of a spring: how far from the goal, and how fast it moves.
+#[derive(Clone, Copy, Default, Debug)]
+struct Spring {
+    x: f32,
+    v: f32,
+}
+
+impl Spring {
+    /// Neovide's critically damped spring (exact, any step size): `len` is about how long it
+    /// takes to land. `zeta` below 1 bounces.
+    fn update(&mut self, dt: f32, len: f32, zeta: f32) {
+        if len <= dt || len <= 0.0 {
+            *self = Spring::default();
+            return;
+        }
+        let w = 4.0 / len;
+        let (x0, v0) = (self.x, self.v);
+        if zeta >= 0.999 {
+            let b = x0 * w + v0;
+            let e = (-w * dt).exp();
+            self.x = (x0 + b * dt) * e;
+            self.v = e * (v0 - w * b * dt);
+        } else {
+            // underdamped: a little overshoot
+            let wd = w * (1.0 - zeta * zeta).sqrt();
+            let a = x0;
+            let b = (v0 + zeta * w * x0) / wd;
+            let e = (-zeta * w * dt).exp();
+            let (s, c) = (wd * dt).sin_cos();
+            self.x = e * (a * c + b * s);
+            self.v = e * ((b * wd - zeta * w * a) * c - (a * wd + zeta * w * b) * s);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+struct Corner {
+    /// where this corner is now
+    pos: V,
+    /// which corner (0/1 per axis)
+    rel: V,
+    sx: Spring,
+    sy: Spring,
+    /// how long this corner's current move takes
+    len: f32,
+    /// 0 = trails the most … 3 = leads
+    rank: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Particle {
+    pos: V,
+    vel: V,
+    life: f32,
+    total: f32,
+    size: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Ring {
+    center: V,
+    size: V,
+    t: f32,
+    total: f32,
+}
+
 struct State {
     owner: i32,
     next_id: i32,
-    /// target box (top-left, size), one character's width
+    /// where the caret should be (top-left, size), one character's width
     t: V,
     ts: V,
     char_w: f32,
-    /// glide box and its velocity (springs)
-    g: V,
-    gv: V,
-    gs: V,
-    /// linear style: where the current run started and how far it is
-    run_from: V,
-    run_u: f32,
-    /// smear points: leading (spring) and trailing (lag)
-    lead: V,
-    lead_v: V,
-    trail: V,
-    /// direction of travel, kept after it stops (decides which corners lead)
-    dir: V,
-    /// typing: low-passed backlog boost
-    boost: f32,
-    /// a small keyboard step: only the tail trails for a moment
-    key_step_until: Option<Instant>,
+    corners: [Corner; 4],
+    moving: bool,
     last: Option<Instant>,
     timer: Option<Timer>,
-    moving: bool,
+    // effects
+    particles: Vec<Particle>,
+    ring: Option<Ring>,
+    spawn_debt: f32,
+    travelled: f32,
+    prev_center: V,
+    rng: u32,
+    model: Rc<VecModel<CaretParticle>>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let rel = [V::new(0.0, 0.0), V::new(1.0, 0.0), V::new(1.0, 1.0), V::new(0.0, 1.0)];
+        State {
+            owner: -1,
+            next_id: 0,
+            t: V::default(),
+            ts: V::default(),
+            char_w: 8.0,
+            corners: rel.map(|rel| Corner { rel, ..Default::default() }),
+            moving: false,
+            last: None,
+            timer: None,
+            particles: Vec::new(),
+            ring: None,
+            spawn_debt: 0.0,
+            travelled: 0.0,
+            prev_center: V::default(),
+            rng: 0x9e37_79b9,
+            model: Rc::new(VecModel::default()),
+        }
+    }
+}
+
+impl State {
+    fn rand(&mut self) -> f32 {
+        // xorshift32
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        (x >> 8) as f32 / (1u32 << 24) as f32
+    }
+    fn dest(&self, c: &Corner) -> V {
+        V::new(self.t.x + c.rel.x * self.ts.x, self.t.y + c.rel.y * self.ts.y)
+    }
+    fn center(&self) -> V {
+        self.corners.iter().fold(V::default(), |a, c| a.add(c.pos)).mul(0.25)
+    }
+    fn snap(&mut self) {
+        for i in 0..4 {
+            let d = self.dest(&self.corners[i]);
+            let c = &mut self.corners[i];
+            c.pos = d;
+            c.sx = Spring::default();
+            c.sy = Spring::default();
+        }
+        self.moving = false;
+        self.prev_center = self.center();
+    }
 }
 
 thread_local! {
-    static S: RefCell<State> = RefCell::new(State { owner: -1, boost: 1.0, ..Default::default() });
+    static S: RefCell<State> = RefCell::new(State::default());
+}
+
+#[derive(Clone, Debug)]
+struct Settings {
+    smooth: bool,
+    anim: f32,
+    short: f32,
+    trail: f32,
+    zeta: f32,
+    taper: f32,
+    max_len: f32,
+    animate_typing: bool,
+    vfx: String,
+    lifetime: f32,
+    density: f32,
+    speed: f32,
+    phase: f32,
+    curl: f32,
+}
+
+fn settings(ui: &AppWindow) -> Settings {
+    let c = ui.global::<Caret>();
+    let fx = ui.global::<CaretFx>();
+    let anims = fx.get_animations();
+    Settings {
+        smooth: c.get_smooth() && anims,
+        anim: c.get_anim_time() as f32 / 1000.0,
+        short: c.get_short_time() as f32 / 1000.0,
+        trail: c.get_trail_size().clamp(0.0, 1.0),
+        zeta: 1.0 - 0.8 * c.get_bounce().clamp(0.0, 1.0),
+        taper: c.get_taper().clamp(0.0, 1.0),
+        max_len: c.get_smear_max().max(0.0),
+        animate_typing: c.get_animate_typing(),
+        vfx: if anims { c.get_vfx().to_string() } else { "none".into() },
+        lifetime: (c.get_vfx_lifetime() as f32 / 1000.0).max(0.05),
+        density: c.get_vfx_density().clamp(0.0, 1.0),
+        speed: c.get_vfx_speed().clamp(0.0, 1.0),
+        phase: c.get_vfx_phase(),
+        curl: c.get_vfx_curl(),
+    }
 }
 
 /// Hooks `CaretFx` up. Call once at startup.
 pub fn init(ui: &AppWindow) {
     let fx = ui.global::<CaretFx>();
+    S.with(|s| fx.set_particles(ModelRc::from(s.borrow().model.clone())));
     fx.on_claim(|| {
         S.with(|s| {
             let mut s = s.borrow_mut();
@@ -99,88 +261,84 @@ pub fn init(ui: &AppWindow) {
     });
 }
 
-fn settings(ui: &AppWindow) -> Settings {
-    let c = ui.global::<Caret>();
-    let fx = ui.global::<CaretFx>();
-    Settings {
-        smooth: c.get_smooth() && fx.get_animations(),
-        catch_up: c.get_catch_up(),
-        style: c.get_easing().to_string(),
-        smear: c.get_trail() == "smear" && fx.get_animations(),
-        lead: c.get_smear_lead(),
-        tail: c.get_smear_tail(),
-        damping: c.get_smear_damping(),
-        taper: c.get_smear_taper(),
-        volume: c.get_smear_volume(),
-        max_len: c.get_smear_max(),
-    }
-}
-
-struct Settings {
-    smooth: bool,
-    catch_up: f32,
-    style: String,
-    smear: bool,
-    lead: f32,
-    tail: f32,
-    damping: f32,
-    taper: f32,
-    volume: f32,
-    max_len: f32,
-}
-
-/// Glide rate per second for a catch-up speed: 0.3 → 10/s, 0.8 → 90/s, 1.0 → about 215/s
-/// (cursor-smith's exponential scale).
-fn glide_rate(c: f32) -> f32 {
-    10.0 * 9f32.powf((c.clamp(0.0, 1.0) - 0.3) / 0.5)
-}
-
 fn target(ui: &AppWindow, id: i32, t: V, ts: V, char_w: f32) {
     let st = settings(ui);
     S.with(|s| {
         let mut s = s.borrow_mut();
-        let jump = t.sub(s.t);
-        if s.owner != id || !st.smooth && !st.smear {
-            // another field took the caret (or no motion at all): start where it is
-            s.owner = id;
-            s.g = t;
-            s.gv = V::default();
-            s.gs = ts;
-            s.lead = t;
-            s.lead_v = V::default();
-            s.trail = t;
-            s.t = t;
-            s.ts = ts;
-            s.char_w = char_w.max(1.0);
-            s.moving = false;
-            drop(s);
-            publish(ui);
-            return;
-        }
+        let first = s.owner != id;
+        s.owner = id;
+        s.char_w = char_w.max(1.0);
+        let from = s.t;
         s.t = t;
         s.ts = ts;
-        s.char_w = char_w.max(1.0);
-        s.run_from = s.g;
-        s.run_u = 0.0;
-        // a keystroke's worth of movement on the same line: the head stays on the caret
-        let small = jump.y.abs() < 1.0 && jump.x.abs() <= 2.5 * s.char_w;
-        s.key_step_until = small.then(|| Instant::now() + Duration::from_millis(200));
-        if jump.len() > 0.5 {
-            s.dir = jump.mul(1.0 / jump.len());
+        if first || !st.smooth {
+            // another field took the caret (or no motion at all): it starts where it is
+            s.snap();
+            s.particles.clear();
+            s.ring = None;
+            return;
+        }
+        let jump = t.sub(from);
+        let short = jump.y.abs() < 0.5 && jump.x.abs() <= 2.001 * s.char_w;
+        if short && !st.animate_typing {
+            s.snap();
+            return;
+        }
+        aim(&mut s, &st, short);
+        if !short && jump.len() > 0.5 {
+            match st.vfx.as_str() {
+                "ripple" | "sonicboom" => {
+                    let total = (st.lifetime * 0.6).max(0.1);
+                    s.ring = Some(Ring { center: t.add(ts.mul(0.5)), size: ts, t: 0.0, total });
+                }
+                _ => {}
+            }
         }
         if s.timer.is_none() {
             s.last = Some(Instant::now());
             let weak = ui.as_weak();
             let timer = Timer::default();
-            timer.start(TimerMode::Repeated, Duration::from_millis(4), move || {
+            timer.start(TimerMode::Repeated, Duration::from_millis(6), move || {
                 if let Some(ui) = weak.upgrade() {
                     tick(&ui);
                 }
             });
             s.timer = Some(timer);
         }
+        s.moving = true;
     });
     tick(ui);
+}
+
+/// Points every corner's spring at its new goal. Corners facing the way it goes lead (short),
+/// the ones behind trail (the full length).
+fn aim(s: &mut State, st: &Settings, short: bool) {
+    let mut align = [(0f32, 0usize); 4];
+    for i in 0..4 {
+        let c = s.corners[i];
+        let travel = s.dest(&c).sub(c.pos).norm();
+        let facing = c.rel.sub(V::new(0.5, 0.5)).norm();
+        align[i] = (travel.dot(facing), i);
+    }
+    align.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let lead = st.anim * (1.0 - st.trail);
+    for (rank, &(_, i)) in align.iter().enumerate() {
+        let d = s.dest(&s.corners[i]);
+        let c = &mut s.corners[i];
+        c.rank = rank;
+        c.len = if short {
+            st.short
+        } else {
+            match rank {
+                2 | 3 => lead,
+                1 => (lead + st.anim) / 2.0,
+                _ => st.anim,
+            }
+        };
+        // the spring measures from the new goal; its speed carries over
+        c.sx.x = c.pos.x - d.x;
+        c.sy.x = c.pos.y - d.y;
+    }
 }
 
 fn tick(ui: &AppWindow) {
@@ -190,193 +348,193 @@ fn tick(ui: &AppWindow) {
         let now = Instant::now();
         let dt = s.last.map(|l| now.duration_since(l).as_secs_f32()).unwrap_or(0.0).clamp(0.0, 0.05);
         s.last = Some(now);
-        step(&mut s, &st, dt, now);
-        !s.moving
+        step(&mut s, &st, dt);
+        !s.moving && s.particles.is_empty() && s.ring.is_none()
     });
-    publish(ui);
+    publish(ui, &st);
     if done {
-        S.with(|s| s.borrow_mut().timer = None);
+        S.with(|s| {
+            let mut s = s.borrow_mut();
+            s.timer = None;
+            s.last = None;
+        });
     }
 }
 
-fn step(s: &mut State, st: &Settings, dt: f32, now: Instant) {
-    // ---- glide
-    let backlog = s.t.sub(s.g).len() / s.char_w;
-    let want_boost = 1.0 + backlog.min(3.0);
-    s.boost += (want_boost - s.boost) * (1.0 - (-8.0 * dt).exp());
-    let rate = (glide_rate(st.catch_up) * s.boost).max(0.5);
-    if !st.smooth {
-        s.g = s.t;
-        s.gv = V::default();
-        s.gs = s.ts;
-    } else {
-        match st.style.as_str() {
-            "smooth" | "springy" => {
-                let w = 1.58 * rate;
-                let zeta = if st.style == "smooth" { 1.0 } else { 0.55 };
-                substeps(dt, |h| {
-                    let a = s.t.sub(s.g).mul(w * w).sub(s.gv.mul(2.0 * zeta * w));
-                    s.gv = s.gv.add(a.mul(h));
-                    s.g = s.g.add(s.gv.mul(h));
-                });
-            }
-            "linear" => {
-                s.run_u = (s.run_u + dt * rate / 2.5).min(1.0);
-                s.g = s.run_from.add(s.t.sub(s.run_from).mul(s.run_u));
-            }
-            _ => {
-                let f = 1.0 - (-rate * dt).exp();
-                s.g = s.g.add(s.t.sub(s.g).mul(f));
+fn step(s: &mut State, st: &Settings, dt: f32) {
+    let mut moving = false;
+    for i in 0..4 {
+        let d = s.dest(&s.corners[i]);
+        let max_len = st.max_len;
+        let c = &mut s.corners[i];
+        c.sx.update(dt, c.len, st.zeta);
+        c.sy.update(dt, c.len, st.zeta);
+        if max_len > 0.0 {
+            let off = V::new(c.sx.x, c.sy.x);
+            if off.len() > max_len {
+                let k = max_len / off.len();
+                c.sx.x *= k;
+                c.sy.x *= k;
             }
         }
-        let f = 1.0 - (-rate * 1.4 * dt).exp();
-        s.gs = s.gs.add(s.ts.sub(s.gs).mul(f));
-    }
-
-    // ---- smear: leading spring + trailing lag
-    if st.smear {
-        let freq_lead = 2.0 + st.lead.clamp(0.0, 1.0) * 38.0;
-        let freq_trail = 2.0 + st.tail.clamp(0.0, 1.0) * 38.0;
-        let zeta = 0.15 + st.damping.clamp(0.0, 1.0) * 1.15;
-        let key_step = s.key_step_until.is_some_and(|u| now < u);
-        let goal = s.g;
-        substeps(dt, |h| {
-            if key_step {
-                s.lead = goal;
-                s.lead_v = V::default();
-            } else {
-                let k = freq_lead * freq_lead;
-                let a = goal.sub(s.lead).mul(k).sub(s.lead_v.mul(2.0 * zeta * freq_lead));
-                s.lead_v = s.lead_v.add(a.mul(h));
-                s.lead = s.lead.add(s.lead_v.mul(h));
-            }
-            let f = 1.0 - (-freq_trail * h).exp();
-            s.trail = s.trail.add(s.lead.sub(s.trail).mul(f));
-        });
-        if st.max_len > 0.0 {
-            for p in [&mut s.lead, &mut s.trail] {
-                let d = p.sub(goal);
-                if d.len() > st.max_len {
-                    *p = goal.add(d.mul(st.max_len / d.len()));
-                }
-            }
+        // within a third of a pixel and nearly still: it's there (the spring's tail is invisible)
+        if V::new(c.sx.x, c.sy.x).len() < 0.35 && V::new(c.sx.v, c.sy.v).len() < 20.0 {
+            c.sx = Spring::default();
+            c.sy = Spring::default();
+        } else {
+            moving = true;
         }
-    } else {
-        s.lead = s.g;
-        s.lead_v = V::default();
-        s.trail = s.g;
-    }
-
-    // ---- settled?
-    let far = |a: V, b: V| a.sub(b).len() > 0.25;
-    let moving = far(s.g, s.t) || far(s.gs, s.ts) || far(s.lead, s.t) || far(s.trail, s.t) || s.gv.len() > 6.0 || s.lead_v.len() > 30.0;
-    if !moving {
-        s.g = s.t;
-        s.gs = s.ts;
-        s.gv = V::default();
-        s.lead = s.t;
-        s.lead_v = V::default();
-        s.trail = s.t;
+        c.pos = d.add(V::new(c.sx.x, c.sy.x));
     }
     s.moving = moving;
-}
 
-/// Runs `f(h)` in steps of at most 1/240 s (the springs are only stable for small steps).
-fn substeps(dt: f32, mut f: impl FnMut(f32)) {
-    if dt <= 0.0 {
-        return;
+    // ---- effects
+    let center = s.center();
+    let travel = center.sub(s.prev_center);
+    let dist = travel.len();
+    let particles = matches!(st.vfx.as_str(), "railgun" | "torpedo" | "pixiedust");
+    if particles && moving && dist > 0.01 {
+        // particles per px of travel
+        let per_px = 0.03 + st.density * 0.5;
+        s.spawn_debt += dist * per_px;
+        let dir = travel.mul(1.0 / dist);
+        let across = V::new(-dir.y, dir.x);
+        let speed = 15.0 + st.speed * 185.0;
+        let h = s.ts.y.max(8.0);
+        while s.spawn_debt >= 1.0 && s.particles.len() < 220 {
+            s.spawn_debt -= 1.0;
+            let u = s.rand();
+            let pos = s.prev_center.add(travel.mul(u));
+            let along = s.travelled + dist * u;
+            let r1 = s.rand();
+            let r2 = s.rand();
+            let (vel, size, pos) = match st.vfx.as_str() {
+                // a spiral around the path
+                "railgun" => {
+                    let a = st.phase * along / h * std::f32::consts::PI;
+                    (across.rot(a).mul(speed), h * 0.16, pos)
+                }
+                // pushed back the way it came, fanned out
+                "torpedo" => {
+                    let spread = (r1 - 0.5) * 1.6;
+                    (dir.mul(-1.0).rot(spread).mul(speed * (0.4 + 0.6 * r2)), h * 0.18, pos)
+                }
+                // dust from the whole caret, drifting down
+                _ => {
+                    let p = V::new(pos.x + (r1 - 0.5) * s.ts.x.max(4.0), pos.y + (r2 - 0.5) * h);
+                    let a = s.rand() * std::f32::consts::TAU;
+                    (V::new(a.cos(), a.sin()).mul(speed * 0.25).add(V::new(0.0, speed * 0.35)), h * 0.11, p)
+                }
+            };
+            let total = st.lifetime * (0.6 + 0.4 * s.rand());
+            s.particles.push(Particle { pos, vel, life: total, total, size: size.max(1.5) });
+        }
+        s.spawn_debt = s.spawn_debt.min(4.0);
     }
-    let n = ((dt * 240.0).ceil() as usize).clamp(1, 16);
-    let h = dt / n as f32;
-    for _ in 0..n {
-        f(h);
+    s.travelled += dist;
+    s.prev_center = center;
+    if !moving {
+        s.spawn_debt = 0.0;
+        s.travelled = 0.0;
     }
-}
-
-/// The four corners (tl, tr, br, bl) of the smeared caret, in the field's coordinates.
-fn corners(s: &State, st: &Settings) -> [V; 4] {
-    let (w, h) = (s.gs.x, s.gs.y);
-    let off = [V::new(0.0, 0.0), V::new(w, 0.0), V::new(w, h), V::new(0.0, h)];
-    let d = s.dir;
-    // weight of the side faces (left/right) vs top/bottom for this direction
-    let hx = (h * d.x.abs()).powi(4);
-    let wy = (w * d.y.abs()).powi(4);
-    let u = if hx + wy > 0.0 { hx / (hx + wy) } else { 1.0 };
-    let mut c = [V::default(); 4];
-    for i in 0..4 {
-        let side = if off[i].x > 0.0 { 1.0 } else { -1.0 } * d.x.signum();
-        let vert = if off[i].y > 0.0 { 1.0 } else { -1.0 } * d.y.signum();
-        let front = u * side + (1.0 - u) * vert;
-        let f = (1.0 - front) / 2.0;
-        c[i] = s.lead.add(s.trail.sub(s.lead).mul(f)).add(off[i]);
+    let curl = st.curl;
+    for p in s.particles.iter_mut() {
+        p.life -= dt;
+        p.vel = p.vel.rot(curl * dt * 2.0).mul((-1.2 * dt).exp());
+        p.pos = p.pos.add(p.vel.mul(dt));
     }
-    let rest = [s.t, s.t.add(V::new(w, 0.0)), s.t.add(V::new(w, h)), s.t.add(V::new(0.0, h))];
-    let center = s.t.add(V::new(w / 2.0, h / 2.0));
-    let across = V::new(-d.y, d.x);
-    // taper: corners that lag far narrow toward the travel line
-    if st.taper > 0.0 {
-        let lags: Vec<f32> = (0..4).map(|i| c[i].sub(rest[i]).len()).collect();
-        let max = lags.iter().cloned().fold(0.0, f32::max);
-        let reach = ((max - 26.0) / (90.0 - 26.0)).clamp(0.0, 1.0);
-        if max > 0.0 {
-            for i in 0..4 {
-                let wgt = lags[i] / max * reach * st.taper;
-                let rel = c[i].sub(center);
-                let a = rel.x * across.x + rel.y * across.y;
-                c[i] = c[i].sub(across.mul(a * wgt));
-            }
+    s.particles.retain(|p| p.life > 0.0);
+    if let Some(r) = &mut s.ring {
+        r.t += dt;
+        if r.t >= r.total {
+            s.ring = None;
         }
     }
-    // conserve volume: a long streak gets thinner, not just bigger
-    if st.volume > 0.0 && d.x.abs() > 0.02 && d.y.abs() > 0.02 {
-        let area = 0.5
-            * (0..4)
-                .map(|i| {
-                    let (a, b) = (c[i], c[(i + 1) % 4]);
-                    a.x * b.y - b.x * a.y
-                })
-                .sum::<f32>()
-                .abs();
-        if area > w * h {
-            let factor = ((w * h) / area).powf(st.volume / 2.0).max(0.35);
-            let qc = c.iter().fold(V::default(), |a, &p| a.add(p)).mul(0.25);
-            for p in c.iter_mut() {
-                let rel = p.sub(qc);
-                let a = rel.x * across.x + rel.y * across.y;
-                *p = p.sub(across.mul(a * (1.0 - factor)));
-            }
+}
+
+/// The four corners, with the taper applied: the trailing pair narrows toward its middle the
+/// longer the stretch.
+fn shape(s: &State, st: &Settings) -> [V; 4] {
+    let mut c = s.corners.map(|c| c.pos);
+    if st.taper > 0.0 {
+        let tail: Vec<usize> = (0..4).filter(|&i| s.corners[i].rank <= 1).collect();
+        if tail.len() == 2 {
+            let (a, b) = (tail[0], tail[1]);
+            let stretch = (0..4).map(|i| s.corners[i].pos.sub(s.dest(&s.corners[i])).len()).fold(0.0, f32::max);
+            let reach = (stretch / (s.ts.x.max(s.ts.y) * 3.0).max(1.0)).clamp(0.0, 1.0);
+            let k = st.taper * reach * 0.9;
+            let m = c[a].add(c[b]).mul(0.5);
+            c[a] = c[a].add(m.sub(c[a]).mul(k));
+            c[b] = c[b].add(m.sub(c[b]).mul(k));
         }
     }
     c
 }
 
-fn publish(ui: &AppWindow) {
+fn publish(ui: &AppWindow, st: &Settings) {
     let fx = ui.global::<CaretFx>();
-    let st = settings(ui);
     S.with(|s| {
         let s = s.borrow();
         fx.set_owner(s.owner);
-        // glide box, relative to the target
-        fx.set_gx(s.g.x - s.t.x);
-        fx.set_gy(s.g.y - s.t.y);
-        fx.set_gw(s.gs.x);
-        fx.set_gh(s.gs.y);
-        let quad = st.smear && s.moving && (s.lead.sub(s.trail).len() > 0.75 || s.lead.sub(s.g).len() > 0.75);
+        let c = shape(&s, st);
+        // the box it is in: where to draw a plain rectangle when it rests
+        let (minx, miny) = (c.iter().map(|p| p.x).fold(f32::MAX, f32::min), c.iter().map(|p| p.y).fold(f32::MAX, f32::min));
+        let (maxx, maxy) = (c.iter().map(|p| p.x).fold(f32::MIN, f32::max), c.iter().map(|p| p.y).fold(f32::MIN, f32::max));
+        fx.set_gx(minx);
+        fx.set_gy(miny);
+        fx.set_gw((maxx - minx).max(0.0));
+        fx.set_gh((maxy - miny).max(0.0));
+        let quad = s.moving;
         fx.set_quad(quad);
         if quad {
-            let c = corners(&s, &st);
-            let r = |p: V| (p.x - s.t.x, p.y - s.t.y);
-            let (a, b, cc, d) = (r(c[0]), r(c[1]), r(c[2]), r(c[3]));
-            fx.set_x0(a.0);
-            fx.set_y0(a.1);
-            fx.set_x1(b.0);
-            fx.set_y1(b.1);
-            fx.set_x2(cc.0);
-            fx.set_y2(cc.1);
-            fx.set_x3(d.0);
-            fx.set_y3(d.1);
+            fx.set_x0(c[0].x);
+            fx.set_y0(c[0].y);
+            fx.set_x1(c[1].x);
+            fx.set_y1(c[1].y);
+            fx.set_x2(c[2].x);
+            fx.set_y2(c[2].y);
+            fx.set_x3(c[3].x);
+            fx.set_y3(c[3].y);
         }
         fx.set_moving(s.moving);
+        // particles: update rows in place, grow or shrink at the end
+        let rows: Vec<CaretParticle> = s
+            .particles
+            .iter()
+            .map(|p| {
+                let f = (p.life / p.total).clamp(0.0, 1.0);
+                let size = p.size * (0.4 + 0.6 * f);
+                CaretParticle { x: p.pos.x - size / 2.0, y: p.pos.y - size / 2.0, size, alpha: f }
+            })
+            .collect();
+        let m = &s.model;
+        for (i, r) in rows.iter().enumerate() {
+            if i < m.row_count() {
+                m.set_row_data(i, r.clone());
+            } else {
+                m.push(r.clone());
+            }
+        }
+        while m.row_count() > rows.len() {
+            m.remove(m.row_count() - 1);
+        }
+        match &s.ring {
+            Some(r) => {
+                let f = (r.t / r.total).clamp(0.0, 1.0);
+                let ease = 1.0 - (1.0 - f).powi(3);
+                let round = st.vfx == "ripple";
+                let grow = if round { r.size.y * (0.4 + 2.6 * ease) } else { 0.0 };
+                let (w, h) = if round { (grow, grow) } else { (r.size.x.max(r.size.y * 0.5) * (1.0 + 2.2 * ease), r.size.y * (1.0 + 1.4 * ease)) };
+                fx.set_ring_on(true);
+                fx.set_ring_round(round);
+                fx.set_ring_x(r.center.x - w / 2.0);
+                fx.set_ring_y(r.center.y - h / 2.0);
+                fx.set_ring_w(w);
+                fx.set_ring_h(h);
+                fx.set_ring_alpha(1.0 - f);
+            }
+            None => fx.set_ring_on(false),
+        }
     });
 }
 
@@ -384,46 +542,96 @@ fn publish(ui: &AppWindow) {
 mod tests {
     use super::*;
 
-    fn run(st: &Settings, from: V, to: V, secs: f32) -> State {
-        let mut s = State { owner: 1, boost: 1.0, char_w: 8.0, t: from, ts: V::new(2.0, 18.0), gs: V::new(2.0, 18.0), g: from, lead: from, trail: from, ..Default::default() };
-        s.t = to;
-        s.run_from = from;
-        s.dir = to.sub(from).mul(1.0 / to.sub(from).len());
-        let now = Instant::now();
-        let mut t = 0.0;
-        while t < secs {
-            step(&mut s, st, 1.0 / 60.0, now);
-            t += 1.0 / 60.0;
+    fn st() -> Settings {
+        Settings {
+            smooth: true,
+            anim: 0.15,
+            short: 0.04,
+            trail: 1.0,
+            zeta: 1.0,
+            taper: 0.0,
+            max_len: 0.0,
+            animate_typing: true,
+            vfx: "none".into(),
+            lifetime: 0.5,
+            density: 0.7,
+            speed: 0.5,
+            phase: 1.5,
+            curl: 1.0,
         }
+    }
+
+    /// A state resting at `from`, then told to go to `to` (like `target`).
+    fn moved(st: &Settings, from: V, to: V) -> State {
+        let mut s = State { owner: 1, t: from, ts: V::new(9.0, 18.0), char_w: 9.0, ..Default::default() };
+        s.snap();
+        s.t = to;
+        let short = (to.y - from.y).abs() < 0.5 && (to.x - from.x).abs() <= 2.001 * s.char_w;
+        aim(&mut s, st, short);
+        s.moving = true;
         s
     }
 
-    fn st(style: &str) -> Settings {
-        Settings { smooth: true, catch_up: 0.8, style: style.into(), smear: true, lead: 1.0, tail: 0.6, damping: 0.6, taper: 0.0, volume: 0.0, max_len: 0.0 }
-    }
-
-    #[test]
-    fn every_style_arrives_and_stops() {
-        for style in ["ease", "smooth", "springy", "linear"] {
-            let s = run(&st(style), V::new(0.0, 0.0), V::new(300.0, 40.0), 1.5);
-            assert!(!s.moving, "{style} still moving");
-            assert_eq!(s.g, V::new(300.0, 40.0), "{style}");
+    fn run(s: &mut State, st: &Settings, secs: f32) {
+        let mut t = 0.0;
+        while t < secs {
+            step(s, st, 1.0 / 120.0);
+            t += 1.0 / 120.0;
         }
     }
 
     #[test]
-    fn smear_stretches_while_moving() {
-        let s = run(&st("ease"), V::new(0.0, 0.0), V::new(400.0, 0.0), 0.05);
-        assert!(s.moving);
-        let c = corners(&s, &st("ease"));
-        // the right edge (leading) is ahead of the left edge (trailing) by more than the width
-        assert!(c[1].x - c[0].x > 10.0, "{c:?}");
+    fn lands_in_about_the_animation_length() {
+        let st = st();
+        let mut s = moved(&st, V::new(0.0, 0.0), V::new(300.0, 40.0));
+        run(&mut s, &st, 0.05);
+        assert!(s.moving, "still on its way after 50 ms");
+        run(&mut s, &st, 0.35);
+        assert!(!s.moving, "landed within 400 ms");
+        assert_eq!(s.corners[0].pos, V::new(300.0, 40.0));
     }
 
     #[test]
-    fn rates_follow_cursor_smith() {
-        assert!((glide_rate(0.3) - 10.0).abs() < 0.01);
-        assert!((glide_rate(0.8) - 90.0).abs() < 0.5);
-        assert!((glide_rate(1.0) - 216.0).abs() < 2.0);
+    fn stretches_toward_where_it_goes() {
+        let st = st();
+        let mut s = moved(&st, V::new(0.0, 0.0), V::new(400.0, 0.0));
+        run(&mut s, &st, 0.03);
+        // trail 1.0: the right edge is already there, the left edge lags far behind
+        assert!(s.corners[1].pos.x > 395.0, "{:?}", s.corners);
+        assert!(s.corners[0].pos.x < 300.0, "{:?}", s.corners);
+    }
+
+    #[test]
+    fn typing_is_quick() {
+        let st = st();
+        let mut s = moved(&st, V::new(0.0, 0.0), V::new(9.0, 0.0));
+        run(&mut s, &st, 0.06);
+        assert!(!s.moving);
+    }
+
+    #[test]
+    fn bounce_overshoots_and_settles() {
+        let mut st = st();
+        st.zeta = 0.3;
+        st.trail = 0.0;
+        let mut s = moved(&st, V::new(0.0, 0.0), V::new(200.0, 0.0));
+        let mut over = false;
+        for _ in 0..240 {
+            step(&mut s, &st, 1.0 / 120.0);
+            over |= s.corners[0].pos.x > 201.0;
+        }
+        assert!(over && !s.moving);
+    }
+
+    #[test]
+    fn particles_come_and_go() {
+        let mut st = st();
+        st.vfx = "railgun".into();
+        let mut s = moved(&st, V::new(0.0, 0.0), V::new(400.0, 100.0));
+        s.prev_center = s.center();
+        run(&mut s, &st, 0.1);
+        assert!(!s.particles.is_empty());
+        run(&mut s, &st, 1.5);
+        assert!(s.particles.is_empty() && !s.moving);
     }
 }

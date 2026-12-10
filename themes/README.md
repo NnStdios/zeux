@@ -33,8 +33,11 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `glass_border` | color | Panel edges. |
 | `sheen` | color | The light at the top of each panel (fades down). |
 | `popup` | color | Base color of popovers: settings, menus, the switcher, profile cards. |
-| `popup_alpha` | 0–1 | Popover opacity. Low values with `popup_blur` give frosted glass. |
-| `popup_blur` | px, 0–80 | Blurs the app behind popovers. 0 turns it off. |
+| `popup_style` | `"xray"`, `"blur"`, `"solid"` | What popovers show behind their tint. **xray** (default): the window's own background, not the app; live and free. Behind Settings and Add account the app steps aside, so a translucent window is see-through there. **blur**: a blurred snapshot of the app (taken when a popover opens, not live). **solid**: the app itself. |
+| `popup_tint` | color | The tint over that (default: `popup`). |
+| `popup_alpha` | 0–1 | How much the tint covers. 0 = no tint, only the edge. |
+| `popup_blur` | px, 0–80 | Blur radius for `popup_style = "blur"`. |
+| `popup_blur_passes` | 1–6 | Box-blur passes for the blur. 3 is close to a Gaussian, more is smoother. |
 | `popup_border` | color | Popover edges (default: `glass_border`). |
 | `scrim` | color | The dimming behind modal popovers, with alpha. |
 | `text`, `text_muted`, `text_faint` | color | Text, secondary text, hints. |
@@ -43,11 +46,13 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `danger`, `warning`, `success`, `idle` | color | Errors, mentions, online, idle. |
 | `matrix`, `mumble`, `discord` | color | Protocol colors. |
 | `radius` | px | Corner radius (smaller elements use a share of it). |
+| `rounding_power` | 1–10 | Corner shape of panels and popovers, like Hyprland's `rounding_power`: 2 is a circle, higher is squarer (a squircle), lower cuts the corner. |
 | `font` | text | UI font family, or `"system"` for the desktop's font (follows its changes). |
 | `font_size` | px | Base text size. |
 | `mono_font` | text | Code and key hints. |
 
-Things you set in Settings (accent, font, size, radius, panel and popover opacity) override
+Things you set in Settings (accent, font, size, radius, corner shape, panel opacity, popover
+style, tint and blur) override
 the theme. Picking a theme in the list clears those overrides.
 
 ## Example
@@ -59,8 +64,8 @@ aurora = ["#00b4a0", "#2563eb", "#7c3aed"]
 aurora_strength = 0.6
 glass_alpha = 0.06
 popup = "#0b1a26"
+popup_style = "xray"
 popup_alpha = 0.55
-popup_blur = 30
 text = "#eaf6ff"
 accent = "#3df5b0"
 radius = 16

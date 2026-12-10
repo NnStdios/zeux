@@ -163,6 +163,8 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let next = match (cur.as_str(), dir) {
         (_, "composer") => "composer",
         ("composer" | "timeline", "h") => "sidebar",
+        ("sidebar", "h") => "rail",
+        ("rail", "l" | "next") => "sidebar",
         ("composer" | "timeline", "l") if members => "members",
         ("composer", "k") => "timeline",
         ("timeline", "j") => "composer",
@@ -170,7 +172,7 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
         ("sidebar", "next") => "timeline",
         ("timeline", "next") => "composer",
         ("composer", "next") if members => "members",
-        ("composer" | "members", "next") => "sidebar",
+        ("composer" | "members", "next") => "rail",
         _ => return,
     };
     let next = if !chat && matches!(next, "timeline" | "composer") { "sidebar" } else { next };
@@ -329,8 +331,7 @@ fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
 }
 
 fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32) {
-    let menu = st(ui).get_profile_menu_mode();
-    show_user(app, ui, name, x, y, menu);
+    show_user(app, ui, name, x, y, true);
 }
 
 /// The menu at (x, y), or the full profile card.
@@ -627,22 +628,26 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         blink: k.get_blink(),
         blink_ms: k.get_blink_time().max(0) as u32,
         blink_fade: k.get_blink_fade(),
-        easing: k.get_easing().into(),
-        trail: k.get_trail().into(),
-        trail_len: k.get_trail_len().max(1) as u32,
-        trail_ms: k.get_trail_time().max(0) as u32,
         visual_shape: k.get_visual_shape().into(),
         replace_shape: k.get_replace_shape().into(),
         command_shape: k.get_command_shape().into(),
         underline_width: k.get_underline_width(),
         blink_delay_ms: k.get_blink_delay().max(0) as u32,
-        catch_up: k.get_catch_up(),
-        smear_lead: k.get_smear_lead(),
-        smear_tail: k.get_smear_tail(),
-        smear_damping: k.get_smear_damping(),
-        smear_taper: k.get_smear_taper(),
-        smear_volume: k.get_smear_volume(),
+        anim_ms: k.get_anim_time().max(0) as u32,
+        short_ms: k.get_short_time().max(0) as u32,
+        trail_size: k.get_trail_size(),
+        bounce: k.get_bounce(),
+        taper: k.get_taper(),
         smear_max: k.get_smear_max(),
+        animate_typing: k.get_animate_typing(),
+        vfx: k.get_vfx().into(),
+        vfx_opacity: k.get_vfx_opacity(),
+        vfx_lifetime_ms: k.get_vfx_lifetime().max(0) as u32,
+        vfx_density: k.get_vfx_density(),
+        vfx_speed: k.get_vfx_speed(),
+        vfx_phase: k.get_vfx_phase(),
+        vfx_curl: k.get_vfx_curl(),
+        unfocused_outline: k.get_unfocused_outline(),
     }
 }
 
@@ -665,22 +670,26 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_blink(c.blink);
     k.set_blink_time(c.blink_ms as i64);
     k.set_blink_fade(c.blink_fade);
-    k.set_easing(c.easing.as_str().into());
-    k.set_trail(c.trail.as_str().into());
-    k.set_trail_len(c.trail_len as i32);
-    k.set_trail_time(c.trail_ms as i64);
     k.set_visual_shape(c.visual_shape.as_str().into());
     k.set_replace_shape(c.replace_shape.as_str().into());
     k.set_command_shape(c.command_shape.as_str().into());
     k.set_underline_width(c.underline_width);
     k.set_blink_delay(c.blink_delay_ms as i64);
-    k.set_catch_up(c.catch_up);
-    k.set_smear_lead(c.smear_lead);
-    k.set_smear_tail(c.smear_tail);
-    k.set_smear_damping(c.smear_damping);
-    k.set_smear_taper(c.smear_taper);
-    k.set_smear_volume(c.smear_volume);
+    k.set_anim_time(c.anim_ms as i64);
+    k.set_short_time(c.short_ms as i64);
+    k.set_trail_size(c.trail_size);
+    k.set_bounce(c.bounce);
+    k.set_taper(c.taper);
     k.set_smear_max(c.smear_max);
+    k.set_animate_typing(c.animate_typing);
+    k.set_vfx(c.vfx.as_str().into());
+    k.set_vfx_opacity(c.vfx_opacity);
+    k.set_vfx_lifetime(c.vfx_lifetime_ms as i64);
+    k.set_vfx_density(c.vfx_density);
+    k.set_vfx_speed(c.vfx_speed);
+    k.set_vfx_phase(c.vfx_phase);
+    k.set_vfx_curl(c.vfx_curl);
+    k.set_unfocused_outline(c.unfocused_outline);
 }
 
 /// Applies a theme, then puts back what the user set over it (and the font, unless the theme
@@ -688,6 +697,7 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
 pub fn apply_theme_keeping_overrides(app: &App, ui: &AppWindow, spec: &theme::ThemeSpec) {
     let t = ui.global::<Theme>();
     let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
+    let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
     let (font, size) = (t.get_font_family(), t.get_font_size());
     theme::apply(ui, spec);
     let o = |k: &str| app.x.overrides.contains(k);
@@ -709,6 +719,15 @@ pub fn apply_theme_keeping_overrides(app: &App, ui: &AppWindow, spec: &theme::Th
     }
     if o("popup_blur") {
         t.set_popup_blur(keep.5);
+    }
+    if o("popup_style") {
+        t.set_popup_style(keep2.0);
+    }
+    if o("popup_blur_passes") {
+        t.set_popup_blur_passes(keep2.1);
+    }
+    if o("rounding_power") {
+        t.set_rounding_power(keep2.2);
     }
     match spec.font.as_deref() {
         Some("system") => follow_system_font(ui, true),
@@ -751,7 +770,6 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.macros = app.x.vim.borrow().registers();
     p.caret = caret_from_ui(ui);
     p.system_titlebar = s.get_system_titlebar();
-    p.profile_menu = s.get_profile_menu_mode();
     p.titlebar_drag = s.get_titlebar_drag();
     p.filters = app.x.filters.clone();
     let th = &mut p.theme;
@@ -765,6 +783,9 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.window_alpha = o("window_alpha").then(|| t.get_window_alpha());
     th.popup_alpha = o("popup_alpha").then(|| t.get_popup_alpha());
     th.popup_blur = o("popup_blur").then(|| t.get_popup_blur());
+    th.popup_style = o("popup_style").then(|| t.get_popup_style().to_string());
+    th.popup_passes = o("popup_blur_passes").then(|| t.get_popup_blur_passes() as f32);
+    th.rounding_power = o("rounding_power").then(|| t.get_rounding_power());
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.translucent = Some(t.get_translucent());
@@ -776,6 +797,21 @@ pub fn store_prefs(app: &mut App, ui: &AppWindow) {
     let p = collect(app, ui);
     prefs::save(&p);
     app.x.prefs = p;
+}
+
+/// Saves the settings once things rest for a moment (sliders send many changes a second).
+pub fn save_soon(ui: &AppWindow) {
+    thread_local! {
+        static SAVE: slint::Timer = slint::Timer::default();
+    }
+    let weak = ui.as_weak();
+    SAVE.with(|t| {
+        t.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(400), move || {
+            if let Some(ui) = weak.upgrade() {
+                save_prefs(&ui);
+            }
+        })
+    });
 }
 
 /// Saves the settings now (outside `with_app`).
@@ -811,7 +847,6 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
     if seen.layout {
         s.set_system_titlebar(p.system_titlebar);
         material::set_custom_frame(ui.window(), !p.system_titlebar);
-        s.set_profile_menu_mode(p.profile_menu);
         s.set_titlebar_drag(p.titlebar_drag);
         app.x.filters = p.filters.clone();
         refresh_workspaces(app, ui);
@@ -834,6 +869,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("window_alpha", th.window_alpha.is_some()),
             ("popup_alpha", th.popup_alpha.is_some()),
             ("popup_blur", th.popup_blur.is_some()),
+            ("popup_style", th.popup_style.is_some()),
+            ("popup_blur_passes", th.popup_passes.is_some()),
+            ("rounding_power", th.rounding_power.is_some()),
         ] {
             if on {
                 app.x.overrides.insert(k.into());
@@ -848,6 +886,15 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.popup_blur {
             t.set_popup_blur(v.clamp(0.0, 80.0));
+        }
+        if let Some(v) = th.popup_style.as_deref().filter(|v| matches!(*v, "xray" | "blur" | "solid")) {
+            t.set_popup_style(v.into());
+        }
+        if let Some(v) = th.popup_passes {
+            t.set_popup_blur_passes((v as i32).clamp(1, 6));
+        }
+        if let Some(v) = th.rounding_power {
+            t.set_rounding_power(v.clamp(1.0, 10.0));
         }
         if let Some(f) = &th.font {
             follow_system_font(ui, f == "system");
@@ -1053,6 +1100,28 @@ pub fn wire(win: &AppWindow) {
             wait: o.wait,
         }
     });
+    // the cursor test box in Settings: its own engine (with your mappings), nothing leaves it
+    let test = Rc::new(RefCell::new(v.borrow().twin()));
+    s.on_vim_key_test(move |text, key, cursor, anchor, ctrl, shift, alt| {
+        let o = test.borrow_mut().key(&text, &key, cursor.max(0) as usize, anchor.max(0) as usize, ctrl, shift, alt);
+        VimResult {
+            handled: o.handled,
+            text: o.text.into(),
+            anchor: o.anchor as i32,
+            cursor: o.cursor as i32,
+            mode: o.mode.name().into(),
+            action: "".into(),
+            pending: o.pending.into(),
+            cmdline: o.cmdline.into(),
+            message: o.message.into(),
+            recording: o.recording.map(|c| c.to_string()).unwrap_or_default().into(),
+            wait: false,
+        }
+    });
+    s.on_char_at(|text, at| {
+        let at = at.max(0) as usize;
+        text.get(at..).and_then(|t| t.chars().next()).filter(|c| *c != '\n').map(|c| c.to_string()).unwrap_or_default().into()
+    });
     let vs = v.clone();
     s.on_set_vim(move |on| {
         vs.borrow_mut().reset();
@@ -1097,14 +1166,17 @@ pub fn wire(win: &AppWindow) {
     });
 
     // cursor and sharing
-    s.on_caret_changed(|| save_prefs(&ui()));
+    s.on_caret_changed(|| save_soon(&ui()));
     s.on_theme_touched(|k| {
         with_app(|app, ui| {
             app.x.overrides.insert(k.to_string());
-            if k == "popup_blur" || k == "popup_alpha" {
-                crate::backdrop::request(ui);
+            // the tint is drawn live; only the blur itself needs work
+            match k.as_str() {
+                "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
+                "popup_style" => crate::backdrop::request(ui),
+                _ => {}
             }
-            store_prefs(app, ui);
+            save_soon(ui);
         })
     });
     s.on_open_themes_folder(|| {
@@ -1155,7 +1227,14 @@ pub fn wire(win: &AppWindow) {
                 Ok((c, name)) => {
                     caret_to_ui(ui, &c);
                     store_prefs(app, ui);
-                    format!("Imported “{name}”: {} caret, {}, trail: {}.", c.shape, c.color, c.trail).into()
+                    format!(
+                        "Imported “{name}”: {} caret, {}, moves in {} ms with a {} % trail.",
+                        c.shape,
+                        c.color,
+                        c.anim_ms,
+                        (c.trail_size * 100.0).round()
+                    )
+                    .into()
                 }
                 Err(e) => e.into(),
             }

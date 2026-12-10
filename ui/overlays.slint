@@ -133,6 +133,7 @@ component Field inherits VerticalLayout {
 
 export component AddAccountModal inherits Glass {
     popup: true;
+    covers-app: true;
     width: 560px;
     height: ml.preferred-height;
     property <string> p: AppState.add-account-protocol;

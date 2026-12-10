@@ -343,7 +343,9 @@ Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
 ## 11.1 TODO (posle F0)
 - **Vim/nvim config**: sada se uzimaju samo mapiranja, `mapleader` i nekoliko `set` opcija. Lua funkcije kao desna strana mapiranja, `autocmd`, `command!`, pluginovi i `:source` drugih fajlova nisu podržani. Pravo rešenje bi bio ugrađeni `nvim --embed` (RPC) kad je nvim instaliran; tada bi polje za poruku bilo pravi nvim bafer.
 - Jačina glasa i beleške po osobi su samo u memoriji; čuvati ih u `zeux-store` uz nalog.
-- Cursor Smith uvoz: oblik po vim modu, izgled, treptanje, klizanje i smear fizika. Efekti (čestice, pop slova, baklja, typewriter) se preskaču; mogu kao opcioni sloj iznad kursora.
+- Cursor Smith uvoz: oblik po vim modu, izgled, glow i treptanje 1:1; klizanje i smear se prevode u Neovide-ov model (vreme, trail, bounce, taper). Pop slova, baklja i typewriter se preskaču.
+- Vim u poljima podešavanja: sada samo u polju za probu kursora. Ostala polja (pretraga, uvoz koda) su obična.
+- Xray popoveri: pravi „see-through“ postoji samo iza velikih dijaloga (aplikacija se skloni). Mali meniji crtaju boju pozadine prozora, bez desktopa ispod. Za pravi efekat svuda bi trebali posebni prozori za popovere.
 - Pretraga u chatu radi nad učitanim porukama; sa backendom ide na server-side search (Matrix `/search`).
 
 ## 12. Otvorena pitanja

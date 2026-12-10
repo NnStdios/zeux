@@ -1,5 +1,5 @@
 // Zeux: main window.
-import { Theme, Caret, CaretFx } from "theme.slint";
+import { Theme, Caret, CaretFx, CaretParticle } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState } from "state.slint";
 import { Scrim, SearchField } from "components.slint";
@@ -11,7 +11,7 @@ import { StreamViewer, StreamPicker } from "stream.slint";
 import { SettingsView } from "settings.slint";
 import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ImageViewer, Toast } from "overlays.slint";
 
-export { Theme, Caret, CaretFx }
+export { Theme, Caret, CaretFx, CaretParticle }
 export * from "state.slint";
 
 component ResizeEdge inherits TouchArea {
@@ -42,6 +42,11 @@ export component AppWindow inherits Window {
     property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account
         || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu;
     property <bool> home-overview: home && AppState.home-page == "overview";
+    // xray popovers: behind a dialog that covers the app, the app steps aside and the window's
+    // own background (the blurred desktop) shows through the dialog
+    property <bool> xray-dialog: (AppState.show-settings || AppState.show-add-account) && Theme.popup-style == "xray";
+    changed xray-dialog => { Theme.xray-dialog = self.xray-dialog; }
+    init => { Theme.xray-dialog = self.xray-dialog; }
 
     keys := FocusScope {
         // Ctrl+h/j/k/l move between panes from anywhere, before vim or a text box sees the key.
@@ -87,11 +92,64 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             TitleBar { }
+            Rectangle {
+            property <float> shown: root.xray-dialog ? 0 : 1;
+            animate shown { duration: Theme.anim; }
+            opacity: self.shown;
+            visible: self.shown > 0.01;
             HorizontalLayout {
                 padding: 10px;
                 padding-top: 0px;
                 spacing: 10px;
-                Rail { }
+                // the rail is a keyboard pane too: j / k, Enter (opens a server, toggles a filter), l back
+                rail := FocusScope {
+                    width: 74px;
+                    property <int> tick: AppState.pane-tick;
+                    property <int> count: AppState.workspaces.length + AppState.servers.length;
+                    changed tick => {
+                        if (AppState.pane == "rail") {
+                            self.focus();
+                        }
+                    }
+                    focus-changed-event => {
+                        if (self.has-focus) {
+                            AppState.pane = "rail";
+                            if (AppState.rail-cursor < 0 || AppState.rail-cursor >= self.count) {
+                                AppState.rail-cursor = root.home || AppState.active-server < 0 ? 0 : AppState.workspaces.length + AppState.active-server;
+                            }
+                        }
+                    }
+                    key-pressed(e) => {
+                        if (e.modifiers.control || e.modifiers.alt) {
+                            return reject;
+                        }
+                        if (e.text == "j" || e.text == Key.DownArrow) {
+                            AppState.rail-cursor = min(self.count - 1, AppState.rail-cursor + 1);
+                        } else if (e.text == "k" || e.text == Key.UpArrow) {
+                            AppState.rail-cursor = max(0, AppState.rail-cursor - 1);
+                        } else if (e.text == "G") {
+                            AppState.rail-cursor = self.count - 1;
+                        } else if (e.text == "g") {
+                            AppState.rail-cursor = 0;
+                        } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
+                            if (AppState.rail-cursor == 0) {
+                                AppState.select-workspace(0);
+                            } else if (AppState.rail-cursor < AppState.workspaces.length) {
+                                AppState.toggle-filter(AppState.rail-cursor);
+                            } else {
+                                AppState.select-server(AppState.rail-cursor - AppState.workspaces.length);
+                            }
+                        } else if (e.text == "l" || e.text == Key.RightArrow) {
+                            AppState.pane-move("l");
+                        } else if (e.text == "i" || e.text == Key.Escape) {
+                            AppState.pane-move("composer");
+                        } else {
+                            return reject;
+                        }
+                        return accept;
+                    }
+                    Rail { }
+                }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {
                     width: 264px;
@@ -183,6 +241,7 @@ export component AppWindow inherits Window {
                 if !root.home-overview: ChatPanel { horizontal-stretch: 1; }
                 if AppState.show-members && !root.home: MembersPanel { }
             }
+            }
         }
 
         // ---- overlays ----
@@ -211,6 +270,7 @@ export component AppWindow inherits Window {
             dismiss => { AppState.show-settings = false; }
         }
         if AppState.show-settings: SettingsView {
+            leave-field => { keys.focus(); }
             x: 48px;
             y: 52px;
             width: parent.width - 96px;

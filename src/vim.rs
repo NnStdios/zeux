@@ -742,6 +742,14 @@ impl Default for Vim {
 }
 
 impl Vim {
+    /// A fresh engine with this one's mappings, leader and options (and none of its text,
+    /// history or registers): for a second text field that wants the user's vim.
+    pub fn twin(&self) -> Vim {
+        Vim { maps: self.maps.clone(), leader: self.leader.clone(), opts: self.opts, ..Vim::default() }
+    }
+}
+
+impl Vim {
     #[allow(dead_code)] // tests, and the backend later
     pub fn mode(&self) -> Mode {
         self.mode

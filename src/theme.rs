@@ -23,10 +23,18 @@ pub struct ThemeSpec {
     pub glass_border: Option<String>,
     pub sheen: Option<String>,
     pub popup: Option<String>,
-    /// Opacity of popovers (settings, menus, the switcher): 0 = only the blur, 1 = solid.
+    /// What popovers show behind their tint: "xray" (the window's background, not the app),
+    /// "blur" (a blurred snapshot of the app, not live) or "solid" (the app itself).
+    pub popup_style: Option<String>,
+    /// The popover tint (default: `popup`) and how much it covers: 0 = none, 1 = solid.
+    pub popup_tint: Option<String>,
     pub popup_alpha: Option<f32>,
-    /// Blur radius in px of the app behind a popover (0 = off).
+    /// "blur" style: radius in px and box-blur passes (1..6).
     pub popup_blur: Option<f32>,
+    pub popup_blur_passes: Option<u32>,
+    /// Corner shape of panels and popovers (Hyprland's rounding_power): 2 = circle, higher is
+    /// squarer, lower cuts the corner (1..10).
+    pub rounding_power: Option<f32>,
     /// Edge of popovers (default: `glass_border`).
     pub popup_border: Option<String>,
     /// The dimming behind modal popovers, with alpha (`#00000073`).
@@ -85,8 +93,8 @@ pub fn builtin() -> Vec<ThemeSpec> {
             glass_border = "#ffffff15"
             sheen = "#ffffff07"
             popup = "#1b1e25"
-            popup_alpha = 0.62
-            popup_blur = 26
+            popup_style = "xray"
+            popup_alpha = 0.35
             text = "#eceef3"
             text_muted = "#a3a9b6"
             text_faint = "#6c7281"
@@ -94,8 +102,7 @@ pub fn builtin() -> Vec<ThemeSpec> {
             accent_2 = "#9a8cff""##),
         t(r##"name = "Glacier Glass"
             bg = "#080a12"
-            popup_alpha = 0.7
-            popup_blur = 22
+            popup_alpha = 0.55
             aurora = ["#1d4ed8", "#7c3aed", "#0e7490"]
             accent = "#56d8f5"
             accent_2 = "#8b7bff""##),
@@ -116,8 +123,7 @@ pub fn builtin() -> Vec<ThemeSpec> {
             glass_border = "#0f172a1f"
             sheen = "#ffffff99"
             popup = "#f7f9fc"
-            popup_alpha = 0.72
-            popup_blur = 24
+            popup_alpha = 0.6
             scrim = "#0f172a40"
             text = "#0f172a"
             text_muted = "#475569"
@@ -137,8 +143,7 @@ pub fn builtin() -> Vec<ThemeSpec> {
             bg = "#110a12"
             aurora = ["#be185d", "#7e22ce", "#db2777"]
             aurora_strength = 0.45
-            popup_alpha = 0.7
-            popup_blur = 22
+            popup_alpha = 0.55
             accent = "#f9a8d4"
             accent_2 = "#c084fc""##),
         t(r##"name = "Terminal"
@@ -272,8 +277,12 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("glass_border = {}", hx(t.get_glass_border())),
         format!("sheen = {}", hx(t.get_sheen())),
         format!("popup = {}", hx(t.get_popup())),
+        format!("popup_style = \"{}\"", t.get_popup_style()),
+        format!("popup_tint = {}", hx(t.get_popup_tint())),
         format!("popup_alpha = {}", f(t.get_popup_alpha())),
         format!("popup_blur = {}", f(t.get_popup_blur())),
+        format!("popup_blur_passes = {}", t.get_popup_blur_passes()),
+        format!("rounding_power = {}", f(t.get_rounding_power())),
         format!("popup_border = {}", hx(t.get_popup_border())),
         format!("scrim = {}", hx(t.get_scrim())),
         format!("text = {}", hx(t.get_text())),
@@ -346,7 +355,17 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     t.set_accent_fg(on_color(accent));
     t.set_accent_2(pick(&spec.accent_2, "#8b7bff", "#6d5dfc"));
     t.set_popup_alpha(spec.popup_alpha.unwrap_or(0.94).clamp(0.0, 1.0));
-    t.set_popup_blur(spec.popup_blur.unwrap_or(0.0).clamp(0.0, 80.0));
+    t.set_popup_tint(spec.popup_tint.as_deref().and_then(hex).unwrap_or(t.get_popup()));
+    // an older theme file with just a blur radius meant the blur
+    let style = match spec.popup_style.as_deref() {
+        Some(s @ ("xray" | "blur" | "solid")) => s,
+        _ if spec.popup_blur.is_some_and(|b| b > 0.0) => "blur",
+        _ => "xray",
+    };
+    t.set_popup_style(style.into());
+    t.set_popup_blur(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 80.0));
+    t.set_popup_blur_passes(spec.popup_blur_passes.unwrap_or(3).clamp(1, 6) as i32);
+    t.set_rounding_power(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 10.0));
     if let Some(c) = spec.popup_border.as_deref().and_then(hex) {
         t.set_popup_border(c);
     } else {

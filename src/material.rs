@@ -20,13 +20,11 @@ pub fn window_attributes(
 
 /// Switches the material of an existing window.
 pub fn apply(window: &slint::Window, translucent: bool, dark: bool) {
-    TRANSLUCENT.store(translucent, std::sync::atomic::Ordering::Relaxed);
     imp::apply(window, translucent, dark);
     imp::fix_caption(window);
 }
 
 static CUSTOM_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-static TRANSLUCENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Zeux draws its own title bar (true) or the system does (false).
 pub fn set_custom_frame(window: &slint::Window, custom: bool) {
@@ -104,11 +102,11 @@ mod imp {
                 let opts = WTA_OPTIONS { dwFlags: if custom { 1 | 2 } else { 0 }, dwMask: 1 | 2 };
                 SetWindowThemeAttribute(h, WTA_NONCLIENT, &opts as *const _ as _, std::mem::size_of::<WTA_OPTIONS>() as u32);
                 // With the frame stretched over the window, DWM fills the caption strip at the
-                // top with the title bar color ("Show accent color on title bars"), and it showed
-                // through Zeux's translucent bar. Black there counts as clear glass, so the blur
-                // shows instead. The system's own title bar keeps its color (DWMWA_COLOR_DEFAULT).
-                let clear = custom && super::TRANSLUCENT.load(std::sync::atomic::Ordering::Relaxed);
-                let color: u32 = if clear { 0x0000_0000 } else { 0xFFFF_FFFF };
+                // top with the title bar color (or the accent with "Show accent color on title
+                // bars"), over the blur, and it showed through Zeux's translucent bar. Black
+                // didn't help (it painted black). DWMWA_COLOR_NONE paints nothing, so the strip
+                // is the same blur as the rest. The system's own title bar keeps its color.
+                let color: u32 = if custom { 0xFFFF_FFFE } else { 0xFFFF_FFFF };
                 DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as u32, &color as *const u32 as _, 4);
             }
         });

@@ -22,10 +22,21 @@ export global Theme {
     in-out property <float> glass-alpha: 0.055;
     out property <color> glass: glass-tint.with-alpha(glass-alpha);
     out property <color> glass-strong: glass-tint.with-alpha(min(1.0, glass-alpha * 1.8));
-    in-out property <color> popup: #141826;          // opaque base for popups (readability)
+    in-out property <color> popup: #141826;          // base color of popups (and their default tint)
+    // What a popover (settings, menus, cards) shows behind its tint:
+    //  "xray"  the window's own background, not the app (live and cheap). Behind Settings and
+    //          Add account the app steps aside, so it is the real see-through window.
+    //  "blur"  a blurred snapshot of the app (src/backdrop.rs; not live)
+    //  "solid" the app itself, under the tint
+    in-out property <string> popup-style: "xray";
+    // tint over that: its color and how much it covers (0 = none)
+    in-out property <color> popup-tint: popup;
     in-out property <float> popup-alpha: 0.94;
-    // Frosted popovers: the app behind them, blurred (src/backdrop.rs). 0 = off.
-    in-out property <float> popup-blur: 0;
+    // "blur" style: radius in px and box-blur passes (more is smoother)
+    in-out property <float> popup-blur: 24;
+    in-out property <int> popup-blur-passes: 3;
+    // a dialog that covers the app is open in xray style: the app steps aside (set by app.slint)
+    in-out property <bool> xray-dialog;
     in-out property <color> popup-border: #ffffff1a;
     in-out property <color> scrim: #00000073;
     // the blurred snapshot of the window, and its size in logical px
@@ -68,6 +79,24 @@ export global Theme {
     out property <length> r-lg: radius;
     out property <length> r-md: radius * 0.72;
     out property <length> r-sm: radius * 0.5;
+    // corner shape of panels and popovers, like Hyprland's rounding_power: 2 is a circle,
+    // higher is squarer (a squircle), lower cuts the corner toward a straight line
+    in-out property <float> rounding-power: 2;
+
+    // An SVG path of a w × h rectangle with corners of radius r shaped by `rounding-power`
+    // (each corner is one cubic, fitted to the superellipse at 45°), inset by `i` px.
+    public pure function corner-path(w: float, h: float, r0: float, i: float) -> string {
+        let r = max(0, min(r0 - i, min(w, h) / 2 - i));
+        let k = (8 * pow(2, -1 / max(1, rounding-power)) - 4) / 3 * r;
+        let a = i;
+        let b = i;
+        let c = w - i;
+        let d = h - i;
+        return "M \{a + r} \{b} L \{c - r} \{b} C \{c - r + k} \{b} \{c} \{b + r - k} \{c} \{b + r} "
+            + "L \{c} \{d - r} C \{c} \{d - r + k} \{c - r + k} \{d} \{c - r} \{d} "
+            + "L \{a + r} \{d} C \{a + r - k} \{d} \{a} \{d - r + k} \{a} \{d - r} "
+            + "L \{a} \{b + r} C \{a} \{b + r - k} \{a + r - k} \{b} \{a + r} \{b} Z";
+    }
 
     // Typography
     in-out property <string> font-family: "Segoe UI";
@@ -137,30 +166,50 @@ export global Caret {
     in-out property <duration> blink-delay: 0ms;
     // fade instead of a hard on / off
     in-out property <bool> blink-fade: true;
-    // how fast it glides to where it goes (0..1, cursor-smith's catch-up speed)
-    in-out property <float> catch-up: 0.6;
-    // "ease" | "smooth" | "springy" | "linear"
-    in-out property <string> easing: "ease";
-    // "none" | "smear" (the caret stretches as it moves) | "ghosts" (fading copies follow it)
-    in-out property <string> trail: "smear";
-    // smear (src/caret.rs): how fast the front and the back follow (0..1), how much it bounces
-    // (damping 0..1), taper and conserve-volume (0 = off), longest stretch in px (0 = no cap)
-    in-out property <float> smear-lead: 0.75;
-    in-out property <float> smear-tail: 0.45;
-    in-out property <float> smear-damping: 0.7;
-    in-out property <float> smear-taper: 0;
-    in-out property <float> smear-volume: 0;
+    // ---- motion (src/caret.rs, Neovide's model): each corner springs to where it goes
+    // how long a move takes (Neovide's cursor_animation_length)
+    in-out property <duration> anim-time: 150ms;
+    // moves of up to two characters on a line: typing, h / l (cursor_short_animation_length)
+    in-out property <duration> short-time: 40ms;
+    // how far the back lags behind the front: 0 moves as a block, 1 the front jumps there at once
+    in-out property <float> trail-size: 1.0;
+    // 0 lands softly, more overshoots and wobbles back
+    in-out property <float> bounce: 0;
+    // the tail narrows on long moves (0 = off), and the longest stretch in px (0 = no cap)
+    in-out property <float> taper: 0;
     in-out property <float> smear-max: 0;
-    // smear length / number of ghosts
-    in-out property <int> trail-len: 4;
-    in-out property <duration> trail-time: 260ms;
+    // animate typing and other short moves (off: only longer jumps glide)
+    in-out property <bool> animate-typing: true;
+    // effects (Neovide's VFX): "none" | "railgun" | "torpedo" | "pixiedust" | "sonicboom" |
+    // "ripple" | "wireframe"
+    in-out property <string> vfx: "none";
+    in-out property <float> vfx-opacity: 0.8;
+    in-out property <duration> vfx-lifetime: 500ms;
+    // 0..1: how many particles, how fast they fly
+    in-out property <float> vfx-density: 0.5;
+    in-out property <float> vfx-speed: 0.5;
+    // railgun: how tight the spiral is; all particles: how much they curl
+    in-out property <float> vfx-phase: 1.5;
+    in-out property <float> vfx-curl: 1.0;
+    // an outline instead of the caret while Zeux isn't the focused window (and no blinking)
+    in-out property <bool> unfocused-outline: true;
 }
 
-// What src/caret.rs computed for the focused field's caret, relative to where the caret should
-// be: the gliding box (gx, gy, gw, gh) and, while it smears, the four corners of the stretched
-// caret (x0,y0 top-left … x3,y3 bottom-left). `owner`: which SmoothCaret this is for.
+export struct CaretParticle {
+    x: float,
+    y: float,
+    size: float,
+    alpha: float,
+}
+
+// What src/caret.rs computed for the focused field's caret, in that field's coordinates: the
+// box it is in (gx, gy, gw, gh), and while it moves the four corners of the stretched caret
+// (x0,y0 top-left … x3,y3 bottom-left), its particles and its ring. `owner`: which SmoothCaret
+// this is for.
 export global CaretFx {
     in-out property <bool> animations: Theme.animations;
+    // Zeux is the focused window (Rust follows the window's focus)
+    in-out property <bool> window-active: true;
     in-out property <int> owner: -1;
     in-out property <float> gx;
     in-out property <float> gy;
@@ -176,6 +225,14 @@ export global CaretFx {
     in-out property <float> y2;
     in-out property <float> x3;
     in-out property <float> y3;
+    in-out property <[CaretParticle]> particles;
+    in-out property <bool> ring-on;
+    in-out property <bool> ring-round;
+    in-out property <float> ring-x;
+    in-out property <float> ring-y;
+    in-out property <float> ring-w;
+    in-out property <float> ring-h;
+    in-out property <float> ring-alpha;
     // a new SmoothCaret's id
     callback claim() -> int;
     // id, where the caret should be (x, y, width, height in px), one character's width
