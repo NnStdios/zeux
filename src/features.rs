@@ -200,7 +200,8 @@ fn demo_steps(vim: bool) -> Vec<crate::DemoStep> {
         }
         k(&mut v, esc, false, 450);
         k(&mut v, "u", false, 500);
-        for (c, ms) in [(":", 300), ("%", 220), ("s", 220), ("/", 220), ("e", 1400)] {
+        // a :s typed: first what it matches, then the text as it will be
+        for (c, ms) in [(":", 300), ("%", 220), ("s", 220), ("/", 220), ("e", 1100), ("/", 700), ("E", 1400)] {
             k(&mut v, c, false, ms);
         }
         k(&mut v, esc, false, 450);
@@ -230,8 +231,8 @@ fn demo_steps(vim: bool) -> Vec<crate::DemoStep> {
     v
 }
 
-fn vim_marks(m: &[(i32, i32, i32)]) -> slint::ModelRc<crate::VimMark> {
-    let v: Vec<crate::VimMark> = m.iter().map(|&(dy, from, to)| crate::VimMark { dy, from, to }).collect();
+fn vim_marks(m: &[(i32, i32, i32, u8)]) -> slint::ModelRc<crate::VimMark> {
+    let v: Vec<crate::VimMark> = m.iter().map(|&(dy, from, to, k)| crate::VimMark { dy, from, to, matched: k == 1 }).collect();
     slint::ModelRc::new(slint::VecModel::from(v))
 }
 
@@ -733,9 +734,9 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         hollow: k.get_hollow(),
         rounded: k.get_rounded(),
         radius: k.get_radius(),
-        glow: k.get_glow(),
-        glow_size: k.get_glow_size(),
         glow_strength: k.get_glow_strength(),
+        glow_size: k.get_glow_size(),
+        glow_color: if k.get_glow_use_caret() { "caret".into() } else { hex_of(k.get_glow_color()) },
         blink: k.get_blink(),
         blink_ms: k.get_blink_time().max(0) as u32,
         blink_fade: k.get_blink_fade(),
@@ -781,9 +782,13 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_hollow(c.hollow);
     k.set_rounded(c.rounded);
     k.set_radius(c.radius);
-    k.set_glow(c.glow);
-    k.set_glow_size(c.glow_size);
     k.set_glow_strength(c.glow_strength);
+    k.set_glow_size(c.glow_size);
+    let own = (c.glow_color != "caret").then(|| theme::hex(&c.glow_color)).flatten();
+    k.set_glow_use_caret(own.is_none());
+    if let Some(col) = own {
+        k.set_glow_color(col);
+    }
     k.set_blink(c.blink);
     k.set_blink_time(c.blink_ms as i64);
     k.set_blink_fade(c.blink_fade);

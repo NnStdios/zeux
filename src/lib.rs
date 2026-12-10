@@ -4,6 +4,7 @@
 
 mod backdrop;
 mod caret;
+mod drafts;
 mod features;
 mod fonts;
 mod images;
@@ -52,6 +53,11 @@ struct App {
     fonts: Vec<String>,
     recent_emoji: Vec<SharedString>,
     reply: Option<(String, String)>,
+    /// unsent text per chat (src/drafts.rs); the open chat's is in AppState.draft
+    drafts: std::collections::BTreeMap<String, drafts::Draft>,
+    chat_key: Option<String>,
+    drafts_written: String,
+    drafts_timer: Timer,
     gifs: Vec<GifItem>,
     rng: u64,
     load_timer: Timer,
@@ -283,10 +289,12 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     s.set_home_page("overview".into());
     s.set_show_emoji(false);
     s.set_show_gif(false);
-    s.set_reply_to("".into());
-    app.reply = None;
     app.channel = real;
     app.last_channel.insert((app.p, app.ws, app.server), real);
+    if let Some(ch) = app.prof().workspaces[app.ws].servers[app.server].channels.get(real) {
+        let key = format!("{}/{}/{}", app.prof().profile.name, app.prof().workspaces[app.ws].servers[app.server].server.id, ch.name);
+        switch_draft(app, ui, key);
+    }
     let (p, ws, sv) = (app.p, app.ws, app.server);
     let sd = &mut app.profiles[p].workspaces[ws].servers[sv];
     let server_id = sd.server.id.to_string();
@@ -343,7 +351,8 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_home_page("dm".into());
     features::set_active_rail(app, ui);
     s.set_loading(false);
-    s.set_reply_to("".into());
+    let key = format!("{}/dm/{}/{}", app.prof().profile.name, app.prof().dms[i].account, app.prof().dms[i].item.name);
+    switch_draft(app, ui, key);
     let d = &mut app.profiles[app.p].dms[i];
     d.item.unread = 0;
     s.set_channel_name(d.item.name.clone());
@@ -356,6 +365,62 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     let msgs = d.messages.clone();
     features::refresh_dms(app, ui);
     set_messages(app, ui, msgs);
+}
+
+/// Keeps what was typed in the chat being left and puts back what was typed in `key` before.
+fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
+    if app.chat_key.as_deref() == Some(key.as_str()) {
+        return;
+    }
+    let s = st(ui);
+    if let Some(old) = app.chat_key.take() {
+        let d = current_draft(app, ui);
+        // a `:` line being typed ends with the chat (as if Esc)
+        s.set_vim_cmdline("".into());
+        if let Ok(v) = app.x.vim.try_borrow() {
+            s.set_vim_mode(v.mode().name().into());
+        }
+        if d.is_empty() {
+            app.drafts.remove(&old);
+        } else {
+            app.drafts.insert(old, d);
+        }
+    }
+    let d = app.drafts.get(&key).cloned().unwrap_or_default();
+    s.set_draft_cursor(d.text.len() as i32);
+    s.set_draft(d.text.into());
+    s.set_reply_to(d.reply.as_ref().map(|r| r.0.clone()).unwrap_or_default().into());
+    app.reply = d.reply;
+    // the caret at the end of what's back
+    s.set_draft_epoch(s.get_draft_epoch() + 1);
+    app.chat_key = Some(key);
+    store_drafts(app, ui);
+}
+
+/// The open chat's draft (the real text if vim shows a `:s` preview in its place).
+fn current_draft(app: &App, ui: &AppWindow) -> drafts::Draft {
+    let text = app.x.vim.try_borrow_mut().ok().and_then(|mut v| v.abandon_cmdline());
+    drafts::Draft { text: text.unwrap_or_else(|| st(ui).get_draft().to_string()), reply: live_reply(app, ui) }
+}
+
+/// The message being replied to, unless its banner was closed.
+fn live_reply(app: &App, ui: &AppWindow) -> Option<(String, String)> {
+    app.reply.clone().filter(|_| !st(ui).get_reply_to().is_empty())
+}
+
+/// Writes drafts.toml if a draft changed since it was last written.
+fn store_drafts(app: &mut App, ui: &AppWindow) {
+    let mut all = app.drafts.clone();
+    if let Some(k) = &app.chat_key {
+        let text = app.x.vim.try_borrow().ok().and_then(|v| v.text_behind_preview());
+        let d = drafts::Draft { text: text.unwrap_or_else(|| st(ui).get_draft().to_string()), reply: live_reply(app, ui) };
+        all.insert(k.clone(), d);
+    }
+    let text = drafts::to_text(&all);
+    if text != app.drafts_written {
+        drafts::save_text(&text);
+        app.drafts_written = text;
+    }
 }
 
 fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
@@ -627,6 +692,10 @@ pub fn run(launch: Launch) {
         fonts: vec![],
         recent_emoji: vec![],
         reply: None,
+        drafts: drafts::load(),
+        chat_key: None,
+        drafts_written: String::new(),
+        drafts_timer: Timer::default(),
         gifs,
         rng: 0x9E3779B97F4A7C15,
         load_timer: Timer::default(),
@@ -642,6 +711,18 @@ pub fn run(launch: Launch) {
     });
     wire_callbacks(&ui);
     features::wire(&ui);
+    // drafts reach the disk a moment after typing stops, so a crash loses little
+    with_app(|app, _| {
+        app.drafts_timer.start(TimerMode::Repeated, Duration::from_secs(2), || {
+            APP.with(|a| {
+                if let Ok(mut a) = a.try_borrow_mut() {
+                    if let Some(app) = a.as_mut() {
+                        store_drafts(app, &self::ui());
+                    }
+                }
+            });
+        });
+    });
 
     // ---- background work (never blocks the first frame) ----
     // 1) "decoding" images
@@ -857,6 +938,13 @@ fn save_look(ui: &AppWindow) {
     look.accent_2 = rgb(t.get_accent_2());
     splash::save(ui.window(), look);
     save_prefs(ui);
+    APP.with(|a| {
+        if let Ok(mut a) = a.try_borrow_mut() {
+            if let Some(app) = a.as_mut() {
+                store_drafts(app, ui);
+            }
+        }
+    });
 }
 
 fn save_prefs(ui: &AppWindow) {
@@ -1101,7 +1189,8 @@ fn wire_callbacks(win: &AppWindow) {
             let s = st(ui);
             let now = chrono_like_now();
             let mut m = mock::msg(mock::ME, &now, &text);
-            if let Some((a, t)) = app.reply.take() {
+            // the banner's × clears only reply-to
+            if let Some((a, t)) = app.reply.take().filter(|_| !s.get_reply_to().is_empty()) {
                 m = mock::with_reply(m, &a, &t);
             }
             if text.starts_with("/shrug") {

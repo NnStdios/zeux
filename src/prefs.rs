@@ -29,10 +29,11 @@ pub struct Caret {
     pub rounded: bool,
     /// Corner radius when rounded, px.
     pub radius: f32,
-    pub glow: bool,
-    /// How far the glow reaches (px) and how strong it is (0..1).
-    pub glow_size: f32,
+    /// How strong the glow is (0..1, 0: none) and how far it reaches (px).
     pub glow_strength: f32,
+    pub glow_size: f32,
+    /// "caret" (the caret's own color) or a hex color.
+    pub glow_color: String,
     pub blink: bool,
     /// One on+off cycle.
     pub blink_ms: u32,
@@ -80,9 +81,9 @@ impl Default for Caret {
             hollow: false,
             rounded: true,
             radius: 3.0,
-            glow: false,
+            glow_strength: 0.0,
             glow_size: 10.0,
-            glow_strength: 0.8,
+            glow_color: "caret".into(),
             blink: true,
             blink_ms: 800,
             blink_fade: true,
@@ -227,9 +228,9 @@ impl Prefs {
             put("caret.hollow", c.hollow.to_string());
             put("caret.rounded", c.rounded.to_string());
             put("caret.radius", c.radius.to_string());
-            put("caret.glow", c.glow.to_string());
-            put("caret.glow_size", c.glow_size.to_string());
             put("caret.glow_strength", c.glow_strength.to_string());
+            put("caret.glow_size", c.glow_size.to_string());
+            put("caret.glow_color", c.glow_color.clone());
             put("caret.blink", c.blink.to_string());
             put("caret.blink_ms", c.blink_ms.to_string());
             put("caret.blink_fade", c.blink_fade.to_string());
@@ -409,6 +410,7 @@ impl Prefs {
     pub fn merge_pairs(&mut self, pairs: &[(String, String)]) -> Sections {
         let mut seen = Sections { theme: false, cursor: false, vim: false, layout: false };
         let mut macros_cleared = false;
+        let mut glow_off = false;
         for (k, v) in pairs {
             let (k, v) = (k.as_str(), v.clone());
             let b = v == "true";
@@ -434,7 +436,9 @@ impl Prefs {
                 "caret.opacity" => c.opacity = f.unwrap_or(c.opacity).clamp(0.01, 1.0),
                 "caret.hollow" => c.hollow = b,
                 "caret.rounded" => c.rounded = b,
-                "caret.glow" => c.glow = b,
+                // before the glow was one slider: off was its own switch
+                "caret.glow" => glow_off = !b,
+                "caret.glow_color" => c.glow_color = v.clone(),
                 "caret.radius" => c.radius = f.unwrap_or(c.radius).clamp(0.0, 40.0),
                 "caret.glow_size" => c.glow_size = f.unwrap_or(c.glow_size).clamp(0.0, 200.0),
                 "caret.glow_strength" => c.glow_strength = f.unwrap_or(c.glow_strength).clamp(0.0, 1.0),
@@ -502,6 +506,9 @@ impl Prefs {
                 seen.layout = true;
             }
         }
+        if glow_off {
+            self.caret.glow_strength = 0.0;
+        }
         self.macros.sort();
         seen
     }
@@ -564,18 +571,25 @@ pub fn load() -> Prefs {
 }
 
 pub fn save(p: &Prefs) {
-    let text = p.to_toml();
-    let Some(f) = path() else { return };
-    if std::fs::read_to_string(&f).is_ok_and(|old| old == text) {
+    if let Some(f) = path() {
+        write_file(&f, &p.to_toml());
+    }
+}
+
+/// Writes a settings file unless it already holds `text`: into a new file first, then swapped
+/// in, so a crash or a full disk mid-write leaves the old one whole.
+pub fn write_file(f: &std::path::Path, text: &str) {
+    if std::fs::read_to_string(f).is_ok_and(|old| old == text) {
         return;
     }
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    // a new file first, then swapped in: a crash or a full disk mid-write leaves the old one whole
-    let tmp = f.with_extension("toml.new");
-    if std::fs::write(&tmp, &text).is_ok() && std::fs::rename(&tmp, &f).is_err() {
-        let _ = std::fs::write(&f, text);
+    let mut tmp = f.as_os_str().to_owned();
+    tmp.push(".new");
+    let tmp = PathBuf::from(tmp);
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, f).is_err() {
+        let _ = std::fs::write(f, text);
         let _ = std::fs::remove_file(&tmp);
     }
 }
@@ -809,7 +823,7 @@ fn cs_look(c: &mut Caret, m: &std::collections::HashMap<&'static str, String>, d
     c.height = (num("caretHeightPct") / 100.0).clamp(0.3, 1.2);
     c.opacity = num("cursorOpacity").clamp(0.1, 1.0);
     c.rounded = on("cursorRounded");
-    c.glow = on("glow");
+    c.glow_strength = if on("glow") { 0.8 } else { 0.0 };
     c.blink = on("blinkingEnabled");
     c.blink_ms = (num("blinkSpeed") * 1000.0).clamp(300.0, 3000.0) as u32;
     c.blink_fade = num("blinkFade") > 0.08;
@@ -970,7 +984,7 @@ mod tests {
         assert_eq!(c.underline_width, 3.0);
         assert_eq!(c.color, "#ffffff");
         // no glow: the code doesn't ask for it
-        assert!(c.rounded && !c.glow && c.smooth && !c.blink);
+        assert!(c.rounded && c.glow_strength == 0.0 && c.smooth && !c.blink);
         // a quick move with a long trail and a little bounce, typing near instant
         assert_eq!(c.anim_ms, 156);
         assert_eq!(c.trail_size, 1.0);

@@ -347,6 +347,7 @@ Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
 - Vim u poljima podešavanja: sada samo u polju za probu kursora. Ostala polja (pretraga, uvoz koda) su obična.
 - Xray popoveri: pravi „see-through“ postoji samo kod velikih dijaloga na providnom prozoru; aplikacija oko njih je tada mirna slika (ne vide se nove poruke dok je dijalog otvoren). Mali meniji crtaju kopiju pozadine prozora (boja + aurora), bez desktopa ispod. Za pravi efekat svuda bi trebali posebni prozori za popovere.
 - Birač boja postoji samo za boju kursora; teme (accent, tinta…) bi mogle da ga koriste isto.
+- Poslate poruke (i njihovi embedovi) su samo u memoriji i nestaju sa zatvaranjem; sa backendom idu u `zeux-store` (SQLite keš) po chatu. Nacrti po chatu se već čuvaju (`drafts.toml`).
 - Pretraga u chatu radi nad učitanim porukama; sa backendom ide na server-side search (Matrix `/search`).
 
 ## 12. Otvorena pitanja

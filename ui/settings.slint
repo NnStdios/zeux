@@ -1180,6 +1180,7 @@ component CursorPage inherits VerticalLayout {
     spacing: 18px;
     property <string> import-result;
     property <bool> picking;
+    property <bool> picking-glow;
     PageTitle {
         title: "Cursor";
         subtitle: "The text caret: its shape in each mode, how it looks, blinks and moves, and how it stretches as it travels. Try it in the box pinned at the bottom.";
@@ -1380,9 +1381,15 @@ component CursorPage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Glow";
-                Toggle { checked: Caret.glow; toggled(on) => { Caret.glow = on; AppState.caret-changed(); } }
+                desc: Caret.glow-strength > 0 ? "How strong the light around the caret is." : "Off. Slide it up for light around the caret.";
+                NumSlider {
+                    slider-width: 220px;
+                    value: Caret.glow-strength * 100;
+                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                    changed(v) => { Caret.glow-strength = v / 100; AppState.caret-changed(); }
+                }
             }
-            if Caret.glow: SettingRow {
+            if Caret.glow-strength > 0: SettingRow {
                 title: "Glow size";
                 NumSlider {
                     slider-width: 220px;
@@ -1391,13 +1398,72 @@ component CursorPage inherits VerticalLayout {
                     changed(v) => { Caret.glow-size = v * 1px; AppState.caret-changed(); }
                 }
             }
-            if Caret.glow: SettingRow {
-                title: "Glow strength";
-                NumSlider {
-                    slider-width: 220px;
-                    value: Caret.glow-strength * 100;
-                    soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                    changed(v) => { Caret.glow-strength = v / 100; AppState.caret-changed(); }
+            if Caret.glow-strength > 0: SettingRow {
+                title: "Glow color";
+                desc: Caret.glow-use-caret ? "The caret's own color." : AppState.color-hex(Caret.glow-color) + ".";
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    // the first: whatever color the caret has
+                    for c[i] in [Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color, #56d8f5, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
+                        property <bool> on: (i == 0 && Caret.glow-use-caret) || (i > 0 && !Caret.glow-use-caret && Caret.glow-color == c);
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: c;
+                        border-width: self.on ? 3px : 1px;
+                        border-color: self.on ? Theme.text-muted : Theme.glass-border;
+                        if i == 0: Text {
+                            text: "=";
+                            color: Theme.bg;
+                            font-size: 13px;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                Caret.glow-use-caret = i == 0;
+                                if (i > 0) {
+                                    Caret.glow-color = c;
+                                }
+                                AppState.caret-changed();
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
+                        border-width: root.picking-glow ? 3px : 1px;
+                        border-color: root.picking-glow ? Theme.accent : Theme.glass-border;
+                        Rectangle {
+                            z: -1;
+                            border-radius: 12px;
+                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.picking-glow = !root.picking-glow; }
+                        }
+                    }
+                }
+            }
+            if Caret.glow-strength > 0 && root.picking-glow: HorizontalLayout {
+                alignment: end;
+                padding-bottom: 8px;
+                ColorPicker {
+                    width: 260px;
+                    value: Caret.glow-use-caret ? (Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color) : Caret.glow-color;
+                    changed(c) => {
+                        Caret.glow-use-caret = false;
+                        Caret.glow-color = c;
+                        AppState.caret-changed();
+                    }
                 }
             }
         }
@@ -2149,12 +2215,26 @@ component CursorTestBar inherits Rectangle {
                 font-weight: 700;
                 vertical-alignment: center;
             }
-            if root.cmdline != "": Text {
-                text: root.cmdline;
-                color: Theme.text;
-                font-family: Theme.mono-family;
-                font-size: Theme.fs-xs;
-                vertical-alignment: center;
+            if root.cmdline != "": HorizontalLayout {
+                alignment: start;
+                Text {
+                    text: root.cmdline;
+                    color: Theme.text;
+                    font-family: Theme.mono-family;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 9px;
+                    SmoothCaret {
+                        target-x: 1px;
+                        target-y: (parent.height - self.line-height) / 2;
+                        line-height: 13px;
+                        char-width: 7px;
+                        focused: box.has-focus || root.demo;
+                        mode: "command";
+                    }
+                }
             }
             Rectangle { horizontal-stretch: 1; }
             for m[i] in ["insert", "normal", "visual", "replace", "command"]: Rectangle {
@@ -2220,7 +2300,7 @@ component CursorTestBar inherits Rectangle {
                 cy: root.cy;
                 font-size: box.font-size;
                 font-family: box.font-family;
-                tint: root.mode == "command" ? Theme.warning.with-alpha(0.42) : Theme.selection(Theme.accent);
+                tint: Theme.selection(Theme.accent);
             }
             box := TextInput {
                 x: 12px;
@@ -2279,7 +2359,8 @@ component CursorTestBar inherits Rectangle {
                 line-height: box.font-metrics.ascent - box.font-metrics.descent;
                 char-width: box.font-size * 0.6;
                 focused: box.has-focus || root.demo;
-                shown: !box.has-selection || root.mode == "visual" || root.mode == "visual-line";
+                // vim's : line takes the cursor (shown after it, above)
+                shown: root.cmdline != "" ? false : (!box.has-selection || root.mode == "visual" || root.mode == "visual-line" || root.mode == "visual-block");
                 mode: root.mode;
                 glyph: AppState.char-at(box.text, box.cursor-position-byte-offset);
                 glyph-size: box.font-size;

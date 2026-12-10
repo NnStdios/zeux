@@ -233,6 +233,8 @@ export struct VimMark {
     dy: int,
     from: int,
     to: int,
+    // what a `:s` matches or puts in (else part of a visual block)
+    matched: bool,
 }
 
 // One move of the cursor demo (Settings > Cursor): a key for vim to handle, or (without vim)
@@ -355,6 +357,9 @@ export global AppState {
     in-out property <[StreamSource]> stream-sources;
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
+    // goes up when another chat's draft is put in: the composer moves its caret to the end
+    in-out property <int> draft-epoch;
+    in-out property <int> draft-cursor;
     in-out property <string> reply-to;
 
     // ---- voice ----

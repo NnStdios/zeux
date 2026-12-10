@@ -1198,7 +1198,7 @@ export component ChatPanel inherits Glass {
                                 cy: root.caret-y;
                                 font-size: input.font-size;
                                 font-family: Theme.font-family;
-                                tint: AppState.vim-mode == "command" ? Theme.warning.with-alpha(0.42) : Theme.selection(root.pc);
+                                tint: Theme.selection(root.pc);
                             }
                             input := TextInput {
                                 x: 6px;
@@ -1221,6 +1221,12 @@ export component ChatPanel inherits Glass {
                                     if (self.has-focus) {
                                         AppState.pane = "composer";
                                     }
+                                }
+                                property <int> epoch: AppState.draft-epoch;
+                                changed epoch => {
+                                    // another chat's draft: the caret after it, no selection
+                                    self.set-selection-offsets(AppState.draft-cursor, AppState.draft-cursor);
+                                    root.vim-marks = [];
                                 }
                                 key-pressed(e) => {
                                     if (!AppState.vim-enabled) {
@@ -1277,6 +1283,7 @@ export component ChatPanel inherits Glass {
                                     AppState.vim-mode = r.mode;
                                     AppState.vim-pending = r.pending;
                                     AppState.vim-cmdline = r.cmdline;
+                                    root.vim-marks = r.marks;
                                     if (r.handled) {
                                         if (r.text != input.text) {
                                             input.text = r.text;
@@ -1292,7 +1299,9 @@ export component ChatPanel inherits Glass {
                                 char-width: input.font-size * 0.58;
                                 // a selection hides it, except vim's visual modes (the caret is vim's cursor)
                                 focused: input.has-focus;
-                                shown: (!input.has-selection
+                                // while a : / ? line is typed it is on that line instead, as in Neovim
+                                shown: AppState.vim-enabled && AppState.vim-mode == "command" ? false
+                                    : (!input.has-selection
                                     || (AppState.vim-enabled && (AppState.vim-mode == "visual" || AppState.vim-mode == "visual-line" || AppState.vim-mode == "visual-block")));
                                 mode: AppState.vim-enabled ? AppState.vim-mode : "insert";
                                 tint: root.pc;
@@ -1386,6 +1395,7 @@ export component ChatPanel inherits Glass {
                 // the : / ? line, with its own caret
                 if AppState.vim-enabled && AppState.vim-cmdline != "": HorizontalLayout {
                     spacing: 0px;
+                    alignment: start;
                     Text {
                         text: AppState.vim-cmdline;
                         color: Theme.text;
@@ -1393,12 +1403,18 @@ export component ChatPanel inherits Glass {
                         font-family: Theme.mono-family;
                         vertical-alignment: center;
                     }
+                    // vim's cursor is here while the line is typed (the text's caret hides)
                     Rectangle {
-                        width: 7px;
-                        height: 14px;
-                        y: (parent.height - self.height) / 2;
-                        background: root.pc;
-                        opacity: 0.85;
+                        width: 9px;
+                        SmoothCaret {
+                            target-x: 1px;
+                            target-y: (parent.height - self.line-height) / 2;
+                            line-height: 14px;
+                            char-width: 7px;
+                            focused: input.has-focus;
+                            mode: "command";
+                            tint: root.pc;
+                        }
                     }
                 }
                 Text {

@@ -994,8 +994,8 @@ export component SmoothCaret inherits Rectangle {
         background: root.hollow ? transparent : root.tone;
         border-width: root.hollow ? root.stroke : 0px;
         border-color: root.tone;
-        drop-shadow-blur: Caret.glow ? Caret.glow-size : 0px;
-        drop-shadow-color: Caret.glow ? root.tone.with-alpha(Caret.glow-strength) : transparent;
+        drop-shadow-blur: Caret.glow-strength > 0 ? Caret.glow-size : 0px;
+        drop-shadow-color: Caret.glow-strength > 0 ? (Caret.glow-use-caret ? root.tone : Caret.glow-color).with-alpha(Caret.glow-strength) : transparent;
         opacity: root.visible-now ? root.op : 0;
         animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
         // the character under a solid block, in the background color so it stays readable
@@ -1023,6 +1023,8 @@ export component VimMarks inherits Rectangle {
     in property <length> font-size;
     in property <string> font-family;
     in property <color> tint;
+    // a `:s` match or its replacement
+    in property <color> match-tint: Theme.warning.with-alpha(0.42);
     one := Text { text: "0000000000"; font-size: root.font-size; font-family: root.font-family; visible: false; }
     two := Text { text: "0\n0"; font-size: root.font-size; font-family: root.font-family; visible: false; }
     property <length> cw: one.preferred-width / 10;
@@ -1033,7 +1035,7 @@ export component VimMarks inherits Rectangle {
         width: max(root.cw * 0.5, (m.to - m.from) * root.cw);
         height: root.lh;
         border-radius: 2px;
-        background: root.tint;
+        background: m.matched ? root.match-tint : root.tint;
     }
 }
 
