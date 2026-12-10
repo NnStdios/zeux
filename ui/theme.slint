@@ -24,6 +24,19 @@ export global Theme {
     out property <color> glass-strong: glass-tint.with-alpha(min(1.0, glass-alpha * 1.8));
     in-out property <color> popup: #141826;          // opaque base for popups (readability)
     in-out property <float> popup-alpha: 0.94;
+    // Frosted popovers: the app behind them, blurred (src/backdrop.rs). 0 = off.
+    in-out property <float> popup-blur: 0;
+    in-out property <color> popup-border: #ffffff1a;
+    in-out property <color> scrim: #00000073;
+    // the blurred snapshot of the window, and its size in logical px
+    in-out property <image> backdrop;
+    in-out property <length> backdrop-width;
+    in-out property <length> backdrop-height;
+    in-out property <bool> backdrop-on;
+    // true for the moment the snapshot is taken: popovers hide so they aren't in it
+    in-out property <bool> capturing;
+    // a popover opened: Rust takes a fresh snapshot
+    callback backdrop-wanted();
     in-out property <color> glass-border: #ffffff1a;
     in-out property <color> sheen: #ffffff0c;
 

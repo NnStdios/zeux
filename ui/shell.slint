@@ -54,7 +54,7 @@ export component TitleBar inherits Rectangle {
     height: 46px;
     // drag + double-click maximize (underneath everything); with the system's title bar the
     // OS does that, and this bar is just a toolbar
-    if !AppState.system-titlebar: TouchArea {
+    if !AppState.system-titlebar && AppState.titlebar-drag: TouchArea {
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                 AppState.window-drag();

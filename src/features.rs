@@ -36,11 +36,16 @@ pub struct State {
     /// Whose profile is open.
     user: String,
     pub vim: Rc<RefCell<vim::Vim>>,
+    /// Theme values the user set in Settings ("accent", "radius"…): these win over the theme
+    /// and are saved; the rest come from the theme (and its file, live).
+    pub overrides: std::collections::BTreeSet<String>,
+    /// The saved theme when it is a user theme: picked once its file has been read.
+    pub startup_theme: Option<String>,
 }
 
 impl State {
     pub fn new(p: &Prefs) -> Self {
-        State { filters: p.filters.clone(), prefs: p.clone(), ..Default::default() }
+        State { filters: p.filters.clone(), prefs: p.clone(), startup_theme: p.theme.preset.clone(), ..Default::default() }
     }
 }
 
@@ -656,6 +661,64 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_trail_time(c.trail_ms as i64);
 }
 
+/// Applies a theme, then puts back what the user set over it (and the font, unless the theme
+/// names one). Asks for a new popover backdrop.
+pub fn apply_theme_keeping_overrides(app: &App, ui: &AppWindow, spec: &theme::ThemeSpec) {
+    let t = ui.global::<Theme>();
+    let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
+    let (font, size) = (t.get_font_family(), t.get_font_size());
+    theme::apply(ui, spec);
+    let o = |k: &str| app.x.overrides.contains(k);
+    if o("accent") {
+        t.set_accent(keep.0);
+        t.set_accent_fg(theme::on_color(keep.0));
+    }
+    if o("radius") {
+        t.set_radius(keep.1);
+    }
+    if o("glass") {
+        t.set_glass_alpha(keep.2);
+    }
+    if o("window_alpha") {
+        t.set_window_alpha(keep.3);
+    }
+    if o("popup_alpha") {
+        t.set_popup_alpha(keep.4);
+    }
+    if o("popup_blur") {
+        t.set_popup_blur(keep.5);
+    }
+    match spec.font.as_deref() {
+        Some("system") => follow_system_font(ui, true),
+        Some(_) => follow_system_font(ui, false),
+        None if st(ui).get_font_system() => follow_system_font(ui, true),
+        None => t.set_font_family(font),
+    }
+    if spec.font_size.is_none() {
+        t.set_font_size(size);
+    }
+    material::apply(ui.window(), t.get_translucent(), t.get_dark());
+    crate::backdrop::request(ui);
+}
+
+/// A popover is open (for a new backdrop after a resize).
+pub fn popover_open(ui: &AppWindow) -> bool {
+    let s = st(ui);
+    s.get_show_settings() || s.get_show_switcher() || s.get_show_user() || s.get_show_user_menu()
+        || s.get_show_add_account() || s.get_show_stream_picker() || s.get_show_profile_menu()
+        || s.get_show_emoji() || s.get_show_gif()
+}
+
+/// Turns "Use the system font" on or off; on, the font is the desktop's right away.
+pub fn follow_system_font(ui: &AppWindow, on: bool) {
+    st(ui).set_font_system(on);
+    crate::sysfont::set_follow(on);
+    if on {
+        let f = crate::sysfont::current().unwrap_or_else(|| theme::default_font().into());
+        ui.global::<Theme>().set_font_family(f.into());
+    }
+}
+
 /// Everything the user set, as it is right now.
 fn collect(app: &App, ui: &AppWindow) -> Prefs {
     let s = st(ui);
@@ -667,15 +730,19 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.caret = caret_from_ui(ui);
     p.system_titlebar = s.get_system_titlebar();
     p.profile_menu = s.get_profile_menu_mode();
+    p.titlebar_drag = s.get_titlebar_drag();
     p.filters = app.x.filters.clone();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
-    th.accent = Some(hex_of(t.get_accent()));
-    th.font = Some(t.get_font_family().into());
+    let o = |k: &str| app.x.overrides.contains(k);
+    th.accent = o("accent").then(|| hex_of(t.get_accent()));
+    th.font = Some(if s.get_font_system() { "system".into() } else { t.get_font_family().into() });
     th.font_size = Some(t.get_font_size());
-    th.radius = Some(t.get_radius());
-    th.glass = Some(t.get_glass_alpha());
-    th.window_alpha = Some(t.get_window_alpha());
+    th.radius = o("radius").then(|| t.get_radius());
+    th.glass = o("glass").then(|| t.get_glass_alpha());
+    th.window_alpha = o("window_alpha").then(|| t.get_window_alpha());
+    th.popup_alpha = o("popup_alpha").then(|| t.get_popup_alpha());
+    th.popup_blur = o("popup_blur").then(|| t.get_popup_blur());
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.translucent = Some(t.get_translucent());
@@ -723,6 +790,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_system_titlebar(p.system_titlebar);
         material::set_custom_frame(ui.window(), !p.system_titlebar);
         s.set_profile_menu_mode(p.profile_menu);
+        s.set_titlebar_drag(p.titlebar_drag);
         app.x.filters = p.filters.clone();
         refresh_workspaces(app, ui);
         refresh_rail(app, ui);
@@ -735,12 +803,35 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             theme::apply(ui, &spec);
             s.set_active_preset(i as i32);
         }
+        // what was set over the theme stays an override
+        app.x.overrides.clear();
+        for (k, on) in [
+            ("accent", th.accent.is_some()),
+            ("radius", th.radius.is_some()),
+            ("glass", th.glass.is_some()),
+            ("window_alpha", th.window_alpha.is_some()),
+            ("popup_alpha", th.popup_alpha.is_some()),
+            ("popup_blur", th.popup_blur.is_some()),
+        ] {
+            if on {
+                app.x.overrides.insert(k.into());
+            }
+        }
         if let Some(col) = th.accent.as_deref().and_then(theme::hex) {
             t.set_accent(col);
             t.set_accent_fg(theme::on_color(col));
         }
+        if let Some(v) = th.popup_alpha {
+            t.set_popup_alpha(v.clamp(0.0, 1.0));
+        }
+        if let Some(v) = th.popup_blur {
+            t.set_popup_blur(v.clamp(0.0, 80.0));
+        }
         if let Some(f) = &th.font {
-            t.set_font_family(f.as_str().into());
+            follow_system_font(ui, f == "system");
+            if f != "system" {
+                t.set_font_family(f.as_str().into());
+            }
         }
         if let Some(v) = th.font_size {
             t.set_font_size(v.clamp(10.0, 22.0));
@@ -985,6 +1076,50 @@ pub fn wire(win: &AppWindow) {
 
     // cursor and sharing
     s.on_caret_changed(|| save_prefs(&ui()));
+    s.on_theme_touched(|k| {
+        with_app(|app, ui| {
+            app.x.overrides.insert(k.to_string());
+            if k == "popup_blur" || k == "popup_alpha" {
+                crate::backdrop::request(ui);
+            }
+            store_prefs(app, ui);
+        })
+    });
+    s.on_open_themes_folder(|| {
+        if let Some(d) = theme::user_dir() {
+            theme::ensure_user_dir();
+            let _ = std::fs::create_dir_all(&d);
+            let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+            let _ = std::process::Command::new(opener).arg(&d).spawn();
+        }
+    });
+    s.on_export_theme(|| {
+        with_app(|app, ui| {
+            let Some(dir) = theme::user_dir() else { return };
+            let _ = std::fs::create_dir_all(&dir);
+            let base = app
+                .themes
+                .get(st(ui).get_active_preset().max(0) as usize)
+                .and_then(|t| t.name.clone())
+                .unwrap_or_else(|| "My theme".into());
+            // a new file each time: "Frost (mine)", "Frost (mine 2)"…
+            let mut n = 1;
+            let (name, path) = loop {
+                let name = if n == 1 { format!("{base} (mine)") } else { format!("{base} (mine {n})") };
+                let file: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+                let path = dir.join(format!("{}.toml", file.trim_matches('-').replace("--", "-")));
+                if !path.exists() {
+                    break (name, path);
+                }
+                n += 1;
+            };
+            let text = theme::export(ui, &name, st(ui).get_font_system());
+            match std::fs::write(&path, text) {
+                Ok(()) => toast(ui, &format!("Saved {}", path.display())),
+                Err(e) => toast(ui, &format!("Couldn't save the theme: {e}")),
+            }
+        })
+    });
     s.on_caret_reset(|| {
         with_app(|app, ui| {
             caret_to_ui(ui, &CaretPrefs::default());

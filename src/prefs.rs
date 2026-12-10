@@ -76,6 +76,8 @@ pub struct ThemePrefs {
     pub radius: Option<f32>,
     pub glass: Option<f32>,
     pub window_alpha: Option<f32>,
+    pub popup_alpha: Option<f32>,
+    pub popup_blur: Option<f32>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
     pub translucent: Option<bool>,
@@ -93,6 +95,8 @@ pub struct Prefs {
     pub system_titlebar: bool,
     /// Clicking a name or avatar opens a small menu first (otherwise: the profile right away).
     pub profile_menu: bool,
+    /// Drag the window by Zeux's title bar (off for tiling window managers).
+    pub titlebar_drag: bool,
     /// Protocols shown in the rail (empty: all).
     pub filters: Vec<String>,
     pub theme: ThemePrefs,
@@ -107,6 +111,7 @@ impl Default for Prefs {
             caret: Caret::default(),
             system_titlebar: false,
             profile_menu: true,
+            titlebar_drag: true,
             filters: Vec::new(),
             theme: ThemePrefs::default(),
         }
@@ -187,6 +192,7 @@ impl Prefs {
         if s.layout {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
             put("name_click", if self.profile_menu { "menu" } else { "profile" }.into());
+            put("titlebar_drag", self.titlebar_drag.to_string());
             put("filters", self.filters.join(","));
         }
         if s.theme {
@@ -208,6 +214,12 @@ impl Prefs {
             }
             if let Some(x) = t.glass {
                 put("theme.glass", x.to_string());
+            }
+            if let Some(x) = t.popup_alpha {
+                put("theme.popup_alpha", x.to_string());
+            }
+            if let Some(x) = t.popup_blur {
+                put("theme.popup_blur", x.to_string());
             }
             if let Some(x) = t.window_alpha {
                 put("theme.window_alpha", x.to_string());
@@ -249,6 +261,7 @@ impl Prefs {
                 "titlebar" => self.system_titlebar = v == "system",
                 // was "profile_click", when the profile was the default
                 "name_click" => self.profile_menu = v == "menu",
+                "titlebar_drag" => self.titlebar_drag = b,
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
@@ -275,6 +288,8 @@ impl Prefs {
                 "theme.radius" => t.radius = f,
                 "theme.glass" => t.glass = f,
                 "theme.window_alpha" => t.window_alpha = f,
+                "theme.popup_alpha" => t.popup_alpha = f,
+                "theme.popup_blur" => t.popup_blur = f,
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),

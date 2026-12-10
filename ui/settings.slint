@@ -368,7 +368,7 @@ component AppearancePage inherits VerticalLayout {
     property <string> font-query;
     PageTitle {
         title: "Appearance";
-        subtitle: "Everything is a token: colors, glass, radius, fonts, density. Presets live in the app; your own themes go in .toml files in the themes folder (see docs/PLAN.md §5).";
+        subtitle: "Everything is a token: colors, glass, radius, fonts, density. Presets live in the app; your own themes are .toml files in the themes folder below, applied live as you save them.";
     }
     SectionLabel { text: "THEME"; }
     Rectangle {
@@ -398,7 +398,7 @@ component AppearancePage inherits VerticalLayout {
             drop-shadow-color: c.with-alpha(0.7);
             TouchArea {
                 mouse-cursor: pointer;
-                clicked => { AppState.set-accent(c); }
+                clicked => { AppState.set-accent(c); AppState.theme-touched("accent"); }
             }
         }
         Rectangle { width: 10px; }
@@ -427,7 +427,33 @@ component AppearancePage inherits VerticalLayout {
                 FSlider {
                     width: 240px;
                     value: sqrt(max(0, Theme.glass-alpha - 0.02) / 0.6);
-                    changed(v) => { AppState.set-glass(v); }
+                    changed(v) => { AppState.set-glass(v); AppState.theme-touched("glass"); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Popover blur";
+                desc: Theme.popup-blur > 0 ? "Settings, menus and cards blur the app behind them (\{round(Theme.popup-blur)} px)." : "Off: popovers are solid.";
+                FSlider {
+                    width: 240px;
+                    value: Theme.popup-blur / 60;
+                    changed(v) => {
+                        Theme.popup-blur = round(v * 60);
+                        AppState.theme-touched("popup_blur");
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Popover opacity";
+                desc: "\{round(Theme.popup-alpha * 100)} %. Lower shows more of the blur.";
+                FSlider {
+                    width: 240px;
+                    value: Theme.popup-alpha;
+                    changed(v) => {
+                        Theme.popup-alpha = max(0.2, v);
+                        AppState.theme-touched("popup_alpha");
+                    }
                 }
             }
             Divider { }
@@ -440,7 +466,7 @@ component AppearancePage inherits VerticalLayout {
                     width: 240px;
                     enabled: Theme.translucent;
                     value: Theme.window-alpha;
-                    changed(v) => { Theme.window-alpha = v; }
+                    changed(v) => { Theme.window-alpha = v; AppState.theme-touched("window_alpha"); }
                 }
             }
             Divider { }
@@ -450,7 +476,7 @@ component AppearancePage inherits VerticalLayout {
                 FSlider {
                     width: 240px;
                     value: Theme.radius / 24px;
-                    changed(v) => { AppState.set-radius(v); }
+                    changed(v) => { AppState.set-radius(v); AppState.theme-touched("radius"); }
                 }
             }
             Divider { }
@@ -503,6 +529,18 @@ component AppearancePage inherits VerticalLayout {
                     picked(i) => { AppState.set-titlebar(i == 1); }
                 }
             }
+            if !AppState.system-titlebar: Divider { }
+            if !AppState.system-titlebar: SettingRow {
+                title: "Drag the window by the title bar";
+                desc: "Off: the bar doesn't move or maximize the window. Handy with a tiling window manager.";
+                Toggle {
+                    checked: AppState.titlebar-drag;
+                    toggled(on) => {
+                        AppState.titlebar-drag = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
             Divider { }
             SettingRow {
                 title: "Clicking a name or avatar";
@@ -516,6 +554,18 @@ component AppearancePage inherits VerticalLayout {
                         AppState.caret-changed();
                     }
                 }
+            }
+        }
+    }
+    SettingRow {
+        title: "Use the system font";
+        desc: AppState.font-system ? "Following your desktop's UI font (" + Theme.font-family + "). Changes there show up here within a few seconds."
+            : "Follow the desktop's UI font, and its changes. Picking a font below turns this off.";
+        Toggle {
+            checked: AppState.font-system;
+            toggled(on) => {
+                AppState.set-font-system(on);
+                AppState.caret-changed();
             }
         }
     }
@@ -632,11 +682,22 @@ component AppearancePage inherits VerticalLayout {
                 overflow: elide;
             }
             Button {
-                text: "Reload themes";
+                text: "Open folder";
                 kind: "secondary";
-                clicked => { AppState.reload-themes(); }
+                clicked => { AppState.open-themes-folder(); }
+            }
+            Button {
+                text: "Save current as theme file";
+                kind: "secondary";
+                clicked => { AppState.export-theme(); }
             }
         }
+    }
+    Text {
+        text: "Themes are .toml files. Saving one in this folder applies it right away, no reload. README.md there lists every key.";
+        color: Theme.text-faint;
+        font-size: Theme.fs-xs;
+        wrap: word-wrap;
     }
 }
 
@@ -1657,7 +1718,6 @@ component AboutPage inherits VerticalLayout {
 
 export component SettingsView inherits Glass {
     popup: true;
-    background: Theme.popup.with-alpha(0.975);
     clip: true;
     HorizontalLayout {
         Rectangle {

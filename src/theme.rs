@@ -1,5 +1,6 @@
-//! Themes: built-in presets plus `.toml` files from the `themes/` folder.
-//! Every field is optional in TOML; whatever is missing is taken from the base theme ("Glacier Glass").
+//! Themes: built-in presets plus `.toml` files from the themes folders.
+//! Every field is optional in TOML; whatever is missing falls back to the dark or light defaults.
+//! `themes/README.md` documents every key. The folders are watched: saving a file re-applies it.
 
 use serde::Deserialize;
 use slint::Color;
@@ -22,15 +23,33 @@ pub struct ThemeSpec {
     pub glass_border: Option<String>,
     pub sheen: Option<String>,
     pub popup: Option<String>,
+    /// Opacity of popovers (settings, menus, the switcher): 0 = only the blur, 1 = solid.
+    pub popup_alpha: Option<f32>,
+    /// Blur radius in px of the app behind a popover (0 = off).
+    pub popup_blur: Option<f32>,
+    /// Edge of popovers (default: `glass_border`).
+    pub popup_border: Option<String>,
+    /// The dimming behind modal popovers, with alpha (`#00000073`).
+    pub scrim: Option<String>,
     pub text: Option<String>,
     pub text_muted: Option<String>,
     pub text_faint: Option<String>,
     pub accent: Option<String>,
     pub accent_2: Option<String>,
     pub shadow: Option<String>,
+    pub danger: Option<String>,
+    pub warning: Option<String>,
+    pub success: Option<String>,
+    pub idle: Option<String>,
+    /// Protocol colors (badges, the rail, the message box edge).
+    pub matrix: Option<String>,
+    pub mumble: Option<String>,
+    pub discord: Option<String>,
     pub radius: Option<f32>,
+    /// A family name, or "system" for the desktop's UI font.
     pub font: Option<String>,
     pub font_size: Option<f32>,
+    pub mono_font: Option<String>,
 }
 
 pub fn hex(s: &str) -> Option<Color> {
@@ -66,6 +85,8 @@ pub fn builtin() -> Vec<ThemeSpec> {
             glass_border = "#ffffff15"
             sheen = "#ffffff07"
             popup = "#1b1e25"
+            popup_alpha = 0.62
+            popup_blur = 26
             text = "#eceef3"
             text_muted = "#a3a9b6"
             text_faint = "#6c7281"
@@ -73,6 +94,8 @@ pub fn builtin() -> Vec<ThemeSpec> {
             accent_2 = "#9a8cff""##),
         t(r##"name = "Glacier Glass"
             bg = "#080a12"
+            popup_alpha = 0.7
+            popup_blur = 22
             aurora = ["#1d4ed8", "#7c3aed", "#0e7490"]
             accent = "#56d8f5"
             accent_2 = "#8b7bff""##),
@@ -93,6 +116,9 @@ pub fn builtin() -> Vec<ThemeSpec> {
             glass_border = "#0f172a1f"
             sheen = "#ffffff99"
             popup = "#f7f9fc"
+            popup_alpha = 0.72
+            popup_blur = 24
+            scrim = "#0f172a40"
             text = "#0f172a"
             text_muted = "#475569"
             text_faint = "#7b8598"
@@ -111,6 +137,8 @@ pub fn builtin() -> Vec<ThemeSpec> {
             bg = "#110a12"
             aurora = ["#be185d", "#7e22ce", "#db2777"]
             aurora_strength = 0.45
+            popup_alpha = 0.7
+            popup_blur = 22
             accent = "#f9a8d4"
             accent_2 = "#c084fc""##),
         t(r##"name = "Terminal"
@@ -123,12 +151,33 @@ pub fn builtin() -> Vec<ThemeSpec> {
     ]
 }
 
-/// Folders that are searched for user themes: next to the exe and the current directory.
+/// Where Zeux keeps the user's own themes (made on first start, with a README).
+pub fn user_dir() -> Option<PathBuf> {
+    Some(crate::prefs::config_dir()?.join("themes"))
+}
+
+/// Makes the user themes folder with the key reference in it, once.
+pub fn ensure_user_dir() {
+    let Some(d) = user_dir() else { return };
+    if d.exists() {
+        return;
+    }
+    if std::fs::create_dir_all(&d).is_ok() {
+        let _ = std::fs::write(d.join("README.md"), README);
+    }
+}
+
+pub const README: &str = include_str!("../themes/README.md");
+
+/// Folders that are searched for themes: the user's folder, next to the exe, the current directory.
 pub fn theme_dirs() -> Vec<PathBuf> {
-    let mut v = Vec::new();
+    let mut v: Vec<PathBuf> = user_dir().into_iter().collect();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(d) = exe.parent() {
-            v.push(d.join("themes"));
+            let d = d.join("themes");
+            if !v.contains(&d) {
+                v.push(d);
+            }
         }
     }
     if let Ok(cwd) = std::env::current_dir() {
@@ -160,6 +209,92 @@ pub fn load_user_themes() -> Vec<ThemeSpec> {
         }
     }
     out
+}
+
+/// What the theme files look like now (paths, sizes, times), to notice edits.
+fn files_stamp() -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut v = Vec::new();
+    for dir in theme_dirs() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|e| e == "toml") {
+                if let Ok(m) = e.metadata() {
+                    v.push((p, m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)));
+                }
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+/// Checks the theme folders twice a second; `changed` runs (on that thread) after a file is
+/// added, saved or removed, once the writes settle.
+pub fn watch(changed: impl Fn() + Send + 'static) {
+    let _ = std::thread::Builder::new().name("zeux-themes".into()).spawn(move || {
+        let mut last = files_stamp();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let now = files_stamp();
+            if now != last {
+                // an editor or tool may still be writing: wait for it to settle
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                last = files_stamp();
+                changed();
+            }
+        }
+    });
+}
+
+fn hx(c: Color) -> String {
+    if c.alpha() == 255 {
+        format!("\"#{:02x}{:02x}{:02x}\"", c.red(), c.green(), c.blue())
+    } else {
+        format!("\"#{:02x}{:02x}{:02x}{:02x}\"", c.red(), c.green(), c.blue(), c.alpha())
+    }
+}
+
+/// The look on screen now as a theme file, every key filled in.
+pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
+    let t = ui.global::<Theme>();
+    let f = |v: f32| format!("{}", (v * 1000.0).round() / 1000.0);
+    let font = if font_system { "system".to_string() } else { t.get_font_family().to_string() };
+    let lines = [
+        format!("name = \"{name}\""),
+        format!("dark = {}", t.get_dark()),
+        format!("bg = {}", hx(t.get_bg())),
+        format!("aurora = [{}, {}, {}]", hx(t.get_aurora_1()), hx(t.get_aurora_2()), hx(t.get_aurora_3())),
+        format!("aurora_strength = {}", f(t.get_aurora_strength())),
+        format!("window_alpha = {}", f(t.get_window_alpha())),
+        format!("glass = {}", hx(t.get_glass_tint())),
+        format!("glass_alpha = {}", f(t.get_glass_alpha())),
+        format!("glass_border = {}", hx(t.get_glass_border())),
+        format!("sheen = {}", hx(t.get_sheen())),
+        format!("popup = {}", hx(t.get_popup())),
+        format!("popup_alpha = {}", f(t.get_popup_alpha())),
+        format!("popup_blur = {}", f(t.get_popup_blur())),
+        format!("popup_border = {}", hx(t.get_popup_border())),
+        format!("scrim = {}", hx(t.get_scrim())),
+        format!("text = {}", hx(t.get_text())),
+        format!("text_muted = {}", hx(t.get_text_muted())),
+        format!("text_faint = {}", hx(t.get_text_faint())),
+        format!("accent = {}", hx(t.get_accent())),
+        format!("accent_2 = {}", hx(t.get_accent_2())),
+        format!("shadow = {}", hx(t.get_shadow())),
+        format!("danger = {}", hx(t.get_danger())),
+        format!("warning = {}", hx(t.get_warning())),
+        format!("success = {}", hx(t.get_success())),
+        format!("idle = {}", hx(t.get_idle())),
+        format!("matrix = {}", hx(t.get_matrix())),
+        format!("mumble = {}", hx(t.get_mumble())),
+        format!("discord = {}", hx(t.get_discord())),
+        format!("radius = {}", f(t.get_radius())),
+        format!("font = \"{}\"", font.replace('"', "")),
+        format!("font_size = {}", f(t.get_font_size())),
+        format!("mono_font = \"{}\"", t.get_mono_family().replace('"', "")),
+    ];
+    format!("# Zeux theme. Every key is optional; see README.md in this folder.\n{}\n", lines.join("\n"))
 }
 
 /// Preview card for the theme picker.
@@ -210,8 +345,26 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     t.set_accent(accent);
     t.set_accent_fg(on_color(accent));
     t.set_accent_2(pick(&spec.accent_2, "#8b7bff", "#6d5dfc"));
+    t.set_popup_alpha(spec.popup_alpha.unwrap_or(0.94).clamp(0.0, 1.0));
+    t.set_popup_blur(spec.popup_blur.unwrap_or(0.0).clamp(0.0, 80.0));
+    if let Some(c) = spec.popup_border.as_deref().and_then(hex) {
+        t.set_popup_border(c);
+    } else {
+        t.set_popup_border(t.get_glass_border());
+    }
+    t.set_scrim(pick(&spec.scrim, "#00000073", "#0f172a40"));
+    t.set_danger(pick(&spec.danger, "#ff5d6c", "#e11d48"));
+    t.set_warning(pick(&spec.warning, "#f5a524", "#d97706"));
+    t.set_success(pick(&spec.success, "#3bd671", "#16a34a"));
+    t.set_idle(pick(&spec.idle, "#f5c542", "#ca8a04"));
+    t.set_matrix(pick(&spec.matrix, "#0dbd8b", "#0a9a71"));
+    t.set_mumble(pick(&spec.mumble, "#f59e0b", "#d97706"));
+    t.set_discord(pick(&spec.discord, "#5865f2", "#4752c4"));
+    t.set_mono_family(spec.mono_font.clone().unwrap_or_else(|| default_mono().into()).into());
     t.set_radius(spec.radius.unwrap_or(14.0));
     if let Some(f) = &spec.font {
+        // "system": the desktop's UI font
+        let f = if f == "system" { crate::sysfont::current().unwrap_or_else(|| default_font().into()) } else { f.clone() };
         t.set_font_family(f.into());
     }
     if let Some(s) = spec.font_size {

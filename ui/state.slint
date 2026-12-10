@@ -428,6 +428,9 @@ export global AppState {
     callback apply-preset(int);
     callback set-accent(color);
     callback set-font(string);
+    // follow the desktop's UI font, and its changes
+    in-out property <bool> font-system;
+    callback set-font-system(bool);
     callback filter-fonts(string);
     callback set-glass(float);
     callback set-translucent(bool);
@@ -524,6 +527,8 @@ export global AppState {
     in-out property <bool> system-titlebar;
     in-out property <bool> titlebar-restart;
     callback set-titlebar(bool);
+    // drag the window by its title bar (and double-click to maximize); off suits tiling WMs
+    in-out property <bool> titlebar-drag: true;
 
     // ---- cursor and settings sharing ----
     callback caret-changed();
@@ -547,6 +552,12 @@ export global AppState {
     callback add-account(string, string);
     callback emoji-picked(string);
     callback reload-themes();
+    // a theme value was changed in Settings ("accent", "radius", "glass", "window_alpha",
+    // "popup_alpha", "popup_blur"): it now wins over the theme
+    callback theme-touched(string);
+    // writes the current look into the user's themes folder as a .toml file
+    callback export-theme();
+    callback open-themes-folder();
     callback open-settings(int);
     // window
     callback window-drag();

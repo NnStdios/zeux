@@ -2,6 +2,7 @@
 //! UI prototype: all data is mock data (src/mock.rs); there is no backend.
 //! The backend later replaces `mock` and implements the same callbacks over AppState.
 
+mod backdrop;
 mod features;
 mod images;
 pub mod launch;
@@ -9,6 +10,7 @@ mod material;
 mod mock;
 mod prefs;
 mod splash;
+mod sysfont;
 mod theme;
 mod vim;
 
@@ -593,7 +595,7 @@ pub fn run(launch: Launch) {
     s.set_gifs(model(gifs.clone()));
     s.set_keybinds(model(mock::keybinds()));
     s.set_stream_sources(model(mock::stream_sources()));
-    s.set_themes_dir(theme::theme_dirs().first().map(|p| p.display().to_string()).unwrap_or_default().into());
+    s.set_themes_dir(theme::user_dir().map(|p| p.display().to_string()).unwrap_or_default().into());
     s.set_version(env!("CARGO_PKG_VERSION").into());
     s.set_system_blur_supported(blur);
     s.set_system_titlebar(system_titlebar);
@@ -661,9 +663,24 @@ pub fn run(launch: Launch) {
     // 3) user themes from the themes/ folder
     let weak = ui.as_weak();
     std::thread::spawn(move || {
+        theme::ensure_user_dir();
         let user = theme::load_user_themes();
         let _ = weak.upgrade_in_event_loop(move |ui| add_user_themes(&ui, user));
     });
+    // ...and again whenever a theme file is added, saved or removed
+    let weak = ui.as_weak();
+    theme::watch(move || {
+        let user = theme::load_user_themes();
+        let _ = weak.upgrade_in_event_loop(move |ui| add_user_themes(&ui, user));
+    });
+    {
+        let weak = ui.as_weak();
+        ui.global::<Theme>().on_backdrop_wanted(move || {
+            if let Some(ui) = weak.upgrade() {
+                backdrop::request(&ui);
+            }
+        });
+    }
 
     // ---- timers (voice "talking" and stream stats) ----
     let voice_timer = Timer::default();
@@ -731,6 +748,13 @@ pub fn run(launch: Launch) {
             }
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
                 material::refresh_frame(win);
+            }
+            if matches!(ev, WindowEvent::Resized(_)) {
+                if let Some(ui) = weak.upgrade() {
+                    if features::popover_open(&ui) {
+                        backdrop::request(&ui);
+                    }
+                }
             }
             if done.get() {
                 return EventResult::Propagate;
@@ -844,11 +868,37 @@ fn trace(ms: f64, what: &str) {
     TRACE.with_borrow_mut(|t| t.push(format!("{ms:8.1}  {what}")));
 }
 
+/// Puts the user's themes in the list. If the theme in use is one of them (picked last time, or
+/// just edited in its file), it is applied again from the file.
 fn add_user_themes(ui: &AppWindow, user: Vec<theme::ThemeSpec>) {
     with_app(|app, _| {
-        app.themes.truncate(theme::builtin().len());
+        let builtin = theme::builtin().len();
+        let active = st(ui).get_active_preset();
+        let startup = app.x.startup_theme.take();
+        let active_name = if active >= builtin as i32 {
+            app.themes.get(active as usize).and_then(|t| t.name.clone())
+        } else {
+            // first load: the saved theme, if it isn't a built-in one
+            startup.filter(|n| !app.themes[..builtin].iter().any(|t| t.name.as_ref() == Some(n)))
+        };
+        let first = active < builtin as i32 && active_name.is_some();
+        let old = active_name.as_ref().and_then(|n| app.themes.iter().find(|t| t.name.as_ref() == Some(n)).cloned());
+        app.themes.truncate(builtin);
         app.themes.extend(user);
         st(ui).set_presets(model(app.themes.iter().map(theme::preview).collect()));
+        let Some(name) = active_name else { return };
+        match app.themes.iter().position(|t| t.name.as_ref() == Some(&name)) {
+            Some(i) if i >= builtin => {
+                let spec = app.themes[i].clone();
+                st(ui).set_active_preset(i as i32);
+                if first || old.as_ref().map(|o| format!("{o:?}")) != Some(format!("{spec:?}")) {
+                    features::apply_theme_keeping_overrides(app, ui, &spec);
+                }
+            }
+            // its file is gone: keep the look, nothing is selected
+            _ if active >= builtin as i32 => st(ui).set_active_preset(-1),
+            _ => {}
+        }
     });
 }
 
@@ -1175,18 +1225,10 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_apply_preset(|i| {
         with_app(|app, ui| {
             if let Some(spec) = app.themes.get(i as usize).cloned() {
-                let font = ui.global::<Theme>().get_font_family();
-                let size = ui.global::<Theme>().get_font_size();
-                theme::apply(ui, &spec);
-                if spec.font.is_none() {
-                    ui.global::<Theme>().set_font_family(font);
-                }
-                if spec.font_size.is_none() {
-                    ui.global::<Theme>().set_font_size(size);
-                }
+                // picking a theme drops what was set over the last one
+                app.x.overrides.clear();
+                features::apply_theme_keeping_overrides(app, ui, &spec);
                 st(ui).set_active_preset(i);
-                let t = ui.global::<Theme>();
-                material::apply(ui.window(), t.get_translucent(), t.get_dark());
             }
         })
     });
@@ -1203,7 +1245,23 @@ fn wire_callbacks(win: &AppWindow) {
             t.set_accent_fg(theme::on_color(col));
         })
     });
-    s.on_set_font(|f| with_app(|_, ui| ui.global::<Theme>().set_font_family(f)));
+    s.on_set_font(|f| {
+        with_app(|_, ui| {
+            features::follow_system_font(ui, false);
+            ui.global::<Theme>().set_font_family(f);
+        })
+    });
+    s.on_set_font_system(|on| with_app(|_, ui| features::follow_system_font(ui, on)));
+    // the desktop font changed while we follow it
+    sysfont::watch(|f| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(|_, ui| {
+                if st(ui).get_font_system() {
+                    ui.global::<Theme>().set_font_family(f.into());
+                }
+            })
+        });
+    });
     s.on_filter_fonts(|q| {
         with_app(|app, ui| {
             let q = q.to_lowercase();
