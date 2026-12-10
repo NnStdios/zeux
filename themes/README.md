@@ -39,6 +39,7 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `popup_blur` | px, 0–80 | Blur radius for `popup_style = "blur"`. |
 | `popup_blur_passes` | 1–6 | Box-blur passes for the blur. 3 is close to a Gaussian, more is smoother. |
 | `popup_border` | color | Popover edges (default: `glass_border`). |
+| `selection` | color | Selected text, with alpha (`"#56d8f559"`); default: the accent at 38 %. |
 | `scrim` | color | The dimming behind modal popovers, with alpha. |
 | `text`, `text_muted`, `text_faint` | color | Text, secondary text, hints. |
 | `accent`, `accent_2` | color | Main accent (focus, buttons, links) and the second one. |

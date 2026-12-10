@@ -35,6 +35,8 @@ pub struct ThemeSpec {
     /// Corner shape of panels and popovers (Hyprland's rounding_power): 2 = circle, higher is
     /// squarer, lower cuts the corner (1..10).
     pub rounding_power: Option<f32>,
+    /// Selected text, with alpha (`#56d8f559`); default: the accent at 38 %.
+    pub selection: Option<String>,
     /// Edge of popovers (default: `glass_border`).
     pub popup_border: Option<String>,
     /// The dimming behind modal popovers, with alpha (`#00000073`).
@@ -284,6 +286,7 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("popup_blur_passes = {}", t.get_popup_blur_passes()),
         format!("rounding_power = {}", f(t.get_rounding_power())),
         format!("popup_border = {}", hx(t.get_popup_border())),
+        if t.get_selection_custom() { format!("selection = {}", hx(t.get_selection_color())) } else { "# selection = \"#rrggbbaa\"  (default: the accent)".into() },
         format!("scrim = {}", hx(t.get_scrim())),
         format!("text = {}", hx(t.get_text())),
         format!("text_muted = {}", hx(t.get_text_muted())),
@@ -363,9 +366,16 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
         _ => "xray",
     };
     t.set_popup_style(style.into());
-    t.set_popup_blur(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 80.0));
-    t.set_popup_blur_passes(spec.popup_blur_passes.unwrap_or(3).clamp(1, 6) as i32);
-    t.set_rounding_power(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 10.0));
+    t.set_popup_blur(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 400.0));
+    t.set_popup_blur_passes(spec.popup_blur_passes.unwrap_or(3).clamp(1, 12) as i32);
+    t.set_rounding_power(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0));
+    match spec.selection.as_deref().and_then(hex) {
+        Some(c) => {
+            t.set_selection_custom(true);
+            t.set_selection_color(c);
+        }
+        None => t.set_selection_custom(false),
+    }
     if let Some(c) = spec.popup_border.as_deref().and_then(hex) {
         t.set_popup_border(c);
     } else {

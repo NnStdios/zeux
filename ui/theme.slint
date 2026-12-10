@@ -1,6 +1,12 @@
 // Zeux: theme tokens. NO component hardcodes colors, radius or font; everything reads from here.
 // Rust (src/theme.rs) sets these properties at runtime: presets, TOML themes, accent, font...
 
+// The curve of nearly every animation: a fast start that settles softly (snappy). Its own
+// global because Slint can't hand an easing to Rust, and Theme is shared with Rust.
+export global Motion {
+    out property <easing> ease: ease-out-expo;
+}
+
 export global Theme {
     in-out property <bool> dark: true;
 
@@ -81,6 +87,13 @@ export global Theme {
     in-out property <color> accent: #56d8f5;
     in-out property <color> accent-2: #8b7bff;
     in-out property <color> accent-fg: #03131a;
+    // selected text: the accent (the protocol's color in the message box), or its own color
+    // with alpha (`selection` in a theme, or Settings → Appearance)
+    in-out property <bool> selection-custom: false;
+    in-out property <color> selection-color: #56d8f559;
+    public pure function selection(base: color) -> color {
+        return selection-custom ? selection-color : base.with-alpha(0.38);
+    }
     in-out property <color> danger: #ff5d6c;
     in-out property <color> warning: #f5a524;
     in-out property <color> success: #3bd671;
@@ -204,8 +217,13 @@ export global Caret {
     // ---- motion (src/caret.rs, Neovide's model): each corner springs to where it goes
     // how long a move takes (Neovide's cursor_animation_length)
     in-out property <duration> anim-time: 150ms;
-    // moves of up to two characters on a line: typing, h / l (cursor_short_animation_length)
+    // moves of up to two characters on a line (typing, h / l): with `short-override` they take
+    // `short-time` (Neovide's cursor_short_animation_length), otherwise the same as any move
+    in-out property <bool> short-override: false;
     in-out property <duration> short-time: 40ms;
+    // "spring" (Neovide's), or an ease-out curve over exactly the move time: "expo", "quart",
+    // "cubic", "sine", "linear"
+    in-out property <string> easing: "spring";
     // how far the back lags behind the front: 0 moves as a block, 1 the front jumps there at once
     in-out property <float> trail-size: 1.0;
     // 0 lands softly, more overshoots and wobbles back
@@ -213,8 +231,6 @@ export global Caret {
     // the tail narrows on long moves (0 = off), and the longest stretch in px (0 = no cap)
     in-out property <float> taper: 0;
     in-out property <float> smear-max: 0;
-    // animate typing and other short moves (off: only longer jumps glide)
-    in-out property <bool> animate-typing: true;
     // effects (Neovide's VFX): "none" | "railgun" | "torpedo" | "pixiedust" | "sonicboom" |
     // "ripple" | "wireframe"
     in-out property <string> vfx: "none";

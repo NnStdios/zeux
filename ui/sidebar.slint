@@ -1,5 +1,5 @@
 // Zeux: sidebar (channel list, Home navigation, DM list) plus the voice card and the user panel.
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Channel, VoiceUser, DmItem } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem } from "components.slint";
@@ -118,7 +118,7 @@ component ChannelRow inherits VerticalLayout {
         background: root.selected ? Theme.hover-strong : (rta.has-hover ? Theme.hover : transparent);
         border-width: root.cursor ? 1px : 0px;
         border-color: Theme.accent.with-alpha(0.6);
-        animate background { duration: Theme.anim; }
+        animate background { duration: Theme.anim; easing: Motion.ease; }
         if root.selected: Rectangle {
             x: 0;
             width: 3px;
@@ -473,7 +473,7 @@ component DmRow inherits Rectangle {
     height: 48px;
     border-radius: Theme.r-sm + 2px;
     background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;

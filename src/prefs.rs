@@ -46,7 +46,8 @@ pub struct Caret {
     pub bounce: f32,
     pub taper: f32,
     pub smear_max: f32,
-    pub animate_typing: bool,
+    pub short_override: bool,
+    pub easing: String,
     /// Effects: "none" | "railgun" | "torpedo" | "pixiedust" | "sonicboom" | "ripple" | "wireframe"
     pub vfx: String,
     pub vfx_opacity: f32,
@@ -86,7 +87,8 @@ impl Default for Caret {
             bounce: 0.0,
             taper: 0.0,
             smear_max: 0.0,
-            animate_typing: true,
+            short_override: false,
+            easing: "spring".into(),
             vfx: "none".into(),
             vfx_opacity: 0.8,
             vfx_lifetime_ms: 500,
@@ -114,6 +116,8 @@ pub struct ThemePrefs {
     pub popup_style: Option<String>,
     pub popup_passes: Option<f32>,
     pub rounding_power: Option<f32>,
+    /// "accent" or a hex color with alpha
+    pub selection: Option<String>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
     pub translucent: Option<bool>,
@@ -227,7 +231,8 @@ impl Prefs {
             put("caret.bounce", c.bounce.to_string());
             put("caret.taper", c.taper.to_string());
             put("caret.smear_max", c.smear_max.to_string());
-            put("caret.animate_typing", c.animate_typing.to_string());
+            put("caret.short_override", c.short_override.to_string());
+            put("caret.easing", c.easing.clone());
             put("caret.vfx", c.vfx.clone());
             put("caret.vfx_opacity", c.vfx_opacity.to_string());
             put("caret.vfx_lifetime_ms", c.vfx_lifetime_ms.to_string());
@@ -276,6 +281,9 @@ impl Prefs {
             }
             if let Some(x) = t.rounding_power {
                 put("theme.rounding_power", x.to_string());
+            }
+            if let Some(x) = &t.selection {
+                put("theme.selection", x.clone());
             }
             if let Some(x) = t.window_alpha {
                 put("theme.window_alpha", x.to_string());
@@ -337,12 +345,13 @@ impl Prefs {
                 "caret.underline_width" => c.underline_width = f.unwrap_or(c.underline_width).clamp(0.5, 40.0),
                 "caret.blink_delay_ms" => c.blink_delay_ms = u.unwrap_or(c.blink_delay_ms).min(5000),
                 "caret.anim_ms" => c.anim_ms = u.unwrap_or(c.anim_ms).min(1000),
-                "caret.short_ms" => c.short_ms = u.unwrap_or(c.short_ms).min(500),
+                "caret.short_ms" => c.short_ms = u.unwrap_or(c.short_ms).min(2000),
                 "caret.trail_size" => c.trail_size = f.unwrap_or(c.trail_size).clamp(0.0, 1.0),
                 "caret.bounce" => c.bounce = f.unwrap_or(c.bounce).clamp(0.0, 1.0),
                 "caret.taper" => c.taper = f.unwrap_or(c.taper).clamp(0.0, 1.0),
                 "caret.smear_max" => c.smear_max = f.unwrap_or(c.smear_max).clamp(0.0, 10000.0),
-                "caret.animate_typing" => c.animate_typing = b,
+                "caret.short_override" => c.short_override = b,
+                "caret.easing" => c.easing = v.clone(),
                 "caret.vfx" => c.vfx = v.clone(),
                 "caret.vfx_opacity" => c.vfx_opacity = f.unwrap_or(c.vfx_opacity).clamp(0.0, 1.0),
                 "caret.vfx_lifetime_ms" => c.vfx_lifetime_ms = u.unwrap_or(c.vfx_lifetime_ms).clamp(20, 20000),
@@ -363,6 +372,7 @@ impl Prefs {
                 "theme.popup_style" => t.popup_style = Some(v.clone()),
                 "theme.popup_blur_passes" => t.popup_passes = f,
                 "theme.rounding_power" => t.rounding_power = f,
+                "theme.selection" => t.selection = Some(v.clone()),
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),
@@ -685,6 +695,7 @@ fn cs_look(c: &mut Caret, m: &std::collections::HashMap<&'static str, String>, d
     c.smooth = glide || smear;
     let rate = 10.0 * 9f32.powf((num("catchUpSpeed").clamp(0.0, 1.0) - 0.3) / 0.5);
     c.short_ms = ((2.3 / rate * 1000.0).round() as u32).clamp(10, 120);
+    c.short_override = true;
     if smear {
         let lead = num("smearStiffness").clamp(0.0, 1.0);
         let tail = num("smearTrailingStiffness").clamp(0.0, 1.0);

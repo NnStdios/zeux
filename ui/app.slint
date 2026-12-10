@@ -150,6 +150,8 @@ export component AppWindow inherits Window {
                                 AppState.toggle-filter(AppState.rail-cursor);
                             } else {
                                 AppState.select-server(AppState.rail-cursor - AppState.workspaces.length);
+                                // opened: straight to typing in it
+                                AppState.pane-move("composer");
                             }
                         } else if (e.text == "l" || e.text == Key.RightArrow) {
                             AppState.pane-move("l");

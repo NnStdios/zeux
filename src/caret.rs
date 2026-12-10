@@ -108,6 +108,9 @@ struct Corner {
     rank: usize,
     /// how much this corner faces the way it travels (−1 … 1)
     align: f32,
+    /// with an easing curve: the offset from the goal when the move began, and the time since
+    from: V,
+    el: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -215,7 +218,10 @@ struct Settings {
     taper: f32,
     max_len: f32,
     rounded: bool,
-    animate_typing: bool,
+    /// short moves (typing, h / l) take their own time; off: the same as any move
+    short_override: bool,
+    /// "spring" (Neovide), or an ease-out curve: "expo", "quart", "cubic", "sine", "linear"
+    easing: String,
     vfx: String,
     lifetime: f32,
     density: f32,
@@ -237,7 +243,8 @@ fn settings(ui: &AppWindow) -> Settings {
         taper: c.get_taper().clamp(0.0, 1.0),
         max_len: c.get_smear_max().max(0.0),
         rounded: c.get_rounded(),
-        animate_typing: c.get_animate_typing(),
+        short_override: c.get_short_override(),
+        easing: c.get_easing().to_string(),
         vfx: if anims { c.get_vfx().to_string() } else { "none".into() },
         lifetime: (c.get_vfx_lifetime() as f32 / 1000.0).max(0.05),
         density: c.get_vfx_density().clamp(0.0, 1.0),
@@ -283,8 +290,9 @@ fn target(ui: &AppWindow, id: i32, t: V, ts: V, char_w: f32) {
             return;
         }
         let jump = t.sub(from);
-        let short = jump.y.abs() < 0.5 && jump.x.abs() <= 2.001 * s.char_w;
-        if short && !st.animate_typing {
+        // a short move with its own time; otherwise it moves like any other
+        let short = st.short_override && jump.y.abs() < 0.5 && jump.x.abs() <= 2.001 * s.char_w;
+        if short && st.short <= 0.0 {
             s.snap();
             return;
         }
@@ -345,6 +353,8 @@ fn aim(s: &mut State, st: &Settings, short: bool) {
         // the spring measures from the new goal; its speed carries over
         c.sx.x = c.pos.x - d.x;
         c.sy.x = c.pos.y - d.y;
+        c.from = V::new(c.sx.x, c.sy.x);
+        c.el = 0.0;
     }
 }
 
@@ -374,8 +384,17 @@ fn step(s: &mut State, st: &Settings, dt: f32) {
         let d = s.dest(&s.corners[i]);
         let max_len = st.max_len;
         let c = &mut s.corners[i];
-        c.sx.update(dt, c.len, st.zeta);
-        c.sy.update(dt, c.len, st.zeta);
+        if st.easing == "spring" {
+            c.sx.update(dt, c.len, st.zeta);
+            c.sy.update(dt, c.len, st.zeta);
+        } else {
+            // a curve: from where it began to the goal in exactly `len`
+            c.el += dt;
+            let k = if c.len <= 0.0 { 0.0 } else { 1.0 - ease(&st.easing, (c.el / c.len).min(1.0)) };
+            // (a speed only to mark it as still on its way until the time is up)
+            c.sx = Spring { x: c.from.x * k, v: if k > 0.0 { 1e3 } else { 0.0 } };
+            c.sy = Spring { x: c.from.y * k, v: 0.0 };
+        }
         if max_len > 0.0 {
             let off = V::new(c.sx.x, c.sy.x);
             if off.len() > max_len {
@@ -456,6 +475,18 @@ fn step(s: &mut State, st: &Settings, dt: f32) {
         if r.t >= r.total {
             s.ring = None;
         }
+    }
+}
+
+/// An ease-out curve at `t` (0 … 1): how much of the way is done.
+fn ease(name: &str, t: f32) -> f32 {
+    let u = 1.0 - t;
+    match name {
+        "expo" => if t >= 1.0 { 1.0 } else { 1.0 - 2f32.powf(-10.0 * t) },
+        "quart" => 1.0 - u * u * u * u,
+        "cubic" => 1.0 - u * u * u,
+        "sine" => (t * std::f32::consts::FRAC_PI_2).sin(),
+        _ => t,
     }
 }
 
@@ -588,7 +619,8 @@ mod tests {
             taper: 0.0,
             max_len: 0.0,
             rounded: true,
-            animate_typing: true,
+            short_override: true,
+            easing: "spring".into(),
             vfx: "none".into(),
             lifetime: 0.5,
             density: 0.7,
@@ -603,7 +635,7 @@ mod tests {
         let mut s = State { owner: 1, t: from, ts: V::new(9.0, 18.0), char_w: 9.0, ..Default::default() };
         s.snap();
         s.t = to;
-        let short = (to.y - from.y).abs() < 0.5 && (to.x - from.x).abs() <= 2.001 * s.char_w;
+        let short = st.short_override && (to.y - from.y).abs() < 0.5 && (to.x - from.x).abs() <= 2.001 * s.char_w;
         aim(&mut s, st, short);
         s.moving = true;
         s
@@ -641,6 +673,36 @@ mod tests {
         assert_eq!(p.matches('Q').count(), 4, "{p}");
         assert!(p.starts_with("M 0 3 Q 0 0 3 0"), "{p}");
         assert!(!quad_path(&c, 0.0).contains('Q'));
+    }
+
+    #[test]
+    fn an_easing_curve_lands_on_time_and_never_overshoots() {
+        let mut st = st();
+        st.easing = "expo".into();
+        st.trail = 0.0;
+        let mut s = moved(&st, V::new(0.0, 0.0), V::new(300.0, 0.0));
+        let mut last = 0.0;
+        let mut t = 0.0;
+        while t < 0.14 {
+            step(&mut s, &st, 1.0 / 120.0);
+            t += 1.0 / 120.0;
+            let x = s.corners[0].pos.x;
+            assert!(x >= last - 0.001 && x <= 300.0, "{x} after {last}");
+            last = x;
+        }
+        assert!(s.moving && last > 290.0, "most of the way, still moving: {last}");
+        run(&mut s, &st, 0.03);
+        assert!(!s.moving);
+        assert_eq!(s.corners[0].pos, V::new(300.0, 0.0));
+    }
+
+    #[test]
+    fn short_moves_take_the_normal_time_unless_overridden() {
+        let mut st = st();
+        st.short_override = false;
+        let s = moved(&st, V::new(0.0, 0.0), V::new(9.0, 0.0));
+        // the back corners take the whole move time, as on a long jump
+        assert!(s.corners.iter().any(|c| (c.len - st.anim).abs() < 1e-6), "{:?}", s.corners);
     }
 
     #[test]

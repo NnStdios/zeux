@@ -1,5 +1,5 @@
 // Zeux: Home workspace. The shared view of all protocols and accounts.
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, InboxItem, LiveItem, FavItem } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button } from "components.slint";
@@ -14,7 +14,7 @@ component LiveCard inherits Rectangle {
     background: @linear-gradient(140deg, item.color.with-alpha(0.55) 0%, Theme.glass-strong 70%);
     border-width: 1px;
     border-color: ta.has-hover ? Theme.proto(item.protocol).with-alpha(0.7) : Theme.glass-border;
-    animate border-color { duration: Theme.anim; }
+    animate border-color { duration: Theme.anim; easing: Motion.ease; }
     VerticalLayout {
         padding: 14px;
         spacing: 6px;
@@ -83,7 +83,7 @@ component InboxRow inherits Rectangle {
     height: 64px;
     border-radius: Theme.r-md;
     background: ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 12px;
@@ -165,7 +165,7 @@ component FavCard inherits Rectangle {
     background: ta.has-hover ? Theme.hover-strong : Theme.hover;
     border-width: 1px;
     border-color: Theme.glass-border;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 12px;

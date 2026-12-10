@@ -1,5 +1,5 @@
 // Zeux: Ctrl+P quick switcher, the add-account modal, profile cards, the image viewer, toasts.
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile } from "state.slint";
 import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, Toggle } from "components.slint";
@@ -601,7 +601,7 @@ export component ImageViewer inherits Rectangle {
     property <length> dx;
     property <length> dy;
     property <bool> dragging;
-    animate zoom, ox, oy { duration: root.dragging ? 0ms : Theme.anim; easing: ease-out; }
+    animate zoom, ox, oy { duration: root.dragging ? 0ms : Theme.anim; easing: Motion.ease; }
     init => {
         keys.focus();
     }
@@ -652,7 +652,8 @@ export component ImageViewer inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: root.dragging ? grabbing : grab;
         scroll-event(e) => {
-            root.zoom-at(e.delta-y > 0 ? root.zoom * 1.15 : root.zoom / 1.15, self.mouse-x, self.mouse-y);
+            // a mouse wheel notch (about 120) zooms ~35 %; a touchpad's small steps zoom smoothly
+            root.zoom-at(root.zoom * pow(1.0025, max(-400, min(400, e.delta-y / 1px))), self.mouse-x, self.mouse-y);
             return accept;
         }
         pointer-event(e) => {
@@ -781,7 +782,7 @@ export component Toast inherits Rectangle {
     drop-shadow-blur: 16px;
     drop-shadow-color: #00000066;
     opacity: root.shown ? 1 : 0;
-    animate opacity { duration: Theme.anim-slow; }
+    animate opacity { duration: Theme.anim-slow; easing: Motion.ease; }
     tl := Text {
         text: AppState.toast;
         color: Theme.text;

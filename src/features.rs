@@ -377,15 +377,32 @@ fn toast(ui: &AppWindow, text: &str) {
 
 // ------------------------------------------------------------------ clipboard and images
 
+thread_local! {
+    static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The app's one clipboard, kept for its whole life: on Linux what was copied is served by it,
+/// so a clipboard dropped right after copying took the copy with it (pasting got nothing, only a
+/// clipboard manager's history had it).
+fn clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>) -> Result<R, arboard::Error> {
+    CLIPBOARD.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            *c = Some(arboard::Clipboard::new()?);
+        }
+        f(c.as_mut().expect("just made"))
+    })
+}
+
 fn copy_text(ui: &AppWindow, text: &str) {
-    match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())) {
+    match clipboard(|c| c.set_text(text.to_string())) {
         Ok(()) => toast(ui, "Copied"),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
     }
 }
 
 fn paste_text() -> String {
-    arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
+    clipboard(|c| c.get_text()).unwrap_or_default()
 }
 
 fn pictures_dir() -> Option<std::path::PathBuf> {
@@ -428,7 +445,7 @@ fn copy_image(ui: &AppWindow) {
     let s = st(ui);
     let Some((w, h, data)) = rgba(&s.get_viewer_image()) else { return };
     let img = arboard::ImageData { width: w as usize, height: h as usize, bytes: data.into() };
-    match arboard::Clipboard::new().and_then(|mut c| c.set_image(img)) {
+    match clipboard(|c| c.set_image(img)) {
         Ok(()) => toast(ui, "Image copied"),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
     }
@@ -645,7 +662,8 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         bounce: k.get_bounce(),
         taper: k.get_taper(),
         smear_max: k.get_smear_max(),
-        animate_typing: k.get_animate_typing(),
+        short_override: k.get_short_override(),
+        easing: k.get_easing().into(),
         vfx: k.get_vfx().into(),
         vfx_opacity: k.get_vfx_opacity(),
         vfx_lifetime_ms: k.get_vfx_lifetime().max(0) as u32,
@@ -689,7 +707,8 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_bounce(c.bounce);
     k.set_taper(c.taper);
     k.set_smear_max(c.smear_max);
-    k.set_animate_typing(c.animate_typing);
+    k.set_short_override(c.short_override);
+    k.set_easing(c.easing.as_str().into());
     k.set_vfx(c.vfx.as_str().into());
     k.set_vfx_opacity(c.vfx_opacity);
     k.set_vfx_lifetime(c.vfx_lifetime_ms as i64);
@@ -706,6 +725,7 @@ pub fn apply_theme_keeping_overrides(app: &App, ui: &AppWindow, spec: &theme::Th
     let t = ui.global::<Theme>();
     let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
+    let keep3 = (t.get_selection_custom(), t.get_selection_color());
     let (font, size) = (t.get_font_family(), t.get_font_size());
     theme::apply(ui, spec);
     let o = |k: &str| app.x.overrides.contains(k);
@@ -737,9 +757,16 @@ pub fn apply_theme_keeping_overrides(app: &App, ui: &AppWindow, spec: &theme::Th
     if o("rounding_power") {
         t.set_rounding_power(keep2.2);
     }
+    if o("selection") {
+        t.set_selection_custom(keep3.0);
+        t.set_selection_color(keep3.1);
+    }
     match spec.font.as_deref() {
         Some("system") => follow_system_font(ui, true),
-        Some(_) => follow_system_font(ui, false),
+        Some(f) => {
+            follow_system_font(ui, false);
+            t.set_font_family(if f == theme::LEGACY_FONT { theme::default_font() } else { f }.into());
+        }
         None if st(ui).get_font_system() => follow_system_font(ui, true),
         None => t.set_font_family(font),
     }
@@ -762,10 +789,9 @@ pub fn popover_open(ui: &AppWindow) -> bool {
 pub fn follow_system_font(ui: &AppWindow, on: bool) {
     st(ui).set_font_system(on);
     crate::sysfont::set_follow(on);
-    if on {
-        let f = crate::sysfont::current().unwrap_or_else(|| theme::default_font().into());
-        ui.global::<Theme>().set_font_family(f.into());
-    }
+    // off: back to the app's own font (the bundled one), not left on the system's
+    let f = if on { crate::sysfont::current().unwrap_or_else(|| theme::default_font().into()) } else { theme::default_font().into() };
+    ui.global::<Theme>().set_font_family(f.into());
 }
 
 /// Everything the user set, as it is right now.
@@ -794,6 +820,14 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.popup_style = o("popup_style").then(|| t.get_popup_style().to_string());
     th.popup_passes = o("popup_blur_passes").then(|| t.get_popup_blur_passes() as f32);
     th.rounding_power = o("rounding_power").then(|| t.get_rounding_power());
+    th.selection = o("selection").then(|| {
+        let c = t.get_selection_color();
+        if t.get_selection_custom() {
+            format!("#{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), c.alpha())
+        } else {
+            "accent".into()
+        }
+    });
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.translucent = Some(t.get_translucent());
@@ -880,6 +914,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_style", th.popup_style.is_some()),
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
+            ("selection", th.selection.is_some()),
         ] {
             if on {
                 app.x.overrides.insert(k.into());
@@ -903,6 +938,15 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.rounding_power {
             t.set_rounding_power(v.clamp(1.0, 50.0));
+        }
+        if let Some(v) = &th.selection {
+            match theme::hex(v) {
+                Some(c) => {
+                    t.set_selection_custom(true);
+                    t.set_selection_color(c);
+                }
+                None => t.set_selection_custom(false),
+            }
         }
         if let Some(f) = &th.font {
             follow_system_font(ui, f == "system");
@@ -1067,7 +1111,7 @@ pub fn wire(win: &AppWindow) {
 
     // vim
     let v = with_app(|app, _| app.x.vim.clone());
-    v.borrow_mut().clipboard = Some(Box::new(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok()));
+    v.borrow_mut().clipboard = Some(Box::new(|| clipboard(|c| c.get_text()).ok()));
     let vk = v.clone();
     s.on_vim_key(move |text, key, cursor, anchor, ctrl, shift, alt| {
         // the engine is done before the effects run (they may call back into it)
@@ -1078,7 +1122,7 @@ pub fn wire(win: &AppWindow) {
             match e {
                 vim::Effect::Send(t) => send_text(t),
                 vim::Effect::Copy(t) => {
-                    let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(t.clone()));
+                    let _ = clipboard(|c| c.set_text(t.clone()));
                 }
                 vim::Effect::Ex(cmd) => {
                     let m = with_app(|app, ui| app_command(app, ui, cmd));
@@ -1189,7 +1233,7 @@ pub fn wire(win: &AppWindow) {
                 "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
                 "popup_style" => crate::backdrop::request(ui),
                 // the tint and the popovers' own look are live; the app behind them isn't
-                "popup_alpha" | "popup_tint" | "popup_border" => {}
+                "popup_alpha" | "popup_tint" | "popup_border" | "selection" => {}
                 _ => crate::backdrop::request_soon(ui),
             }
             save_soon(ui);

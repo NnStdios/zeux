@@ -1,5 +1,5 @@
 // Zeux: basic building blocks. Every color, radius and font comes from Theme.
-import { Theme, Caret, CaretFx } from "theme.slint";
+import { Theme, Motion, Caret, CaretFx } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState } from "state.slint";
 
@@ -121,6 +121,8 @@ export component Glass inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
+        // the coordinates as they are: a fitted path is shrunk and moved to make room for its stroke
+        fit: preserve;
         fill: root.layered ? root.tint : root.body;
         stroke: root.edge;
         stroke-width: 1px;
@@ -249,13 +251,13 @@ export component IconButton inherits Rectangle {
         : ta.pressed ? Theme.hover-strong
         : ta.has-hover ? Theme.hover
         : active ? (danger ? Theme.danger.with-alpha(0.16) : Theme.accent.with-alpha(0.14)) : transparent;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     Image {
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
         colorize: filled ? (danger ? #ffffff : Theme.accent-fg) : danger && active ? Theme.danger : active ? root.active-tint : ta.has-hover ? Theme.text : root.tint;
-        animate colorize { duration: Theme.anim; }
+        animate colorize { duration: Theme.anim; easing: Motion.ease; }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -333,7 +335,7 @@ export component Button inherits Rectangle {
         : (ta.has-hover ? Theme.hover : transparent);
     border-width: kind == "secondary" ? 1px : 0px;
     border-color: Theme.glass-border;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     l := HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -372,14 +374,14 @@ export component Toggle inherits Rectangle {
     background: checked ? Theme.accent : Theme.hover-strong;
     border-width: 1px;
     border-color: checked ? Theme.accent : Theme.glass-border;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     Rectangle {
         x: root.checked ? root.width - self.width - 3px : 3px;
         width: 16px;
         height: 16px;
         border-radius: 8px;
         background: root.checked ? Theme.accent-fg : Theme.text-muted;
-        animate x { duration: Theme.anim; easing: ease-out; }
+        animate x { duration: Theme.anim; easing: Motion.ease; }
     }
     TouchArea {
         mouse-cursor: pointer;
@@ -502,7 +504,7 @@ export component NumSlider inherits HorizontalLayout {
                 vertical-alignment: center;
                 font-size: Theme.fs-sm;
                 color: Theme.text;
-                selection-background-color: Theme.accent.with-alpha(0.35);
+                selection-background-color: Theme.selection(Theme.accent);
                 enabled: root.enabled;
                 single-line: true;
                 text: box.label;
@@ -723,7 +725,7 @@ export component Segmented inherits Rectangle {
             background: i == root.selected ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.hover : transparent;
             border-width: i == root.selected ? 1px : 0px;
             border-color: Theme.accent.with-alpha(0.5);
-            animate background { duration: Theme.anim; }
+            animate background { duration: Theme.anim; easing: Motion.ease; }
             Text {
                 text: opt;
                 font-size: Theme.fs-sm;
@@ -886,6 +888,9 @@ export component SmoothCaret inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
+        // the coordinates as they are: a fitted path is shrunk and moved to make room for its
+        // stroke, which put a hollow or wireframe caret several px off in a wide, short field
+        fit: preserve;
         fill: root.hollow || root.wire ? transparent : root.tone.with-alpha(root.op);
         stroke: root.tone.with-alpha(root.op);
         stroke-width: root.hollow || root.wire ? root.stroke : 0px;
@@ -960,7 +965,7 @@ export component SearchField inherits Rectangle {
                 vertical-alignment: center;
                 single-line: true;
                 text-cursor-width: 0px; // drawn by SmoothCaret
-                selection-background-color: Theme.accent.with-alpha(0.4);
+                selection-background-color: Theme.selection(Theme.accent);
                 edited => { root.edited(self.text); }
                 accepted => { root.accepted(self.text); }
                 cursor-position-changed(pos) => {
@@ -1004,7 +1009,7 @@ export component NavItem inherits Rectangle {
     height: 34px;
     border-radius: Theme.r-sm + 2px;
     background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     if selected: Rectangle {
         x: 0;
         width: 3px;

@@ -1,5 +1,5 @@
 // Zeux: window shell: title bar, workspace/server rail, profile menu.
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Workspace, Server } from "state.slint";
 import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip } from "components.slint";
@@ -182,7 +182,7 @@ component WorkspaceButton inherits Rectangle {
         height: root.selected && ws.kind == "home" ? 30px : root.here ? 8px : (ta.has-hover ? 14px : 0px);
         border-radius: 2px;
         background: ws.kind == "home" ? root.c : root.c.with-alpha(0.7);
-        animate height { duration: Theme.anim; easing: ease-out; }
+        animate height { duration: Theme.anim; easing: Motion.ease; }
     }
     Rectangle {
         y: 2px;
@@ -192,7 +192,7 @@ component WorkspaceButton inherits Rectangle {
         background: root.selected ? root.c.with-alpha(0.22) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
         border-width: 1px;
         border-color: root.selected ? root.c.with-alpha(0.6) : Theme.glass-border;
-        animate background, border-color { duration: Theme.anim; }
+        animate background, border-color { duration: Theme.anim; easing: Motion.ease; }
         if ws.kind == "home": Image {
             source: Icons.logo;
             width: 20px;
@@ -277,11 +277,11 @@ component ServerButton inherits Rectangle {
         height: root.selected ? 32px : (ta.has-hover ? 16px : (server.unread ? 8px : 0px));
         border-radius: 2px;
         background: Theme.text;
-        animate height { duration: Theme.anim; easing: ease-out; }
+        animate height { duration: Theme.anim; easing: Motion.ease; }
     }
     Rectangle {
         border-radius: root.selected || ta.has-hover ? Theme.r-md : self.width / 2;
-        animate border-radius { duration: Theme.anim; easing: ease-out; }
+        animate border-radius { duration: Theme.anim; easing: Motion.ease; }
         background: @linear-gradient(140deg, server.color 0%, server.color2 100%);
         border-width: root.selected ? 2px : 0px;
         border-color: #ffffffaa;
@@ -436,7 +436,7 @@ export component Rail inherits Glass {
                         background: ata.has-hover ? Theme.success.with-alpha(0.2) : Theme.hover;
                         border-width: 1px;
                         border-color: Theme.glass-border;
-                        animate border-radius, background { duration: Theme.anim; }
+                        animate border-radius, background { duration: Theme.anim; easing: Motion.ease; }
                         Image {
                             source: Icons.plus;
                             width: 20px;

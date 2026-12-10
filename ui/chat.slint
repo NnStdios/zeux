@@ -1,6 +1,6 @@
 // Zeux: chat panel: timeline (virtualized), composer, emoji/GIF pickers, member list.
 import { ListView } from "std-widgets.slint";
-import { Theme } from "theme.slint";
+import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Member, GifItem } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret } from "components.slint";
@@ -14,7 +14,7 @@ component ReactionChip inherits Rectangle {
     background: r.mine ? Theme.accent.with-alpha(0.18) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
     border-width: 1px;
     border-color: r.mine ? Theme.accent.with-alpha(0.55) : Theme.glass-border;
-    animate background { duration: Theme.anim; }
+    animate background { duration: Theme.anim; easing: Motion.ease; }
     rl := HorizontalLayout {
         padding-left: 8px;
         padding-right: 9px;
@@ -956,7 +956,7 @@ export component ChatPanel inherits Glass {
                     y: (parent.height - self.height) / 2;
                     placeholder: "Search this chat";
                     text <=> AppState.chat-search;
-                    animate width { duration: Theme.anim; easing: ease-out; }
+                    animate width { duration: Theme.anim; easing: Motion.ease; }
                     edited(t) => { AppState.chat-search-changed(t); }
                     // Enter: to the next match, and back to the chat (n / N for more)
                     accepted => {
@@ -1132,7 +1132,7 @@ export component ChatPanel inherits Glass {
                 background: Theme.glass-strong;
                 border-width: 1px;
                 border-color: input.has-focus ? root.pc.with-alpha(0.55) : Theme.glass-border;
-                animate border-color { duration: Theme.anim; }
+                animate border-color { duration: Theme.anim; easing: Motion.ease; }
                 cl := VerticalLayout {
                     if AppState.reply-to != "": HorizontalLayout {
                         padding-left: 14px;
@@ -1192,7 +1192,7 @@ export component ChatPanel inherits Glass {
                                 font-size: Theme.fs-md;
                                 vertical-alignment: top;
                                 text-cursor-width: 0px; // drawn by SmoothCaret
-                                selection-background-color: root.pc.with-alpha(0.4);
+                                selection-background-color: Theme.selection(root.pc);
                                 cursor-position-changed(pos) => {
                                     root.caret-x = pos.x;
                                     root.caret-y = pos.y;
@@ -1269,7 +1269,9 @@ export component ChatPanel inherits Glass {
                                 target-y: input.y + (AppState.draft == "" ? 0px : root.caret-y) + (self.line-height - input.font-size * 1.36) / -2;
                                 line-height: input.font-metrics.ascent - input.font-metrics.descent;
                                 char-width: input.font-size * 0.58;
-                                active: input.has-focus && !input.has-selection;
+                                // a selection hides it, except vim's visual modes (the caret is vim's cursor)
+                                active: input.has-focus && (!input.has-selection
+                                    || (AppState.vim-enabled && (AppState.vim-mode == "visual" || AppState.vim-mode == "visual-line")));
                                 mode: AppState.vim-enabled ? AppState.vim-mode : "insert";
                                 tint: root.pc;
                                 glyph: AppState.char-at(input.text, input.cursor-position-byte-offset);

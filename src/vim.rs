@@ -911,10 +911,14 @@ impl Vim {
                 (p, p)
             }
             Mode::Insert => (self.ins_anchor.min(n), self.cur.min(n)),
+            // forward, the field's cursor (where the caret is drawn) stays on vim's cursor and the
+            // highlight stops before that character: the caret's block covers it, as in Neovide
             Mode::Visual => {
-                let (s, e) = (self.vstart.min(self.cur), self.vstart.max(self.cur));
-                let e = (e + 1).min(n);
-                if self.cur >= self.vstart { (s, e) } else { (e, s) }
+                if self.cur >= self.vstart {
+                    (self.vstart.min(n), self.cur.min(n))
+                } else {
+                    ((self.vstart + 1).min(n), self.cur)
+                }
             }
             Mode::VisualLine => {
                 let (s, e) = (ls(&self.b, self.vstart.min(self.cur)), le(&self.b, self.vstart.max(self.cur)));

@@ -1,6 +1,6 @@
 // Zeux: settings. Accounts and profiles, appearance (themes), voice/video, notifications, shortcuts, plugins, about.
 import { ListView } from "std-widgets.slint";
-import { Theme, Caret } from "theme.slint";
+import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret } from "components.slint";
@@ -393,6 +393,7 @@ component PresetCard inherits Rectangle {
 component AppearancePage inherits VerticalLayout {
     spacing: 18px;
     property <string> font-query;
+    property <bool> picking-sel;
     PageTitle {
         title: "Appearance";
         subtitle: "Everything is a token: colors, glass, radius, fonts, density. Presets live in the app; your own themes are .toml files in the themes folder below, applied live as you save them.";
@@ -549,6 +550,81 @@ component AppearancePage inherits VerticalLayout {
                     changed(v) => {
                         Theme.rounding-power = abs(v - 2) < 0.25 ? 2 : v;
                         AppState.theme-touched("rounding_power");
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Selection color";
+                desc: Theme.selection-custom ? "Selected text: " + AppState.color-hex(Theme.selection-color) + " at " + round(Theme.selection-color.alpha * 100 / 255) + " %." : "Selected text: the accent (the protocol's color in the message box).";
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: Theme.accent;
+                        border-width: !Theme.selection-custom ? 3px : 1px;
+                        border-color: !Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                Theme.selection-custom = false;
+                                root.picking-sel = false;
+                                AppState.theme-touched("selection");
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                        border-width: root.picking-sel || Theme.selection-custom ? 3px : 1px;
+                        border-color: root.picking-sel ? Theme.accent : Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.picking-sel = !root.picking-sel; }
+                        }
+                    }
+                }
+            }
+            if root.picking-sel: HorizontalLayout {
+                alignment: end;
+                padding-bottom: 8px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    Text {
+                        text: "Opacity";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        horizontal-alignment: right;
+                    }
+                    NumSlider {
+                        slider-width: 140px;
+                        value: (Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38) * 100;
+                        soft-min: 5; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
+                        changed(v) => {
+                            let c = Theme.selection-custom ? Theme.selection-color : Theme.accent;
+                            Theme.selection-color = c.with-alpha(v / 100);
+                            Theme.selection-custom = true;
+                            AppState.theme-touched("selection");
+                        }
+                    }
+                }
+                ColorPicker {
+                    width: 260px;
+                    value: (Theme.selection-custom ? Theme.selection-color : Theme.accent).with-alpha(1);
+                    changed(c) => {
+                        let a = Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38;
+                        Theme.selection-color = c.with-alpha(a);
+                        Theme.selection-custom = true;
+                        AppState.theme-touched("selection");
                     }
                 }
             }
@@ -1369,22 +1445,37 @@ component CursorPage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Typing and short moves";
-                desc: Caret.animate-typing ? round(Caret.short-time / 1ms) + " ms for up to two characters on a line (Neovide: 40)" : "Off: short moves jump.";
+                desc: !Caret.short-override ? "Off: like any other move (" + round(Caret.anim-time / 1ms) + " ms)."
+                    : Caret.short-time <= 0 ? "Up to two characters on a line: no animation, they jump."
+                    : round(Caret.short-time / 1ms) + " ms for up to two characters on a line (Neovide: 40).";
                 HorizontalLayout {
                     spacing: 12px;
                     alignment: end;
                     NumSlider {
                         slider-width: 160px;
-                        enabled: Caret.smooth && Caret.animate-typing;
+                        enabled: Caret.smooth && Caret.short-override;
                         value: Caret.short-time / 1ms;
                         soft-min: 0; soft-max: 150; hard-min: 0; hard-max: 2000; step: 5; unit: "ms";
                         changed(v) => { Caret.short-time = v * 1ms; AppState.caret-changed(); }
                     }
                     Toggle {
                         y: (parent.height - self.height) / 2;
-                        checked: Caret.animate-typing;
-                        toggled(on) => { Caret.animate-typing = on; AppState.caret-changed(); }
+                        checked: Caret.short-override;
+                        toggled(on) => { Caret.short-override = on; AppState.caret-changed(); }
                     }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Motion curve";
+                desc: Caret.easing == "spring" ? "Neovide's springs: soft landing, bounce and trail as set here."
+                    : Caret.easing == "linear" ? "Constant speed over the move time."
+                    : "Fast start, gentle stop (ease-out), over exactly the move time. Bounce doesn't apply.";
+                Options {
+                    options: ["spring", "expo", "quart", "cubic", "sine", "linear"];
+                    labels: ["Spring", "Expo", "Quart", "Cubic", "Sine", "Linear"];
+                    value: Caret.easing;
+                    picked(v) => { Caret.easing = v; AppState.caret-changed(); }
                 }
             }
             Divider { }
@@ -2049,7 +2140,7 @@ component CursorTestBar inherits Rectangle {
             property <length> line-h: box.font-size * 1.4;
             // keeps the caret's line in view as lines are added
             property <length> scroll: max(0px, root.cy + self.line-h + 10px - self.height);
-            animate scroll { duration: Theme.anim; easing: ease-out; }
+            animate scroll { duration: Theme.anim; easing: Motion.ease; }
             box := TextInput {
                 x: 12px;
                 y: 10px - frame.scroll;
@@ -2061,7 +2152,7 @@ component CursorTestBar inherits Rectangle {
                 single-line: false;
                 wrap: word-wrap;
                 text-cursor-width: 0px; // drawn by SmoothCaret
-                selection-background-color: Theme.accent.with-alpha(0.35);
+                selection-background-color: Theme.selection(Theme.accent);
                 cursor-position-changed(pos) => {
                     caret.wake();
                     root.cx = pos.x;
@@ -2099,7 +2190,7 @@ component CursorTestBar inherits Rectangle {
                 target-y: box.y + root.cy;
                 line-height: box.font-metrics.ascent - box.font-metrics.descent;
                 char-width: box.font-size * 0.6;
-                active: box.has-focus && !box.has-selection;
+                active: box.has-focus && (!box.has-selection || root.mode == "visual" || root.mode == "visual-line");
                 mode: root.mode;
                 glyph: AppState.char-at(box.text, box.cursor-position-byte-offset);
                 glyph-size: box.font-size;
