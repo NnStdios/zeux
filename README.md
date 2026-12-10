@@ -56,16 +56,23 @@ Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza. Pozadina proz
 **Panovi** (kao `Ctrl+W` u vimu): `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) prelazi između sidebara, chata, polja za poruku i liste članova. U panelu: `j k gg G Enter`; `/` pretražuje taj panel (chat: pretraga poruka sa `n N`; sidebar i članovi: filter). U chatu `r` reply, `y` kopira, `o` otvara sliku ili profil, `i` vraća u polje.
 
 ### Kursor
-**Podešavanja → Cursor**: oblik (line / block / underline, posebno za normal mod), debljina, visina, boja, providnost, hollow, glow, treptanje (brzina, fade), klizanje (trajanje i easing) i **trag**: *smear* (kursor se razvuče od starog mesta i skupi) ili *ghosts* (kopije koje blede). Uživo pregled na vrhu strane. Uvoz Cursor Smith (Obsidian) share koda: podržan je podskup podešavanja koja imaju smisla ovde.
+**Podešavanja → Cursor**, sa poljem za probu prikačenim na dnu strane (ostaje vidljivo dok skroluješ; dugmad za svaki vim mod i *Demo* koji ga šeta po tekstu):
+- **Oblik po modu**: kucanje (insert), vim normal, visual, replace i komandna linija; line / block / hollow / underline.
+- **Izgled**: debljina linije, visina, debljina underline-a, boja, providnost, zaobljeni uglovi, glow. **Treptanje**: brzina, pauza pre treptanja, fade.
+- **Kretanje** (model kao u Cursor Smith-u, `src/caret.rs`): brzina klizanja (catch-up) i stil (ease, smooth, springy, linear); pri brzom kucanju ubrzava da ne kasni.
+- **Deformacija**: kursor se sam razvuče u četvorougao dok putuje (prednja ivica je opruga, zadnja kasni) i skupi se kad stigne. Podešava se brzina prednje i zadnje ivice, odskok, sužavanje repa (taper), čuvanje zapremine i najveća dužina. Ili *ghosts*: kopije koje blede.
+- Uvoz Cursor Smith (Obsidian) koda, i `2|…` vim preseta sa svih pet modova. Efekti kao čestice, „pop“ slova i baklja se preskaču.
 
 ### Profili, slike, filteri, deljenje podešavanja
-- Klik na avatar ili ime (u chatu, listi članova, voice-u) direktno otvara profil: poruka, mention, poziv, jačina glasa te osobe (0–200 %), mute, beleška. **Izgled → Clicking a name or avatar → Menu first** prvo daje mali meni (Profile / Message / Mention / Copy name).
+- Klik na avatar ili ime otvara meni: Profile, Message, Mention, Copy name i **jačina glasa te osobe** (0–200 %, mute). Desni klik na osobu otvara isti meni svuda: chat, lista članova, voice, lista DM-ova. **Izgled → Clicking a name or avatar → Profile** otvara pun profil direktno.
 - Klik na sliku otvara pregled: točkić zumira, prevlačenje pomera, dupli klik 1:1, `+ - 0 1`, `Ctrl+C` kopira, `Ctrl+S` čuva u `Pictures\Zeux`.
 - Protokol dugmad na railu su **filteri** (toggle, više odjednom). Otvaranje sobe ih ne menja; rail uvek pokazuje sve servere, a filter ih samo sužava.
 - **Share settings**: tema, kursor, vim + makroi i raspored kao jedan kod (`ZEUX1....`), sa izborom šta ide u kod.
-- **Izgled → Title bar**: Zeux (svoj) ili System (sistemski okvir), na svim platformama.
+- **Izgled → Title bar**: Zeux (svoj) ili System (sistemski okvir), na svim platformama. Prevlačenje prozora za title bar može da se isključi (za tiling WM).
+- **Izgled → Font → Use the system font**: prati font sistema i njegove promene (Windows, KDE, GNOME, fontconfig).
+- Kratak chat stoji pri dnu, uz polje za poruku.
 
-Sva podešavanja se pamte u `prefs.txt` (`%LOCALAPPDATA%\Zeux`, odnosno `~/.config/zeux`). Testovi: `cargo test --lib` (vim i prefs).
+Sva podešavanja se pamte u `prefs.txt` (`%LOCALAPPDATA%\Zeux`, odnosno `~/.config/zeux`). Testovi: `cargo test --lib` (vim, prefs, kursor).
 
 ### Direktno na određeni ekran (za demo i screenshot-ove)
 ```powershell
@@ -95,7 +102,9 @@ Izmereno (release, od kreiranja procesa): start ekran posle **~55 ms**, živi UI
 
 ## Teme
 
-Ugrađene teme se nalaze u `src/theme.rs`. Svoje teme dodaješ kao `.toml` fajlove u `themes/` (pored exe-a ili u trenutnom direktorijumu); primer je `themes/aurora-borealis.toml`. Svi tokeni su u `ui/theme.slint`.
+Ugrađene teme se nalaze u `src/theme.rs`. Svoje teme su `.toml` fajlovi u folderu tema: `%LOCALAPPDATA%\Zeux\themes` (odnosno `~/.config/zeux/themes`), `themes/` pored exe-a ili u trenutnom direktorijumu. Folderi se prate: sačuvaš fajl i tema se odmah primeni, bez restarta. Svi ključevi su opisani u [themes/README.md](themes/README.md) (to se kopira i u folder tema), primer je `themes/aurora-borealis.toml`. **Izgled → Save current as theme file** upiše trenutni izgled sa svim ključevima.
+
+Teme mogu da imaju **zamagljene popovere** (`popup_blur`, `popup_alpha`): podešavanja, meniji i kartice prikazuju zamućenu aplikaciju iza sebe (`src/backdrop.rs`: snimak prozora, zamućen na CPU-u, kad se popover otvori). Frost, Glacier Glass, Nordic Mist i Sakura Night ga imaju uključeno; u Izgledu se podešava jačina i providnost.
 
 ## Struktura
 
@@ -113,7 +122,11 @@ src/
   splash.rs      start ekran (Windows, CPU-crtan skelet aplikacije)
   material.rs    providan prozor: Acrylic blur, tamni naslov, zaobljeni uglovi (Windows 11)
   vim.rs         vim mod za polje za poruku (+ testovi)
-  prefs.rs       zapamćena podešavanja (vim, glatki kursor)
+  prefs.rs       zapamćena podešavanja, share kodovi, Cursor Smith uvoz
+  caret.rs       kretanje i deformacija kursora (opruge, kao Cursor Smith)
+  backdrop.rs    zamagljeni popoveri (snimak prozora + blur)
+  sysfont.rs     sistemski font i praćenje promena
+  features.rs    filteri, panovi, profili, slike, podešavanja
   mock.rs        mock podaci (zameniti backend-om)
   theme.rs       preset-i i učitavanje .toml tema
   images.rs      proceduralne „slike“, generisane van UI niti

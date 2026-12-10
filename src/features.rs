@@ -627,11 +627,22 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         blink: k.get_blink(),
         blink_ms: k.get_blink_time().max(0) as u32,
         blink_fade: k.get_blink_fade(),
-        move_ms: k.get_move_time().max(0) as u32,
         easing: k.get_easing().into(),
         trail: k.get_trail().into(),
         trail_len: k.get_trail_len().max(1) as u32,
         trail_ms: k.get_trail_time().max(0) as u32,
+        visual_shape: k.get_visual_shape().into(),
+        replace_shape: k.get_replace_shape().into(),
+        command_shape: k.get_command_shape().into(),
+        underline_width: k.get_underline_width(),
+        blink_delay_ms: k.get_blink_delay().max(0) as u32,
+        catch_up: k.get_catch_up(),
+        smear_lead: k.get_smear_lead(),
+        smear_tail: k.get_smear_tail(),
+        smear_damping: k.get_smear_damping(),
+        smear_taper: k.get_smear_taper(),
+        smear_volume: k.get_smear_volume(),
+        smear_max: k.get_smear_max(),
     }
 }
 
@@ -654,11 +665,22 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_blink(c.blink);
     k.set_blink_time(c.blink_ms as i64);
     k.set_blink_fade(c.blink_fade);
-    k.set_move_time(c.move_ms as i64);
     k.set_easing(c.easing.as_str().into());
     k.set_trail(c.trail.as_str().into());
     k.set_trail_len(c.trail_len as i32);
     k.set_trail_time(c.trail_ms as i64);
+    k.set_visual_shape(c.visual_shape.as_str().into());
+    k.set_replace_shape(c.replace_shape.as_str().into());
+    k.set_command_shape(c.command_shape.as_str().into());
+    k.set_underline_width(c.underline_width);
+    k.set_blink_delay(c.blink_delay_ms as i64);
+    k.set_catch_up(c.catch_up);
+    k.set_smear_lead(c.smear_lead);
+    k.set_smear_tail(c.smear_tail);
+    k.set_smear_damping(c.smear_damping);
+    k.set_smear_taper(c.smear_taper);
+    k.set_smear_volume(c.smear_volume);
+    k.set_smear_max(c.smear_max);
 }
 
 /// Applies a theme, then puts back what the user set over it (and the font, unless the theme

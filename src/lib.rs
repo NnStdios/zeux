@@ -3,6 +3,7 @@
 //! The backend later replaces `mock` and implements the same callbacks over AppState.
 
 mod backdrop;
+mod caret;
 mod features;
 mod images;
 pub mod launch;
@@ -673,6 +674,7 @@ pub fn run(launch: Launch) {
         let user = theme::load_user_themes();
         let _ = weak.upgrade_in_event_loop(move |ui| add_user_themes(&ui, user));
     });
+    caret::init(&ui);
     {
         let weak = ui.as_weak();
         ui.global::<Theme>().on_backdrop_wanted(move || {

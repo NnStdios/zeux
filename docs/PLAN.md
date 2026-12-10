@@ -107,7 +107,7 @@ U **Home** workspace-u svaka stavka (DM, mention, favorit) ima mali protokol-bad
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
-│ [Profil ▾]        [  Ctrl+K  Pretraži sve…  ]          [🔔] [—] [▢] [✕] │ title bar
+│ [Profil ▾]        [  Ctrl+P  Pretraži sve…  ]          [🔔] [—] [▢] [✕] │ title bar
 ├────┬──────────────────┬──────────────────────────────────┬────────────────┤
 │ 🏠 │ ▌Space header    │ # kanal · tema           [👥][📌]│ Članovi        │
 │────│  as @nalog       │                                  │ ── Online ──   │
@@ -343,7 +343,7 @@ Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
 ## 11.1 TODO (posle F0)
 - **Vim/nvim config**: sada se uzimaju samo mapiranja, `mapleader` i nekoliko `set` opcija. Lua funkcije kao desna strana mapiranja, `autocmd`, `command!`, pluginovi i `:source` drugih fajlova nisu podržani. Pravo rešenje bi bio ugrađeni `nvim --embed` (RPC) kad je nvim instaliran; tada bi polje za poruku bilo pravi nvim bafer.
 - Jačina glasa i beleške po osobi su samo u memoriji; čuvati ih u `zeux-store` uz nalog.
-- Cursor Smith uvoz: podskup ključeva (oblik, boja, treptanje, trag). Ostalo se preskače.
+- Cursor Smith uvoz: oblik po vim modu, izgled, treptanje, klizanje i smear fizika. Efekti (čestice, pop slova, baklja, typewriter) se preskaču; mogu kao opcioni sloj iznad kursora.
 - Pretraga u chatu radi nad učitanim porukama; sa backendom ide na server-side search (Matrix `/search`).
 
 ## 12. Otvorena pitanja

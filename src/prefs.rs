@@ -31,11 +31,27 @@ pub struct Caret {
     pub blink_ms: u32,
     /// Fade instead of a hard on/off.
     pub blink_fade: bool,
-    pub move_ms: u32,
     /// "ease" | "smooth" | "springy" | "linear"
     pub easing: String,
     /// "none" | "smear" | "ghosts"
     pub trail: String,
+    /// Shapes in the other vim modes ("line" | "block" | "hollow" | "underline").
+    pub visual_shape: String,
+    pub replace_shape: String,
+    pub command_shape: String,
+    pub underline_width: f32,
+    /// Stays solid this long after moving before it blinks.
+    pub blink_delay_ms: u32,
+    /// Glide speed, 0..1 (cursor-smith's catch-up speed).
+    pub catch_up: f32,
+    /// Smear: front and back stiffness, damping (0..1), taper and conserve volume (0 = off),
+    /// longest stretch in px (0 = no cap). See src/caret.rs.
+    pub smear_lead: f32,
+    pub smear_tail: f32,
+    pub smear_damping: f32,
+    pub smear_taper: f32,
+    pub smear_volume: f32,
+    pub smear_max: f32,
     /// Smear length / number of ghosts.
     pub trail_len: u32,
     pub trail_ms: u32,
@@ -57,11 +73,22 @@ impl Default for Caret {
             blink: true,
             blink_ms: 1060,
             blink_fade: true,
-            move_ms: 95,
             easing: "ease".into(),
             trail: "smear".into(),
             trail_len: 4,
             trail_ms: 260,
+            visual_shape: "hollow".into(),
+            replace_shape: "underline".into(),
+            command_shape: "line".into(),
+            underline_width: 3.0,
+            blink_delay_ms: 0,
+            catch_up: 0.6,
+            smear_lead: 0.75,
+            smear_tail: 0.45,
+            smear_damping: 0.7,
+            smear_taper: 0.0,
+            smear_volume: 0.0,
+            smear_max: 0.0,
         }
     }
 }
@@ -183,11 +210,22 @@ impl Prefs {
             put("caret.blink", c.blink.to_string());
             put("caret.blink_ms", c.blink_ms.to_string());
             put("caret.blink_fade", c.blink_fade.to_string());
-            put("caret.move_ms", c.move_ms.to_string());
             put("caret.easing", c.easing.clone());
             put("caret.trail", c.trail.clone());
             put("caret.trail_len", c.trail_len.to_string());
             put("caret.trail_ms", c.trail_ms.to_string());
+            put("caret.visual_shape", c.visual_shape.clone());
+            put("caret.replace_shape", c.replace_shape.clone());
+            put("caret.command_shape", c.command_shape.clone());
+            put("caret.underline_width", c.underline_width.to_string());
+            put("caret.blink_delay_ms", c.blink_delay_ms.to_string());
+            put("caret.catch_up", c.catch_up.to_string());
+            put("caret.smear_lead", c.smear_lead.to_string());
+            put("caret.smear_tail", c.smear_tail.to_string());
+            put("caret.smear_damping", c.smear_damping.to_string());
+            put("caret.smear_taper", c.smear_taper.to_string());
+            put("caret.smear_volume", c.smear_volume.to_string());
+            put("caret.smear_max", c.smear_max.to_string());
         }
         if s.layout {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
@@ -276,11 +314,22 @@ impl Prefs {
                 "caret.blink" => c.blink = b,
                 "caret.blink_ms" => c.blink_ms = u.unwrap_or(c.blink_ms).clamp(200, 4000),
                 "caret.blink_fade" => c.blink_fade = b,
-                "caret.move_ms" => c.move_ms = u.unwrap_or(c.move_ms).clamp(0, 600),
                 "caret.easing" => c.easing = v.clone(),
                 "caret.trail" => c.trail = v.clone(),
                 "caret.trail_len" => c.trail_len = u.unwrap_or(c.trail_len).clamp(1, 12),
                 "caret.trail_ms" => c.trail_ms = u.unwrap_or(c.trail_ms).clamp(40, 2000),
+                "caret.visual_shape" => c.visual_shape = v.clone(),
+                "caret.replace_shape" => c.replace_shape = v.clone(),
+                "caret.command_shape" => c.command_shape = v.clone(),
+                "caret.underline_width" => c.underline_width = f.unwrap_or(c.underline_width).clamp(1.0, 8.0),
+                "caret.blink_delay_ms" => c.blink_delay_ms = u.unwrap_or(c.blink_delay_ms).min(5000),
+                "caret.catch_up" => c.catch_up = f.unwrap_or(c.catch_up).clamp(0.0, 1.0),
+                "caret.smear_lead" => c.smear_lead = f.unwrap_or(c.smear_lead).clamp(0.0, 1.0),
+                "caret.smear_tail" => c.smear_tail = f.unwrap_or(c.smear_tail).clamp(0.0, 1.0),
+                "caret.smear_damping" => c.smear_damping = f.unwrap_or(c.smear_damping).clamp(0.0, 1.0),
+                "caret.smear_taper" => c.smear_taper = f.unwrap_or(c.smear_taper).clamp(0.0, 1.0),
+                "caret.smear_volume" => c.smear_volume = f.unwrap_or(c.smear_volume).clamp(0.0, 1.0),
+                "caret.smear_max" => c.smear_max = f.unwrap_or(c.smear_max).clamp(0.0, 1000.0),
                 "theme.preset" => t.preset = Some(v.clone()),
                 "theme.accent" => t.accent = Some(v.clone()),
                 "theme.font" => t.font = Some(v.clone()),
@@ -466,18 +515,27 @@ const CS_KEYS: &[(usize, &str)] = &[
     (14, "glow"),
     (28, "caretWidthPx"),
     (52, "boxHollow"),
+    (54, "underlineWidthPx"),
     (70, "cursorOpacity"),
     (74, "trailLength"),
     (75, "trailFadeMs"),
     (76, "blinkingEnabled"),
     (77, "blinkSpeed"),
+    (79, "blinkDelayMs"),
     (80, "blinkFade"),
     (85, "smear"),
     (86, "smearStiffness"),
     (87, "smearTrailingStiffness"),
+    (88, "smearDamping"),
+    (89, "smearTaper"),
+    (90, "smearTaperAmount"),
     (91, "smoothEnabled"),
     (93, "smoothness"),
+    (94, "catchUpSpeed"),
     (117, "cursorRounded"),
+    (120, "smearMaxLength"),
+    (121, "smearConserveVolume"),
+    (122, "smearVolumeStrength"),
     (123, "caretHeightPct"),
     (145, "smoothStyle"),
 ];
@@ -506,6 +564,15 @@ fn cs_default(key: &str) -> &'static str {
         "cursorRounded" => "0",
         "caretHeightPct" => "100",
         "smoothStyle" => "ease",
+        "underlineWidthPx" => "0",
+        "blinkDelayMs" => "0",
+        "smearDamping" => "0.8",
+        "smearTaper" => "0",
+        "smearTaperAmount" => "0.7",
+        "catchUpSpeed" => "0.55",
+        "smearMaxLength" => "0",
+        "smearConserveVolume" => "0",
+        "smearVolumeStrength" => "0.3",
         _ => "",
     }
 }
@@ -546,37 +613,57 @@ fn cs_body(body: &str) -> std::collections::HashMap<&'static str, String> {
     m
 }
 
+/// The shape of one cursor-smith look ("Box" + hollow is our "hollow").
+fn cs_shape(m: &std::collections::HashMap<&'static str, String>) -> String {
+    let get = |k: &str| m.get(k).cloned().unwrap_or_else(|| cs_default(k).to_string());
+    match get("cursorStyle").as_str() {
+        "Line" => "line",
+        "Underline" => "underline",
+        _ if matches!(get("boxHollow").as_str(), "1" | "true") => "hollow",
+        _ => "block",
+    }
+    .into()
+}
+
+/// Underline thickness of a look: its own width, or the caret width.
+fn cs_underline(m: &std::collections::HashMap<&'static str, String>) -> f32 {
+    let get = |k: &str| m.get(k).cloned().unwrap_or_else(|| cs_default(k).to_string()).parse::<f32>().unwrap_or(0.0);
+    let u = get("underlineWidthPx");
+    (if u > 0.0 { u } else { get("caretWidthPx") }).clamp(1.0, 8.0)
+}
+
 fn cs_look(c: &mut Caret, m: &std::collections::HashMap<&'static str, String>, dark: bool) {
     let get = |k: &str| m.get(k).cloned().unwrap_or_else(|| cs_default(k).to_string());
     let num = |k: &str| get(k).parse::<f32>().unwrap_or(0.0);
     let on = |k: &str| matches!(get(k).as_str(), "1" | "true");
-    c.shape = match get("cursorStyle").as_str() {
-        "Line" => "line",
-        "Underline" => "underline",
-        _ => "block",
-    }
-    .into();
+    c.shape = cs_shape(m);
+    c.hollow = false;
     c.color = format!("#{}", get(if dark { "colorDark" } else { "colorLight" }).trim_start_matches('#'));
     c.width = num("caretWidthPx").clamp(1.0, 6.0);
+    c.underline_width = cs_underline(m);
     c.height = (num("caretHeightPct") / 100.0).clamp(0.3, 1.2);
     c.opacity = num("cursorOpacity").clamp(0.1, 1.0);
-    c.hollow = on("boxHollow");
     c.rounded = on("cursorRounded");
     c.glow = on("glow");
     c.blink = on("blinkingEnabled");
     c.blink_ms = (num("blinkSpeed") * 1000.0).clamp(300.0, 3000.0) as u32;
     c.blink_fade = num("blinkFade") > 0.08;
+    c.blink_delay_ms = (num("blinkDelayMs") as u32).min(5000);
     c.smooth = on("smoothEnabled");
-    c.move_ms = (num("smoothness") * 700.0).clamp(30.0, 300.0) as u32;
+    c.catch_up = num("catchUpSpeed").clamp(0.0, 1.0);
     c.easing = match get("smoothStyle").as_str() {
         s @ ("ease" | "smooth" | "springy" | "linear") => s,
         _ => "ease",
     }
     .into();
+    c.smear_lead = num("smearStiffness").clamp(0.0, 1.0);
+    c.smear_tail = num("smearTrailingStiffness").clamp(0.0, 1.0);
+    c.smear_damping = num("smearDamping").clamp(0.0, 1.0);
+    c.smear_taper = if on("smearTaper") { num("smearTaperAmount").clamp(0.0, 1.0) } else { 0.0 };
+    c.smear_volume = if on("smearConserveVolume") { num("smearVolumeStrength").clamp(0.0, 1.0) } else { 0.0 };
+    c.smear_max = num("smearMaxLength").clamp(0.0, 1000.0);
     if on("smear") {
         c.trail = "smear".into();
-        c.trail_len = ((1.0 - num("smearTrailingStiffness")) * 12.0).round().clamp(1.0, 12.0) as u32;
-        c.trail_ms = 260;
     } else if on("crtEffect") {
         c.trail = "ghosts".into();
         c.trail_len = (num("trailLength") as u32).clamp(2, 12);
@@ -600,12 +687,26 @@ pub fn import_cursor_smith(code: &str, base: &Caret, dark: bool) -> Result<(Care
     match parts[0] {
         "1" => cs_look(&mut c, &cs_body(parts[2]), dark),
         "2" => {
-            // normal | insert | visual | replace | command: insert is the everyday caret
+            // normal | insert | visual | replace | command: insert is the everyday caret, the
+            // other modes bring their shape
             let insert = parts.get(3).copied().unwrap_or("");
             cs_look(&mut c, &cs_body(insert), dark);
-            let mut normal = c.clone();
-            cs_look(&mut normal, &cs_body(parts[2]), dark);
-            c.normal_shape = normal.shape;
+            let mode = |i: usize| parts.get(i).map(|b| cs_body(b));
+            if let Some(m) = mode(2) {
+                c.normal_shape = cs_shape(&m);
+            }
+            if let Some(m) = mode(4) {
+                c.visual_shape = cs_shape(&m);
+            }
+            if let Some(m) = mode(5) {
+                c.replace_shape = cs_shape(&m);
+                if c.replace_shape == "underline" {
+                    c.underline_width = cs_underline(&m);
+                }
+            }
+            if let Some(m) = mode(6) {
+                c.command_shape = cs_shape(&m);
+            }
         }
         _ => return Err(err()),
     }
@@ -654,5 +755,21 @@ mod tests {
         let (c, _) = import_cursor_smith("1|My%20cursor|0sLine~1cff0000", &Caret::default(), true).unwrap();
         assert_eq!((c.shape.as_str(), c.color.as_str(), c.trail.as_str()), ("line", "#ff0000", "smear"));
         assert!(import_cursor_smith("hello", &Caret::default(), true).is_err());
+    }
+
+    #[test]
+    fn cursor_smith_vim_preset() {
+        // a five-mode preset: box / line / hollow box / 3 px underline / line, smear and glide
+        let code = "2|%CE%B5%E1%BD%94%CF%81%CE%BF%CE%B9%CE%B1|1cffffff~2c000000~21n0.7~22n0.1~24b0~29b0~31b0~76b0~86n1~87n0.6~88n0.6~91b1~94n0.8~103b0~117b1|0sLine~1cffffff~2c000000~21n0.7~22n0.1~24b0~29b0~31b0~76b0~77n0.9~79n1200~86n1~87n0.6~88n0.6~91b1~94n0.8~103b0~117b1|1cffffff~2c000000~21n0.7~22n0.1~24b0~29b0~31b0~52b1~76b0~86n1~87n0.6~88n0.6~91b1~94n0.8~103b0~117b1|0sUnderline~1cffffff~2c000000~21n0.7~22n0.1~24b0~28n3~29b0~31b0~76b0~86n1~87n0.6~88n0.6~91b1~94n0.8~103b0~117b1|0sLine~1cffffff~2c000000~21n0.7~22n0.1~24b0~29b0~31b0~77n1~86n1~87n0.6~88n0.6~91b1~94n0.8~103b0~117b1";
+        let (c, name) = import_cursor_smith(code, &Caret::default(), true).unwrap();
+        assert_eq!(name, "εὔροια");
+        assert_eq!((c.shape.as_str(), c.normal_shape.as_str(), c.visual_shape.as_str()), ("line", "block", "hollow"));
+        assert_eq!((c.replace_shape.as_str(), c.command_shape.as_str()), ("underline", "line"));
+        assert_eq!(c.underline_width, 3.0);
+        assert_eq!(c.color, "#ffffff");
+        assert!(c.rounded && c.glow && c.smooth && !c.blink);
+        assert_eq!(c.trail, "smear");
+        assert_eq!((c.smear_lead, c.smear_tail, c.smear_damping, c.catch_up), (1.0, 0.6, 0.6, 0.8));
+        assert_eq!(c.blink_delay_ms, 1200);
     }
 }

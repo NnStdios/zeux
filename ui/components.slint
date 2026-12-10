@@ -1,5 +1,5 @@
 // Zeux: basic building blocks. Every color, radius and font comes from Theme.
-import { Theme, Caret } from "theme.slint";
+import { Theme, Caret, CaretFx } from "theme.slint";
 import { Icons } from "icons.slint";
 
 // Glass panel: translucent background, light edge, top "sheen".
@@ -394,60 +394,68 @@ export component SmoothCaret inherits Rectangle {
     in property <length> target-y;
     in property <length> line-height: 18px;
     in property <bool> active;
-    // vim mode ("normal", "visual", "command"…), or "insert" without vim
+    // vim mode ("normal", "visual", "replace", "command"…), or "insert" without vim
     in property <string> mode: "insert";
     in property <length> char-width: 8px;
     // the accent to use when Caret.use-accent
     in property <color> tint: Theme.accent;
     property <bool> on: true;
 
-    property <string> shape: root.mode == "normal" || root.mode == "visual" || root.mode == "visual-line" ? Caret.normal-shape : Caret.shape;
-    property <bool> block: root.shape == "block";
+    property <string> shape: root.mode == "normal" ? Caret.normal-shape
+        : root.mode == "visual" || root.mode == "visual-line" ? Caret.visual-shape
+        : root.mode == "replace" ? Caret.replace-shape
+        : root.mode == "command" ? Caret.command-shape : Caret.shape;
+    property <bool> hollow: root.shape == "hollow" || (root.shape == "block" && Caret.hollow);
+    property <bool> block: root.shape == "block" || root.shape == "hollow";
     property <bool> under: root.shape == "underline";
     property <length> cw: root.block || root.under ? root.char-width : Caret.width;
-    property <length> ch: root.block ? root.line-height : root.under ? max(2px, Caret.width) : root.line-height * Caret.height;
+    property <length> ch: root.block ? root.line-height : root.under ? max(1px, Caret.underline-width) : root.line-height * Caret.height;
     property <length> oy: root.under ? root.line-height - root.ch : (root.line-height - root.ch) / 2;
     property <color> tone: Caret.use-accent ? root.tint : Caret.color;
-    property <float> op: Caret.opacity * (root.mode == "command" ? 0.35 : 1);
-    property <bool> blinks: Caret.blink && !root.block && root.mode != "command";
+    property <float> op: Caret.opacity;
+    property <bool> blinks: Caret.blink && !(root.block && !root.hollow);
 
     // where it goes
     property <length> tx: root.target-x - (root.block || root.under ? 0px : Caret.width / 2);
     property <length> ty: root.target-y + root.oy;
-    property <duration> move: Theme.animations && Caret.smooth ? Caret.move-time : 0ms;
-    // one driver per easing (an animation's easing can't change at run time)
-    property <length> x-ease: root.tx;
-    property <length> y-ease: root.ty;
-    animate x-ease, y-ease { duration: root.move; easing: ease-out; }
-    property <length> x-smooth: root.tx;
-    property <length> y-smooth: root.ty;
-    animate x-smooth, y-smooth { duration: root.move; easing: ease-in-out; }
-    property <length> x-spring: root.tx;
-    property <length> y-spring: root.ty;
-    animate x-spring, y-spring { duration: root.move * 1.7; easing: ease-out-back; }
-    property <length> x-linear: root.tx;
-    property <length> y-linear: root.ty;
-    animate x-linear, y-linear { duration: root.move; easing: linear; }
-    property <length> hx: Caret.easing == "smooth" ? root.x-smooth : Caret.easing == "springy" ? root.x-spring : Caret.easing == "linear" ? root.x-linear : root.x-ease;
-    property <length> hy: Caret.easing == "smooth" ? root.y-smooth : Caret.easing == "springy" ? root.y-spring : Caret.easing == "linear" ? root.y-linear : root.y-ease;
 
-    // smear: the tail catches up later than the head
-    property <duration> tail-time: Theme.animations ? root.move + Caret.trail-time * Caret.trail-len / 6 : 0ms;
-    property <length> tail-x: root.tx;
-    property <length> tail-y: root.ty;
-    animate tail-x, tail-y { duration: root.tail-time; easing: ease-out; }
-    property <float> ax: root.tail-x / 1px;
-    property <float> ay: root.tail-y / 1px;
-    property <float> bx: root.hx / 1px;
-    property <float> by: root.hy / 1px;
-    property <float> w: root.cw / 1px;
-    property <float> h: root.ch / 1px;
-    property <bool> smearing: Caret.trail == "smear" && root.active && abs(root.ax - root.bx) + abs(root.ay - root.by) > 0.75;
+    // ---- motion: src/caret.rs moves it, CaretFx says where it is now
+    property <int> id: -1;
+    init => {
+        root.id = CaretFx.claim();
+        root.report();
+    }
+    property <bool> mine: root.id >= 0 && CaretFx.owner == root.id;
+    function report() {
+        if (root.active && root.id >= 0) {
+            CaretFx.target(root.id, root.tx / 1px, root.ty / 1px, root.cw / 1px, root.ch / 1px, root.char-width / 1px);
+        }
+    }
+    changed tx => { root.report(); }
+    changed ty => { root.report(); }
+    changed cw => { root.report(); }
+    changed ch => { root.report(); }
+    changed active => { root.report(); }
+    property <length> hx: root.mine ? root.tx + CaretFx.gx * 1px : root.tx;
+    property <length> hy: root.mine ? root.ty + CaretFx.gy * 1px : root.ty;
+    property <length> hw: root.mine ? CaretFx.gw * 1px : root.cw;
+    property <length> hh: root.mine ? CaretFx.gh * 1px : root.ch;
+    property <bool> smearing: root.mine && root.active && CaretFx.quad;
+    property <length> radius: Caret.rounded ? min(root.hw, root.hh) / 2.5 : 0px;
 
     // Call when the caret moves: it stays solid while you type and blinks once you stop.
     public function wake() {
         root.on = true;
-        blink.restart();
+        blink.running = false;
+        hold.restart();
+    }
+    hold := Timer {
+        interval: max(1ms, Caret.blink-delay);
+        running: false;
+        triggered => {
+            self.running = false;
+            blink.restart();
+        }
     }
     blink := Timer {
         interval: Caret.blink-time / 2;
@@ -455,23 +463,25 @@ export component SmoothCaret inherits Rectangle {
         triggered => { root.on = !root.on; }
     }
 
-    // trail: ghosts
+    // trail: ghosts (fading copies that lag behind)
     if Caret.trail == "ghosts" && root.active && Theme.animations: Rectangle {
         for g[i] in Caret.trail-len: Rectangle {
             property <length> gx: root.tx;
             property <length> gy: root.ty;
-            animate gx, gy { duration: root.move + (i + 1) * Caret.trail-time / Caret.trail-len; easing: ease-out; }
+            animate gx, gy { duration: (i + 1) * Caret.trail-time / Caret.trail-len; easing: ease-out; }
             x: self.gx;
             y: self.gy;
-            width: root.cw;
-            height: root.ch;
-            border-radius: Caret.rounded ? min(root.cw, root.ch) / 2.5 : 0px;
-            background: root.tone;
+            width: root.hw;
+            height: root.hh;
+            border-radius: root.radius;
+            background: root.hollow ? transparent : root.tone;
+            border-width: root.hollow ? max(1px, Caret.width * 0.6) : 0px;
+            border-color: root.tone;
             // only shows while it lags behind the caret
             opacity: abs(self.gx - root.hx) + abs(self.gy - root.hy) > 0.5px ? root.op * 0.45 * (1 - (i + 1) / (Caret.trail-len + 1)) : 0;
         }
     }
-    // trail: smear (the outline of both caret boxes, joined)
+    // smear: the caret itself, stretched into a quad while it moves
     if root.smearing: Path {
         x: 0;
         y: 0;
@@ -481,31 +491,27 @@ export component SmoothCaret inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: self.width / 1px;
         viewbox-height: self.height / 1px;
-        fill: root.tone.with-alpha(0.55 * root.op);
-        stroke-width: 0px;
-        commands: root.bx >= root.ax
-            ? (root.by >= root.ay
-                ? "M \{root.ax} \{root.ay} L \{root.ax + root.w} \{root.ay} L \{root.bx + root.w} \{root.by} L \{root.bx + root.w} \{root.by + root.h} L \{root.bx} \{root.by + root.h} L \{root.ax} \{root.ay + root.h} Z"
-                : "M \{root.ax} \{root.ay + root.h} L \{root.ax} \{root.ay} L \{root.bx} \{root.by} L \{root.bx + root.w} \{root.by} L \{root.bx + root.w} \{root.by + root.h} L \{root.ax + root.w} \{root.ay + root.h} Z")
-            : (root.by >= root.ay
-                ? "M \{root.ax + root.w} \{root.ay} L \{root.ax + root.w} \{root.ay + root.h} L \{root.bx + root.w} \{root.by + root.h} L \{root.bx} \{root.by + root.h} L \{root.bx} \{root.by} L \{root.ax} \{root.ay} Z"
-                : "M \{root.ax + root.w} \{root.ay + root.h} L \{root.ax} \{root.ay + root.h} L \{root.bx} \{root.by + root.h} L \{root.bx} \{root.by} L \{root.bx + root.w} \{root.by} L \{root.ax + root.w} \{root.ay} Z");
+        property <float> bx: root.tx / 1px;
+        property <float> by: root.ty / 1px;
+        fill: root.hollow ? transparent : root.block ? root.tone.with-alpha(0.5 * root.op) : root.tone.with-alpha(root.op);
+        stroke: root.tone.with-alpha(root.op);
+        stroke-width: root.hollow ? max(1px, Caret.width * 0.6) : 0px;
+        commands: "M \{self.bx + CaretFx.x0} \{self.by + CaretFx.y0} L \{self.bx + CaretFx.x1} \{self.by + CaretFx.y1} L \{self.bx + CaretFx.x2} \{self.by + CaretFx.y2} L \{self.bx + CaretFx.x3} \{self.by + CaretFx.y3} Z";
     }
-    // the caret itself
+    // the caret
     Rectangle {
         x: root.hx;
         y: root.hy;
-        width: root.cw;
-        height: root.ch;
-        border-radius: Caret.rounded ? min(root.cw, root.ch) / 2.5 : 0px;
-        background: Caret.hollow && !root.under ? transparent : root.block ? root.tone.with-alpha(0.5) : root.tone;
-        border-width: Caret.hollow && !root.under ? max(1px, Caret.width * 0.6) : 0px;
+        width: root.hw;
+        height: root.hh;
+        border-radius: root.radius;
+        background: root.hollow ? transparent : root.block ? root.tone.with-alpha(0.5) : root.tone;
+        border-width: root.hollow ? max(1px, Caret.width * 0.6) : 0px;
         border-color: root.tone;
         drop-shadow-blur: Caret.glow ? 10px : 0px;
         drop-shadow-color: Caret.glow ? root.tone.with-alpha(0.8) : transparent;
-        opacity: root.active && (root.on || !root.blinks) ? root.op : 0;
-        animate width { duration: Theme.animations ? 110ms : 0ms; easing: ease-out; }
-        animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
+        opacity: root.active && !root.smearing && (root.on || !root.blinks) ? root.op : 0;
+        animate opacity { duration: Theme.animations && Caret.blink-fade && !root.smearing ? Caret.blink-time * 0.16 : 0ms; }
     }
 }
 

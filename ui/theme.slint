@@ -108,13 +108,17 @@ export global Theme {
 }
 
 // The text caret (src/prefs.rs `Caret`). Rust sets it from the settings; the Cursor settings
-// page edits it. Shapes: "line" | "block" | "underline".
+// page edits it. Shapes: "line" | "block" | "hollow" (block outline) | "underline".
 export global Caret {
     // glides to where it goes instead of jumping
     in-out property <bool> smooth: true;
     in-out property <string> shape: "line";
-    // the shape in Vim's normal mode
+    // the shape in each Vim mode (the insert mode and plain typing use `shape`)
     in-out property <string> normal-shape: "block";
+    in-out property <string> visual-shape: "hollow";
+    in-out property <string> replace-shape: "underline";
+    in-out property <string> command-shape: "line";
+    in-out property <length> underline-width: 3px;
     // line width / underline thickness
     in-out property <length> width: 2px;
     // height of the line shape, as a share of the text line
@@ -129,14 +133,51 @@ export global Caret {
     in-out property <bool> blink: true;
     // one on + off cycle
     in-out property <duration> blink-time: 1060ms;
+    // stays solid this long after it moves, then blinks
+    in-out property <duration> blink-delay: 0ms;
     // fade instead of a hard on / off
     in-out property <bool> blink-fade: true;
-    in-out property <duration> move-time: 95ms;
+    // how fast it glides to where it goes (0..1, cursor-smith's catch-up speed)
+    in-out property <float> catch-up: 0.6;
     // "ease" | "smooth" | "springy" | "linear"
     in-out property <string> easing: "ease";
-    // "none" | "smear" (stretches from where it was) | "ghosts" (fading copies follow it)
+    // "none" | "smear" (the caret stretches as it moves) | "ghosts" (fading copies follow it)
     in-out property <string> trail: "smear";
+    // smear (src/caret.rs): how fast the front and the back follow (0..1), how much it bounces
+    // (damping 0..1), taper and conserve-volume (0 = off), longest stretch in px (0 = no cap)
+    in-out property <float> smear-lead: 0.75;
+    in-out property <float> smear-tail: 0.45;
+    in-out property <float> smear-damping: 0.7;
+    in-out property <float> smear-taper: 0;
+    in-out property <float> smear-volume: 0;
+    in-out property <float> smear-max: 0;
     // smear length / number of ghosts
     in-out property <int> trail-len: 4;
     in-out property <duration> trail-time: 260ms;
+}
+
+// What src/caret.rs computed for the focused field's caret, relative to where the caret should
+// be: the gliding box (gx, gy, gw, gh) and, while it smears, the four corners of the stretched
+// caret (x0,y0 top-left … x3,y3 bottom-left). `owner`: which SmoothCaret this is for.
+export global CaretFx {
+    in-out property <bool> animations: Theme.animations;
+    in-out property <int> owner: -1;
+    in-out property <float> gx;
+    in-out property <float> gy;
+    in-out property <float> gw;
+    in-out property <float> gh;
+    in-out property <bool> quad;
+    in-out property <bool> moving;
+    in-out property <float> x0;
+    in-out property <float> y0;
+    in-out property <float> x1;
+    in-out property <float> y1;
+    in-out property <float> x2;
+    in-out property <float> y2;
+    in-out property <float> x3;
+    in-out property <float> y3;
+    // a new SmoothCaret's id
+    callback claim() -> int;
+    // id, where the caret should be (x, y, width, height in px), one character's width
+    callback target(int, float, float, float, float, float);
 }
