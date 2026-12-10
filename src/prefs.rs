@@ -106,7 +106,7 @@ impl Default for Prefs {
             macros: Vec::new(),
             caret: Caret::default(),
             system_titlebar: false,
-            profile_menu: false,
+            profile_menu: true,
             filters: Vec::new(),
             theme: ThemePrefs::default(),
         }
@@ -186,7 +186,7 @@ impl Prefs {
         }
         if s.layout {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
-            put("profile_click", if self.profile_menu { "menu" } else { "profile" }.into());
+            put("name_click", if self.profile_menu { "menu" } else { "profile" }.into());
             put("filters", self.filters.join(","));
         }
         if s.theme {
@@ -247,7 +247,8 @@ impl Prefs {
                 // old prefs files
                 "smooth_caret" => c.smooth = b,
                 "titlebar" => self.system_titlebar = v == "system",
-                "profile_click" => self.profile_menu = v == "menu",
+                // was "profile_click", when the profile was the default
+                "name_click" => self.profile_menu = v == "menu",
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),

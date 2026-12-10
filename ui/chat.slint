@@ -137,6 +137,11 @@ component MessageRow inherits Rectangle {
                         height: 40px;
                         mouse-cursor: pointer;
                         clicked => { AppState.open-user(m.author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                AppState.open-user-menu(m.author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
                     }
                     if m.grouped && ta.has-hover: Text {
                         x: 0;
@@ -170,6 +175,11 @@ component MessageRow inherits Rectangle {
                             rta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { AppState.open-user(m.reply-author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                                pointer-event(e) => {
+                                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                        AppState.open-user-menu(m.reply-author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    }
+                                }
                             }
                         }
                         Text {
@@ -200,6 +210,11 @@ component MessageRow inherits Rectangle {
                             nta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { AppState.open-user(m.author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                                pointer-event(e) => {
+                                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                        AppState.open-user-menu(m.author, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    }
+                                }
                             }
                         }
                         if m.bot: Chip {
@@ -664,6 +679,11 @@ component MemberRow inherits Rectangle {
             ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { AppState.open-user(mem.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                        AppState.open-user-menu(mem.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
             }
         }
     }
@@ -771,6 +791,16 @@ export component ChatPanel inherits Glass {
     }
     property <length> caret-x;
     property <length> caret-y;
+    // Space above a chat shorter than the view. Set from a changed handler: a direct binding
+    // would loop (the gap is part of the list's content height).
+    property <length> list-gap;
+    property <length> list-content: list.content-height;
+    property <length> list-room: list.visible-height;
+    changed list-content => { root.fit-list(); }
+    changed list-room => { root.fit-list(); }
+    function fit-list() {
+        root.list-gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
+    }
     property <int> focus-tick: AppState.focus-composer;
     changed focus-tick => {
         input.focus();
@@ -1036,14 +1066,19 @@ export component ChatPanel inherits Glass {
                 }
                 list := ListView {
                     visible: !AppState.loading;
-                    for m[i] in AppState.messages: MessageRow {
-                        m: m;
-                        index: i;
-                        selected: i == AppState.cursor-msg && AppState.pane == "timeline";
-                        reveal(y, h) => { root.scroll-to-msg(y, h); }
-                        picked => {
-                            AppState.cursor-msg = i;
-                            timeline.focus();
+                    // A short chat sits at the bottom, next to the box, like a long one does:
+                    // the first row carries the empty space above it.
+                    for m[i] in AppState.messages: row := VerticalLayout {
+                        padding-top: i == 0 ? root.list-gap : 0px;
+                        MessageRow {
+                            m: m;
+                            index: i;
+                            selected: i == AppState.cursor-msg && AppState.pane == "timeline";
+                            reveal(y, h) => { root.scroll-to-msg(row.y + y, h); }
+                            picked => {
+                                AppState.cursor-msg = i;
+                                timeline.focus();
+                            }
                         }
                     }
                 }

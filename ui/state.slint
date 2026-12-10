@@ -487,7 +487,7 @@ export global AppState {
     callback message-copy(int);
 
     // ---- profiles and images ----
-    // true: clicking a name opens a small menu first (Profile, Message, Mention, Copy name)
+    // true: clicking a name opens a small menu first (profile, message, volume…), false: the profile
     in-out property <bool> profile-menu-mode;
     in-out property <bool> show-user;
     in-out property <bool> show-user-menu;
@@ -496,6 +496,8 @@ export global AppState {
     in-out property <length> user-menu-y;
     // name, protocol ("" = this chat's), where it was clicked
     callback open-user(string, length, length);
+    // right-click on a person: always the menu
+    callback open-user-menu(string, length, length);
     callback user-profile();
     callback user-message();
     callback user-mention();

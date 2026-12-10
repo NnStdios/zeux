@@ -33,14 +33,14 @@ Za brže iteracije tokom razvoja koristi `cargo run --profile fastrel` (bez LTO-
 | Gde | Šta |
 |---|---|
 | Rail levo | **Home** i workspace-ovi po protokolu (Matrix, Mumble, Discord) sa badge-ovima. Ispod su serveri aktivnog workspace-a, a u Home-u pinovani favoriti sa protokol-oznakom. |
-| Title bar | Prebacivanje **app profila** (Personal ↔ Work) menja ceo skup naloga. Tu je i pretraga (`Ctrl+K`). |
+| Title bar | Prebacivanje **app profila** (Personal ↔ Work) menja ceo skup naloga. Tu je i pretraga (`Ctrl+P`). |
 | Kanali | Klik na tekst kanal ga otvara (prvi put uz skeleton „async“ učitavanje, posle trenutno iz keša). Klik na voice kanal te ubacuje u voice. Kategorije se skupljaju. |
 | Chat | Slanje poruke (Enter), reakcije (klik), quick-react i reply na hover, emoji picker, GIF picker (šalje GIF), slike, embed-ovi i Zeux Cloud fajlovi. |
 | Mumble | Stablo kanala, ko priča (animirano), mute/deaf. |
 | Voice kartica | **Share** otvara picker za screenshare, a **Go Live** pokreće stream i viewer sa statistikom. Klik na **LIVE** korisnika otvara njegov stream. |
 | Podešavanja | Nalozi i profili (dodavanje naloga), **Izgled** (7 tema, akcent, staklo, providan prozor i jačina tinte, radijus, font size i lista sistemskih fontova), glas i video, **prečice** (vim mod, glatki kursor), pluginovi (toggle i store), o aplikaciji (meri vreme do prvog frejma). |
 
-Prečice: `Ctrl+K` (quick switcher), `Ctrl+,` (podešavanja), `Esc` (zatvara popup), `Shift+Enter` (nov red), `Ctrl+W h/j/k/l` (panovi).
+Prečice: `Ctrl+P` (quick switcher), `Ctrl+,` (podešavanja), `Esc` (zatvara popup), `Shift+Enter` (nov red), `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) (panovi).
 
 ### Providan prozor (Windows 11)
 Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza. Pozadina prozora je poluprovidna preko sistemskog Acrylic blura (kao na macOS-u), a paneli su staklo preko nje. **Podešavanja → Izgled**: „Translucent window“ i klizač „Window tint“ (koliko boje teme ide preko blura). Potreban je Windows 11 22H2 (build 22621) ili noviji. Na starijem Windowsu i na Linuxu prozor je neproziran, u boji teme. `ZEUX_OPAQUE=1` isključuje providnost.
@@ -53,7 +53,7 @@ Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza. Pozadina proz
 - **`:` komande**: `:s/a/b/g`, `:d`, `:y`, `:j`, `:norm`, `:sort`, `:m`, `:t`, `:noh`, `:reg`, `:set`, `:let`, `:map` porodica, `:w` (šalje), `:q`... i komande aplikacije: `:e ime` (otvori sobu/osobu), `:theme ime`, `:settings`, `:search tekst`, `:reply`, `:mute`, `:deafen`, `:me`, `:profile ime`, `:filter matrix`, `:set titlebar=system`.
 - **Tvoj vim/nvim config** (opciono, toggle „Use my vim / nvim config“): čita `init.vim` / `init.lua` / `.vimrc` i uzima mapiranja (`map`, `noremap`, `vim.keymap.set`, `nvim_set_keymap`), `mapleader` i nekoliko `set` opcija. Ostalo (pluginovi, autocmd, Lua funkcije) se tiho preskače.
 
-**Panovi** (kao `Ctrl+W` u vimu): `Ctrl+W h/j/k/l` prelazi između sidebara, chata, polja za poruku i liste članova. U panelu: `j k gg G Enter`; `/` pretražuje taj panel (chat: pretraga poruka sa `n N`; sidebar i članovi: filter). U chatu `r` reply, `y` kopira, `o` otvara sliku ili profil, `i` vraća u polje.
+**Panovi** (kao `Ctrl+W` u vimu): `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) prelazi između sidebara, chata, polja za poruku i liste članova. U panelu: `j k gg G Enter`; `/` pretražuje taj panel (chat: pretraga poruka sa `n N`; sidebar i članovi: filter). U chatu `r` reply, `y` kopira, `o` otvara sliku ili profil, `i` vraća u polje.
 
 ### Kursor
 **Podešavanja → Cursor**: oblik (line / block / underline, posebno za normal mod), debljina, visina, boja, providnost, hollow, glow, treptanje (brzina, fade), klizanje (trajanje i easing) i **trag**: *smear* (kursor se razvuče od starog mesta i skupi) ili *ghosts* (kopije koje blede). Uživo pregled na vrhu strane. Uvoz Cursor Smith (Obsidian) share koda: podržan je podskup podešavanja koja imaju smisla ovde.

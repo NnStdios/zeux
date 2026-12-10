@@ -31,7 +31,7 @@ Jedan nativni klijent za Matrix, Mumble i Discord. Mora biti brži i lepši od E
 | **Sve async** | UI nit nikada ne čeka mrežu, disk ili dekodiranje. Sve ide kroz kanal ka UI-u i update-i se spajaju u jedan po frejmu. |
 | **Cache-first** | Sve što je ikad prikazano čuva se u lokalnoj SQLite bazi, pa se pri ponovnom otvaranju prikazuje istog momenta. |
 | **Virtualizacija** | Timeline, lista članova i lista soba renderuju samo vidljive redove. 100 000 poruka ne sme da uspori ništa. |
-| **Keyboard-first** | Sve se može uraditi tastaturom: `Ctrl+K` je univerzalni skok, `Ctrl+1..9` menja workspace. |
+| **Keyboard-first** | Sve se može uraditi tastaturom: `Ctrl+P` je univerzalni skok, `Ctrl+1..9` menja workspace. |
 | **Sve je tema** | Nijedna boja, radijus ni font nisu hardkodirani u komponentama. Sve se čita iz `Theme` tokena. |
 
 ---
@@ -132,14 +132,14 @@ U **Home** workspace-u svaka stavka (DM, mention, favorit) ima mali protokol-bad
 4. **Voice kartica:** ping, kodek, „Podeli ekran“ i prekid veze.
 5. **Stream viewer:** prikaz screenshare-a sa statistikom (kodek, FPS, bitrate, latencija, enkoder) i listom gledalaca.
 6. **Emoji i GIF picker:** kategorije, pretraga, nedavno korišćeni.
-7. **Quick switcher `Ctrl+K`:** fuzzy pretraga kroz sve kanale svih protokola.
+7. **Quick switcher `Ctrl+P`:** fuzzy pretraga kroz sve kanale svih protokola.
 8. **Podešavanja:** nalozi i profili, izgled (teme, akcent, staklo, radijus, font, gustina), pluginovi, glas i video (uključujući screenshare kvalitet), notifikacije, prečice, o aplikaciji (meri vreme starta).
 9. **Account switcher:** prebacivanje app profila.
 
 ### Prečice (plan)
 | Prečica | Akcija |
 |---|---|
-| `Ctrl+K` | Quick switcher |
+| `Ctrl+P` | Quick switcher |
 | `Ctrl+1..9` | Workspace (1 = Home) |
 | `Alt+↑/↓` | Prethodni/sledeći kanal |
 | `Alt+Shift+↑/↓` | Sledeći nepročitani |
@@ -148,7 +148,7 @@ U **Home** workspace-u svaka stavka (DM, mention, favorit) ima mali protokol-bad
 | `Ctrl+,` | Podešavanja |
 | `Esc` | Zatvori popup / označi kanal kao pročitan |
 | `Shift+Enter` | Nov red u poruci |
-| `Ctrl+W h/j/k/l` | Prelazak između panova (sidebar, chat, polje, članovi) |
+| `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) | Prelazak između panova (sidebar, chat, polje, članovi) |
 | `/` | Pretraga u panelu koji ima fokus (tekst, chat, lista) |
 | PTT | Globalna prečica (sistemski hook) |
 

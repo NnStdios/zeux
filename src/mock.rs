@@ -853,7 +853,7 @@ pub fn store_plugins() -> Vec<Plugin> {
 
 pub fn keybinds() -> Vec<Keybind> {
     [
-        ("Quick switcher", "Ctrl K"),
+        ("Quick switcher", "Ctrl P"),
         ("Workspace 1–9 (1 = Home)", "Ctrl 1…9"),
         ("Previous / next channel", "Alt ↑ / ↓"),
         ("Next unread channel", "Alt Shift ↓"),
@@ -864,7 +864,7 @@ pub fn keybinds() -> Vec<Keybind> {
         ("Settings", "Ctrl ,"),
         ("Close popup / mark as read", "Esc"),
         ("New line in a message (Enter sends)", "Shift Enter"),
-        ("Move between panes: sidebar, chat, box, members", "Ctrl W  h j k l"),
+        ("Move between panes: sidebar, chat, box, members", "Ctrl h j k l"),
         ("In a pane: move, open", "j k · gg G · Enter"),
         ("Search the chat (in the chat pane)", "/ · Ctrl F · n N"),
         ("Filter the sidebar / member list (in that pane)", "/"),

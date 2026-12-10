@@ -1,4 +1,4 @@
-// Zeux: Ctrl+K quick switcher, the add-account modal, profile cards, the image viewer, toasts.
+// Zeux: Ctrl+P quick switcher, the add-account modal, profile cards, the image viewer, toasts.
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile } from "state.slint";
@@ -471,11 +471,11 @@ export component UserProfileCard inherits Glass {
     }
 }
 
-// The small menu a click on a name opens instead, when Settings → Appearance → "Clicking a
-// name" is set to "Menu first".
+// The menu a click on a name opens (Settings → Appearance → "Clicking a name"), and a
+// right-click on a person anywhere: profile, message, mention, copy, and their voice volume.
 export component UserMenu inherits Glass {
     popup: true;
-    width: 190px;
+    width: 230px;
     height: ml.preferred-height;
     border-radius: Theme.r-md;
     TouchArea { }
@@ -538,6 +538,46 @@ export component UserMenu inherits Glass {
                     } else {
                         AppState.user-copy-name();
                     }
+                }
+            }
+        }
+        // their voice volume, for you only (0–200 %)
+        if !AppState.user.is-me: Divider { }
+        if !AppState.user.is-me: VerticalLayout {
+            padding-left: 8px;
+            padding-right: 6px;
+            padding-top: 4px;
+            padding-bottom: 2px;
+            spacing: 2px;
+            HorizontalLayout {
+                Text {
+                    text: "Volume";
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: AppState.user.muted ? "muted" : round(AppState.user.volume * 100) + " %";
+                    color: AppState.user.muted ? Theme.danger : Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                IconButton {
+                    icon: AppState.user.muted ? Icons.volume-x : Icons.volume;
+                    size: 26px;
+                    icon-size: 15px;
+                    active: AppState.user.muted;
+                    active-tint: Theme.danger;
+                    clicked => { AppState.toggle-user-mute(); }
+                }
+                FSlider {
+                    horizontal-stretch: 1;
+                    y: (parent.height - self.height) / 2;
+                    value: AppState.user.volume / 2;
+                    enabled: !AppState.user.muted;
+                    changed(v) => { AppState.set-user-volume(v * 2); }
                 }
             }
         }

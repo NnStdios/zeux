@@ -506,13 +506,13 @@ component AppearancePage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Clicking a name or avatar";
-                desc: AppState.profile-menu-mode ? "Opens a small menu first (Profile, Message, Mention, Copy name)." : "Opens the profile right away: volume, mute, message, note, all in one place.";
+                desc: AppState.profile-menu-mode ? "Opens a small menu: profile, message, mention, their volume. Right-click always opens it." : "Opens the full profile right away. Right-click still opens the menu.";
                 Segmented {
                     width: 200px;
-                    options: ["Profile", "Menu first"];
-                    selected: AppState.profile-menu-mode ? 1 : 0;
+                    options: ["Menu", "Profile"];
+                    selected: AppState.profile-menu-mode ? 0 : 1;
                     picked(i) => {
-                        AppState.profile-menu-mode = i == 1;
+                        AppState.profile-menu-mode = i == 0;
                         AppState.caret-changed();
                     }
                 }

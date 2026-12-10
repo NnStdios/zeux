@@ -38,11 +38,23 @@ export component AppWindow inherits Window {
     forward-focus: keys;
 
     property <bool> home: AppState.active-kind == "home";
+    // an overlay that owns the keyboard is open
+    property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account
+        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu;
     property <bool> home-overview: home && AppState.home-page == "overview";
 
     keys := FocusScope {
+        // Ctrl+h/j/k/l move between panes from anywhere, before vim or a text box sees the key.
+        capture-key-pressed(e) => {
+            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal
+                && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l")) {
+                AppState.pane-move(e.text);
+                return accept;
+            }
+            return reject;
+        }
         key-pressed(e) => {
-            if (e.modifiers.control && (e.text == "k" || e.text == "K")) {
+            if (e.modifiers.control && (e.text == "p" || e.text == "P")) {
                 AppState.show-switcher = true;
                 AppState.switcher-query("");
                 return accept;

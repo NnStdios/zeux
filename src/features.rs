@@ -324,13 +324,20 @@ fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
 }
 
 fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32) {
+    let menu = st(ui).get_profile_menu_mode();
+    show_user(app, ui, name, x, y, menu);
+}
+
+/// The menu at (x, y), or the full profile card.
+fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu: bool) {
     if name.is_empty() {
         return;
     }
     let s = st(ui);
     app.x.user = name.to_string();
     s.set_user(profile_for(app, ui, name));
-    if s.get_profile_menu_mode() {
+    if menu {
+        s.set_show_user(false);
         s.set_user_menu_x(x + 6.0);
         s.set_user_menu_y(y + 6.0);
         s.set_show_user_menu(true);
@@ -831,6 +838,7 @@ pub fn wire(win: &AppWindow) {
 
     // profiles
     s.on_open_user(|name, x, y| with_app(|app, ui| open_user(app, ui, &name, x, y)));
+    s.on_open_user_menu(|name, x, y| with_app(|app, ui| show_user(app, ui, &name, x, y, true)));
     s.on_user_profile(|| {
         let ui = ui();
         st(&ui).set_show_user(true);

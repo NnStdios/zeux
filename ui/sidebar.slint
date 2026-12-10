@@ -13,6 +13,11 @@ component VoiceUserRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { AppState.open-user(u.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                AppState.open-user-menu(u.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
     HorizontalLayout {
         padding-left: root.indent;
@@ -516,6 +521,11 @@ component DmRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                AppState.open-user-menu(root.dm.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
