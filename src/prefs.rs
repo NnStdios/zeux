@@ -1,9 +1,11 @@
 //! User settings that outlive a session, and sharing them as a code.
 //!
-//! Stored as `key=value` lines in `prefs.txt`: `%LOCALAPPDATA%\Zeux` on Windows,
-//! `$XDG_CONFIG_HOME/zeux` (or `~/.config/zeux`) elsewhere. The same lines, compressed and
-//! base64url-encoded, are the share code (`ZEUX1.…`), so a code holds exactly what the file does,
-//! minus what only makes sense on one machine (window place, vimrc).
+//! Stored in `prefs.toml`: `%LOCALAPPDATA%\Zeux` on Windows, `$XDG_CONFIG_HOME/zeux` (or
+//! `~/.config/zeux`) elsewhere. Inside, settings are `group.key` pairs (`caret.blink_ms`); the file
+//! puts each group in its own `[table]` with typed values. The same pairs as `key=value` lines,
+//! compressed and base64url-encoded, are the share code (`ZEUX1.…`), so a code holds exactly what
+//! the file does, minus what only makes sense on one machine (vimrc). An older `prefs.txt` (those
+//! lines as they are) is read once and moved aside.
 
 use std::path::PathBuf;
 
@@ -312,17 +314,103 @@ impl Prefs {
         v
     }
 
+    #[allow(dead_code)] // tests
     pub fn to_text(&self) -> String {
         self.to_lines(Sections::ALL, true).iter().map(|(k, v)| format!("{k}={}\n", esc(v))).collect()
     }
 
+    /// The settings file: `group.key` pairs as `[group]` tables with typed values (true / 12 /
+    /// 0.5 / "text"); macros and names stay text whatever they look like.
+    pub fn to_toml(&self) -> String {
+        use toml::{Table, Value};
+        let mut root = Table::new();
+        root.insert("version".into(), Value::Integer(PREFS_VERSION));
+        for (k, v) in self.to_lines(Sections::ALL, true) {
+            let (group, key) = match k.split_once('.') {
+                Some((g, key)) => (Some(g), key.to_string()),
+                None => (None, k.clone()),
+            };
+            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "filters");
+            let val = if text_only {
+                Value::String(v)
+            } else if v == "true" || v == "false" {
+                Value::Boolean(v == "true")
+            } else if let Ok(i) = v.parse::<i64>() {
+                Value::Integer(i)
+            } else if let Some(f) = v.parse::<f64>().ok().filter(|f| f.is_finite()) {
+                // f32 settings: the shortest text that reads back the same, not f64 noise
+                Value::Float(format!("{}", f as f32).parse().unwrap_or(f))
+            } else {
+                Value::String(v)
+            };
+            match group {
+                Some(g) => {
+                    let t = root.entry(g.to_string()).or_insert_with(|| Value::Table(Table::new()));
+                    if let Value::Table(t) = t {
+                        t.insert(key, val);
+                    }
+                }
+                None => {
+                    root.insert(key, val);
+                }
+            }
+        }
+        format!(
+            "# Zeux settings. Zeux rewrites this file when a setting changes (comments are not kept);\n# edits made while it is closed are read at the next start.\n\n{}",
+            toml::to_string(&root).unwrap_or_default()
+        )
+    }
+
+    /// Reads a settings file over these settings. Err: it isn't valid TOML (nothing changed).
+    pub fn merge_toml(&mut self, text: &str) -> Result<Sections, String> {
+        use toml::{Table, Value};
+        let root: Table = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+        fn plain(v: &Value) -> Option<String> {
+            Some(match v {
+                Value::String(s) => s.clone(),
+                Value::Boolean(b) => b.to_string(),
+                Value::Integer(i) => i.to_string(),
+                Value::Float(f) => format!("{}", *f as f32),
+                _ => return None,
+            })
+        }
+        let mut pairs = Vec::new();
+        for (k, v) in &root {
+            match v {
+                Value::Table(t) => {
+                    for (k2, v2) in t {
+                        if let Some(s) = plain(v2) {
+                            pairs.push((format!("{k}.{k2}"), s));
+                        }
+                    }
+                }
+                _ if k == "version" => {}
+                _ => {
+                    if let Some(s) = plain(v) {
+                        pairs.push((k.clone(), s));
+                    }
+                }
+            }
+        }
+        Ok(self.merge_pairs(&pairs))
+    }
+
     /// Applies `key=value` lines over these settings. Returns which groups they touched.
     pub fn merge_text(&mut self, text: &str) -> Sections {
+        let pairs: Vec<(String, String)> = text
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), unesc(v.trim_end_matches('\r'))))
+            .collect();
+        self.merge_pairs(&pairs)
+    }
+
+    /// Applies `group.key` = value pairs over these settings. Returns which groups they touched.
+    pub fn merge_pairs(&mut self, pairs: &[(String, String)]) -> Sections {
         let mut seen = Sections { theme: false, cursor: false, vim: false, layout: false };
         let mut macros_cleared = false;
-        for line in text.lines() {
-            let Some((k, v)) = line.split_once('=') else { continue };
-            let (k, v) = (k.trim(), unesc(v.trim_end_matches('\r')));
+        for (k, v) in pairs {
+            let (k, v) = (k.as_str(), v.clone());
             let b = v == "true";
             let f = v.parse::<f32>().ok();
             let u = v.parse::<u32>().ok();
@@ -442,20 +530,41 @@ fn dir_named(win: &str, unix: &str) -> Option<PathBuf> {
     })
 }
 
+/// The settings file's layout; a later one can read this and move it forward.
+const PREFS_VERSION: i64 = 1;
+
 fn path() -> Option<PathBuf> {
-    Some(config_dir()?.join("prefs.txt"))
+    Some(config_dir()?.join("prefs.toml"))
 }
 
 pub fn load() -> Prefs {
     let mut p = Prefs::default();
-    if let Some(text) = path().and_then(|f| std::fs::read_to_string(f).ok()) {
-        p.merge_text(&text);
+    let Some(f) = path() else { return p };
+    match std::fs::read_to_string(&f) {
+        Ok(text) => {
+            if let Err(e) = p.merge_toml(&text) {
+                // keep the file for the user to fix or look at; start from the defaults
+                eprintln!("zeux: {} is not valid TOML ({e}); kept as prefs.toml.broken", f.display());
+                let _ = std::fs::rename(&f, f.with_extension("toml.broken"));
+            }
+        }
+        Err(_) => {
+            // the older key=value file: read it, write the new one, keep the old one aside
+            let old = f.with_file_name("prefs.txt");
+            if let Ok(text) = std::fs::read_to_string(&old) {
+                p.merge_text(&text);
+                save(&p);
+                if f.exists() {
+                    let _ = std::fs::rename(&old, old.with_extension("txt.old"));
+                }
+            }
+        }
     }
     p
 }
 
 pub fn save(p: &Prefs) {
-    let text = p.to_text();
+    let text = p.to_toml();
     let Some(f) = path() else { return };
     if std::fs::read_to_string(&f).is_ok_and(|old| old == text) {
         return;
@@ -464,7 +573,7 @@ pub fn save(p: &Prefs) {
         let _ = std::fs::create_dir_all(d);
     }
     // a new file first, then swapped in: a crash or a full disk mid-write leaves the old one whole
-    let tmp = f.with_extension("txt.new");
+    let tmp = f.with_extension("toml.new");
     if std::fs::write(&tmp, &text).is_ok() && std::fs::rename(&tmp, &f).is_err() {
         let _ = std::fs::write(&f, text);
         let _ = std::fs::remove_file(&tmp);
@@ -802,6 +911,34 @@ mod tests {
         assert_eq!(r.caret, p.caret);
         assert!(read_share_code("ZEUX1.@@@").is_err());
         assert_eq!(unb64(&b64(b"hello!?")).unwrap(), b"hello!?");
+    }
+
+    #[test]
+    fn toml_file() {
+        let mut p = Prefs::default();
+        p.vim = true;
+        p.vimrc = true;
+        p.macros = vec![('a', "ciwhi<Esc>\nx=1".into()), ('b', "12".into())];
+        p.caret.opacity = 0.8;
+        p.caret.width = 2.5;
+        p.theme.preset = Some("Frost".into());
+        p.theme.font = Some("1984".into());
+        p.theme.font_size = Some(16.0);
+        p.theme.selection = Some("#56d8f559".into());
+        p.filters = vec!["matrix".into()];
+        let text = p.to_toml();
+        // typed values in [tables], text stays text
+        assert!(text.contains("[caret]") && text.contains("opacity = 0.8") && text.contains("blink_ms = 800"), "{text}");
+        assert!(text.contains("vim = true") && text.contains("font = \"1984\"") && text.contains("b = \"12\""), "{text}");
+        assert!(text.contains("version = 1"));
+        let mut q = Prefs::default();
+        assert_eq!(q.merge_toml(&text).unwrap(), Sections::ALL);
+        assert_eq!(p, q);
+        // a hand edit with comments and its own layout reads too
+        let mut r = Prefs::default();
+        r.merge_toml("# mine\nvim = true\n[caret]\nblink_ms = 500 # faster\nshape = 'block'\n").unwrap();
+        assert!(r.vim && r.caret.blink_ms == 500 && r.caret.shape == "block");
+        assert!(Prefs::default().merge_toml("[caret\nx = ").is_err());
     }
 
     #[test]

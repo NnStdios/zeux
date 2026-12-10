@@ -78,7 +78,7 @@ Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza: radijus 20, c
 - **Font**: podrazumevano ugrađeni Maple Mono (i za UI i za kod). **Izgled → Font → Use the system font** umesto njega prati font sistema i njegove promene (Windows, KDE, GNOME, fontconfig); lista fontova ga drži na vrhu.
 - Kratak chat stoji pri dnu, uz polje za poruku.
 
-Sva podešavanja se pamte u `prefs.txt` (`%LOCALAPPDATA%\Zeux`, odnosno `~/.config/zeux`); upisuje se u nov fajl koji onda zameni stari, pa pad usred upisa ne ostavi pola fajla. Testovi: `cargo test --lib` (vim, prefs, kursor).
+Sva podešavanja se pamte u `prefs.toml` (`%LOCALAPPDATA%\Zeux`, odnosno `~/.config/zeux`): grupe kao `[caret]` i `[theme]`, vrednosti sa tipom (`true`, `800`, `0.5`, `"block"`) i `version` za buduće izmene formata. Može da se menja rukom dok je Zeux zatvoren (komentari se ne čuvaju kad Zeux ponovo upiše fajl). Upisuje se u nov fajl koji onda zameni stari, pa pad usred upisa ne ostavi pola fajla. Ako fajl nije ispravan TOML, Zeux ga preimenuje u `prefs.toml.broken` i kreće od podrazumevanih. Stari `prefs.txt` se pročita jednom i ostane kao `prefs.txt.old`. Testovi: `cargo test --lib` (vim, prefs, kursor).
 
 ### Direktno na određeni ekran (za demo i screenshot-ove)
 ```powershell
