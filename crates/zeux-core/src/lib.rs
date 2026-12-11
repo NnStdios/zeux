@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
+pub mod media;
 pub mod time;
 
 // ------------------------------------------------------------------ model
@@ -124,6 +125,30 @@ pub enum MsgKind {
     Undecryptable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MediaKind {
+    #[default]
+    Image,
+    Sticker,
+    Video,
+    Audio,
+    File,
+}
+
+/// What a message's attachment is, so the UI can lay it out before it is downloaded.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MediaInfo {
+    pub kind: MediaKind,
+    pub mime: String,
+    /// Pixels; 0 when the sender didn't say.
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u64,
+    pub blurhash: String,
+    /// Images: a picture can be fetched (a thumbnail, or the image itself). Videos: a poster.
+    pub has_picture: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MessageInfo {
     /// Event id, or a local id while it is being sent.
@@ -141,9 +166,10 @@ pub struct MessageInfo {
     pub reply_author: String,
     pub reply_text: String,
     pub reactions: Vec<ReactionInfo>,
-    /// An attachment: file name and size ("2.4 MB"); images are shown as files for now.
+    /// An attachment: file name and size ("2.4 MB").
     pub file_name: String,
     pub file_size: String,
+    pub media: Option<MediaInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +201,11 @@ pub enum Event {
     /// A chat the user asked for is ready: open it (once it is in the sidebar).
     ChatReady { account: String, room: String },
     ChatFailed { account: String, error: String },
+    /// The picture of a message's attachment (`full`: the whole image, for the viewer; else
+    /// the size the timeline shows). `None`: it couldn't be had (`error` says why).
+    Media { account: String, event: String, full: bool, picture: Option<media::Picture>, error: String },
+    /// An attachment was saved to a file or opened (or that failed).
+    Saved { account: String, text: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -250,6 +281,12 @@ pub enum AccountCommand {
     Join { channel: String },
     /// Matrix: a DM with `@user:server` (the existing one, else a new one), or join `#alias` / `!id`.
     StartChat { target: String },
+    /// The picture of an event's attachment, at most `max_side` pixels on its longer side.
+    Media { room: String, event: String, full: bool, max_side: u32 },
+    /// Download an event's attachment to `path` (`open`: then open it with the system's app).
+    SaveMedia { room: String, event: String, path: String, open: bool },
+    /// Upload a file to a room (as an image, video, audio or file, by what it is).
+    SendFile { room: String, path: String, reply_to: Option<String> },
     E2ee(E2eeAction),
     /// Mumble: save the certificate and key (PEM) to a file.
     ExportIdentity { path: String },

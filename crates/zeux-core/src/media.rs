@@ -1,0 +1,202 @@
+//! Pictures in messages: decoding what a message carries (PNG, JPEG, GIF, WebP, JPEG XL) to
+//! RGBA at a size the UI shows, blurhash placeholders, and what an upload says about itself
+//! (type, size, a thumbnail), so other clients lay it out before they download it.
+
+use std::fmt;
+use std::io::Cursor;
+use std::sync::Arc;
+
+use image::{DynamicImage, GenericImageView, imageops::FilterType};
+
+/// Decoded pixels, RGBA8, row by row.
+#[derive(Clone)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Arc<Vec<u8>>,
+}
+
+impl fmt::Debug for Picture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Picture({}×{})", self.width, self.height)
+    }
+}
+
+impl PartialEq for Picture {
+    fn eq(&self, o: &Self) -> bool {
+        self.width == o.width && self.height == o.height && Arc::ptr_eq(&self.rgba, &o.rgba)
+    }
+}
+
+impl Picture {
+    fn from(img: DynamicImage) -> Picture {
+        let rgba = img.into_rgba8();
+        Picture { width: rgba.width(), height: rgba.height(), rgba: Arc::new(rgba.into_raw()) }
+    }
+}
+
+/// The type of a file from its first bytes; `None` if it isn't one we know.
+pub fn sniff(b: &[u8]) -> Option<&'static str> {
+    let at = |i: usize, m: &[u8]| b.len() >= i + m.len() && &b[i..i + m.len()] == m;
+    Some(if at(0, b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if at(0, b"\xff\xd8\xff") {
+        "image/jpeg"
+    } else if at(0, b"GIF87a") || at(0, b"GIF89a") {
+        "image/gif"
+    } else if at(0, b"RIFF") && at(8, b"WEBP") {
+        "image/webp"
+    } else if at(0, b"\xff\x0a") || at(0, b"\x00\x00\x00\x0cJXL \x0d\x0a\x87\x0a") {
+        "image/jxl"
+    } else if at(4, b"ftypavif") || at(4, b"ftypavis") {
+        "image/avif"
+    } else if at(4, b"ftypheic") || at(4, b"ftypheix") || at(4, b"ftypmif1") {
+        "image/heic"
+    } else if at(4, b"ftypqt  ") {
+        "video/quicktime"
+    } else if at(4, b"ftyp") {
+        "video/mp4"
+    } else if at(0, b"\x1a\x45\xdf\xa3") {
+        if b.len() > 64 && b[..64].windows(4).any(|w| w == b"webm") { "video/webm" } else { "video/x-matroska" }
+    } else if at(0, b"OggS") {
+        "audio/ogg"
+    } else if at(0, b"ID3") || at(0, b"\xff\xfb") || at(0, b"\xff\xf3") {
+        "audio/mpeg"
+    } else if at(0, b"fLaC") {
+        "audio/flac"
+    } else if at(0, b"RIFF") && at(8, b"WAVE") {
+        "audio/wav"
+    } else if at(0, b"%PDF") {
+        "application/pdf"
+    } else if at(0, b"PK\x03\x04") {
+        "application/zip"
+    } else {
+        return None;
+    })
+}
+
+/// The type a file name suggests, for files the first bytes don't tell.
+pub fn mime_of_name(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "jxl" => "image/jxl",
+        "avif" => "image/avif",
+        "svg" => "image/svg+xml",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "txt" | "log" | "md" => "text/plain",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Pictures we can decode (and so show in the timeline and make thumbnails of).
+pub fn can_decode(mime: &str) -> bool {
+    matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/jxl")
+}
+
+fn load(bytes: &[u8]) -> Result<DynamicImage, String> {
+    if sniff(bytes) == Some("image/jxl") {
+        let d = jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        return DynamicImage::from_decoder(d).map_err(|e| e.to_string());
+    }
+    image::load_from_memory(bytes).map_err(|e| e.to_string())
+}
+
+fn fit(img: DynamicImage, max_side: u32) -> DynamicImage {
+    let (w, h) = img.dimensions();
+    if w.max(h) <= max_side || max_side == 0 {
+        return img;
+    }
+    img.resize(max_side, max_side, FilterType::Triangle)
+}
+
+/// Decodes a picture, scaled down so its longer side is at most `max_side` (0: as it is).
+pub fn decode(bytes: &[u8], max_side: u32) -> Result<Picture, String> {
+    Ok(Picture::from(fit(load(bytes)?, max_side)))
+}
+
+/// A blurhash as a small picture with the given aspect, for while the real one loads.
+pub fn blurhash(hash: &str, width: u32, height: u32) -> Option<Picture> {
+    if hash.is_empty() {
+        return None;
+    }
+    let (w, h) = if width == 0 || height == 0 { (32, 32) } else if width >= height { (32, (32 * height / width).max(4)) } else { ((32 * width / height).max(4), 32) };
+    let px = ::blurhash::decode(hash, w, h, 1.0).ok()?;
+    Some(Picture { width: w, height: h, rgba: Arc::new(px) })
+}
+
+/// What an uploaded picture says about itself: its size, a JPEG thumbnail (for clients that
+/// don't download the full one first) and a blurhash.
+pub struct ImageFacts {
+    pub width: u32,
+    pub height: u32,
+    pub blurhash: String,
+    /// JPEG, at most 800 px on its longer side; `None` when the picture is small already.
+    pub thumbnail: Option<(Vec<u8>, u32, u32)>,
+}
+
+pub fn image_facts(bytes: &[u8]) -> Result<ImageFacts, String> {
+    let img = load(bytes)?;
+    let (width, height) = img.dimensions();
+    let small = img.thumbnail(64, 64).into_rgba8();
+    let blurhash = ::blurhash::encode(4, 3, small.width(), small.height(), small.as_raw()).unwrap_or_default();
+    let thumbnail = if width.max(height) > 800 || bytes.len() > 1_000_000 || sniff(bytes) == Some("image/jxl") {
+        let t = fit(img, 800).into_rgb8();
+        let mut out = Vec::new();
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82);
+        t.write_with_encoder(enc).map_err(|e| e.to_string())?;
+        Some((out, t.width(), t.height()))
+    } else {
+        None
+    };
+    Ok(ImageFacts { width, height, blurhash, thumbnail })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::ImageFormat;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([(x * 3) as u8, (y * 5) as u8, 120, 255]));
+        let mut out = Vec::new();
+        DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut out), ImageFormat::Png).unwrap();
+        out
+    }
+
+    #[test]
+    fn sniffs() {
+        assert_eq!(sniff(&png(2, 2)), Some("image/png"));
+        assert_eq!(sniff(b"\xff\x0a\x00"), Some("image/jxl"));
+        assert_eq!(sniff(b"\x00\x00\x00\x18ftypmp42"), Some("video/mp4"));
+        assert_eq!(sniff(b"hello"), None);
+        assert_eq!(mime_of_name("Clip.MP4"), "video/mp4");
+    }
+
+    #[test]
+    fn decodes_and_scales() {
+        let p = decode(&png(300, 150), 100).unwrap();
+        assert_eq!((p.width, p.height), (100, 50));
+        assert_eq!(p.rgba.len(), 100 * 50 * 4);
+        let f = image_facts(&png(1000, 500)).unwrap();
+        assert_eq!((f.width, f.height), (1000, 500));
+        assert!(!f.blurhash.is_empty());
+        let (t, tw, th) = f.thumbnail.unwrap();
+        assert_eq!((tw, th), (800, 400));
+        assert_eq!(sniff(&t), Some("image/jpeg"));
+        assert!(blurhash(&f.blurhash, 1000, 500).is_some());
+    }
+}

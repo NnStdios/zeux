@@ -8,8 +8,8 @@
 
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
-use std::collections::HashMap;
-use zeux_core::{self as core, AccountCommand, AccountInfo, Command, E2eeAction, E2eeStep, Event, LoginRequest, MsgKind};
+use std::collections::{HashMap, HashSet, VecDeque};
+use zeux_core::{self as core, AccountCommand, AccountInfo, Command, E2eeAction, E2eeStep, Event, LoginRequest, MediaKind, MsgKind};
 
 /// Separates the account id from the server id in `Server.id`.
 const SEP: char = '\u{1f}';
@@ -47,6 +47,70 @@ struct Net {
     switch_on_login: bool,
     /// A chat the user started: open it once it shows up in the sidebar.
     pending_open: Option<(String, String)>,
+    pics: Pics,
+}
+
+/// How much the timeline's pictures may take (decoded, in RAM) before the oldest go.
+const PIC_BUDGET: usize = 96 << 20;
+
+/// The pictures of attachments, by event id.
+#[derive(Default)]
+struct Pics {
+    /// as the timeline shows them, newest last in `order`
+    thumbs: HashMap<String, Image>,
+    order: VecDeque<String>,
+    bytes: usize,
+    blurs: HashMap<String, Image>,
+    asked: HashSet<String>,
+    /// couldn't be had or shown: a file card instead
+    failed: HashSet<String>,
+    /// (file name, size) of every attachment seen, for the file card and for saving it
+    names: HashMap<String, (String, String)>,
+    /// the event whose whole picture the viewer waits for
+    viewer: Option<String>,
+}
+
+impl Pics {
+    fn keep(&mut self, id: &str, img: Image, bytes: usize) {
+        if self.thumbs.insert(id.to_string(), img).is_none() {
+            self.order.push_back(id.to_string());
+            self.bytes += bytes;
+        }
+        while self.bytes > PIC_BUDGET && self.order.len() > 1 {
+            let Some(old) = self.order.pop_front() else { break };
+            if let Some(i) = self.thumbs.remove(&old) {
+                let s = i.size();
+                self.bytes = self.bytes.saturating_sub((s.width * s.height * 4) as usize);
+                // asked again if it shows up again
+                self.asked.remove(&old);
+            }
+        }
+    }
+}
+
+fn to_image(p: &core::media::Picture) -> Image {
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&p.rgba, p.width, p.height);
+    Image::from_rgba8(buf)
+}
+
+/// "1:05", "1:02:03"
+fn duration_text(ms: u64) -> String {
+    if ms == 0 {
+        return String::new();
+    }
+    let s = ms / 1000;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// The size an attachment's picture takes in the timeline.
+fn fit(kind: MediaKind, w: u32, h: u32) -> (f32, f32) {
+    let (max_w, max_h) = if kind == MediaKind::Sticker { (180.0, 180.0) } else { (420.0, 320.0) };
+    if w == 0 || h == 0 {
+        return if kind == MediaKind::Video { (360.0, 203.0) } else if kind == MediaKind::Sticker { (160.0, 160.0) } else { (320.0, 220.0) };
+    }
+    let (w, h) = (w as f32, h as f32);
+    let s = (max_w / w).min(max_h / h).min(if kind == MediaKind::Sticker { 1.0 } else { 2.0 });
+    ((w * s).max(48.0), (h * s).max(48.0))
 }
 
 thread_local! {
@@ -115,6 +179,7 @@ pub fn start(app: &mut App) {
             real: false,
             switch_on_login: false,
             pending_open: None,
+            pics: Pics::default(),
         })
     });
     if saved > 0 || !DEMO || app.profiles.is_empty() {
@@ -252,6 +317,12 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 let s = st(ui);
                 s.set_new_chat_busy(false);
                 s.set_new_chat_error(error.into());
+            }
+            Event::Media { event, full, picture, error, .. } => media_in(app, ui, &event, full, picture, &error),
+            Event::Saved { text, .. } => {
+                if !text.is_empty() {
+                    toast(ui, &text);
+                }
             }
         }
     }
@@ -585,7 +656,7 @@ pub fn start_ok(app: &App) -> bool {
 
 // ------------------------------------------------------------------ messages
 
-fn to_messages(v: &[core::MessageInfo]) -> Vec<Message> {
+fn to_messages(v: &[core::MessageInfo], pics: &mut Pics) -> Vec<Message> {
     let mut out = Vec::with_capacity(v.len());
     let mut last_day = None;
     for m in v {
@@ -613,6 +684,9 @@ fn to_messages(v: &[core::MessageInfo]) -> Vec<Message> {
             reactions: model(m.reactions.iter().map(|r| Reaction { emoji: r.key.clone().into(), count: r.count as i32, mine: r.mine }).collect()),
             ..Default::default()
         };
+        if let Some(md) = &m.media {
+            attach_media(&mut x, m, md, pics);
+        }
         if last_day != Some(day) {
             x.day_divider = core::time::day_label(m.ts_ms).into();
             last_day = Some(day);
@@ -620,6 +694,230 @@ fn to_messages(v: &[core::MessageInfo]) -> Vec<Message> {
         out.push(x);
     }
     mock::group(out)
+}
+
+/// Lays out a message's attachment: a picture (or its placeholder) for images, stickers and
+/// videos we can show, a file card for the rest.
+fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pics: &mut Pics) {
+    pics.names.insert(m.id.clone(), (m.file_name.clone(), m.file_size.clone()));
+    let pictured = matches!(md.kind, MediaKind::Image | MediaKind::Sticker | MediaKind::Video) && !pics.failed.contains(&m.id);
+    x.media_kind = match md.kind {
+        MediaKind::Image => "image",
+        MediaKind::Sticker => "sticker",
+        MediaKind::Video => "video",
+        MediaKind::Audio => "audio",
+        MediaKind::File => "file",
+    }
+    .into();
+    x.duration = duration_text(md.duration_ms).into();
+    if !pictured {
+        if md.kind == MediaKind::Audio && !x.duration.is_empty() {
+            x.file_size = format!("{} · {}", m.file_size, x.duration).trim_start_matches(" · ").to_string().into();
+        }
+        return;
+    }
+    // the picture is the attachment: no file card
+    x.file_name = "".into();
+    x.file_size = "".into();
+    x.has_image = true;
+    let (w, h) = fit(md.kind, md.width, md.height);
+    x.image_w = w;
+    x.image_h = h;
+    x.placeholder_1 = c(0x2a3140);
+    x.placeholder_2 = c(0x1a1f29);
+    if md.kind == MediaKind::Sticker {
+        x.placeholder_1 = Color::from_argb_u8(0, 0, 0, 0);
+        x.placeholder_2 = Color::from_argb_u8(0, 0, 0, 0);
+    }
+    x.is_gif = md.mime == "image/gif";
+    if let Some(img) = pics.thumbs.get(&m.id) {
+        x.image = img.clone();
+        x.image_ready = true;
+    } else if !md.blurhash.is_empty() {
+        if !pics.blurs.contains_key(&m.id) {
+            if let Some(p) = core::media::blurhash(&md.blurhash, md.width, md.height) {
+                pics.blurs.insert(m.id.clone(), to_image(&p));
+            }
+        }
+        if let Some(b) = pics.blurs.get(&m.id) {
+            x.blur = b.clone();
+            x.has_blur = true;
+        }
+    }
+}
+
+/// Asks for the pictures of the open chat's attachments it doesn't have yet.
+fn ask_pictures(ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
+    let side = (420.0 * ui.window().scale_factor()).round().clamp(200.0, 1400.0) as u32;
+    let want: Vec<String> = with_net(|n| {
+        let mut v = vec![];
+        for m in infos.iter().rev() {
+            let Some(md) = &m.media else { continue };
+            let pictured = matches!(md.kind, MediaKind::Image | MediaKind::Sticker) || (md.kind == MediaKind::Video && md.has_picture);
+            if !pictured || n.pics.thumbs.contains_key(&m.id) || n.pics.failed.contains(&m.id) || !n.pics.asked.insert(m.id.clone()) {
+                continue;
+            }
+            v.push(m.id.clone());
+        }
+        v
+    })
+    .unwrap_or_default();
+    for id in want {
+        account_cmd(account, AccountCommand::Media { room: room.to_string(), event: id, full: false, max_side: side });
+    }
+}
+
+/// A picture came (or couldn't be had).
+fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Option<core::media::Picture>, error: &str) {
+    let s = st(ui);
+    if full {
+        let waiting = with_net(|n| n.pics.viewer.as_deref() == Some(event)).unwrap_or(false);
+        if waiting && s.get_show_image() {
+            match &picture {
+                Some(p) => s.set_viewer_image(to_image(p)),
+                None if !error.is_empty() => toast(ui, &format!("Couldn't load the full image: {error}")),
+                None => {}
+            }
+        }
+        return;
+    }
+    let img = picture.as_ref().map(to_image);
+    with_net(|n| match (&img, &picture) {
+        (Some(i), Some(p)) => n.pics.keep(event, i.clone(), (p.width * p.height * 4) as usize),
+        _ if error == "not in the open room" => {
+            n.pics.asked.remove(event);
+        }
+        _ => {
+            n.pics.failed.insert(event.to_string());
+        }
+    });
+    let names = with_net(|n| n.pics.names.get(event).cloned()).flatten().unwrap_or_default();
+    for i in 0..app.messages.row_count() {
+        let Some(mut m) = app.messages.row_data(i) else { continue };
+        if m.id.as_str() != event {
+            continue;
+        }
+        match &img {
+            Some(im) => {
+                m.image = im.clone();
+                m.image_ready = true;
+            }
+            None if m.media_kind == "video" => {}
+            None if !error.is_empty() && error != "not in the open room" => {
+                // can't show it: offer the file
+                m.has_image = false;
+                m.file_name = names.0.clone().into();
+                m.file_size = names.1.clone().into();
+            }
+            None => {}
+        }
+        app.messages.set_row_data(i, m);
+    }
+}
+
+/// Fills in the pictures a list of messages has by now (a cached chat shown again).
+pub fn fill_pictures(v: &mut [Message]) {
+    with_net(|n| {
+        for m in v.iter_mut().filter(|m| m.has_image && !m.image_ready && !m.media_kind.is_empty()) {
+            if let Some(i) = n.pics.thumbs.get(m.id.as_str()) {
+                m.image = i.clone();
+                m.image_ready = true;
+            }
+        }
+    });
+}
+
+/// The image viewer opened on message `mi`: fetch the whole picture.
+pub fn open_image(app: &mut App, ui: &AppWindow, mi: usize) {
+    let Some((account, room)) = open_key(app) else { return };
+    let Some(m) = app.messages.row_data(mi) else { return };
+    if m.media_kind.is_empty() {
+        return;
+    }
+    let _ = ui;
+    with_net(|n| n.pics.viewer = Some(m.id.to_string()));
+    account_cmd(&account, AccountCommand::Media { room, event: m.id.to_string(), full: true, max_side: 4096 });
+}
+
+/// Where opened attachments go (the system's app opens them from there).
+fn media_cache_dir() -> Option<std::path::PathBuf> {
+    let d = crate::prefs::config_dir()?.join("cache").join("media");
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d)
+}
+
+fn safe_name(name: &str) -> String {
+    let n: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
+    let n = n.trim().trim_start_matches('.').to_string();
+    if n.is_empty() { "attachment".into() } else { n }
+}
+
+/// A message's attachment: saved where the user picks (`open` false), or opened with the
+/// system's app (videos, audio). `true`: handled.
+pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, open: bool) -> bool {
+    let Some((account, room)) = open_key(app) else { return false };
+    let Some(m) = app.messages.row_data(mi) else { return true };
+    if m.media_kind.is_empty() {
+        return false;
+    }
+    let name = with_net(|n| n.pics.names.get(m.id.as_str()).map(|x| x.0.clone())).flatten().unwrap_or_default();
+    let name = safe_name(&name);
+    let path = if open {
+        let Some(dir) = media_cache_dir() else { return true };
+        let p = dir.join(format!("{:08x}-{name}", hash(m.id.as_str()) as u32));
+        p.to_string_lossy().into_owned()
+    } else {
+        pick_file(true, &name)
+    };
+    if path.is_empty() {
+        return true;
+    }
+    if open {
+        toast(ui, "Opening…");
+    }
+    account_cmd(&account, AccountCommand::SaveMedia { room, event: m.id.to_string(), path, open });
+    true
+}
+
+/// The viewer's Save: the original file of the picture on screen. `true`: handled.
+pub fn save_viewer_original(app: &mut App, ui: &AppWindow) -> bool {
+    let Some(id) = with_net(|n| n.pics.viewer.clone()).flatten() else { return false };
+    let Some(i) = (0..app.messages.row_count()).find(|&i| app.messages.row_data(i).is_some_and(|m| m.id.as_str() == id)) else { return false };
+    save_media(app, ui, i, false)
+}
+
+/// Files picked with the system's dialog (several at once).
+fn pick_files() -> Vec<String> {
+    if let Some(dir) = std::env::var_os("ZEUX_TEST_FILES") {
+        let names = std::env::var("ZEUX_TEST_ATTACH").unwrap_or_default();
+        return names.split('|').filter(|n| !n.is_empty()).map(|n| std::path::PathBuf::from(&dir).join(n).to_string_lossy().into_owned()).collect();
+    }
+    let mut d = rfd::FileDialog::new();
+    if let Some(pics) = std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join("Pictures")).filter(|p| p.is_dir()) {
+        d = d.set_directory(pics);
+    }
+    d.pick_files().unwrap_or_default().into_iter().map(|p| p.display().to_string()).collect()
+}
+
+/// The composer's +: upload files to the chat on screen.
+pub fn attach(app: &mut App, ui: &AppWindow) {
+    let Some((account, room)) = open_key(app) else {
+        toast(ui, "Open a Matrix room or DM to send files");
+        return;
+    };
+    if with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten() != Some("matrix") {
+        toast(ui, "Files go to Matrix rooms (Mumble has no file sharing)");
+        return;
+    }
+    let files = pick_files();
+    let reply = if st(ui).get_reply_to().is_empty() { None } else { with_net(|n| n.reply_event.clone()).flatten() };
+    for path in files {
+        let big = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if big > 100 << 20 {
+            toast(ui, &format!("{} is over 100 MB; most servers won't take it", std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+        }
+        account_cmd(&account, AccountCommand::SendFile { room: room.clone(), path, reply_to: reply.clone().filter(|r| r.starts_with('$')) });
+    }
 }
 
 /// The chat on screen: (account, room).
@@ -637,7 +935,7 @@ fn open_key(app: &App) -> Option<(String, String)> {
 }
 
 fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
-    let msgs = to_messages(infos);
+    let msgs = with_net(|n| to_messages(infos, &mut n.pics)).unwrap_or_default();
     let key = (account.to_string(), room.to_string());
     with_net(|n| n.msgs.insert(key.clone(), msgs.clone()));
     let real = with_net(|n| n.real).unwrap_or(false);
@@ -669,6 +967,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     }
     st(ui).set_loading(false);
     show_messages(app, ui, msgs);
+    ask_pictures(ui, account, room, infos);
 }
 
 /// Puts new messages on screen: appends or updates rows when it can, so the view stays put.
@@ -705,6 +1004,8 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.grouped == b.grouped
         && a.reply_author == b.reply_author
         && a.reply_text == b.reply_text
+        && a.image_ready == b.image_ready
+        && a.has_image == b.has_image
         && a.reactions.row_count() == b.reactions.row_count()
         && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine)
 }

@@ -11,6 +11,7 @@
 #![recursion_limit = "256"]
 
 mod e2ee;
+mod media;
 
 use futures_util::StreamExt;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -204,13 +205,17 @@ struct Account {
     onboarding: bool,
     verify: Option<mpsc::UnboundedSender<e2ee::VerifyCmd>>,
     incoming: Option<matrix_sdk::encryption::verification::VerificationRequest>,
+    /// Pictures fetched at once (the rest wait their turn).
+    fetches: Arc<tokio::sync::Semaphore>,
+    /// Uploads are prepared one by one, so they arrive in the order they were picked.
+    uploads: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, onboarding: false, verify: None, incoming: None }
+        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())) }
     }
 
     fn announce(&self) {
@@ -421,6 +426,51 @@ impl Account {
                     });
                 });
             }
+            AccountCommand::Media { room, event, full, max_side } => {
+                let Some(c) = self.content_of(&room, &event) else {
+                    self.ctx.send(Event::Media { account: self.ctx.id.clone(), event, full, picture: None, error: "not in the open room".into() });
+                    return;
+                };
+                let (client, ev, id, sem) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
+                tokio::spawn(async move {
+                    let _turn = sem.acquire().await;
+                    let r = media::picture(&client, &c, full, max_side).await;
+                    let (picture, error) = match r {
+                        Ok(p) => (p, String::new()),
+                        Err(e) => (None, short_err(&e)),
+                    };
+                    ev.send(Event::Media { account: id, event, full, picture, error });
+                });
+            }
+            AccountCommand::SaveMedia { room, event, path, open } => {
+                let Some(c) = self.content_of(&room, &event) else {
+                    self.ctx.notice("Open the room again to save that");
+                    return;
+                };
+                let (client, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let text = match media::save(&client, &c, &path).await {
+                        Ok(()) if open => match open_file(&path) {
+                            Ok(()) => String::new(),
+                            Err(e) => format!("Saved to {path}, but couldn't open it: {e}"),
+                        },
+                        Ok(()) => format!("Saved to {path}"),
+                        Err(e) => format!("Couldn't download it: {}", short_err(&e)),
+                    };
+                    ev.send(Event::Saved { account: id, text });
+                });
+            }
+            AccountCommand::SendFile { room, path, reply_to } => {
+                let Some(t) = self.timeline_for(&room).await else { return };
+                let (ev, id, order) = (self.ctx.events.clone(), self.ctx.id.clone(), self.uploads.clone());
+                tokio::spawn(async move {
+                    let _turn = order.lock().await;
+                    let reply = reply_to.and_then(|e| OwnedEventId::try_from(e).ok());
+                    if let Err(e) = media::send_file(&t, &path, reply).await {
+                        ev.send(Event::Notice { account: id, text: format!("Not sent: {}", short_err(&e)) });
+                    }
+                });
+            }
             AccountCommand::Join { .. } | AccountCommand::Logout | AccountCommand::ExportIdentity { .. } | AccountCommand::ImportIdentity { .. } => {}
         }
     }
@@ -556,6 +606,21 @@ impl Account {
         }
     }
 
+    /// An attachment of the open room's timeline.
+    fn content_of(&self, room: &str, event: &str) -> Option<media::Content> {
+        let o = self.open.as_ref().filter(|o| o.room.as_str() == room)?;
+        let want = item_id(event)?;
+        let e = o.items.iter().filter_map(|i| i.as_event()).find(|e| e.identifier() == want)?;
+        match e.content() {
+            TimelineItemContent::MsgLike(ml) => match &ml.kind {
+                MsgLikeKind::Message(m) => Some(media::Content::Msg(m.msgtype().clone())),
+                MsgLikeKind::Sticker(s) => Some(media::Content::Sticker(s.content().clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The open room's timeline, or a new one for a room that isn't open.
     async fn timeline_for(&self, room: &str) -> Option<Arc<Timeline>> {
         if let Some(o) = self.open.as_ref().filter(|o| o.room.as_str() == room) {
@@ -682,6 +747,17 @@ async fn next_diffs(open: &mut Option<Open>) -> Option<Vec<VectorDiff<Arc<Timeli
     }
 }
 
+/// Opens a file with the app the system has for it.
+fn open_file(path: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut c = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut c = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut c = std::process::Command::new("xdg-open");
+    c.arg(path).spawn().map(|_| ())
+}
+
 fn short_err(e: &str) -> String {
     let e = e.lines().next().unwrap_or(e);
     if e.chars().count() > 120 { format!("{}…", e.chars().take(120).collect::<String>()) } else { e.to_string() }
@@ -750,26 +826,33 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                             m.file_name = i.filename.clone().unwrap_or_else(|| i.body.clone());
                             m.file_size = size_text(i.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
                             m.text = i.caption().map(str::to_string).unwrap_or_default();
+                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
                         }
                         MessageType::File(f) => {
                             m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
                             m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
                             m.text = f.caption().map(str::to_string).unwrap_or_default();
+                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
                         }
                         MessageType::Video(f) => {
                             m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
                             m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
                             m.text = f.caption().map(str::to_string).unwrap_or_default();
+                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
                         }
                         MessageType::Audio(f) => {
                             m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
                             m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
                             m.text = f.caption().map(str::to_string).unwrap_or_default();
+                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
                         }
                         other => m.text = other.body().to_string(),
                     }
                 }
-                MsgLikeKind::Sticker(s) => m.text = format!("[sticker] {}", s.content().body),
+                MsgLikeKind::Sticker(s) => {
+                    m.file_name = s.content().body.clone();
+                    m.media = media::info_of(&media::Content::Sticker(s.content().clone()));
+                }
                 MsgLikeKind::Poll(p) => m.text = format!("📊 {}", p.fallback_text().unwrap_or_default()),
                 MsgLikeKind::Redacted => {
                     m.kind = MsgKind::System;

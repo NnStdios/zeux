@@ -98,6 +98,13 @@ export struct Message {
     placeholder-1: color,
     placeholder-2: color,
     is-gif: bool,
+    // a real attachment: "" | image | sticker | video | audio | file
+    media-kind: string,
+    // a video's or a voice message's length ("1:23")
+    duration: string,
+    // the blurhash while the picture loads
+    blur: image,
+    has-blur: bool,
     embed-site: string,
     embed-title: string,
     embed-desc: string,
@@ -591,6 +598,11 @@ export global AppState {
     in-out property <image> viewer-image;
     in-out property <string> viewer-title;
     callback open-image(int);
+    // a message's attachment: save it where you pick, or open it with the system's app (videos)
+    callback save-media(int);
+    callback open-media(int);
+    // the composer's +: send files
+    callback attach();
     callback save-image();
     callback copy-image();
     // a short note at the bottom of the window

@@ -464,7 +464,7 @@ fn later(f: impl FnOnce(&AppState) + 'static) {
     Timer::single_shot(Duration::ZERO, move || f(&st(&ui())));
 }
 
-fn toast(ui: &AppWindow, text: &str) {
+pub(crate) fn toast(ui: &AppWindow, text: &str) {
     let s = st(ui);
     s.set_toast(text.into());
     s.set_toast_tick(s.get_toast_tick() + 1);
@@ -1327,9 +1327,16 @@ pub fn wire(win: &AppWindow) {
             let what = if m.is_gif { "GIF" } else { "Image" };
             s.set_viewer_title(format!("{what} from {} · {}", m.author, m.time).into());
             s.set_show_image(true);
+            // a real one: the whole picture replaces the timeline's when it comes
+            crate::backend::open_image(app, ui, i.max(0) as usize);
         })
     });
-    s.on_save_image(|| save_image(&ui()));
+    s.on_save_image(|| {
+        // a real attachment: its original file (a JPEG XL stays one), where you pick
+        if !with_app(crate::backend::save_viewer_original) {
+            save_image(&ui());
+        }
+    });
     s.on_copy_image(|| copy_image(&ui()));
     s.on_copy_text(|t| copy_text(&ui(), &t));
     s.on_paste_text(|| paste_text().into());

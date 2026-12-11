@@ -10,3 +10,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Pictures in messages (src/media.rs): the common formats, JPEG XL, and blurhash placeholders.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+jxl-oxide = { version = "0.12", features = ["image"] }
+blurhash = "0.2"

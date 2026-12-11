@@ -1,0 +1,304 @@
+//! Attachments: what an event's media is (for the UI to lay out), fetching its picture
+//! (decrypted by the SDK in encrypted rooms, and kept in its media cache), saving it to a file,
+//! and uploading files with the details other clients use to show them well (size, type,
+//! dimensions, duration, a thumbnail and a blurhash).
+
+use matrix_sdk::Client;
+use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo, Thumbnail};
+use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
+use matrix_sdk::ruma::events::room::MediaSource;
+use matrix_sdk::ruma::events::room::message::MessageType;
+use matrix_sdk::ruma::events::sticker::StickerEventContent;
+use matrix_sdk::ruma::{OwnedEventId, UInt};
+use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource, Timeline};
+use std::time::Duration;
+use zeux_core::media::{self as zm, Picture};
+use zeux_core::{MediaInfo, MediaKind};
+
+/// An event's attachment, as the timeline has it.
+#[derive(Clone)]
+pub enum Content {
+    Msg(MessageType),
+    Sticker(StickerEventContent),
+}
+
+fn uint(v: Option<UInt>) -> u32 {
+    v.map(|x| u32::try_from(u64::from(x)).unwrap_or(0)).unwrap_or(0)
+}
+
+/// What the UI needs to lay an attachment out before it has it.
+pub fn info_of(c: &Content) -> Option<MediaInfo> {
+    match c {
+        Content::Msg(MessageType::Image(i)) => {
+            let inf = i.info.as_deref();
+            Some(MediaInfo {
+                kind: MediaKind::Image,
+                mime: inf.and_then(|x| x.mimetype.clone()).unwrap_or_default(),
+                width: uint(inf.and_then(|x| x.width)),
+                height: uint(inf.and_then(|x| x.height)),
+                duration_ms: 0,
+                blurhash: inf.and_then(|x| x.blurhash.clone()).unwrap_or_default(),
+                has_picture: true,
+            })
+        }
+        Content::Msg(MessageType::Video(v)) => {
+            let inf = v.info.as_deref();
+            Some(MediaInfo {
+                kind: MediaKind::Video,
+                mime: inf.and_then(|x| x.mimetype.clone()).unwrap_or_default(),
+                width: uint(inf.and_then(|x| x.width)),
+                height: uint(inf.and_then(|x| x.height)),
+                duration_ms: inf.and_then(|x| x.duration).map(|d| d.as_millis() as u64).unwrap_or(0),
+                blurhash: inf.and_then(|x| x.blurhash.clone()).unwrap_or_default(),
+                has_picture: inf.is_some_and(|x| x.thumbnail_source.is_some()),
+            })
+        }
+        Content::Msg(MessageType::Audio(a)) => {
+            let inf = a.info.as_deref();
+            Some(MediaInfo {
+                kind: MediaKind::Audio,
+                mime: inf.and_then(|x| x.mimetype.clone()).unwrap_or_default(),
+                duration_ms: inf.and_then(|x| x.duration).map(|d| d.as_millis() as u64).unwrap_or(0),
+                ..Default::default()
+            })
+        }
+        Content::Msg(MessageType::File(f)) => Some(MediaInfo {
+            kind: MediaKind::File,
+            mime: f.info.as_deref().and_then(|x| x.mimetype.clone()).unwrap_or_default(),
+            ..Default::default()
+        }),
+        Content::Sticker(s) => Some(MediaInfo {
+            kind: MediaKind::Sticker,
+            mime: s.info.mimetype.clone().unwrap_or_default(),
+            width: uint(s.info.width),
+            height: uint(s.info.height),
+            duration_ms: 0,
+            blurhash: s.info.blurhash.clone().unwrap_or_default(),
+            has_picture: true,
+        }),
+        _ => None,
+    }
+}
+
+/// The file itself.
+fn source(c: &Content) -> Option<MediaSource> {
+    Some(match c {
+        Content::Msg(MessageType::Image(i)) => i.source.clone(),
+        Content::Msg(MessageType::Video(v)) => v.source.clone(),
+        Content::Msg(MessageType::Audio(a)) => a.source.clone(),
+        Content::Msg(MessageType::File(f)) => f.source.clone(),
+        Content::Sticker(s) => s.source.clone().into(),
+        _ => return None,
+    })
+}
+
+/// Ways to get a picture of the attachment, the first to try first.
+fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestParameters> {
+    let file = |s: MediaSource| MediaRequestParameters { source: s, format: MediaFormat::File };
+    let scaled = |s: MediaSource| {
+        let side = UInt::from(max_side.clamp(96, 1600));
+        MediaRequestParameters { source: s, format: MediaFormat::Thumbnail(MediaThumbnailSettings::new(side, side)) }
+    };
+    match c {
+        Content::Msg(MessageType::Image(i)) => {
+            let inf = i.info.as_deref();
+            if full {
+                return vec![file(i.source.clone())];
+            }
+            let size = inf.and_then(|x| x.size).map(u64::from).unwrap_or(u64::MAX);
+            let mime = inf.and_then(|x| x.mimetype.as_deref()).unwrap_or("");
+            let animated = mime == "image/gif" || inf.and_then(|x| x.is_animated).unwrap_or(false);
+            let mut v = vec![];
+            // small ones (and those the server can't scale: JPEG XL, animations) as they are
+            let whole_first = size < 600_000 || mime == "image/jxl" || animated;
+            if whole_first {
+                v.push(file(i.source.clone()));
+            }
+            if let Some(t) = inf.and_then(|x| x.thumbnail_source.clone()) {
+                v.push(file(t));
+            }
+            if matches!(i.source, MediaSource::Plain(_)) {
+                v.push(scaled(i.source.clone()));
+            }
+            if !whole_first {
+                v.push(file(i.source.clone()));
+            }
+            v
+        }
+        Content::Msg(MessageType::Video(vd)) => vd.info.as_deref().and_then(|x| x.thumbnail_source.clone()).map(|t| vec![file(t)]).unwrap_or_default(),
+        Content::Sticker(s) => vec![file(s.source.clone().into())],
+        _ => vec![],
+    }
+}
+
+/// The attachment's picture, scaled to `max_side` (the timeline) or whole (the viewer).
+/// `Ok(None)`: it has none (a video without a poster).
+pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) -> Result<Option<Picture>, String> {
+    let mut last = String::new();
+    for req in picture_requests(c, full, max_side) {
+        // the timeline's pictures stay in the SDK's media cache; the viewer's big ones don't
+        let cache = !full;
+        match client.media().get_media_content(&req, cache).await {
+            Ok(bytes) => {
+                let side = if full { 4096 } else { max_side };
+                match tokio::task::spawn_blocking(move || zm::decode(&bytes, side)).await {
+                    Ok(Ok(p)) => return Ok(Some(p)),
+                    Ok(Err(e)) => last = format!("can't show it: {e}"),
+                    Err(e) => last = e.to_string(),
+                }
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    if last.is_empty() { Ok(None) } else { Err(last) }
+}
+
+/// Downloads the attachment (decrypted) to `path`.
+pub async fn save(client: &Client, c: &Content, path: &str) -> Result<(), String> {
+    let src = source(c).ok_or("nothing to save")?;
+    let bytes = client.media().get_media_content(&MediaRequestParameters { source: src, format: MediaFormat::File }, false).await.map_err(|e| e.to_string())?;
+    tokio::fs::write(path, bytes).await.map_err(|e| e.to_string())
+}
+
+/// Video facts from an MP4 / MOV's header: (width, height, duration).
+fn mp4_facts(bytes: &[u8]) -> Option<(u32, u32, Duration)> {
+    let mut cur = std::io::Cursor::new(bytes);
+    let ctx = mp4parse::read_mp4(&mut cur).ok()?;
+    let track = ctx.tracks.iter().find(|t| t.track_type == mp4parse::TrackType::Video)?;
+    let (w, h) = track.tkhd.as_ref().map(|t| (t.width >> 16, t.height >> 16))?;
+    let dur = match (track.duration, track.timescale) {
+        (Some(d), Some(ts)) if ts.0 > 0 => Duration::from_secs_f64(d.0 as f64 / ts.0 as f64),
+        _ => Duration::ZERO,
+    };
+    Some((w, h, dur))
+}
+
+/// What a file to upload is, and the details for its event.
+pub struct Upload {
+    pub mime: String,
+    pub info: AttachmentInfo,
+    pub thumbnail: Option<Thumbnail>,
+    #[allow(dead_code)]
+    pub kind: MediaKind,
+}
+
+/// Works out the type, size, dimensions, thumbnail and blurhash of a file to upload.
+pub fn prepare(bytes: &[u8], name: &str) -> Upload {
+    let mime = zm::sniff(bytes).map(str::to_string).unwrap_or_else(|| zm::mime_of_name(name).to_string());
+    let size = UInt::try_from(bytes.len() as u64).ok();
+    let mut thumbnail = None;
+    let (kind, info) = if zm::can_decode(&mime) {
+        match zm::image_facts(bytes) {
+            Ok(f) => {
+                if let Some((data, w, h)) = f.thumbnail {
+                    let tsize = UInt::try_from(data.len() as u64).unwrap_or_default();
+                    thumbnail = Some(Thumbnail { data, content_type: mime::IMAGE_JPEG, width: UInt::from(w), height: UInt::from(h), size: tsize });
+                }
+                let info = BaseImageInfo {
+                    width: Some(UInt::from(f.width)),
+                    height: Some(UInt::from(f.height)),
+                    size,
+                    blurhash: (!f.blurhash.is_empty()).then_some(f.blurhash),
+                    is_animated: Some(mime == "image/gif" && is_animated_gif(bytes)),
+                };
+                (MediaKind::Image, AttachmentInfo::Image(info))
+            }
+            Err(_) => (MediaKind::Image, AttachmentInfo::Image(BaseImageInfo { size, ..Default::default() })),
+        }
+    } else if mime.starts_with("image/") {
+        // AVIF, HEIC, SVG…: other clients may show them; no thumbnail from here
+        (MediaKind::Image, AttachmentInfo::Image(BaseImageInfo { size, ..Default::default() }))
+    } else if mime.starts_with("video/") {
+        let mut facts = if mime == "video/mp4" || mime == "video/quicktime" { mp4_facts(bytes) } else { None };
+        // a poster frame, when ffmpeg is installed: other clients show it before playing
+        let mut blurhash = None;
+        if let Some(jpeg) = poster(bytes) {
+            if let Ok(f) = zm::image_facts(&jpeg) {
+                if facts.is_none() {
+                    facts = Some((f.width, f.height, Duration::ZERO));
+                }
+                blurhash = (!f.blurhash.is_empty()).then_some(f.blurhash);
+                let tsize = UInt::try_from(jpeg.len() as u64).unwrap_or_default();
+                thumbnail = Some(Thumbnail { data: jpeg, content_type: mime::IMAGE_JPEG, width: UInt::from(f.width), height: UInt::from(f.height), size: tsize });
+            }
+        }
+        let info = BaseVideoInfo {
+            width: facts.map(|f| UInt::from(f.0)),
+            height: facts.map(|f| UInt::from(f.1)),
+            duration: facts.map(|f| f.2).filter(|d| !d.is_zero()),
+            size,
+            blurhash,
+            ..Default::default()
+        };
+        (MediaKind::Video, AttachmentInfo::Video(info))
+    } else if mime.starts_with("audio/") {
+        (MediaKind::Audio, AttachmentInfo::Audio(BaseAudioInfo { size, ..Default::default() }))
+    } else {
+        (MediaKind::File, AttachmentInfo::File(BaseFileInfo { size }))
+    };
+    Upload { mime, info, thumbnail, kind }
+}
+
+/// A frame from early in a video, as a JPEG at most 800 px wide, if ffmpeg is on the PATH.
+fn poster(bytes: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("zeux-poster-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).ok()?;
+    let input = dir.join("in");
+    std::fs::File::create(&input).ok()?.write_all(bytes).ok()?;
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-loglevel", "error", "-ss", "0.5", "-i"])
+        .arg(&input)
+        .args(["-frames:v", "1", "-vf", "scale='min(800,iw)':-2", "-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", "4", "-"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // no console window flashing up
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok();
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = out?;
+    (out.status.success() && zm::sniff(&out.stdout) == Some("image/jpeg")).then_some(out.stdout)
+}
+
+fn is_animated_gif(b: &[u8]) -> bool {
+    // more than one image descriptor after a graphic control extension
+    b.windows(3).filter(|w| *w == [0x00, 0x21, 0xF9]).count() > 1
+}
+
+/// Uploads a file to the room on screen, through the timeline's send queue (it shows at once
+/// and survives a restart).
+pub async fn send_file(t: &Timeline, path: &str, reply_to: Option<OwnedEventId>) -> Result<(), String> {
+    let bytes = tokio::fs::read(path).await.map_err(|e| format!("can't read {path}: {e}"))?;
+    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let (bytes, up) = tokio::task::spawn_blocking(move || {
+        let up = prepare(&bytes, &name);
+        (bytes, (up, name))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let (up, name) = up;
+    let config = AttachmentConfig { info: Some(up.info), thumbnail: up.thumbnail, in_reply_to: reply_to, ..Default::default() };
+    let mime: mime::Mime = up.mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+    t.send_attachment(AttachmentSource::Data { bytes, filename: name }, mime, config).use_send_queue().await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepares_files() {
+        let u = prepare(b"%PDF-1.7 ...", "notes.pdf");
+        assert_eq!(u.mime, "application/pdf");
+        assert_eq!(u.kind, MediaKind::File);
+        let u = prepare(b"\x00\x00\x00\x18ftypmp42 broken", "clip.mp4");
+        assert_eq!(u.kind, MediaKind::Video);
+        let u = prepare(b"whatever", "song.mp3");
+        assert_eq!(u.kind, MediaKind::Audio);
+    }
+}

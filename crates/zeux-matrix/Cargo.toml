@@ -14,3 +14,6 @@ futures-util = "0.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.4"
+mime = "0.3"
+# Width, height and length of MP4 / MOV uploads (Firefox's parser).
+mp4parse = "0.17"

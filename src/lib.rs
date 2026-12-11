@@ -217,6 +217,7 @@ fn refresh_channel_rows(app: &App) {
 
 fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
     app.fill_images(&mut v);
+    backend::fill_pictures(&mut v);
     app.messages.set_vec(v);
     st(ui).set_messages(ModelRc::from(app.messages.clone()));
     features::messages_changed(app, ui);
@@ -1766,6 +1767,19 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_account_action(|a, t| backend::account_action(&a, &t));
     s.on_pick_file(|save, name| backend::pick_file(save, &name).into());
     s.on_start_chat(|t| with_app(|app, ui| backend::start_chat(app, ui, &t)));
+    s.on_attach(|| with_app(backend::attach));
+    s.on_save_media(|i| {
+        with_app(|app, ui| {
+            if !backend::save_media(app, ui, i.max(0) as usize, false) {
+                features::toast(ui, "That's a demo file");
+            }
+        })
+    });
+    s.on_open_media(|i| {
+        with_app(|app, ui| {
+            backend::save_media(app, ui, i.max(0) as usize, true);
+        })
+    });
     s.on_login_server_of(|u| backend::server_of_user(&u).into());
     s.on_login_preview(|u, hs| backend::login_preview(&u, &hs).into());
     s.on_add_account(|protocol, handle| {
