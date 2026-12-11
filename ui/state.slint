@@ -720,6 +720,9 @@ export global AppState {
     in-out property <bool> e2ee-identity;
     // what the dialog asks for ("recover", "export-keys", "sign-out"…) and its text field
     callback account-action(string, string);
+    // The open chat's account can't read encrypted history yet (this session isn't verified).
+    in-out property <bool> chat-unverified;
+    callback verify-session();
     // "+" by Direct messages: start a DM (@user:server) or join a room (#alias:server)
     in-out property <bool> show-new-chat;
     in-out property <string> new-chat-error;

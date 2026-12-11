@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Member, GifItem, VimMark, PendingFile } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button } from "components.slint";
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -1210,6 +1210,36 @@ export component ChatPanel inherits Glass {
                 SkeletonRow { w1: 90px; w2: 300px; image: true; }
                 SkeletonRow { w1: 140px; w2: 520px; }
                 SkeletonRow { w1: 80px; w2: 260px; }
+            }
+            if AppState.chat-unverified: Rectangle {
+                x: 12px;
+                y: 10px;
+                width: parent.width - 24px;
+                height: 44px;
+                border-radius: Theme.r-md;
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: Theme.warning.with-alpha(0.55);
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    alignment: stretch;
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        text: "🔒 This session isn't verified, so encrypted messages can stay locked.";
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                    }
+                    Button {
+                        text: "Verify…";
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.verify-session(); }
+                    }
+                }
             }
         }
         // typing + composer

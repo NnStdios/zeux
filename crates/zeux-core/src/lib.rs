@@ -259,6 +259,8 @@ pub struct E2eeStatus {
 pub enum E2eeStep {
     /// Nothing going on: just the status.
     Idle,
+    /// The status changed; whatever the dialog shows stays.
+    Status,
     /// A fresh account: offer to make a recovery key.
     Setup,
     /// This device isn't verified yet: recovery key or another session.

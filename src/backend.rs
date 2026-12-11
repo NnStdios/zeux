@@ -1358,6 +1358,7 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
         n.reply_event = None;
     });
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    unverified_banner(ui);
     true
 }
 
@@ -1370,6 +1371,7 @@ pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
     }
     with_net(|n| n.open = Some(key.clone()));
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    unverified_banner(ui);
     true
 }
 
@@ -1532,6 +1534,19 @@ pub fn account_open(app: &mut App, ui: &AppWindow, i: usize) {
     }
 }
 
+/// Shows the "not verified" bar over the open chat when its account can't read its history.
+fn unverified_banner(ui: &AppWindow) {
+    let v = with_net(|n| n.open.as_ref().and_then(|(a, _)| n.e2ee.get(a)).map(|s| s.identity && !s.verified)).flatten().unwrap_or(false);
+    st(ui).set_chat_unverified(v);
+}
+
+/// The bar's "Verify…": the open chat's account, at the verify step.
+pub fn verify_session(app: &mut App, ui: &AppWindow) {
+    let Some(i) = with_net(|n| n.open.as_ref().and_then(|(a, _)| n.accounts.iter().position(|x| &x.id == a))).flatten() else { return };
+    account_open(app, ui, i);
+    st(ui).set_e2ee_step("verify".into());
+}
+
 fn set_status(ui: &AppWindow, st0: &core::E2eeStatus) {
     let s = st(ui);
     s.set_e2ee_verified(st0.verified);
@@ -1541,8 +1556,15 @@ fn set_status(ui: &AppWindow, st0: &core::E2eeStatus) {
 
 fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2eeStep) {
     with_net(|n| n.e2ee.insert(account.to_string(), status.clone()));
+    unverified_banner(ui);
     let s = st(ui);
     let shown = with_net(|n| n.dialog.as_deref() == Some(account)).unwrap_or(false) && s.get_show_account();
+    if matches!(step, E2eeStep::Status) {
+        if shown {
+            set_status(ui, &status);
+        }
+        return;
+    }
     // these need the user: open the dialog for them
     let wants_user = matches!(step, E2eeStep::Setup | E2eeStep::Verify | E2eeStep::Incoming(_) | E2eeStep::Sas(_) | E2eeStep::Key(_));
     if !shown && !wants_user {
@@ -1559,7 +1581,7 @@ fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2e
     }
     set_status(ui, &status);
     let (name, text, emojis): (&str, String, Vec<SharedString>) = match step {
-        E2eeStep::Idle => ("idle", String::new(), vec![]),
+        E2eeStep::Idle | E2eeStep::Status => ("idle", String::new(), vec![]),
         E2eeStep::Setup => ("setup", String::new(), vec![]),
         E2eeStep::Verify => ("verify", String::new(), vec![]),
         E2eeStep::Key(k) => ("key", k, vec![]),

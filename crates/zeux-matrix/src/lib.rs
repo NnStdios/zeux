@@ -190,6 +190,27 @@ struct Open {
     /// in a mutex only to make `Account` Sync; never locked (`get_mut`)
     stream: std::sync::Mutex<DiffStream>,
     shown: Vec<MessageInfo>,
+    /// Megolm sessions of unreadable messages we already asked about (key backup, retry).
+    retried: HashSet<String>,
+}
+
+/// The megolm sessions of the timeline's unreadable messages.
+fn utd_sessions(items: &Vector<Arc<TimelineItem>>) -> Vec<String> {
+    use matrix_sdk_ui::timeline::EncryptedMessage;
+    let mut v: Vec<String> = items
+        .iter()
+        .filter_map(|i| i.as_event())
+        .filter_map(|e| match e.content() {
+            TimelineItemContent::MsgLike(ml) => match &ml.kind {
+                MsgLikeKind::UnableToDecrypt(EncryptedMessage::MegolmV1AesSha2 { session_id, .. }) => Some(session_id.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 struct Account {
@@ -247,6 +268,11 @@ impl Account {
                 }
             }
         });
+        // keys may have become reachable: verified, recovery on, backup on
+        let enc = self.client.encryption();
+        let mut verified_st = enc.verification_state();
+        let mut recovery_st = Box::pin(enc.recovery().state_stream());
+        let mut backup_st = Box::pin(enc.backups().state_stream());
         let mut failures = 0u32;
         let (fetched_tx, mut fetched_rx) = mpsc::unbounded_channel::<String>();
         {
@@ -284,7 +310,9 @@ impl Account {
                                 tokio::spawn(async move {
                                     c.encryption().wait_for_e2ee_initialization_tasks().await;
                                     let st = e2ee::status(&c).await;
-                                    let what = if onboarding && st.identity && !st.verified {
+                                    // not verified: ask on every start, not only right after signing in,
+                                    // or the history stays unreadable with no way to fix it
+                                    let what = if st.identity && !st.verified {
                                         "e2ee:verify"
                                     } else if onboarding && st.verified && !st.recovery {
                                         "e2ee:setup"
@@ -323,10 +351,7 @@ impl Account {
                         self.note = format!("{} · keys recovered", self.note);
                         self.announce();
                         self.ctx.notice("Matrix: encryption keys recovered");
-                        if let Some(o) = &self.open {
-                            let t = o.timeline.clone();
-                            tokio::spawn(async move { t.retry_decryption(Vec::<String>::new()).await });
-                        }
+                        self.retry_all();
                     } else if let Some(n) = msg.strip_prefix("notice:") {
                         self.ctx.notice(n);
                     } else if let Some(w) = msg.strip_prefix("e2ee:") {
@@ -335,6 +360,9 @@ impl Account {
                         e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, step).await;
                     }
                 }
+                Some(_) = verified_st.next() => self.keys_changed().await,
+                Some(_) = recovery_st.next() => self.keys_changed().await,
+                Some(Ok(_)) = backup_st.next() => self.keys_changed().await,
                 Some(req) = req_rx.recv() => {
                     let dev = req.other_user_id().to_string();
                     let text = if req.is_self_verification() { "Another of your sessions wants to verify this one.".to_string() } else { format!("{dev} wants to verify you.") };
@@ -484,6 +512,14 @@ impl Account {
         }
     }
 
+    /// Verification, recovery or the key backup changed: tell the UI, read what's readable now.
+    async fn keys_changed(&mut self) {
+        self.note_e2ee().await;
+        let st = e2ee::status(&self.client).await;
+        self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status });
+        self.retry_all();
+    }
+
     /// "E2EE · device X · verified · recovery on" in Settings → Accounts.
     async fn note_e2ee(&mut self) {
         let st = e2ee::status(&self.client).await;
@@ -537,13 +573,10 @@ impl Account {
             E2eeAction::Recover(key) => {
                 spawn_step(step(E2eeStep::Waiting("Checking the recovery key…".into()))).await;
                 let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
-                let t = self.open.as_ref().map(|o| o.timeline.clone());
                 tokio::spawn(async move {
                     let s = match c.encryption().recovery().recover(key.trim()).await {
+                        // the recovery state stream retries the unreadable messages
                         Ok(()) => {
-                            if let Some(t) = t {
-                                t.retry_decryption(Vec::<String>::new()).await;
-                            }
                             E2eeStep::Done("Recovered: this session is verified and can read your history".into())
                         }
                         Err(e) => E2eeStep::Error(format!("That recovery key didn't work: {e}")),
@@ -598,13 +631,10 @@ impl Account {
             }
             E2eeAction::ImportKeys { path, passphrase } => {
                 let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
-                let t = self.open.as_ref().map(|o| o.timeline.clone());
                 tokio::spawn(async move {
+                    // imported keys reach the timeline on their own (the SDK redecrypts)
                     let s = match c.encryption().import_room_keys(std::path::PathBuf::from(&path), &passphrase).await {
                         Ok(r) => {
-                            if let Some(t) = t {
-                                t.retry_decryption(Vec::<String>::new()).await;
-                            }
                             E2eeStep::Done(format!("Imported {} of {} room keys", r.imported_count, r.total_count))
                         }
                         Err(e) => E2eeStep::Error(format!("Import failed: {e}")),
@@ -659,7 +689,7 @@ impl Account {
             }
         };
         let (items, stream) = timeline.subscribe().await;
-        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![] };
+        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], retried: HashSet::new() };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -697,6 +727,28 @@ impl Account {
         }
         o.shown = messages.clone();
         self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: o.room.to_string(), messages, at_start });
+        // unreadable messages: try again, which also asks the key backup for their keys
+        // (a key that arrives later is used by the SDK on its own)
+        let fresh: Vec<String> = utd_sessions(&o.items).into_iter().filter(|s| !o.retried.contains(s)).collect();
+        if !fresh.is_empty() {
+            o.retried.extend(fresh.iter().cloned());
+            let t = o.timeline.clone();
+            tokio::spawn(async move { t.retry_decryption(fresh).await });
+        }
+    }
+
+    /// The keys may be there now (recovery, verification, backup): try every unreadable
+    /// message of the open room again.
+    fn retry_all(&mut self) {
+        let Some(mut o) = self.open.take() else { return };
+        o.retried.clear();
+        let ids = utd_sessions(&o.items);
+        if !ids.is_empty() {
+            o.retried.extend(ids.iter().cloned());
+            let t = o.timeline.clone();
+            tokio::spawn(async move { t.retry_decryption(ids).await });
+        }
+        self.open = Some(o);
     }
 
     async fn publish_members(&self, room: &Room) {

@@ -1773,6 +1773,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_connect_account(|p, server, user, password, extra| backend::connect(&p, &server, &user, &password, &extra));
     s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, i as usize)));
     s.on_account_action(|a, t| backend::account_action(&a, &t));
+    s.on_verify_session(|| with_app(|app, ui| backend::verify_session(app, ui)));
     s.on_pick_file(|save, name| backend::pick_file(save, &name).into());
     s.on_start_chat(|t| with_app(|app, ui| backend::start_chat(app, ui, &t)));
     s.on_attach(|| with_app(backend::attach));
