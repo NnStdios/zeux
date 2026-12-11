@@ -128,6 +128,67 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Result<Picture, String> {
     Ok(Picture::from(fit(load(bytes)?, max_side)))
 }
 
+/// An animation's frames, as the timeline shows them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation {
+    pub frames: Vec<Picture>,
+    /// How long each frame shows (the average of the file's own delays).
+    pub frame_ms: u32,
+}
+
+/// How much one animation's frames may take, decoded.
+const ANIMATION_BUDGET: usize = 24 << 20;
+
+/// A GIF's or an animated WebP's frames, scaled to `max_side`; `None` if it isn't animated.
+/// Frames are dropped evenly (each kept one showing longer) to stay within a memory budget.
+pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
+    use image::AnimationDecoder;
+    let frames: Box<dyn Iterator<Item = image::ImageResult<image::Frame>>> = match sniff(bytes)? {
+        "image/gif" => Box::new(image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames()),
+        "image/webp" => {
+            let d = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            if !d.has_animation() {
+                return None;
+            }
+            Box::new(d.into_frames())
+        }
+        _ => return None,
+    };
+    let mut kept: Vec<Picture> = Vec::new();
+    let mut total_ms: u64 = 0;
+    let mut bytes_used = 0usize;
+    // keep every `step`-th frame; doubled whenever the frames kept so far are over the budget
+    let mut step = 1usize;
+    for (i, f) in frames.take(1000).enumerate() {
+        let f = f.ok()?;
+        let (n, d) = f.delay().numer_denom_ms();
+        // browsers show "0" and tiny delays as 100 ms
+        let ms = if d == 0 { 100 } else { (n / d).max(20) };
+        total_ms += if ms <= 10 { 100 } else { ms as u64 };
+        if i % step != 0 {
+            continue;
+        }
+        let p = Picture::from(fit(DynamicImage::ImageRgba8(f.into_buffer()), max_side));
+        bytes_used += p.rgba.len();
+        kept.push(p);
+        while bytes_used > ANIMATION_BUDGET && kept.len() > 2 {
+            // drop every other frame kept so far
+            let mut j = 0;
+            kept.retain(|_| {
+                j += 1;
+                j % 2 == 1
+            });
+            step *= 2;
+            bytes_used = kept.iter().map(|p| p.rgba.len()).sum();
+        }
+    }
+    if kept.len() < 2 {
+        return None;
+    }
+    let frame_ms = (total_ms / kept.len() as u64).clamp(20, 2000) as u32;
+    Some(Animation { frames: kept, frame_ms })
+}
+
 /// A blurhash as a small picture with the given aspect, for while the real one loads.
 pub fn blurhash(hash: &str, width: u32, height: u32) -> Option<Picture> {
     if hash.is_empty() {
@@ -198,5 +259,24 @@ mod tests {
         assert_eq!((tw, th), (800, 400));
         assert_eq!(sniff(&t), Some("image/jpeg"));
         assert!(blurhash(&f.blurhash, 1000, 500).is_some());
+    }
+
+    #[test]
+    fn animations() {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        let mut out = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut out);
+            enc.set_repeat(Repeat::Infinite).unwrap();
+            for k in 0..6u8 {
+                let img = image::RgbaImage::from_fn(40, 20, |x, _| image::Rgba([k * 40, x as u8 * 6, 0, 255]));
+                enc.encode_frame(image::Frame::from_parts(img, 0, 0, image::Delay::from_numer_denom_ms(80, 1))).unwrap();
+            }
+        }
+        let a = decode_animation(&out, 20).unwrap();
+        assert_eq!(a.frames.len(), 6);
+        assert_eq!((a.frames[0].width, a.frames[0].height), (20, 10));
+        assert_eq!(a.frame_ms, 80);
+        assert!(decode_animation(&png(4, 4), 20).is_none());
     }
 }

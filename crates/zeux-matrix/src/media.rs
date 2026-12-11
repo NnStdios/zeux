@@ -131,9 +131,10 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
     }
 }
 
-/// The attachment's picture, scaled to `max_side` (the timeline) or whole (the viewer).
-/// `Ok(None)`: it has none (a video without a poster).
-pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) -> Result<Option<Picture>, String> {
+/// The attachment's picture, scaled to `max_side` (the timeline) or whole (the viewer), and
+/// for the timeline its frames if it is animated. `Ok(None)`: it has none (a video without a
+/// poster).
+pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) -> Result<Option<(Picture, Option<zm::Animation>)>, String> {
     let mut last = String::new();
     for req in picture_requests(c, full, max_side) {
         // the timeline's pictures stay in the SDK's media cache; the viewer's big ones don't
@@ -141,7 +142,15 @@ pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) ->
         match client.media().get_media_content(&req, cache).await {
             Ok(bytes) => {
                 let side = if full { 4096 } else { max_side };
-                match tokio::task::spawn_blocking(move || zm::decode(&bytes, side)).await {
+                let r = tokio::task::spawn_blocking(move || {
+                    let anim = if full { None } else { zm::decode_animation(&bytes, side) };
+                    match anim {
+                        Some(a) => Ok((a.frames[0].clone(), Some(a))),
+                        None => zm::decode(&bytes, side).map(|p| (p, None)),
+                    }
+                })
+                .await;
+                match r {
                     Ok(Ok(p)) => return Ok(Some(p)),
                     Ok(Err(e)) => last = format!("can't show it: {e}"),
                     Err(e) => last = e.to_string(),

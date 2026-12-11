@@ -428,18 +428,19 @@ impl Account {
             }
             AccountCommand::Media { room, event, full, max_side } => {
                 let Some(c) = self.content_of(&room, &event) else {
-                    self.ctx.send(Event::Media { account: self.ctx.id.clone(), event, full, picture: None, error: "not in the open room".into() });
+                    self.ctx.send(Event::Media { account: self.ctx.id.clone(), event, full, picture: None, animation: None, error: "not in the open room".into() });
                     return;
                 };
                 let (client, ev, id, sem) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
                 tokio::spawn(async move {
                     let _turn = sem.acquire().await;
                     let r = media::picture(&client, &c, full, max_side).await;
-                    let (picture, error) = match r {
-                        Ok(p) => (p, String::new()),
-                        Err(e) => (None, short_err(&e)),
+                    let (picture, animation, error) = match r {
+                        Ok(Some((p, a))) => (Some(p), a, String::new()),
+                        Ok(None) => (None, None, String::new()),
+                        Err(e) => (None, None, short_err(&e)),
                     };
-                    ev.send(Event::Media { account: id, event, full, picture, error });
+                    ev.send(Event::Media { account: id, event, full, picture, animation, error });
                 });
             }
             AccountCommand::SaveMedia { room, event, path, open } => {

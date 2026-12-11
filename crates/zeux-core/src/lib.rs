@@ -238,7 +238,7 @@ pub enum Event {
     ChatFailed { account: String, error: String },
     /// The picture of a message's attachment (`full`: the whole image, for the viewer; else
     /// the size the timeline shows). `None`: it couldn't be had (`error` says why).
-    Media { account: String, event: String, full: bool, picture: Option<media::Picture>, error: String },
+    Media { account: String, event: String, full: bool, picture: Option<media::Picture>, animation: Option<media::Animation>, error: String },
     /// An attachment was saved to a file or opened (or that failed).
     Saved { account: String, text: String },
     /// A link's preview (`None`: the page has none).

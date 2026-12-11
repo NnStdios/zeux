@@ -48,6 +48,15 @@ struct Net {
     /// A chat the user started: open it once it shows up in the sidebar.
     pending_open: Option<(String, String)>,
     pics: Pics,
+    /// Files waiting in a chat's composer, sent with the next Enter: by (account, room).
+    pending: HashMap<(String, String), Vec<PendingUpload>>,
+}
+
+struct PendingUpload {
+    path: String,
+    name: String,
+    size: String,
+    thumb: Option<Image>,
 }
 
 /// How much the timeline's pictures may take (decoded, in RAM) before the oldest go.
@@ -58,6 +67,8 @@ const PIC_BUDGET: usize = 96 << 20;
 struct Pics {
     /// as the timeline shows them, newest last in `order`
     thumbs: HashMap<String, Image>,
+    /// animated ones' frames and how long each shows
+    anims: HashMap<String, (ModelRc<Image>, i32)>,
     order: VecDeque<String>,
     bytes: usize,
     blurs: HashMap<String, Image>,
@@ -101,16 +112,30 @@ fn fill_preview(x: &mut Message, pics: &Pics) {
 }
 
 impl Pics {
-    fn keep(&mut self, id: &str, img: Image, bytes: usize) {
+    fn keep(&mut self, id: &str, img: Image, anim: Option<(ModelRc<Image>, i32)>) {
+        let px = |i: &Image| {
+            let s = i.size();
+            (s.width * s.height * 4) as usize
+        };
+        let mut bytes = px(&img);
+        if let Some((f, _)) = &anim {
+            bytes += f.iter().map(|i| px(&i)).sum::<usize>();
+        }
         if self.thumbs.insert(id.to_string(), img).is_none() {
             self.order.push_back(id.to_string());
             self.bytes += bytes;
         }
+        if let Some(a) = anim {
+            self.anims.insert(id.to_string(), a);
+        }
         while self.bytes > PIC_BUDGET && self.order.len() > 1 {
             let Some(old) = self.order.pop_front() else { break };
             if let Some(i) = self.thumbs.remove(&old) {
-                let s = i.size();
-                self.bytes = self.bytes.saturating_sub((s.width * s.height * 4) as usize);
+                let mut b = px(&i);
+                if let Some((f, _)) = self.anims.remove(&old) {
+                    b += f.iter().map(|i| px(&i)).sum::<usize>();
+                }
+                self.bytes = self.bytes.saturating_sub(b);
                 // asked again if it shows up again
                 self.asked.remove(&old);
             }
@@ -210,6 +235,7 @@ pub fn start(app: &mut App) {
             switch_on_login: false,
             pending_open: None,
             pics: Pics::default(),
+            pending: HashMap::new(),
         })
     });
     if saved > 0 || !DEMO || app.profiles.is_empty() {
@@ -348,7 +374,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_new_chat_busy(false);
                 s.set_new_chat_error(error.into());
             }
-            Event::Media { event, full, picture, error, .. } => media_in(app, ui, &event, full, picture, &error),
+            Event::Media { event, full, picture, animation, error, .. } => media_in(app, ui, &event, full, picture, animation, &error),
             Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
             Event::Saved { text, .. } => {
                 if !text.is_empty() {
@@ -768,6 +794,10 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
     if let Some(img) = pics.thumbs.get(&m.id) {
         x.image = img.clone();
         x.image_ready = true;
+        if let Some((f, ms)) = pics.anims.get(&m.id) {
+            x.frames = f.clone();
+            x.frame_ms = *ms;
+        }
     } else if !md.blurhash.is_empty() {
         if !pics.blurs.contains_key(&m.id) {
             if let Some(p) = core::media::blurhash(&md.blurhash, md.width, md.height) {
@@ -858,7 +888,7 @@ pub fn open_link(url: &str) {
 }
 
 /// A picture came (or couldn't be had).
-fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Option<core::media::Picture>, error: &str) {
+fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Option<core::media::Picture>, animation: Option<core::media::Animation>, error: &str) {
     let s = st(ui);
     if full {
         let waiting = with_net(|n| n.pics.viewer.as_deref() == Some(event)).unwrap_or(false);
@@ -872,8 +902,9 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         return;
     }
     let img = picture.as_ref().map(to_image);
-    with_net(|n| match (&img, &picture) {
-        (Some(i), Some(p)) => n.pics.keep(event, i.clone(), (p.width * p.height * 4) as usize),
+    let anim = animation.map(|a| (model(a.frames.iter().map(to_image).collect::<Vec<Image>>()), a.frame_ms as i32));
+    with_net(|n| match &img {
+        Some(i) => n.pics.keep(event, i.clone(), anim.clone()),
         _ if error == "not in the open room" => {
             n.pics.asked.remove(event);
         }
@@ -891,6 +922,10 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             Some(im) => {
                 m.image = im.clone();
                 m.image_ready = true;
+                if let Some((f, ms)) = &anim {
+                    m.frames = f.clone();
+                    m.frame_ms = *ms;
+                }
             }
             None if m.media_kind == "video" => {}
             None if !error.is_empty() && error != "not in the open room" => {
@@ -903,6 +938,7 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         }
         app.messages.set_row_data(i, m);
     }
+    animate(app, ui);
 }
 
 /// Fills in the pictures a list of messages has by now (a cached chat shown again).
@@ -913,7 +949,38 @@ pub fn fill_pictures(v: &mut [Message]) {
                 m.image = i.clone();
                 m.image_ready = true;
             }
+            if let Some((f, ms)) = n.pics.anims.get(m.id.as_str()) {
+                m.frames = f.clone();
+                m.frame_ms = *ms;
+            }
         }
+    });
+}
+
+thread_local! {
+    static ANIM: (Timer, std::cell::Cell<Option<std::time::Instant>>) = (Timer::default(), std::cell::Cell::new(None));
+}
+
+/// Runs the clock animated pictures play by while the chat on screen has one.
+pub fn animate(app: &App, ui: &AppWindow) {
+    let any = app.messages.iter().any(|m| m.frames.row_count() > 1);
+    let weak = ui.as_weak();
+    ANIM.with(|(t, start)| {
+        if !any {
+            t.stop();
+            return;
+        }
+        if t.running() {
+            return;
+        }
+        let t0 = start.get().unwrap_or_else(std::time::Instant::now);
+        start.set(Some(t0));
+        t.start(TimerMode::Repeated, Duration::from_millis(33), move || {
+            if let Some(ui) = weak.upgrade() {
+                let ms = (t0.elapsed().as_millis() % (i32::MAX as u128)) as i32;
+                st(&ui).set_anim_ms(ms);
+            }
+        });
     });
 }
 
@@ -989,25 +1056,133 @@ fn pick_files() -> Vec<String> {
     d.pick_files().unwrap_or_default().into_iter().map(|p| p.display().to_string()).collect()
 }
 
-/// The composer's +: upload files to the chat on screen.
-pub fn attach(app: &mut App, ui: &AppWindow) {
+/// The chat on screen, if files can be sent to it (a Matrix room or DM); else says why.
+fn upload_target(app: &App, ui: &AppWindow) -> Option<(String, String)> {
     let Some((account, room)) = open_key(app) else {
         toast(ui, "Open a Matrix room or DM to send files");
-        return;
+        return None;
     };
     if with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten() != Some("matrix") {
         toast(ui, "Files go to Matrix rooms (Mumble has no file sharing)");
-        return;
+        return None;
     }
-    let files = pick_files();
-    let reply = if st(ui).get_reply_to().is_empty() { None } else { with_net(|n| n.reply_event.clone()).flatten() };
-    for path in files {
-        let big = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if big > 100 << 20 {
-            toast(ui, &format!("{} is over 100 MB; most servers won't take it", std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
-        }
-        account_cmd(&account, AccountCommand::SendFile { room: room.clone(), path, reply_to: reply.clone().filter(|r| r.starts_with('$')) });
+    Some((account, room))
+}
+
+fn size_text(b: u64) -> String {
+    match b {
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1 << 20 => format!("{:.0} KB", b as f64 / 1024.0),
+        b => format!("{:.1} MB", b as f64 / 1048576.0),
     }
+}
+
+/// Puts a file in the chat's composer, to go with the next Enter; pictures get a thumbnail.
+fn add_pending(ui: &AppWindow, key: (String, String), path: String) {
+    let p = std::path::Path::new(&path);
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+    let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    if len > 100 << 20 {
+        toast(ui, &format!("{name} is over 100 MB; most servers won't take it"));
+    }
+    with_net(|n| n.pending.entry(key.clone()).or_default().push(PendingUpload { path: path.clone(), name: name.clone(), size: size_text(len), thumb: None }));
+    // the thumbnail, off the UI thread
+    if len < 40 << 20 && core::media::can_decode(core::media::mime_of_name(&name)) {
+        std::thread::spawn(move || {
+            let Ok(bytes) = std::fs::read(&path) else { return };
+            let Ok(pic) = core::media::decode(&bytes, 192) else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                with_net(|n| {
+                    if let Some(f) = n.pending.get_mut(&key).and_then(|v| v.iter_mut().find(|f| f.path == path)) {
+                        f.thumb = Some(to_image(&pic));
+                    }
+                });
+                // the app may be busy (a dialog's own event loop): then the next refresh shows it
+                APP.with(|a| {
+                    if let Ok(mut a) = a.try_borrow_mut() {
+                        if let Some(app) = a.as_mut() {
+                            show_pending(app, &crate::ui());
+                        }
+                    }
+                });
+            });
+        });
+    }
+}
+
+/// The open chat's waiting files, in the composer.
+pub fn show_pending(app: &App, ui: &AppWindow) {
+    let key = open_key(app);
+    let v: Vec<PendingFile> = with_net(|n| {
+        key.and_then(|k| n.pending.get(&k))
+            .map(|v| {
+                v.iter()
+                    .map(|f| PendingFile { name: f.name.clone().into(), size: f.size.clone().into(), thumb: f.thumb.clone().unwrap_or_default(), has_thumb: f.thumb.is_some() })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+    .unwrap_or_default();
+    st(ui).set_pending_files(model(v));
+}
+
+/// The composer's +: files to send with the next Enter.
+pub fn attach(app: &mut App, ui: &AppWindow) {
+    let Some(key) = upload_target(app, ui) else { return };
+    for path in pick_files() {
+        add_pending(ui, key.clone(), path);
+    }
+    show_pending(app, ui);
+    // back to the box, so Enter sends
+    let s = st(ui);
+    s.set_focus_composer(s.get_focus_composer() + 1);
+}
+
+pub fn remove_pending(app: &mut App, ui: &AppWindow, i: usize) {
+    if let Some(k) = open_key(app) {
+        with_net(|n| {
+            if let Some(v) = n.pending.get_mut(&k) {
+                if i < v.len() {
+                    v.remove(i);
+                }
+            }
+        });
+    }
+    show_pending(app, ui);
+}
+
+/// Files wait in the open chat's composer.
+pub fn has_pending(app: &App) -> bool {
+    open_key(app).is_some_and(|k| with_net(|n| n.pending.get(&k).is_some_and(|v| !v.is_empty())).unwrap_or(false))
+}
+
+/// Ctrl+V in the composer with a picture (and no text) on the clipboard: the picture waits
+/// to be sent. `false`: nothing for us, paste text as usual.
+pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {
+    let Ok(mut cb) = arboard::Clipboard::new() else { return false };
+    if cb.get_text().is_ok_and(|t| !t.is_empty()) {
+        return false;
+    }
+    let Ok(img) = cb.get_image() else { return false };
+    let Some(key) = upload_target(app, ui) else { return true };
+    let Some(dir) = media_cache_dir() else { return true };
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let path = dir.join(format!("pasted-{secs}.png"));
+    let res = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+        let mut enc = png::Encoder::new(f, img.width as u32, img.height as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()?.write_image_data(&img.bytes)?;
+        Ok(())
+    })();
+    if let Err(e) = res {
+        toast(ui, &format!("Couldn't paste the picture: {e}"));
+        return true;
+    }
+    add_pending(ui, key, path.to_string_lossy().into_owned());
+    show_pending(app, ui);
+    true
 }
 
 /// The chat on screen: (account, room).
@@ -1086,6 +1261,7 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
             let s = st(ui);
             s.set_scroll_tick(s.get_scroll_tick() + 1);
         }
+        animate(app, ui);
         return;
     }
     set_messages(app, ui, msgs);
@@ -1153,6 +1329,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, members:
 
 /// A channel of the real profile was opened: ask for its timeline. `true`: handled here.
 pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
+    show_pending(app, ui);
     let Some(key) = open_key(app) else { return false };
     let s = st(ui);
     let (ws, sv, ch) = (app.ws, app.server, app.channel);
@@ -1186,6 +1363,7 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
 
 /// A DM of the real profile was opened.
 pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
+    show_pending(app, ui);
     let Some(key) = open_key(app) else { return false };
     if with_net(|n| !n.msgs.contains_key(&key)).unwrap_or(false) {
         st(ui).set_loading(true);
@@ -1200,12 +1378,22 @@ pub fn set_reply(id: &str) {
     with_net(|n| n.reply_event = Some(id.to_string()));
 }
 
-/// Sends a message in a real chat. `true`: handled (nothing to show locally: the echo comes back).
+/// Sends a message in a real chat, after the files waiting in its composer. `true`: handled
+/// (nothing to show locally: the echo comes back).
 pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     let Some((account, room)) = open_key(app) else { return false };
     let reply = if st(ui).get_reply_to().is_empty() { None } else { with_net(|n| n.reply_event.take()).flatten() };
+    let reply = reply.filter(|r| r.starts_with('$'));
     with_net(|n| n.reply_event = None);
-    account_cmd(&account, AccountCommand::Send { room, text: text.to_string(), reply_to: reply.filter(|r| r.starts_with('$')) });
+    let files = with_net(|n| n.pending.remove(&(account.clone(), room.clone()))).flatten().unwrap_or_default();
+    let mut reply_once = reply;
+    for f in files {
+        account_cmd(&account, AccountCommand::SendFile { room: room.clone(), path: f.path, reply_to: reply_once.take() });
+    }
+    if !text.trim().is_empty() {
+        account_cmd(&account, AccountCommand::Send { room, text: text.to_string(), reply_to: reply_once });
+    }
+    show_pending(app, ui);
     true
 }
 

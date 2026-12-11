@@ -220,6 +220,7 @@ fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
     backend::fill_pictures(&mut v);
     app.messages.set_vec(v);
     st(ui).set_messages(ModelRc::from(app.messages.clone()));
+    backend::animate(app, ui);
     features::messages_changed(app, ui);
     bump_scroll();
 }
@@ -1475,7 +1476,7 @@ fn wire_callbacks(win: &AppWindow) {
 
     s.on_send_message(|text| {
         let text = text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && !with_app(|app, _| backend::has_pending(app)) {
             return;
         }
         with_app(|app, ui| {
@@ -1768,6 +1769,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_pick_file(|save, name| backend::pick_file(save, &name).into());
     s.on_start_chat(|t| with_app(|app, ui| backend::start_chat(app, ui, &t)));
     s.on_attach(|| with_app(backend::attach));
+    s.on_remove_pending(|i| with_app(|app, ui| backend::remove_pending(app, ui, i.max(0) as usize)));
+    s.on_paste_image(|| with_app(backend::paste_image));
     s.on_open_link(|url| backend::open_link(&url));
     s.on_save_media(|i| {
         with_app(|app, ui| {

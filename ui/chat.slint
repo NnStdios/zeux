@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, Reaction, Member, GifItem, VimMark } from "state.slint";
+import { AppState, Message, Reaction, Member, GifItem, VimMark, PendingFile } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
 
 component ReactionChip inherits Rectangle {
@@ -248,7 +248,7 @@ component MessageRow inherits Rectangle {
                             if m.image-ready: Image {
                                 width: parent.width;
                                 height: parent.height;
-                                source: m.image;
+                                source: m.frames.length > 1 ? m.frames[mod(floor(AppState.anim-ms / max(20, m.frame-ms)), m.frames.length)] : m.image;
                                 image-fit: m.media-kind == "sticker" ? contain : cover;
                             }
                             if !m.image-ready && m.has-blur: Image {
@@ -1270,6 +1270,72 @@ export component ChatPanel inherits Glass {
                     radius: caret.radius;
                 }
                 cl := VerticalLayout {
+                    // files to send with the next Enter
+                    if AppState.pending-files.length > 0: HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
+                        spacing: 8px;
+                        alignment: start;
+                        for f[fi] in AppState.pending-files: Rectangle {
+                            width: 96px;
+                            height: 96px;
+                            border-radius: Theme.r-md;
+                            background: Theme.glass-strong;
+                            border-width: 1px;
+                            border-color: Theme.glass-border;
+                            clip: true;
+                            if f.has-thumb: Image {
+                                width: parent.width;
+                                height: parent.height;
+                                source: f.thumb;
+                                image-fit: cover;
+                            }
+                            if !f.has-thumb: VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                alignment: center;
+                                Image {
+                                    source: Icons.file;
+                                    width: 24px;
+                                    height: 24px;
+                                    colorize: Theme.accent;
+                                    x: (parent.width - self.width) / 2;
+                                }
+                                Text {
+                                    text: f.name;
+                                    color: Theme.text;
+                                    font-size: 10px;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: f.size;
+                                    color: Theme.text-faint;
+                                    font-size: 10px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                            Rectangle {
+                                x: parent.width - self.width - 4px;
+                                y: 4px;
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: xta.has-hover ? Theme.danger : #000000a0;
+                                Image {
+                                    source: Icons.x;
+                                    width: 12px;
+                                    height: 12px;
+                                    colorize: #ffffff;
+                                }
+                                xta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { AppState.remove-pending(fi); }
+                                }
+                            }
+                        }
+                    }
                     if AppState.reply-to != "": HorizontalLayout {
                         padding-left: 14px;
                         padding-right: 8px;
@@ -1379,10 +1445,14 @@ export component ChatPanel inherits Glass {
                                     root.vim-marks = [];
                                 }
                                 key-pressed(e) => {
+                                    // a picture on the clipboard waits to be sent instead of pasting
+                                    if (e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") && AppState.paste-image()) {
+                                        return accept;
+                                    }
                                     if (!AppState.vim-enabled) {
                                         // Enter sends, Shift+Enter is a new line
                                         if (e.text == Key.Return && !e.modifiers.shift && !e.modifiers.control && !e.modifiers.alt) {
-                                            if (self.text != "") {
+                                            if (self.text != "" || AppState.pending-files.length > 0) {
                                                 AppState.send-message(self.text);
                                             }
                                             return accept;
@@ -1521,9 +1591,9 @@ export component ChatPanel inherits Glass {
                             size: 36px;
                             icon-size: 18px;
                             y: parent.height - self.height - 7px;
-                            filled: AppState.draft != "";
+                            filled: AppState.draft != "" || AppState.pending-files.length > 0;
                             clicked => {
-                                if (AppState.draft != "") {
+                                if (AppState.draft != "" || AppState.pending-files.length > 0) {
                                     AppState.send-message(AppState.draft);
                                 }
                                 input.focus();
