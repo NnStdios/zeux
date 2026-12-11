@@ -1808,7 +1808,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_open_media(|i| {
         with_app(|app, ui| {
-            backend::save_media(app, ui, i.max(0) as usize, zeux_core::AfterSave::Play);
+            backend::play_media(app, ui, i.max(0) as usize);
         })
     });
     s.on_copy_media(|i| {
@@ -1818,6 +1818,10 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
+    s.on_player_cmd(|w, v| player::command(&ui(), &w, v));
+    s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));
+    s.on_player_mouse(|x, y, w| player::mouse(x, y, &w));
+    s.on_player_resized(|w, h| player::set_area(w, h));
     s.on_copy_link(|i| with_app(|app, ui| backend::copy_link(app, ui, i.max(0) as usize)));
     s.on_login_server_of(|u| backend::server_of_user(&u).into());
     s.on_login_preview(|u, hs| backend::login_preview(&u, &hs).into());

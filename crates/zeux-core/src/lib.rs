@@ -243,6 +243,9 @@ pub enum Event {
     Saved { account: String, text: String, path: String, then: AfterSave },
     /// A link's preview (`None`: the page has none).
     Preview { account: String, url: String, preview: Option<LinkPreview> },
+    /// Where an attachment can be streamed from (`url` empty: it can't, e.g. it's encrypted;
+    /// fetch it whole). `header` is an HTTP header line the request needs.
+    StreamUrl { account: String, event: String, url: String, header: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -341,6 +344,8 @@ pub enum AccountCommand {
     SendFile { room: String, path: String, reply_to: Option<String> },
     /// A link's preview, fetched by the server (Matrix: the homeserver's URL previews).
     Preview { url: String },
+    /// An attachment's address for streaming it (answered with `Event::StreamUrl`).
+    StreamUrl { room: String, event: String },
     E2ee(E2eeAction),
     /// Mumble: save the certificate and key (PEM) to a file.
     ExportIdentity { path: String },

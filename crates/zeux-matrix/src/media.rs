@@ -81,6 +81,24 @@ pub fn info_of(c: &Content) -> Option<MediaInfo> {
     }
 }
 
+/// An unencrypted attachment's download address and the header it needs, for a player that
+/// streams it. Encrypted ones (`None`) have to be fetched whole and decrypted first.
+pub async fn stream_url(client: &Client, c: &Content) -> Option<(String, String)> {
+    let MediaSource::Plain(mxc) = source(c)? else { return None };
+    let (server, id) = mxc.parts().ok()?;
+    let token = client.access_token()?;
+    let hs = client.homeserver();
+    let base = hs.as_str().trim_end_matches('/');
+    // authenticated media (Matrix 1.11); older servers only have the old path
+    let v1_11 = client.server_versions().await.map(|v| v.contains(&matrix_sdk::ruma::api::MatrixVersion::V1_11)).unwrap_or(true);
+    let url = if v1_11 {
+        format!("{base}/_matrix/client/v1/media/download/{server}/{id}")
+    } else {
+        format!("{base}/_matrix/media/v3/download/{server}/{id}")
+    };
+    Some((url, format!("Authorization: Bearer {token}")))
+}
+
 /// The file itself.
 fn source(c: &Content) -> Option<MediaSource> {
     Some(match c {

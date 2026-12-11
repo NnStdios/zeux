@@ -50,6 +50,8 @@ struct Net {
     pics: Pics,
     /// Files waiting in a chat's composer, sent with the next Enter: by (account, room).
     pending: HashMap<(String, String), Vec<PendingUpload>>,
+    /// the attachment the player waits for (event id, message index)
+    to_play: Option<(String, i32)>,
 }
 
 #[derive(Clone)]
@@ -286,6 +288,7 @@ pub fn start(app: &mut App) {
             pending_open: None,
             pics: Pics::default(),
             pending: HashMap::new(),
+            to_play: None,
         })
     });
     if saved > 0 || !DEMO || app.profiles.is_empty() {
@@ -432,8 +435,22 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
                 match then {
                     AfterSave::Copy => copy_file(ui, &path),
-                    AfterSave::Play => crate::player::play_file(ui, &path),
+                    AfterSave::Play => {
+                        let mi = with_net(|n| n.to_play.take().map(|x| x.1)).flatten().unwrap_or(-1);
+                        crate::player::play_message_file(ui, &path, mi);
+                    }
                     _ => {}
+                }
+            }
+            Event::StreamUrl { event, url, header, .. } => {
+                let Some((id, mi)) = with_net(|n| n.to_play.clone()).flatten() else { continue };
+                if id != event {
+                    continue;
+                }
+                let title = with_net(|n| n.pics.names.get(&event).map(|x| x.0.clone())).flatten().unwrap_or_default();
+                // streamed while it downloads; else (encrypted) fetched whole, then played
+                if url.is_empty() || !crate::player::play_url(ui, &url, &header, &title, mi) {
+                    save_media(app, ui, mi.max(0) as usize, AfterSave::Play);
                 }
             }
         }
@@ -1102,11 +1119,14 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
     if path.is_empty() {
         return true;
     }
+    if then == AfterSave::Play {
+        with_net(|n| n.to_play = Some((m.id.to_string(), mi as i32)));
+    }
     // already fetched once: no need to download it again
     if open && std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) && then != AfterSave::Open {
         match then {
             AfterSave::Copy => copy_file(ui, &path),
-            _ => crate::player::play_file(ui, &path),
+            _ => crate::player::play_message_file(ui, &path, mi as i32),
         }
         return true;
     }
@@ -1117,6 +1137,20 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
     }
     account_cmd(&account, AccountCommand::SaveMedia { room, event: m.id.to_string(), path, then });
     true
+}
+
+/// A video or audio attachment clicked: Zeux's player streams it when it can (an unencrypted
+/// file plays while it downloads), else it's fetched first; without libmpv the system's app
+/// opens it.
+pub fn play_media(app: &mut App, ui: &AppWindow, mi: usize) {
+    let Some((account, room)) = open_key(app) else { return };
+    let Some(m) = app.messages.row_data(mi) else { return };
+    if !crate::player::available() {
+        save_media(app, ui, mi, AfterSave::Open);
+        return;
+    }
+    with_net(|n| n.to_play = Some((m.id.to_string(), mi as i32)));
+    account_cmd(&account, AccountCommand::StreamUrl { room, event: m.id.to_string() });
 }
 
 /// A fetched attachment onto the clipboard: a picture as a picture (it pastes anywhere),

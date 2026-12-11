@@ -37,6 +37,8 @@ zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
 # Native open / save dialogs (room keys, recovery key, Mumble certificate).
 rfd = "0.18"
+# libmpv, loaded at run time when something plays (src/player.rs); already in the tree.
+libloading = "0.8"
 # Every emoji with its name, group and :shortcodes:, for the pickers and their search.
 emojis = "0.9"
 

@@ -1,11 +1,771 @@
-//! Zeux's own video and audio player: libmpv, drawn into the window (see the plan in
-//! docs/PLAN.md). Until it's ready, files open with the system's app.
+//! Zeux's own video and audio player: libmpv, loaded when it's first needed, drawing with its
+//! software renderer into a picture the window shows (so Zeux's controls sit on top of it, and
+//! it works the same with every Slint renderer). Without libmpv, files open with the system's
+//! app.
+//!
+//! Threads: mpv's events (time, pause, volume…) are read on one, frames are drawn on another;
+//! both hand their latest result to the UI thread, which takes only the newest.
+//!
+//! Keys go to mpv (`keypress`), so its own bindings work (space, arrows, [ ], 9 0, m, f, q…),
+//! and with "Use my mpv config" so do the user's input.conf, mpv.conf and scripts.
 
-use crate::AppWindow;
+use crate::{AppState, AppWindow};
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use std::cell::RefCell;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-/// Plays a file that's on disk (an attachment fetched into the cache).
-pub fn play_file(_ui: &AppWindow, path: &str) {
-    open_with_system(path);
+// ------------------------------------------------------------------ libmpv
+
+type Handle = *mut c_void;
+
+#[repr(C)]
+struct MpvEvent {
+    event_id: c_int,
+    error: c_int,
+    reply_userdata: u64,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEventProperty {
+    name: *const c_char,
+    format: c_int,
+    data: *mut c_void,
+}
+
+#[repr(C)]
+struct MpvEventEndFile {
+    reason: c_int,
+    error: c_int,
+}
+
+#[repr(C)]
+struct RenderParam {
+    kind: c_int,
+    data: *mut c_void,
+}
+
+const EVENT_SHUTDOWN: c_int = 1;
+const EVENT_END_FILE: c_int = 7;
+const EVENT_FILE_LOADED: c_int = 8;
+const EVENT_PROPERTY_CHANGE: c_int = 22;
+const END_FILE_REASON_ERROR: c_int = 4;
+const FORMAT_FLAG: c_int = 3;
+const FORMAT_INT64: c_int = 4;
+const FORMAT_DOUBLE: c_int = 5;
+const RENDER_PARAM_INVALID: c_int = 0;
+const RENDER_PARAM_API_TYPE: c_int = 1;
+const RENDER_PARAM_SW_SIZE: c_int = 17;
+const RENDER_PARAM_SW_FORMAT: c_int = 18;
+const RENDER_PARAM_SW_STRIDE: c_int = 19;
+const RENDER_PARAM_SW_POINTER: c_int = 20;
+const RENDER_UPDATE_FRAME: u64 = 1;
+
+struct Api {
+    _lib: libloading::Library,
+    create: unsafe extern "C" fn() -> Handle,
+    initialize: unsafe extern "C" fn(Handle) -> c_int,
+    terminate_destroy: unsafe extern "C" fn(Handle),
+    set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
+    set_property_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
+    get_property_string: unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char,
+    observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
+    command: unsafe extern "C" fn(Handle, *mut *const c_char) -> c_int,
+    wait_event: unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent,
+    free: unsafe extern "C" fn(*mut c_void),
+    render_create: unsafe extern "C" fn(*mut *mut c_void, Handle, *mut RenderParam) -> c_int,
+    render_set_update: unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void),
+    render_update: unsafe extern "C" fn(*mut c_void) -> u64,
+    render_render: unsafe extern "C" fn(*mut c_void, *mut RenderParam) -> c_int,
+    render_free: unsafe extern "C" fn(*mut c_void),
+}
+
+/// Where libmpv may be: next to zeux.exe, ZEUX_LIBMPV, the PATH, mpv.net, next to mpv.
+fn candidates() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(p) = std::env::var_os("ZEUX_LIBMPV") {
+        v.push(PathBuf::from(p));
+    }
+    let names: &[&str] = if cfg!(windows) { &["libmpv-2.dll", "mpv-2.dll"] } else { &["libmpv.so.2", "libmpv.so"] };
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        v.extend(names.iter().map(|n| dir.join(n)));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for d in std::env::split_paths(&path) {
+            v.extend(names.iter().map(|n| d.join(n)));
+        }
+    }
+    if cfg!(windows) {
+        if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+            v.push(PathBuf::from(l).join("Programs").join("mpv.net").join("libmpv-2.dll"));
+        }
+    } else {
+        for d in ["/usr/lib", "/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/local/lib"] {
+            v.extend(names.iter().map(|n| PathBuf::from(d).join(n)));
+        }
+    }
+    v
+}
+
+/// libmpv is there (not loaded yet: it's big, and only needed to play something).
+pub fn available() -> bool {
+    candidates().iter().any(|p| p.is_file())
+}
+
+fn load_lib(p: &PathBuf) -> Option<libloading::Library> {
+    #[cfg(windows)]
+    {
+        // its own folder first for what it depends on
+        const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x8;
+        unsafe { libloading::os::windows::Library::load_with_flags(p, LOAD_WITH_ALTERED_SEARCH_PATH) }.ok().map(Into::into)
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { libloading::Library::new(p) }.ok()
+    }
+}
+
+fn api() -> Option<&'static Api> {
+    static API: OnceLock<Option<Api>> = OnceLock::new();
+    API.get_or_init(|| {
+        let lib = candidates().iter().filter(|p| p.is_file()).find_map(load_lib)?;
+        unsafe {
+            macro_rules! sym {
+                ($n:literal) => {
+                    *lib.get(concat!($n, "\0").as_bytes()).ok()?
+                };
+            }
+            Some(Api {
+                create: sym!("mpv_create"),
+                initialize: sym!("mpv_initialize"),
+                terminate_destroy: sym!("mpv_terminate_destroy"),
+                set_option_string: sym!("mpv_set_option_string"),
+                set_property_string: sym!("mpv_set_property_string"),
+                get_property_string: sym!("mpv_get_property_string"),
+                observe_property: sym!("mpv_observe_property"),
+                command: sym!("mpv_command"),
+                wait_event: sym!("mpv_wait_event"),
+                free: sym!("mpv_free"),
+                render_create: sym!("mpv_render_context_create"),
+                render_set_update: sym!("mpv_render_context_set_update_callback"),
+                render_update: sym!("mpv_render_context_update"),
+                render_render: sym!("mpv_render_context_render"),
+                render_free: sym!("mpv_render_context_free"),
+                _lib: lib,
+            })
+        }
+    })
+    .as_ref()
+}
+
+#[derive(Clone, Copy)]
+struct H(Handle);
+// the client API is thread-safe
+unsafe impl Send for H {}
+unsafe impl Sync for H {}
+
+fn cs(s: &str) -> CString {
+    CString::new(s.replace('\0', "")).unwrap_or_default()
+}
+
+impl H {
+    fn opt(self, a: &Api, k: &str, v: &str) {
+        unsafe { (a.set_option_string)(self.0, cs(k).as_ptr(), cs(v).as_ptr()) };
+    }
+    fn set(self, a: &Api, k: &str, v: &str) -> bool {
+        unsafe { (a.set_property_string)(self.0, cs(k).as_ptr(), cs(v).as_ptr()) >= 0 }
+    }
+    fn get(self, a: &Api, k: &str) -> String {
+        unsafe {
+            let p = (a.get_property_string)(self.0, cs(k).as_ptr());
+            if p.is_null() {
+                return String::new();
+            }
+            let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+            (a.free)(p as *mut c_void);
+            s
+        }
+    }
+    fn cmd(self, a: &Api, args: &[&str]) -> bool {
+        let owned: Vec<CString> = args.iter().map(|s| cs(s)).collect();
+        let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
+        ptrs.push(std::ptr::null());
+        unsafe { (a.command)(self.0, ptrs.as_mut_ptr()) >= 0 }
+    }
+}
+
+// ------------------------------------------------------------------ a playing file
+
+/// What the threads hand to the UI thread.
+#[derive(Default)]
+struct Shared {
+    frame: Mutex<Option<SharedPixelBuffer<Rgba8Pixel>>>,
+    status: Mutex<Status>,
+    /// a hand-over to the UI thread is on its way (don't queue another)
+    posted: AtomicBool,
+    /// the render thread's wake-up
+    wake: Mutex<bool>,
+    cv: Condvar,
+    /// the view's size in physical pixels (w << 32 | h)
+    area: AtomicU64,
+    /// the video's size (w << 32 | h)
+    video: AtomicU64,
+    /// the frame on screen, to map the mouse onto it
+    drawn: AtomicU64,
+    quit: AtomicBool,
+}
+
+#[derive(Default, Clone)]
+struct Status {
+    pos: f64,
+    dur: f64,
+    paused: bool,
+    volume: f64,
+    mute: bool,
+    speed: f64,
+    fullscreen: bool,
+    buffering: bool,
+    cached: f64,
+    error: String,
+    loaded: bool,
+    closed: bool,
+    /// fields that changed since the UI last looked
+    dirty: u32,
+}
+
+const D_POS: u32 = 1;
+const D_DUR: u32 = 2;
+const D_PAUSE: u32 = 4;
+const D_VOL: u32 = 8;
+const D_SPEED: u32 = 16;
+const D_FS: u32 = 32;
+const D_BUF: u32 = 64;
+const D_ERR: u32 = 128;
+const D_LOADED: u32 = 256;
+const D_CLOSED: u32 = 512;
+
+fn pack(w: u32, h: u32) -> u64 {
+    (u64::from(w) << 32) | u64::from(h)
+}
+
+fn unpack(v: u64) -> (u32, u32) {
+    ((v >> 32) as u32, v as u32)
+}
+
+struct Player {
+    h: H,
+    shared: Arc<Shared>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+thread_local! {
+    static PLAYER: RefCell<Option<Player>> = const { RefCell::new(None) };
+}
+
+/// Hands the newest frame and status to the UI thread (at most one hand-over waits at a time).
+fn post(shared: &Arc<Shared>) {
+    if shared.posted.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let s = shared.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        s.posted.store(false, Ordering::Release);
+        let current = PLAYER.with(|p| p.borrow().as_ref().is_some_and(|p| Arc::ptr_eq(&p.shared, &s)));
+        if !current {
+            return;
+        }
+        let ui = crate::ui();
+        let st = ui.global::<AppState>();
+        if let Some(buf) = s.frame.lock().ok().and_then(|mut f| f.take()) {
+            st.set_player_frame(Image::from_rgba8(buf));
+            st.set_player_has_frame(true);
+        }
+        let (status, dirty) = {
+            let Ok(mut g) = s.status.lock() else { return };
+            let d = g.dirty;
+            g.dirty = 0;
+            (g.clone(), d)
+        };
+        if dirty & D_POS != 0 {
+            st.set_player_pos(status.pos as f32);
+        }
+        if dirty & D_DUR != 0 {
+            st.set_player_dur(status.dur as f32);
+        }
+        if dirty & D_PAUSE != 0 {
+            st.set_player_paused(status.paused);
+        }
+        if dirty & D_VOL != 0 {
+            st.set_player_volume(status.volume.round() as i32);
+            st.set_player_mute(status.mute);
+        }
+        if dirty & D_SPEED != 0 {
+            st.set_player_speed(status.speed as f32);
+        }
+        if dirty & D_FS != 0 && status.fullscreen != st.get_player_fullscreen() {
+            st.set_player_fullscreen(status.fullscreen);
+            ui.window().set_fullscreen(status.fullscreen);
+        }
+        if dirty & D_BUF != 0 {
+            st.set_player_buffering(status.buffering);
+            st.set_player_cached(status.cached as f32);
+        }
+        if dirty & D_ERR != 0 {
+            st.set_player_error(status.error.clone().into());
+        }
+        if dirty & D_LOADED != 0 {
+            st.set_player_loading(!status.loaded);
+        }
+        if dirty & D_CLOSED != 0 && status.closed {
+            // mpv quit (q, or the user's own binding)
+            close(&ui);
+        }
+    });
+}
+
+/// Draws frames as mpv makes them, at the size they're shown at.
+fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
+    let mut ctx: *mut c_void = std::ptr::null_mut();
+    let api_type = cs("sw");
+    let mut params = [RenderParam { kind: RENDER_PARAM_API_TYPE, data: api_type.as_ptr() as *mut c_void }, RenderParam { kind: RENDER_PARAM_INVALID, data: std::ptr::null_mut() }];
+    if unsafe { (a.render_create)(&mut ctx, h.0, params.as_mut_ptr()) } < 0 || ctx.is_null() {
+        if let Ok(mut s) = shared.status.lock() {
+            s.error = "libmpv's renderer didn't start".into();
+            s.dirty |= D_ERR;
+        }
+        post(&shared);
+        return;
+    }
+    unsafe extern "C" fn wake(d: *mut c_void) {
+        let s = unsafe { &*(d as *const Shared) };
+        if let Ok(mut w) = s.wake.lock() {
+            *w = true;
+            s.cv.notify_one();
+        }
+    }
+    unsafe { (a.render_set_update)(ctx, Some(wake), Arc::as_ptr(&shared) as *mut c_void) };
+    let fmt = cs("rgb0");
+    let mut last_size = (0, 0);
+    while !shared.quit.load(Ordering::Acquire) {
+        {
+            let Ok(g) = shared.wake.lock() else { break };
+            let (mut g, _) = shared.cv.wait_timeout_while(g, std::time::Duration::from_millis(200), |w| !*w).unwrap_or_else(|e| e.into_inner());
+            *g = false;
+        }
+        if shared.quit.load(Ordering::Acquire) {
+            break;
+        }
+        let flags = unsafe { (a.render_update)(ctx) };
+        let (vw, vh) = unpack(shared.video.load(Ordering::Acquire));
+        let (aw, ah) = unpack(shared.area.load(Ordering::Acquire));
+        if vw == 0 || vh == 0 || aw == 0 || ah == 0 {
+            continue;
+        }
+        // the size it's shown at (mpv scales better than a stretched picture), but no bigger
+        // than 2560 × 1440: the software renderer's work grows with it
+        let scale = (f64::from(aw) / f64::from(vw)).min(f64::from(ah) / f64::from(vh)).min((2560.0 * 1440.0 / (f64::from(vw) * f64::from(vh))).sqrt());
+        let tw = ((f64::from(vw) * scale).round() as u32).max(2) & !1;
+        let th = ((f64::from(vh) * scale).round() as u32).max(2) & !1;
+        // a new frame, or the paused one at a new size
+        if flags & RENDER_UPDATE_FRAME == 0 && (tw, th) == last_size {
+            continue;
+        }
+        last_size = (tw, th);
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(tw, th);
+        let mut size = [tw as c_int, th as c_int];
+        let mut stride: usize = tw as usize * 4;
+        let bytes = buf.make_mut_bytes();
+        let mut params = [
+            RenderParam { kind: RENDER_PARAM_SW_SIZE, data: size.as_mut_ptr() as *mut c_void },
+            RenderParam { kind: RENDER_PARAM_SW_FORMAT, data: fmt.as_ptr() as *mut c_void },
+            RenderParam { kind: RENDER_PARAM_SW_STRIDE, data: &mut stride as *mut usize as *mut c_void },
+            RenderParam { kind: RENDER_PARAM_SW_POINTER, data: bytes.as_mut_ptr() as *mut c_void },
+            RenderParam { kind: RENDER_PARAM_INVALID, data: std::ptr::null_mut() },
+        ];
+        if unsafe { (a.render_render)(ctx, params.as_mut_ptr()) } < 0 {
+            continue;
+        }
+        // "rgb0": the fourth byte is left as it was
+        for px in bytes.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        shared.drawn.store(pack(tw, th), Ordering::Release);
+        if let Ok(mut f) = shared.frame.lock() {
+            *f = Some(buf);
+        }
+        post(&shared);
+    }
+    unsafe { (a.render_free)(ctx) };
+}
+
+/// mpv's news: time, pause, volume, the end of the file.
+fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
+    let props: &[(&str, c_int)] = &[
+        ("time-pos", FORMAT_DOUBLE),
+        ("duration", FORMAT_DOUBLE),
+        ("pause", FORMAT_FLAG),
+        ("volume", FORMAT_DOUBLE),
+        ("mute", FORMAT_FLAG),
+        ("speed", FORMAT_DOUBLE),
+        ("dwidth", FORMAT_INT64),
+        ("dheight", FORMAT_INT64),
+        ("fullscreen", FORMAT_FLAG),
+        ("paused-for-cache", FORMAT_FLAG),
+        ("demuxer-cache-time", FORMAT_DOUBLE),
+    ];
+    for (i, (name, fmt)) in props.iter().enumerate() {
+        unsafe { (a.observe_property)(h.0, i as u64, cs(name).as_ptr(), *fmt) };
+    }
+    loop {
+        let ev = unsafe { &*(a.wait_event)(h.0, 1.0) };
+        if shared.quit.load(Ordering::Acquire) && ev.event_id == EVENT_SHUTDOWN {
+            return;
+        }
+        let Ok(mut s) = shared.status.lock() else { return };
+        match ev.event_id {
+            EVENT_SHUTDOWN => {
+                s.closed = true;
+                s.dirty |= D_CLOSED;
+                drop(s);
+                post(&shared);
+                return;
+            }
+            EVENT_FILE_LOADED => {
+                s.loaded = true;
+                s.error.clear();
+                s.dirty |= D_LOADED | D_ERR;
+            }
+            EVENT_END_FILE if !ev.data.is_null() => {
+                let e = unsafe { &*(ev.data as *const MpvEventEndFile) };
+                if e.reason == END_FILE_REASON_ERROR {
+                    s.error = "This file can't be played".into();
+                    s.loaded = true;
+                    s.dirty |= D_ERR | D_LOADED;
+                }
+            }
+            EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
+                let p = unsafe { &*(ev.data as *const MpvEventProperty) };
+                let name = unsafe { CStr::from_ptr(p.name) }.to_str().unwrap_or("");
+                let f64v = || if p.format == FORMAT_DOUBLE && !p.data.is_null() { unsafe { *(p.data as *const f64) } } else { 0.0 };
+                let flag = || p.format == FORMAT_FLAG && !p.data.is_null() && unsafe { *(p.data as *const c_int) } != 0;
+                let int = || if p.format == FORMAT_INT64 && !p.data.is_null() { unsafe { *(p.data as *const i64) } } else { 0 };
+                match name {
+                    "time-pos" => {
+                        s.pos = f64v();
+                        s.dirty |= D_POS;
+                    }
+                    "duration" => {
+                        s.dur = f64v();
+                        s.dirty |= D_DUR;
+                    }
+                    "pause" => {
+                        s.paused = flag();
+                        s.dirty |= D_PAUSE;
+                    }
+                    "volume" => {
+                        s.volume = f64v();
+                        s.dirty |= D_VOL;
+                    }
+                    "mute" => {
+                        s.mute = flag();
+                        s.dirty |= D_VOL;
+                    }
+                    "speed" => {
+                        s.speed = f64v();
+                        s.dirty |= D_SPEED;
+                    }
+                    "fullscreen" => {
+                        s.fullscreen = flag();
+                        s.dirty |= D_FS;
+                    }
+                    "paused-for-cache" => {
+                        s.buffering = flag();
+                        s.dirty |= D_BUF;
+                    }
+                    "demuxer-cache-time" => {
+                        s.cached = f64v();
+                        s.dirty |= D_BUF;
+                    }
+                    "dwidth" | "dheight" => {
+                        let (mut w, mut hh) = unpack(shared.video.load(Ordering::Acquire));
+                        let v = int().max(0) as u32;
+                        if name == "dwidth" { w = v } else { hh = v }
+                        shared.video.store(pack(w, hh), Ordering::Release);
+                        // draw at the new size
+                        if let Ok(mut wk) = shared.wake.lock() {
+                            *wk = true;
+                            shared.cv.notify_one();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        let dirty = s.dirty != 0;
+        drop(s);
+        if dirty {
+            post(&shared);
+        }
+    }
+}
+
+/// Starts mpv on `what` (a path or a URL). `header`: an HTTP header the URL needs.
+fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) -> bool {
+    let Some(a) = api() else { return false };
+    close(ui);
+    let h = H(unsafe { (a.create)() });
+    if h.0.is_null() {
+        return false;
+    }
+    let st = ui.global::<AppState>();
+    let own_config = st.get_mpv_config();
+    h.opt(a, "config", if own_config { "yes" } else { "no" });
+    h.opt(a, "load-scripts", if own_config { "yes" } else { "no" });
+    h.opt(a, "vo", "libmpv");
+    h.opt(a, "terminal", "no");
+    h.opt(a, "input-default-bindings", "yes");
+    if unsafe { (a.initialize)(h.0) } < 0 {
+        unsafe { (a.terminate_destroy)(h.0) };
+        return false;
+    }
+    // after the user's config, which mustn't undo these: Zeux draws the picture, plays one
+    // file (not the folder it's in), keeps the last frame, and doesn't hand links to yt-dlp
+    for (k, v) in [
+        ("vo", "libmpv"),
+        ("hwdec", "auto-copy"),
+        ("keep-open", "yes"),
+        ("idle", "yes"),
+        ("ytdl", "no"),
+        ("autocreate-playlist", "no"),
+        ("resume-playback", "no"),
+        ("save-position-on-quit", "no"),
+        ("volume-max", "150"),
+        ("force-media-title", title),
+    ] {
+        h.set(a, k, v);
+    }
+    // the volume is Zeux's, kept from file to file
+    h.set(a, "volume", &st.get_player_volume().clamp(0, 150).to_string());
+    h.set(a, "mute", if st.get_player_mute() { "yes" } else { "no" });
+    if !header.is_empty() {
+        // a log file of the user's config would keep the header (it's the login): fetch the
+        // file whole instead
+        if !h.get(a, "log-file").is_empty() {
+            unsafe { (a.terminate_destroy)(h.0) };
+            return false;
+        }
+        h.set(a, "http-header-fields", header);
+    }
+    let shared = Arc::new(Shared::default());
+    let (aw, ah) = (st.get_player_area_w().max(1) as u32, st.get_player_area_h().max(1) as u32);
+    shared.area.store(pack(aw, ah), Ordering::Release);
+    let threads = vec![
+        {
+            let s = shared.clone();
+            std::thread::Builder::new().name("mpv-render".into()).spawn(move || render_thread(a, h, s)).ok()
+        },
+        {
+            let s = shared.clone();
+            std::thread::Builder::new().name("mpv-events".into()).spawn(move || event_thread(a, h, s)).ok()
+        },
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    h.cmd(a, &["loadfile", what, "replace"]);
+    st.set_player_title(title.into());
+    st.set_player_message(message);
+    st.set_player_has_frame(false);
+    st.set_player_frame(Image::default());
+    st.set_player_pos(0.0);
+    st.set_player_dur(0.0);
+    st.set_player_paused(false);
+    st.set_player_speed(1.0);
+    st.set_player_error("".into());
+    st.set_player_loading(true);
+    st.set_player_buffering(false);
+    st.set_player_cached(0.0);
+    st.set_player_audio_only(is_audio(what));
+    st.set_show_player(true);
+    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads }));
+    true
+}
+
+fn is_audio(what: &str) -> bool {
+    zeux_core::media::mime_of_name(what.rsplit('/').next().unwrap_or(what)).starts_with("audio/")
+}
+
+/// Plays a file that's on disk (an attachment fetched into the cache, a file about to be sent).
+pub fn play_file(ui: &AppWindow, path: &str) {
+    play_message_file(ui, path, -1);
+}
+
+/// Plays a file on disk that belongs to message `message` of the open chat.
+pub fn play_message_file(ui: &AppWindow, path: &str, message: i32) {
+    let title = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // the cache's names start with a hash
+    let title = title.split_once('-').filter(|(h, _)| h.len() == 8 && h.chars().all(|c| c.is_ascii_hexdigit())).map(|x| x.1.to_string()).unwrap_or(title);
+    if !start(ui, path, "", &title, message) {
+        open_with_system(path);
+    }
+}
+
+/// Streams an attachment (it plays while it downloads). `false`: not possible here, fetch it.
+pub fn play_url(ui: &AppWindow, url: &str, header: &str, title: &str, message: i32) -> bool {
+    start(ui, url, header, title, message)
+}
+
+/// Stops and closes the player (its threads and mpv wind down off the UI thread).
+pub fn close(ui: &AppWindow) {
+    let Some(p) = PLAYER.with(|p| p.borrow_mut().take()) else { return };
+    let st = ui.global::<AppState>();
+    st.set_show_player(false);
+    st.set_player_frame(Image::default());
+    st.set_player_has_frame(false);
+    if st.get_player_fullscreen() {
+        st.set_player_fullscreen(false);
+        ui.window().set_fullscreen(false);
+    }
+    // the volume is kept for the next file
+    st.invoke_caret_changed();
+    let Some(a) = api() else { return };
+    std::thread::spawn(move || {
+        let Player { h, shared, threads, .. } = p;
+        shared.quit.store(true, Ordering::Release);
+        if let Ok(mut w) = shared.wake.lock() {
+            *w = true;
+            shared.cv.notify_all();
+        }
+        // the renderer goes first (mpv waits for it), then mpv itself
+        let mut threads = threads.into_iter();
+        if let Some(r) = threads.next() {
+            let _ = r.join();
+        }
+        h.cmd(a, &["quit"]);
+        for t in threads {
+            let _ = t.join();
+        }
+        unsafe { (a.terminate_destroy)(h.0) };
+    });
+}
+
+fn with_player(f: impl FnOnce(&'static Api, H, &Arc<Shared>)) {
+    let Some(a) = api() else { return };
+    PLAYER.with(|p| {
+        if let Some(p) = p.borrow().as_ref() {
+            f(a, p.h, &p.shared);
+        }
+    });
+}
+
+/// The controls: "pause", "seek" (to a fraction), "seek-by" (seconds), "volume" (0–150),
+/// "mute", "speed", "fullscreen", "frame-step", "close".
+pub fn command(ui: &AppWindow, what: &str, v: f32) {
+    if what == "close" {
+        close(ui);
+        return;
+    }
+    with_player(|a, h, _| {
+        match what {
+            "pause" => h.cmd(a, &["cycle", "pause"]),
+            "seek" => h.cmd(a, &["seek", &format!("{}", (v * 100.0).clamp(0.0, 100.0)), "absolute-percent+exact"]),
+            "seek-by" => h.cmd(a, &["seek", &v.to_string(), "relative"]),
+            "volume" => h.set(a, "volume", &format!("{}", v.clamp(0.0, 150.0).round())),
+            "mute" => h.cmd(a, &["cycle", "mute"]),
+            "speed" => h.set(a, "speed", &format!("{v}")),
+            "fullscreen" => h.cmd(a, &["cycle", "fullscreen"]),
+            _ => false,
+        };
+    });
+}
+
+/// The view's size in physical pixels: frames are drawn at it (at most the video's size).
+pub fn set_area(w: f32, h: f32) {
+    let st_ui = crate::ui();
+    let st = st_ui.global::<AppState>();
+    st.set_player_area_w(w as i32);
+    st.set_player_area_h(h as i32);
+    with_player(|_, _, s| {
+        s.area.store(pack(w.max(1.0) as u32, h.max(1.0) as u32), Ordering::Release);
+        if let Ok(mut wk) = s.wake.lock() {
+            *wk = true;
+            s.cv.notify_one();
+        }
+    });
+}
+
+/// A key pressed in the player: to mpv, by its name for `keypress`. `false`: not a key mpv has.
+pub fn key(text: &str, ctrl: bool, alt: bool, shift: bool) -> bool {
+    let Some(name) = mpv_key(text, shift) else { return false };
+    let mut k = String::new();
+    if ctrl {
+        k.push_str("Ctrl+");
+    }
+    if alt {
+        k.push_str("Alt+");
+    }
+    k.push_str(&name);
+    let mut sent = false;
+    with_player(|a, h, _| sent = h.cmd(a, &["keypress", &k]));
+    sent
+}
+
+fn mpv_key(text: &str, shift: bool) -> Option<String> {
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    let shifted = |n: &str| if shift { format!("Shift+{n}") } else { n.to_string() };
+    Some(match c {
+        ' ' => "SPACE".into(),
+        '\n' | '\r' => shifted("ENTER"),
+        '\t' => shifted("TAB"),
+        '\u{8}' => "BS".into(),
+        '\u{7f}' => "DEL".into(),
+        '#' => "SHARP".into(),
+        '+' => "PLUS".into(),
+        '\u{f700}' => shifted("UP"),
+        '\u{f701}' => shifted("DOWN"),
+        '\u{f702}' => shifted("LEFT"),
+        '\u{f703}' => shifted("RIGHT"),
+        '\u{f729}' => "HOME".into(),
+        '\u{f72b}' => "END".into(),
+        '\u{f72c}' => "PGUP".into(),
+        '\u{f72d}' => "PGDWN".into(),
+        c @ '\u{f704}'..='\u{f70f}' => format!("F{}", c as u32 - 0xf704 + 1),
+        c if c.is_control() || ('\u{f700}'..='\u{f8ff}').contains(&c) => return None,
+        c => c.to_string(),
+    })
+}
+
+/// The mouse over the picture (fractions of it), for the user's on-screen controller
+/// (scripts like an OSC): "move", "down", "up", "wheel-up", "wheel-down".
+pub fn mouse(x: f32, y: f32, what: &str) {
+    with_player(|a, h, s| {
+        let (w, hh) = unpack(s.drawn.load(Ordering::Acquire));
+        let (px, py) = ((x.clamp(0.0, 1.0) * w as f32) as i64, (y.clamp(0.0, 1.0) * hh as f32) as i64);
+        h.cmd(a, &["mouse", &px.to_string(), &py.to_string()]);
+        match what {
+            "down" => {
+                h.cmd(a, &["keydown", "MBTN_LEFT"]);
+            }
+            "up" => {
+                h.cmd(a, &["keyup", "MBTN_LEFT"]);
+            }
+            "wheel-up" => {
+                h.cmd(a, &["keypress", "WHEEL_UP"]);
+            }
+            "wheel-down" => {
+                h.cmd(a, &["keypress", "WHEEL_DOWN"]);
+            }
+            _ => {}
+        }
+    });
 }
 
 pub fn open_with_system(path: &str) {
@@ -18,7 +778,23 @@ pub fn open_with_system(path: &str) {
     let _ = c.arg(path).spawn();
 }
 
-/// libmpv can be loaded (the built-in player works).
-pub fn available() -> bool {
-    false
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_by_mpv_name() {
+        assert_eq!(mpv_key(" ", false).as_deref(), Some("SPACE"));
+        assert_eq!(mpv_key("\u{f703}", false).as_deref(), Some("RIGHT"));
+        assert_eq!(mpv_key("\u{f703}", true).as_deref(), Some("Shift+RIGHT"));
+        assert_eq!(mpv_key("m", false).as_deref(), Some("m"));
+        assert_eq!(mpv_key("\u{f705}", false).as_deref(), Some("F2"));
+        assert_eq!(mpv_key("ab", false), None);
+        assert_eq!(mpv_key("\u{1b}", false), None);
+    }
+
+    #[test]
+    fn sizes_pack() {
+        assert_eq!(unpack(pack(1920, 1080)), (1920, 1080));
+    }
 }

@@ -516,6 +516,17 @@ impl Account {
                     ev.send(Event::Preview { account: id, url, preview });
                 });
             }
+            AccountCommand::StreamUrl { room, event } => {
+                let c = self.content_of(&room, &event);
+                let (client, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let (url, header) = match c {
+                        Some(c) => media::stream_url(&client, &c).await.unwrap_or_default(),
+                        None => (String::new(), String::new()),
+                    };
+                    ev.send(Event::StreamUrl { account: id, event, url, header });
+                });
+            }
             AccountCommand::Join { .. } | AccountCommand::Logout | AccountCommand::ExportIdentity { .. } | AccountCommand::ImportIdentity { .. } => {}
         }
     }

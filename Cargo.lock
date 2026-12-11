@@ -9426,6 +9426,7 @@ dependencies = [
  "arboard",
  "emojis",
  "fontique",
+ "libloading",
  "miniz_oxide 0.9.1",
  "png",
  "regex",

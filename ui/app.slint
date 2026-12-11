@@ -9,7 +9,7 @@ import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
 import { HomeDashboard } from "home.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
 import { SettingsView } from "settings.slint";
-import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ImageViewer, Toast, UploadPreview } from "overlays.slint";
+import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ImageViewer, Toast, UploadPreview, PlayerView } from "overlays.slint";
 import { AccountDialog, NewChatDialog } from "account.slint";
 
 export { Theme, Caret, CaretFx, CaretParticle }
@@ -41,7 +41,7 @@ export component AppWindow inherits Window {
     property <bool> home: AppState.active-kind == "home";
     // an overlay that owns the keyboard is open
     property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account || AppState.show-account || AppState.show-new-chat
-        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-upload;
+        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-upload || AppState.show-player;
     property <bool> home-overview: home && AppState.home-page == "overview";
     // xray popovers on a see-through window: around a dialog or menu that covers the app, the
     // app becomes a still snapshot with a hole where it is, so it shows the real window
@@ -95,6 +95,7 @@ export component AppWindow inherits Window {
             }
             if (e.text == Key.Escape) {
                 if (AppState.react-for >= 0) { AppState.react-for = -1; return accept; }
+                if (AppState.show-player) { AppState.player-cmd("close", 0); return accept; }
                 if (AppState.show-image) { AppState.show-image = false; return accept; }
                 if (AppState.show-upload) { AppState.show-upload = false; return accept; }
                 if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }
@@ -374,6 +375,7 @@ export component AppWindow inherits Window {
             y: AppState.react-y + self.height + 8px <= parent.height ? AppState.react-y : max(8px, AppState.react-y - self.height - 46px);
         }
         if AppState.show-image: ImageViewer { }
+        if AppState.show-player: PlayerView { }
         Toast {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - (AppState.show-image ? 86px : 28px);
