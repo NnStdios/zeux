@@ -62,6 +62,16 @@ pub fn family() -> Option<&'static str> {
     FAMILY.get().and_then(|f| f.as_deref())
 }
 
+/// The family `scripts/build-font` makes from our `config.json`.
+pub const NAME: &str = "Maple Mono NFP";
+
+/// The bundled family's name, found or not: the default font list always starts with it, so a
+/// build whose fonts are missing (not built yet) shows it as missing and uses the next entry,
+/// instead of saving another font as the default.
+pub fn name() -> &'static str {
+    family().unwrap_or(NAME)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

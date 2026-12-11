@@ -7,6 +7,7 @@ import { SecretField } from "account.slint";
 
 export component QuickSwitcher inherits Glass {
     popup: true;
+    covers-app: true;
     width: 640px;
     height: ql.preferred-height;
     property <string> query;
@@ -361,6 +362,7 @@ export component AddAccountModal inherits Glass {
 // click a name or an avatar (or from the small menu, if Settings → Appearance says so).
 export component UserProfileCard inherits Glass {
     popup: true;
+    covers-app: true;
     width: 360px;
     height: pl.preferred-height;
     radius: Theme.r-lg + 4px;
@@ -398,7 +400,8 @@ export component UserProfileCard inherits Glass {
                         width: 84px;
                         height: 84px;
                         border-radius: 42px;
-                        background: Theme.popup;
+                        // see-through to the desktop: no disc behind the avatar
+                        background: Theme.xray-dialog ? transparent : Theme.popup;
                         Avatar {
                             size: 74px;
                             initials: root.u.initials;
@@ -552,6 +555,7 @@ export component UserProfileCard inherits Glass {
 // right-click on a person anywhere: profile, message, mention, copy, and their voice volume.
 export component UserMenu inherits Glass {
     popup: true;
+    covers-app: true;
     width: 230px;
     height: ml.preferred-height;
     radius: Theme.r-md;

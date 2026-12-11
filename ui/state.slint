@@ -442,7 +442,6 @@ export global AppState {
     in-out property <bool> notify-mumble: true;
     in-out property <bool> notify-discord: false;
     in-out property <bool> notify-sounds: true;
-    in-out property <bool> pause-gifs-unfocused: true;
     // Whether the OS can blur behind the window (Windows 11 22H2+). Set by Rust.
     in-out property <bool> system-blur-supported: false;
 
@@ -490,7 +489,6 @@ export global AppState {
     in-out property <bool> font-src-system: true;
     in-out property <bool> font-src-bundled: true;
     in-out property <bool> font-src-google: true;
-    callback set-glass(float);
     callback set-translucent(bool);
     // ---- vim mode in the composer ----
     in-out property <bool> vim-enabled: false;
@@ -633,7 +631,7 @@ export global AppState {
     callback add-account(string, string);
     callback emoji-picked(string);
     callback reload-themes();
-    // a theme value was changed in Settings ("accent", "radius", "glass", "window_alpha",
+    // a theme value was changed in Settings ("accent", "radius", "panel", "window_alpha",
     // "popup_alpha", "popup_blur"): it now wins over the theme
     callback theme-touched(string);
     // writes the current look into the user's themes folder as a .toml file

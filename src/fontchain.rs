@@ -7,9 +7,11 @@ pub const SYSTEM: &str = "system";
 
 /// Reads a saved list. Nothing saved: the bundled font, then the system's. A single font from
 /// before the list (or from a theme) gets the system font after it, so there is always a
-/// fallback; `legacy` (the old default) means the bundled font.
+/// fallback; that single font being `legacy` (the old default) means the bundled font. In a
+/// list it is a font like any other (Inter can be picked on Linux).
 pub fn parse(saved: Option<&str>, bundled: &str, legacy: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
+    let single = !saved.unwrap_or("").contains(',');
     for f in saved.unwrap_or("").split(',') {
         let f = f.trim();
         if f.is_empty() {
@@ -17,7 +19,7 @@ pub fn parse(saved: Option<&str>, bundled: &str, legacy: &str) -> Vec<String> {
         }
         let f = if f.eq_ignore_ascii_case(SYSTEM) {
             SYSTEM
-        } else if f == legacy {
+        } else if single && f == legacy {
             bundled
         } else {
             f
@@ -112,6 +114,8 @@ mod tests {
         assert_eq!(parse(Some("Fira Code"), b, "Segoe UI"), vec!["Fira Code", SYSTEM]);
         assert_eq!(parse(Some("system"), b, "Segoe UI"), vec![SYSTEM]);
         assert_eq!(parse(Some("Segoe UI"), b, "Segoe UI"), vec![b, SYSTEM]);
+        // picked in a list: kept
+        assert_eq!(parse(Some("Segoe UI, system"), b, "Segoe UI"), vec!["Segoe UI", SYSTEM]);
         let mut v = parse(Some(" Inter , System, Inter,Fira Code"), b, "Segoe UI");
         assert_eq!(v, vec!["Inter", SYSTEM, "Fira Code"]);
         assert_eq!(join(&v), "Inter, system, Fira Code");

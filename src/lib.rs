@@ -642,14 +642,15 @@ pub fn run(launch: Launch) {
         (us > 0).then(|| us as f64 / 1000.0)
     };
 
-    // Translucent glass window by default where the OS can blur behind it (Windows 11),
-    // unless the user switched it off last time or ZEUX_OPAQUE is set.
+    // Translucent by default on Windows 11 (the OS blurs behind it) and on Linux (see-through
+    // with a compositor, no blur yet); a choice saved in the settings wins. Older Windows and
+    // ZEUX_OPAQUE: opaque.
     let blur = material::blur_supported();
     let prefs = prefs::load();
     let system_titlebar = prefs.system_titlebar;
-    // the setting decides; window.txt (what the loading screen showed) only when it has none
+    // window.txt (what the loading screen showed) only when the settings have none
     let translucent = std::env::var_os("ZEUX_OPAQUE").is_none()
-        && blur
+        && (blur || !cfg!(windows))
         && prefs.theme.translucent.unwrap_or(!launch.has_placement || launch.translucent);
     let _ = slint::BackendSelector::new()
         .with_winit_window_attributes_hook(move |a| material::window_attributes(a, translucent, true).with_decorations(system_titlebar))
@@ -862,8 +863,10 @@ pub fn run(launch: Launch) {
             }
             if let WindowEvent::Focused(f) = ev {
                 // the caret: an outline that doesn't blink while another window has the focus
+                // and looping animations stop (if set so)
                 if let Some(ui) = weak.upgrade() {
                     ui.global::<CaretFx>().set_window_active(*f);
+                    ui.global::<Theme>().set_focused(*f);
                 }
             }
             if matches!(ev, WindowEvent::Resized(_)) {
@@ -1051,7 +1054,7 @@ fn memtest(file: String) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
+                "click" | "rclick" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -1115,7 +1118,7 @@ fn memtest(file: String) {
     std::mem::forget(timer);
 }
 
-/// A ZEUX_MEMSTEPS input step: `click:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
+/// A ZEUX_MEMSTEPS input step: `click:x,y` `rclick:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
 /// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `snap:file.png`, `active` (as if the window
 /// had the focus).
 fn test_input(ui: &AppWindow, k: &str, v: &str) {
@@ -1146,11 +1149,12 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             w.dispatch_event(WindowEvent::PointerMoved { position });
             w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
         }
-        "click" => {
+        "click" | "rclick" => {
             let position = at();
+            let button = if k == "rclick" { PointerEventButton::Right } else { PointerEventButton::Left };
             w.dispatch_event(WindowEvent::PointerMoved { position });
-            w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
-            w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+            w.dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.dispatch_event(WindowEvent::PointerReleased { position, button });
         }
         "wheel" => {
             let position = slint::LogicalPosition::new(w.size().width as f32 / 2.0 / w.scale_factor(), w.size().height as f32 / 2.0 / w.scale_factor());
@@ -1622,6 +1626,7 @@ fn wire_callbacks(win: &AppWindow) {
         material::apply(ui.window(), on, t.get_dark());
         // kept right away (the loading screen reads window.txt), not only on a clean close
         save_look(&ui);
+        features::save_soon(&ui);
     });
     s.on_set_accent(|col| {
         with_app(|_, ui| {
@@ -1681,7 +1686,6 @@ fn wire_callbacks(win: &AppWindow) {
             features::font_hits(app, ui);
         })
     });
-    s.on_set_glass(|v| with_app(|_, ui| ui.global::<Theme>().set_glass_alpha(v.clamp(0.0, 1.0))));
     s.on_set_radius(|v| with_app(|_, ui| ui.global::<Theme>().set_radius(v.round().clamp(0.0, 200.0))));
     s.on_memory_text(|| memory_text().into());
     s.on_set_font_size(|v| {

@@ -28,9 +28,8 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `aurora` | 3 colors | The soft color blobs behind the panels. |
 | `aurora_strength` | 0–1 | How strong those blobs are. |
 | `window_alpha` | 0–1 | With a translucent window: how much `bg` covers the system blur. |
-| `glass` | color | Tint of the panels. |
-| `glass_alpha` | 0–1 | Opacity of the panels. |
-| `glass_border` | color | Panel edges. |
+| `panel` | color | The panels (sidebar, chat, lists), with alpha: light `"#ffffff0f"`, dark `"#0000004d"`. Older themes give `glass` (the color) and `glass_alpha` (0–1) instead; both still work. |
+| `panel_border` | color | Panel edges (also read as `glass_border`). |
 | `sheen` | color | The light at the top of each panel (fades down). |
 | `popup` | color | Base color of popovers: settings, menus, the switcher, profile cards. |
 | `popup_style` | `"xray"`, `"blur"`, `"solid"` | What popovers show behind their tint. **xray** (default): the window's own background, not the app; live and free. On a translucent window, Settings and Add account are see-through to the desktop like Hyprland's xray, while the app around them stays (as a still snapshot with a hole where the dialog is, refreshed on theme changes and resizes). **blur**: a blurred snapshot of the app (taken when a popover opens, not live). **solid**: the app itself. |
@@ -42,9 +41,6 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `selection` | color | Selected text, with alpha (`"#56d8f559"`); default: the accent at 38 %. |
 | `scrim` | color | The dimming behind modal popovers, with alpha. |
 | `text`, `text_muted`, `text_faint` | color | Text, secondary text, hints. |
-| `text_shadow` | color | A soft shadow 1 px under message text, with alpha (`"#00000059"`). Leave it out (or alpha 0) for none. |
-| `text_glow` | color | A faint glow around the letters of message text, with alpha (`"#ffffff0d"`). Leave it out for none. |
-| `text_glow_size` | number | How far the glow reaches, px (0.5–6, default 1.5). |
 | `accent`, `accent_2` | color | Main accent (focus, buttons, links) and the second one. |
 | `shadow` | color | Popover shadows. |
 | `danger`, `warning`, `success`, `idle` | color | Errors, mentions, online, idle. |
@@ -55,7 +51,7 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `font_size` | px | Base text size. |
 | `mono_font` | text | Code and key hints. |
 
-Things you set in Settings (accent, font, size, radius, corner shape, panel opacity, popover
+Things you set in Settings (accent, font, size, radius, corner shape, panel color, popover
 style, tint and blur) override
 the theme. Picking a theme in the list clears those overrides.
 
@@ -66,7 +62,7 @@ name = "Deep Sea"
 bg = "#04101a"
 aurora = ["#00b4a0", "#2563eb", "#7c3aed"]
 aurora_strength = 0.6
-glass_alpha = 0.06
+panel = "#0000004d"
 popup = "#0b1a26"
 popup_style = "xray"
 popup_alpha = 0.55
