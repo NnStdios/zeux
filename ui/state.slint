@@ -621,6 +621,8 @@ export global AppState {
     in-out property <string> share-code;
     callback make-share-code();
     callback copy-text(string);
+    // how much memory Zeux uses right now ("212 MB private · 260 MB in RAM")
+    callback memory-text() -> string;
     callback paste-text() -> string;
     // returns what was imported
     callback import-share-code(string) -> string;

@@ -40,7 +40,7 @@ Za brže iteracije tokom razvoja koristi `cargo run --profile fastrel` (bez LTO-
 | Chat | Slanje poruke (Enter), reakcije (klik), quick-react i reply na hover, emoji picker, GIF picker (šalje GIF), slike, embed-ovi i Zeux Cloud fajlovi. |
 | Mumble | Stablo kanala, ko priča (animirano), mute/deaf. |
 | Voice kartica | **Share** otvara picker za screenshare, a **Go Live** pokreće stream i viewer sa statistikom. Klik na **LIVE** korisnika otvara njegov stream. |
-| Podešavanja | Nalozi i profili (dodavanje naloga), **Izgled** (7 tema, akcent, staklo, providan prozor i jačina tinte, radijus, font size i **lista fontova**), glas i video, **prečice** (vim mod, glatki kursor), pluginovi (toggle i store), o aplikaciji (meri vreme do prvog frejma). |
+| Podešavanja | Nalozi i profili (dodavanje naloga), **Izgled** (7 tema, akcent, staklo, providan prozor i jačina tinte, radijus, font size i **lista fontova**), glas i video, **prečice** (vim mod, glatki kursor), pluginovi (toggle i store), o aplikaciji (meri vreme do prvog frejma i pokazuje memoriju uživo: privatnu, kao „Memory“ u Task Manageru, i ukupno u RAM-u). |
 
 Prečice: `Ctrl+P` (quick switcher), `Ctrl+,` (podešavanja), `Esc` (zatvara popup), `Shift+Enter` (nov red), `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) (panovi).
 
@@ -77,6 +77,8 @@ Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza: radijus 20, c
 - Strane su podeljene u delove koji se otvaraju i zatvaraju (prvi je otvoren; otvaranje jednog ne zatvara ostale).
 - Pored imena podešavanja koje nije na podrazumevanoj vrednosti stoji mala strelica ↺ koja ga vraća (kod teme: na vrednost teme).
 - Klizači: dok vučeš, vrednost ostaje ispod dugmeta. Ako pustiš dok guraš preko kraja, opseg klizača se proširi za pola (do tvrde granice); polje pored prima bilo koji broj.
+- Glow i efekti kursora se crtaju van polja koje skroluje (poruka, polje za probu), pa ih ivica polja ne seče.
+- **Fontovi**: od fontova uz aplikaciju Slint-u se daju samo težine koje UI koristi (Regular, SemiBold, Bold, ExtraBold; oko 10 MB umesto 29, jer ih Slint drži cele u memoriji). Sistemski fontovi za pretragu dolaze iz Slint-ove liste (samo imena), bez posebnog skeniranja svih fajlova. Snimak prozora iza Settings-a se pušta čim se zatvore.
 - **Fontovi**: lista po redu; koristi se prvi koji je instaliran, a „System font“ (font desktopa, prati promene) je jedna stavka liste. Podrazumevano: Maple Mono NFP (uz aplikaciju), pa sistemski. Jedna pretraga sa filterima po izvoru (System, Bundled, Google; Google za sada samo popularni, bez preuzimanja). Slova kojih nema u fontu i dalje dolaze iz sistemskog fallbacka.
 
 ### Profili, slike, filteri, deljenje podešavanja

@@ -19,7 +19,6 @@ path = "src/main.rs"
 
 [dependencies]
 slint = { version = "1.19.1", features = ["unstable-winit-030", "unstable-fontique-012"] }
-fontdb = "0.24.0"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 # Settings share codes (deflate); already in the tree through png.
@@ -43,6 +42,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_Graphics_Gdi",
     "Win32_Storage_Xps",
     "Win32_System_LibraryLoader",
+    "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
     "Win32_System_Registry",
     "Win32_System_Threading",

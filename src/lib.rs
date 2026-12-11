@@ -955,13 +955,41 @@ fn save_prefs(ui: &AppWindow) {
     features::save_prefs(ui);
 }
 
-/// Lists the system font families for the font picker (fontdb reads every font file, so this
-/// starts only after the first frame, to leave the CPU and disk to the startup path).
+/// Memory in use right now: private (what is Zeux's alone; Task Manager's "Memory") and the
+/// working set (what is in RAM, shared pages such as fonts and DLLs included).
+fn memory_text() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut c: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        // SAFETY: the struct is the size it says, and the pseudo handle needs no closing
+        let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
+        if ok == 0 {
+            return "unknown".into();
+        }
+        let mb = |b: usize| b as f64 / 1048576.0;
+        format!("{:.0} MB private · {:.0} MB in RAM", mb(c.PrivateUsage), mb(c.WorkingSetSize))
+    }
+    #[cfg(not(windows))]
+    {
+        let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let kb = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok());
+        match (kb("RssAnon:"), kb("VmRSS:")) {
+            (Some(a), Some(r)) => format!("{:.0} MB private · {:.0} MB in RAM", a / 1024.0, r / 1024.0),
+            _ => "unknown".into(),
+        }
+    }
+}
+
+/// Lists the system font families for the font picker. The names come from the font collection
+/// Slint already has (only the system's list of names, no font file is read); it used to be a
+/// second scan of its own that opened every font file. After the first frame, off the UI thread.
 fn scan_system_fonts(weak: slint::Weak<AppWindow>) {
+    let mut collection = slint::fontique_012::shared_collection();
     std::thread::spawn(move || {
-        let mut db = fontdb::Database::new();
-        db.load_system_fonts();
-        let mut fams: Vec<String> = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
+        let mut fams: Vec<String> = collection.family_names().map(String::from).collect();
         fams.sort_by_key(|a| a.to_lowercase());
         fams.dedup();
         // the bundled font first (it isn't installed, so the system doesn't list it)
@@ -1423,6 +1451,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_set_glass(|v| with_app(|_, ui| ui.global::<Theme>().set_glass_alpha(v.clamp(0.0, 1.0))));
     s.on_set_radius(|v| with_app(|_, ui| ui.global::<Theme>().set_radius(v.round().clamp(0.0, 200.0))));
+    s.on_memory_text(|| memory_text().into());
     s.on_set_font_size(|v| {
         with_app(|_, ui| {
             ui.global::<Theme>().set_font_size(v.round().clamp(6.0, 48.0));

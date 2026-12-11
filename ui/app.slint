@@ -51,9 +51,8 @@ export component AppWindow inherits Window {
     changed xray-dialog => {
         Theme.xray-dialog = self.xray-dialog;
         Theme.shot-on = false;
-        if (self.xray-dialog) {
-            Theme.backdrop-wanted();
-        }
+        // closed: the snapshot (a copy of the whole window) is let go
+        Theme.backdrop-wanted();
     }
     // closing Settings (or any overlay) took the focus with it: give it back to a pane, so the
     // keyboard keeps working without a click

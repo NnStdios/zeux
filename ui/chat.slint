@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Member, GifItem, VimMark } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, VimMarks } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -1139,6 +1139,27 @@ export component ChatPanel inherits Glass {
                 border-width: 1px;
                 border-color: input.has-focus ? root.pc.with-alpha(0.55) : Theme.glass-border;
                 animate border-color { duration: Theme.anim; easing: Motion.ease; }
+                // the caret's glow and effects: the text box clips (it scrolls), these may reach
+                // past it. Under the text.
+                CaretSpill {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    dx: caret.absolute-position.x - self.absolute-position.x;
+                    dy: caret.absolute-position.y - self.absolute-position.y;
+                    caret-active: caret.active;
+                    mine: caret.mine;
+                    stretched: caret.stretched;
+                    visible-now: caret.visible-now;
+                    hx: caret.hx;
+                    hy: caret.hy;
+                    hw: caret.hw;
+                    hh: caret.hh;
+                    tone: caret.tone;
+                    op: caret.op;
+                    radius: caret.radius;
+                }
                 cl := VerticalLayout {
                     if AppState.reply-to != "": HorizontalLayout {
                         padding-left: 14px;
@@ -1316,6 +1337,7 @@ export component ChatPanel inherits Glass {
                                 }
                             }
                             caret := SmoothCaret {
+                                spill-outside: true;
                                 target-x: input.x + (AppState.draft == "" ? 0px : root.caret-x);
                                 target-y: input.y + (AppState.draft == "" ? 0px : root.caret-y) + (self.line-height - input.font-size * 1.36) / -2;
                                 line-height: input.font-metrics.ascent - input.font-metrics.descent;

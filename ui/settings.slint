@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret, VimMarks } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -2359,7 +2359,7 @@ component AboutPage inherits VerticalLayout {
     HorizontalLayout {
         spacing: 14px;
         Card {
-            height: 120px;
+            height: 140px;
             horizontal-stretch: 1;
             VerticalLayout {
                 padding: 18px;
@@ -2391,7 +2391,7 @@ component AboutPage inherits VerticalLayout {
             }
         }
         Card {
-            height: 120px;
+            height: 140px;
             horizontal-stretch: 1;
             VerticalLayout {
                 padding: 18px;
@@ -2402,6 +2402,19 @@ component AboutPage inherits VerticalLayout {
                     color: Theme.text;
                     font-size: Theme.fs-lg;
                     font-weight: 700;
+                }
+                // read again every second while this page is open
+                property <string> mem;
+                init => { self.mem = AppState.memory-text(); }
+                Timer {
+                    interval: 1s;
+                    running: true;
+                    triggered => { parent.mem = AppState.memory-text(); }
+                }
+                Text {
+                    text: "Memory: " + parent.mem;
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-sm;
                 }
                 Text {
                     text: "UI compiled to native code: no webview, no JS, no runtime parsing";
@@ -2496,6 +2509,26 @@ component CursorTestBar inherits Rectangle {
             box.text = AppState.text-insert(box.text, at, k);
             box.set-selection-offsets(at + k.character-count, at + k.character-count);
         }
+    }
+    // the caret's glow and effects: the frame clips (it scrolls), these may reach past it
+    CaretSpill {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        dx: caret.absolute-position.x - self.absolute-position.x;
+        dy: caret.absolute-position.y - self.absolute-position.y;
+        caret-active: caret.active;
+        mine: caret.mine;
+        stretched: caret.stretched;
+        visible-now: caret.visible-now;
+        hx: caret.hx;
+        hy: caret.hy;
+        hw: caret.hw;
+        hh: caret.hh;
+        tone: caret.tone;
+        op: caret.op;
+        radius: caret.radius;
     }
     tl := VerticalLayout {
         padding: 12px;
@@ -2648,6 +2681,7 @@ component CursorTestBar inherits Rectangle {
                 }
             }
             caret := SmoothCaret {
+                spill-outside: true;
                 target-x: box.x + root.cx;
                 target-y: box.y + root.cy;
                 line-height: box.font-metrics.ascent - box.font-metrics.descent;

@@ -4,8 +4,9 @@
 //! and for code; the system font is used only when "Use the system font" is on, or when a theme
 //! or the user names another family.
 //!
-//! The files are not compiled into the program: Slint loads every font in the folders listed in
-//! `SLINT_FONT_PATH` when it starts, so [`install`] points it at ours before anything else runs.
+//! The files are not compiled into the program: Slint loads every font listed in
+//! `SLINT_FONT_PATH` when it starts, so [`install`] points it at ours (the weights the UI uses)
+//! before anything else runs.
 //! Without the folder (a build without fonts) everything falls back to the old defaults.
 
 use std::path::PathBuf;
@@ -29,7 +30,13 @@ pub fn install() {
         if family.is_empty() {
             return None;
         }
-        let mut paths = vec![dir];
+        // Slint reads every font it is given into memory: only the weights the UI uses (no
+        // italics, Light or Medium), about 10 MB instead of 29. A folder named differently
+        // (another build) is given whole.
+        let used: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map(|d| d.flatten().map(|e| e.path()).filter(|p| used_weight(p)).collect())
+            .unwrap_or_default();
+        let mut paths = if used.is_empty() { vec![dir] } else { used };
         if let Some(old) = std::env::var_os("SLINT_FONT_PATH") {
             paths.extend(std::env::split_paths(&old));
         }
@@ -41,7 +48,27 @@ pub fn install() {
     });
 }
 
+/// A bundled file the UI draws with: Regular (400), SemiBold (600), Bold (700) or ExtraBold
+/// (800); the 650 and 750 in the UI land on Bold and ExtraBold.
+fn used_weight(p: &std::path::Path) -> bool {
+    let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else { return false };
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let style = stem.rsplit('-').next().unwrap_or("").to_ascii_lowercase();
+    (ext == "ttf" || ext == "otf") && matches!(style.as_str(), "regular" | "semibold" | "bold" | "extrabold")
+}
+
 /// The bundled family's name ("Maple Mono NF" …), if it was found.
 pub fn family() -> Option<&'static str> {
     FAMILY.get().and_then(|f| f.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_weights_the_ui_uses() {
+        let ok = |f: &str| super::used_weight(std::path::Path::new(f));
+        assert!(ok("MapleMono-NFP-Regular.ttf") && ok("MapleMono-NFP-SemiBold.ttf") && ok("MapleMono-NFP-ExtraBold.ttf"));
+        assert!(!ok("MapleMono-NFP-BoldItalic.ttf") && !ok("MapleMono-NFP-Light.ttf") && !ok("MapleMono-NFP-Medium.ttf"));
+        assert!(!ok("OFL.txt") && !ok("family.txt"));
+    }
 }

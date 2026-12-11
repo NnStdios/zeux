@@ -853,6 +853,79 @@ component GlowBox inherits Rectangle {
     }
 }
 
+// What reaches past a SmoothCaret: its glow (around it, and along the trail while it moves),
+// particles and the landing ring. Inside the caret, or put outside a field that clips (a
+// scrolling box) and fed the caret's state, with `dx` `dy` from the caret to here.
+export component CaretSpill inherits Rectangle {
+    in property <length> dx;
+    in property <length> dy;
+    in property <bool> caret-active;
+    in property <bool> mine;
+    in property <bool> stretched;
+    in property <bool> visible-now;
+    in property <length> hx;
+    in property <length> hy;
+    in property <length> hw;
+    in property <length> hh;
+    in property <color> tone;
+    in property <float> op;
+    in property <length> radius;
+    property <color> glow-tone: Caret.glow-use-caret ? root.tone : Caret.glow-color;
+    Rectangle {
+        x: root.dx;
+        y: root.dy;
+        width: 0;
+        height: 0;
+        // the glow: around the resting caret, and along the trail while it moves
+        if Caret.glow && Caret.glow-strength > 0 && !root.stretched: GlowBox {
+            x: root.hx;
+            y: root.hy;
+            width: root.hw;
+            height: root.hh;
+            spread: Caret.glow-size;
+            strength: Caret.glow-strength * root.op;
+            falloff: Caret.glow-falloff;
+            tone: root.glow-tone;
+            radius: root.radius;
+            opacity: root.visible-now ? 1 : 0;
+            animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
+        }
+        if Caret.glow && Caret.glow-strength > 0 && root.stretched && root.caret-active: Rectangle {
+            for g in CaretFx.glows: GlowBox {
+                x: g.x * 1px;
+                y: g.y * 1px;
+                width: g.w * 1px;
+                height: g.h * 1px;
+                spread: Caret.glow-size;
+                strength: Caret.glow-strength * root.op * g.alpha;
+                falloff: Caret.glow-falloff;
+                tone: root.glow-tone;
+                radius: root.radius;
+            }
+        }
+        // effects: particles and the landing ring
+        if root.mine && Caret.vfx != "none": Rectangle {
+            for p in CaretFx.particles: Rectangle {
+                x: p.x * 1px;
+                y: p.y * 1px;
+                width: p.size * 1px;
+                height: p.size * 1px;
+                border-radius: self.width / 2;
+                background: root.tone.with-alpha(p.alpha * Caret.vfx-opacity);
+            }
+            if CaretFx.ring-on: Rectangle {
+                x: CaretFx.ring-x * 1px;
+                y: CaretFx.ring-y * 1px;
+                width: CaretFx.ring-w * 1px;
+                height: CaretFx.ring-h * 1px;
+                border-radius: CaretFx.ring-round ? self.width / 2 : root.radius;
+                border-width: CaretFx.ring-round ? 1.5px : 2px;
+                border-color: root.tone.with-alpha(CaretFx.ring-alpha * Caret.vfx-opacity);
+            }
+        }
+    }
+}
+
 export component SmoothCaret inherits Rectangle {
     in property <length> target-x;
     in property <length> target-y;
@@ -868,7 +941,7 @@ export component SmoothCaret inherits Rectangle {
             root.held = root.focused;
         }
     }
-    property <bool> active: (root.focused || (root.away && root.held)) && root.shown;
+    out property <bool> active: (root.focused || (root.away && root.held)) && root.shown;
     // vim mode ("normal", "visual", "replace", "command"…), or "insert" without vim
     in property <string> mode: "insert";
     in property <length> char-width: 8px;
@@ -878,6 +951,8 @@ export component SmoothCaret inherits Rectangle {
     in property <string> glyph;
     in property <length> glyph-size: Theme.fs-md;
     in property <string> glyph-family: Theme.font-family;
+    // a CaretSpill elsewhere draws the glow and effects (when this one's field clips them)
+    in property <bool> spill-outside: false;
     property <bool> on: true;
 
     property <string> shape: root.mode == "normal" ? Caret.normal-shape
@@ -892,8 +967,8 @@ export component SmoothCaret inherits Rectangle {
     property <length> cw: root.block || root.under ? root.char-width : Caret.width;
     property <length> ch: root.block ? root.line-height : root.under ? max(1px, Caret.underline-width) : root.line-height * Caret.height;
     property <length> oy: root.under ? root.line-height - root.ch : (root.line-height - root.ch) / 2;
-    property <color> tone: Caret.use-accent ? root.tint : Caret.use-text ? Theme.text : Caret.color;
-    property <float> op: Caret.opacity;
+    out property <color> tone: Caret.use-accent ? root.tint : Caret.use-text ? Theme.text : Caret.color;
+    out property <float> op: Caret.opacity;
     property <length> stroke: max(1px, Caret.width * 0.6);
     property <bool> blinks: Caret.blink && !root.away;
 
@@ -908,7 +983,7 @@ export component SmoothCaret inherits Rectangle {
         root.id = CaretFx.claim();
         root.report();
     }
-    property <bool> mine: root.id >= 0 && CaretFx.owner == root.id && root.active;
+    out property <bool> mine: root.id >= 0 && CaretFx.owner == root.id && root.active;
     function report() {
         if (root.active && root.id >= 0) {
             CaretFx.target(root.id, root.tx / 1px, root.ty / 1px, root.cw / 1px, root.ch / 1px, root.char-width / 1px);
@@ -926,14 +1001,14 @@ export component SmoothCaret inherits Rectangle {
     changed ch => { root.report(); }
     changed active => { root.report(); }
     // until src/caret.rs has heard of a move, it stays where it was (no jump ahead for a frame)
-    property <length> hx: root.mine ? CaretFx.gx * 1px : root.tx;
-    property <length> hy: root.mine ? CaretFx.gy * 1px : root.ty;
-    property <length> hw: root.mine ? CaretFx.gw * 1px : root.cw;
-    property <length> hh: root.mine ? CaretFx.gh * 1px : root.ch;
-    property <bool> stretched: root.mine && CaretFx.quad;
+    out property <length> hx: root.mine ? CaretFx.gx * 1px : root.tx;
+    out property <length> hy: root.mine ? CaretFx.gy * 1px : root.ty;
+    out property <length> hw: root.mine ? CaretFx.gw * 1px : root.cw;
+    out property <length> hh: root.mine ? CaretFx.gh * 1px : root.ch;
+    out property <bool> stretched: root.mine && CaretFx.quad;
     property <bool> wire: Caret.vfx == "wireframe";
-    property <length> radius: Caret.rounded ? min(Caret.radius, min(root.hw, root.hh) / 2) : 0px;
-    property <bool> visible-now: root.active && (root.on || !root.blinks || root.stretched);
+    out property <length> radius: Caret.rounded ? min(Caret.radius, min(root.hw, root.hh) / 2) : 0px;
+    out property <bool> visible-now: root.active && (root.on || !root.blinks || root.stretched);
 
     // Call when the caret moves: it stays solid while you type and blinks once you stop. Only a
     // real move counts (a field reports its cursor again on every relayout, which would keep a
@@ -967,53 +1042,24 @@ export component SmoothCaret inherits Rectangle {
         triggered => { root.on = !root.on; }
     }
 
-    // the glow: around the resting caret, and along the trail while it moves
-    property <color> glow-tone: Caret.glow-use-caret ? root.tone : Caret.glow-color;
-    if Caret.glow && Caret.glow-strength > 0 && !root.stretched: GlowBox {
-        x: root.hx;
-        y: root.hy;
-        width: root.hw;
-        height: root.hh;
-        spread: Caret.glow-size;
-        strength: Caret.glow-strength * root.op;
-        falloff: Caret.glow-falloff;
-        tone: root.glow-tone;
+    // the glow and the effects reach past the caret: drawn here, or by a CaretSpill outside a
+    // field that clips (spill-outside)
+    if !root.spill-outside: CaretSpill {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        caret-active: root.active;
+        mine: root.mine;
+        stretched: root.stretched;
+        visible-now: root.visible-now;
+        hx: root.hx;
+        hy: root.hy;
+        hw: root.hw;
+        hh: root.hh;
+        tone: root.tone;
+        op: root.op;
         radius: root.radius;
-        opacity: root.visible-now ? 1 : 0;
-        animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
-    }
-    if Caret.glow && Caret.glow-strength > 0 && root.stretched && root.active: Rectangle {
-        for g in CaretFx.glows: GlowBox {
-            x: g.x * 1px;
-            y: g.y * 1px;
-            width: g.w * 1px;
-            height: g.h * 1px;
-            spread: Caret.glow-size;
-            strength: Caret.glow-strength * root.op * g.alpha;
-            falloff: Caret.glow-falloff;
-            tone: root.glow-tone;
-            radius: root.radius;
-        }
-    }
-    // effects: particles and the landing ring
-    if root.mine && Caret.vfx != "none": Rectangle {
-        for p in CaretFx.particles: Rectangle {
-            x: p.x * 1px;
-            y: p.y * 1px;
-            width: p.size * 1px;
-            height: p.size * 1px;
-            border-radius: self.width / 2;
-            background: root.tone.with-alpha(p.alpha * Caret.vfx-opacity);
-        }
-        if CaretFx.ring-on: Rectangle {
-            x: CaretFx.ring-x * 1px;
-            y: CaretFx.ring-y * 1px;
-            width: CaretFx.ring-w * 1px;
-            height: CaretFx.ring-h * 1px;
-            border-radius: CaretFx.ring-round ? self.width / 2 : root.radius;
-            border-width: CaretFx.ring-round ? 1.5px : 2px;
-            border-color: root.tone.with-alpha(CaretFx.ring-alpha * Caret.vfx-opacity);
-        }
     }
     // moving: the caret itself, stretched into a quad
     if root.stretched && root.active: Path {
