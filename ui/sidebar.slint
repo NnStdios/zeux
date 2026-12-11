@@ -144,7 +144,14 @@ component ChannelRow inherits VerticalLayout {
                 overflow: elide;
                 font-size: Theme.fs-md * 0.96;
                 font-weight: ch.unread || root.selected ? 650 : 500;
-                color: root.selected || ch.unread ? Theme.text : Theme.text-muted;
+                color: root.selected || ch.unread ? Theme.text : (ch.muted ? Theme.text-faint : Theme.text-muted);
+            }
+            if ch.muted: Image {
+                source: Icons.bell-off;
+                width: 13px;
+                height: 13px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-faint;
             }
             if ch.kind == "voice" && ch.users.length > 0 && !rta.has-hover: Text {
                 text: "\{ch.users.length}";
@@ -171,6 +178,11 @@ component ChannelRow inherits VerticalLayout {
                     AppState.join-voice(root.index);
                 } else {
                     AppState.select-channel(root.index);
+                }
+            }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    AppState.open-ctx-menu("channel", root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
         }
@@ -314,14 +326,23 @@ export component UserPanel inherits Rectangle {
             active: AppState.mic-muted;
             y: (parent.height - self.height) / 2;
             clicked => { AppState.toggle-mute(); }
+            right-clicked(x, y) => { AppState.open-ctx-menu("mic", 0, x, y); }
         }
+        // Ctrl+click: deafen only, the mic stays as it is
         IconButton {
             icon: AppState.deafened ? Icons.headphones-off : Icons.headphones;
             size: 30px;
             danger: AppState.deafened;
             active: AppState.deafened;
             y: (parent.height - self.height) / 2;
-            clicked => { AppState.toggle-deafen(); }
+            clicked => {
+                if (self.ctrl) {
+                    AppState.ctx-menu-pick(AppState.deafened ? "undeafen" : "deafen-only");
+                } else {
+                    AppState.toggle-deafen();
+                }
+            }
+            right-clicked(x, y) => { AppState.open-ctx-menu("deafen", 0, x, y); }
         }
         IconButton {
             icon: Icons.settings;
@@ -344,11 +365,21 @@ export component ChannelSidebar inherits Glass {
     clip: true;
     property <color> pc: Theme.proto(AppState.server-protocol);
     VerticalLayout {
-        // header with banner
+        // header with banner: the server's own page
         Rectangle {
             height: 104px;
             Rectangle {
-                background: @linear-gradient(150deg, AppState.server-c1.with-alpha(0.75) 0%, AppState.server-c2.with-alpha(0.25) 70%, transparent 100%);
+                background: @linear-gradient(150deg, AppState.server-c1.with-alpha(bta.has-hover || AppState.server-home ? 0.95 : 0.75) 0%, AppState.server-c2.with-alpha(0.25) 70%, transparent 100%);
+                animate background { duration: Theme.anim; easing: Motion.ease; }
+            }
+            bta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.open-server-home(); }
+                pointer-event(e) => {
+                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                        AppState.open-ctx-menu("this-server", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
             }
             // protocol stripe
             Rectangle {
@@ -373,7 +404,7 @@ export component ChannelSidebar inherits Glass {
                         horizontal-stretch: 1;
                     }
                     Image {
-                        source: Icons.chevron-down;
+                        source: Icons.home;
                         width: 16px;
                         height: 16px;
                         y: (parent.height - self.height) / 2;
@@ -451,6 +482,7 @@ component DmRow inherits Rectangle {
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
     callback clicked();
+    callback menu(length, length);
     height: AppState.chat-previews ? 48px : 36px;
     border-radius: Theme.r-sm + 2px;
     background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
@@ -473,9 +505,16 @@ component DmRow inherits Rectangle {
             spacing: 1px;
             HorizontalLayout {
                 spacing: 6px;
+                if dm.muted: Image {
+                    source: Icons.bell-off;
+                    width: 12px;
+                    height: 12px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-faint;
+                }
                 Text {
                     text: dm.name;
-                    color: dm.unread > 0 || selected ? Theme.text : Theme.text-muted;
+                    color: dm.unread > 0 || selected ? Theme.text : (dm.muted ? Theme.text-faint : Theme.text-muted);
                     font-weight: dm.unread > 0 ? 700 : 550;
                     font-size: Theme.fs-sm;
                     overflow: elide;
@@ -504,7 +543,7 @@ component DmRow inherits Rectangle {
         clicked => { root.clicked(); }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                AppState.open-user-menu(root.dm.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
     }
@@ -611,6 +650,7 @@ export component HomeSidebar inherits Glass {
                 icon: Icons.home;
                 badge: AppState.workspaces.length > 0 ? AppState.workspaces[0].mentions : 0;
                 selected: AppState.home-page == "overview";
+                cursor: AppState.side-cursor == 0 && AppState.pane == "sidebar";
                 clicked => { AppState.go-home-overview(); }
             }
         }
@@ -659,8 +699,9 @@ export component HomeSidebar inherits Glass {
                 for d[i] in AppState.dms: DmRow {
                     dm: d;
                     selected: AppState.home-page == "dm" && i == AppState.active-dm;
-                    cursor: i == AppState.side-cursor && AppState.pane == "sidebar";
+                    cursor: i + 1 == AppState.side-cursor && AppState.pane == "sidebar";
                     clicked => { AppState.open-dm(i); }
+                    menu(x, y) => { AppState.open-ctx-menu("dm", i, x, y); }
                 }
             }
         }

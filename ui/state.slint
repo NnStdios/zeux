@@ -42,6 +42,7 @@ export struct Server {
     account-color: color,
     unread: bool,
     mentions: int,
+    muted: bool,          // every room in it is muted
     live: bool,           // someone is in voice / streaming
 }
 
@@ -63,6 +64,7 @@ export struct Channel {
     topic: string,
     unread: bool,
     mentions: int,
+    muted: bool,
     depth: int,           // Mumble channel tree
     collapsed: bool,
     users: [VoiceUser],
@@ -72,6 +74,27 @@ export struct Reaction {
     emoji: string,
     count: int,
     mine: bool,
+}
+
+/// A piece of a formatted message: "md" (StyledText), "quote", or "code" (text as typed).
+export struct TextBlock {
+    kind: string,
+    styled: styled-text,
+    text: string,
+    lang: string,
+}
+
+/// A room on a server's home page.
+export struct RoomCard {
+    index: int,           // the channel (in the server's list)
+    name: string,
+    topic: string,
+    kind: string,
+    unread: bool,
+    mentions: int,
+    muted: bool,
+    time: string,
+    users: int,           // in voice (Mumble)
 }
 
 export struct Message {
@@ -105,6 +128,8 @@ export struct Message {
     duration: string,
     // an animation's frames (GIF, WebP), each shown frame-ms
     frames: [image],
+    // formatted text (empty: plain, shown from `text`)
+    blocks: [TextBlock],
     frame-ms: int,
     // the blurhash while the picture loads
     blur: image,
@@ -160,6 +185,7 @@ export struct DmItem {
     unread: int,
     status: string,
     account-color: color,
+    muted: bool,
 }
 
 /// An invitation the user hasn't answered (Home → Invites).
@@ -327,6 +353,15 @@ export struct VimResult {
 }
 
 // Someone's profile card (src/lib.rs `open_user`).
+/// One line of a right-click menu ("" label: a divider).
+export struct MenuItem {
+    id: string,
+    label: string,
+    hint: string,
+    checked: bool,
+    danger: bool,
+}
+
 export struct UserProfile {
     name: string,
     initials: string,
@@ -386,6 +421,13 @@ export global AppState {
     in-out property <color> server-c1;
     in-out property <color> server-c2;
     in-out property <string> server-meta;
+    // the server's own page instead of a room (opening a server, or its banner)
+    in-out property <bool> server-home;
+    in-out property <string> server-topic;
+    in-out property <[RoomCard]> server-rooms;
+    callback open-server-home();
+    callback open-room-card(int);
+    callback server-mark-read();
     in-out property <string> channel-name;
     in-out property <string> channel-kind: "text";
     in-out property <string> channel-topic;
@@ -520,6 +562,8 @@ export global AppState {
     callback answer-invite(int, bool);
     callback open-favorite(int);
     callback open-inbox(int);
+    callback inbox-menu(int, length, length);
+    in-out property <string> home-filter;   // "" | mentions | matrix | mumble
     callback join-live(int);
     callback go-home-overview();
     callback send-message(string);
@@ -580,6 +624,8 @@ export global AppState {
     pure callback char-at(string, int) -> string;
     // "#rrggbb" for a color, and back (`valid` false when the text isn't a color)
     pure callback color-hex(color) -> string;
+    // the color pickers' typing: 0 hex, 1 RGB 0–255, 2 RGB 0–1, 3 HSV
+    in-out property <int> color-mode;
     pure callback parse-color(string) -> ParsedColor;
     // saved macros (vim registers a–z), editable in Settings → Keybinds
     in-out property <[Macro]> macros;
@@ -600,6 +646,11 @@ export global AppState {
     in-out property <int> cursor-msg: -1;
     // selected row in the sidebar / member list
     in-out property <int> side-cursor: -1;
+    // the page pane (Home's overview, a server's page): the item the keyboard is on
+    // (overview: an inbox row, or 1000 + a favorite; a server's page: a room row)
+    in-out property <int> page-cursor: -1;
+    callback page-move(int);
+    callback page-open();
     in-out property <int> member-cursor: -1;
     // `/` in the timeline: search this chat
     in-out property <bool> chat-search-open;
@@ -627,6 +678,15 @@ export global AppState {
     // ---- profiles and images ----
     in-out property <bool> show-user;
     in-out property <bool> show-user-menu;
+    // right-click menus (a chat, a server, a platform, Home, the mic): what's in them comes from Rust
+    in-out property <bool> show-ctx-menu;
+    in-out property <string> ctx-menu-title;
+    in-out property <[MenuItem]> ctx-menu-items;
+    in-out property <length> ctx-menu-x;
+    in-out property <length> ctx-menu-y;
+    // what was right-clicked: "channel" "dm" "server" "workspace" "inbox" "mic" "deafen", its index
+    callback open-ctx-menu(string, int, length, length);
+    callback ctx-menu-pick(string);
     in-out property <UserProfile> user;
     in-out property <length> user-menu-x;
     in-out property <length> user-menu-y;

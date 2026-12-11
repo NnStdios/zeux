@@ -1,0 +1,205 @@
+// Message text with formatting: ``` code blocks, > quotes, and the Markdown that Slint's
+// StyledText shows (bold, italics, strikethrough, `code`, links, lists). Plain messages stay
+// plain (an empty list): the timeline then uses its ordinary Text.
+use crate::TextBlock;
+use slint::StyledText;
+
+/// Worth parsing: anything Markdown could change, or a link to make clickable.
+fn has_markup(text: &str) -> bool {
+    text.contains(['`', '*', '_', '~', '[']) || text.contains("http://") || text.contains("https://") || text.lines().any(|l| l.starts_with('>') || l.starts_with('#'))
+}
+
+pub fn blocks(text: &str) -> Vec<TextBlock> {
+    if !has_markup(text) {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    let mut md: Vec<&str> = Vec::new();
+    let mut quote: Vec<&str> = Vec::new();
+    let mut lines = text.lines().peekable();
+    let flush = |out: &mut Vec<TextBlock>, md: &mut Vec<&str>, kind: &str| {
+        // blank lines around a block are only spacing
+        while md.last().is_some_and(|l| l.trim().is_empty()) {
+            md.pop();
+        }
+        while md.first().is_some_and(|l| l.trim().is_empty()) {
+            md.remove(0);
+        }
+        if !md.is_empty() {
+            let t = md.join("\n");
+            out.push(TextBlock { kind: kind.into(), styled: styled(&t), text: t.into(), lang: "".into() });
+            md.clear();
+        }
+    };
+    while let Some(line) = lines.next() {
+        let t = line.trim_start();
+        if let Some(lang) = t.strip_prefix("```") {
+            // ```code``` on one line
+            if let Some(code) = lang.strip_suffix("```").filter(|c| !c.is_empty()) {
+                flush(&mut out, &mut md, "md");
+                flush(&mut out, &mut quote, "quote");
+                out.push(TextBlock { kind: "code".into(), text: code.into(), ..Default::default() });
+                continue;
+            }
+            flush(&mut out, &mut md, "md");
+            flush(&mut out, &mut quote, "quote");
+            let mut code = Vec::new();
+            for l in lines.by_ref() {
+                if l.trim_start().starts_with("```") {
+                    break;
+                }
+                code.push(l);
+            }
+            out.push(TextBlock { kind: "code".into(), text: code.join("\n").into(), lang: lang.trim().into(), ..Default::default() });
+        } else if let Some(q) = line.strip_prefix('>') {
+            flush(&mut out, &mut md, "md");
+            quote.push(q.strip_prefix(' ').unwrap_or(q));
+        } else {
+            flush(&mut out, &mut quote, "quote");
+            md.push(line);
+        }
+    }
+    flush(&mut out, &mut md, "md");
+    flush(&mut out, &mut quote, "quote");
+    out
+}
+
+/// Markdown → StyledText, made safe for what StyledText can't show (it refuses the whole text
+/// over one heading or HTML tag): headings become bold lines, `<` and rules stay as typed,
+/// bare links become links. Anything it still refuses is shown as typed.
+pub fn styled(text: &str) -> StyledText {
+    let mut s = String::with_capacity(text.len() + 16);
+    for (i, line) in text.lines().enumerate() {
+        if i > 0 {
+            s.push('\n');
+        }
+        let lead = line.len() - line.trim_start().len();
+        let body = line.trim_start();
+        // indented code (4 spaces) isn't supported: keep the indent as non-breaking spaces
+        s.extend(std::iter::repeat_n('\u{a0}', lead.min(12)));
+        if let Some(h) = heading(body) {
+            s.push_str("**");
+            s.push_str(&escape_line(h));
+            s.push_str("**");
+        } else if is_rule(body) {
+            s.push_str(&body.replace(['-', '*', '_'], "\u{2014}"));
+        } else {
+            s.push_str(&escape_line(body));
+        }
+    }
+    StyledText::from_markdown(&s).unwrap_or_else(|_| StyledText::from_plain_text(text))
+}
+
+fn heading(line: &str) -> Option<&str> {
+    let n = line.chars().take_while(|&c| c == '#').count();
+    (1..=6).contains(&n).then(|| &line[n..]).filter(|r| r.starts_with(' ')).map(str::trim)
+}
+
+fn is_rule(line: &str) -> bool {
+    let t: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    t.len() >= 3 && (t.chars().all(|c| c == '-') || t.chars().all(|c| c == '*') || t.chars().all(|c| c == '_'))
+}
+
+/// `<` as typed, and bare http(s) links as <links>.
+fn escape_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut rest = line;
+    while !rest.is_empty() {
+        let next_link = [rest.find("https://"), rest.find("http://")].into_iter().flatten().min();
+        let next_lt = rest.find('<');
+        match (next_link, next_lt) {
+            (Some(l), lt) if lt.is_none_or(|lt| l < lt) => {
+                out.push_str(&rest[..l]);
+                // already a Markdown link: [text](url)
+                let in_md_link = rest[..l].ends_with("](");
+                let end = rest[l..].find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`')).map(|e| l + e).unwrap_or(rest.len());
+                let mut url = &rest[l..end];
+                if in_md_link {
+                    // up to the link's closing parenthesis
+                    if let Some(p) = url.find(')') {
+                        url = &url[..p];
+                    }
+                    out.push_str(url);
+                    rest = &rest[l + url.len()..];
+                    continue;
+                }
+                while url.ends_with(['.', ',', ';', ':', '!', '?', ')', '\'']) {
+                    url = &url[..url.len() - 1];
+                }
+                out.push('<');
+                out.push_str(url);
+                out.push('>');
+                rest = &rest[l + url.len()..];
+            }
+            (_, Some(lt)) => {
+                out.push_str(&rest[..lt]);
+                out.push_str("\\<");
+                rest = &rest[lt + 1..];
+            }
+            _ => {
+                out.push_str(rest);
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(t: &str) -> Vec<(String, String)> {
+        blocks(t).into_iter().map(|b| (b.kind.to_string(), b.text.to_string())).collect()
+    }
+
+    #[test]
+    fn plain_stays_plain() {
+        assert!(blocks("hello there").is_empty());
+    }
+
+    #[test]
+    fn code_fences() {
+        let k = kinds("look:\n```rust\nfn main() {}\n  let x = 1;\n```\nnice");
+        assert_eq!(k, vec![("md".into(), "look:".into()), ("code".into(), "fn main() {}\n  let x = 1;".into()), ("md".into(), "nice".into())]);
+        assert_eq!(blocks("```rust\nx\n```")[0].lang, "rust");
+        // an unclosed fence runs to the end
+        assert_eq!(kinds("```\na\nb"), vec![("code".into(), "a\nb".into())]);
+        // one line
+        assert_eq!(kinds("```ls -la```"), vec![("code".into(), "ls -la".into())]);
+        // empty fences: an empty block, not three backticks
+        assert_eq!(kinds("```\n```"), vec![("code".into(), "".into())]);
+    }
+
+    #[test]
+    fn quotes() {
+        let k = kinds("> one\n> two\nthree");
+        assert_eq!(k, vec![("quote".into(), "one\ntwo".into()), ("md".into(), "three".into())]);
+    }
+
+    #[test]
+    fn links_and_escapes() {
+        assert_eq!(escape_line("see https://a.b/c, ok"), "see <https://a.b/c>, ok");
+        assert_eq!(escape_line("[x](https://a.b) y"), "[x](https://a.b) y");
+        assert_eq!(escape_line("a < b"), "a \\< b");
+        assert_eq!(heading("## Title"), Some("Title"));
+        assert_eq!(heading("#hashtag"), None);
+        assert!(is_rule("---"));
+    }
+
+    #[test]
+    fn markdown_parses() {
+        for t in ["**bold** and _it_ and `code`", "# Heading", "a <b> c", "1. one\n2. two", "- a\n- b", "---", "x https://e.com/a_b_c y", "    indented"] {
+            assert!(StyledText::from_markdown(&{
+                let mut s = String::new();
+                for l in t.lines() {
+                    let body = l.trim_start();
+                    s.push_str(&if let Some(h) = heading(body) { format!("**{}**", escape_line(h)) } else if is_rule(body) { "—".into() } else { escape_line(body) });
+                    s.push('\n');
+                }
+                s
+            })
+            .is_ok(), "{t}");
+        }
+    }
+}

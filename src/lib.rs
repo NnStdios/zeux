@@ -13,12 +13,14 @@ mod fonts;
 mod images;
 pub mod launch;
 mod material;
+mod menus;
 mod convert;
 mod mock;
 mod player;
 mod prefs;
 mod ptt;
 mod recent;
+mod rich;
 mod splash;
 mod sysfont;
 mod theme;
@@ -154,7 +156,8 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
         .iter()
         .map(|w| {
             if w.kind == "home" {
-                let m = p.inbox.iter().filter(|(i, _)| i.unread).count() as i32;
+                let in_rooms: i32 = p.workspaces.iter().flat_map(|w| &w.servers).flat_map(|s| &s.channels).map(|c| c.mentions).sum();
+                let m = in_rooms + p.dms.iter().map(|d| d.mentions).sum::<i32>();
                 let rooms = p.workspaces.iter().flat_map(|w| &w.servers).flat_map(|s| &s.channels).filter(|c| c.unread).count();
                 let unread_chats = (p.dms.iter().filter(|d| d.item.unread > 0).count() + rooms) as i32;
                 Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32, unread_chats }
@@ -206,11 +209,15 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
         }
     }
     let v: Vec<Channel> = visible.iter().map(|&i| sd.channels[i].to_ui()).collect();
+    let s = st(ui);
+    let home = s.get_server_home();
+    if home {
+        s.set_server_rooms(model(server_rooms(sd)));
+    }
     app.visible = visible;
     app.channels.set_vec(v);
-    let s = st(ui);
     s.set_channels(ModelRc::from(app.channels.clone()));
-    s.set_active_channel(app.visible.iter().position(|&r| r == app.channel).map(|x| x as i32).unwrap_or(-1));
+    s.set_active_channel(if home { -1 } else { app.visible.iter().position(|&r| r == app.channel).map(|x| x as i32).unwrap_or(-1) });
 }
 
 /// Updates only the channel rows that are visible (e.g. the voice users).
@@ -320,10 +327,66 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_member_cursor(-1);
     s.set_side_cursor(-1);
     features::refresh_members(app, ui);
-    let ch = *app.last_channel.get(&(app.p, app.ws, i)).unwrap_or(&sd.default_channel);
-    app.channel = ch;
+    // the room you had open here, else the server's own page
+    match app.last_channel.get(&(app.p, app.ws, i)).copied() {
+        Some(ch) => {
+            app.channel = ch;
+            refresh_channels(app, ui);
+            select_channel(app, ui, ch);
+        }
+        None => {
+            app.channel = sd.default_channel;
+            open_server_home(app, ui);
+        }
+    }
+}
+
+/// The open server's own page: what it is, its rooms with the latest activity first.
+fn open_server_home(app: &mut App, ui: &AppWindow) {
+    if app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).is_none() {
+        return;
+    }
+    let s = st(ui);
+    app.dm = None;
+    app.last_channel.remove(&(app.p, app.ws, app.server));
+    s.set_home_page("overview".into());
+    s.set_server_home(true);
+    s.set_show_emoji(false);
+    s.set_show_gif(false);
+    let sd = &app.prof().workspaces[app.ws].servers[app.server];
+    s.set_server_topic(sd.topic.clone().into());
+    s.set_channel_name(sd.server.name.clone());
     refresh_channels(app, ui);
-    select_channel(app, ui, ch);
+}
+
+fn server_rooms(sd: &mock::ServerData) -> Vec<RoomCard> {
+    let mut v: Vec<(u64, RoomCard)> = sd
+        .channels
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.kind != "category")
+        .map(|(i, c)| {
+            (
+                c.ts_ms,
+                RoomCard {
+                    index: i as i32,
+                    name: c.name.clone().into(),
+                    topic: c.topic.lines().next().unwrap_or("").into(),
+                    kind: c.kind.into(),
+                    unread: c.unread,
+                    mentions: c.mentions,
+                    muted: c.muted,
+                    time: if c.ts_ms > 0 { zeux_core::time::short(c.ts_ms).into() } else { "".into() },
+                    users: c.users.len() as i32,
+                },
+            )
+        })
+        .collect();
+    // Mumble's channels keep their tree order
+    if sd.server.protocol != "mumble" {
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+    }
+    v.into_iter().map(|x| x.1).collect()
 }
 
 fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
@@ -334,6 +397,7 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     let s = st(ui);
     app.dm = None;
     s.set_home_page("overview".into());
+    s.set_server_home(false);
     s.set_show_emoji(false);
     s.set_show_gif(false);
     app.channel = real;
@@ -1230,6 +1294,18 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                     w.dispatch_event(WindowEvent::KeyReleased { text: Key::Shift.into() });
                     return;
                 }
+                // ctrl-h: a letter with Control held
+                c if c.starts_with("ctrl-") => {
+                    w.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+                    key(c[5..].into());
+                    w.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+                    return;
+                }
+                // one character as typed (j, k, G)
+                c if c.chars().count() == 1 => {
+                    key(c.into());
+                    return;
+                }
                 _ => return,
             };
             key(k.into());
@@ -1610,24 +1686,24 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
-    s.on_toggle_mute(|| {
+    s.on_open_server_home(|| with_app(open_server_home));
+    s.on_open_room_card(|i| {
         with_app(|app, ui| {
-            let s = st(ui);
-            s.set_mic_muted(!s.get_mic_muted());
-            update_me_in_voice(app, ui);
-            backend::self_state(ui);
+            let i = i.max(0) as usize;
+            let voice = app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|sd| sd.channels.get(i)).is_some_and(|c| c.kind == "voice");
+            if voice {
+                join_voice(app, ui, i);
+            } else {
+                select_channel(app, ui, i);
+            }
         })
     });
-    s.on_toggle_deafen(|| {
-        with_app(|app, ui| {
-            let s = st(ui);
-            let d = !s.get_deafened();
-            s.set_deafened(d);
-            s.set_mic_muted(d || s.get_mic_muted());
-            update_me_in_voice(app, ui);
-            backend::self_state(ui);
-        })
-    });
+    s.on_server_mark_read(|| with_app(|app, ui| menus::pick_on(app, ui, "this-server", 0, "read")));
+    s.on_toggle_mute(|| with_app(menus::toggle_mute));
+    s.on_toggle_deafen(|| with_app(menus::toggle_deafen));
+    s.on_open_ctx_menu(|what, i, x, y| with_app(|app, ui| menus::open(app, ui, &what, i, x, y)));
+    s.on_ctx_menu_pick(|id| with_app(|app, ui| menus::pick(app, ui, &id)));
+    s.on_inbox_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
     s.on_voice_settings_changed(|| with_app(backend::voice_settings_changed));
     s.on_list_devices(|| with_app(|_, ui| backend::list_devices(ui)));
     s.on_start_stream(|src| {

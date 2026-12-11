@@ -229,6 +229,9 @@ pub struct ChannelData {
     pub topic: String,
     pub unread: bool,
     pub mentions: i32,
+    pub muted: bool,
+    /// When its last message came (0: unknown).
+    pub ts_ms: u64,
     pub depth: i32,
     pub collapsed: bool,
     pub users: Vec<VoiceUser>,
@@ -245,6 +248,7 @@ impl ChannelData {
             topic: s(&self.topic),
             unread: self.unread,
             mentions: self.mentions,
+            muted: self.muted,
             depth: self.depth,
             collapsed: self.collapsed,
             users: model(self.users.clone()),
@@ -255,6 +259,7 @@ impl ChannelData {
 pub struct ServerData {
     pub server: Server,
     pub meta: String,
+    pub topic: String,
     pub channels: Vec<ChannelData>,
     pub members: Vec<Member>,
     pub member_count: i32,
@@ -278,6 +283,7 @@ pub struct DmData {
     pub messages: Vec<Message>,
     pub account: String,
     pub account_color: Color,
+    pub mentions: i32,
 }
 
 pub struct ProfileData {
@@ -308,6 +314,8 @@ fn ch(name: &str, kind: &'static str, topic: &str) -> ChannelData {
         topic: topic.into(),
         unread: false,
         mentions: 0,
+        muted: false,
+        ts_ms: 0,
         depth: 0,
         collapsed: false,
         users: vec![],
@@ -402,9 +410,11 @@ fn server(
             account_color: c(acc_color),
             unread,
             mentions,
+            muted: false,
             live,
         },
         meta: meta.into(),
+        topic: String::new(),
         channels,
         members,
         member_count: count,
@@ -625,10 +635,12 @@ pub fn personal_profile() -> ProfileData {
                 unread,
                 status: s(p.status),
                 account_color: c(ac),
+                muted: false,
             },
             messages: dm_msgs(name, lines),
             account: account.into(),
             account_color: c(ac),
+            mentions: 0,
         }
     };
 
@@ -719,10 +731,11 @@ pub fn work_profile() -> ProfileData {
     ];
     let f = |n: &str| person(n);
     let dms = vec![DmData {
-        item: DmItem { name: s("stefan"), initials: f("stefan").initials(), color: c(f("stefan").color), protocol: s("matrix"), preview: s("deploy is green ✅"), time: s("15:02"), unread: 1, status: s("online"), account_color: c(0x2dd4bf) },
+        item: DmItem { name: s("stefan"), initials: f("stefan").initials(), color: c(f("stefan").color), protocol: s("matrix"), preview: s("deploy is green ✅"), time: s("15:02"), unread: 1, status: s("online"), account_color: c(0x2dd4bf), muted: false },
         messages: dm_msgs("stefan", &[("stefan", "deploy is green ✅")]),
         account: "@trowe:acme.example".into(),
         account_color: c(0x2dd4bf),
+        mentions: 0,
     }];
     ProfileData {
         profile: Profile { name: s("Work"), description: s("Company Matrix + team Mumble"), initials: s("W"), color: c(0x2dd4bf), accounts: accounts.len() as i32 },

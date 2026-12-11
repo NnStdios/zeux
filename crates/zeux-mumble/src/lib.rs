@@ -20,7 +20,7 @@ use proto::kind;
 use prost::Message as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -312,9 +312,21 @@ struct World {
     me: Option<u32>,
     history: HashMap<u32, Vec<MessageInfo>>,
     unread: HashMap<u32, (bool, u32)>,
+    /// Channels muted here (Mumble servers keep no such thing); saved in the account's folder.
+    muted: HashSet<u32>,
     open: Option<u32>,
     welcome: String,
     seq: u64,
+}
+
+fn load_muted(dir: &Path) -> HashSet<u32> {
+    std::fs::read_to_string(dir.join("muted.txt")).unwrap_or_default().split_whitespace().filter_map(|s| s.parse().ok()).collect()
+}
+
+fn save_muted(dir: &Path, m: &HashSet<u32>) {
+    let mut v: Vec<u32> = m.iter().copied().collect();
+    v.sort();
+    let _ = std::fs::write(dir.join("muted.txt"), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n"));
 }
 
 impl World {
@@ -361,8 +373,10 @@ impl World {
                 name: if id == 0 && c.name.is_empty() { "Root".into() } else { c.name.clone() },
                 kind: ChannelKind::Voice,
                 topic: html_to_text(&c.description).lines().next().unwrap_or("").to_string(),
-                unread,
+                unread: unread && !self.muted.contains(&id),
                 mentions,
+                ts_ms: self.history.get(&id).and_then(|h| h.last()).map(|m| m.ts_ms).unwrap_or(0),
+                muted: self.muted.contains(&id),
                 depth,
                 users,
             });
@@ -378,6 +392,7 @@ impl World {
             id: format!("mumble:{}:{}", saved.host, saved.port),
             name: self.channels.get(&0).map(|c| c.name.clone()).filter(|n| !n.is_empty() && n != "Root").unwrap_or_else(|| saved.host.clone()),
             meta: format!("mumble://{}{} · {online} online", saved.host, if saved.port == DEFAULT_PORT { String::new() } else { format!(":{}", saved.port) }),
+            topic: html_to_text(&self.welcome).trim().to_string(),
             channels,
             default_channel,
         }
@@ -476,7 +491,8 @@ impl Rt {
 
 /// Our own mute / deafen as the server shows them; text only is both.
 fn self_state(me: Option<u32>, want: &Want, live: bool) -> Vec<u8> {
-    let (mute, deaf) = if live { (want.mute || want.deaf, want.deaf) } else { (true, true) };
+    // the server mutes whoever deafens: a deafen that keeps the mic open stays ours alone
+    let (mute, deaf) = if !live { (true, true) } else if want.deaf && !want.mute { (false, false) } else { (want.mute || want.deaf, want.deaf) };
     proto::frame(kind::USER_STATE, &proto::UserState { session: me, self_mute: Some(mute), self_deaf: Some(deaf), ..Default::default() })
 }
 
@@ -533,7 +549,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
     };
     let mut failures = 0u32;
     let mut ever_connected = false;
-    let world = Arc::new(Mutex::new(World::default()));
+    let world = Arc::new(Mutex::new(World { muted: load_muted(&ctx.dir), ..Default::default() }));
     let mut want = Want::default();
     loop {
         ctx.send(Event::Account(account_info(&ctx, &saved, Status::Connecting)));
@@ -690,8 +706,8 @@ async fn session(
 
     {
         let mut w = world.lock().unwrap();
-        let (history, open, seq) = (std::mem::take(&mut w.history), w.open, w.seq);
-        *w = World { history, open, seq, ..Default::default() };
+        let (history, open, seq, muted) = (std::mem::take(&mut w.history), w.open, w.seq, std::mem::take(&mut w.muted));
+        *w = World { history, open, seq, muted, ..Default::default() };
     }
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     ping.tick().await;
@@ -993,6 +1009,24 @@ async fn session(
                             publish(&w, saved);
                         }
                         send_timeline(ctx, &w, ch);
+                    }
+                    AccountCommand::MarkRead { rooms } => {
+                        let mut w = world.lock().unwrap();
+                        let mut any = false;
+                        for ch in rooms.iter().filter_map(|r| r.parse::<u32>().ok()) {
+                            any |= w.unread.remove(&ch).is_some();
+                        }
+                        if any {
+                            publish(&w, saved);
+                        }
+                    }
+                    AccountCommand::Mute { rooms, muted } => {
+                        let mut w = world.lock().unwrap();
+                        for ch in rooms.iter().filter_map(|r| r.parse::<u32>().ok()) {
+                            if muted { w.muted.insert(ch); } else { w.muted.remove(&ch); }
+                        }
+                        save_muted(&ctx.dir, &w.muted);
+                        publish(&w, saved);
                     }
                     AccountCommand::Send { room, text, .. } => {
                         let Ok(ch) = room.parse::<u32>() else { continue };

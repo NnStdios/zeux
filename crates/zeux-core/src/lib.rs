@@ -79,6 +79,10 @@ pub struct ChannelInfo {
     pub topic: String,
     pub unread: bool,
     pub mentions: u32,
+    /// When the last message came (0: unknown).
+    pub ts_ms: u64,
+    /// No unread marks or notifications (Matrix: the account's push rules).
+    pub muted: bool,
     pub depth: i32,
     pub users: Vec<VoiceUserInfo>,
 }
@@ -90,6 +94,8 @@ pub struct ServerInfo {
     pub name: String,
     /// "Space · 14 rooms", "mumble://host · 9 online".
     pub meta: String,
+    /// What it's about (a space's topic, a Mumble server's welcome text).
+    pub topic: String,
     pub channels: Vec<ChannelInfo>,
     /// Channel to open first (index into `channels`).
     pub default_channel: usize,
@@ -104,6 +110,8 @@ pub struct DmInfo {
     pub preview: String,
     pub ts_ms: u64,
     pub unread: u32,
+    pub mentions: u32,
+    pub muted: bool,
 }
 
 /// An invitation to a room or a DM the account hasn't answered yet.
@@ -410,6 +418,10 @@ pub enum AccountCommand {
     /// Voice: the push-to-talk key went down or up.
     Ptt(bool),
     VoiceConfig(VoiceConfig),
+    /// Everything in these rooms (channels) has been seen.
+    MarkRead { rooms: Vec<String> },
+    /// Mute or unmute rooms (Matrix: a push rule, so every client sees it).
+    Mute { rooms: Vec<String>, muted: bool },
     Logout,
 }
 

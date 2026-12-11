@@ -650,6 +650,8 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                 topic: ch.topic.clone(),
                 unread: ch.unread,
                 mentions: ch.mentions as i32,
+                muted: ch.muted,
+                ts_ms: ch.ts_ms,
                 depth: ch.depth,
                 collapsed,
                 users: ch
@@ -685,13 +687,23 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
             account_color: c(ACCOUNT_COLORS[acc_i % ACCOUNT_COLORS.len()]),
             unread: channels.iter().any(|c| c.unread),
             mentions: channels.iter().map(|c| c.mentions).sum(),
+            muted: channels.iter().any(|c| c.kind != "category") && channels.iter().all(|c| c.muted || c.kind == "category"),
             live: false,
         },
         meta: si.meta.clone(),
+        topic: si.topic.clone(),
         channels,
         members,
         member_count: count,
         default_channel: si.default_channel,
+    }
+}
+
+fn unread_text(mentions: u32) -> String {
+    match mentions {
+        0 => "New messages".into(),
+        1 => "You were mentioned".into(),
+        n => format!("{n} mentions"),
     }
 }
 
@@ -700,12 +712,35 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
     let mut p = empty_profile();
     let old_server = |id: &str| old.and_then(|o| o.workspaces.iter().flat_map(|w| w.servers.iter()).find(|s| s.server.id.as_str() == id));
     let mut dm_keys = Vec::new();
+    // Home's inbox: every chat with something new, the latest first
+    let mut inbox: Vec<(u64, InboxItem, Target)> = Vec::new();
     for (i, acc) in n.accounts.iter().enumerate() {
         p.accounts.push(ui_account(i, acc));
         let ws = if acc.protocol == "matrix" { 1 } else { 2 };
         for si in n.servers.get(&acc.id).into_iter().flatten() {
             let id = format!("{}{SEP}{}", acc.id, si.id);
             let sd = server_data(n, i, acc, si, old_server(&id));
+            let server = p.workspaces[ws].servers.len();
+            for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {
+                let last = n.msgs.get(&(acc.id.clone(), ch.id.clone())).and_then(|m| m.iter().rev().find(|m| !m.system).cloned());
+                inbox.push((
+                    ch.ts_ms,
+                    InboxItem {
+                        protocol: acc.protocol.into(),
+                        kind: if ch.mentions > 0 { "mention" } else { "unread" }.into(),
+                        title: ch.name.clone().into(),
+                        context: si.name.clone().into(),
+                        preview: last.as_ref().map(|m| format!("{}: {}", m.author, m.text)).unwrap_or_else(|| unread_text(ch.mentions)).into(),
+                        time: if ch.ts_ms > 0 { core::time::short(ch.ts_ms).into() } else { last.map(|m| m.time).unwrap_or_default() },
+                        initials: sd.server.initials.clone(),
+                        color: sd.server.color,
+                        unread: true,
+                        account: acc.handle.clone().into(),
+                        account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
+                    },
+                    Target::Channel { ws, server, channel: ci },
+                ));
+            }
             p.workspaces[ws].servers.push(sd);
         }
         for d in n.dms.get(&acc.id).into_iter().flatten() {
@@ -723,15 +758,39 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                     unread: d.unread as i32,
                     status: "online".into(),
                     account_color: ac,
+                    muted: d.muted,
                 },
                 messages: msgs,
                 account: acc.handle.clone(),
                 account_color: ac,
+                mentions: d.mentions as i32,
             });
+            if d.unread > 0 || d.mentions > 0 {
+                let it = &p.dms.last().unwrap().item;
+                inbox.push((
+                    d.ts_ms,
+                    InboxItem {
+                        protocol: acc.protocol.into(),
+                        kind: if d.mentions > 0 { "mention" } else { "dm" }.into(),
+                        title: it.name.clone(),
+                        context: "Direct message".into(),
+                        preview: if it.preview.is_empty() { unread_text(d.mentions).into() } else { it.preview.clone() },
+                        time: it.time.clone(),
+                        initials: it.initials.clone(),
+                        color: it.color,
+                        unread: true,
+                        account: acc.handle.clone().into(),
+                        account_color: ac,
+                    },
+                    Target::Dm(p.dms.len() - 1),
+                ));
+            }
             dm_keys.push(key);
         }
     }
     n.dm_keys = dm_keys;
+    inbox.sort_by(|a, b| b.0.cmp(&a.0));
+    p.inbox = inbox.into_iter().map(|(_, i, t)| (i, t)).collect();
     p.profile.accounts = p.accounts.len() as i32;
     if let Some(a) = n.accounts.first() {
         let name = if a.display_name.is_empty() { a.handle.clone() } else { a.display_name.clone() };
@@ -912,6 +971,9 @@ fn to_messages(v: &[core::MessageInfo], pics: &mut Pics) -> Vec<Message> {
         if !m.link.is_empty() {
             x.embed_url = m.link.clone().into();
             fill_preview(&mut x, pics);
+        }
+        if m.kind != MsgKind::System && m.media.is_none() {
+            x.blocks = model(crate::rich::blocks(&x.text));
         }
         if last_day != Some(day) {
             x.day_divider = core::time::day_label(m.ts_ms).into();
@@ -1861,6 +1923,40 @@ pub fn leave_voice(ui: &AppWindow) -> bool {
 }
 
 /// Mute / deafen changed in the UI.
+/// (server id, room, or a DM's index) → (account, room), grouped by account.
+fn rooms_by_account(rooms: &[(String, String, Option<usize>)]) -> HashMap<String, Vec<String>> {
+    let mut by: HashMap<String, Vec<String>> = HashMap::new();
+    for (server, room, dm) in rooms {
+        let key = match dm {
+            Some(i) => with_net(|n| n.dm_keys.get(*i).cloned()).flatten(),
+            None => server.split(SEP).next().map(|a| (a.to_string(), room.clone())),
+        };
+        if let Some((acc, room)) = key {
+            by.entry(acc).or_default().push(room);
+        }
+    }
+    by
+}
+
+/// "Mark as read" on a chat, a server, a platform or everything.
+pub fn mark_read(app: &App, rooms: &[(String, String, Option<usize>)]) {
+    if !is_real(app) {
+        return;
+    }
+    for (acc, rooms) in rooms_by_account(rooms) {
+        account_cmd(&acc, AccountCommand::MarkRead { rooms });
+    }
+}
+
+pub fn set_muted(app: &App, rooms: &[(String, String, Option<usize>)], muted: bool) {
+    if !is_real(app) {
+        return;
+    }
+    for (acc, rooms) in rooms_by_account(rooms) {
+        account_cmd(&acc, AccountCommand::Mute { rooms, muted });
+    }
+}
+
 pub fn self_state(ui: &AppWindow) {
     let s = st(ui);
     if let Some(acc) = with_net(|n| n.voice.clone()).flatten() {
@@ -2289,6 +2385,15 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             show_invites(app, ui);
         }
         "startchat" => start_chat(app, ui, v),
+        // a message shown in the open chat only (nothing is sent); `\n` for a line break
+        "fake-msg" => {
+            let text = v.replace("\\n", "\n");
+            let info = core::MessageInfo { id: format!("fake{}", app.messages.row_count()), sender: "tester".into(), sender_id: "@tester:x".into(), ts_ms: core::time::now_ms(), text, ..Default::default() };
+            let m = with_net(|n| to_messages(&[info], &mut n.pics)).unwrap_or_default();
+            for m in m {
+                app.messages.push(m);
+            }
+        }
         "send" => {
             send_message(app, ui, v);
         }

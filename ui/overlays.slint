@@ -664,6 +664,72 @@ export component UserMenu inherits Glass {
     }
 }
 
+// A right-click menu; Rust fills it and acts on the picked line.
+export component ContextMenu inherits Glass {
+    popup: true;
+    covers-app: true;
+    width: 236px;
+    height: cl.preferred-height;
+    radius: Theme.r-md;
+    TouchArea { }
+    cl := VerticalLayout {
+        padding: 5px;
+        spacing: 1px;
+        if AppState.ctx-menu-title != "": Text {
+            text: AppState.ctx-menu-title;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            overflow: elide;
+            height: 26px;
+            vertical-alignment: center;
+            x: 8px;
+            width: parent.width - 16px;
+        }
+        for item in AppState.ctx-menu-items: VerticalLayout {
+            if item.label == "": Divider { }
+            if item.label != "": Rectangle {
+                height: 30px;
+                border-radius: Theme.r-sm;
+                background: cta.has-hover ? (item.danger ? Theme.danger.with-alpha(0.16) : Theme.hover-strong) : transparent;
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Text {
+                        text: item.label;
+                        color: item.danger ? Theme.danger : Theme.text;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if item.hint != "": Text {
+                        text: item.hint;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+                    if item.checked: Image {
+                        source: Icons.check;
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.accent;
+                    }
+                }
+                cta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        AppState.show-ctx-menu = false;
+                        AppState.ctx-menu-pick(item.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Full-size image: wheel or +/- to zoom (around the pointer), drag to pan, double-click for 1:1
 // and back, 0 to fit. Save puts it in Pictures/Zeux, Copy on the clipboard.
 export component ImageViewer inherits Rectangle {
@@ -680,6 +746,10 @@ export component ImageViewer inherits Rectangle {
     property <length> dx;
     property <length> dy;
     property <bool> dragging;
+    // where the button went down, and whether it moved since (a click, not a pan)
+    property <length> px;
+    property <length> py;
+    property <bool> panned;
     animate zoom, ox, oy { duration: root.dragging ? 0ms : Theme.anim; easing: Motion.ease; }
     init => {
         keys.focus();
@@ -738,13 +808,25 @@ export component ImageViewer inherits Rectangle {
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                 root.dragging = true;
+                root.panned = false;
+                root.px = self.mouse-x;
+                root.py = self.mouse-y;
                 root.dx = self.mouse-x - root.ox;
                 root.dy = self.mouse-y - root.oy;
-            } else if (e.kind == PointerEventKind.up) {
+            } else if (e.kind == PointerEventKind.up && root.dragging) {
                 root.dragging = false;
+                // a click beside the picture closes it, like everywhere else
+                if (!root.panned && e.button == PointerEventButton.left
+                        && (abs(self.mouse-x - root.width / 2 - root.ox) > root.iw * root.zoom / 2
+                            || abs(self.mouse-y - root.height / 2 - root.oy) > root.ih * root.zoom / 2)) {
+                    AppState.show-image = false;
+                }
             }
         }
         moved => {
+            if (root.dragging && abs(self.mouse-x - root.px) + abs(self.mouse-y - root.py) > 4px) {
+                root.panned = true;
+            }
             if (root.dragging) {
                 root.ox = self.mouse-x - root.dx;
                 root.oy = self.mouse-y - root.dy;

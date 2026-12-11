@@ -162,6 +162,7 @@ component WorkspaceButton inherits Rectangle {
     // the keyboard is on it (rail pane)
     in property <bool> kb;
     callback clicked();
+    callback menu(length, length);
     width: 52px;
     height: 54px;
     if root.kb: Rectangle {
@@ -248,6 +249,11 @@ component WorkspaceButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -258,14 +264,17 @@ component ServerButton inherits Rectangle {
     in property <bool> show-account;
     in property <bool> kb;
     callback clicked();
+    callback menu(length, length);
     width: 46px;
     height: 46px;
+    // the keyboard's ring: the same shape as the icon (round until hovered or open)
     if root.kb: Rectangle {
         x: -3px;
         y: -3px;
         width: 52px;
         height: 52px;
-        border-radius: Theme.r-md + 3px;
+        border-radius: root.selected || ta.has-hover ? Theme.r-md + 3px : self.width / 2;
+        animate border-radius { duration: Theme.anim; easing: Motion.ease; }
         border-width: 2px;
         border-color: Theme.accent;
     }
@@ -349,6 +358,11 @@ component ServerButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -376,6 +390,7 @@ export component Rail inherits Glass {
                         AppState.toggle-filter(i);
                     }
                 }
+                menu(x, y) => { AppState.open-ctx-menu("workspace", i, x, y); }
             }
         }
         HorizontalLayout {
@@ -427,6 +442,7 @@ export component Rail inherits Glass {
                         show-protocol: true;
                         show-account: true;
                         clicked => { AppState.select-server(i); }
+                        menu(x, y) => { AppState.open-ctx-menu("server", i, x, y); }
                     }
                 }
                 HorizontalLayout {

@@ -250,10 +250,14 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let home = s.get_active_kind() == "home";
     let chat = !home || s.get_home_page() == "dm";
     let members = s.get_show_members() && !home;
+    // Home's overview or a server's page instead of a chat
+    let page = (home && s.get_home_page() == "overview") || (!home && s.get_server_home());
     let cur = s.get_pane().to_string();
     let next = match (cur.as_str(), dir) {
         // an overlay closed: the keyboard back where it was (the message box at first)
-        ("rail" | "sidebar" | "timeline" | "members", "refocus") => cur.as_str(),
+        ("rail" | "sidebar" | "timeline" | "members" | "page", "refocus") => cur.as_str(),
+        ("page", "h") => "sidebar",
+        ("page", "next") => "rail",
         (_, "refocus") => "composer",
         (_, "composer") => "composer",
         ("composer" | "timeline", "h") => "sidebar",
@@ -270,7 +274,12 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
         _ => return,
     };
     let next = if !members && next == "members" { "timeline" } else { next };
-    let next = if !chat && matches!(next, "timeline" | "composer") { "sidebar" } else { next };
+    let next = match next {
+        "timeline" | "composer" if page => "page",
+        "page" if !page => "composer",
+        n => n,
+    };
+    let next = if !chat && !page && matches!(next, "timeline" | "composer") { "sidebar" } else { next };
     let _ = app;
     s.set_pane(next.into());
     s.set_pane_tick(s.get_pane_tick() + 1);
@@ -278,7 +287,62 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
 
 /// Rows of the sidebar list (DMs at Home, channels elsewhere).
 fn side_len(app: &App, ui: &AppWindow) -> usize {
-    if st(ui).get_active_kind() == "home" { app.x.dm_rows.len() } else { app.channels.row_count() }
+    // at Home: Overview, then the DMs
+    if st(ui).get_active_kind() == "home" { app.x.dm_rows.len() + 1 } else { app.channels.row_count() }
+}
+
+/// What the page pane's j / k walk: the inbox rows shown (the filter hides some) and the
+/// favorites (1000 + i), or a server's rooms.
+fn page_items(app: &App, ui: &AppWindow) -> Vec<i32> {
+    let s = st(ui);
+    if s.get_active_kind() != "home" {
+        return (0..s.get_server_rooms().row_count() as i32).collect();
+    }
+    let f = s.get_home_filter().to_string();
+    let mut v: Vec<i32> = app
+        .prof()
+        .inbox
+        .iter()
+        .enumerate()
+        .filter(|(_, (it, _))| f.is_empty() || (f == "mentions" && it.kind == "mention") || it.protocol.as_str() == f)
+        .map(|(i, _)| i as i32)
+        .collect();
+    v.extend((0..app.prof().favorites.len() as i32).map(|i| 1000 + i));
+    v
+}
+
+fn page_move(app: &App, ui: &AppWindow, d: i32) {
+    let s = st(ui);
+    let items = page_items(app, ui);
+    if items.is_empty() {
+        s.set_page_cursor(-1);
+        return;
+    }
+    let at = items.iter().position(|&x| x == s.get_page_cursor());
+    let next = match (at, d) {
+        (None, _) => 0,
+        (Some(a), d) => (a as i64 + d as i64).clamp(0, items.len() as i64 - 1) as usize,
+    };
+    s.set_page_cursor(items[next]);
+}
+
+fn page_open(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    let c = s.get_page_cursor();
+    if c < 0 {
+        return;
+    }
+    if s.get_active_kind() == "home" {
+        if c >= 1000 {
+            s.invoke_open_favorite(c - 1000);
+        } else {
+            s.invoke_open_inbox(c);
+        }
+    } else if let Some(r) = s.get_server_rooms().row_data(c as usize) {
+        s.invoke_open_room_card(r.index);
+    }
+    s.set_page_cursor(-1);
+    pane_move(app, ui, "composer");
 }
 
 fn side_move(app: &App, ui: &AppWindow, d: i32) {
@@ -289,7 +353,13 @@ fn side_move(app: &App, ui: &AppWindow, d: i32) {
     }
     let cur = s.get_side_cursor();
     let next = if d == 0 || cur < 0 {
-        let active = if s.get_active_kind() == "home" { s.get_active_dm() } else { s.get_active_channel() };
+        let active = if s.get_active_kind() != "home" {
+            s.get_active_channel()
+        } else if s.get_home_page() == "dm" {
+            s.get_active_dm() + 1
+        } else {
+            0
+        };
         active.max(0)
     } else {
         cur.saturating_add(d)
@@ -304,7 +374,11 @@ fn side_open(app: &mut App, ui: &AppWindow) {
         return;
     }
     if s.get_active_kind() == "home" {
-        if let Some(&d) = app.x.dm_rows.get(i as usize) {
+        if i == 0 {
+            app.dm = None;
+            s.set_home_page("overview".into());
+            pane_move(app, ui, "l");
+        } else if let Some(&d) = app.x.dm_rows.get(i as usize - 1) {
             open_dm(app, ui, d);
             pane_move(app, ui, "composer");
         }
@@ -430,7 +504,7 @@ fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32) {
 }
 
 /// The menu at (x, y), or the full profile card.
-fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu: bool) {
+pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu: bool) {
     if name.is_empty() {
         return;
     }
@@ -1270,6 +1344,8 @@ pub fn wire(win: &AppWindow) {
     s.on_chat_search_step(|d| with_app(|app, ui| chat_search_step(app, ui, d)));
     s.on_side_move(|d| with_app(|app, ui| side_move(app, ui, d)));
     s.on_side_open(|| with_app(side_open));
+    s.on_page_move(|d| with_app(|app, ui| page_move(app, ui, d)));
+    s.on_page_open(|| with_app(page_open));
     s.on_side_filter_changed(|_| {
         with_app(|app, ui| {
             if st(ui).get_active_kind() == "home" {

@@ -73,7 +73,9 @@ export component Glass inherits Rectangle {
     drop-shadow-blur: elevated && !root.hole ? 48px : 0px;
     drop-shadow-offset-y: elevated && !root.hole ? 18px : 0px;
     drop-shadow-color: elevated && !root.hole ? Theme.shadow : transparent;
-    visible: !(popup && Theme.capturing);
+    // out of the snapshot the app keeps of itself: see-through, not hidden (a hidden panel
+    // would drop the keyboard focus of a field in it, like a color picker's)
+    opacity: popup && Theme.capturing ? 0 : 1;
     function report() {
         if (root.popup && root.covers-app) {
             Theme.hole-x = root.ax;
@@ -249,7 +251,11 @@ export component IconButton inherits Rectangle {
     in property <color> active-tint: Theme.accent;
     in property <bool> filled: false;
     out property <bool> hovered: ta.has-hover;
+    // Ctrl was held when the click began (read it in `clicked`)
+    out property <bool> ctrl;
     callback clicked();
+    // where, in the window
+    callback right-clicked(length, length);
     width: size;
     height: size;
     border-radius: Theme.r-sm;
@@ -268,6 +274,14 @@ export component IconButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.ctrl = e.modifiers.control;
+                if (e.button == PointerEventButton.right) {
+                    root.right-clicked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
     }
 }
 
@@ -603,6 +617,88 @@ export component NumSlider inherits HorizontalLayout {
     }
 }
 
+// A number box (the color picker's R G B, H S V): type, or the wheel over it nudges it.
+component NumField inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    in property <float> lo: 0;
+    in property <float> hi: 255;
+    in property <int> decimals: 0;
+    callback changed(float);
+    horizontal-stretch: 1;
+    height: 26px;
+    border-radius: Theme.r-sm;
+    background: nf.has-focus ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: nf.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+    property <string> shown: root.value.to-fixed(root.decimals);
+    changed shown => {
+        if (!nf.has-focus) {
+            nf.text = self.shown;
+        }
+    }
+    function apply(v: float) {
+        root.changed(max(root.lo, min(root.hi, v)));
+    }
+    TouchArea {
+        scroll-event(e) => {
+            let step = root.decimals > 0 ? 0.01 : 1;
+            root.apply(root.value + (e.delta-y > 0 ? step : -step));
+            return accept;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 4px;
+        Text {
+            text: root.label;
+            color: Theme.text-faint;
+            font-size: 10px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        nf := TextInput {
+            vertical-alignment: center;
+            single-line: true;
+            font-size: Theme.fs-xs;
+            font-family: Theme.mono-family;
+            color: Theme.text;
+            text: root.shown;
+            input-type: decimal;
+            edited => {
+                if (self.text.is-float()) {
+                    root.apply(self.text.to-float());
+                }
+            }
+            accepted => {
+                if (self.text.is-float()) {
+                    root.apply(self.text.to-float());
+                }
+                self.text = root.shown;
+            }
+            changed has-focus => {
+                if (!self.has-focus) {
+                    self.text = root.shown;
+                }
+            }
+            key-pressed(e) => {
+                if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                    let step = root.decimals > 0 ? 0.01 : 1;
+                    root.apply(root.value + (e.text == Key.UpArrow ? step : -step));
+                    return accept;
+                }
+                if (e.text == Key.Escape) {
+                    self.text = root.shown;
+                    self.clear-focus();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+    }
+}
+
 // A color picker: saturation × brightness square, hue bar and a hex box. `value` is what it
 // shows; `changed` fires as you drag or type. With `alpha`, an opacity bar too, and the hex box
 // takes #rrggbbaa (#rrggbb keeps the opacity as it is).
@@ -751,7 +847,52 @@ export component ColorPicker inherits VerticalLayout {
             }
         }
     }
+    // how the value is typed: hex, 0–255, 0–1 or hue / saturation / value (shared by every picker)
     HorizontalLayout {
+        spacing: 2px;
+        for m[i] in ["HEX", "RGB", "0–1", "HSV"]: Rectangle {
+            height: 20px;
+            horizontal-stretch: 1;
+            border-radius: Theme.r-sm;
+            background: AppState.color-mode == i ? Theme.accent.with-alpha(0.2) : mta.has-hover ? Theme.hover : transparent;
+            Text {
+                text: m;
+                font-size: 10px;
+                font-weight: AppState.color-mode == i ? 750 : 550;
+                color: AppState.color-mode == i ? Theme.text : Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            mta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.color-mode = i; }
+            }
+        }
+    }
+    // 0–255 and 0–1: the color's channels
+    property <float> cr: root.value.red;
+    property <float> cg: root.value.green;
+    property <float> cb: root.value.blue;
+    function set-rgb(r: float, g: float, b: float) {
+        root.sent = transparent;
+        root.changed(rgba(r, g, b, root.alpha ? root.alp : 1));
+    }
+    if AppState.color-mode == 1 || AppState.color-mode == 2: HorizontalLayout {
+        property <float> k: AppState.color-mode == 1 ? 1 : 255;
+        spacing: 4px;
+        NumField { label: "R"; value: root.cr / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(v * parent.k, root.cg, root.cb); } }
+        NumField { label: "G"; value: root.cg / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(root.cr, v * parent.k, root.cb); } }
+        NumField { label: "B"; value: root.cb / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(root.cr, root.cg, v * parent.k); } }
+        if root.alpha: NumField { label: "A"; value: AppState.color-mode == 1 ? root.alp * 255 : root.alp; hi: AppState.color-mode == 1 ? 255 : 1; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.alp = AppState.color-mode == 1 ? v / 255 : v; root.send(); } }
+    }
+    if AppState.color-mode == 3: HorizontalLayout {
+        spacing: 4px;
+        NumField { label: "H"; value: root.hue; hi: 359.9; decimals: 0; changed(v) => { root.hue = v; root.send(); } }
+        NumField { label: "S"; value: root.sat * 100; hi: 100; decimals: 0; changed(v) => { root.sat = v / 100; root.send(); } }
+        NumField { label: "V"; value: root.val * 100; hi: 100; decimals: 0; changed(v) => { root.val = v / 100; root.send(); } }
+        if root.alpha: NumField { label: "A"; value: root.alp * 100; hi: 100; decimals: 0; changed(v) => { root.alp = v / 100; root.send(); } }
+    }
+    if AppState.color-mode == 0: HorizontalLayout {
         spacing: 8px;
         Rectangle {
             width: 26px;
@@ -1360,9 +1501,12 @@ export component NavItem inherits Rectangle {
     in property <bool> selected;
     in property <int> badge;
     in property <color> tone: Theme.accent;
+    in property <bool> cursor;
     callback clicked();
     height: 34px;
     border-radius: Theme.r-sm + 2px;
+    border-width: root.cursor ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.6);
     background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Theme.anim; easing: Motion.ease; }
     if selected: Rectangle {

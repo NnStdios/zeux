@@ -260,6 +260,7 @@ impl Engine {
 }
 
 /// Fills `out` (mono, at the device rate) from every speaker's buffer.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn mix(shared: &Shared, out: &mut [f32]) {
     out.iter_mut().for_each(|x| *x = 0.0);
     if shared.deafened.load(Ordering::Relaxed) {

@@ -7,9 +7,10 @@ import { TitleBar, Rail, ProfileMenu } from "shell.slint";
 import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
 import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
 import { HomeDashboard } from "home.slint";
+import { ServerHome } from "space.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
 import { SettingsView } from "settings.slint";
-import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ImageViewer, Toast, UploadPreview, PlayerView } from "overlays.slint";
+import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, UploadPreview, PlayerView } from "overlays.slint";
 import { AccountDialog, NewChatDialog } from "account.slint";
 
 export { Theme, Caret, CaretFx, CaretParticle }
@@ -41,13 +42,13 @@ export component AppWindow inherits Window {
     property <bool> home: AppState.active-kind == "home";
     // an overlay that owns the keyboard is open
     property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account || AppState.show-account || AppState.show-new-chat
-        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-upload || AppState.show-player;
+        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || AppState.show-player;
     property <bool> home-overview: home && AppState.home-page == "overview";
     // xray popovers on a see-through window: around a dialog or menu that covers the app, the
     // app becomes a still snapshot with a hole where it is, so it shows the real window
     // background (on an opaque window they draw that background themselves)
     property <bool> xray-dialog: (AppState.show-settings || AppState.show-add-account
-            || AppState.show-profile-menu || AppState.show-user-menu || AppState.show-user
+            || AppState.show-profile-menu || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-user
             || AppState.show-switcher || AppState.show-stream-picker
             || AppState.show-account || AppState.show-new-chat || AppState.show-upload)
         && Theme.popup-style == "xray" && Theme.translucent;
@@ -99,6 +100,7 @@ export component AppWindow inherits Window {
                 if (AppState.show-image) { AppState.show-image = false; return accept; }
                 if (AppState.show-upload) { AppState.show-upload = false; return accept; }
                 if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }
+                if (AppState.show-ctx-menu) { AppState.show-ctx-menu = false; return accept; }
                 if (AppState.show-user) { AppState.show-user = false; return accept; }
                 if (AppState.show-switcher) { AppState.show-switcher = false; return accept; }
                 if (AppState.show-account) { AppState.show-account = false; return accept; }
@@ -271,9 +273,63 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                if root.home-overview: HomeDashboard { horizontal-stretch: 1; }
-                if !root.home-overview: ChatPanel { horizontal-stretch: 1; }
-                if AppState.show-members && !root.home: MembersPanel { }
+                // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
+                if root.home-overview || (!root.home && AppState.server-home): page := FocusScope {
+                    horizontal-stretch: 1;
+                    property <int> tick: AppState.pane-tick;
+                    changed tick => {
+                        if (AppState.pane == "page") {
+                            self.focus();
+                        }
+                    }
+                    init => {
+                        if (AppState.pane == "page") {
+                            self.focus();
+                        }
+                    }
+                    focus-changed-event => {
+                        if (self.has-focus) {
+                            AppState.pane = "page";
+                            AppState.page-move(0);
+                        }
+                    }
+                    key-pressed(e) => {
+                        if (e.modifiers.control || e.modifiers.alt) {
+                            return reject;
+                        }
+                        if (e.text == "j" || e.text == Key.DownArrow) {
+                            AppState.page-move(1);
+                        } else if (e.text == "k" || e.text == Key.UpArrow) {
+                            AppState.page-move(-1);
+                        } else if (e.text == "G") {
+                            AppState.page-move(9999);
+                        } else if (e.text == "g") {
+                            AppState.page-move(-9999);
+                        } else if (e.text == Key.Return || e.text == "o") {
+                            AppState.page-open();
+                        } else if (e.text == "h" || e.text == Key.LeftArrow) {
+                            AppState.pane-move("h");
+                        } else {
+                            return reject;
+                        }
+                        return accept;
+                    }
+                    if root.home-overview: HomeDashboard {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    if !root.home && AppState.server-home: ServerHome {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    if page.has-focus: Rectangle {
+                        border-radius: Theme.r-lg;
+                        border-width: 1px;
+                        border-color: Theme.accent.with-alpha(0.45);
+                    }
+                }
+                if !root.home-overview && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
+                if AppState.show-members && !root.home && !AppState.server-home: MembersPanel { }
             }
             }
         }
@@ -356,6 +412,14 @@ export component AppWindow inherits Window {
         if AppState.show-user-menu: UserMenu {
             x: max(8px, min(parent.width - self.width - 8px, AppState.user-menu-x));
             y: max(8px, min(parent.height - self.height - 8px, AppState.user-menu-y));
+        }
+        if AppState.show-ctx-menu: Scrim {
+            background: transparent;
+            dismiss => { AppState.show-ctx-menu = false; }
+        }
+        if AppState.show-ctx-menu: ContextMenu {
+            x: max(8px, min(parent.width - self.width - 8px, AppState.ctx-menu-x));
+            y: max(8px, min(parent.height - self.height - 8px, AppState.ctx-menu-y));
         }
         if AppState.show-user: Scrim {
             dismiss => { AppState.show-user = false; }

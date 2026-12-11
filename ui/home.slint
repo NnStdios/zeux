@@ -85,10 +85,15 @@ component Stat inherits Rectangle {
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> dim;
+    in property <bool> selected;
+    callback clicked();
     height: 30px;
     width: sl.preferred-width;
     border-radius: 15px;
-    background: root.dim ? Theme.hover.with-alpha(0.5) : root.tone.with-alpha(0.12);
+    background: root.dim ? (ta.has-hover ? Theme.hover-strong : Theme.hover) : root.tone.with-alpha(ta.has-hover || root.selected ? 0.24 : 0.14);
+    border-width: 1px;
+    border-color: root.selected ? root.tone.with-alpha(0.8) : (root.dim ? Theme.glass-border : root.tone.with-alpha(0.3));
+    animate background, border-color { duration: Theme.anim; easing: Motion.ease; }
     sl := HorizontalLayout {
         padding-left: 11px;
         padding-right: 12px;
@@ -98,27 +103,37 @@ component Stat inherits Rectangle {
             width: 14px;
             height: 14px;
             y: (parent.height - self.height) / 2;
-            colorize: root.dim ? Theme.text-faint : root.tone;
+            colorize: root.dim ? Theme.text-muted : root.tone;
         }
         Text {
             text: root.value;
-            color: root.dim ? Theme.text-faint : Theme.text;
+            color: Theme.text;
             font-size: Theme.fs-sm;
             font-weight: 700;
             vertical-alignment: center;
         }
         Text {
             text: root.label;
-            color: root.dim ? Theme.text-faint : Theme.text-muted;
+            color: Theme.text;
+            opacity: root.dim ? 0.7 : 0.85;
             font-size: Theme.fs-xs;
+            font-weight: 550;
             vertical-alignment: center;
         }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
 component InboxRow inherits Rectangle {
     in property <InboxItem> item;
+    in property <bool> cursor;
+    border-width: root.cursor ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.6);
     callback clicked();
+    callback menu(length, length);
     height: 64px;
     border-radius: Theme.r-md;
     background: ta.has-hover ? Theme.hover : transparent;
@@ -193,17 +208,23 @@ component InboxRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
 component FavCard inherits Rectangle {
     in property <FavItem> fav;
+    in property <bool> cursor;
     callback clicked();
     height: 64px;
     border-radius: Theme.r-md;
     background: ta.has-hover ? Theme.hover-strong : Theme.hover;
     border-width: 1px;
-    border-color: Theme.glass-border;
+    border-color: root.cursor ? Theme.accent.with-alpha(0.8) : Theme.glass-border;
     animate background { duration: Theme.anim; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: 10px;
@@ -285,6 +306,8 @@ export component HomeDashboard inherits Glass {
                     label: AppState.workspaces[0].unread-chats == 1 ? "unread chat" : "unread chats";
                     tone: Theme.accent;
                     dim: AppState.workspaces[0].unread-chats == 0;
+                    selected: AppState.home-filter == "" && AppState.workspaces[0].unread-chats > 0;
+                    clicked => { AppState.home-filter = ""; }
                 }
                 Stat {
                     value: AppState.workspaces[0].mentions;
@@ -293,6 +316,8 @@ export component HomeDashboard inherits Glass {
                     icon: Icons.inbox;
                     has-icon: true;
                     dim: AppState.workspaces[0].mentions == 0;
+                    selected: AppState.home-filter == "mentions";
+                    clicked => { AppState.home-filter = AppState.home-filter == "mentions" ? "" : "mentions"; }
                 }
                 if AppState.live.length > 0: Stat {
                     value: AppState.live.length;
@@ -300,6 +325,7 @@ export component HomeDashboard inherits Glass {
                     tone: Theme.danger;
                     icon: Icons.live;
                     has-icon: true;
+                    clicked => { AppState.join-live(0); }
                 }
                 // per protocol (Home's own entry is empty: it leaves a gap before these)
                 for ws in AppState.workspaces: HorizontalLayout {
@@ -309,6 +335,8 @@ export component HomeDashboard inherits Glass {
                         tone: Theme.proto(ws.kind);
                         icon: Icons.proto(ws.kind);
                         has-icon: true;
+                        selected: AppState.home-filter == ws.kind;
+                        clicked => { AppState.home-filter = AppState.home-filter == ws.kind ? "" : ws.kind; }
                     }
                 }
             }
@@ -414,9 +442,13 @@ export component HomeDashboard inherits Glass {
                         il := VerticalLayout {
                             padding: 6px;
                             spacing: 2px;
-                            for it[i] in AppState.inbox: InboxRow {
-                                item: it;
-                                clicked => { AppState.open-inbox(i); }
+                            for it[i] in AppState.inbox: VerticalLayout {
+                                if AppState.home-filter == "" || (AppState.home-filter == "mentions" && it.kind == "mention") || it.protocol == AppState.home-filter: InboxRow {
+                                    item: it;
+                                    cursor: AppState.pane == "page" && AppState.page-cursor == i;
+                                    clicked => { AppState.open-inbox(i); }
+                                    menu(x, y) => { AppState.inbox-menu(i, x, y); }
+                                }
                             }
                             if AppState.inbox.length == 0: Text {
                                 text: "Nothing new";
@@ -450,6 +482,7 @@ export component HomeDashboard inherits Glass {
                     }
                     for f[i] in AppState.favorites: FavCard {
                         fav: f;
+                        cursor: AppState.pane == "page" && AppState.page-cursor == 1000 + i;
                         clicked => { AppState.open-favorite(i); }
                     }
                     if AppState.favorites.length == 0: Text {

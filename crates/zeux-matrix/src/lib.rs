@@ -21,6 +21,7 @@ use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventConte
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
+use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode};
 use matrix_sdk::store::RoomLoadSettings;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
@@ -234,13 +235,14 @@ struct Account {
     fetches: Arc<tokio::sync::Semaphore>,
     /// Uploads are prepared one by one, so they arrive in the order they were picked.
     uploads: Arc<tokio::sync::Mutex<()>>,
+    notif: Option<NotificationSettings>,
 }
 
 impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())) }
+        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None }
     }
 
     fn announce(&self) {
@@ -576,6 +578,43 @@ impl Account {
             | AccountCommand::SelfState { .. }
             | AccountCommand::Ptt(_)
             | AccountCommand::VoiceConfig(_) => {}
+            AccountCommand::MarkRead { rooms } => {
+                let c = self.client.clone();
+                let open = self.open.as_ref().map(|o| o.room.to_string());
+                let rooms: Vec<_> = rooms.iter().filter_map(|r| OwnedRoomId::try_from(r.as_str()).ok()).filter_map(|id| c.get_room(&id)).collect();
+                // the open room's timeline knows its latest event: mark it the usual way
+                if let Some(o) = self.open.as_ref().filter(|o| rooms.iter().any(|r| r.room_id() == o.room)) {
+                    let _ = o.timeline.mark_as_read(ReceiptType::Read).await;
+                }
+                tokio::spawn(async move {
+                    for r in rooms.into_iter().filter(|r| Some(r.room_id().as_str()) != open.as_deref()) {
+                        mark_read(&r).await;
+                    }
+                });
+            }
+            AccountCommand::Mute { rooms, muted } => {
+                let s = self.notifications().await;
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                let c = self.client.clone();
+                tokio::spawn(async move {
+                    let mut failed = 0;
+                    for r in rooms.iter().filter_map(|r| OwnedRoomId::try_from(r.as_str()).ok()).filter_map(|id| c.get_room(&id)) {
+                        let res = if muted {
+                            s.set_room_notification_mode(r.room_id(), RoomNotificationMode::Mute).await
+                        } else {
+                            let enc = r.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(false);
+                            let one = r.joined_members_count() == 2;
+                            s.unmute_room(r.room_id(), IsEncrypted::from(enc), IsOneToOne::from(one)).await
+                        };
+                        if res.is_err() {
+                            failed += 1;
+                        }
+                    }
+                    if failed > 0 {
+                        ev.send(Event::Notice { account: id, text: format!("Couldn't {} {failed} room{}", if muted { "mute" } else { "unmute" }, if failed == 1 { "" } else { "s" }) });
+                    }
+                });
+            }
         }
     }
 
@@ -890,10 +929,19 @@ impl Account {
         self.ctx.send(Event::Invites { account: self.ctx.id.clone(), invites: v });
     }
 
+    /// The account's push rules (kept up to date by sync).
+    async fn notifications(&mut self) -> NotificationSettings {
+        if self.notif.is_none() {
+            self.notif = Some(self.client.notification_settings().await);
+        }
+        self.notif.clone().unwrap()
+    }
+
     async fn publish_rooms(&mut self) {
         self.repair_dms().await;
         self.publish_invites().await;
-        let (servers, dms) = rooms_snapshot(&self.client).await;
+        let notif = self.notifications().await;
+        let (servers, dms) = rooms_snapshot(&self.client, &notif).await;
         if self.last_servers.as_ref().is_some_and(|(s, d)| *s == servers && *d == dms) {
             return;
         }
@@ -1113,6 +1161,8 @@ struct RoomRow {
     topic: String,
     unread: bool,
     mentions: u32,
+    ts_ms: u64,
+    muted: bool,
     is_space: bool,
     /// (child, order)
     children: Vec<(OwnedRoomId, Option<String>)>,
@@ -1142,15 +1192,31 @@ async fn space_children(room: &Room) -> Vec<(OwnedRoomId, Option<String>)> {
     v
 }
 
+/// Sends a read receipt (and moves the read marker) to a room's latest event.
+async fn mark_read(r: &Room) {
+    use matrix_sdk::room::{MessagesOptions, Receipts};
+    let mut o = MessagesOptions::backward();
+    o.limit = 1u32.into();
+    if let Ok(m) = r.messages(o).await {
+        if let Some(id) = m.chunk.first().and_then(|e| e.event_id()) {
+            let _ = r.send_multiple_receipts(Receipts::new().fully_read_marker(id.to_owned()).public_read_receipt(id.to_owned())).await;
+        }
+    }
+    if r.is_marked_unread() {
+        let _ = r.set_unread_flag(false).await;
+    }
+}
+
 /// The sidebar for one account: top-level spaces become servers (sub-spaces become
 /// categories), rooms in no space go to "Other rooms", DMs go to Home.
-async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
+async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<ServerInfo>, Vec<DmInfo>) {
     let mut rows: HashMap<OwnedRoomId, RoomRow> = HashMap::new();
     let mut dms = Vec::new();
     for room in client.joined_rooms() {
         let name = room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| room.room_id().to_string());
         let counts = room.unread_notification_counts();
-        let unread = counts.notification_count > 0 || room.num_unread_messages() > 0;
+        let muted = notif.get_user_defined_room_notification_mode(room.room_id()).await == Some(RoomNotificationMode::Mute);
+        let unread = !muted && (counts.notification_count > 0 || room.num_unread_messages() > 0 || room.is_marked_unread());
         let mentions = counts.highlight_count as u32;
         if room.is_direct().await.unwrap_or(false) && !room.is_space() {
             let user = room.direct_targets().into_iter().next().map(|u| u.to_string()).unwrap_or_default();
@@ -1160,7 +1226,9 @@ async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
                 user,
                 preview: String::new(),
                 ts_ms: room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0),
-                unread: counts.notification_count as u32,
+                unread: if muted { 0 } else { (counts.notification_count as u32).max(u32::from(unread)) },
+                mentions,
+                muted,
             });
             continue;
         }
@@ -1168,7 +1236,17 @@ async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
         let children = if is_space { space_children(&room).await } else { vec![] };
         rows.insert(
             room.room_id().to_owned(),
-            RoomRow { id: room.room_id().to_owned(), name, topic: room.topic().unwrap_or_default(), unread, mentions, is_space, children },
+            RoomRow {
+                id: room.room_id().to_owned(),
+                name,
+                topic: room.topic().unwrap_or_default(),
+                unread,
+                mentions,
+                ts_ms: room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0),
+                muted,
+                is_space,
+                children,
+            },
         );
     }
     dms.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms).then_with(|| a.name.cmp(&b.name)));
@@ -1184,6 +1262,8 @@ async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
         topic: r.topic.clone(),
         unread: r.unread,
         mentions: r.mentions,
+        ts_ms: r.ts_ms,
+        muted: r.muted,
         depth,
         users: vec![],
     };
@@ -1235,6 +1315,8 @@ async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
                     topic: String::new(),
                     unread: false,
                     mentions: 0,
+                    ts_ms: 0,
+                    muted: false,
                     depth: 0,
                     users: vec![],
                 });
@@ -1247,6 +1329,7 @@ async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
             id: top.id.to_string(),
             name: top.name.clone(),
             meta: format!("Space · {n} room{}", if n == 1 { "" } else { "s" }),
+            topic: top.topic.clone(),
             channels,
             default_channel,
         });
@@ -1259,6 +1342,7 @@ async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
             id: "other".into(),
             name: "Other rooms".into(),
             meta: format!("{n} room{} outside a space", if n == 1 { "" } else { "s" }),
+            topic: String::new(),
             channels: loose.into_iter().map(|r| text(r, 0)).collect(),
             default_channel: 0,
         });

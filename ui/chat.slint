@@ -230,11 +230,82 @@ component MessageRow inherits Rectangle {
                             vertical-alignment: center;
                         }
                     }
-                    if m.text != "": Text {
+                    if m.text != "" && m.blocks.length == 0: Text {
                         text: m.text + (m.edited ? "  (edited)" : "");
                         wrap: word-wrap;
                         color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
                         font-size: Theme.fs-md;
+                    }
+                    for b[bi] in m.blocks: VerticalLayout {
+                        if b.kind == "md": StyledText {
+                            text: b.styled;
+                            default-color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
+                            default-font-size: Theme.fs-md;
+                            link-color: Theme.accent;
+                            selectable: true;
+                            link-clicked(url) => { AppState.open-link(url); }
+                        }
+                        if b.kind == "quote": HorizontalLayout {
+                            padding-top: 2px;
+                            padding-bottom: 2px;
+                            spacing: 10px;
+                            Rectangle {
+                                width: 3px;
+                                border-radius: 2px;
+                                background: Theme.text-faint.with-alpha(0.5);
+                            }
+                            StyledText {
+                                horizontal-stretch: 1;
+                                text: b.styled;
+                                default-color: Theme.text-muted;
+                                default-font-size: Theme.fs-md;
+                                link-color: Theme.accent;
+                                selectable: true;
+                                link-clicked(url) => { AppState.open-link(url); }
+                            }
+                        }
+                        if b.kind == "code": Rectangle {
+                            border-radius: Theme.r-sm;
+                            background: Theme.dark ? #00000040 : #0000000d;
+                            border-width: 1px;
+                            border-color: Theme.glass-border;
+                            height: cbl.preferred-height + 4px;
+                            cbl := VerticalLayout {
+                                y: 2px;
+                                padding: 10px;
+                                padding-right: 36px;
+                                Text {
+                                    text: b.text;
+                                    font-family: Theme.mono-family;
+                                    font-size: Theme.fs-sm;
+                                    color: Theme.text.with-alpha(0.9);
+                                    wrap: word-wrap;
+                                }
+                            }
+                            if b.lang != "": Text {
+                                x: parent.width - self.width - 34px;
+                                y: 6px;
+                                text: b.lang;
+                                color: Theme.text-faint;
+                                font-size: 10px;
+                                visible: !cta.has-hover;
+                            }
+                            cta := TouchArea {
+                                if cta.has-hover: IconButton {
+                                    x: parent.width - self.width - 4px;
+                                    y: 4px;
+                                    icon: Icons.copy;
+                                    size: 26px;
+                                    icon-size: 14px;
+                                    clicked => { AppState.copy-text(b.text); }
+                                }
+                            }
+                        }
+                    }
+                    if m.edited && m.blocks.length > 0: Text {
+                        text: "(edited)";
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
                     }
                     if m.has-image: HorizontalLayout {
                         alignment: start;
