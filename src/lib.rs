@@ -1161,6 +1161,8 @@ fn memtest(file: String) {
                         ui.window().set_size(slint::PhysicalSize::new(w, h));
                     }
                 }
+                // a file on disk, in the player
+                "play" => player::play_file(ui, &v),
                 "view" => {
                     let v = v.clone();
                     slint::Timer::single_shot(Duration::ZERO, move || apply_start_view(&v));

@@ -1113,10 +1113,11 @@ export component UploadPreview inherits Glass {
 // The video and audio player: mpv's picture, Zeux's controls over it (they fade out while it
 // plays and the mouse rests). Keys go to mpv: its bindings (or the user's input.conf) work.
 export component PlayerView inherits Rectangle {
-    background: #000000;
     forward-focus: keys;
     property <bool> show-ui: true;
-    property <bool> ui-on: root.show-ui || AppState.player-paused || AppState.player-error != "" || bar-ta.has-hover;
+    property <bool> ui-on: root.show-ui || AppState.player-paused || AppState.player-error != "" || bar-ta.has-hover || top-ta.has-hover;
+    // a box over the app, or the whole window (fullscreen is the whole window too)
+    property <bool> boxed: AppState.player-mode == 0 && !AppState.player-fullscreen;
     // "1:05", "1:02:03"
     pure function clock(s: float) -> string {
         let t = max(0, floor(s));
@@ -1131,14 +1132,14 @@ export component PlayerView inherits Rectangle {
     }
     init => {
         keys.focus();
-        AppState.player-resized(root.width / 1phx, root.height / 1phx);
     }
-    changed width => { AppState.player-resized(root.width / 1phx, root.height / 1phx); }
-    changed height => { AppState.player-resized(root.width / 1phx, root.height / 1phx); }
     function poke() {
         root.show-ui = true;
         hide.stop();
         hide.start();
+        if (!keys.has-focus) {
+            keys.focus();
+        }
     }
     hide := Timer {
         interval: 2500ms;
@@ -1152,11 +1153,7 @@ export component PlayerView inherits Rectangle {
         key-pressed(e) => {
             root.poke();
             if (e.text == Key.Escape) {
-                if (AppState.player-fullscreen) {
-                    AppState.player-cmd("fullscreen", 0);
-                } else {
-                    AppState.player-cmd("close", 0);
-                }
+                AppState.player-cmd("escape", 0);
                 return accept;
             }
             if (AppState.player-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
@@ -1165,213 +1162,249 @@ export component PlayerView inherits Rectangle {
             reject
         }
     }
-    // the picture, as big as it fits
+    // around the box: the app, dimmed; a click there doesn't stop the video
+    if root.boxed: Rectangle {
+        background: #000000b0;
+        TouchArea {
+            clicked => { keys.focus(); }
+            scroll-event(e) => { return accept; }
+        }
+    }
     property <length> fw: AppState.player-frame.width * 1phx;
     property <length> fh: AppState.player-frame.height * 1phx;
-    property <float> fit: min(root.width / max(1px, root.fw), root.height / max(1px, root.fh));
-    vid := Image {
-        width: root.fw * root.fit;
-        height: root.fh * root.fit;
+    property <float> fit: min(stage.width / max(1px, root.fw), stage.height / max(1px, root.fh));
+    property <float> aspect: AppState.player-has-frame ? max(1px, root.fw) / max(1px, root.fh) : AppState.player-audio-only ? 2.4 : 16 / 9;
+    property <length> box-w: min(root.width * 0.8, (root.height * 0.8 - 20px) * root.aspect);
+    stage := Rectangle {
+        width: root.boxed ? root.box-w : root.width;
+        height: root.boxed ? root.box-w / root.aspect : root.height;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        source: AppState.player-frame;
-        visible: AppState.player-has-frame;
-    }
-    if AppState.player-audio-only && !AppState.player-has-frame: Image {
-        source: Icons.sound-wave;
-        width: 72px;
-        height: 72px;
-        colorize: #ffffff55;
-    }
-    if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Text {
-        y: parent.height / 2 + 60px;
-        text: AppState.player-loading ? "Loading…" : "Buffering…";
-        color: #ffffffaa;
-        font-size: Theme.fs-sm;
-    }
-    if AppState.player-error != "": Text {
-        text: AppState.player-error;
-        color: #ffffffcc;
-        font-size: Theme.fs-md;
-    }
-    ta := TouchArea {
-        mouse-cursor: root.ui-on ? default : none;
-        moved => {
-            root.poke();
-            AppState.player-mouse((self.mouse-x - vid.x) / max(1px, vid.width), (self.mouse-y - vid.y) / max(1px, vid.height), "move");
+        background: #000000;
+        border-radius: root.boxed ? 12px : 0;
+        border-width: root.boxed ? 1px : 0;
+        border-color: #ffffff1f;
+        clip: true;
+        init => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
+        changed width => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
+        changed height => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
+        // the picture, as big as it fits
+        vid := Image {
+            width: root.fw * root.fit;
+            height: root.fh * root.fit;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: AppState.player-frame;
+            visible: AppState.player-has-frame;
         }
-        clicked => { AppState.player-cmd("pause", 0); }
-        double-clicked => { AppState.player-cmd("fullscreen", 0); }
-        scroll-event(e) => {
-            root.poke();
-            AppState.player-cmd("volume", AppState.player-volume + (e.delta-y > 0 ? 5 : -5));
-            return accept;
+        if AppState.player-audio-only && !AppState.player-has-frame: Image {
+            source: Icons.sound-wave;
+            width: 72px;
+            height: 72px;
+            colorize: #ffffff55;
         }
-    }
-    // the top: title and close
-    Rectangle {
-        y: 0;
-        height: 64px;
-        opacity: root.ui-on ? 1 : 0;
-        animate opacity { duration: Theme.anim-slow; }
-        background: @linear-gradient(180deg, #000000a0 0%, #00000000 100%);
-        Text {
-            x: 22px;
-            y: 18px;
-            width: parent.width - 100px;
-            text: AppState.player-title;
-            color: #ffffffdd;
+        if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Text {
+            y: parent.height / 2 + 60px;
+            text: AppState.player-loading ? "Loading…" : "Buffering…";
+            color: #ffffffaa;
+            font-size: Theme.fs-sm;
+        }
+        if AppState.player-error != "": Text {
+            text: AppState.player-error;
+            color: #ffffffcc;
             font-size: Theme.fs-md;
-            font-weight: 600;
-            overflow: elide;
         }
-        IconButton {
-            x: parent.width - self.width - 16px;
-            y: 12px;
-            icon: Icons.x;
-            tint: #ffffffcc;
-            clicked => { AppState.player-cmd("close", 0); }
+        ta := TouchArea {
+            mouse-cursor: root.ui-on ? default : none;
+            // any movement over the picture (moved only fires while a button is down)
+            function hovered() {
+                root.poke();
+                AppState.player-mouse((self.mouse-x - vid.x) / max(1px, vid.width), (self.mouse-y - vid.y) / max(1px, vid.height), "move");
+            }
+            changed mouse-x => { if (self.has-hover) { self.hovered(); } }
+            changed mouse-y => { if (self.has-hover) { self.hovered(); } }
+            clicked => { AppState.player-cmd("pause", 0); }
+            double-clicked => { AppState.player-cmd("fullscreen", 0); }
+            scroll-event(e) => {
+                root.poke();
+                AppState.player-cmd("volume", AppState.player-volume + (e.delta-y > 0 ? 5 : -5));
+                return accept;
+            }
         }
-    }
-    // the bottom: seek bar and controls
-    Rectangle {
-        y: parent.height - self.height;
-        height: 96px;
-        opacity: root.ui-on ? 1 : 0;
-        animate opacity { duration: Theme.anim-slow; }
-        background: @linear-gradient(0deg, #000000b8 0%, #00000000 100%);
-        bar-ta := TouchArea { }
-        VerticalLayout {
-            padding-left: 18px;
-            padding-right: 18px;
-            padding-bottom: 12px;
-            padding-top: 18px;
-            spacing: 6px;
-            // how far it's downloaded, under the seek bar
-            Rectangle {
-                height: 22px;
-                if AppState.player-dur > 0 && AppState.player-cached > 0: Rectangle {
-                    x: 9px;
-                    y: (parent.height - self.height) / 2;
-                    height: 6px;
-                    border-radius: 3px;
-                    width: (parent.width - 18px) * min(1, (AppState.player-pos + AppState.player-cached) / AppState.player-dur);
-                    background: #ffffff30;
+        // the top: title and close
+        Rectangle {
+            y: 0;
+            height: 64px;
+            opacity: root.ui-on ? 1 : 0;
+            animate opacity { duration: Theme.anim-slow; }
+            background: @linear-gradient(180deg, #000000a0 0%, #00000000 100%);
+            top-ta := TouchArea {
+                Text {
+                    x: 22px;
+                    y: 18px;
+                    width: parent.width - 100px;
+                    text: AppState.player-title;
+                    color: #ffffffdd;
+                    font-size: Theme.fs-md;
+                    font-weight: 600;
+                    overflow: elide;
                 }
-                FSlider {
-                    width: parent.width;
-                    controlled: true;
-                    value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
-                    enabled: AppState.player-dur > 0;
-                    changed(v) => { AppState.player-cmd("seek", v); }
+                IconButton {
+                    x: parent.width - self.width - 16px;
+                    y: 12px;
+                    icon: Icons.x;
+                    tint: #ffffffcc;
+                    clicked => { AppState.player-cmd("close", 0); }
                 }
             }
-            HorizontalLayout {
-                spacing: 4px;
-                Rectangle {
-                    width: 36px;
-                    height: 36px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 18px;
-                    background: pp.has-hover ? #ffffff26 : #ffffff14;
-                    if AppState.player-paused: Path {
-                        width: 13px;
-                        height: 14px;
-                        x: (parent.width - self.width) / 2 + 1px;
-                        commands: "M 0 0 L 13 7 L 0 14 Z";
-                        fill: #ffffff;
-                        stroke-width: 0px;
-                    }
-                    if !AppState.player-paused: Path {
-                        width: 12px;
-                        height: 14px;
-                        commands: "M 0 0 L 4 0 L 4 14 L 0 14 Z M 8 0 L 12 0 L 12 14 L 8 14 Z";
-                        fill: #ffffff;
-                        stroke-width: 0px;
-                    }
-                    pp := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { AppState.player-cmd("pause", 0); }
-                    }
-                }
-                Text {
-                    vertical-alignment: center;
-                    text: root.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + root.clock(AppState.player-dur) : "");
-                    color: #ffffffcc;
-                    font-size: Theme.fs-sm;
-                }
-                Rectangle { horizontal-stretch: 1; }
-                IconButton {
-                    y: (parent.height - self.height) / 2;
-                    icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
-                    tint: #ffffffdd;
-                    clicked => { AppState.player-cmd("mute", 0); }
-                }
-                FSlider {
-                    width: 110px;
-                    y: (parent.height - self.height) / 2;
-                    controlled: true;
-                    value: AppState.player-volume / 150;
-                    changed(v) => { AppState.player-cmd("volume", v * 150); }
-                }
-                Text {
-                    width: 46px;
-                    vertical-alignment: center;
-                    horizontal-alignment: right;
-                    text: AppState.player-mute ? "muted" : AppState.player-volume + " %";
-                    color: #ffffffaa;
-                    font-size: Theme.fs-xs;
-                }
-                // speed: a click steps up, right click down
-                Rectangle {
-                    width: 54px;
-                    height: 30px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: Theme.r-sm;
-                    background: sp.has-hover ? #ffffff22 : #ffffff10;
-                    Text {
-                        text: (round(AppState.player-speed * 100) / 100) + "×";
-                        color: #ffffffdd;
-                        font-size: Theme.fs-sm;
-                        font-weight: 650;
-                    }
-                    sp := TouchArea {
-                        mouse-cursor: pointer;
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down) {
-                                let s = AppState.player-speed;
-                                let up = e.button == PointerEventButton.left;
-                                let next = up ? (s < 0.5 ? 0.5 : s < 0.75 ? 0.75 : s < 1 ? 1 : s < 1.25 ? 1.25 : s < 1.5 ? 1.5 : s < 2 ? 2 : s < 3 ? 3 : 0.5)
-                                    : (s > 3 ? 3 : s > 2 ? 2 : s > 1.5 ? 1.5 : s > 1.25 ? 1.25 : s > 1 ? 1 : s > 0.75 ? 0.75 : s > 0.5 ? 0.5 : 3);
-                                AppState.player-cmd("speed", next);
-                            }
+        }
+        // the bottom: seek bar and controls
+        Rectangle {
+            y: parent.height - self.height;
+            height: 96px;
+            opacity: root.ui-on ? 1 : 0;
+            animate opacity { duration: Theme.anim-slow; }
+            background: @linear-gradient(0deg, #000000b8 0%, #00000000 100%);
+            bar-ta := TouchArea {
+                VerticalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    padding-bottom: 12px;
+                    padding-top: 18px;
+                    spacing: 6px;
+                    // how far it's downloaded, under the seek bar
+                    Rectangle {
+                        height: 22px;
+                        if AppState.player-dur > 0 && AppState.player-cached > 0: Rectangle {
+                            x: 9px;
+                            y: (parent.height - self.height) / 2;
+                            height: 6px;
+                            border-radius: 3px;
+                            width: (parent.width - 18px) * min(1, (AppState.player-pos + AppState.player-cached) / AppState.player-dur);
+                            background: #ffffff30;
+                        }
+                        FSlider {
+                            width: parent.width;
+                            controlled: true;
+                            value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
+                            enabled: AppState.player-dur > 0;
+                            changed(v) => { AppState.player-cmd("seek", v); }
                         }
                     }
-                }
-                Rectangle { width: 6px; }
-                if AppState.player-message >= 0: IconButton {
-                    y: (parent.height - self.height) / 2;
-                    icon: Icons.download;
-                    tint: #ffffffdd;
-                    clicked => { AppState.save-media(AppState.player-message); }
-                }
-                if AppState.player-message >= 0: IconButton {
-                    y: (parent.height - self.height) / 2;
-                    icon: Icons.copy;
-                    tint: #ffffffdd;
-                    clicked => { AppState.copy-media(AppState.player-message); }
-                }
-                if AppState.player-message >= 0: IconButton {
-                    y: (parent.height - self.height) / 2;
-                    icon: Icons.link;
-                    tint: #ffffffdd;
-                    clicked => { AppState.copy-link(AppState.player-message); }
-                }
-                IconButton {
-                    y: (parent.height - self.height) / 2;
-                    icon: AppState.player-fullscreen ? Icons.minimize-2 : Icons.maximize-2;
-                    tint: #ffffffdd;
-                    clicked => { AppState.player-cmd("fullscreen", 0); }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Rectangle {
+                            width: 36px;
+                            height: 36px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 18px;
+                            background: pp.has-hover ? #ffffff26 : #ffffff14;
+                            if AppState.player-paused: Path {
+                                width: 13px;
+                                height: 14px;
+                                x: (parent.width - self.width) / 2 + 1px;
+                                commands: "M 0 0 L 13 7 L 0 14 Z";
+                                fill: #ffffff;
+                                stroke-width: 0px;
+                            }
+                            if !AppState.player-paused: Path {
+                                width: 12px;
+                                height: 14px;
+                                commands: "M 0 0 L 4 0 L 4 14 L 0 14 Z M 8 0 L 12 0 L 12 14 L 8 14 Z";
+                                fill: #ffffff;
+                                stroke-width: 0px;
+                            }
+                            pp := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.player-cmd("pause", 0); }
+                            }
+                        }
+                        Text {
+                            vertical-alignment: center;
+                            text: root.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + root.clock(AppState.player-dur) : "");
+                            color: #ffffffcc;
+                            font-size: Theme.fs-sm;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
+                            tint: #ffffffdd;
+                            clicked => { AppState.player-cmd("mute", 0); }
+                        }
+                        FSlider {
+                            width: 110px;
+                            y: (parent.height - self.height) / 2;
+                            controlled: true;
+                            value: AppState.player-volume / 150;
+                            changed(v) => { AppState.player-cmd("volume", v * 150); }
+                        }
+                        Text {
+                            width: 46px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            text: AppState.player-mute ? "muted" : AppState.player-volume + " %";
+                            color: #ffffffaa;
+                            font-size: Theme.fs-xs;
+                        }
+                        // speed: a click steps up, right click down
+                        Rectangle {
+                            width: 54px;
+                            height: 30px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: Theme.r-sm;
+                            background: sp.has-hover ? #ffffff22 : #ffffff10;
+                            Text {
+                                text: (round(AppState.player-speed * 100) / 100) + "×";
+                                color: #ffffffdd;
+                                font-size: Theme.fs-sm;
+                                font-weight: 650;
+                            }
+                            sp := TouchArea {
+                                mouse-cursor: pointer;
+                                pointer-event(e) => {
+                                    if (e.kind == PointerEventKind.down) {
+                                        let s = AppState.player-speed;
+                                        let up = e.button == PointerEventButton.left;
+                                        let next = up ? (s < 0.5 ? 0.5 : s < 0.75 ? 0.75 : s < 1 ? 1 : s < 1.25 ? 1.25 : s < 1.5 ? 1.5 : s < 2 ? 2 : s < 3 ? 3 : 0.5)
+                                            : (s > 3 ? 3 : s > 2 ? 2 : s > 1.5 ? 1.5 : s > 1.25 ? 1.25 : s > 1 ? 1 : s > 0.75 ? 0.75 : s > 0.5 ? 0.5 : 3);
+                                        AppState.player-cmd("speed", next);
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { width: 6px; }
+                        if AppState.player-message >= 0: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.download;
+                            tint: #ffffffdd;
+                            clicked => { AppState.save-media(AppState.player-message); }
+                        }
+                        if AppState.player-message >= 0: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.copy;
+                            tint: #ffffffdd;
+                            clicked => { AppState.copy-media(AppState.player-message); }
+                        }
+                        if AppState.player-message >= 0: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.link;
+                            tint: #ffffffdd;
+                            clicked => { AppState.copy-link(AppState.player-message); }
+                        }
+                        if !AppState.player-fullscreen: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: AppState.player-mode == 0 ? Icons.maximize : Icons.restore;
+                            tint: #ffffffdd;
+                            clicked => { AppState.player-cmd("mode", AppState.player-mode == 0 ? 1 : 0); }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: AppState.player-fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+                            tint: #ffffffdd;
+                            clicked => { AppState.player-cmd("fullscreen", 0); }
+                        }
+                    }
                 }
             }
         }

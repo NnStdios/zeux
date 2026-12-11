@@ -318,6 +318,14 @@ fn post(shared: &Arc<Shared>) {
         }
         if dirty & D_LOADED != 0 {
             st.set_player_loading(!status.loaded);
+            if status.loaded {
+                // a volume picked while it was loading, before mpv had audio to apply it to
+                let (v, m) = (st.get_player_volume(), st.get_player_mute());
+                with_player(|a, h, _| {
+                    h.set(a, "volume", &v.clamp(0, 150).to_string());
+                    h.set(a, "mute", if m { "yes" } else { "no" });
+                });
+            }
         }
         if dirty & D_CLOSED != 0 && status.closed {
             // mpv quit (q, or the user's own binding)
@@ -663,11 +671,37 @@ fn with_player(f: impl FnOnce(&'static Api, H, &Arc<Shared>)) {
 }
 
 /// The controls: "pause", "seek" (to a fraction), "seek-by" (seconds), "volume" (0–150),
-/// "mute", "speed", "fullscreen", "frame-step", "close".
+/// "mute", "speed", "fullscreen", "mode" (0 a box, 1 the whole window), "escape" (a step
+/// back: fullscreen, then the whole window, then closed), "close".
 pub fn command(ui: &AppWindow, what: &str, v: f32) {
-    if what == "close" {
-        close(ui);
-        return;
+    let st = ui.global::<AppState>();
+    match what {
+        "close" => {
+            close(ui);
+            return;
+        }
+        "escape" => {
+            if st.get_player_fullscreen() {
+                command(ui, "fullscreen", 0.0);
+                set_mode(ui, 0);
+            } else if st.get_player_mode() != 0 {
+                set_mode(ui, 0);
+            } else {
+                close(ui);
+            }
+            return;
+        }
+        "mode" => {
+            if st.get_player_fullscreen() {
+                command(ui, "fullscreen", 0.0);
+            }
+            set_mode(ui, v.round() as i32);
+            return;
+        }
+        // shown at once (and kept for the next file), even before mpv can apply it
+        "volume" => st.set_player_volume(v.clamp(0.0, 150.0).round() as i32),
+        "mute" => st.set_player_mute(!st.get_player_mute()),
+        _ => {}
     }
     with_player(|a, h, _| {
         match what {
@@ -675,12 +709,20 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
             "seek" => h.cmd(a, &["seek", &format!("{}", (v * 100.0).clamp(0.0, 100.0)), "absolute-percent+exact"]),
             "seek-by" => h.cmd(a, &["seek", &v.to_string(), "relative"]),
             "volume" => h.set(a, "volume", &format!("{}", v.clamp(0.0, 150.0).round())),
-            "mute" => h.cmd(a, &["cycle", "mute"]),
+            "mute" => h.set(a, "mute", if st.get_player_mute() { "yes" } else { "no" }),
             "speed" => h.set(a, "speed", &format!("{v}")),
             "fullscreen" => h.cmd(a, &["cycle", "fullscreen"]),
             _ => false,
         };
     });
+}
+
+fn set_mode(ui: &AppWindow, mode: i32) {
+    let st = ui.global::<AppState>();
+    if st.get_player_mode() != mode {
+        st.set_player_mode(mode.clamp(0, 1));
+        crate::features::save_soon(ui);
+    }
 }
 
 /// The view's size in physical pixels: frames are drawn at it (at most the video's size).
@@ -701,6 +743,16 @@ pub fn set_area(w: f32, h: f32) {
 /// A key pressed in the player: to mpv, by its name for `keypress`. `false`: not a key mpv has.
 pub fn key(text: &str, ctrl: bool, alt: bool, shift: bool) -> bool {
     let Some(name) = mpv_key(text, shift) else { return false };
+    // without the user's own input.conf, up and down are the volume (mpv's own: a minute's seek)
+    if !ctrl && !alt && (name == "UP" || name == "DOWN") {
+        let ui = crate::ui();
+        let st = ui.global::<AppState>();
+        if !st.get_mpv_config() {
+            let v = st.get_player_volume() + if name == "UP" { 5 } else { -5 };
+            command(&ui, "volume", v as f32);
+            return true;
+        }
+    }
     let mut k = String::new();
     if ctrl {
         k.push_str("Ctrl+");

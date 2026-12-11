@@ -788,6 +788,8 @@ export global AppState {
     in-out property <bool> player-paused;
     in-out property <float> player-speed: 1;
     in-out property <bool> player-fullscreen;
+    // 0: a box over the app, 1: fills the window (fullscreen is on top of either)
+    in-out property <int> player-mode;
     in-out property <bool> player-loading;
     in-out property <bool> player-buffering;
     in-out property <bool> player-audio-only;

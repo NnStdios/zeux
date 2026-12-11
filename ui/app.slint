@@ -96,7 +96,7 @@ export component AppWindow inherits Window {
             }
             if (e.text == Key.Escape) {
                 if (AppState.react-for >= 0) { AppState.react-for = -1; return accept; }
-                if (AppState.show-player) { AppState.player-cmd("close", 0); return accept; }
+                if (AppState.show-player) { AppState.player-cmd("escape", 0); return accept; }
                 if (AppState.show-image) { AppState.show-image = false; return accept; }
                 if (AppState.show-upload) { AppState.show-upload = false; return accept; }
                 if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }

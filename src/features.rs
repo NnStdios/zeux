@@ -1114,6 +1114,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.upload_jxl = s.get_upload_jxl();
     p.player_volume = s.get_player_volume();
     p.player_mute = s.get_player_mute();
+    p.player_mode = s.get_player_mode();
     p.mpv_config = s.get_mpv_config();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
@@ -1218,6 +1219,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_upload_jxl(p.upload_jxl);
         s.set_player_volume(p.player_volume);
         s.set_player_mute(p.player_mute);
+        s.set_player_mode(p.player_mode);
         s.set_mpv_config(p.mpv_config);
         app.x.filters = p.filters.clone();
         refresh_workspaces(app, ui);

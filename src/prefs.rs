@@ -176,6 +176,8 @@ pub struct Prefs {
     /// The player's volume (0–150) and mute, kept from video to video.
     pub player_volume: i32,
     pub player_mute: bool,
+    /// 0: the player is a box over the app, 1: it fills the window.
+    pub player_mode: i32,
     /// The player reads the user's own mpv.conf, scripts and input.conf.
     pub mpv_config: bool,
     pub theme: ThemePrefs,
@@ -205,6 +207,7 @@ impl Default for Prefs {
             upload_jxl: false,
             player_volume: 100,
             player_mute: false,
+            player_mode: 0,
             mpv_config: false,
             theme: ThemePrefs::default(),
         }
@@ -323,6 +326,7 @@ impl Prefs {
             put("upload_jxl", self.upload_jxl.to_string());
             put("player_volume", self.player_volume.to_string());
             put("player_mute", self.player_mute.to_string());
+            put("player_mode", self.player_mode.to_string());
             put("mpv_config", self.mpv_config.to_string());
         }
         if s.theme {
@@ -520,6 +524,7 @@ impl Prefs {
                     }
                 }
                 "player_mute" => self.player_mute = b,
+                "player_mode" => self.player_mode = v.parse::<i32>().unwrap_or(0).clamp(0, 1),
                 "mpv_config" => self.mpv_config = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
