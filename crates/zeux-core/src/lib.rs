@@ -106,6 +106,18 @@ pub struct DmInfo {
     pub unread: u32,
 }
 
+/// An invitation to a room or a DM the account hasn't answered yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InviteInfo {
+    pub room: String,
+    /// The room's name, or for a DM the inviter's.
+    pub name: String,
+    /// Who sent it (user id) and their display name.
+    pub inviter: String,
+    pub inviter_name: String,
+    pub is_direct: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReactionInfo {
     pub key: String,
@@ -223,6 +235,8 @@ pub enum Event {
     LoginFailed { protocol: &'static str, error: String },
     /// Everything an account shows in the sidebar, replacing what it showed before.
     Servers { account: String, servers: Vec<ServerInfo>, dms: Vec<DmInfo> },
+    /// The account's unanswered invitations, replacing the ones before.
+    Invites { account: String, invites: Vec<InviteInfo> },
     /// The newest messages of an open room, oldest first, replacing what was there.
     /// `at_start`: there is nothing older.
     Timeline { account: String, room: String, messages: Vec<MessageInfo>, at_start: bool },
@@ -336,6 +350,8 @@ pub enum AccountCommand {
     Join { channel: String },
     /// Matrix: a DM with `@user:server` (the existing one, else a new one), or join `#alias` / `!id`.
     StartChat { target: String },
+    /// Matrix: join an invited room (answered with `Event::ChatReady`) or turn it down.
+    AnswerInvite { room: String, accept: bool },
     /// The picture of an event's attachment, at most `max_side` pixels on its longer side.
     Media { room: String, event: String, full: bool, max_side: u32 },
     /// Download an event's attachment to `path` (`open`: then open it with the system's app).
@@ -405,6 +421,7 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
             Event::Timeline { account, room, .. } => Some((0, account.clone(), room.clone())),
             Event::Servers { account, .. } => Some((1, account.clone(), String::new())),
             Event::Members { account, room, .. } => Some((2, account.clone(), room.clone())),
+            Event::Invites { account, .. } => Some((3, account.clone(), String::new())),
             _ => None,
         };
         if let Some(k) = key {

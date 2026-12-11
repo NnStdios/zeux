@@ -771,7 +771,7 @@ async fn session(
                         }
                         Err(e) => ctx.notice(format!("Import failed: {e}")),
                     },
-                    AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. }
+                    AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Media { .. }
                     | AccountCommand::SaveMedia { .. }
                     | AccountCommand::SendFile { .. }

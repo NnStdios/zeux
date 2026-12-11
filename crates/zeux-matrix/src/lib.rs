@@ -225,6 +225,7 @@ struct Account {
     last_servers: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
     /// Rooms already checked by `repair_dms`.
     dm_checked: HashSet<OwnedRoomId>,
+    last_invites: Option<Vec<InviteInfo>>,
     /// just signed in: walk the user through encryption after the first sync
     onboarding: bool,
     verify: Option<mpsc::UnboundedSender<e2ee::VerifyCmd>>,
@@ -239,7 +240,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())) }
+        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())) }
     }
 
     fn announce(&self) {
@@ -459,6 +460,27 @@ impl Account {
                         Ok(room) => Event::ChatReady { account: id, room },
                         Err(error) => Event::ChatFailed { account: id, error },
                     });
+                });
+            }
+            AccountCommand::AnswerInvite { room, accept } => {
+                let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else {
+                    self.ctx.send(Event::Notice { account: self.ctx.id.clone(), text: "That invite is gone.".into() });
+                    self.last_invites = None; // resend the list, so the UI drops it
+                    self.publish_invites().await;
+                    return;
+                };
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    // joining an invite marked as a DM also files it under the account's DMs
+                    let res = if accept { r.join().await } else { r.leave().await };
+                    match res {
+                        Ok(()) if accept => ev.send(Event::ChatReady { account: id, room }),
+                        Ok(()) => {}
+                        Err(e) => ev.send(Event::Notice {
+                            account: id,
+                            text: format!("Couldn't {} the invite: {}", if accept { "accept" } else { "decline" }, short_err(&e.to_string())),
+                        }),
+                    }
                 });
             }
             AccountCommand::Media { room, event, full, max_side } => {
@@ -835,8 +857,35 @@ impl Account {
         }
     }
 
+    async fn publish_invites(&mut self) {
+        let mut v = Vec::new();
+        for room in self.client.invited_rooms() {
+            let (inviter, inviter_name) = match room.invite_details().await {
+                Ok(d) => {
+                    let name = d.inviter.as_ref().map(|m| m.name().to_string()).unwrap_or_else(|| d.inviter_id.localpart().to_string());
+                    (d.inviter_id.to_string(), name)
+                }
+                Err(_) => (String::new(), String::new()),
+            };
+            let is_direct = room.is_direct().await.unwrap_or(false);
+            let name = match room.name() {
+                Some(n) if !n.is_empty() => n,
+                _ if is_direct && !inviter_name.is_empty() => inviter_name.clone(),
+                _ => room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| room.room_id().to_string()),
+            };
+            v.push(InviteInfo { room: room.room_id().to_string(), name, inviter, inviter_name, is_direct });
+        }
+        v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        if self.last_invites.as_ref() == Some(&v) {
+            return;
+        }
+        self.last_invites = Some(v.clone());
+        self.ctx.send(Event::Invites { account: self.ctx.id.clone(), invites: v });
+    }
+
     async fn publish_rooms(&mut self) {
         self.repair_dms().await;
+        self.publish_invites().await;
         let (servers, dms) = rooms_snapshot(&self.client).await;
         if self.last_servers.as_ref().is_some_and(|(s, d)| *s == servers && *d == dms) {
             return;

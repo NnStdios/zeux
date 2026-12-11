@@ -1,7 +1,7 @@
 // Zeux: sidebar (channel list, Home navigation, DM list) plus the voice card and the user panel.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Channel, VoiceUser, DmItem } from "state.slint";
+import { AppState, Channel, VoiceUser, DmItem, InviteItem } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem } from "components.slint";
 
 component VoiceUserRow inherits Rectangle {
@@ -531,6 +531,83 @@ component DmRow inherits Rectangle {
     }
 }
 
+component InviteButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> tone;
+    in property <string> tip;
+    callback clicked();
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    background: root.tone.with-alpha(ta.has-hover ? 0.32 : 0.16);
+    animate background { duration: Theme.anim; easing: Motion.ease; }
+    Image {
+        source: root.icon;
+        width: 14px;
+        height: 14px;
+        colorize: root.tone;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component InviteRow inherits Rectangle {
+    in property <InviteItem> invite;
+    callback answer(bool);
+    height: 48px;
+    border-radius: Theme.r-sm + 2px;
+    background: Theme.accent.with-alpha(0.08);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Avatar {
+            size: 34px;
+            y: (parent.height - self.height) / 2;
+            initials: invite.initials;
+            tone: invite.color;
+            protocol: invite.protocol;
+            ring: Theme.popup;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: invite.name;
+                color: Theme.text;
+                font-weight: 650;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+            Text {
+                text: invite.busy ? "Joining…" : invite.detail;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+        if !invite.busy: HorizontalLayout {
+            spacing: 4px;
+            alignment: center;
+            InviteButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.check;
+                tone: Theme.success;
+                clicked => { root.answer(true); }
+            }
+            InviteButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.x;
+                tone: Theme.danger;
+                clicked => { root.answer(false); }
+            }
+        }
+    }
+}
+
 export component HomeSidebar inherits Glass {
     width: 264px;
     clip: true;
@@ -572,6 +649,21 @@ export component HomeSidebar inherits Glass {
                 icon: Icons.live;
                 tone: Theme.danger;
                 clicked => { AppState.go-home-overview(); }
+            }
+        }
+        if AppState.invites.length > 0: VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 2px;
+            HorizontalLayout {
+                padding: 6px;
+                padding-top: 14px;
+                padding-bottom: 6px;
+                SectionLabel { text: "INVITES — " + AppState.invites.length; }
+            }
+            for inv[i] in AppState.invites: InviteRow {
+                invite: inv;
+                answer(yes) => { AppState.answer-invite(i, yes); }
             }
         }
         HorizontalLayout {

@@ -33,6 +33,11 @@ struct Net {
     dms: HashMap<String, Vec<core::DmInfo>>,
     /// The DMs of the real profile, in its order: (account, room).
     dm_keys: Vec<(String, String)>,
+    invites: HashMap<String, Vec<core::InviteInfo>>,
+    /// The invites as Home lists them: (account, room).
+    invite_keys: Vec<(String, String)>,
+    /// Invites answered, waiting for the server: (account, room).
+    invites_busy: HashSet<(String, String)>,
     msgs: HashMap<(String, String), Vec<Message>>,
     members: HashMap<(String, String), Vec<Member>>,
     e2ee: HashMap<String, core::E2eeStatus>,
@@ -276,6 +281,9 @@ pub fn start(app: &mut App) {
             accounts: vec![],
             servers: HashMap::new(),
             dms: HashMap::new(),
+            invites: HashMap::new(),
+            invite_keys: Vec::new(),
+            invites_busy: HashSet::new(),
             dm_keys: vec![],
             msgs: HashMap::new(),
             members: HashMap::new(),
@@ -372,6 +380,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     n.accounts.retain(|a| a.id != id);
                     n.servers.remove(&id);
                     n.dms.remove(&id);
+                    n.invites.remove(&id);
                     n.msgs.retain(|k, _| k.0 != id);
                     if n.dialog.as_deref() == Some(id.as_str()) {
                         n.dialog = None;
@@ -400,6 +409,14 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     n.dms.insert(account, dms);
                 });
                 rebuild_needed = true;
+            }
+            Event::Invites { account, invites } => {
+                with_net(|n| {
+                    // the account's list is new: what was being answered is done, or failed
+                    n.invites_busy.retain(|k| k.0 != account);
+                    n.invites.insert(account, invites);
+                });
+                show_invites(app, ui);
             }
             Event::Timeline { account, room, messages, .. } => {
                 if rebuild_needed {
@@ -457,8 +474,60 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
     }
     if rebuild_needed {
         rebuild(app, ui);
+        show_invites(app, ui);
         open_pending(app, ui);
     }
+}
+
+/// Home's Invites, from every account (only on the real profile).
+fn show_invites(app: &App, ui: &AppWindow) {
+    let real = is_real(app) && app.p == 0;
+    let items = with_net(|n| {
+        let mut items = Vec::new();
+        let mut keys = Vec::new();
+        if real {
+            for (i, acc) in n.accounts.iter().enumerate() {
+                for inv in n.invites.get(&acc.id).into_iter().flatten() {
+                    let key = (acc.id.clone(), inv.room.clone());
+                    let by = if inv.inviter_name.is_empty() { inv.inviter.clone() } else { inv.inviter_name.clone() };
+                    let detail = match (inv.is_direct, by.is_empty()) {
+                        (true, false) if by == inv.name => format!("wants to chat · {}", inv.inviter),
+                        (true, false) => format!("wants to chat · {by}"),
+                        (false, false) => format!("invited by {by}"),
+                        (_, true) => "invited you".to_string(),
+                    };
+                    items.push(InviteItem {
+                        name: inv.name.clone().into(),
+                        initials: initials(&inv.name),
+                        color: person_color(if inv.is_direct { &inv.inviter } else { &inv.room }),
+                        protocol: acc.protocol.into(),
+                        detail: detail.into(),
+                        busy: n.invites_busy.contains(&key),
+                        account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
+                    });
+                    keys.push(key);
+                }
+            }
+        }
+        n.invite_keys = keys;
+        items
+    })
+    .unwrap_or_default();
+    st(ui).set_invites(model(items));
+}
+
+/// Accept or decline invite `i` of Home's list.
+pub fn answer_invite(app: &App, ui: &AppWindow, i: usize, accept: bool) {
+    let Some(key) = with_net(|n| n.invite_keys.get(i).cloned()).flatten() else { return };
+    with_net(|n| {
+        n.invites_busy.insert(key.clone());
+        if accept {
+            // open it once it shows up
+            n.pending_open = Some(key.clone());
+        }
+    });
+    account_cmd(&key.0, AccountCommand::AnswerInvite { room: key.1, accept });
+    show_invites(app, ui);
 }
 
 /// Opens the chat the user started, if the sidebar has it by now.
@@ -2025,6 +2094,22 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             }
         }
         "account" => account_open(app, ui, v.parse().unwrap_or(0)),
+        // a made-up invite on the first account: "dm:Name" or "room:Name"
+        "fake-invite" => {
+            let (dm, name) = v.split_once(':').map(|(k, n)| (k == "dm", n)).unwrap_or((true, v));
+            with_net(|n| {
+                if let Some(acc) = n.accounts.first().map(|a| a.id.clone()) {
+                    n.invites.entry(acc).or_default().push(core::InviteInfo {
+                        room: format!("!fake-{}:example.org", n.invite_keys.len()),
+                        name: name.to_string(),
+                        inviter: format!("@{}:example.org", name.to_lowercase().replace(' ', "")),
+                        inviter_name: if dm { name.to_string() } else { "Someone".to_string() },
+                        is_direct: dm,
+                    });
+                }
+            });
+            show_invites(app, ui);
+        }
         "startchat" => start_chat(app, ui, v),
         "send" => {
             send_message(app, ui, v);

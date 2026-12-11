@@ -161,6 +161,17 @@ export struct DmItem {
     account-color: color,
 }
 
+/// An invitation the user hasn't answered (Home → Invites).
+export struct InviteItem {
+    name: string,
+    initials: string,
+    color: color,
+    protocol: string,
+    detail: string,
+    busy: bool,
+    account-color: color,
+}
+
 export struct LiveItem {
     protocol: string,
     server: string,
@@ -388,6 +399,7 @@ export global AppState {
     in-out property <int> member-count;
     in-out property <[InboxItem]> inbox;
     in-out property <[DmItem]> dms;
+    in-out property <[InviteItem]> invites;
     in-out property <[LiveItem]> live;
     in-out property <[FavItem]> favorites;
     in-out property <[Account]> accounts;
@@ -491,6 +503,8 @@ export global AppState {
     callback select-channel(int);
     callback toggle-category(int);
     callback open-dm(int);
+    /// accept (true) or decline (false) invite i
+    callback answer-invite(int, bool);
     callback open-favorite(int);
     callback open-inbox(int);
     callback join-live(int);
