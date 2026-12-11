@@ -321,7 +321,7 @@ component AccountsPage inherits VerticalLayout {
         al := VerticalLayout {
             padding: 8px;
             spacing: 2px;
-            for a in AppState.accounts: Rectangle {
+            for a[ai] in AppState.accounts: Rectangle {
                 height: 58px;
                 border-radius: Theme.r-md;
                 background: ata.has-hover ? Theme.hover : transparent;
@@ -376,6 +376,7 @@ component AccountsPage inherits VerticalLayout {
                     IconButton {
                         icon: Icons.more;
                         y: (parent.height - self.height) / 2;
+                        clicked => { AppState.account-open(ai); }
                     }
                 }
                 ata := TouchArea { }

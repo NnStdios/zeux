@@ -168,12 +168,63 @@ pub enum Event {
     Members { account: String, room: String, members: Vec<MemberInfo> },
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
+    /// Where an account's encryption stands, or a step of setting it up / verifying.
+    E2ee { account: String, status: E2eeStatus, step: E2eeStep },
+    /// The account was just added (login worked): the UI can close its login dialog.
+    LoggedIn { account: String },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct E2eeStatus {
+    /// This device is signed by the account's cross-signing key.
+    pub verified: bool,
+    /// Secret storage and key backup are set up (a recovery key exists).
+    pub recovery: bool,
+    /// The account has a cross-signing identity at all.
+    pub identity: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum E2eeStep {
+    /// Nothing going on: just the status.
+    Idle,
+    /// A fresh account: offer to make a recovery key.
+    Setup,
+    /// This device isn't verified yet: recovery key or another session.
+    Verify,
+    /// Show this recovery key once, so the user can keep it.
+    Key(String),
+    /// Another session asks to verify this one; the text says which.
+    Incoming(String),
+    Waiting(String),
+    /// Compare these emojis ("🐶 Dog") with the other session.
+    Sas(Vec<String>),
+    Done(String),
+    Error(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum E2eeAction {
+    /// Send the current status (opens the dialog on the UI side).
+    Status,
+    SetupRecovery,
+    NewRecoveryKey,
+    Recover(String),
+    /// Ask the account's other sessions to verify this one.
+    VerifyWithDevice,
+    AcceptIncoming,
+    SasConfirm,
+    SasMismatch,
+    Cancel,
+    ExportKeys { path: String, passphrase: String },
+    ImportKeys { path: String, passphrase: String },
 }
 
 #[derive(Clone, Debug)]
 pub enum LoginRequest {
     Matrix { homeserver: String, user: String, password: String, recovery_key: String },
-    Mumble { host: String, port: u16, user: String, password: String },
+    /// `cert`: a certificate to use (.p12 / .pfx / .pem), "" to make a new one.
+    Mumble { host: String, port: u16, user: String, password: String, cert: String, cert_password: String },
 }
 
 impl LoginRequest {
@@ -194,6 +245,11 @@ pub enum AccountCommand {
     LoadOlder { room: String },
     /// Mumble: move into a channel.
     Join { channel: String },
+    E2ee(E2eeAction),
+    /// Mumble: save the certificate and key (PEM) to a file.
+    ExportIdentity { path: String },
+    /// Mumble: use this certificate from now on (.p12 / .pfx / .pem).
+    ImportIdentity { path: String, password: String },
     Logout,
 }
 

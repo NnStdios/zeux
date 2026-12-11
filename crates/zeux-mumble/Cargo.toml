@@ -15,3 +15,5 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 sha2 = "0.10"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
+p12-keystore = "0.4"
+base64 = "0.22"

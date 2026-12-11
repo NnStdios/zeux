@@ -35,6 +35,8 @@ regex = "1"
 zeux-core = { path = "crates/zeux-core" }
 zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
+# Native open / save dialogs (room keys, recovery key, Mumble certificate).
+rfd = "0.18"
 
 # Windows only: the instant-start snapshot window (src/splash.rs). Same version winit already uses.
 # Linux: load fontconfig at run time like Wayland/X11/EGL already are, so the binary needs no

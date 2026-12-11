@@ -10,6 +10,7 @@ import { HomeDashboard } from "home.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
 import { SettingsView } from "settings.slint";
 import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ImageViewer, Toast } from "overlays.slint";
+import { AccountDialog } from "account.slint";
 
 export { Theme, Caret, CaretFx, CaretParticle }
 export * from "state.slint";
@@ -39,7 +40,7 @@ export component AppWindow inherits Window {
 
     property <bool> home: AppState.active-kind == "home";
     // an overlay that owns the keyboard is open
-    property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account
+    property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account || AppState.show-account
         || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu;
     property <bool> home-overview: home && AppState.home-page == "overview";
     // xray popovers on a see-through window: around a dialog that covers the app, the app
@@ -94,6 +95,7 @@ export component AppWindow inherits Window {
                 if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }
                 if (AppState.show-user) { AppState.show-user = false; return accept; }
                 if (AppState.show-switcher) { AppState.show-switcher = false; return accept; }
+                if (AppState.show-account) { AppState.show-account = false; return accept; }
                 if (AppState.show-add-account) { AppState.show-add-account = false; return accept; }
                 if (AppState.show-stream-picker) { AppState.show-stream-picker = false; return accept; }
                 if (AppState.show-settings) { AppState.show-settings = false; return accept; }
@@ -307,6 +309,13 @@ export component AppWindow inherits Window {
             dismiss => { AppState.show-add-account = false; }
         }
         if AppState.show-add-account: AddAccountModal {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if AppState.show-account: Scrim {
+            dismiss => { AppState.show-account = false; }
+        }
+        if AppState.show-account: AccountDialog {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
         }

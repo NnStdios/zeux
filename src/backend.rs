@@ -1,0 +1,1012 @@
+//! The real accounts (docs/PLAN.md §10): runs the `zeux-core` hub with the Matrix and Mumble
+//! adapters, and maps what they report onto the UI's model.
+//!
+//! When at least one real account exists, profile 0 is the real one ("Me"); the mock profiles
+//! stay after it as demos. Its workspaces are Home, Matrix and Mumble; Matrix spaces and Mumble
+//! servers are its servers, Matrix DMs are its DMs. Everything here runs on the UI thread: the
+//! hub wakes it with `invoke_from_event_loop` and [`pump`] takes the batch.
+
+use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
+use crate::*;
+use std::collections::HashMap;
+use zeux_core::{self as core, AccountCommand, AccountInfo, Command, E2eeAction, E2eeStep, Event, LoginRequest, MsgKind};
+
+/// Separates the account id from the server id in `Server.id`.
+const SEP: char = '\u{1f}';
+const ACCOUNT_COLORS: [u32; 6] = [0x56d8f5, 0xf472b6, 0xa78bfa, 0x34d399, 0xf5c542, 0xfb923c];
+const SERVER_COLORS: [(u32, u32); 8] = [
+    (0xf97316, 0x7c2d12),
+    (0x22c55e, 0x14532d),
+    (0x0ea5e9, 0x1e3a8a),
+    (0xe879f9, 0x7e22ce),
+    (0x14b8a6, 0x134e4a),
+    (0x6366f1, 0x312e81),
+    (0xf59e0b, 0x9a3412),
+    (0xef4444, 0x7f1d1d),
+];
+const PEOPLE_COLORS: [u32; 12] = [0xf472b6, 0x60a5fa, 0x34d399, 0xf59e0b, 0xa78bfa, 0xfb7185, 0x2dd4bf, 0xe879f9, 0xef4444, 0x38bdf8, 0xf97316, 0x84cc16];
+
+struct Net {
+    hub: core::Hub,
+    accounts: Vec<AccountInfo>,
+    servers: HashMap<String, Vec<core::ServerInfo>>,
+    dms: HashMap<String, Vec<core::DmInfo>>,
+    /// The DMs of the real profile, in its order: (account, room).
+    dm_keys: Vec<(String, String)>,
+    msgs: HashMap<(String, String), Vec<Message>>,
+    members: HashMap<(String, String), Vec<Member>>,
+    e2ee: HashMap<String, core::E2eeStatus>,
+    /// The chat on screen, if it is a real one.
+    open: Option<(String, String)>,
+    reply_event: Option<String>,
+    /// The account shown in the account dialog.
+    dialog: Option<String>,
+    /// Profile 0 is the real profile.
+    real: bool,
+    /// A login is under way: switch to the real profile when it works.
+    switch_on_login: bool,
+}
+
+thread_local! {
+    static NET: RefCell<Option<Net>> = const { RefCell::new(None) };
+}
+
+fn with_net<R>(f: impl FnOnce(&mut Net) -> R) -> Option<R> {
+    NET.with(|n| n.borrow_mut().as_mut().map(f))
+}
+
+fn hash(s: &str) -> usize {
+    s.bytes().fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize)
+}
+
+fn person_color(id: &str) -> Color {
+    c(PEOPLE_COLORS[hash(id) % PEOPLE_COLORS.len()])
+}
+
+fn initials(name: &str) -> SharedString {
+    let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '-' || c == '_').filter(|w| !w.is_empty()).collect();
+    let pick = |w: &str| w.trim_start_matches(['#', '@', '!']).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    match words.as_slice() {
+        [] => "?".into(),
+        [one] => pick(one).into(),
+        [a, b, ..] => format!("{}{}", pick(a), pick(b)).into(),
+    }
+}
+
+fn status_text(s: &core::Status) -> &'static str {
+    match s {
+        core::Status::Connected => "connected",
+        core::Status::Connecting => "connecting",
+        core::Status::Offline(_) => "offline",
+    }
+}
+
+// ------------------------------------------------------------------ start
+
+/// Starts the hub (and every saved account). Before the first profile is shown, so a real
+/// profile, if there are accounts, is the one the app opens with.
+pub fn start(app: &mut App) {
+    if std::env::var_os("ZEUX_NO_BACKEND").is_some() {
+        return;
+    }
+    let data = crate::prefs::config_dir();
+    let saved = data.as_ref().map(|d| core::saved_accounts(d, "matrix").len() + core::saved_accounts(d, "mumble").len()).unwrap_or(0);
+    let hub = core::Hub::start(data, vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector)], || {
+        let _ = slint::invoke_from_event_loop(pump);
+    });
+    NET.with(|n| {
+        *n.borrow_mut() = Some(Net {
+            hub,
+            accounts: vec![],
+            servers: HashMap::new(),
+            dms: HashMap::new(),
+            dm_keys: vec![],
+            msgs: HashMap::new(),
+            members: HashMap::new(),
+            e2ee: HashMap::new(),
+            open: None,
+            reply_event: None,
+            dialog: None,
+            real: false,
+            switch_on_login: false,
+        })
+    });
+    if saved > 0 {
+        app.profiles.insert(0, empty_profile());
+        with_net(|n| n.real = true);
+    }
+}
+
+fn empty_profile() -> ProfileData {
+    ProfileData {
+        profile: Profile { name: "Me".into(), description: "Your accounts".into(), initials: "M".into(), color: c(0x56d8f5), accounts: 0 },
+        accounts: vec![],
+        workspaces: vec![
+            WorkspaceData { kind: "home", name: "Home", servers: vec![] },
+            WorkspaceData { kind: "matrix", name: "Matrix", servers: vec![] },
+            WorkspaceData { kind: "mumble", name: "Mumble", servers: vec![] },
+        ],
+        dms: vec![],
+        inbox: vec![],
+        live: vec![],
+        favorites: vec![],
+        start: Target::Channel { ws: 1, server: 0, channel: 0 },
+    }
+}
+
+/// Stops the network thread (the accounts' state is all on disk already).
+pub fn shutdown() {
+    let net = NET.with(|n| n.borrow_mut().take());
+    drop(net);
+}
+
+/// The open profile is the real one.
+pub fn is_real(app: &App) -> bool {
+    app.p == 0 && with_net(|n| n.real).unwrap_or(false)
+}
+
+fn send(cmd: Command) {
+    with_net(|n| n.hub.send(cmd));
+}
+
+fn account_cmd(account: &str, cmd: AccountCommand) {
+    send(Command::Account { account: account.to_string(), cmd });
+}
+
+// ------------------------------------------------------------------ events
+
+/// Takes what the hub has queued and applies it.
+pub fn pump() {
+    let events = with_net(|n| n.hub.drain()).unwrap_or_default();
+    if events.is_empty() {
+        return;
+    }
+    // a callback still holds the app (a nested event loop, e.g. a file dialog): later
+    let busy = APP.with(|a| a.try_borrow_mut().is_err());
+    if busy {
+        // put them back by applying them a moment later
+        let ev = RefCell::new(Some(events));
+        Timer::single_shot(Duration::from_millis(30), move || {
+            if let Some(events) = ev.take() {
+                with_app(|app, ui| apply_all(app, ui, events));
+            }
+        });
+        return;
+    }
+    with_app(|app, ui| apply_all(app, ui, events));
+}
+
+fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
+    let mut rebuild_needed = false;
+    for e in events {
+        match e {
+            Event::Account(info) => {
+                with_net(|n| match n.accounts.iter_mut().find(|a| a.id == info.id) {
+                    Some(a) => *a = info,
+                    None => n.accounts.push(info),
+                });
+                rebuild_needed = true;
+            }
+            Event::AccountGone(id) => {
+                with_net(|n| {
+                    n.accounts.retain(|a| a.id != id);
+                    n.servers.remove(&id);
+                    n.dms.remove(&id);
+                    n.msgs.retain(|k, _| k.0 != id);
+                    if n.dialog.as_deref() == Some(id.as_str()) {
+                        n.dialog = None;
+                    }
+                });
+                if st(ui).get_account_shown().handle.is_empty() || st(ui).get_show_account() {
+                    st(ui).set_show_account(false);
+                }
+                rebuild_needed = true;
+            }
+            Event::LoginFailed { protocol, error } => {
+                let s = st(ui);
+                s.set_login_busy(false);
+                s.set_login_error(format!("{}: {error}", if protocol == "matrix" { "Matrix" } else { "Mumble" }).into());
+                with_net(|n| n.switch_on_login = false);
+            }
+            Event::LoggedIn { .. } => {
+                let s = st(ui);
+                s.set_login_busy(false);
+                s.set_login_error("".into());
+                s.set_show_add_account(false);
+            }
+            Event::Servers { account, servers, dms } => {
+                with_net(|n| {
+                    n.servers.insert(account.clone(), servers);
+                    n.dms.insert(account, dms);
+                });
+                rebuild_needed = true;
+            }
+            Event::Timeline { account, room, messages, .. } => {
+                if rebuild_needed {
+                    rebuild(app, ui);
+                    rebuild_needed = false;
+                }
+                timeline(app, ui, &account, &room, &messages);
+            }
+            Event::Members { account, room, members } => members_in(app, ui, &account, &room, members),
+            Event::Notice { text, .. } => {
+                if !text.is_empty() {
+                    toast(ui, &text);
+                }
+            }
+            Event::E2ee { account, status, step } => e2ee_event(ui, &account, status, step),
+        }
+    }
+    if rebuild_needed {
+        rebuild(app, ui);
+    }
+}
+
+fn toast(ui: &AppWindow, text: &str) {
+    let s = st(ui);
+    s.set_toast(text.into());
+    s.set_toast_tick(s.get_toast_tick() + 1);
+}
+
+// ------------------------------------------------------------------ the real profile
+
+fn ui_account(i: usize, a: &AccountInfo) -> Account {
+    let note = match &a.status {
+        core::Status::Offline(why) if !why.is_empty() => why.clone(),
+        _ => a.note.clone(),
+    };
+    Account {
+        protocol: a.protocol.into(),
+        handle: a.handle.clone().into(),
+        server: a.server.clone().into(),
+        initials: initials(if a.display_name.is_empty() { a.handle.trim_start_matches('@') } else { &a.display_name }),
+        color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
+        status: status_text(&a.status).into(),
+        note: note.into(),
+        in_profile: true,
+    }
+}
+
+fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, old: Option<&ServerData>) -> ServerData {
+    let (c1, c2) = SERVER_COLORS[hash(&si.id) % SERVER_COLORS.len()];
+    let channels: Vec<mock::ChannelData> = si
+        .channels
+        .iter()
+        .map(|ch| {
+            let key = (acc.id.clone(), ch.id.clone());
+            let cached = n.msgs.get(&key);
+            let collapsed = old.and_then(|o| o.channels.iter().find(|x| x.id == ch.id)).is_some_and(|x| x.collapsed);
+            mock::ChannelData {
+                id: ch.id.clone(),
+                name: ch.name.clone(),
+                kind: ch.kind.as_str(),
+                topic: ch.topic.clone(),
+                unread: ch.unread,
+                mentions: ch.mentions as i32,
+                depth: ch.depth,
+                collapsed,
+                users: ch
+                    .users
+                    .iter()
+                    .map(|u| VoiceUser {
+                        name: u.name.clone().into(),
+                        initials: initials(&u.name),
+                        color: person_color(&u.name),
+                        talking: false,
+                        muted: u.muted,
+                        deafened: u.deafened,
+                        streaming: false,
+                        is_me: u.is_me,
+                    })
+                    .collect(),
+                messages: cached.cloned().unwrap_or_default(),
+                loaded: cached.is_some(),
+            }
+        })
+        .collect();
+    let members = old.map(|o| o.members.clone()).unwrap_or_default();
+    let count = members.len() as i32;
+    ServerData {
+        server: Server {
+            id: format!("{}{SEP}{}", acc.id, si.id).into(),
+            name: si.name.clone().into(),
+            initials: initials(&si.name),
+            color: c(c1),
+            color2: c(c2),
+            protocol: acc.protocol.into(),
+            account: acc.handle.clone().into(),
+            account_color: c(ACCOUNT_COLORS[acc_i % ACCOUNT_COLORS.len()]),
+            unread: channels.iter().any(|c| c.unread),
+            mentions: channels.iter().map(|c| c.mentions).sum(),
+            live: false,
+        },
+        meta: si.meta.clone(),
+        channels,
+        members,
+        member_count: count,
+        default_channel: si.default_channel,
+    }
+}
+
+/// What the real profile shows, from what the accounts reported.
+fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
+    let mut p = empty_profile();
+    let old_server = |id: &str| old.and_then(|o| o.workspaces.iter().flat_map(|w| w.servers.iter()).find(|s| s.server.id.as_str() == id));
+    let mut dm_keys = Vec::new();
+    for (i, acc) in n.accounts.iter().enumerate() {
+        p.accounts.push(ui_account(i, acc));
+        let ws = if acc.protocol == "matrix" { 1 } else { 2 };
+        for si in n.servers.get(&acc.id).into_iter().flatten() {
+            let id = format!("{}{SEP}{}", acc.id, si.id);
+            let sd = server_data(n, i, acc, si, old_server(&id));
+            p.workspaces[ws].servers.push(sd);
+        }
+        for d in n.dms.get(&acc.id).into_iter().flatten() {
+            let key = (acc.id.clone(), d.room.clone());
+            let msgs = n.msgs.get(&key).cloned().unwrap_or_default();
+            let ac = c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]);
+            p.dms.push(mock::DmData {
+                item: DmItem {
+                    name: d.name.clone().into(),
+                    initials: initials(&d.name),
+                    color: person_color(&d.user),
+                    protocol: acc.protocol.into(),
+                    preview: msgs.last().map(|m| m.text.clone()).unwrap_or_else(|| d.preview.clone().into()),
+                    time: core::time::short(d.ts_ms).into(),
+                    unread: d.unread as i32,
+                    status: "online".into(),
+                    account_color: ac,
+                },
+                messages: msgs,
+                account: acc.handle.clone(),
+                account_color: ac,
+            });
+            dm_keys.push(key);
+        }
+    }
+    n.dm_keys = dm_keys;
+    p.profile.accounts = p.accounts.len() as i32;
+    if let Some(a) = n.accounts.first() {
+        let name = if a.display_name.is_empty() { a.handle.clone() } else { a.display_name.clone() };
+        p.profile.initials = initials(&name);
+        p.profile.description = format!("{} account{}", n.accounts.len(), if n.accounts.len() == 1 { "" } else { "s" }).into();
+    }
+    p.start = match (p.workspaces[1].servers.first(), p.workspaces[2].servers.first()) {
+        (Some(s), _) => Target::Channel { ws: 1, server: 0, channel: s.default_channel },
+        (None, Some(s)) => Target::Channel { ws: 2, server: 0, channel: s.default_channel },
+        _ => Target::Channel { ws: 1, server: 0, channel: 0 },
+    };
+    p
+}
+
+/// Puts the accounts' state into the real profile, keeping the user where they are.
+fn rebuild(app: &mut App, ui: &AppWindow) {
+    let Some((real, any, switch)) = with_net(|n| (n.real, !n.accounts.is_empty(), n.switch_on_login)) else { return };
+    if !any {
+        if real {
+            // the last account is gone: back to the demo profiles
+            app.profiles.remove(0);
+            with_net(|n| n.real = false);
+            app.p = app.p.saturating_sub(1);
+            app.last_server.clear();
+            app.last_channel.clear();
+            apply_profile(app, ui);
+        }
+        return;
+    }
+    let showing = app.p == 0 && real;
+    // where the user is, by id
+    let here_server = (showing && app.ws > 0).then(|| app.profiles[0].workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).map(|s| s.server.id.to_string())).flatten();
+    let here_channel = (showing && app.ws > 0)
+        .then(|| app.profiles[0].workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|s| s.channels.get(app.channel)).map(|c| c.id.clone()))
+        .flatten();
+    let here_dm = if showing { app.dm.and_then(|d| with_net(|n| n.dm_keys.get(d).cloned()).flatten()) } else { None };
+
+    let new = with_net(|n| build(n, if real { Some(&app.profiles[0]) } else { None })).expect("net");
+    let start = new.start;
+    if !real {
+        app.profiles.insert(0, new);
+        with_net(|n| n.real = true);
+        app.last_server.clear();
+        app.last_channel.clear();
+        if switch {
+            app.p = 0;
+            with_net(|n| n.switch_on_login = false);
+            safe_apply(app, ui, start);
+        } else {
+            app.p += 1;
+            let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
+            st(ui).set_profiles(model(profiles));
+            st(ui).set_active_profile(app.p as i32);
+        }
+        return;
+    }
+    app.profiles[0] = new;
+    if switch && app.p != 0 {
+        app.p = 0;
+        with_net(|n| n.switch_on_login = false);
+        safe_apply(app, ui, start);
+        return;
+    }
+    let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
+    st(ui).set_profiles(model(profiles));
+    if !showing {
+        return;
+    }
+    let s = st(ui);
+    app.accounts.set_vec(app.profiles[0].accounts.clone());
+    s.set_accounts(ModelRc::from(app.accounts.clone()));
+    if let Some(a) = with_net(|n| n.accounts.first().cloned()).flatten() {
+        s.set_me_handle(a.handle.clone().into());
+        if !a.display_name.is_empty() {
+            s.set_me_name(a.display_name.clone().into());
+            s.set_me_initials(initials(&a.display_name));
+        }
+    }
+    // the DM that was open
+    app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
+    refresh_workspaces(app, ui);
+    if app.ws > 0 {
+        let ws = app.ws;
+        let found = here_server.and_then(|id| app.profiles[0].workspaces[ws].servers.iter().position(|s| s.server.id.as_str() == id));
+        match found {
+            Some(sv) => {
+                app.server = sv;
+                let sd = &app.profiles[0].workspaces[ws].servers[sv];
+                app.channel = here_channel.and_then(|id| sd.channels.iter().position(|c| c.id == id)).unwrap_or(sd.default_channel);
+                s.set_server_meta(sd.meta.clone().into());
+                refresh_servers(app, ui);
+                refresh_channels(app, ui);
+            }
+            None if app.profiles[0].workspaces[ws].servers.is_empty() => {
+                refresh_servers(app, ui);
+                select_workspace(app, ui, 0);
+            }
+            None => {
+                // what was open is gone (or nothing was open yet): the first server
+                refresh_servers(app, ui);
+                select_server(app, ui, 0);
+            }
+        }
+    } else {
+        refresh_servers(app, ui);
+        if app.dm.is_none() && s.get_home_page() == "dm" {
+            s.set_home_page("overview".into());
+        }
+    }
+    crate::features::refresh_dms(app, ui);
+}
+
+/// Shows a profile; one with nothing to open yet starts at Home.
+fn safe_apply(app: &mut App, ui: &AppWindow, start: Target) {
+    app.prof_mut().start = start;
+    apply_profile(app, ui);
+}
+
+/// `apply_profile`'s start target can be checked here first.
+pub fn start_ok(app: &App) -> bool {
+    match app.prof().start {
+        Target::Channel { ws, server, channel } => app.prof().workspaces.get(ws).and_then(|w| w.servers.get(server)).is_some_and(|s| channel < s.channels.len()),
+        Target::Dm(i) => i < app.prof().dms.len(),
+    }
+}
+
+// ------------------------------------------------------------------ messages
+
+fn to_messages(v: &[core::MessageInfo]) -> Vec<Message> {
+    let mut out = Vec::with_capacity(v.len());
+    let mut last_day = None;
+    for m in v {
+        let day = core::time::day(m.ts_ms);
+        let mut x = Message {
+            id: m.id.clone().into(),
+            author: m.sender.clone().into(),
+            initials: initials(&m.sender),
+            color: person_color(&m.sender_id),
+            role_color: Color::from_argb_u8(0, 0, 0, 0),
+            time: if m.failed { "not sent".into() } else { core::time::clock(m.ts_ms).into() },
+            text: match m.kind {
+                MsgKind::Emote => format!("✱ {} {}", m.sender, m.text).into(),
+                _ => m.text.clone().into(),
+            },
+            system: m.kind == MsgKind::System,
+            bot: m.kind == MsgKind::Notice,
+            edited: m.edited,
+            mentions_me: m.mentions_me,
+            pending: m.pending,
+            reply_author: m.reply_author.clone().into(),
+            reply_text: m.reply_text.clone().into(),
+            file_name: m.file_name.clone().into(),
+            file_size: m.file_size.clone().into(),
+            reactions: model(m.reactions.iter().map(|r| Reaction { emoji: r.key.clone().into(), count: r.count as i32, mine: r.mine }).collect()),
+            ..Default::default()
+        };
+        if last_day != Some(day) {
+            x.day_divider = core::time::day_label(m.ts_ms).into();
+            last_day = Some(day);
+        }
+        out.push(x);
+    }
+    mock::group(out)
+}
+
+/// The chat on screen: (account, room).
+fn open_key(app: &App) -> Option<(String, String)> {
+    if !is_real(app) {
+        return None;
+    }
+    if app.ws == 0 {
+        return app.dm.and_then(|d| with_net(|n| n.dm_keys.get(d).cloned()).flatten());
+    }
+    let sd = app.profiles[0].workspaces.get(app.ws)?.servers.get(app.server)?;
+    let account = sd.server.id.split(SEP).next()?.to_string();
+    let ch = sd.channels.get(app.channel)?;
+    (ch.kind != "category").then(|| (account, ch.id.clone()))
+}
+
+fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
+    let msgs = to_messages(infos);
+    let key = (account.to_string(), room.to_string());
+    with_net(|n| n.msgs.insert(key.clone(), msgs.clone()));
+    let real = with_net(|n| n.real).unwrap_or(false);
+    if !real {
+        return;
+    }
+    // keep a copy where the sidebar data lives, so reopening shows it at once
+    for w in app.profiles[0].workspaces.iter_mut() {
+        for sd in w.servers.iter_mut() {
+            if sd.server.id.split(SEP).next() != Some(account) {
+                continue;
+            }
+            for ch in sd.channels.iter_mut().filter(|c| c.id == room) {
+                ch.messages = msgs.clone();
+                ch.loaded = true;
+            }
+        }
+    }
+    if let Some(i) = with_net(|n| n.dm_keys.iter().position(|k| *k == key)).flatten() {
+        if let Some(d) = app.profiles[0].dms.get_mut(i) {
+            d.messages = msgs.clone();
+            if let Some(m) = msgs.last() {
+                d.item.preview = m.text.clone();
+            }
+        }
+    }
+    if open_key(app) != Some(key) {
+        return;
+    }
+    st(ui).set_loading(false);
+    show_messages(app, ui, msgs);
+}
+
+/// Puts new messages on screen: appends or updates rows when it can, so the view stays put.
+fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
+    let old: Vec<SharedString> = app.messages.iter().map(|m| m.id).collect();
+    let same_prefix = !old.is_empty() && old.len() <= msgs.len() && old.iter().zip(msgs.iter()).all(|(a, b)| *a == b.id);
+    if same_prefix {
+        let at_bottom = old.len() < msgs.len();
+        for (i, m) in msgs.iter().enumerate() {
+            if i < old.len() {
+                let cur = app.messages.row_data(i);
+                if cur.as_ref().is_none_or(|c| !same_message(c, m)) {
+                    app.messages.set_row_data(i, m.clone());
+                }
+            } else {
+                app.messages.push(m.clone());
+            }
+        }
+        if at_bottom {
+            let s = st(ui);
+            s.set_scroll_tick(s.get_scroll_tick() + 1);
+        }
+        return;
+    }
+    set_messages(app, ui, msgs);
+}
+
+fn same_message(a: &Message, b: &Message) -> bool {
+    a.id == b.id
+        && a.text == b.text
+        && a.pending == b.pending
+        && a.time == b.time
+        && a.edited == b.edited
+        && a.grouped == b.grouped
+        && a.reply_author == b.reply_author
+        && a.reply_text == b.reply_text
+        && a.reactions.row_count() == b.reactions.row_count()
+        && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine)
+}
+
+fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, members: Vec<core::MemberInfo>) {
+    let admins = members.iter().filter(|m| m.admin).count();
+    let rest = members.len() - admins;
+    let mut seen_admin = false;
+    let mut seen_rest = false;
+    let v: Vec<Member> = members
+        .iter()
+        .map(|m| {
+            let section = if m.admin && !seen_admin {
+                seen_admin = true;
+                format!("ADMINS — {admins}")
+            } else if !m.admin && !seen_rest {
+                seen_rest = true;
+                format!("MEMBERS — {rest}")
+            } else {
+                String::new()
+            };
+            Member {
+                name: m.name.clone().into(),
+                initials: initials(&m.name),
+                color: person_color(&m.id),
+                role_color: if m.admin { c(0x56d8f5) } else { Color::from_argb_u8(0, 0, 0, 0) },
+                status: "online".into(),
+                activity: if m.name != m.id { m.id.clone().into() } else { "".into() },
+                section: section.into(),
+                protocol: "matrix".into(),
+            }
+        })
+        .collect();
+    with_net(|n| n.members.insert((account.to_string(), room.to_string()), v.clone()));
+    if open_key(app).as_ref().map(|k| (k.0.as_str(), k.1.as_str())) != Some((account, room)) || app.ws == 0 {
+        return;
+    }
+    let (ws, sv) = (app.ws, app.server);
+    let sd = &mut app.profiles[0].workspaces[ws].servers[sv];
+    sd.member_count = v.len() as i32;
+    sd.members = v;
+    st(ui).set_member_count(sd.member_count);
+    crate::features::refresh_members(app, ui);
+}
+
+// ------------------------------------------------------------------ hooks from lib.rs
+
+/// A channel of the real profile was opened: ask for its timeline. `true`: handled here.
+pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
+    let Some(key) = open_key(app) else { return false };
+    let s = st(ui);
+    let (ws, sv, ch) = (app.ws, app.server, app.channel);
+    let sd = &mut app.profiles[0].workspaces[ws].servers[sv];
+    // members: the room's own (Matrix), else what the server had
+    if let Some(m) = with_net(|n| n.members.get(&key).cloned()).flatten() {
+        sd.member_count = m.len() as i32;
+        sd.members = m;
+        s.set_member_count(sd.member_count);
+        crate::features::refresh_members(app, ui);
+    }
+    let cached = with_net(|n| n.msgs.get(&key).cloned()).flatten();
+    let _ = ch;
+    match cached {
+        Some(m) => {
+            s.set_loading(false);
+            set_messages(app, ui, m);
+        }
+        None => {
+            s.set_loading(true);
+            app.messages.set_vec(vec![]);
+        }
+    }
+    with_net(|n| {
+        n.open = Some(key.clone());
+        n.reply_event = None;
+    });
+    account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    true
+}
+
+/// A DM of the real profile was opened.
+pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
+    let Some(key) = open_key(app) else { return false };
+    if with_net(|n| !n.msgs.contains_key(&key)).unwrap_or(false) {
+        st(ui).set_loading(true);
+    }
+    with_net(|n| n.open = Some(key.clone()));
+    account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    true
+}
+
+/// Remembers which event a reply is to.
+pub fn set_reply(id: &str) {
+    with_net(|n| n.reply_event = Some(id.to_string()));
+}
+
+/// Sends a message in a real chat. `true`: handled (nothing to show locally: the echo comes back).
+pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
+    let Some((account, room)) = open_key(app) else { return false };
+    let reply = if st(ui).get_reply_to().is_empty() { None } else { with_net(|n| n.reply_event.take()).flatten() };
+    with_net(|n| n.reply_event = None);
+    account_cmd(&account, AccountCommand::Send { room, text: text.to_string(), reply_to: reply.filter(|r| r.starts_with('$')) });
+    true
+}
+
+/// A reaction clicked (or picked) on message `mi`. `true`: handled.
+pub fn react(app: &mut App, mi: usize, key: &str) -> bool {
+    let Some((account, room)) = open_key(app) else { return false };
+    let Some(m) = app.messages.row_data(mi) else { return true };
+    account_cmd(&account, AccountCommand::React { room, event: m.id.to_string(), key: key.to_string() });
+    true
+}
+
+/// Mumble: move into channel `real` of the open server. `true`: handled.
+pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
+    if !is_real(app) || app.ws == 0 {
+        return false;
+    }
+    let sd = &app.profiles[0].workspaces[app.ws].servers[app.server];
+    if sd.server.protocol != "mumble" {
+        st(ui).set_toast("Matrix calls aren't in Zeux yet".into());
+        let s = st(ui);
+        s.set_toast_tick(s.get_toast_tick() + 1);
+        return true;
+    }
+    let Some(account) = sd.server.id.split(SEP).next().map(str::to_string) else { return true };
+    let Some(ch) = sd.channels.get(real).map(|c| c.id.clone()) else { return true };
+    account_cmd(&account, AccountCommand::Join { channel: ch });
+    select_channel(app, ui, real);
+    true
+}
+
+// ------------------------------------------------------------------ accounts and the dialog
+
+/// The add-account dialog's Connect.
+pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: &str) {
+    let ui = ui();
+    let s = st(&ui);
+    let req = match protocol {
+        "matrix" => {
+            if user.trim().is_empty() || password.is_empty() {
+                s.set_login_error("Enter your user name and password.".into());
+                return;
+            }
+            LoginRequest::Matrix { homeserver: server.to_string(), user: user.to_string(), password: password.to_string(), recovery_key: extra.to_string() }
+        }
+        "mumble" => {
+            if server.trim().is_empty() || user.trim().is_empty() {
+                s.set_login_error("Enter the server and a user name.".into());
+                return;
+            }
+            let (host, port) = split_host(server.trim());
+            LoginRequest::Mumble { host, port, user: user.to_string(), password: password.to_string(), cert: extra.to_string(), cert_password: String::new() }
+        }
+        _ => return,
+    };
+    if NET.with(|n| n.borrow().is_none()) {
+        s.set_login_error("The network part is off (ZEUX_NO_BACKEND).".into());
+        return;
+    }
+    s.set_login_error("".into());
+    s.set_login_busy(true);
+    with_net(|n| n.switch_on_login = true);
+    send(Command::Login(req));
+}
+
+/// "host", "host:port", "mumble://host:port/…" → (host, port).
+fn split_host(s: &str) -> (String, u16) {
+    let s = s.trim_start_matches("mumble://");
+    let s = s.split('/').next().unwrap_or(s);
+    if let Some((h, p)) = s.rsplit_once(':') {
+        if let Ok(p) = p.parse() {
+            return (h.trim_matches(['[', ']']).to_string(), p);
+        }
+    }
+    (s.to_string(), zeux_mumble::DEFAULT_PORT)
+}
+
+/// Settings → Accounts: a row's "⋯".
+pub fn account_open(app: &mut App, ui: &AppWindow, i: usize) {
+    let s = st(ui);
+    if !is_real(app) {
+        toast(ui, "That's a demo account: add a real one with + Matrix / + Mumble.");
+        return;
+    }
+    let Some(acc) = with_net(|n| n.accounts.get(i).cloned()).flatten() else { return };
+    let Some(row) = app.accounts.row_data(i) else { return };
+    with_net(|n| n.dialog = Some(acc.id.clone()));
+    s.set_account_shown(row);
+    let st0 = with_net(|n| n.e2ee.get(&acc.id).cloned()).flatten().unwrap_or_default();
+    set_status(ui, &st0);
+    s.set_e2ee_step("idle".into());
+    s.set_e2ee_text("".into());
+    s.set_show_account(true);
+    if acc.protocol == "matrix" {
+        account_cmd(&acc.id, AccountCommand::E2ee(E2eeAction::Status));
+    }
+}
+
+fn set_status(ui: &AppWindow, st0: &core::E2eeStatus) {
+    let s = st(ui);
+    s.set_e2ee_verified(st0.verified);
+    s.set_e2ee_recovery(st0.recovery);
+    s.set_e2ee_identity(st0.identity);
+}
+
+fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2eeStep) {
+    with_net(|n| n.e2ee.insert(account.to_string(), status.clone()));
+    let s = st(ui);
+    let shown = with_net(|n| n.dialog.as_deref() == Some(account)).unwrap_or(false) && s.get_show_account();
+    // these need the user: open the dialog for them
+    let wants_user = matches!(step, E2eeStep::Setup | E2eeStep::Verify | E2eeStep::Incoming(_) | E2eeStep::Sas(_) | E2eeStep::Key(_));
+    if !shown && !wants_user {
+        return;
+    }
+    if !shown {
+        let (row, id) = match with_net(|n| n.accounts.iter().position(|a| a.id == account).map(|i| (ui_account(i, &n.accounts[i]), n.accounts[i].id.clone()))).flatten() {
+            Some(x) => x,
+            None => return,
+        };
+        with_net(|n| n.dialog = Some(id));
+        s.set_account_shown(row);
+        s.set_show_account(true);
+    }
+    set_status(ui, &status);
+    let (name, text, emojis): (&str, String, Vec<SharedString>) = match step {
+        E2eeStep::Idle => ("idle", String::new(), vec![]),
+        E2eeStep::Setup => ("setup", String::new(), vec![]),
+        E2eeStep::Verify => ("verify", String::new(), vec![]),
+        E2eeStep::Key(k) => ("key", k, vec![]),
+        E2eeStep::Incoming(t) => ("incoming", t, vec![]),
+        E2eeStep::Waiting(t) => ("waiting", t, vec![]),
+        E2eeStep::Sas(e) => ("sas", String::new(), e.into_iter().map(SharedString::from).collect()),
+        E2eeStep::Done(t) => ("done", t, vec![]),
+        E2eeStep::Error(t) => ("error", t, vec![]),
+    };
+    s.set_e2ee_step(name.into());
+    s.set_e2ee_text(text.into());
+    s.set_e2ee_emojis(model(emojis));
+}
+
+/// Opens or saves a file with the system's dialog; "" when cancelled.
+pub fn pick_file(save: bool, name: &str) -> String {
+    let mut d = rfd::FileDialog::new();
+    if !name.is_empty() {
+        d = d.set_file_name(name);
+    }
+    if let Some(docs) = std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join("Documents")).filter(|p| p.is_dir()) {
+        d = d.set_directory(docs);
+    }
+    let r = if save { d.save_file() } else { d.pick_file() };
+    r.map(|p| p.display().to_string()).unwrap_or_default()
+}
+
+/// The account dialog's buttons.
+pub fn account_action(action: &str, text: &str) {
+    let ui = ui();
+    let s = st(&ui);
+    let Some(id) = with_net(|n| n.dialog.clone()).flatten() else { return };
+    let e2ee = |a: E2eeAction| account_cmd(&id, AccountCommand::E2ee(a));
+    match action {
+        "idle" => {
+            s.set_e2ee_step("idle".into());
+            e2ee(E2eeAction::Status);
+        }
+        "show-verify" => s.set_e2ee_step("verify".into()),
+        "setup-recovery" => e2ee(E2eeAction::SetupRecovery),
+        "new-recovery" => e2ee(E2eeAction::NewRecoveryKey),
+        "recover" => {
+            if !text.trim().is_empty() {
+                e2ee(E2eeAction::Recover(text.to_string()));
+            }
+        }
+        "verify-device" => e2ee(E2eeAction::VerifyWithDevice),
+        "accept" => e2ee(E2eeAction::AcceptIncoming),
+        "confirm" => e2ee(E2eeAction::SasConfirm),
+        "mismatch" => e2ee(E2eeAction::SasMismatch),
+        "cancel" => {
+            e2ee(E2eeAction::Cancel);
+            s.set_e2ee_step("idle".into());
+        }
+        "save-key" => {
+            let path = pick_file(true, "zeux-recovery-key.txt");
+            if !path.is_empty() {
+                match std::fs::write(&path, format!("Matrix recovery key\n\n{text}\n")) {
+                    Ok(()) => toast(&ui, &format!("Saved to {path}")),
+                    Err(e) => toast(&ui, &format!("Couldn't save: {e}")),
+                }
+            }
+        }
+        "export-keys" => {
+            let path = pick_file(true, "element-keys.txt");
+            if !path.is_empty() {
+                s.set_e2ee_step("waiting".into());
+                s.set_e2ee_text("Exporting room keys…".into());
+                e2ee(E2eeAction::ExportKeys { path, passphrase: text.to_string() });
+            }
+        }
+        "import-keys" => {
+            let path = pick_file(false, "");
+            if !path.is_empty() {
+                s.set_e2ee_step("waiting".into());
+                s.set_e2ee_text("Importing room keys…".into());
+                e2ee(E2eeAction::ImportKeys { path, passphrase: text.to_string() });
+            }
+        }
+        "export-cert" => {
+            let path = pick_file(true, "zeux-mumble.p12");
+            if !path.is_empty() {
+                account_cmd(&id, AccountCommand::ExportIdentity { path });
+            }
+        }
+        "import-cert" => {
+            let path = pick_file(false, "");
+            if !path.is_empty() {
+                account_cmd(&id, AccountCommand::ImportIdentity { path, password: text.to_string() });
+            }
+        }
+        "sign-out" => {
+            s.set_show_account(false);
+            account_cmd(&id, AccountCommand::Logout);
+            toast(&ui, "Signing out…");
+        }
+        _ => {}
+    }
+}
+
+/// Scripted test steps (ZEUX_MEMSTEPS) for the real accounts.
+pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
+    let s = st(ui);
+    match k {
+        // open a server of the rail by (part of) its name
+        "server" => {
+            let pos = app.x.rail.iter().position(|&(w, sv)| app.prof().workspaces[w].servers[sv].server.name.to_lowercase().contains(&v.to_lowercase()));
+            if let Some(i) = pos {
+                let (ws, sv) = app.x.rail[i];
+                if app.ws != ws {
+                    app.ws = ws;
+                    s.set_active_workspace(ws as i32);
+                    s.set_active_kind(app.prof().workspaces[ws].kind.into());
+                }
+                select_server(app, ui, sv);
+            }
+        }
+        // open a room of the open server, or a DM, by (part of) its name
+        "room" => {
+            let q = v.to_lowercase();
+            if app.ws > 0 {
+                let sd = &app.prof().workspaces[app.ws].servers[app.server];
+                if let Some(i) = sd.channels.iter().position(|c| c.kind != "category" && c.name.to_lowercase().contains(&q)) {
+                    select_channel(app, ui, i);
+                    return;
+                }
+            }
+            if let Some(i) = app.prof().dms.iter().position(|d| d.item.name.to_lowercase().contains(&q)) {
+                crate::open_dm(app, ui, i);
+            }
+        }
+        "account" => account_open(app, ui, v.parse().unwrap_or(0)),
+        "addaccount" => {
+            s.set_add_account_protocol(if v.is_empty() { "matrix".into() } else { v.into() });
+            s.set_show_add_account(true);
+        }
+        "action" => {
+            let (a, t) = v.split_once('=').unwrap_or((v, ""));
+            let (a, t) = (a.to_string(), t.to_string());
+            Timer::single_shot(Duration::ZERO, move || account_action(&a, &t));
+        }
+        "profile" => {
+            let i: usize = v.parse().unwrap_or(0);
+            if i < app.profiles.len() {
+                app.p = i;
+                apply_profile(app, ui);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts() {
+        assert_eq!(split_host("voice.example.net"), ("voice.example.net".into(), 64738));
+        assert_eq!(split_host("voice.example.net:1234"), ("voice.example.net".into(), 1234));
+        assert_eq!(split_host("mumble://h.net:99/Lobby"), ("h.net".into(), 99));
+    }
+
+    #[test]
+    fn initials_of_names() {
+        assert_eq!(initials("Rust Lang").as_str(), "RL");
+        assert_eq!(initials("#general").as_str(), "G");
+        assert_eq!(initials("").as_str(), "?");
+    }
+}

@@ -1,0 +1,354 @@
+// Zeux: one real account's dialog: encryption (Matrix: verify this session, recovery key,
+// room keys), the certificate (Mumble), sign out. Driven by src/backend.rs.
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, Account } from "state.slint";
+import { Glass, Avatar, IconButton, Chip, Button, SearchField } from "components.slint";
+
+// A one-line text field; `secret` hides what is typed.
+export component SecretField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> secret: true;
+    in property <bool> mono: false;
+    callback accepted(string);
+    forward-focus: input;
+    height: 34px;
+    border-radius: Theme.r-sm + 2px;
+    background: Theme.hover;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+    clip: true;
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        text <=> root.text;
+        input-type: root.secret ? InputType.password : InputType.text;
+        color: Theme.text;
+        font-size: Theme.fs-sm;
+        font-family: root.mono ? Theme.mono-family : Theme.font-family;
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.selection(Theme.accent);
+        accepted => { root.accepted(self.text); }
+    }
+    if root.text == "": Text {
+        x: 10px;
+        text: root.placeholder;
+        color: Theme.text-faint;
+        font-size: Theme.fs-sm;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+}
+
+component Line inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.fs-sm;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.fs-xs;
+    font-weight: 650;
+}
+
+component StatusRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> ok;
+    in property <string> yes;
+    in property <string> no;
+    spacing: 10px;
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.fs-sm;
+        width: 120px;
+        vertical-alignment: center;
+    }
+    Chip {
+        text: root.ok ? root.yes : root.no;
+        tone: root.ok ? Theme.success : Theme.warning;
+    }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+export component AccountDialog inherits Glass {
+    popup: true;
+    covers-app: true;
+    width: 580px;
+    height: dl.preferred-height;
+    property <Account> a: AppState.account-shown;
+    property <string> step: AppState.e2ee-step;
+    property <string> key-in;
+    property <string> passphrase;
+    property <string> cert-password;
+    property <bool> confirm-out;
+    dl := VerticalLayout {
+        padding: 22px;
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 12px;
+            Avatar {
+                size: 40px;
+                initials: a.initials;
+                tone: a.color;
+                protocol: a.protocol;
+                ring: Theme.popup;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: a.handle;
+                    color: Theme.text;
+                    font-size: Theme.fs-lg;
+                    font-weight: 750;
+                }
+                Text {
+                    text: a.server;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
+            Chip {
+                y: (parent.height - self.height) / 2;
+                text: a.status == "connected" ? "Connected" : a.status == "connecting" ? "Connecting…" : "Offline";
+                tone: a.status == "connected" ? Theme.success : a.status == "connecting" ? Theme.warning : Theme.text-faint;
+            }
+            IconButton {
+                icon: Icons.x;
+                y: (parent.height - self.height) / 2;
+                clicked => { AppState.show-account = false; }
+            }
+        }
+        if a.status != "connected" && a.status != "connecting" && a.note != "": Line {
+            text: a.note;
+            color: Theme.danger;
+        }
+
+        // ---------------- Matrix: encryption ----------------
+        if a.protocol == "matrix": VerticalLayout {
+            spacing: 12px;
+            StatusRow {
+                label: "This session";
+                ok: AppState.e2ee-verified;
+                yes: "Verified";
+                no: "Not verified";
+            }
+            StatusRow {
+                label: "Recovery key";
+                ok: AppState.e2ee-recovery;
+                yes: "Set up";
+                no: "Not set up";
+            }
+
+            if step == "setup": VerticalLayout {
+                spacing: 10px;
+                Line { text: "Welcome! Your messages are end-to-end encrypted. Make a recovery key: with it, any new session (or this one after a reinstall) can read your encrypted history. Keep it somewhere safe, like a password manager."; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Later"; kind: "ghost"; clicked => { AppState.account-action("idle", ""); } }
+                    Button { text: "Make a recovery key"; clicked => { AppState.account-action("setup-recovery", ""); } }
+                }
+            }
+
+            if step == "verify": VerticalLayout {
+                spacing: 10px;
+                Line { text: "Verify this session so it can read your encrypted history and others can trust it. Use your recovery key, or confirm emoji on a session where you're already signed in."; }
+                Label { text: "RECOVERY KEY"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    SecretField {
+                        horizontal-stretch: 1;
+                        placeholder: "EsT… (48 characters, spaces don't matter)";
+                        mono: true;
+                        text <=> root.key-in;
+                        accepted => { AppState.account-action("recover", root.key-in); }
+                    }
+                    Button { text: "Use key"; height: 34px; clicked => { AppState.account-action("recover", root.key-in); } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Later"; kind: "ghost"; clicked => { AppState.account-action("idle", ""); } }
+                    Button { text: "Verify with another session"; kind: "secondary"; clicked => { AppState.account-action("verify-device", ""); } }
+                }
+            }
+
+            if step == "key": VerticalLayout {
+                spacing: 10px;
+                Line { text: "Your recovery key. Zeux doesn't keep it: save it now (copy it into a password manager, or save it to a file you keep safe)."; }
+                Rectangle {
+                    height: kt.preferred-height + 20px;
+                    border-radius: Theme.r-md;
+                    background: Theme.hover;
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+                    kt := TextInput {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        text: AppState.e2ee-text;
+                        read-only: true;
+                        wrap: word-wrap;
+                        color: Theme.text;
+                        font-family: Theme.mono-family;
+                        font-size: Theme.fs-md;
+                        selection-background-color: Theme.selection(Theme.accent);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Copy"; kind: "secondary"; clicked => { AppState.copy-text(AppState.e2ee-text); } }
+                    Button { text: "Save to file…"; kind: "secondary"; clicked => { AppState.account-action("save-key", AppState.e2ee-text); } }
+                    Button { text: "I saved it"; clicked => { AppState.account-action("idle", ""); } }
+                }
+            }
+
+            if step == "incoming": VerticalLayout {
+                spacing: 10px;
+                Line { text: AppState.e2ee-text + " You'll compare emoji on both screens."; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Decline"; kind: "ghost"; clicked => { AppState.account-action("cancel", ""); } }
+                    Button { text: "Start"; clicked => { AppState.account-action("accept", ""); } }
+                }
+            }
+
+            if step == "waiting": VerticalLayout {
+                spacing: 10px;
+                Line { text: AppState.e2ee-text; }
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.account-action("cancel", ""); } }
+                }
+            }
+
+            if step == "sas": VerticalLayout {
+                spacing: 12px;
+                Line { text: "Do these emoji show on the other session, in the same order?"; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    for e in AppState.e2ee-emojis: VerticalLayout {
+                        width: 70px;
+                        spacing: 4px;
+                        Text {
+                            text: e;
+                            font-size: 30px;
+                            horizontal-alignment: center;
+                            overflow: clip;
+                            height: 40px;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: center;
+                    for e in AppState.e2ee-emojis: Text {
+                        width: 70px;
+                        text: e;
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "They don't match"; kind: "danger"; clicked => { AppState.account-action("mismatch", ""); } }
+                    Button { text: "They match"; clicked => { AppState.account-action("confirm", ""); } }
+                }
+            }
+
+            if step == "done" || step == "error": VerticalLayout {
+                spacing: 10px;
+                Line {
+                    text: AppState.e2ee-text;
+                    color: step == "error" ? Theme.danger : Theme.success;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "OK"; clicked => { AppState.account-action("idle", ""); } }
+                }
+            }
+
+            if step == "idle": VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    if !AppState.e2ee-verified: Button { text: "Verify this session…"; clicked => { AppState.account-action("show-verify", ""); } }
+                    if AppState.e2ee-verified && !AppState.e2ee-recovery: Button { text: "Make a recovery key"; clicked => { AppState.account-action("setup-recovery", ""); } }
+                    if AppState.e2ee-recovery: Button { text: "New recovery key"; kind: "secondary"; clicked => { AppState.account-action("new-recovery", ""); } }
+                }
+                Label { text: "ROOM KEYS (FILE)"; }
+                Line {
+                    text: "A file with the keys of your encrypted rooms, locked with a passphrase. Element and other clients can import it too.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    SecretField {
+                        horizontal-stretch: 1;
+                        placeholder: "Passphrase for the file";
+                        text <=> root.passphrase;
+                    }
+                    Button { text: "Export…"; kind: "secondary"; height: 34px; enabled: root.passphrase != ""; clicked => { AppState.account-action("export-keys", root.passphrase); } }
+                    Button { text: "Import…"; kind: "secondary"; height: 34px; enabled: root.passphrase != ""; clicked => { AppState.account-action("import-keys", root.passphrase); } }
+                }
+            }
+        }
+
+        // ---------------- Mumble: the certificate ----------------
+        if a.protocol == "mumble": VerticalLayout {
+            spacing: 10px;
+            Label { text: "CERTIFICATE"; }
+            Line { text: "On Mumble the certificate is who you are: keep a copy, or bring the one from your Mumble client (.p12, Mumble's Certificate Wizard → Export). Importing reconnects with it."; }
+            HorizontalLayout {
+                spacing: 8px;
+                SecretField {
+                    horizontal-stretch: 1;
+                    placeholder: "Password of the .p12 (if it has one)";
+                    text <=> root.cert-password;
+                }
+                Button { text: "Export…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("export-cert", root.cert-password); } }
+                Button { text: "Import…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("import-cert", root.cert-password); } }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            if !root.confirm-out: Button {
+                text: "Sign out";
+                kind: "ghost";
+                clicked => { root.confirm-out = true; }
+            }
+            if root.confirm-out: Text {
+                text: a.protocol == "matrix" ? "Sign out and delete this session's keys from this computer?" : "Remove this account and its certificate from this computer?";
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
+            if root.confirm-out: Button { text: "Keep"; kind: "ghost"; clicked => { root.confirm-out = false; } }
+            if root.confirm-out: Button {
+                text: "Sign out";
+                kind: "danger";
+                clicked => {
+                    root.confirm-out = false;
+                    AppState.account-action("sign-out", "");
+                }
+            }
+        }
+    }
+}

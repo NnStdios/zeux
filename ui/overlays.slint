@@ -3,6 +3,7 @@ import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile } from "state.slint";
 import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, Toggle } from "components.slint";
+import { SecretField } from "account.slint";
 
 export component QuickSwitcher inherits Glass {
     popup: true;
@@ -139,6 +140,10 @@ export component AddAccountModal inherits Glass {
     property <string> p: AppState.add-account-protocol;
     property <string> handle;
     property <string> server;
+    property <string> password;
+    // Matrix: a recovery key; Mumble: a certificate file to use
+    property <string> extra;
+    init => { AppState.login-error = ""; }
     ml := VerticalLayout {
         padding: 22px;
         spacing: 16px;
@@ -191,10 +196,20 @@ export component AddAccountModal inherits Glass {
         }
         if root.p == "matrix": VerticalLayout {
             spacing: 12px;
-            Field { label: "Homeserver"; placeholder: "matrix.org"; text <=> root.server; }
+            Field { label: "Homeserver"; placeholder: "from the user name, or matrix.org"; text <=> root.server; }
             Field { label: "Username"; placeholder: "@you:matrix.org"; text <=> root.handle; }
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Password"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                SecretField { placeholder: "Password"; text <=> root.password; accepted => { AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra); } }
+            }
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Recovery key (optional)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                SecretField { placeholder: "Lets this session read your encrypted history right away"; mono: true; text <=> root.extra; }
+            }
             Text {
-                text: "Password, SSO or OIDC (MAS) login. Then we verify the device (emoji/QR) for E2EE.";
+                text: "Password login. Encryption is set up next: a recovery key for a new account, or verifying this session (recovery key or emoji on another session).";
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
                 wrap: word-wrap;
@@ -204,10 +219,36 @@ export component AddAccountModal inherits Glass {
             spacing: 12px;
             Field { label: "Server"; placeholder: "voice.example.net:64738"; text <=> root.server; }
             Field { label: "Username"; placeholder: "trowe"; text <=> root.handle; }
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Server password (if it has one)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                SecretField { placeholder: "Usually empty"; text <=> root.password; }
+            }
             HorizontalLayout {
                 spacing: 8px;
-                Button { text: "Generate certificate"; kind: "secondary"; height: 30px; }
-                Button { text: "Import .p12"; kind: "ghost"; height: 30px; }
+                Button {
+                    text: "New certificate";
+                    kind: root.extra == "" ? "secondary" : "ghost";
+                    height: 30px;
+                    clicked => { root.extra = ""; }
+                }
+                Button {
+                    text: "Import .p12 / .pem…";
+                    kind: root.extra != "" ? "secondary" : "ghost";
+                    height: 30px;
+                    clicked => {
+                        let f = AppState.pick-file(false, "");
+                        if (f != "") { root.extra = f; }
+                    }
+                }
+                Text {
+                    text: root.extra == "" ? "Zeux makes one for you" : root.extra;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
             }
         }
         if root.p == "discord": VerticalLayout {
@@ -261,6 +302,12 @@ export component AddAccountModal inherits Glass {
                 }
             }
         }
+        if AppState.login-error != "": Text {
+            text: AppState.login-error;
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
         HorizontalLayout {
             spacing: 10px;
             alignment: end;
@@ -270,10 +317,15 @@ export component AddAccountModal inherits Glass {
                 clicked => { AppState.show-add-account = false; }
             }
             Button {
-                text: "Connect";
+                text: AppState.login-busy ? "Connecting…" : "Connect";
+                enabled: !AppState.login-busy;
                 clicked => {
-                    AppState.add-account(root.p, root.handle);
-                    AppState.show-add-account = false;
+                    if (root.p == "discord") {
+                        AppState.add-account(root.p, root.handle);
+                        AppState.show-add-account = false;
+                    } else {
+                        AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra);
+                    }
                 }
             }
         }

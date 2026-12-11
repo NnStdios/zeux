@@ -10,6 +10,8 @@
 
 #![recursion_limit = "256"]
 
+mod e2ee;
+
 use futures_util::StreamExt;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::config::SyncSettings;
@@ -18,6 +20,7 @@ use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventConte
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
 use matrix_sdk::store::RoomLoadSettings;
+use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::timeline::{
@@ -76,7 +79,16 @@ fn server_of(user: &str) -> Option<&str> {
 }
 
 async fn build_client(dir: &Path, homeserver: &str, passphrase: &str, discover: bool) -> matrix_sdk::Result<Client, matrix_sdk::ClientBuildError> {
-    let b = Client::builder().sqlite_store(dir.join("store"), Some(passphrase)).handle_refresh_tokens();
+    use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
+    let b = Client::builder()
+        .sqlite_store(dir.join("store"), Some(passphrase))
+        .handle_refresh_tokens()
+        // a password login sets up cross-signing and key backup on a fresh account
+        .with_encryption_settings(EncryptionSettings {
+            auto_enable_cross_signing: true,
+            backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
+            auto_enable_backups: true,
+        });
     let b = if discover { b.server_name_or_homeserver_url(homeserver) } else { b.homeserver_url(homeserver) };
     b.build().await
 }
@@ -118,6 +130,7 @@ fn info(ctx: &Ctx, client: &Client, status: Status, display_name: &str, note: &s
 
 async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) {
     let mut recovery_key = String::new();
+    let fresh = matches!(start, Start::Login(_));
     let client = match start {
         Start::Login(LoginRequest::Matrix { homeserver, user, password, recovery_key: rk }) => {
             recovery_key = rk;
@@ -154,7 +167,12 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             }
         },
     };
-    Account::new(ctx, client).run(rx, recovery_key).await;
+    if fresh {
+        ctx.send(Event::LoggedIn { account: ctx.id.clone() });
+    }
+    let mut a = Account::new(ctx, client);
+    a.onboarding = fresh;
+    a.run(rx, recovery_key).await;
 }
 
 type DiffStream = Pin<Box<dyn futures_util::Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>;
@@ -177,13 +195,17 @@ struct Account {
     status: Status,
     open: Option<Open>,
     last_servers: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
+    /// just signed in: walk the user through encryption after the first sync
+    onboarding: bool,
+    verify: Option<mpsc::UnboundedSender<e2ee::VerifyCmd>>,
+    incoming: Option<matrix_sdk::encryption::verification::VerificationRequest>,
 }
 
 impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None }
+        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, onboarding: false, verify: None, incoming: None }
     }
 
     fn announce(&self) {
@@ -205,6 +227,16 @@ impl Account {
         let client = self.client.clone();
         let mut sync = Box::pin(client.sync_stream(SyncSettings::default().timeout(Duration::from_secs(30))).await);
         let mut first = true;
+        // verification requests from the account's other sessions
+        let (req_tx, mut req_rx) = mpsc::unbounded_channel();
+        self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent, client: Client| {
+            let tx = req_tx.clone();
+            async move {
+                if let Some(r) = client.encryption().get_verification_request(&ev.sender, &ev.content.transaction_id).await {
+                    let _ = tx.send(r);
+                }
+            }
+        });
         let mut failures = 0u32;
         let (fetched_tx, mut fetched_rx) = mpsc::unbounded_channel::<String>();
         {
@@ -238,6 +270,19 @@ impl Account {
                             self.publish_rooms().await;
                             if first {
                                 first = false;
+                                let (c, tx, onboarding) = (self.client.clone(), fetched_tx.clone(), self.onboarding);
+                                tokio::spawn(async move {
+                                    c.encryption().wait_for_e2ee_initialization_tasks().await;
+                                    let st = e2ee::status(&c).await;
+                                    let what = if onboarding && st.identity && !st.verified {
+                                        "e2ee:verify"
+                                    } else if onboarding && st.verified && !st.recovery {
+                                        "e2ee:setup"
+                                    } else {
+                                        "e2ee:idle"
+                                    };
+                                    let _ = tx.send(what.to_string());
+                                });
                             }
                         }
                         Some(Err(e)) => {
@@ -274,7 +319,17 @@ impl Account {
                         }
                     } else if let Some(n) = msg.strip_prefix("notice:") {
                         self.ctx.notice(n);
+                    } else if let Some(w) = msg.strip_prefix("e2ee:") {
+                        let step = match w { "verify" => E2eeStep::Verify, "setup" => E2eeStep::Setup, _ => E2eeStep::Idle };
+                        self.note_e2ee().await;
+                        e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, step).await;
                     }
+                }
+                Some(req) = req_rx.recv() => {
+                    let dev = req.other_user_id().to_string();
+                    let text = if req.is_self_verification() { "Another of your sessions wants to verify this one.".to_string() } else { format!("{dev} wants to verify you.") };
+                    self.incoming = Some(req);
+                    e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, E2eeStep::Incoming(text)).await;
                 }
                 diffs = next_diffs(&mut self.open) => {
                     if let Some(diffs) = diffs {
@@ -356,7 +411,139 @@ impl Account {
                     });
                 }
             }
-            AccountCommand::Join { .. } | AccountCommand::Logout => {}
+            AccountCommand::E2ee(a) => self.e2ee(a).await,
+            AccountCommand::Join { .. } | AccountCommand::Logout | AccountCommand::ExportIdentity { .. } | AccountCommand::ImportIdentity { .. } => {}
+        }
+    }
+
+    /// "E2EE · device X · verified · recovery on" in Settings → Accounts.
+    async fn note_e2ee(&mut self) {
+        let st = e2ee::status(&self.client).await;
+        let device = self.client.device_id().map(|d| d.to_string()).unwrap_or_default();
+        self.note = format!(
+            "E2EE · device {device} · {} · {}",
+            if st.verified { "verified" } else { "not verified" },
+            if st.recovery { "recovery on" } else { "no recovery key" }
+        );
+        self.announce();
+    }
+
+    fn start_flow(&mut self, req: matrix_sdk::encryption::verification::VerificationRequest) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.verify = Some(tx);
+        let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+        let ev2 = ev.clone();
+        tokio::spawn(async move {
+            e2ee::flow(c, ev, id.clone(), req, rx).await;
+            // the note in Settings follows
+            ev2.send(Event::Notice { account: id, text: String::new() });
+        });
+    }
+
+    async fn e2ee(&mut self, a: E2eeAction) {
+        let (cl, evs, aid) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+        let step = move |s: E2eeStep| (cl.clone(), evs.clone(), aid.clone(), s);
+        let spawn_step = |(c, ev, id, s): (Client, Events, String, E2eeStep)| async move { e2ee::send(&c, &ev, &id, s).await };
+        match a {
+            E2eeAction::Status => {
+                self.note_e2ee().await;
+                spawn_step(step(E2eeStep::Idle)).await;
+            }
+            E2eeAction::SetupRecovery | E2eeAction::NewRecoveryKey => {
+                let fresh = matches!(a, E2eeAction::SetupRecovery);
+                spawn_step(step(E2eeStep::Waiting("Making a recovery key…".into()))).await;
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let r = if fresh && c.encryption().recovery().state() != RecoveryState::Enabled {
+                        c.encryption().recovery().enable().await
+                    } else {
+                        c.encryption().recovery().reset_key().await
+                    };
+                    let s = match r {
+                        Ok(key) => E2eeStep::Key(key),
+                        Err(e) => E2eeStep::Error(format!("Couldn't make a recovery key: {e}")),
+                    };
+                    e2ee::send(&c, &ev, &id, s).await;
+                });
+            }
+            E2eeAction::Recover(key) => {
+                spawn_step(step(E2eeStep::Waiting("Checking the recovery key…".into()))).await;
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                let t = self.open.as_ref().map(|o| o.timeline.clone());
+                tokio::spawn(async move {
+                    let s = match c.encryption().recovery().recover(key.trim()).await {
+                        Ok(()) => {
+                            if let Some(t) = t {
+                                t.retry_decryption(Vec::<String>::new()).await;
+                            }
+                            E2eeStep::Done("Recovered: this session is verified and can read your history".into())
+                        }
+                        Err(e) => E2eeStep::Error(format!("That recovery key didn't work: {e}")),
+                    };
+                    e2ee::send(&c, &ev, &id, s).await;
+                });
+            }
+            E2eeAction::VerifyWithDevice => {
+                let me = self.me.clone();
+                let identity = self.client.encryption().get_user_identity(&me).await.ok().flatten();
+                let Some(identity) = identity else {
+                    spawn_step(step(E2eeStep::Error("This account has no other verified session yet.".into()))).await;
+                    return;
+                };
+                match identity.request_verification().await {
+                    Ok(req) => self.start_flow(req),
+                    Err(e) => spawn_step(step(E2eeStep::Error(format!("Couldn't ask: {e}")))).await,
+                }
+            }
+            E2eeAction::AcceptIncoming => {
+                if let Some(req) = self.incoming.take() {
+                    self.start_flow(req);
+                }
+            }
+            E2eeAction::SasConfirm => {
+                if let Some(tx) = &self.verify {
+                    let _ = tx.send(e2ee::VerifyCmd::Confirm);
+                }
+            }
+            E2eeAction::SasMismatch => {
+                if let Some(tx) = &self.verify {
+                    let _ = tx.send(e2ee::VerifyCmd::Mismatch);
+                }
+            }
+            E2eeAction::Cancel => {
+                if let Some(tx) = self.verify.take() {
+                    let _ = tx.send(e2ee::VerifyCmd::Cancel);
+                }
+                if let Some(req) = self.incoming.take() {
+                    let _ = req.cancel().await;
+                }
+            }
+            E2eeAction::ExportKeys { path, passphrase } => {
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let s = match c.encryption().export_room_keys(std::path::PathBuf::from(&path), &passphrase, |_| true).await {
+                        Ok(()) => E2eeStep::Done(format!("Room keys saved to {path}")),
+                        Err(e) => E2eeStep::Error(format!("Export failed: {e}")),
+                    };
+                    e2ee::send(&c, &ev, &id, s).await;
+                });
+            }
+            E2eeAction::ImportKeys { path, passphrase } => {
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                let t = self.open.as_ref().map(|o| o.timeline.clone());
+                tokio::spawn(async move {
+                    let s = match c.encryption().import_room_keys(std::path::PathBuf::from(&path), &passphrase).await {
+                        Ok(r) => {
+                            if let Some(t) = t {
+                                t.retry_decryption(Vec::<String>::new()).await;
+                            }
+                            E2eeStep::Done(format!("Imported {} of {} room keys", r.imported_count, r.total_count))
+                        }
+                        Err(e) => E2eeStep::Error(format!("Import failed: {e}")),
+                    };
+                    e2ee::send(&c, &ev, &id, s).await;
+                });
+            }
         }
     }
 

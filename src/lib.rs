@@ -3,6 +3,7 @@
 //! The backend later replaces `mock` and implements the same callbacks over AppState.
 
 mod backdrop;
+mod backend;
 mod caret;
 mod drafts;
 mod features;
@@ -229,7 +230,12 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
     refresh_workspaces(app, ui);
     refresh_servers(app, ui);
     let start = app.prof().start;
-    open_target(app, ui, start);
+    if backend::start_ok(app) {
+        open_target(app, ui, start);
+    } else {
+        // nothing to open yet (a real account still syncing): Home
+        select_workspace(app, ui, 0);
+    }
 }
 
 fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
@@ -260,6 +266,9 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
         if let Some((_, t)) = app.prof().favorites.get(i).cloned() {
             open_target(app, ui, t);
         }
+        return;
+    }
+    if app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(i)).is_none() {
         return;
     }
     let s = st(ui);
@@ -324,6 +333,10 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
         refresh_workspaces(app, ui);
     }
     refresh_channels(app, ui);
+    // a real account's room: its messages come from the backend
+    if backend::open_channel(app, ui) {
+        return;
+    }
 
     if loaded {
         s.set_loading(false);
@@ -371,6 +384,7 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     let msgs = d.messages.clone();
     features::refresh_dms(app, ui);
     set_messages(app, ui, msgs);
+    backend::open_dm(app, ui);
 }
 
 /// Keeps what was typed in the chat being left and puts back what was typed in `key` before.
@@ -471,6 +485,9 @@ fn me_user(ui: &AppWindow) -> VoiceUser {
 }
 
 fn join_voice(app: &mut App, ui: &AppWindow, real: usize) {
+    if backend::join(app, ui, real) {
+        return;
+    }
     let s = st(ui);
     let (p, ws, sv) = (app.p, app.ws, app.server);
     if ws == 0 || real >= app.profiles[p].workspaces[ws].servers[sv].channels.len() {
@@ -715,6 +732,7 @@ pub fn run(launch: Launch) {
 
     with_app(|app, ui| {
         features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);
+        backend::start(app);
         apply_profile(app, ui);
     });
     wire_callbacks(&ui);
@@ -932,6 +950,8 @@ pub fn run(launch: Launch) {
     }
 
     ui.run().expect("event loop");
+    // the network thread ends before the process does
+    backend::shutdown();
 }
 
 /// Remembers where the window is and the theme colors, for the next loading screen.
@@ -1040,7 +1060,8 @@ fn memtest(file: String) {
                         }
                     });
                 }
-                _ => {}
+                // the real accounts (src/backend.rs): server:<name>, room:<name>, account:N, addaccount:matrix
+                other => backend::test_step(app, ui, other, &v),
             }));
         }
     } else {
@@ -1419,6 +1440,12 @@ fn wire_callbacks(win: &AppWindow) {
         }
         with_app(|app, ui| {
             let s = st(ui);
+            if backend::send_message(app, ui, &text) {
+                app.reply = None;
+                s.set_draft("".into());
+                s.set_reply_to("".into());
+                return;
+            }
             let now = chrono_like_now();
             let mut m = mock::msg(mock::ME, &now, &text);
             // the banner's × clears only reply-to
@@ -1453,6 +1480,12 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_toggle_reaction(|mi, ri| {
         with_app(|app, _| {
             let Some(mut m) = app.messages.row_data(mi as usize) else { return };
+            if backend::is_real(app) {
+                if let Some(r) = m.reactions.row_data(ri as usize) {
+                    backend::react(app, mi as usize, &r.emoji);
+                }
+                return;
+            }
             let mut rs: Vec<Reaction> = m.reactions.iter().collect();
             if let Some(r) = rs.get_mut(ri as usize) {
                 r.mine = !r.mine;
@@ -1465,6 +1498,9 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_quick_react(|mi, emoji| {
         with_app(|app, _| {
+            if backend::react(app, mi as usize, &emoji) {
+                return;
+            }
             let Some(mut m) = app.messages.row_data(mi as usize) else { return };
             let mut rs: Vec<Reaction> = m.reactions.iter().collect();
             if let Some(r) = rs.iter_mut().find(|r| r.emoji == emoji) {
@@ -1483,6 +1519,7 @@ fn wire_callbacks(win: &AppWindow) {
         with_app(|app, ui| {
             let Some(m) = app.messages.row_data(mi as usize) else { return };
             let text = if m.text.is_empty() { "attachment".to_string() } else { m.text.to_string() };
+            backend::set_reply(&m.id);
             app.reply = Some((m.author.to_string(), text));
             st(ui).set_reply_to(m.author);
         })
@@ -1677,6 +1714,10 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
+    s.on_connect_account(|p, server, user, password, extra| backend::connect(&p, &server, &user, &password, &extra));
+    s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, i as usize)));
+    s.on_account_action(|a, t| backend::account_action(&a, &t));
+    s.on_pick_file(|save, name| backend::pick_file(save, &name).into());
     s.on_add_account(|protocol, handle| {
         with_app(|app, ui| {
             let handle = if handle.is_empty() {

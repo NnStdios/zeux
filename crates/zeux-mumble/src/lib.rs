@@ -81,6 +81,69 @@ fn identity(dir: &Path, user: &str) -> Result<(Vec<rustls_pki_types::Certificate
     Ok((certs, key))
 }
 
+fn pem(label: &str, der: &[u8]) -> String {
+    use base64::Engine;
+    let b = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut out = format!("-----BEGIN {label}-----\n");
+    for line in b.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(line).unwrap_or(""));
+        out.push('\n');
+    }
+    out.push_str(&format!("-----END {label}-----\n"));
+    out
+}
+
+/// Uses the certificate in `file` (.p12 / .pfx as Mumble exports them, or PEM with the
+/// certificate and its key) for this account from now on.
+pub fn import_identity(dir: &Path, file: &Path, password: &str) -> Result<(), String> {
+    use rustls_pki_types::pem::PemObject;
+    let data = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let (cert_pem, key_pem) = if data.starts_with(b"-----BEGIN") || data.iter().take(64).all(|b| b.is_ascii()) && std::str::from_utf8(&data).is_ok_and(|t| t.contains("-----BEGIN")) {
+        let certs = rustls_pki_types::CertificateDer::pem_slice_iter(&data).collect::<Result<Vec<_>, _>>().map_err(|e| format!("bad certificate: {e}"))?;
+        if certs.is_empty() {
+            return Err("no certificate in that file".into());
+        }
+        let key = rustls_pki_types::PrivateKeyDer::from_pem_slice(&data).map_err(|_| "no private key in that file".to_string())?;
+        let label = match &key {
+            rustls_pki_types::PrivateKeyDer::Pkcs1(_) => "RSA PRIVATE KEY",
+            rustls_pki_types::PrivateKeyDer::Sec1(_) => "EC PRIVATE KEY",
+            _ => "PRIVATE KEY",
+        };
+        (certs.iter().map(|c| pem("CERTIFICATE", c.as_ref())).collect::<String>(), pem(label, key.secret_der()))
+    } else {
+        let ks = p12_keystore::KeyStore::from_pkcs12(&data, password, p12_keystore::Pkcs12ImportPolicy::Relaxed)
+            .map_err(|e| format!("can't open the .p12 (wrong password?): {e}"))?;
+        let (_, chain) = ks.private_key_chain().ok_or("no certificate with a key in that file")?;
+        if chain.certs().is_empty() {
+            return Err("the key in that file has no certificate".into());
+        }
+        (chain.certs().iter().map(|c| pem("CERTIFICATE", c.as_der())).collect::<String>(), pem("PRIVATE KEY", chain.key().as_der()))
+    };
+    std::fs::write(dir.join("cert.pem"), cert_pem).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("key.pem"), key_pem).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Saves this account's certificate and key: a .p12 / .pfx (what Mumble imports, protected
+/// by `password`, may be empty), or PEM for anything else.
+pub fn export_identity(dir: &Path, file: &Path, password: &str) -> Result<(), String> {
+    let (certs, key) = identity(dir, "")?;
+    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let bytes = if ext == "p12" || ext == "pfx" {
+        let key = p12_keystore::PrivateKey::from_der(key.secret_der()).map_err(|e| format!("key: {e}"))?;
+        let certs = certs.iter().map(|c| p12_keystore::Certificate::from_der(c.as_ref())).collect::<Result<Vec<_>, _>>().map_err(|e| format!("certificate: {e}"))?;
+        let id = Sha256::digest(certs[0].as_der()).to_vec();
+        let mut ks = p12_keystore::KeyStore::new();
+        ks.add_entry("zeux", p12_keystore::KeyStoreEntry::PrivateKeyChain(p12_keystore::PrivateKeyChain::new(id, key, certs)));
+        ks.writer(password).write().map_err(|e| format!("can't write the .p12: {e}"))?
+    } else {
+        let mut s = certs.iter().map(|c| pem("CERTIFICATE", c.as_ref())).collect::<String>();
+        s.push_str(&std::fs::read_to_string(dir.join("key.pem")).map_err(|e| e.to_string())?);
+        s.into_bytes()
+    };
+    std::fs::write(file, bytes).map_err(|e| format!("{}: {e}", file.display()))
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -342,7 +405,14 @@ enum End {
 
 async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) {
     let (mut saved, first_login) = match start {
-        Start::Login(LoginRequest::Mumble { host, port, user, password }) => {
+        Start::Login(LoginRequest::Mumble { host, port, user, password, cert, cert_password }) => {
+            if !cert.trim().is_empty() {
+                if let Err(e) = import_identity(&ctx.dir, Path::new(cert.trim()), &cert_password) {
+                    ctx.send(Event::LoginFailed { protocol: "mumble", error: e });
+                    ctx.forget();
+                    return;
+                }
+            }
             let s = Saved { host: host.trim().to_string(), port: if port == 0 { DEFAULT_PORT } else { port }, user: user.trim().to_string(), password, fingerprint: String::new() };
             store(&ctx.dir, &s);
             (s, true)
@@ -690,7 +760,18 @@ async fn session(
                             return End::Retry(format!("send: {e}"));
                         }
                     }
-                    AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } => {}
+                    AccountCommand::ExportIdentity { path } => match export_identity(&ctx.dir, Path::new(&path), "") {
+                        Ok(()) => ctx.notice(format!("Certificate saved to {path}")),
+                        Err(e) => ctx.notice(format!("Export failed: {e}")),
+                    },
+                    AccountCommand::ImportIdentity { path, password } => match import_identity(&ctx.dir, Path::new(&path), &password) {
+                        Ok(()) => {
+                            ctx.notice("Certificate imported: reconnecting with it");
+                            return End::Retry("reconnecting with the new certificate".into());
+                        }
+                        Err(e) => ctx.notice(format!("Import failed: {e}")),
+                    },
+                    AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) => {}
                 }
             }
         }
@@ -735,6 +816,25 @@ mod tests {
         assert!(s.channels[2].users[0].is_me);
         assert_eq!(s.default_channel, 2);
         assert_eq!(s.meta, "mumble://voice.example.net · 1 online");
+    }
+
+    #[test]
+    fn certificate_export_import_round_trip() {
+        let base = std::env::temp_dir().join(format!("zeux-mumble-rt-{}", std::process::id()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let (ca, ka) = identity(&a, "tester").unwrap();
+        for (name, pw) in [("id.p12", "secret"), ("id.p12", ""), ("id.pem", "")] {
+            let f = base.join(name);
+            export_identity(&a, &f, pw).unwrap();
+            let _ = std::fs::remove_file(b.join("cert.pem"));
+            import_identity(&b, &f, pw).unwrap();
+            let (cb, kb) = identity(&b, "x").unwrap();
+            assert_eq!(ca, cb, "{name}");
+            assert_eq!(ka.secret_der(), kb.secret_der(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
