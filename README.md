@@ -102,6 +102,11 @@ Vrednosti (mogu se kombinovati zarezom): `home`, `matrix`, `mumble`, `discord`, 
 
 `ZEUX_BENCH=putanja.txt` upisuje u fajl vreme do prvog frejma živog UI-ja i vreme kad se pojavio start ekran (oba u ms od kreiranja procesa), plus vremensku liniju događaja, pa gasi aplikaciju.
 
+`ZEUX_MEMTEST=putanja.tsv` prolazi kroz aplikaciju po skripti (prostori, četovi, DM-ovi, Settings i njegove strane) i posle svakog koraka upiše memoriju (Task Manager, committed, working set), pa gasi aplikaciju. Za poređenje buildova i renderera.
+- `ZEUX_MEMSTEPS` daje svoj spisak koraka umesto podrazumevanog, razdvojenih zarezom (ili `;` kad korak ima zarez): `ws:N`, `chat:N`, `dm:N`, `settings:N`, `close`, `idle`, `view:<kao ZEUX_VIEW>`.
+- Ulaz iz same aplikacije (Slint događaji, bez OS fokusa, ništa drugo na ekranu ga ne dobija): `click:x,y`, `move:x,y` (logički px), `wheel:dy`, `type:tekst`, `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `active` (kao da prozor ima fokus) i `snap:fajl.png` (slika prozora).
+- `ZEUX_MEMSTEP_MS` je razmak između koraka (podrazumevano 1500).
+
 ## Brz start
 
 Na Windowsu GPU drajver troši 0,5–1 s pre nego što bilo koji GPU prozor može da prikaže nešto. Izmereno je na RTX 2080 Ti, i za OpenGL i za Direct3D, čak i za prazan prozor. Zato Zeux prvo prikaže **mali start ekran**:

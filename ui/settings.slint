@@ -103,7 +103,6 @@ component SettingRow inherits HorizontalLayout {
 component Section inherits VerticalLayout {
     in property <string> title;
     in-out property <bool> open;
-    spacing: 8px;
     Rectangle {
         height: 26px;
         HorizontalLayout {
@@ -135,6 +134,8 @@ component Section inherits VerticalLayout {
             y: 0;
             width: parent.width;
             height: self.preferred-height;
+            // the gap under the title is inside, so a closed section takes only its title's height
+            padding-top: 8px;
             spacing: 12px;
             @children
         }
@@ -547,6 +548,7 @@ component AppearancePage inherits VerticalLayout {
                         ? "The desktop shows through, blurred by the system (Windows 11 Acrylic), like macOS apps."
                         : "See-through window (needs a compositor). The system blur needs Windows 11; KDE blur comes later.";
                     Toggle {
+                        controlled: true;
                         checked: Theme.translucent;
                         toggled(on) => { AppState.set-translucent(on); }
                     }
@@ -823,6 +825,7 @@ component AppearancePage inherits VerticalLayout {
                     title: "Drag the window by the title bar";
                     desc: "Off: the bar doesn't move or maximize the window. Handy with a tiling window manager.";
                     Toggle {
+                        controlled: true;
                         checked: AppState.titlebar-drag;
                         toggled(on) => {
                             AppState.titlebar-drag = on;
@@ -1253,6 +1256,7 @@ component KeybindsPage inherits VerticalLayout {
                 title: "Vim mode";
                 desc: "Modal editing in the message box, like Neovim: modes, counts, operators + motions and text objects, registers, . repeat, macros, / search, : commands (:s :d :m :norm :sort :let :map …). Enter sends, Shift+Enter is a new line. :help lists the rest.";
                 Toggle {
+                    controlled: true;
                     checked: AppState.vim-enabled;
                     toggled(on) => { AppState.set-vim(on); }
                 }
@@ -1262,6 +1266,7 @@ component KeybindsPage inherits VerticalLayout {
                 title: "Use my vim / nvim config";
                 desc: AppState.vimrc-info != "" ? AppState.vimrc-info : "Reads mappings, mapleader and a few options (ignorecase, smartcase, clipboard) from init.lua / init.vim / .vimrc. Plugins, functions and autocommands are skipped.";
                 Toggle {
+                    controlled: true;
                     checked: AppState.vimrc-enabled;
                     toggled(on) => { AppState.set-vimrc(on); }
                 }
@@ -1585,7 +1590,7 @@ component CursorPage inherits VerticalLayout {
                 SettingRow {
                     title: "Rounded corners";
                     caret-key: "caret.rounded";
-                    Toggle { checked: Caret.rounded; toggled(on) => { Caret.rounded = on; AppState.caret-changed(); } }
+                    Toggle { controlled: true; checked: Caret.rounded; toggled(on) => { Caret.rounded = on; AppState.caret-changed(); } }
                 }
                 if Caret.rounded: SettingRow {
                     title: "Corner radius";
@@ -1603,7 +1608,7 @@ component CursorPage inherits VerticalLayout {
                     title: "Glow";
                     caret-key: "caret.glow";
                     desc: "Light around the caret, and along its trail as it moves.";
-                    Toggle { checked: Caret.glow; toggled(on) => { Caret.glow = on; AppState.caret-changed(); } }
+                    Toggle { controlled: true; checked: Caret.glow; toggled(on) => { Caret.glow = on; AppState.caret-changed(); } }
                 }
                 // its own settings, only while it is on
                 if Caret.glow: HorizontalLayout {
@@ -1733,7 +1738,7 @@ component CursorPage inherits VerticalLayout {
                     title: "Blink";
                     caret-key: "caret.blink";
                     desc: "Stays solid while you type, blinks when you stop. A solid block never blinks.";
-                    Toggle { checked: Caret.blink; toggled(on) => { Caret.blink = on; AppState.caret-changed(); } }
+                    Toggle { controlled: true; checked: Caret.blink; toggled(on) => { Caret.blink = on; AppState.caret-changed(); } }
                 }
                 Divider { }
                 SettingRow {
@@ -1766,7 +1771,7 @@ component CursorPage inherits VerticalLayout {
                     title: "Fade";
                     caret-key: "caret.blink_fade";
                     desc: "Fades in and out instead of switching.";
-                    Toggle { checked: Caret.blink-fade; toggled(on) => { Caret.blink-fade = on; AppState.caret-changed(); } }
+                    Toggle { controlled: true; checked: Caret.blink-fade; toggled(on) => { Caret.blink-fade = on; AppState.caret-changed(); } }
                 }
             }
         }
@@ -1784,7 +1789,7 @@ component CursorPage inherits VerticalLayout {
                     title: "Animate";
                     caret-key: "caret.smooth";
                     desc: "Each corner springs to where it goes, so the caret stretches on the way and lands in one piece (like Neovide).";
-                    Toggle { checked: Caret.smooth; toggled(on) => { Caret.smooth = on; AppState.caret-changed(); } }
+                    Toggle { controlled: true; checked: Caret.smooth; toggled(on) => { Caret.smooth = on; AppState.caret-changed(); } }
                 }
                 Divider { }
                 SettingRow {
@@ -1818,6 +1823,7 @@ component CursorPage inherits VerticalLayout {
                         }
                         Toggle {
                             y: (parent.height - self.height) / 2;
+                            controlled: true;
                             checked: Caret.short-override;
                             toggled(on) => { Caret.short-override = on; AppState.caret-changed(); }
                         }
@@ -2001,7 +2007,7 @@ component CursorPage inherits VerticalLayout {
                     title: "Outline when Zeux isn't focused";
                     caret-key: "caret.unfocused_outline";
                     desc: "While another window has the focus the caret is an outline and doesn't blink.";
-                    Toggle { checked: Caret.unfocused-outline; toggled(on) => { Caret.unfocused-outline = on; AppState.caret-changed(); } }
+                    Toggle { controlled: true; checked: Caret.unfocused-outline; toggled(on) => { Caret.unfocused-outline = on; AppState.caret-changed(); } }
                 }
             }
         }
@@ -2288,6 +2294,7 @@ component PluginCard inherits Rectangle {
         }
         if !store: Toggle {
             y: 4px;
+            controlled: true;
             checked: p.enabled;
             toggled => { root.toggled(); }
         }
@@ -2528,6 +2535,8 @@ component CursorTestBar inherits Rectangle {
         hh: caret.hh;
         tone: caret.tone;
         op: caret.op;
+        hollow: caret.outline;
+        stroke: caret.stroke;
         radius: caret.radius;
     }
     tl := VerticalLayout {
@@ -2596,6 +2605,7 @@ component CursorTestBar inherits Rectangle {
             }
             Toggle {
                 y: (parent.height - self.height) / 2;
+                controlled: true;
                 checked: root.demo;
                 toggled(on) => {
                     root.demo = on;

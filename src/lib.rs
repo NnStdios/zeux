@@ -286,6 +286,10 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
 }
 
 fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
+    // a workspace without servers (Home) has no channels to pick
+    if app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).is_none() {
+        return;
+    }
     let s = st(ui);
     app.dm = None;
     s.set_home_page("overview".into());
@@ -923,6 +927,9 @@ pub fn run(launch: Launch) {
     if let Ok(view) = std::env::var("ZEUX_VIEW") {
         apply_start_view(&view);
     }
+    if let Ok(file) = std::env::var("ZEUX_MEMTEST") {
+        memtest(file);
+    }
 
     ui.run().expect("event loop");
 }
@@ -955,31 +962,208 @@ fn save_prefs(ui: &AppWindow) {
     features::save_prefs(ui);
 }
 
-/// Memory in use right now: private (what is Zeux's alone; Task Manager's "Memory") and the
-/// working set (what is in RAM, shared pages such as fonts and DLLs included).
+/// Memory in use right now: in RAM and Zeux's alone (Task Manager's "Memory" column), and
+/// committed (reserved for Zeux, much of it by the graphics driver, not all of it in RAM).
 fn memory_text() -> String {
+    match memory_mb() {
+        Some((p, c, _)) => format!("{p:.0} MB (Task Manager) · {c:.0} MB committed"),
+        None => "unknown".into(),
+    }
+}
+
+/// (private working set, private commit, whole working set) in MB.
+fn memory_mb() -> Option<(f64, f64, f64)> {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+        use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2};
         use windows_sys::Win32::System::Threading::GetCurrentProcess;
-        let mut c: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
-        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let mut c: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { std::mem::zeroed() };
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
         // SAFETY: the struct is the size it says, and the pseudo handle needs no closing
         let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) };
         if ok == 0 {
-            return "unknown".into();
+            return None;
         }
         let mb = |b: usize| b as f64 / 1048576.0;
-        format!("{:.0} MB private · {:.0} MB in RAM", mb(c.PrivateUsage), mb(c.WorkingSetSize))
+        Some((mb(c.PrivateWorkingSetSize), mb(c.PrivateUsage), mb(c.WorkingSetSize)))
     }
     #[cfg(not(windows))]
     {
         let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let kb = |k: &str| s.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok());
-        match (kb("RssAnon:"), kb("VmRSS:")) {
-            (Some(a), Some(r)) => format!("{:.0} MB private · {:.0} MB in RAM", a / 1024.0, r / 1024.0),
-            _ => "unknown".into(),
+        let anon = kb("RssAnon:")? / 1024.0;
+        Some((anon, anon, kb("VmRSS:")? / 1024.0))
+    }
+}
+
+/// ZEUX_MEMTEST=<file>: a scripted walk through the app (workspaces, chats, DMs, Settings and
+/// its pages), writing the memory after each step to the file, then quits. For comparing
+/// builds and renderers (`step<TAB>Task Manager MB<TAB>committed MB<TAB>working set MB`).
+fn memtest(file: String) {
+    let mut steps: Vec<(String, Box<dyn Fn(&mut App, &AppWindow)>)> = Vec::new();
+    let mut add = |name: &str, f: Box<dyn Fn(&mut App, &AppWindow)>| steps.push((name.to_string(), f));
+    add("start", Box::new(|_, _| {}));
+    add("idle 5s", Box::new(|_, _| {}));
+    // ZEUX_MEMSTEPS: your own walk instead ("ws:1,chat:0,settings:1,close,idle,view:emoji")
+    if let Ok(list) = std::env::var("ZEUX_MEMSTEPS") {
+        // `;` between steps when a step has a comma in it (click:x,y)
+        let sep = if list.contains(';') { ';' } else { ',' };
+        for t in list.split(sep).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+            let (k, v) = t.split_once(':').unwrap_or((t.as_str(), ""));
+            let (k, v, n) = (k.to_string(), v.to_string(), v.parse::<usize>().unwrap_or(0));
+            add(&t, Box::new(move |app, ui| match k.as_str() {
+                "ws" => select_workspace(app, ui, n),
+                "chat" => {
+                    if let Some(&real) = app.visible.get(n) {
+                        select_channel(app, ui, real);
+                    }
+                }
+                "dm" => {
+                    if let Some(&i) = app.x.dm_rows.get(n) {
+                        open_dm(app, ui, i);
+                    }
+                }
+                "settings" => open_settings(ui, n as i32),
+                "close" => st(ui).set_show_settings(false),
+                "view" => {
+                    let v = v.clone();
+                    slint::Timer::single_shot(Duration::ZERO, move || apply_start_view(&v));
+                }
+                // input from inside (Slint's own events: no OS focus, nothing else on screen
+                // gets it) and pictures of the window
+                "click" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
+                    let (k, v) = (k.clone(), v.clone());
+                    let weak = ui.as_weak();
+                    slint::Timer::single_shot(Duration::ZERO, move || {
+                        if let Some(ui) = weak.upgrade() {
+                            test_input(&ui, &k, &v);
+                        }
+                    });
+                }
+                _ => {}
+            }));
         }
+    } else {
+        for (w, name) in [(1usize, "matrix"), (3, "discord")] {
+            add(name, Box::new(move |app, ui| select_workspace(app, ui, w)));
+            for c in 0..6 {
+                add(&format!("{name} chat {c}"), Box::new(move |app, ui| {
+                    if let Some(&real) = app.visible.get(c) {
+                        select_channel(app, ui, real);
+                    }
+                }));
+            }
+        }
+        add("home", Box::new(|app, ui| select_workspace(app, ui, 0)));
+        for d in 0..4 {
+            add(&format!("dm {d}"), Box::new(move |app, ui| {
+                if let Some(&i) = app.x.dm_rows.get(d) {
+                    open_dm(app, ui, i);
+                }
+            }));
+        }
+        for (page, name) in [(1, "appearance"), (7, "cursor"), (6, "about"), (0, "accounts")] {
+            add(&format!("settings {name}"), Box::new(move |_, ui| open_settings(ui, page)));
+        }
+        add("settings closed", Box::new(|_, ui| st(ui).set_show_settings(false)));
+        add("matrix again", Box::new(|app, ui| select_workspace(app, ui, 1)));
+        add("idle", Box::new(|_, _| {}));
+        add("idle", Box::new(|_, _| {}));
+    }
+    let mut log = String::new();
+    let mut i = 0;
+    let timer = Timer::default();
+    let ms = std::env::var("ZEUX_MEMSTEP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
+    timer.start(TimerMode::Repeated, Duration::from_millis(ms), move || {
+        if i < steps.len() {
+            with_app(|app, ui| (steps[i].1)(app, ui));
+        }
+        // measured on the next tick, after the step has been drawn
+        if i > 0 {
+            if let Some((p, c, w)) = memory_mb() {
+                log.push_str(&format!("{}\t{p:.1}\t{c:.1}\t{w:.1}\n", steps[i - 1].0));
+                let _ = std::fs::write(&file, &log);
+            }
+        }
+        i += 1;
+        if i > steps.len() {
+            let _ = slint::quit_event_loop();
+        }
+    });
+    // kept alive for the rest of the run
+    std::mem::forget(timer);
+}
+
+/// A ZEUX_MEMSTEPS input step: `click:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
+/// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `snap:file.png`, `active` (as if the window
+/// had the focus).
+fn test_input(ui: &AppWindow, k: &str, v: &str) {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    let w = ui.window();
+    let at = || {
+        let (x, y) = v.split_once(',').unwrap_or(("0", "0"));
+        slint::LogicalPosition::new(x.trim().parse().unwrap_or(0.0), y.trim().parse().unwrap_or(0.0))
+    };
+    let key = |text: slint::SharedString| {
+        w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        w.dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    match k {
+        "active" => {
+            w.dispatch_event(WindowEvent::WindowActiveChanged(true));
+            ui.global::<CaretFx>().set_window_active(true);
+        }
+        "move" => w.dispatch_event(WindowEvent::PointerMoved { position: at() }),
+        "click" => {
+            let position = at();
+            w.dispatch_event(WindowEvent::PointerMoved { position });
+            w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+            w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        }
+        "wheel" => {
+            let position = slint::LogicalPosition::new(w.size().width as f32 / 2.0 / w.scale_factor(), w.size().height as f32 / 2.0 / w.scale_factor());
+            w.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: v.parse().unwrap_or(0.0) });
+        }
+        "type" => {
+            for c in v.chars() {
+                key(c.to_string().into());
+            }
+        }
+        "key" => {
+            let k = match v {
+                "enter" => Key::Return,
+                "esc" => Key::Escape,
+                "tab" => Key::Tab,
+                "backspace" => Key::Backspace,
+                "up" => Key::UpArrow,
+                "down" => Key::DownArrow,
+                "left" => Key::LeftArrow,
+                "right" => Key::RightArrow,
+                "shift-enter" => {
+                    w.dispatch_event(WindowEvent::KeyPressed { text: Key::Shift.into() });
+                    key(Key::Return.into());
+                    w.dispatch_event(WindowEvent::KeyReleased { text: Key::Shift.into() });
+                    return;
+                }
+                _ => return,
+            };
+            key(k.into());
+        }
+        "snap" => {
+            let Ok(px) = w.take_snapshot() else { return };
+            let res = (|| -> Result<(), Box<dyn std::error::Error>> {
+                let f = std::io::BufWriter::new(std::fs::File::create(v)?);
+                let mut enc = png::Encoder::new(f, px.width(), px.height());
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                enc.write_header()?.write_image_data(px.as_bytes())?;
+                Ok(())
+            })();
+            if let Err(e) = res {
+                eprintln!("snap {v}: {e}");
+            }
+        }
+        _ => {}
     }
 }
 

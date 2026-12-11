@@ -366,6 +366,9 @@ export component Button inherits Rectangle {
 export component Toggle inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
+    // the owner keeps `checked` (it only hears `toggled`): for `checked: Some.setting`, which a
+    // click here would otherwise cut loose from the setting (a reset or an import wouldn't move it)
+    in property <bool> controlled: false;
     callback toggled(bool);
     width: 40px;
     height: 22px;
@@ -387,8 +390,11 @@ export component Toggle inherits Rectangle {
         mouse-cursor: pointer;
         enabled: root.enabled;
         clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
+            let on = !root.checked;
+            if (!root.controlled) {
+                root.checked = on;
+            }
+            root.toggled(on);
         }
     }
 }
@@ -502,10 +508,10 @@ export component NumSlider inherits HorizontalLayout {
         let m = pow(10, root.decimals);
         return round(v * m) / m;
     }
+    // the owner keeps the value: setting it here would cut `value` loose from the setting it
+    // shows, and a reset, a preset or an import would no longer move the slider
     function apply(v: float) {
-        let x = max(root.hard-min, min(root.hard-max, v));
-        root.value = x;
-        root.changed(x);
+        root.changed(max(root.hard-min, min(root.hard-max, v)));
     }
     FSlider {
         width: root.slider-width;
@@ -828,12 +834,18 @@ export component Skeleton inherits Rectangle {
 // leaves fading copies behind). It covers its parent and draws at (target-x, target-y), the top
 // of the text line, in the parent's coordinates.
 // The caret's glow around a box: four shadows from tight to wide. The falloff exponent weighs
-// them (1 even, higher keeps the light close, lower spreads it out).
+// them (1 even, higher keeps the light close, lower spreads it out). A shadow is made from what
+// its rectangle draws (the renderer blurs the fill, then tints it), so each layer draws the
+// caret's own shape: filled, or only its outline for a hollow caret. The caret is drawn over it.
 component GlowBox inherits Rectangle {
     in property <length> spread;
     in property <float> strength;
     in property <float> falloff: 1;
     in property <color> tone;
+    // the color the caret itself is drawn in (under it, so it doesn't show)
+    in property <color> fill;
+    in property <bool> hollow;
+    in property <length> stroke: 1px;
     in property <length> radius;
     property <float> w0: 1;
     property <float> w1: pow(0.75, root.falloff);
@@ -846,9 +858,12 @@ component GlowBox inherits Rectangle {
         width: root.width;
         height: root.height;
         border-radius: root.radius;
-        // a shadow needs something to cast it: a fill too faint to see
-        background: root.tone.with-alpha(0.01);
+        background: root.hollow ? transparent : root.fill;
+        border-width: root.hollow ? root.stroke : 0px;
+        border-color: root.fill;
         drop-shadow-blur: root.spread * (i + 1) / 4;
+        // widen the shape before the blur: a thin caret's light would spread too thin to see
+        drop-shadow-spread: root.spread * (i + 1) / 10;
         drop-shadow-color: root.tone.with-alpha(min(1, root.strength * 1.6 * w / root.total));
     }
 }
@@ -870,6 +885,8 @@ export component CaretSpill inherits Rectangle {
     in property <color> tone;
     in property <float> op;
     in property <length> radius;
+    in property <bool> hollow;
+    in property <length> stroke: 1px;
     property <color> glow-tone: Caret.glow-use-caret ? root.tone : Caret.glow-color;
     Rectangle {
         x: root.dx;
@@ -886,6 +903,9 @@ export component CaretSpill inherits Rectangle {
             strength: Caret.glow-strength * root.op;
             falloff: Caret.glow-falloff;
             tone: root.glow-tone;
+            fill: root.tone.with-alpha(root.op);
+            hollow: root.hollow;
+            stroke: root.stroke;
             radius: root.radius;
             opacity: root.visible-now ? 1 : 0;
             animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
@@ -900,6 +920,9 @@ export component CaretSpill inherits Rectangle {
                 strength: Caret.glow-strength * root.op * g.alpha;
                 falloff: Caret.glow-falloff;
                 tone: root.glow-tone;
+                fill: root.tone.with-alpha(root.op);
+                hollow: root.hollow;
+                stroke: root.stroke;
                 radius: root.radius;
             }
         }
@@ -961,7 +984,7 @@ export component SmoothCaret inherits Rectangle {
         : root.mode == "command" ? Caret.command-shape : Caret.shape;
     // Zeux isn't the focused window: an outline that doesn't blink (Neovide does the same)
     property <bool> away: !CaretFx.window-active;
-    property <bool> hollow: root.shape == "hollow" || (root.shape == "block" && Caret.hollow) || (root.away && Caret.unfocused-outline);
+    out property <bool> hollow: root.shape == "hollow" || (root.shape == "block" && Caret.hollow) || (root.away && Caret.unfocused-outline);
     property <bool> block: root.shape == "block" || root.shape == "hollow";
     property <bool> under: root.shape == "underline";
     property <length> cw: root.block || root.under ? root.char-width : Caret.width;
@@ -969,7 +992,7 @@ export component SmoothCaret inherits Rectangle {
     property <length> oy: root.under ? root.line-height - root.ch : (root.line-height - root.ch) / 2;
     out property <color> tone: Caret.use-accent ? root.tint : Caret.use-text ? Theme.text : Caret.color;
     out property <float> op: Caret.opacity;
-    property <length> stroke: max(1px, Caret.width * 0.6);
+    out property <length> stroke: max(1px, Caret.width * 0.6);
     property <bool> blinks: Caret.blink && !root.away;
 
     // where it goes
@@ -1007,6 +1030,8 @@ export component SmoothCaret inherits Rectangle {
     out property <length> hh: root.mine ? CaretFx.gh * 1px : root.ch;
     out property <bool> stretched: root.mine && CaretFx.quad;
     property <bool> wire: Caret.vfx == "wireframe";
+    // drawn as an outline (its glow follows the outline)
+    out property <bool> outline: root.hollow || root.wire;
     out property <length> radius: Caret.rounded ? min(Caret.radius, min(root.hw, root.hh) / 2) : 0px;
     out property <bool> visible-now: root.active && (root.on || !root.blinks || root.stretched);
 
@@ -1060,6 +1085,8 @@ export component SmoothCaret inherits Rectangle {
         tone: root.tone;
         op: root.op;
         radius: root.radius;
+        hollow: root.hollow || root.wire;
+        stroke: root.stroke;
     }
     // moving: the caret itself, stretched into a quad
     if root.stretched && root.active: Path {

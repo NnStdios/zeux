@@ -1479,6 +1479,7 @@ pub fn wire(win: &AppWindow) {
                 apply_prefs(app, ui, &p, Sections { theme: true, cursor: false, vim: false, layout: false }, false);
                 crate::backdrop::request_soon(ui);
                 store_prefs(app, ui);
+                bump_rev(ui);
             }
         })
     });
