@@ -1408,8 +1408,31 @@ export component Scrim inherits Rectangle {
     callback dismiss();
     background: Theme.scrim;
     visible: !Theme.capturing;
+    // the title bar stays the window's while something is open over it: drag it, double-click
+    // it, and its buttons (that corner has nothing of the scrim's, so they get the click) work
+    property <length> bar: AppState.system-titlebar ? 0px : 46px;
     TouchArea {
+        y: root.bar;
+        height: parent.height - root.bar;
         clicked => { root.dismiss(); }
+    }
+    if root.bar > 0 && !AppState.titlebar-drag: TouchArea {
+        width: max(0px, parent.width - 140px);
+        height: root.bar;
+        y: 0;
+        clicked => { root.dismiss(); }
+    }
+    if root.bar > 0 && AppState.titlebar-drag: TouchArea {
+        x: 0;
+        y: 0;
+        width: max(0px, parent.width - 140px);
+        height: 46px;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                AppState.window-drag();
+            }
+        }
+        double-clicked => { AppState.window-maximize(); }
     }
 }
 
