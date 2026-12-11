@@ -771,24 +771,6 @@ fn inb(protocol: &str, kind: &str, who: &str, context: &str, preview: &str, time
 }
 
 // ---------------------------------------------------------------- misc catalogs
-pub fn emoji_categories() -> Vec<EmojiCategory> {
-    let cat = |name: &str, icon: &str, list: &str| EmojiCategory {
-        name: s(name),
-        icon: s(icon),
-        emojis: model(list.split_whitespace().map(emoji).collect()),
-    };
-    vec![
-        cat("SMILEYS & EMOTION", "😀", "😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 🤡 👻 👽 🤖 💩"),
-        cat("PEOPLE & GESTURES", "👋", "👋 🤚 🖐 ✋ 🖖 👌 🤌 🤏 ✌ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🦾 🧠 👀 👁 👅 👄 🧑 👶 🧒 👦 👧 🧔 👩 🧓 👴 👵 🙋 🙇 🤦 🤷 🧑‍💻 🧑‍🎨 🧑‍🚀 🥷"),
-        cat("ANIMALS & NATURE", "🌿", "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🦆 🦅 🦉 🦇 🐺 🐗 🐴 🦄 🐝 🦋 🐌 🐞 🐢 🐍 🦎 🐙 🦑 🦀 🐠 🐬 🐳 🦈 🌵 🌲 🌳 🌴 🌱 🌿 🍀 🍁 🍂 🌸 🌼 🌻 🌞 🌙 ⭐ 🌈 ☁ ⚡ 🔥 ❄ 🌊"),
-        cat("FOOD & DRINK", "🍕", "🍏 🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥥 🥝 🍅 🥑 🍆 🥔 🥕 🌽 🌶 🥒 🥬 🥦 🧄 🧅 🍄 🥜 🍞 🥐 🥖 🥨 🧀 🥚 🍳 🥓 🥩 🍗 🍖 🌭 🍔 🍟 🍕 🥪 🌮 🌯 🥗 🍝 🍜 🍣 🍤 🍦 🍩 🍪 🎂 🍰 🍫 🍿 ☕ 🍵 🍺 🍻 🥂 🍷 🥃 🍸"),
-        cat("ACTIVITIES", "⚽", "⚽ 🏀 🏈 ⚾ 🎾 🏐 🏉 🎱 🏓 🏸 🥅 🏒 🏑 🏏 ⛳ 🏹 🎣 🥊 🥋 🛹 🛼 ⛸ 🎿 🏂 🏋 🤸 🏆 🥇 🥈 🥉 🏅 🎖 🎗 🎫 🎟 🎪 🎭 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🎷 🎺 🎸 🎻 🎲 ♟ 🎯 🎳 🎮 🕹 🧩"),
-        cat("TRAVEL & PLACES", "🚗", "🚗 🚕 🚙 🚌 🏎 🚓 🚑 🚒 🚚 🚜 🛵 🏍 🚲 🛴 🚨 🚃 🚄 🚅 🚂 ✈ 🛫 🛬 🚀 🛸 🚁 ⛵ 🚤 🛳 ⚓ 🗺 🗽 🗼 🏰 🏯 🏟 🎡 🎢 🎠 ⛲ 🏖 🏝 🏜 🌋 ⛰ 🏔 🗻 🏕 🏠 🏡 🏢 🏭 🌃 🌆 🌇 🌉 🌌"),
-        cat("OBJECTS", "💡", "⌚ 📱 💻 ⌨ 🖥 🖨 🖱 💽 💾 💿 📀 📷 📸 📹 🎥 📞 ☎ 📺 📻 🎙 ⏱ ⏰ 🔋 🔌 💡 🔦 🕯 💸 💵 💰 💳 💎 ⚖ 🧰 🔧 🔨 ⚙ 🧱 ⛓ 🧲 🔫 💣 🔪 🛡 🔮 🧿 💈 🔭 🔬 💊 🧬 🦠 🧪 🌡 🧹 🧺 🎁 🎈 🎉 🎊 📦 📫 📝 📌 📎 🔒 🔑"),
-        cat("SYMBOLS", "❤️", "❤ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💔 ❣ 💕 💞 💓 💗 💖 💘 💝 ☮ ✝ ☯ ♈ ♉ ♊ ♋ ♌ ♍ ⚛ ☢ ☣ ✅ ☑ ✔ ❌ ❎ ➕ ➖ ➗ ✖ ♾ ‼ ⁉ ❓ ❔ ❕ ❗ 〰 💯 🔅 🔆 ⚠ 🚸 🔱 ⚜ 🔰 ♻ ✳ ❇ ✴ 💠 🌀 💤 🏁 🚩 🎌 🏴 🏳"),
-    ]
-}
-
 pub fn gifs() -> Vec<GifItem> {
     let g = |t: &str, a: u32, b: u32, c3: u32| GifItem { title: s(t), c1: c(a), c2: c(b), c3: c(c3), tall: false };
     vec![
