@@ -156,6 +156,8 @@ pub struct Prefs {
     pub titlebar_drag: bool,
     /// Protocols shown in the rail (empty: all).
     pub filters: Vec<String>,
+    /// A preview card under messages with a link (the homeserver fetches the page).
+    pub link_previews: bool,
     pub theme: ThemePrefs,
 }
 
@@ -169,6 +171,7 @@ impl Default for Prefs {
             system_titlebar: false,
             titlebar_drag: true,
             filters: Vec::new(),
+            link_previews: true,
             theme: ThemePrefs::default(),
         }
     }
@@ -270,6 +273,7 @@ impl Prefs {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
             put("titlebar_drag", self.titlebar_drag.to_string());
             put("filters", self.filters.join(","));
+            put("link_previews", self.link_previews.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -440,6 +444,7 @@ impl Prefs {
                 // was "profile_click", when the profile was the default
                 "titlebar_drag" => self.titlebar_drag = b,
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
+                "link_previews" => self.link_previews = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),

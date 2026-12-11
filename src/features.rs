@@ -1026,6 +1026,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.system_titlebar = s.get_system_titlebar();
     p.titlebar_drag = s.get_titlebar_drag();
     p.filters = app.x.filters.clone();
+    p.link_previews = s.get_link_previews();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1114,6 +1115,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_system_titlebar(p.system_titlebar);
         material::set_custom_frame(ui.window(), !p.system_titlebar);
         s.set_titlebar_drag(p.titlebar_drag);
+        s.set_link_previews(p.link_previews);
         app.x.filters = p.filters.clone();
         refresh_workspaces(app, ui);
         refresh_rail(app, ui);

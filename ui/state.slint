@@ -109,6 +109,11 @@ export struct Message {
     embed-title: string,
     embed-desc: string,
     embed-color: color,
+    // the link the preview is of, and its picture
+    embed-url: string,
+    embed-image: image,
+    has-embed-image: bool,
+    embed-image-h: length,
     file-name: string,
     file-size: string,
     zeux-cloud: bool,
@@ -603,6 +608,8 @@ export global AppState {
     callback open-media(int);
     // the composer's +: send files
     callback attach();
+    // a link: open it in the browser
+    callback open-link(string);
     callback save-image();
     callback copy-image();
     // a short note at the bottom of the window
@@ -620,6 +627,8 @@ export global AppState {
     callback set-titlebar(bool);
     // drag the window by its title bar (and double-click to maximize); off suits tiling WMs
     in-out property <bool> titlebar-drag: true;
+    // a preview card under messages with a link (the homeserver fetches it)
+    in-out property <bool> link-previews: true;
 
     // ---- cursor and settings sharing ----
     callback caret-changed();

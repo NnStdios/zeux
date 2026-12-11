@@ -355,15 +355,23 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
-                    if m.embed-title != "": HorizontalLayout {
+                    if m.embed-title != "" || m.embed-desc != "": HorizontalLayout {
                         alignment: start;
                         padding-top: 4px;
                         Rectangle {
                             width: min(460px, root.width - 110px);
                             height: el.preferred-height;
                             border-radius: Theme.r-sm + 2px;
-                            background: Theme.glass-strong;
+                            background: eta2.has-hover && m.embed-url != "" ? Theme.hover-strong : Theme.glass-strong;
                             clip: true;
+                            eta2 := TouchArea {
+                                mouse-cursor: m.embed-url != "" ? pointer : default;
+                                clicked => {
+                                    if (m.embed-url != "") {
+                                        AppState.open-link(m.embed-url);
+                                    }
+                                }
+                            }
                             Rectangle {
                                 x: 0;
                                 width: 4px;
@@ -378,17 +386,30 @@ component MessageRow inherits Rectangle {
                                     color: Theme.text-faint;
                                     font-size: Theme.fs-xs;
                                 }
-                                Text {
+                                if m.embed-title != "": Text {
                                     text: m.embed-title;
                                     color: Theme.accent;
                                     font-weight: 650;
                                     wrap: word-wrap;
                                 }
-                                Text {
+                                if m.embed-desc != "": Text {
                                     text: m.embed-desc;
                                     color: Theme.text-muted;
                                     font-size: Theme.fs-sm;
                                     wrap: word-wrap;
+                                    max-height: 4.6 * Theme.fs-sm * 1.3;
+                                    overflow: elide;
+                                }
+                                if m.has-embed-image: Rectangle {
+                                    height: m.embed-image-h;
+                                    border-radius: Theme.r-sm;
+                                    clip: true;
+                                    Image {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        source: m.embed-image;
+                                        image-fit: cover;
+                                    }
                                 }
                             }
                         }
@@ -880,8 +901,18 @@ export component ChatPanel inherits Glass {
     property <length> list-room: list.visible-height;
     changed list-content => { root.fit-list(); }
     changed list-room => { root.fit-list(); }
+    // at the bottom: stays there when the last messages grow (a picture or a link preview
+    // loading) or the view gets shorter
+    property <bool> pinned: true;
+    property <length> list-y: list.content-y;
+    changed list-y => {
+        root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
+    }
     function fit-list() {
         root.list-gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
+        if (root.pinned) {
+            list.content-y = min(0px, list.visible-height - list.content-height);
+        }
     }
     property <int> focus-tick: AppState.focus-composer;
     changed focus-tick => {

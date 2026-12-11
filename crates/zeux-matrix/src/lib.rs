@@ -471,6 +471,14 @@ impl Account {
                     }
                 });
             }
+            AccountCommand::Preview { url } => {
+                let (client, ev, id, sem) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
+                tokio::spawn(async move {
+                    let _turn = sem.acquire().await;
+                    let preview = media::link_preview(&client, &url).await.unwrap_or(None);
+                    ev.send(Event::Preview { account: id, url, preview });
+                });
+            }
             AccountCommand::Join { .. } | AccountCommand::Logout | AccountCommand::ExportIdentity { .. } | AccountCommand::ImportIdentity { .. } => {}
         }
     }
@@ -813,7 +821,10 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                 MsgLikeKind::Message(msg) => {
                     m.edited = msg.is_edited();
                     match msg.msgtype() {
-                        MessageType::Text(t) => m.text = t.body.clone(),
+                        MessageType::Text(t) => {
+                            m.text = t.body.clone();
+                            m.link = first_link(&t.body).unwrap_or_default();
+                        }
                         MessageType::Emote(t) => {
                             m.kind = MsgKind::Emote;
                             m.text = t.body.clone();
@@ -821,6 +832,7 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                         MessageType::Notice(t) => {
                             m.kind = MsgKind::Notice;
                             m.text = t.body.clone();
+                            m.link = first_link(&t.body).unwrap_or_default();
                         }
                         MessageType::Image(i) => {
                             m.file_name = i.filename.clone().unwrap_or_else(|| i.body.clone());

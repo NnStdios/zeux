@@ -774,7 +774,8 @@ async fn session(
                     AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. }
                     | AccountCommand::Media { .. }
                     | AccountCommand::SaveMedia { .. }
-                    | AccountCommand::SendFile { .. } => {}
+                    | AccountCommand::SendFile { .. }
+                    | AccountCommand::Preview { .. } => {}
                 }
             }
         }

@@ -170,6 +170,41 @@ pub struct MessageInfo {
     pub file_name: String,
     pub file_size: String,
     pub media: Option<MediaInfo>,
+    /// The first web link in the text, for its preview.
+    pub link: String,
+}
+
+/// What a web page says about itself (Open Graph), for the card under a message with a link.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LinkPreview {
+    pub site: String,
+    pub title: String,
+    pub description: String,
+    pub image: Option<media::Picture>,
+}
+
+/// The first http(s) link in a text, without the punctuation that ends a sentence around it.
+pub fn first_link(text: &str) -> Option<String> {
+    let start = text.find("https://").or_else(|| text.find("http://"))?;
+    let rest = &text[start..];
+    let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`')).unwrap_or(rest.len());
+    let mut url = &rest[..end];
+    loop {
+        let before = url.len();
+        url = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*', '_']);
+        // a closing bracket that doesn't close one in the link
+        if url.ends_with(')') && url.matches('(').count() < url.matches(')').count() {
+            url = &url[..url.len() - 1];
+        }
+        if url.ends_with(']') && !url.contains('[') {
+            url = &url[..url.len() - 1];
+        }
+        if url.len() == before {
+            break;
+        }
+    }
+    let host = url.split("://").nth(1)?.split(['/', '?', '#']).next()?;
+    (host.contains('.') || host.starts_with("localhost")).then(|| url.to_string())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +241,8 @@ pub enum Event {
     Media { account: String, event: String, full: bool, picture: Option<media::Picture>, error: String },
     /// An attachment was saved to a file or opened (or that failed).
     Saved { account: String, text: String },
+    /// A link's preview (`None`: the page has none).
+    Preview { account: String, url: String, preview: Option<LinkPreview> },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -287,6 +324,8 @@ pub enum AccountCommand {
     SaveMedia { room: String, event: String, path: String, open: bool },
     /// Upload a file to a room (as an image, video, audio or file, by what it is).
     SendFile { room: String, path: String, reply_to: Option<String> },
+    /// A link's preview, fetched by the server (Matrix: the homeserver's URL previews).
+    Preview { url: String },
     E2ee(E2eeAction),
     /// Mumble: save the certificate and key (PEM) to a file.
     ExportIdentity { path: String },
@@ -536,6 +575,15 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links() {
+        assert_eq!(first_link("see https://example.org/a."), Some("https://example.org/a".into()));
+        assert_eq!(first_link("(https://en.wikipedia.org/wiki/Rust_(programming_language))"), Some("https://en.wikipedia.org/wiki/Rust_(programming_language)".into()));
+        assert_eq!(first_link("<https://x.org/?q=1>, ok"), Some("https://x.org/?q=1".into()));
+        assert_eq!(first_link("no link here"), None);
+        assert_eq!(first_link("https://nodot"), None);
+    }
 
     #[test]
     fn coalesce_keeps_newest_snapshot_in_place() {

@@ -1768,6 +1768,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_pick_file(|save, name| backend::pick_file(save, &name).into());
     s.on_start_chat(|t| with_app(|app, ui| backend::start_chat(app, ui, &t)));
     s.on_attach(|| with_app(backend::attach));
+    s.on_open_link(|url| backend::open_link(&url));
     s.on_save_media(|i| {
         with_app(|app, ui| {
             if !backend::save_media(app, ui, i.max(0) as usize, false) {

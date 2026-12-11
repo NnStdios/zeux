@@ -68,6 +68,36 @@ struct Pics {
     names: HashMap<String, (String, String)>,
     /// the event whose whole picture the viewer waits for
     viewer: Option<String>,
+    /// link previews by URL (`None`: the page has none)
+    previews: HashMap<String, Option<Preview>>,
+    asked_links: HashSet<String>,
+    /// Settings → link previews
+    links_on: bool,
+}
+
+struct Preview {
+    site: SharedString,
+    title: SharedString,
+    desc: SharedString,
+    image: Option<(Image, f32)>,
+}
+
+/// Fills in a message's link preview, if there is one by now.
+fn fill_preview(x: &mut Message, pics: &Pics) {
+    if !pics.links_on || x.embed_url.is_empty() {
+        return;
+    }
+    if let Some(Some(p)) = pics.previews.get(x.embed_url.as_str()) {
+        x.embed_site = p.site.clone();
+        x.embed_title = p.title.clone();
+        x.embed_desc = p.desc.clone();
+        x.embed_color = c(0x56d8f5);
+        if let Some((img, h)) = &p.image {
+            x.embed_image = img.clone();
+            x.has_embed_image = true;
+            x.embed_image_h = *h;
+        }
+    }
 }
 
 impl Pics {
@@ -319,6 +349,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_new_chat_error(error.into());
             }
             Event::Media { event, full, picture, error, .. } => media_in(app, ui, &event, full, picture, &error),
+            Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
             Event::Saved { text, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
@@ -687,6 +718,10 @@ fn to_messages(v: &[core::MessageInfo], pics: &mut Pics) -> Vec<Message> {
         if let Some(md) = &m.media {
             attach_media(&mut x, m, md, pics);
         }
+        if !m.link.is_empty() {
+            x.embed_url = m.link.clone().into();
+            fill_preview(&mut x, pics);
+        }
         if last_day != Some(day) {
             x.day_divider = core::time::day_label(m.ts_ms).into();
             last_day = Some(day);
@@ -765,6 +800,61 @@ fn ask_pictures(ui: &AppWindow, account: &str, room: &str, infos: &[core::Messag
     for id in want {
         account_cmd(account, AccountCommand::Media { room: room.to_string(), event: id, full: false, max_side: side });
     }
+}
+
+/// Asks for the previews of the open chat's links it doesn't have yet.
+fn ask_previews(account: &str, infos: &[core::MessageInfo]) {
+    let want: Vec<String> = with_net(|n| {
+        if !n.pics.links_on {
+            return vec![];
+        }
+        let mut v = vec![];
+        for m in infos.iter().rev().take(120) {
+            if m.link.is_empty() || n.pics.previews.contains_key(&m.link) || !n.pics.asked_links.insert(m.link.clone()) {
+                continue;
+            }
+            v.push(m.link.clone());
+        }
+        v
+    })
+    .unwrap_or_default();
+    for url in want {
+        account_cmd(account, AccountCommand::Preview { url });
+    }
+}
+
+/// A link's preview came.
+fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
+    let pv = p.map(|p| Preview {
+        site: p.site.into(),
+        title: p.title.into(),
+        desc: p.description.into(),
+        image: p.image.as_ref().filter(|i| i.width >= 64 && i.height >= 48).map(|i| (to_image(i), (432.0 * i.height as f32 / i.width as f32).min(240.0))),
+    });
+    with_net(|n| {
+        n.pics.previews.insert(url.to_string(), pv);
+        for i in 0..app.messages.row_count() {
+            let Some(mut m) = app.messages.row_data(i) else { continue };
+            if m.embed_url.as_str() == url {
+                fill_preview(&mut m, &n.pics);
+                app.messages.set_row_data(i, m);
+            }
+        }
+    });
+}
+
+/// Opens a web link in the browser.
+pub fn open_link(url: &str) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    #[cfg(windows)]
+    let mut c = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut c = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut c = std::process::Command::new("xdg-open");
+    let _ = c.arg(url).spawn();
 }
 
 /// A picture came (or couldn't be had).
@@ -935,7 +1025,12 @@ fn open_key(app: &App) -> Option<(String, String)> {
 }
 
 fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
-    let msgs = with_net(|n| to_messages(infos, &mut n.pics)).unwrap_or_default();
+    let on = st(ui).get_link_previews();
+    let msgs = with_net(|n| {
+        n.pics.links_on = on;
+        to_messages(infos, &mut n.pics)
+    })
+    .unwrap_or_default();
     let key = (account.to_string(), room.to_string());
     with_net(|n| n.msgs.insert(key.clone(), msgs.clone()));
     let real = with_net(|n| n.real).unwrap_or(false);
@@ -968,6 +1063,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     st(ui).set_loading(false);
     show_messages(app, ui, msgs);
     ask_pictures(ui, account, room, infos);
+    ask_previews(account, infos);
 }
 
 /// Puts new messages on screen: appends or updates rows when it can, so the view stays put.
@@ -1005,6 +1101,8 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.reply_author == b.reply_author
         && a.reply_text == b.reply_text
         && a.image_ready == b.image_ready
+        && a.embed_title == b.embed_title
+        && a.has_embed_image == b.has_embed_image
         && a.has_image == b.has_image
         && a.reactions.row_count() == b.reactions.row_count()
         && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine)

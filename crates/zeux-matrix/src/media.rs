@@ -287,6 +287,35 @@ pub async fn send_file(t: &Timeline, path: &str, reply_to: Option<OwnedEventId>)
     t.send_attachment(AttachmentSource::Data { bytes, filename: name }, mime, config).use_send_queue().await.map_err(|e| e.to_string())
 }
 
+/// The homeserver's preview of a web page (Open Graph), with its picture.
+pub async fn link_preview(client: &Client, url: &str) -> Result<Option<zeux_core::LinkPreview>, String> {
+    use matrix_sdk::ruma::api::client::authenticated_media::get_media_preview;
+    let res = client.send(get_media_preview::v1::Request::new(url.to_string())).await.map_err(|e| e.to_string())?;
+    let Some(raw) = res.data else { return Ok(None) };
+    let v: serde_json::Value = serde_json::from_str(raw.get()).map_err(|e| e.to_string())?;
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).map(|s| s.trim().to_string()).unwrap_or_default();
+    let title = text("og:title");
+    let description = text("og:description");
+    if title.is_empty() && description.is_empty() {
+        return Ok(None);
+    }
+    let site = match text("og:site_name") {
+        s if !s.is_empty() => s,
+        _ => url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("").trim_start_matches("www.").to_string(),
+    };
+    let mut image = None;
+    let mxc = text("og:image");
+    if mxc.starts_with("mxc://") {
+        let source = MediaSource::Plain(mxc.as_str().into());
+        let req = MediaRequestParameters { source, format: MediaFormat::File };
+        if let Ok(bytes) = client.media().get_media_content(&req, true).await {
+            image = tokio::task::spawn_blocking(move || zm::decode(&bytes, 640).ok()).await.ok().flatten();
+        }
+    }
+    let clip = |s: String, n: usize| if s.chars().count() > n { format!("{}…", s.chars().take(n).collect::<String>().trim_end()) } else { s };
+    Ok(Some(zeux_core::LinkPreview { site: clip(site, 60), title: clip(title, 200), description: clip(description, 400), image }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
