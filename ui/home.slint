@@ -250,7 +250,7 @@ export component HomeDashboard inherits Glass {
                         font-weight: 750;
                     }
                     Text {
-                        text: "7 new mentions · 3 people live · " + "\{AppState.accounts.length}" + " accounts connected in this profile";
+                        text: "\{AppState.workspaces.length > 0 ? AppState.workspaces[0].mentions : 0} new mentions · \{AppState.live.length} live · \{AppState.accounts.length} accounts in this profile";
                         color: Theme.text-muted;
                         font-size: Theme.fs-sm;
                     }

@@ -172,6 +172,9 @@ pub enum Event {
     E2ee { account: String, status: E2eeStatus, step: E2eeStep },
     /// The account was just added (login worked): the UI can close its login dialog.
     LoggedIn { account: String },
+    /// A chat the user asked for is ready: open it (once it is in the sidebar).
+    ChatReady { account: String, room: String },
+    ChatFailed { account: String, error: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -245,6 +248,8 @@ pub enum AccountCommand {
     LoadOlder { room: String },
     /// Mumble: move into a channel.
     Join { channel: String },
+    /// Matrix: a DM with `@user:server` (the existing one, else a new one), or join `#alias` / `!id`.
+    StartChat { target: String },
     E2ee(E2eeAction),
     /// Mumble: save the certificate and key (PEM) to a file.
     ExportIdentity { path: String },
@@ -332,6 +337,18 @@ impl Ctx {
     /// The account is gone for good: delete its folder and tell the UI.
     pub fn forget(&self) {
         let _ = std::fs::remove_dir_all(&self.dir);
+        self.send(Event::AccountGone(self.id.clone()));
+    }
+
+    /// The same, for when files in the folder may still be open for a moment (a database
+    /// that is closing): tries again for a few seconds.
+    pub async fn forget_soon(&self) {
+        for _ in 0..30 {
+            if !self.dir.exists() || std::fs::remove_dir_all(&self.dir).is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
         self.send(Event::AccountGone(self.id.clone()));
     }
 }

@@ -650,6 +650,10 @@ export global AppState {
     // ---- real accounts (src/backend.rs) ----
     // protocol, server, user, password, extra (Matrix recovery key / Mumble certificate file)
     callback connect-account(string, string, string, string, string);
+    // the server part of a Matrix user name ("@name:server" or "name:server"), else ""
+    pure callback login-server-of(string) -> string;
+    // the full user id a Matrix login will use, from the two fields ("" if it can't tell)
+    pure callback login-preview(string, string) -> string;
     in-out property <bool> login-busy;
     in-out property <string> login-error;
     // Settings → Accounts: a row's "⋯" opens the account dialog
@@ -666,6 +670,11 @@ export global AppState {
     in-out property <bool> e2ee-identity;
     // what the dialog asks for ("recover", "export-keys", "sign-out"…) and its text field
     callback account-action(string, string);
+    // "+" by Direct messages: start a DM (@user:server) or join a room (#alias:server)
+    in-out property <bool> show-new-chat;
+    in-out property <string> new-chat-error;
+    in-out property <bool> new-chat-busy;
+    callback start-chat(string);
     // a file to open (false) or save (true), with a suggested name: the path, "" if cancelled
     callback pick-file(bool, string) -> string;
 }

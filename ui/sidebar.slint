@@ -564,7 +564,7 @@ export component HomeSidebar inherits Glass {
             NavItem {
                 text: "Inbox · mentions & replies";
                 icon: Icons.inbox;
-                badge: 7;
+                badge: AppState.workspaces.length > 0 ? AppState.workspaces[0].mentions : 0;
                 clicked => { AppState.go-home-overview(); }
             }
             NavItem {
@@ -585,7 +585,11 @@ export component HomeSidebar inherits Glass {
                 source: Icons.plus;
                 width: 14px;
                 height: 14px;
-                colorize: Theme.text-faint;
+                colorize: ncta.has-hover ? Theme.text : Theme.text-faint;
+                ncta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.show-new-chat = true; }
+                }
             }
         }
         Flickable {

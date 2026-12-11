@@ -352,3 +352,54 @@ export component AccountDialog inherits Glass {
         }
     }
 }
+
+// "+" by Direct messages: a DM with someone, or a room to join, on Matrix.
+export component NewChatDialog inherits Glass {
+    popup: true;
+    covers-app: true;
+    width: 480px;
+    height: nl.preferred-height;
+    property <string> target;
+    init => {
+        AppState.new-chat-error = "";
+        f.focus();
+    }
+    nl := VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            Text {
+                text: "New chat";
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 750;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.show-new-chat = false; }
+            }
+        }
+        Line { text: "A person (@name:server) to message directly, or a room (#room:server) to join."; }
+        f := SecretField {
+            secret: false;
+            placeholder: "@someone:matrix.org or #room:matrix.org";
+            text <=> root.target;
+            accepted => { AppState.start-chat(root.target); }
+        }
+        if AppState.new-chat-error != "": Line {
+            text: AppState.new-chat-error;
+            color: Theme.danger;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-new-chat = false; } }
+            Button {
+                text: AppState.new-chat-busy ? "Starting…" : "Start";
+                enabled: !AppState.new-chat-busy && root.target != "";
+                clicked => { AppState.start-chat(root.target); }
+            }
+        }
+    }
+}

@@ -138,12 +138,17 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                 Ok(c) => c,
                 Err(e) => {
                     ctx.send(Event::LoginFailed { protocol: "matrix", error: e });
-                    ctx.forget();
+                    ctx.forget_soon().await;
                     return;
                 }
             }
         }
         Start::Login(_) => return,
+        // a login that never finished (no session saved): nothing to keep
+        Start::Restore if !session_path(&ctx.dir).exists() => {
+            ctx.forget_soon().await;
+            return;
+        }
         Start::Restore => match restore(&ctx).await {
             Ok(c) => c,
             Err(e) => {
@@ -371,13 +376,7 @@ impl Account {
         drop(open);
         drop(client);
         // the store's files close a moment after the client is gone
-        for _ in 0..20 {
-            if std::fs::remove_dir_all(&ctx.dir).is_ok() || !ctx.dir.exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        }
-        ctx.forget();
+        ctx.forget_soon().await;
     }
 
     async fn command(&mut self, cmd: AccountCommand) {
@@ -412,6 +411,16 @@ impl Account {
                 }
             }
             AccountCommand::E2ee(a) => self.e2ee(a).await,
+            AccountCommand::StartChat { target } => {
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let r = start_chat(&c, target.trim()).await;
+                    ev.send(match r {
+                        Ok(room) => Event::ChatReady { account: id, room },
+                        Err(error) => Event::ChatFailed { account: id, error },
+                    });
+                });
+            }
             AccountCommand::Join { .. } | AccountCommand::Logout | AccountCommand::ExportIdentity { .. } | AccountCommand::ImportIdentity { .. } => {}
         }
     }
@@ -641,6 +650,28 @@ impl Account {
         }
         self.last_servers = Some((servers.clone(), dms.clone()));
         self.ctx.send(Event::Servers { account: self.ctx.id.clone(), servers, dms });
+    }
+}
+
+/// A DM with a user (the existing one, else a new one), or a room joined by alias or id.
+async fn start_chat(client: &Client, target: &str) -> Result<String, String> {
+    use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedUserId};
+    if target.starts_with('@') {
+        let user = OwnedUserId::try_from(target).map_err(|_| format!("{target} isn't a Matrix user id (@name:server)"))?;
+        if Some(user.as_ref()) == client.user_id() {
+            return Err("That's you.".into());
+        }
+        if let Some(room) = client.get_dm_room(&user) {
+            return Ok(room.room_id().to_string());
+        }
+        // check the user exists before making a room for them
+        client.account().fetch_user_profile_of(&user).await.map_err(|e| format!("{user}: {}", short_err(&e.to_string())))?;
+        let room = client.create_dm(&user).await.map_err(|e| short_err(&e.to_string()))?;
+        Ok(room.room_id().to_string())
+    } else {
+        let id = OwnedRoomOrAliasId::try_from(target).map_err(|_| format!("{target} isn't a room (#room:server or !id:server)"))?;
+        let room = client.join_room_by_id_or_alias(&id, &[]).await.map_err(|e| short_err(&e.to_string()))?;
+        Ok(room.room_id().to_string())
     }
 }
 

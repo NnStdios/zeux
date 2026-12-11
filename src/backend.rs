@@ -45,6 +45,8 @@ struct Net {
     real: bool,
     /// A login is under way: switch to the real profile when it works.
     switch_on_login: bool,
+    /// A chat the user started: open it once it shows up in the sidebar.
+    pending_open: Option<(String, String)>,
 }
 
 thread_local! {
@@ -109,6 +111,7 @@ pub fn start(app: &mut App) {
             dialog: None,
             real: false,
             switch_on_login: false,
+            pending_open: None,
         })
     });
     if saved > 0 {
@@ -235,11 +238,79 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
             }
             Event::E2ee { account, status, step } => e2ee_event(ui, &account, status, step),
+            Event::ChatReady { account, room } => {
+                let s = st(ui);
+                s.set_new_chat_busy(false);
+                s.set_show_new_chat(false);
+                with_net(|n| n.pending_open = Some((account, room)));
+                rebuild_needed = true;
+            }
+            Event::ChatFailed { error, .. } => {
+                let s = st(ui);
+                s.set_new_chat_busy(false);
+                s.set_new_chat_error(error.into());
+            }
         }
     }
     if rebuild_needed {
         rebuild(app, ui);
+        open_pending(app, ui);
     }
+}
+
+/// Opens the chat the user started, if the sidebar has it by now.
+fn open_pending(app: &mut App, ui: &AppWindow) {
+    let Some(key) = with_net(|n| n.pending_open.clone()).flatten() else { return };
+    if !is_real(app) {
+        return;
+    }
+    if let Some(i) = with_net(|n| n.dm_keys.iter().position(|k| *k == key)).flatten() {
+        with_net(|n| n.pending_open = None);
+        crate::open_dm(app, ui, i);
+        return;
+    }
+    for (wi, w) in app.profiles[0].workspaces.iter().enumerate() {
+        for (si, sd) in w.servers.iter().enumerate() {
+            if sd.server.id.split(SEP).next() != Some(key.0.as_str()) {
+                continue;
+            }
+            if let Some(ci) = sd.channels.iter().position(|c| c.id == key.1) {
+                with_net(|n| n.pending_open = None);
+                let s = st(ui);
+                app.ws = wi;
+                s.set_active_workspace(wi as i32);
+                s.set_active_kind(w.kind.into());
+                app.last_channel.insert((0, wi, si), ci);
+                select_server(app, ui, si);
+                return;
+            }
+        }
+    }
+}
+
+/// "+" by Direct messages.
+pub fn start_chat(app: &mut App, ui: &AppWindow, target: &str) {
+    let s = st(ui);
+    let target = target.trim();
+    if target.is_empty() {
+        return;
+    }
+    // the account of the open server, else the first Matrix account
+    let here = (is_real(app) && app.ws > 0)
+        .then(|| app.profiles[0].workspaces[app.ws].servers.get(app.server).and_then(|sd| sd.server.id.split(SEP).next().map(str::to_string)))
+        .flatten();
+    let account = with_net(|n| {
+        here.filter(|h| n.accounts.iter().any(|a| a.id == *h && a.protocol == "matrix"))
+            .or_else(|| n.accounts.iter().find(|a| a.protocol == "matrix").map(|a| a.id.clone()))
+    })
+    .flatten();
+    let Some(account) = account else {
+        s.set_new_chat_error("Add a Matrix account first (Settings → Accounts → + Matrix).".into());
+        return;
+    };
+    s.set_new_chat_error("".into());
+    s.set_new_chat_busy(true);
+    account_cmd(&account, AccountCommand::StartChat { target: target.to_string() });
 }
 
 fn toast(ui: &AppWindow, text: &str) {
@@ -434,6 +505,12 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         return;
     }
     let s = st(ui);
+    if s.get_show_account() {
+        let row = with_net(|n| n.dialog.as_ref().and_then(|d| n.accounts.iter().position(|a| a.id == *d).map(|i| ui_account(i, &n.accounts[i])))).flatten();
+        if let Some(row) = row {
+            s.set_account_shown(row);
+        }
+    }
     app.accounts.set_vec(app.profiles[0].accounts.clone());
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     if let Some(a) = with_net(|n| n.accounts.first().cloned()).flatten() {
@@ -757,7 +834,12 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
                 s.set_login_error("Enter your user name and password.".into());
                 return;
             }
-            LoginRequest::Matrix { homeserver: server.to_string(), user: user.to_string(), password: password.to_string(), recovery_key: extra.to_string() }
+            let user = login_user(user);
+            let homeserver = match clean_server(server) {
+                hs if hs.is_empty() => server_of_user(&user),
+                hs => hs,
+            };
+            LoginRequest::Matrix { homeserver, user, password: password.to_string(), recovery_key: extra.to_string() }
         }
         "mumble" => {
             if server.trim().is_empty() || user.trim().is_empty() {
@@ -777,6 +859,42 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
     s.set_login_busy(true);
     with_net(|n| n.switch_on_login = true);
     send(Command::Login(req));
+}
+
+/// `@name:server` or `name:server` → `server`; anything else → "".
+pub fn server_of_user(u: &str) -> String {
+    let u = u.trim().trim_start_matches('@');
+    match u.split_once(':') {
+        Some((name, server)) if !name.is_empty() && !server.trim().is_empty() && !server.contains(char::is_whitespace) => server.trim().to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The user name as the homeserver wants it: `@name:server` stays, `name:server` gets its
+/// `@`, a plain `name` is sent as is (the homeserver field says where).
+fn login_user(u: &str) -> String {
+    let u = u.trim();
+    if !u.starts_with('@') && !server_of_user(u).is_empty() { format!("@{u}") } else { u.to_string() }
+}
+
+/// `@name:server` from the two login fields: a plain name takes the homeserver's host.
+pub fn login_preview(user: &str, homeserver: &str) -> String {
+    let u = login_user(user);
+    if u.is_empty() || u.contains(char::is_whitespace) {
+        return String::new();
+    }
+    if !server_of_user(&u).is_empty() {
+        return u;
+    }
+    let hs = clean_server(homeserver);
+    let host = hs.split("://").last().unwrap_or("").split(['/', ':']).next().unwrap_or("");
+    if host.is_empty() { String::new() } else { format!("@{}:{host}", u.trim_start_matches('@')) }
+}
+
+/// "https://matrix.example.org/" → "matrix.example.org" style input is fine as is; only
+/// surrounding space and a trailing slash go.
+fn clean_server(s: &str) -> String {
+    s.trim().trim_end_matches('/').to_string()
 }
 
 /// "host", "host:port", "mumble://host:port/…" → (host, port).
@@ -972,6 +1090,10 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             }
         }
         "account" => account_open(app, ui, v.parse().unwrap_or(0)),
+        "startchat" => start_chat(app, ui, v),
+        "send" => {
+            send_message(app, ui, v);
+        }
         "addaccount" => {
             s.set_add_account_protocol(if v.is_empty() { "matrix".into() } else { v.into() });
             s.set_show_add_account(true);
@@ -1001,6 +1123,20 @@ mod tests {
         assert_eq!(split_host("voice.example.net"), ("voice.example.net".into(), 64738));
         assert_eq!(split_host("voice.example.net:1234"), ("voice.example.net".into(), 1234));
         assert_eq!(split_host("mumble://h.net:99/Lobby"), ("h.net".into(), 99));
+    }
+
+    #[test]
+    fn user_names() {
+        assert_eq!(server_of_user("@agent:nnstdios.com"), "nnstdios.com");
+        assert_eq!(server_of_user("agent:nnstdios.com"), "nnstdios.com");
+        assert_eq!(server_of_user("agent"), "");
+        assert_eq!(server_of_user("@agent:"), "");
+        assert_eq!(login_user("agent:nnstdios.com"), "@agent:nnstdios.com");
+        assert_eq!(login_user(" agent "), "agent");
+        assert_eq!(login_user("@agent:x.org"), "@agent:x.org");
+        assert_eq!(login_preview("agent", "https://nnstdios.com/"), "@agent:nnstdios.com");
+        assert_eq!(login_preview("agent:x.org", ""), "@agent:x.org");
+        assert_eq!(login_preview("agent", ""), "");
     }
 
     #[test]

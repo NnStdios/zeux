@@ -1718,6 +1718,9 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, i as usize)));
     s.on_account_action(|a, t| backend::account_action(&a, &t));
     s.on_pick_file(|save, name| backend::pick_file(save, &name).into());
+    s.on_start_chat(|t| with_app(|app, ui| backend::start_chat(app, ui, &t)));
+    s.on_login_server_of(|u| backend::server_of_user(&u).into());
+    s.on_login_preview(|u, hs| backend::login_preview(&u, &hs).into());
     s.on_add_account(|protocol, handle| {
         with_app(|app, ui| {
             let handle = if handle.is_empty() {
