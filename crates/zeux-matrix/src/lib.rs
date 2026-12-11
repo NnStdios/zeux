@@ -22,6 +22,7 @@ use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode};
+use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::store::RoomLoadSettings;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
@@ -306,10 +307,16 @@ impl Account {
             tokio::select! {
                 r = sync.next() => {
                     match r {
-                        Some(Ok(_)) => {
+                        Some(Ok(resp)) => {
                             failures = 0;
                             self.set_status(Status::Connected);
                             self.publish_rooms().await;
+                            // someone came online, went away or set a status: the open room's list
+                            if !resp.presence.is_empty() {
+                                if let Some(r) = self.open.as_ref().and_then(|o| self.client.get_room(&o.room)) {
+                                    self.publish_members(&r).await;
+                                }
+                            }
                             if first {
                                 first = false;
                                 let (c, tx, onboarding) = (self.client.clone(), fetched_tx.clone(), self.onboarding);
@@ -867,9 +874,30 @@ impl Account {
                     matrix_sdk::ruma::events::room::power_levels::UserPowerLevel::Int(i) => i64::from(i),
                     _ => 0,
                 };
-                (pl, MemberInfo { id: m.user_id().to_string(), name: m.name().to_string(), admin: pl >= 50 })
+                (pl, MemberInfo { id: m.user_id().to_string(), name: m.name().to_string(), admin: pl >= 50, presence: String::new(), status: String::new() })
             })
             .collect();
+        // presence, as the server last sent it (some servers don't send any)
+        let ids: Vec<OwnedUserId> = members.iter().map(|m| m.user_id().to_owned()).collect();
+        if let Ok(evs) = self.client.state_store().get_presence_events(&ids).await {
+            let mut by: HashMap<String, (String, String)> = HashMap::new();
+            for ev in evs.iter().filter_map(|r| r.deserialize().ok()) {
+                let c = &ev.content;
+                let p = match c.presence {
+                    PresenceState::Online if c.currently_active != Some(false) => "online",
+                    PresenceState::Online | PresenceState::Unavailable => "idle",
+                    PresenceState::Offline => "offline",
+                    _ => "",
+                };
+                by.insert(ev.sender.to_string(), (p.to_string(), c.status_msg.clone().unwrap_or_default().trim().to_string()));
+            }
+            for (_, m) in &mut v {
+                if let Some((p, s)) = by.remove(&m.id) {
+                    m.presence = p;
+                    m.status = s;
+                }
+            }
+        }
         v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
         v.truncate(500);
         self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect() });

@@ -232,6 +232,10 @@ pub struct MemberInfo {
     pub id: String,
     pub name: String,
     pub admin: bool,
+    /// "online", "idle", "offline", or "" when the server doesn't say
+    pub presence: String,
+    /// what they set as their status, if anything
+    pub status: String,
 }
 
 #[derive(Clone, Debug)]

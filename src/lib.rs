@@ -481,6 +481,8 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     features::refresh_dms(app, ui);
     set_messages(app, ui, msgs);
     backend::open_dm(app, ui);
+    // who's in it, if already known (else when the account says)
+    features::refresh_members(app, ui);
 }
 
 /// Keeps what was typed in the chat being left and puts back what was typed in `key` before.

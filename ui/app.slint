@@ -329,7 +329,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 if !root.home-overview && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
-                if AppState.show-members && !root.home && !AppState.server-home: MembersPanel { }
+                if AppState.show-members && (root.home ? !root.home-overview && AppState.members.length > 0 : !AppState.server-home): MembersPanel { }
             }
             }
         }

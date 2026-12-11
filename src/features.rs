@@ -414,10 +414,15 @@ pub fn refresh_dms(app: &mut App, ui: &AppWindow) {
 /// The member list of the open server, filtered by the members pane's `/` filter.
 pub fn refresh_members(app: &App, ui: &AppWindow) {
     let s = st(ui);
-    if app.ws == 0 {
-        return;
-    }
-    let all = &app.prof().workspaces[app.ws].servers[app.server].members;
+    // a DM's members (with their presence and status) come from the account
+    let dm;
+    let all = if app.ws == 0 {
+        dm = crate::backend::open_members(app).unwrap_or_default();
+        s.set_member_count(dm.len() as i32);
+        &dm
+    } else {
+        &app.prof().workspaces[app.ws].servers[app.server].members
+    };
     let q = s.get_member_filter().to_lowercase();
     if q.is_empty() {
         s.set_members(model(all.clone()));

@@ -1606,6 +1606,12 @@ pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {
 }
 
 /// The chat on screen: (account, room).
+/// The open chat's members, as the account last listed them.
+pub fn open_members(app: &App) -> Option<Vec<Member>> {
+    let key = open_key(app)?;
+    with_net(|n| n.members.get(&key).cloned()).flatten()
+}
+
 fn open_key(app: &App) -> Option<(String, String)> {
     if !is_real(app) {
         return None;
@@ -1704,20 +1710,31 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine)
 }
 
-fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, members: Vec<core::MemberInfo>) {
-    let admins = members.iter().filter(|m| m.admin).count();
-    let rest = members.len() - admins;
-    let mut seen_admin = false;
-    let mut seen_rest = false;
+/// Admins first, then who's online (or away), then those the server says nothing about,
+/// then who's offline; each group keeps the backend's order.
+fn member_group(m: &core::MemberInfo) -> usize {
+    match (m.admin, m.presence.as_str()) {
+        (true, _) => 0,
+        (_, "online" | "idle") => 1,
+        (_, "") => 2,
+        _ => 3,
+    }
+}
+
+fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut members: Vec<core::MemberInfo>) {
+    members.sort_by_key(member_group);
+    let mut counts = [0usize; 4];
+    for m in &members {
+        counts[member_group(m)] += 1;
+    }
+    let mut last = usize::MAX;
     let v: Vec<Member> = members
         .iter()
         .map(|m| {
-            let section = if m.admin && !seen_admin {
-                seen_admin = true;
-                format!("ADMINS — {admins}")
-            } else if !m.admin && !seen_rest {
-                seen_rest = true;
-                format!("MEMBERS — {rest}")
+            let g = member_group(m);
+            let section = if g != last {
+                last = g;
+                format!("{} — {}", ["ADMINS", "ONLINE", "MEMBERS", "OFFLINE"][g], counts[g])
             } else {
                 String::new()
             };
@@ -1726,15 +1743,26 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, members:
                 initials: initials(&m.name),
                 color: person_color(&m.id),
                 role_color: if m.admin { c(0x56d8f5) } else { Color::from_argb_u8(0, 0, 0, 0) },
-                status: "online".into(),
-                activity: if m.name != m.id { m.id.clone().into() } else { "".into() },
+                status: m.presence.clone().into(),
+                // their status message; without one, their address (when the name hides it)
+                activity: if !m.status.is_empty() {
+                    m.status.clone().into()
+                } else if m.name != m.id {
+                    m.id.clone().into()
+                } else {
+                    "".into()
+                },
                 section: section.into(),
                 protocol: "matrix".into(),
             }
         })
         .collect();
     with_net(|n| n.members.insert((account.to_string(), room.to_string()), v.clone()));
-    if open_key(app).as_ref().map(|k| (k.0.as_str(), k.1.as_str())) != Some((account, room)) || app.ws == 0 {
+    if open_key(app).as_ref().map(|k| (k.0.as_str(), k.1.as_str())) != Some((account, room)) {
+        return;
+    }
+    if app.ws == 0 {
+        crate::features::refresh_members(app, ui);
         return;
     }
     let (ws, sv) = (app.ws, app.server);
