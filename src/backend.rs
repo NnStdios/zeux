@@ -9,7 +9,7 @@
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
-use zeux_core::{self as core, AccountCommand, AccountInfo, Command, E2eeAction, E2eeStep, Event, LoginRequest, MediaKind, MsgKind};
+use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, MediaKind, MsgKind};
 
 /// Separates the account id from the server id in `Server.id`.
 const SEP: char = '\u{1f}';
@@ -72,6 +72,8 @@ struct Pics {
     order: VecDeque<String>,
     bytes: usize,
     blurs: HashMap<String, Image>,
+    /// Attachments that came without a size: sized by their picture once it's here.
+    no_size: HashSet<String>,
     asked: HashSet<String>,
     /// couldn't be had or shown: a file card instead
     failed: HashSet<String>,
@@ -376,9 +378,14 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             }
             Event::Media { event, full, picture, animation, error, .. } => media_in(app, ui, &event, full, picture, animation, &error),
             Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
-            Event::Saved { text, .. } => {
+            Event::Saved { text, path, then, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
+                }
+                match then {
+                    AfterSave::Copy => copy_file(ui, &path),
+                    AfterSave::Play => crate::player::play_file(ui, &path),
+                    _ => {}
                 }
             }
         }
@@ -781,7 +788,15 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
     x.file_name = "".into();
     x.file_size = "".into();
     x.has_image = true;
-    let (w, h) = fit(md.kind, md.width, md.height);
+    let (mut w0, mut h0) = (md.width, md.height);
+    if w0 == 0 || h0 == 0 {
+        // no size in the event: the picture's, once it's here (else a guess, wide for videos)
+        pics.no_size.insert(m.id.clone());
+        if let Some(img) = pics.thumbs.get(&m.id) {
+            (w0, h0) = (img.size().width, img.size().height);
+        }
+    }
+    let (w, h) = fit(md.kind, w0, h0);
     x.image_w = w;
     x.image_h = h;
     x.placeholder_1 = c(0x2a3140);
@@ -913,6 +928,7 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         }
     });
     let names = with_net(|n| n.pics.names.get(event).cloned()).flatten().unwrap_or_default();
+    let no_size = with_net(|n| n.pics.no_size.contains(event)).unwrap_or(false);
     for i in 0..app.messages.row_count() {
         let Some(mut m) = app.messages.row_data(i) else { continue };
         if m.id.as_str() != event {
@@ -922,6 +938,14 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             Some(im) => {
                 m.image = im.clone();
                 m.image_ready = true;
+                if no_size {
+                    let kind = match m.media_kind.as_str() {
+                        "video" => MediaKind::Video,
+                        "sticker" => MediaKind::Sticker,
+                        _ => MediaKind::Image,
+                    };
+                    (m.image_w, m.image_h) = fit(kind, im.size().width, im.size().height);
+                }
                 if let Some((f, ms)) = &anim {
                     m.frames = f.clone();
                     m.frame_ms = *ms;
@@ -1009,9 +1033,10 @@ fn safe_name(name: &str) -> String {
     if n.is_empty() { "attachment".into() } else { n }
 }
 
-/// A message's attachment: saved where the user picks (`open` false), or opened with the
-/// system's app (videos, audio). `true`: handled.
-pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, open: bool) -> bool {
+/// A message's attachment: saved where the user picks (`Toast`), or fetched into the cache
+/// and then opened with the system's app, copied or played. `true`: handled.
+pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> bool {
+    let open = then != AfterSave::Toast;
     let Some((account, room)) = open_key(app) else { return false };
     let Some(m) = app.messages.row_data(mi) else { return true };
     if m.media_kind.is_empty() {
@@ -1029,18 +1054,66 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, open: bool) -> bool 
     if path.is_empty() {
         return true;
     }
-    if open {
-        toast(ui, "Opening…");
+    // already fetched once: no need to download it again
+    if open && std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) && then != AfterSave::Open {
+        match then {
+            AfterSave::Copy => copy_file(ui, &path),
+            _ => crate::player::play_file(ui, &path),
+        }
+        return true;
     }
-    account_cmd(&account, AccountCommand::SaveMedia { room, event: m.id.to_string(), path, open });
+    match then {
+        AfterSave::Open | AfterSave::Play => toast(ui, "Opening…"),
+        AfterSave::Copy => toast(ui, "Copying…"),
+        AfterSave::Toast => {}
+    }
+    account_cmd(&account, AccountCommand::SaveMedia { room, event: m.id.to_string(), path, then });
     true
+}
+
+/// A fetched attachment onto the clipboard: a picture as a picture (it pastes anywhere),
+/// anything else as the file itself.
+fn copy_file(ui: &AppWindow, path: &str) {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let is_picture = core::media::sniff(&bytes).is_some_and(core::media::can_decode);
+    let r = if is_picture {
+        match core::media::decode(&bytes, 8192) {
+            Ok(p) => {
+                let img = arboard::ImageData { width: p.width as usize, height: p.height as usize, bytes: p.rgba.to_vec().into() };
+                crate::features::clipboard(|c| c.set_image(img)).map(|_| "Image copied")
+            }
+            Err(_) => crate::features::clipboard(|c| c.set().file_list(&[path])).map(|_| "File copied"),
+        }
+    } else {
+        crate::features::clipboard(|c| c.set().file_list(&[path])).map(|_| "File copied")
+    };
+    match r {
+        Ok(t) => toast(ui, t),
+        Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
+    }
+}
+
+/// A link to a message that opens in any Matrix app (matrix.to), or a link embed's address.
+pub fn copy_link(app: &mut App, ui: &AppWindow, mi: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let link = if !m.embed_url.is_empty() && m.media_kind.is_empty() {
+        m.embed_url.to_string()
+    } else {
+        let Some((account, room)) = open_key(app) else { return };
+        let via = account.rsplit_once(':').map(|x| x.1.to_string()).unwrap_or_default();
+        format!("https://matrix.to/#/{room}/{}?via={via}", m.id)
+    };
+    match crate::features::clipboard(|c| c.set_text(link)) {
+        Ok(()) => toast(ui, "Link copied"),
+        Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
+    }
 }
 
 /// The viewer's Save: the original file of the picture on screen. `true`: handled.
 pub fn save_viewer_original(app: &mut App, ui: &AppWindow) -> bool {
     let Some(id) = with_net(|n| n.pics.viewer.clone()).flatten() else { return false };
     let Some(i) = (0..app.messages.row_count()).find(|&i| app.messages.row_data(i).is_some_and(|m| m.id.as_str() == id)) else { return false };
-    save_media(app, ui, i, false)
+    save_media(app, ui, i, AfterSave::Toast)
 }
 
 /// Files picked with the system's dialog (several at once).

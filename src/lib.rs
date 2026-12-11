@@ -14,6 +14,7 @@ mod images;
 pub mod launch;
 mod material;
 mod mock;
+mod player;
 mod prefs;
 mod recent;
 mod splash;
@@ -1782,16 +1783,24 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_open_link(|url| backend::open_link(&url));
     s.on_save_media(|i| {
         with_app(|app, ui| {
-            if !backend::save_media(app, ui, i.max(0) as usize, false) {
+            if !backend::save_media(app, ui, i.max(0) as usize, zeux_core::AfterSave::Toast) {
                 features::toast(ui, "That's a demo file");
             }
         })
     });
     s.on_open_media(|i| {
         with_app(|app, ui| {
-            backend::save_media(app, ui, i.max(0) as usize, true);
+            backend::save_media(app, ui, i.max(0) as usize, zeux_core::AfterSave::Play);
         })
     });
+    s.on_copy_media(|i| {
+        with_app(|app, ui| {
+            if !backend::save_media(app, ui, i.max(0) as usize, zeux_core::AfterSave::Copy) {
+                features::toast(ui, "That's a demo file");
+            }
+        })
+    });
+    s.on_copy_link(|i| with_app(|app, ui| backend::copy_link(app, ui, i.max(0) as usize)));
     s.on_login_server_of(|u| backend::server_of_user(&u).into());
     s.on_login_preview(|u, hs| backend::login_preview(&u, &hs).into());
     s.on_add_account(|protocol, handle| {

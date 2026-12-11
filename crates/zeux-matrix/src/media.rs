@@ -34,8 +34,9 @@ pub fn info_of(c: &Content) -> Option<MediaInfo> {
             Some(MediaInfo {
                 kind: MediaKind::Image,
                 mime: inf.and_then(|x| x.mimetype.clone()).unwrap_or_default(),
-                width: uint(inf.and_then(|x| x.width)),
-                height: uint(inf.and_then(|x| x.height)),
+                // some clients only size the thumbnail: same shape
+                width: uint(inf.and_then(|x| x.width.or(x.thumbnail_info.as_ref().and_then(|t| t.width)))),
+                height: uint(inf.and_then(|x| x.height.or(x.thumbnail_info.as_ref().and_then(|t| t.height)))),
                 duration_ms: 0,
                 blurhash: inf.and_then(|x| x.blurhash.clone()).unwrap_or_default(),
                 has_picture: true,
@@ -46,8 +47,8 @@ pub fn info_of(c: &Content) -> Option<MediaInfo> {
             Some(MediaInfo {
                 kind: MediaKind::Video,
                 mime: inf.and_then(|x| x.mimetype.clone()).unwrap_or_default(),
-                width: uint(inf.and_then(|x| x.width)),
-                height: uint(inf.and_then(|x| x.height)),
+                width: uint(inf.and_then(|x| x.width.or(x.thumbnail_info.as_ref().and_then(|t| t.width)))),
+                height: uint(inf.and_then(|x| x.height.or(x.thumbnail_info.as_ref().and_then(|t| t.height)))),
                 duration_ms: inf.and_then(|x| x.duration).map(|d| d.as_millis() as u64).unwrap_or(0),
                 blurhash: inf.and_then(|x| x.blurhash.clone()).unwrap_or_default(),
                 has_picture: inf.is_some_and(|x| x.thumbnail_source.is_some()),

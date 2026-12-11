@@ -479,7 +479,7 @@ thread_local! {
 /// The app's one clipboard, kept for its whole life: on Linux what was copied is served by it,
 /// so a clipboard dropped right after copying took the copy with it (pasting got nothing, only a
 /// clipboard manager's history had it).
-fn clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>) -> Result<R, arboard::Error> {
+pub(crate) fn clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>) -> Result<R, arboard::Error> {
     CLIPBOARD.with(|c| {
         let mut c = c.borrow_mut();
         if c.is_none() {

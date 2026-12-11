@@ -471,22 +471,26 @@ impl Account {
                     ev.send(Event::Media { account: id, event, full, picture, animation, error });
                 });
             }
-            AccountCommand::SaveMedia { room, event, path, open } => {
+            AccountCommand::SaveMedia { room, event, path, then } => {
                 let Some(c) = self.content_of(&room, &event) else {
                     self.ctx.notice("Open the room again to save that");
                     return;
                 };
                 let (client, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
                 tokio::spawn(async move {
-                    let text = match media::save(&client, &c, &path).await {
-                        Ok(()) if open => match open_file(&path) {
-                            Ok(()) => String::new(),
-                            Err(e) => format!("Saved to {path}, but couldn't open it: {e}"),
+                    let (text, ok) = match media::save(&client, &c, &path).await {
+                        Ok(()) => match then {
+                            AfterSave::Open => match open_file(&path) {
+                                Ok(()) => (String::new(), true),
+                                Err(e) => (format!("Saved to {path}, but couldn't open it: {e}"), true),
+                            },
+                            AfterSave::Toast => (format!("Saved to {path}"), true),
+                            AfterSave::Copy | AfterSave::Play => (String::new(), true),
                         },
-                        Ok(()) => format!("Saved to {path}"),
-                        Err(e) => format!("Couldn't download it: {}", short_err(&e)),
+                        Err(e) => (format!("Couldn't download it: {}", short_err(&e)), false),
                     };
-                    ev.send(Event::Saved { account: id, text });
+                    let then = if ok { then } else { AfterSave::Toast };
+                    ev.send(Event::Saved { account: id, text, path, then });
                 });
             }
             AccountCommand::SendFile { room, path, reply_to } => {

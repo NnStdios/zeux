@@ -240,7 +240,7 @@ pub enum Event {
     /// the size the timeline shows). `None`: it couldn't be had (`error` says why).
     Media { account: String, event: String, full: bool, picture: Option<media::Picture>, animation: Option<media::Animation>, error: String },
     /// An attachment was saved to a file or opened (or that failed).
-    Saved { account: String, text: String },
+    Saved { account: String, text: String, path: String, then: AfterSave },
     /// A link's preview (`None`: the page has none).
     Preview { account: String, url: String, preview: Option<LinkPreview> },
 }
@@ -253,6 +253,19 @@ pub struct E2eeStatus {
     pub recovery: bool,
     /// The account has a cross-signing identity at all.
     pub identity: bool,
+}
+
+/// What happens to a downloaded attachment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterSave {
+    /// "Saved to …"
+    Toast,
+    /// The system's app opens it.
+    Open,
+    /// It goes on the clipboard (a picture as a picture, anything else as a file).
+    Copy,
+    /// Zeux's own player plays it.
+    Play,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -323,7 +336,7 @@ pub enum AccountCommand {
     /// The picture of an event's attachment, at most `max_side` pixels on its longer side.
     Media { room: String, event: String, full: bool, max_side: u32 },
     /// Download an event's attachment to `path` (`open`: then open it with the system's app).
-    SaveMedia { room: String, event: String, path: String, open: bool },
+    SaveMedia { room: String, event: String, path: String, then: AfterSave },
     /// Upload a file to a room (as an image, video, audio or file, by what it is).
     SendFile { room: String, path: String, reply_to: Option<String> },
     /// A link's preview, fetched by the server (Matrix: the homeserver's URL previews).

@@ -617,6 +617,10 @@ export global AppState {
     // a message's attachment: save it where you pick, or open it with the system's app (videos)
     callback save-media(int);
     callback open-media(int);
+    // the attachment onto the clipboard (a picture as a picture, else the file)
+    callback copy-media(int);
+    // a matrix.to link to the message (or a link embed's address)
+    callback copy-link(int);
     // the composer's +: pick files to send (they wait above the box until Enter)
     callback attach();
     in-out property <[PendingFile]> pending-files;
