@@ -19,6 +19,7 @@ use matrix_sdk::config::SyncSettings;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation};
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
 use matrix_sdk::store::RoomLoadSettings;
 use matrix_sdk::encryption::recovery::RecoveryState;
@@ -222,6 +223,8 @@ struct Account {
     status: Status,
     open: Option<Open>,
     last_servers: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
+    /// Rooms already checked by `repair_dms`.
+    dm_checked: HashSet<OwnedRoomId>,
     /// just signed in: walk the user through encryption after the first sync
     onboarding: bool,
     verify: Option<mpsc::UnboundedSender<e2ee::VerifyCmd>>,
@@ -236,7 +239,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())) }
+        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())) }
     }
 
     fn announce(&self) {
@@ -804,7 +807,36 @@ impl Account {
         self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect() });
     }
 
+    /// Some clients (Commet among them) accept a DM invite without adding the room to
+    /// the account's `m.direct` list, so every client then shows the DM as a group.
+    /// The invite said it was a DM: our join event keeps it in `unsigned.prev_content`.
+    /// Each room is checked once per run; only rooms whose invite had `is_direct` change.
+    async fn repair_dms(&mut self) {
+        let Some(me) = self.client.user_id().map(|u| u.to_owned()) else { return };
+        for room in self.client.joined_rooms() {
+            if !self.dm_checked.insert(room.room_id().to_owned()) || room.is_space() || room.is_direct().await.unwrap_or(true) {
+                continue;
+            }
+            let Ok(Some(raw)) = room.get_state_event(StateEventType::RoomMember, me.as_str()).await else { continue };
+            let json = match &raw {
+                matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(r) => r.json().get().to_string(),
+                matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Stripped(r) => r.json().get().to_string(),
+            };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) else { continue };
+            let prev = val.pointer("/unsigned/prev_content");
+            let was_dm_invite = prev.and_then(|p| p.get("membership")).and_then(|m| m.as_str()) == Some("invite")
+                && prev.and_then(|p| p.get("is_direct")).and_then(|d| d.as_bool()) == Some(true);
+            if was_dm_invite {
+                if let Err(e) = room.set_is_direct(true).await {
+                    eprintln!("zeux-matrix: couldn't mark {} as a DM: {e}", room.room_id());
+                    self.dm_checked.remove(room.room_id()); // try again next time
+                }
+            }
+        }
+    }
+
     async fn publish_rooms(&mut self) {
+        self.repair_dms().await;
         let (servers, dms) = rooms_snapshot(&self.client).await;
         if self.last_servers.as_ref().is_some_and(|(s, d)| *s == servers && *d == dms) {
             return;
