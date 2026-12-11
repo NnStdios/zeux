@@ -11,7 +11,9 @@
 //!   one) toward where that corner should be. Corners facing the way it travels lead and take
 //!   `anim × (1 − trail)`, the ones behind take the full `anim`, the two in between the middle.
 //!   So the caret stretches into a quad as it moves and squashes back as the tail lands.
-//!   Short moves (typing, `h` / `l`: up to two characters on one line) take `short` instead.
+//!   Short moves take `short` instead: up to two characters along the same line, measured from
+//!   where the caret is drawn now as well as from where it was headed (a new line can arrive as
+//!   two reports, down and then two characters left, and must still look like one long move).
 //! - Effects (Neovide's VFX): particles thrown off along the way (railgun, torpedo, pixie dust),
 //!   a ring where it lands (ripple, sonic boom), or the stretch drawn as an outline (wireframe).
 //!
@@ -299,7 +301,7 @@ fn target(ui: &AppWindow, id: i32, t: V, ts: V, char_w: f32) {
         }
         let jump = t.sub(from);
         // a short move with its own time; otherwise it moves like any other
-        let short = st.short_override && jump.y.abs() < 0.5 && jump.x.abs() <= 2.001 * s.char_w;
+        let short = st.short_override && is_short(&s, from);
         if short && st.short <= 0.0 {
             s.snap();
             return;
@@ -328,6 +330,16 @@ fn target(ui: &AppWindow, id: i32, t: V, ts: V, char_w: f32) {
         s.moving = true;
     });
     tick(ui);
+}
+
+/// The move to `s.t` (from the last goal, `from`) is a short one: at most two characters along
+/// the same line, both from that goal and from where the caret is drawn right now (it may still
+/// be on its way somewhere else, a line up say).
+fn is_short(s: &State, from: V) -> bool {
+    let jump = s.t.sub(from);
+    let gap = s.t.add(s.ts.mul(0.5)).sub(s.center());
+    let cw = s.char_w;
+    jump.y.abs() < 0.5 && jump.x.abs() <= 2.001 * cw && gap.y.abs() < (s.ts.y * 0.5).max(1.0) && gap.x.abs() <= 3.001 * cw
 }
 
 /// Points every corner's spring at its new goal. Corners facing the way it goes lead (short),
@@ -690,7 +702,7 @@ mod tests {
         let mut s = State { owner: 1, t: from, ts: V::new(9.0, 18.0), char_w: 9.0, ..Default::default() };
         s.snap();
         s.t = to;
-        let short = st.short_override && (to.y - from.y).abs() < 0.5 && (to.x - from.x).abs() <= 2.001 * s.char_w;
+        let short = st.short_override && is_short(&s, from);
         aim(&mut s, st, short);
         s.moving = true;
         s
@@ -779,6 +791,23 @@ mod tests {
         // trail 1.0: the right edge is already there, the left edge lags far behind
         assert!(s.corners[1].pos.x > 395.0, "{:?}", s.corners);
         assert!(s.corners[0].pos.x < 300.0, "{:?}", s.corners);
+    }
+
+    #[test]
+    fn a_new_line_in_two_reports_is_still_a_long_move() {
+        let st = st();
+        // down a line first (the caret starts on its way), then two characters back to the start
+        let mut s = moved(&st, V::new(18.0, 0.0), V::new(18.0, 20.0));
+        run(&mut s, &st, 1.0 / 120.0);
+        let from = s.t;
+        s.t = V::new(0.0, 20.0);
+        assert!(!is_short(&s, from), "the caret is still a line away: {:?}", s.center());
+        // once it is there, the same two characters are a short move
+        run(&mut s, &st, 0.5);
+        s.t = from;
+        s.snap();
+        s.t = V::new(0.0, 20.0);
+        assert!(is_short(&s, from));
     }
 
     #[test]

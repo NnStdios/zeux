@@ -42,6 +42,9 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `selection` | color | Selected text, with alpha (`"#56d8f559"`); default: the accent at 38 %. |
 | `scrim` | color | The dimming behind modal popovers, with alpha. |
 | `text`, `text_muted`, `text_faint` | color | Text, secondary text, hints. |
+| `text_shadow` | color | A soft shadow 1 px under message text, with alpha (`"#00000059"`). Leave it out (or alpha 0) for none. |
+| `text_glow` | color | A faint glow around the letters of message text, with alpha (`"#ffffff0d"`). Leave it out for none. |
+| `text_glow_size` | number | How far the glow reaches, px (0.5–6, default 1.5). |
 | `accent`, `accent_2` | color | Main accent (focus, buttons, links) and the second one. |
 | `shadow` | color | Popover shadows. |
 | `danger`, `warning`, `success`, `idle` | color | Errors, mentions, online, idle. |

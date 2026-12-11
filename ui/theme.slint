@@ -79,6 +79,12 @@ export global Theme {
     in-out property <color> text: #eef1f8;
     in-out property <color> text-muted: #a4adc3;
     in-out property <color> text-faint: #69728c;
+    // under message text: a soft shadow 1px down (alpha 0: off), and a faint glow around
+    // the letters (an outline in this color, `text-glow-size` wide; alpha 0: off). Both keep
+    // text readable on light and dark glass alike.
+    in-out property <color> text-shadow: transparent;
+    in-out property <color> text-glow: transparent;
+    in-out property <length> text-glow-size: 1.5px;
     out property <color> hover: text.with-alpha(0.055);
     out property <color> hover-strong: text.with-alpha(0.10);
     out property <color> divider: text.with-alpha(0.08);
@@ -212,7 +218,7 @@ export global Caret {
     // how strong the glow is (0..1), how far it reaches, how fast it fades (an exponent)
     in-out property <float> glow-strength: 0.8;
     in-out property <length> glow-size: 10px;
-    in-out property <float> glow-falloff: 1;
+    in-out property <float> glow-falloff: 2;
     // the caret's own color, or glow-color
     in-out property <bool> glow-use-caret: true;
     in-out property <color> glow-color: #56d8f5;
@@ -253,6 +259,9 @@ export global Caret {
     in-out property <float> vfx-curl: 1.0;
     // an outline instead of the caret while Zeux isn't the focused window (and no blinking)
     in-out property <bool> unfocused-outline: true;
+    // a block caret goes see-through while a held key moves it (h / l over a word): the letters
+    // it passes stay readable, and it turns solid again once it stops
+    in-out property <bool> glide: true;
 }
 
 // a spot of glow along the caret's trail while it moves (src/caret.rs)

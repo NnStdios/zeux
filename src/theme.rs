@@ -44,6 +44,11 @@ pub struct ThemeSpec {
     pub text: Option<String>,
     pub text_muted: Option<String>,
     pub text_faint: Option<String>,
+    /// A soft shadow under message text, with alpha (`#00000080`; none: off), and a faint glow
+    /// around its letters (`#ffffff14`; none: off) that reaches `text_glow_size` px.
+    pub text_shadow: Option<String>,
+    pub text_glow: Option<String>,
+    pub text_glow_size: Option<f32>,
     pub accent: Option<String>,
     pub accent_2: Option<String>,
     pub shadow: Option<String>,
@@ -91,17 +96,19 @@ pub fn builtin() -> Vec<ThemeSpec> {
             aurora = ["#3b4b6e", "#4a4470", "#2d5a66"]
             aurora_strength = 0.16
             window_alpha = 0.2
-            glass_alpha = 0.05
-            glass_border = "#ffffff15"
-            sheen = "#ffffff07"
+            glass_alpha = 0.06
+            glass_border = "#ffffff1c"
+            sheen = "#ffffff0a"
             popup = "#1b1e25"
             popup_style = "xray"
             popup_alpha = 0
             rounding_power = 2.5
             radius = 20
-            text = "#eceef3"
-            text_muted = "#a3a9b6"
-            text_faint = "#6c7281"
+            text = "#f4f6fa"
+            text_muted = "#c3c9d4"
+            text_faint = "#959cab"
+            text_shadow = "#00000059"
+            text_glow = "#ffffff0d"
             accent = "#6cc4f0"
             accent_2 = "#9a8cff""##),
         t(r##"name = "Glacier Glass"
@@ -293,6 +300,9 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("text = {}", hx(t.get_text())),
         format!("text_muted = {}", hx(t.get_text_muted())),
         format!("text_faint = {}", hx(t.get_text_faint())),
+        format!("text_shadow = {}", hx(t.get_text_shadow())),
+        format!("text_glow = {}", hx(t.get_text_glow())),
+        format!("text_glow_size = {}", f(t.get_text_glow_size())),
         format!("accent = {}", hx(t.get_accent())),
         format!("accent_2 = {}", hx(t.get_accent_2())),
         format!("shadow = {}", hx(t.get_shadow())),
@@ -354,6 +364,10 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     t.set_text(pick(&spec.text, "#eef1f8", "#0f172a"));
     t.set_text_muted(pick(&spec.text_muted, "#a4adc3", "#475569"));
     t.set_text_faint(pick(&spec.text_faint, "#69728c", "#7b8598"));
+    let none = Color::from_argb_u8(0, 0, 0, 0);
+    t.set_text_shadow(spec.text_shadow.as_deref().and_then(hex).unwrap_or(none));
+    t.set_text_glow(spec.text_glow.as_deref().and_then(hex).unwrap_or(none));
+    t.set_text_glow_size(spec.text_glow_size.unwrap_or(1.5).clamp(0.5, 6.0));
     t.set_shadow(pick(&spec.shadow, "#00000088", "#0f172a33"));
     let accent = pick(&spec.accent, "#56d8f5", "#0e8fb0");
     t.set_accent(accent);

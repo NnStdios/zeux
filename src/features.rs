@@ -772,6 +772,7 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         vfx_phase: k.get_vfx_phase(),
         vfx_curl: k.get_vfx_curl(),
         unfocused_outline: k.get_unfocused_outline(),
+        glide: k.get_glide(),
     }
 }
 
@@ -858,6 +859,7 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_vfx_phase(c.vfx_phase);
     k.set_vfx_curl(c.vfx_curl);
     k.set_unfocused_outline(c.unfocused_outline);
+    k.set_glide(c.glide);
 }
 
 /// Applies a theme, then puts back what the user set over it (and the font, unless the theme
@@ -866,7 +868,7 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     let t = ui.global::<Theme>();
     let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
-    let keep3 = (t.get_selection_custom(), t.get_selection_color());
+    let keep3 = (t.get_selection_custom(), t.get_selection_color(), t.get_text_shadow(), t.get_text_glow());
     let size = t.get_font_size();
     theme::apply(ui, spec);
     let o = |k: &str| app.x.overrides.contains(k);
@@ -901,6 +903,12 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     if o("selection") {
         t.set_selection_custom(keep3.0);
         t.set_selection_color(keep3.1);
+    }
+    if o("text_shadow") {
+        t.set_text_shadow(keep3.2);
+    }
+    if o("text_glow") {
+        t.set_text_glow(keep3.3);
     }
     // a theme that names a font puts it first in the list
     if let Some(f) = spec.font.as_deref() {
@@ -1043,6 +1051,9 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
             "accent".into()
         }
     });
+    let hexa = |c: slint::Color| format!("#{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), c.alpha());
+    th.text_shadow = o("text_shadow").then(|| hexa(t.get_text_shadow()));
+    th.text_glow = o("text_glow").then(|| hexa(t.get_text_glow()));
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.translucent = Some(t.get_translucent());
@@ -1130,6 +1141,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
             ("selection", th.selection.is_some()),
+            ("text_shadow", th.text_shadow.is_some()),
+            ("text_glow", th.text_glow.is_some()),
         ] {
             if on {
                 app.x.overrides.insert(k.into());
@@ -1162,6 +1175,12 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
                 }
                 None => t.set_selection_custom(false),
             }
+        }
+        if let Some(c) = th.text_shadow.as_deref().and_then(theme::hex) {
+            t.set_text_shadow(c);
+        }
+        if let Some(c) = th.text_glow.as_deref().and_then(theme::hex) {
+            t.set_text_glow(c);
         }
         if let Some(f) = &th.font {
             app.x.font_chain = fontchain::parse(Some(f), theme::default_font(), theme::LEGACY_FONT);
@@ -1499,7 +1518,7 @@ pub fn wire(win: &AppWindow) {
                 "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
                 "popup_style" => crate::backdrop::request(ui),
                 // the tint and the popovers' own look are live; the app behind them isn't
-                "popup_alpha" | "popup_tint" | "popup_border" | "selection" => {}
+                "popup_alpha" | "popup_tint" | "popup_border" | "selection" | "text_shadow" | "text_glow" => {}
                 _ => crate::backdrop::request_soon(ui),
             }
             save_soon(ui);

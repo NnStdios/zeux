@@ -811,6 +811,50 @@ export component SectionLabel inherits Text {
     letter-spacing: 0.6px;
 }
 
+// Text with the theme's text shadow and glow (Theme.text-shadow, Theme.text-glow): the glow is
+// an outline around the letters (no extra text drawn), the shadow one copy 1px lower. With
+// both off it is a plain Text.
+export component FxText {
+    in property <string> text;
+    in property <color> color: Theme.text;
+    in property <length> font-size: Theme.fs-md;
+    in property <int> font-weight: 400;
+    in property <TextWrap> wrap: no-wrap;
+    in property <TextOverflow> overflow: clip;
+    in property <TextVerticalAlignment> vertical-alignment: top;
+    property <float> fade: root.color.alpha / 255;
+    preferred-width: main.preferred-width;
+    preferred-height: main.preferred-height;
+    min-height: main.min-height;
+    if Theme.text-shadow.alpha > 0: Text {
+        x: 0;
+        y: 1px;
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        color: Theme.text-shadow.with-alpha(Theme.text-shadow.alpha / 255 * root.fade);
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        wrap: root.wrap;
+        overflow: root.overflow;
+        vertical-alignment: root.vertical-alignment;
+    }
+    main := Text {
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        color: root.color;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        wrap: root.wrap;
+        overflow: root.overflow;
+        vertical-alignment: root.vertical-alignment;
+        stroke: Theme.text-glow.alpha > 0 ? Theme.text-glow.with-alpha(Theme.text-glow.alpha / 255 * root.fade) : transparent;
+        stroke-width: Theme.text-glow-size;
+        stroke-style: outside;
+    }
+}
+
 export component Divider inherits Rectangle {
     height: 1px;
     background: Theme.divider;
@@ -941,7 +985,9 @@ export component CaretSpill inherits Rectangle {
                 y: CaretFx.ring-y * 1px;
                 width: CaretFx.ring-w * 1px;
                 height: CaretFx.ring-h * 1px;
-                border-radius: CaretFx.ring-round ? self.width / 2 : root.radius;
+                // sonic boom: the caret's own shape grown, so its corners keep the caret's rounding
+                // (a fully rounded caret gives a pill, a square one a rectangle)
+                border-radius: CaretFx.ring-round ? self.width / 2 : min(self.width, self.height) / 2 * min(1, root.radius / max(0.5px, min(root.hw, root.hh) / 2));
                 border-width: CaretFx.ring-round ? 1.5px : 2px;
                 border-color: root.tone.with-alpha(CaretFx.ring-alpha * Caret.vfx-opacity);
             }
@@ -1050,6 +1096,26 @@ export component SmoothCaret inherits Rectangle {
         blink.running = false;
         hold.stop();
         hold.start();
+        // moves close together (a held key): a block goes see-through until they stop
+        let now = animation-tick();
+        if (Caret.glide && root.block && now - root.last-move < 140ms) {
+            root.gliding = true;
+            settle.stop();
+            settle.start();
+        }
+        root.last-move = now;
+    }
+    property <duration> last-move: -1s;
+    // a held key moves a block caret: drawn see-through so the letters it passes show
+    property <bool> gliding;
+    property <float> glide-op: root.gliding && !root.hollow && !root.wire ? 0.42 : 1;
+    settle := Timer {
+        interval: 150ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.gliding = false;
+        }
     }
 
     hold := Timer {
@@ -1101,14 +1167,14 @@ export component SmoothCaret inherits Rectangle {
         // the coordinates as they are: a fitted path is shrunk and moved to make room for its
         // stroke, which put a hollow or wireframe caret several px off in a wide, short field
         fit: preserve;
-        fill: root.hollow || root.wire ? transparent : root.tone.with-alpha(root.op);
+        fill: root.hollow || root.wire ? transparent : root.tone.with-alpha(root.op * root.glide-op);
         stroke: root.tone.with-alpha(root.op);
         stroke-width: root.hollow || root.wire ? root.stroke : 0px;
         commands: CaretFx.quad-path;
     }
     // moving: the letter it is headed for, where the stretch already covers it (no letter
     // hidden under a solid block while you hold a key)
-    if root.stretched && root.active && root.block && !root.hollow && !root.wire && root.glyph != "": Rectangle {
+    if root.stretched && root.active && root.block && !root.hollow && !root.wire && !root.gliding && root.glyph != "": Rectangle {
         property <length> qx0: min(min(CaretFx.x0, CaretFx.x1), min(CaretFx.x2, CaretFx.x3)) * 1px;
         property <length> qx1: max(max(CaretFx.x0, CaretFx.x1), max(CaretFx.x2, CaretFx.x3)) * 1px;
         property <length> qy0: min(min(CaretFx.y0, CaretFx.y1), min(CaretFx.y2, CaretFx.y3)) * 1px;
@@ -1141,10 +1207,12 @@ export component SmoothCaret inherits Rectangle {
         background: root.hollow ? transparent : root.tone;
         border-width: root.hollow ? root.stroke : 0px;
         border-color: root.tone;
-        opacity: root.visible-now ? root.op : 0;
+        opacity: root.visible-now ? root.op * root.glide-op : 0;
         animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
         // the character under a solid block, in the background color so it stays readable
         if root.block && !root.hollow && root.glyph != "": Text {
+            opacity: root.gliding ? 0 : 1;
+            animate opacity { duration: Theme.animations ? 110ms : 0ms; }
             x: 0;
             width: parent.width;
             height: parent.height;

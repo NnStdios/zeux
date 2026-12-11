@@ -69,6 +69,8 @@ pub struct Caret {
     pub vfx_curl: f32,
     /// An outline (no blinking) while Zeux isn't the focused window.
     pub unfocused_outline: bool,
+    /// A block caret goes see-through while a held key moves it (the letters stay readable).
+    pub glide: bool,
 }
 
 impl Default for Caret {
@@ -87,7 +89,7 @@ impl Default for Caret {
             glow: false,
             glow_strength: 0.8,
             glow_size: 10.0,
-            glow_falloff: 1.0,
+            glow_falloff: 2.0,
             glow_color: "caret".into(),
             blink: true,
             blink_ms: 800,
@@ -113,6 +115,7 @@ impl Default for Caret {
             vfx_phase: 1.5,
             vfx_curl: 1.0,
             unfocused_outline: true,
+            glide: true,
         }
     }
 }
@@ -134,6 +137,9 @@ pub struct ThemePrefs {
     pub rounding_power: Option<f32>,
     /// "accent" or a hex color with alpha
     pub selection: Option<String>,
+    /// Text shadow and glow, hex colors with alpha (`#00000080`)
+    pub text_shadow: Option<String>,
+    pub text_glow: Option<String>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
     pub translucent: Option<bool>,
@@ -262,6 +268,7 @@ impl Prefs {
             put("caret.vfx_phase", c.vfx_phase.to_string());
             put("caret.vfx_curl", c.vfx_curl.to_string());
             put("caret.unfocused_outline", c.unfocused_outline.to_string());
+            put("caret.glide", c.glide.to_string());
         }
         if s.layout {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
@@ -305,6 +312,12 @@ impl Prefs {
             }
             if let Some(x) = &t.selection {
                 put("theme.selection", x.clone());
+            }
+            if let Some(x) = &t.text_shadow {
+                put("theme.text_shadow", x.clone());
+            }
+            if let Some(x) = &t.text_glow {
+                put("theme.text_glow", x.clone());
             }
             if let Some(x) = t.window_alpha {
                 put("theme.window_alpha", x.to_string());
@@ -479,6 +492,7 @@ impl Prefs {
                 "caret.vfx_phase" => c.vfx_phase = f.unwrap_or(c.vfx_phase).clamp(0.0, 50.0),
                 "caret.vfx_curl" => c.vfx_curl = f.unwrap_or(c.vfx_curl).clamp(-50.0, 50.0),
                 "caret.unfocused_outline" => c.unfocused_outline = b,
+                "caret.glide" => c.glide = b,
                 "theme.preset" => t.preset = Some(v.clone()),
                 "theme.accent" => t.accent = Some(v.clone()),
                 "theme.font" => t.font = Some(v.clone()),
@@ -492,6 +506,8 @@ impl Prefs {
                 "theme.popup_blur_passes" => t.popup_passes = f,
                 "theme.rounding_power" => t.rounding_power = f,
                 "theme.selection" => t.selection = Some(v.clone()),
+                "theme.text_shadow" => t.text_shadow = Some(v.clone()),
+                "theme.text_glow" => t.text_glow = Some(v.clone()),
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),

@@ -32,7 +32,7 @@ component Card inherits Rectangle {
 }
 
 // A setting: its name and what it does on the left, the control on the right. Away from its
-// default it shows a small reset arrow by the name: give it the cursor setting (`caret-key`,
+// default it shows a reset button right after the control: give it the cursor setting (`caret-key`,
 // comma-separated when it is several), the theme value (`theme-key`), or say so (`off-default`)
 // and handle `reset`.
 component SettingRow inherits HorizontalLayout {
@@ -62,31 +62,6 @@ component SettingRow inherits HorizontalLayout {
                 font-weight: 600;
                 vertical-alignment: center;
             }
-            if root.modified: Rectangle {
-                width: 18px;
-                height: 18px;
-                border-radius: 9px;
-                background: rta.has-hover ? Theme.hover-strong : transparent;
-                Text {
-                    text: "↺";
-                    color: rta.has-hover ? Theme.accent : Theme.text-faint;
-                    font-size: Theme.fs-sm;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                rta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        if (root.caret-key != "") {
-                            AppState.caret-reset-key(root.caret-key);
-                        } else if (root.theme-key != "") {
-                            AppState.theme-reset-key(root.theme-key);
-                        } else {
-                            root.reset();
-                        }
-                    }
-                }
-            }
         }
         if root.desc != "": Text {
             text: root.desc;
@@ -96,6 +71,39 @@ component SettingRow inherits HorizontalLayout {
         }
     }
     @children
+    // right after the control, in a slot every row keeps so the controls stay lined up
+    Rectangle {
+        width: 30px;
+        if root.modified: Rectangle {
+            width: 30px;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 15px;
+            background: rta.has-hover ? Theme.accent.with-alpha(0.22) : Theme.hover;
+            border-width: 1px;
+            border-color: rta.has-hover ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+            Text {
+                text: "↺";
+                color: rta.has-hover ? Theme.accent : Theme.text-muted;
+                font-size: Theme.fs-md;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            rta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (root.caret-key != "") {
+                        AppState.caret-reset-key(root.caret-key);
+                    } else if (root.theme-key != "") {
+                        AppState.theme-reset-key(root.theme-key);
+                    } else {
+                        root.reset();
+                    }
+                }
+            }
+        }
+    }
 }
 
 // A titled group of settings that opens and closes. Each keeps its own state: opening one
@@ -532,7 +540,7 @@ component AppearancePage inherits VerticalLayout {
         }
     }
     Section {
-        title: "GLASS AND WINDOW";
+        title: "WINDOW";
         open: false;
         Card {
             height: gw.preferred-height;
@@ -569,9 +577,9 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
-                    title: "Glass opacity";
+                    title: "Panel glass";
                     theme-key: "glass";
-                    desc: "How 'milky' the panels are. Lower is more transparent.";
+                    desc: "How milky the panels (sidebar, chat, lists) are. Lower is clearer.";
                     NumSlider {
                         value: Theme.glass-alpha * 100;
                         soft-min: 2; soft-max: 62; hard-min: 0; hard-max: 100; curve: 2; decimals: 1; unit: "%";
@@ -580,7 +588,42 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
-                    title: "Popovers";
+                    title: "Title bar";
+                    desc: "Zeux's own (search and profile in the bar) or the system's frame and buttons, on every platform.";
+                    Segmented {
+                        width: 200px;
+                        options: ["Zeux", "System"];
+                        selected: AppState.system-titlebar ? 1 : 0;
+                        picked(i) => { AppState.set-titlebar(i == 1); }
+                    }
+                }
+                if !AppState.system-titlebar: Divider { }
+                if !AppState.system-titlebar: SettingRow {
+                    title: "Drag the window by the title bar";
+                    desc: "Off: the bar doesn't move or maximize the window. Handy with a tiling window manager.";
+                    Toggle {
+                        controlled: true;
+                        checked: AppState.titlebar-drag;
+                        toggled(on) => {
+                            AppState.titlebar-drag = on;
+                            AppState.caret-changed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Section {
+        title: "MENUS AND POPOVERS";
+        open: false;
+        Card {
+            height: pp.preferred-height;
+            pp := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Background";
                     theme-key: "popup_style";
                     desc: Theme.popup-style == "xray" ? "Xray: settings, menus and cards show the window's own background, not the app. Live and free. On a translucent window, Settings is see-through to the desktop while the app around it stays."
                         : Theme.popup-style == "blur" ? "Blur: a blurred snapshot of the app. Not live (it is taken when a popover opens) and it costs a little each time."
@@ -597,7 +640,7 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
-                    title: "Popover tint";
+                    title: "Tint";
                     theme-key: "popup_alpha";
                     desc: Theme.popup-alpha < 0.01 ? "None: only the edge marks the popover." : "\{round(Theme.popup-alpha * 100)} % of the popover color over what is behind.";
                     NumSlider {
@@ -645,7 +688,7 @@ component AppearancePage inherits VerticalLayout {
         }
     }
     Section {
-        title: "SHAPE AND SELECTION";
+        title: "CORNERS AND SELECTION";
         open: false;
         Card {
             height: sh.preferred-height;
@@ -757,11 +800,11 @@ component AppearancePage inherits VerticalLayout {
         }
     }
     Section {
-        title: "TEXT AND MOTION";
+        title: "TEXT";
         open: false;
         Card {
-            height: tm.preferred-height;
-            tm := VerticalLayout {
+            height: tx.preferred-height;
+            tx := VerticalLayout {
                 padding: 16px;
                 padding-top: 6px;
                 padding-bottom: 6px;
@@ -778,58 +821,31 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
-                    title: "Compact mode";
-                    off-default: Theme.compact;
-                    reset => { Theme.compact = false; AppState.theme-touched("compact"); }
-                    desc: "Denser timeline: more messages on screen.";
-                    Toggle { checked <=> Theme.compact; toggled => { AppState.theme-touched("compact"); } }
-                }
-                Divider { }
-                SettingRow {
-                    title: "Animations";
-                    off-default: !Theme.animations;
-                    reset => { Theme.animations = true; AppState.theme-touched("animations"); }
-                    desc: "Turns off every transition (reduced motion).";
-                    Toggle { checked <=> Theme.animations; toggled => { AppState.theme-touched("animations"); } }
-                }
-                Divider { }
-                SettingRow {
-                    title: "Pause animations when the window isn't focused";
-                    desc: "Zero idle work: nothing draws while you're not looking.";
-                    Toggle { checked <=> AppState.pause-gifs-unfocused; }
-                }
-            }
-        }
-    }
-    Section {
-        title: "TITLE BAR";
-        open: false;
-        Card {
-            height: tb.preferred-height;
-            tb := VerticalLayout {
-                padding: 16px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                SettingRow {
-                    title: "Title bar";
-                    desc: "Zeux's own (search and profile in the bar) or the system's frame and buttons, on every platform.";
-                    Segmented {
-                        width: 200px;
-                        options: ["Zeux", "System"];
-                        selected: AppState.system-titlebar ? 1 : 0;
-                        picked(i) => { AppState.set-titlebar(i == 1); }
+                    title: "Text shadow";
+                    theme-key: "text_shadow";
+                    desc: Theme.text-shadow.alpha == 0 ? "Off." : "A soft shadow under message text: it stays readable on bright and dark glass alike.";
+                    NumSlider {
+                        value: Theme.text-shadow.alpha / 255 * 100;
+                        soft-min: 0; soft-max: 80; hard-min: 0; hard-max: 100; unit: "%";
+                        changed(v) => {
+                            let base = Theme.text-shadow.alpha > 0 ? Theme.text-shadow : (Theme.dark ? #000000 : #ffffff);
+                            Theme.text-shadow = base.with-alpha(v < 1 ? 0 : v / 100);
+                            AppState.theme-touched("text_shadow");
+                        }
                     }
                 }
-                if !AppState.system-titlebar: Divider { }
-                if !AppState.system-titlebar: SettingRow {
-                    title: "Drag the window by the title bar";
-                    desc: "Off: the bar doesn't move or maximize the window. Handy with a tiling window manager.";
-                    Toggle {
-                        controlled: true;
-                        checked: AppState.titlebar-drag;
-                        toggled(on) => {
-                            AppState.titlebar-drag = on;
-                            AppState.caret-changed();
+                Divider { }
+                SettingRow {
+                    title: "Text glow";
+                    theme-key: "text_glow";
+                    desc: Theme.text-glow.alpha == 0 ? "Off." : "A faint glow around the letters of message text.";
+                    NumSlider {
+                        value: Theme.text-glow.alpha / 255 * 100;
+                        soft-min: 0; soft-max: 25; hard-min: 0; hard-max: 100; decimals: 1; unit: "%";
+                        changed(v) => {
+                            let base = Theme.text-glow.alpha > 0 ? Theme.text-glow : Theme.text;
+                            Theme.text-glow = base.with-alpha(v < 0.5 ? 0 : v / 100);
+                            AppState.theme-touched("text_glow");
                         }
                     }
                 }
@@ -837,7 +853,7 @@ component AppearancePage inherits VerticalLayout {
         }
     }
     Section {
-        title: "FONT";
+        title: "FONTS";
         open: false;
         Card {
             height: fol.preferred-height;
@@ -993,6 +1009,39 @@ component AppearancePage inherits VerticalLayout {
                         mouse-cursor: pointer;
                         clicked => { AppState.set-font(h.name); }
                     }
+                }
+            }
+        }
+    }
+    Section {
+        title: "LAYOUT AND MOTION";
+        open: false;
+        Card {
+            height: lm.preferred-height;
+            lm := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Compact messages";
+                    off-default: Theme.compact;
+                    reset => { Theme.compact = false; AppState.theme-touched("compact"); }
+                    desc: "Denser timeline: more messages on screen.";
+                    Toggle { checked <=> Theme.compact; toggled => { AppState.theme-touched("compact"); } }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Animations";
+                    off-default: !Theme.animations;
+                    reset => { Theme.animations = true; AppState.theme-touched("animations"); }
+                    desc: "Turns off every transition (reduced motion).";
+                    Toggle { checked <=> Theme.animations; toggled => { AppState.theme-touched("animations"); } }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Pause when Zeux isn't focused";
+                    desc: "Zero idle work: nothing draws while you're not looking.";
+                    Toggle { checked <=> AppState.pause-gifs-unfocused; }
                 }
             }
         }
@@ -1465,7 +1514,7 @@ component CursorPage inherits VerticalLayout {
         }
     }
     Section {
-        title: "LOOK";
+        title: "SIZE, COLOR AND GLOW";
         open: false;
         Card {
             height: cl.preferred-height;
@@ -1806,11 +1855,11 @@ component CursorPage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
-                    title: "Typing and short moves";
+                    title: "Short moves";
                     caret-key: "caret.short_ms,caret.short_override";
                     desc: !Caret.short-override ? "Off: like any other move (" + round(Caret.anim-time / 1ms) + " ms)."
                         : Caret.short-time <= 0 ? "Up to two characters on a line: no animation, they jump."
-                        : round(Caret.short-time / 1ms) + " ms for up to two characters on a line (Neovide: 40).";
+                        : round(Caret.short-time / 1ms) + " ms when it moves up to two characters along the same line (Neovide: 40).";
                     HorizontalLayout {
                         spacing: 12px;
                         alignment: end;
@@ -1884,6 +1933,13 @@ component CursorPage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "See-through while a key repeats";
+                    caret-key: "caret.glide";
+                    desc: "Holding h / l or an arrow over text: a block caret lets the letters show through as it passes, then turns solid when it stops.";
+                    Toggle { controlled: true; checked: Caret.glide; toggled(on) => { Caret.glide = on; AppState.caret-changed(); } }
+                }
+                Divider { }
+                SettingRow {
                     title: "Longest stretch";
                     caret-key: "caret.smear_max";
                     desc: Caret.smear-max > 0 ? round(Caret.smear-max) + " px" : "No limit.";
@@ -1899,7 +1955,7 @@ component CursorPage inherits VerticalLayout {
         }
     }
     Section {
-        title: "EFFECTS";
+        title: "MOVEMENT EFFECTS";
         open: false;
         Card {
             height: fl.preferred-height;
