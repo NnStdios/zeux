@@ -564,6 +564,7 @@ component AppearancePage inherits VerticalLayout {
     spacing: 18px;
     property <string> font-query;
     property <bool> picking-sel;
+    property <bool> picking-panel;
     // a font being dragged in the list: which, how far, and where it would land
     property <int> drag-from: -1;
     property <length> drag-top;
@@ -660,13 +661,77 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
-                    title: "Panel glass";
-                    theme-key: "glass";
-                    desc: "How milky the panels (sidebar, chat, lists) are. Lower is clearer.";
-                    NumSlider {
-                        value: Theme.glass-alpha * 100;
-                        soft-min: 2; soft-max: 62; hard-min: 0; hard-max: 100; curve: 2; decimals: 1; unit: "%";
-                        changed(v) => { AppState.set-glass(v / 100); AppState.theme-touched("glass"); }
+                    title: "Panel color";
+                    theme-key: "panel";
+                    desc: "Sidebar, chat and lists: " + AppState.color-hex(Theme.glass-tint) + " at " + round(Theme.glass-alpha * 1000) / 10 + " %. Dark panels keep light text readable over a bright background.";
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+                        // light and dark, then any color
+                        for c[i] in [{ tint: #ffffff, alpha: Theme.dark ? 0.06 : 0.5 }, { tint: #000000, alpha: 0.3 }]: Rectangle {
+                            property <bool> on: !root.picking-panel && Theme.glass-tint == c.tint && abs(Theme.glass-alpha - c.alpha) < 0.005;
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 12px;
+                            background: c.tint;
+                            border-width: self.on ? 3px : 1px;
+                            border-color: self.on ? Theme.accent : Theme.glass-border;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Theme.glass-tint = c.tint;
+                                    Theme.glass-alpha = c.alpha;
+                                    root.picking-panel = false;
+                                    AppState.theme-touched("panel");
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 12px;
+                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                            border-width: root.picking-panel ? 3px : 1px;
+                            border-color: root.picking-panel ? Theme.accent : Theme.glass-border;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.picking-panel = !root.picking-panel; }
+                            }
+                        }
+                    }
+                }
+                if root.picking-panel: HorizontalLayout {
+                    alignment: end;
+                    padding-bottom: 8px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        Text {
+                            text: "Opacity";
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            horizontal-alignment: right;
+                        }
+                        NumSlider {
+                            slider-width: 140px;
+                            value: Theme.glass-alpha * 100;
+                            soft-min: 0; soft-max: 60; hard-min: 0; hard-max: 100; curve: 2; decimals: 1; unit: "%";
+                            changed(v) => {
+                                Theme.glass-alpha = v / 100;
+                                AppState.theme-touched("panel");
+                            }
+                        }
+                    }
+                    ColorPicker {
+                        width: 260px;
+                        value: Theme.glass-tint;
+                        changed(c) => {
+                            Theme.glass-tint = c;
+                            AppState.theme-touched("panel");
+                        }
                     }
                 }
                 Divider { }
@@ -900,36 +965,6 @@ component AppearancePage inherits VerticalLayout {
                         value: Theme.font-size / 1px;
                         soft-min: 11; soft-max: 19; hard-min: 6; hard-max: 48; step: 1; unit: "px";
                         changed(v) => { AppState.set-font-size(v); }
-                    }
-                }
-                Divider { }
-                SettingRow {
-                    title: "Text shadow";
-                    theme-key: "text_shadow";
-                    desc: Theme.text-shadow.alpha == 0 ? "Off." : "A soft shadow under message text: it stays readable on bright and dark glass alike.";
-                    NumSlider {
-                        value: Theme.text-shadow.alpha / 255 * 100;
-                        soft-min: 0; soft-max: 80; hard-min: 0; hard-max: 100; unit: "%";
-                        changed(v) => {
-                            let base = Theme.text-shadow.alpha > 0 ? Theme.text-shadow : (Theme.dark ? #000000 : #ffffff);
-                            Theme.text-shadow = base.with-alpha(v < 1 ? 0 : v / 100);
-                            AppState.theme-touched("text_shadow");
-                        }
-                    }
-                }
-                Divider { }
-                SettingRow {
-                    title: "Text glow";
-                    theme-key: "text_glow";
-                    desc: Theme.text-glow.alpha == 0 ? "Off." : "A faint glow around the letters of message text.";
-                    NumSlider {
-                        value: Theme.text-glow.alpha / 255 * 100;
-                        soft-min: 0; soft-max: 25; hard-min: 0; hard-max: 100; decimals: 1; unit: "%";
-                        changed(v) => {
-                            let base = Theme.text-glow.alpha > 0 ? Theme.text-glow : Theme.text;
-                            Theme.text-glow = base.with-alpha(v < 0.5 ? 0 : v / 100);
-                            AppState.theme-touched("text_glow");
-                        }
                     }
                 }
             }
@@ -2008,13 +2043,6 @@ component CursorPage inherits VerticalLayout {
                         soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
                         changed(v) => { Caret.taper = v < 5 ? 0 : v / 100; AppState.caret-changed(); }
                     }
-                }
-                Divider { }
-                SettingRow {
-                    title: "See-through while a key repeats";
-                    caret-key: "caret.glide";
-                    desc: "Holding h / l or an arrow over text: a block caret lets the letters show through as it passes, then turns solid when it stops.";
-                    Toggle { controlled: true; checked: Caret.glide; toggled(on) => { Caret.glide = on; AppState.caret-changed(); } }
                 }
                 Divider { }
                 SettingRow {

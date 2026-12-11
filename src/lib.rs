@@ -625,14 +625,15 @@ pub fn run(launch: Launch) {
         (us > 0).then(|| us as f64 / 1000.0)
     };
 
-    // Translucent glass window by default where the OS can blur behind it (Windows 11),
-    // unless the user switched it off last time or ZEUX_OPAQUE is set.
+    // Translucent by default on Windows 11 (the OS blurs behind it) and on Linux (see-through
+    // with a compositor, no blur yet); a choice saved in the settings wins. Older Windows and
+    // ZEUX_OPAQUE: opaque.
     let blur = material::blur_supported();
     let prefs = prefs::load();
     let system_titlebar = prefs.system_titlebar;
-    // the setting decides; window.txt (what the loading screen showed) only when it has none
+    // window.txt (what the loading screen showed) only when the settings have none
     let translucent = std::env::var_os("ZEUX_OPAQUE").is_none()
-        && blur
+        && (blur || !cfg!(windows))
         && prefs.theme.translucent.unwrap_or(!launch.has_placement || launch.translucent);
     let _ = slint::BackendSelector::new()
         .with_winit_window_attributes_hook(move |a| material::window_attributes(a, translucent, true).with_decorations(system_titlebar))
@@ -1585,6 +1586,7 @@ fn wire_callbacks(win: &AppWindow) {
         material::apply(ui.window(), on, t.get_dark());
         // kept right away (the loading screen reads window.txt), not only on a clean close
         save_look(&ui);
+        features::save_soon(&ui);
     });
     s.on_set_accent(|col| {
         with_app(|_, ui| {
@@ -1644,7 +1646,6 @@ fn wire_callbacks(win: &AppWindow) {
             features::font_hits(app, ui);
         })
     });
-    s.on_set_glass(|v| with_app(|_, ui| ui.global::<Theme>().set_glass_alpha(v.clamp(0.0, 1.0))));
     s.on_set_radius(|v| with_app(|_, ui| ui.global::<Theme>().set_radius(v.round().clamp(0.0, 200.0))));
     s.on_memory_text(|| memory_text().into());
     s.on_set_font_size(|v| {

@@ -772,7 +772,6 @@ fn caret_from_ui(ui: &AppWindow) -> CaretPrefs {
         vfx_phase: k.get_vfx_phase(),
         vfx_curl: k.get_vfx_curl(),
         unfocused_outline: k.get_unfocused_outline(),
-        glide: k.get_glide(),
     }
 }
 
@@ -859,7 +858,6 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_vfx_phase(c.vfx_phase);
     k.set_vfx_curl(c.vfx_curl);
     k.set_unfocused_outline(c.unfocused_outline);
-    k.set_glide(c.glide);
 }
 
 /// Applies a theme, then puts back what the user set over it (and the font, unless the theme
@@ -867,8 +865,9 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
 pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme::ThemeSpec) {
     let t = ui.global::<Theme>();
     let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
+    let keep_panel = (t.get_glass_tint(),);
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
-    let keep3 = (t.get_selection_custom(), t.get_selection_color(), t.get_text_shadow(), t.get_text_glow());
+    let keep3 = (t.get_selection_custom(), t.get_selection_color());
     let size = t.get_font_size();
     theme::apply(ui, spec);
     let o = |k: &str| app.x.overrides.contains(k);
@@ -879,7 +878,8 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     if o("radius") {
         t.set_radius(keep.1);
     }
-    if o("glass") {
+    if o("panel") {
+        t.set_glass_tint(keep_panel.0);
         t.set_glass_alpha(keep.2);
     }
     if o("window_alpha") {
@@ -903,12 +903,6 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     if o("selection") {
         t.set_selection_custom(keep3.0);
         t.set_selection_color(keep3.1);
-    }
-    if o("text_shadow") {
-        t.set_text_shadow(keep3.2);
-    }
-    if o("text_glow") {
-        t.set_text_glow(keep3.3);
     }
     // a theme that names a font puts it first in the list
     if let Some(f) = spec.font.as_deref() {
@@ -942,6 +936,9 @@ fn font_label(f: &str) -> (String, String) {
         (format!("System font ({cur})"), cur)
     } else if crate::fonts::family() == Some(f) {
         (format!("{f} (bundled)"), f.to_string())
+    } else if f == crate::fonts::NAME {
+        // the bundled font wasn't built: scripts/build-font.ps1 / .sh
+        (format!("{f} (bundled, not built)"), f.to_string())
     } else {
         (f.to_string(), f.to_string())
     }
@@ -1036,7 +1033,10 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.font = Some(fontchain::join(&app.x.font_chain));
     th.font_size = Some(t.get_font_size());
     th.radius = o("radius").then(|| t.get_radius());
-    th.glass = o("glass").then(|| t.get_glass_alpha());
+    th.panel = o("panel").then(|| {
+        let c = t.get_glass_tint();
+        format!("#{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), (t.get_glass_alpha().clamp(0.0, 1.0) * 255.0).round() as u8)
+    });
     th.window_alpha = o("window_alpha").then(|| t.get_window_alpha());
     th.popup_alpha = o("popup_alpha").then(|| t.get_popup_alpha());
     th.popup_blur = o("popup_blur").then(|| t.get_popup_blur());
@@ -1051,9 +1051,6 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
             "accent".into()
         }
     });
-    let hexa = |c: slint::Color| format!("#{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), c.alpha());
-    th.text_shadow = o("text_shadow").then(|| hexa(t.get_text_shadow()));
-    th.text_glow = o("text_glow").then(|| hexa(t.get_text_glow()));
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.translucent = Some(t.get_translucent());
@@ -1133,7 +1130,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         for (k, on) in [
             ("accent", th.accent.is_some()),
             ("radius", th.radius.is_some()),
-            ("glass", th.glass.is_some()),
+            ("panel", th.panel.is_some()),
             ("window_alpha", th.window_alpha.is_some()),
             ("popup_alpha", th.popup_alpha.is_some()),
             ("popup_blur", th.popup_blur.is_some()),
@@ -1141,8 +1138,6 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
             ("selection", th.selection.is_some()),
-            ("text_shadow", th.text_shadow.is_some()),
-            ("text_glow", th.text_glow.is_some()),
         ] {
             if on {
                 app.x.overrides.insert(k.into());
@@ -1176,12 +1171,6 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
                 None => t.set_selection_custom(false),
             }
         }
-        if let Some(c) = th.text_shadow.as_deref().and_then(theme::hex) {
-            t.set_text_shadow(c);
-        }
-        if let Some(c) = th.text_glow.as_deref().and_then(theme::hex) {
-            t.set_text_glow(c);
-        }
         if let Some(f) = &th.font {
             app.x.font_chain = fontchain::parse(Some(f), theme::default_font(), theme::LEGACY_FONT);
             apply_font_chain(app, ui);
@@ -1192,8 +1181,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         if let Some(v) = th.radius {
             t.set_radius(v.clamp(0.0, 200.0));
         }
-        if let Some(v) = th.glass {
-            t.set_glass_alpha(v.clamp(0.0, 1.0));
+        if let Some(c) = th.panel.as_deref().and_then(theme::hex) {
+            t.set_glass_tint(c.with_alpha(1.0));
+            t.set_glass_alpha(c.alpha() as f32 / 255.0);
         }
         if let Some(v) = th.window_alpha {
             t.set_window_alpha(v.clamp(0.0, 1.0));
@@ -1518,7 +1508,7 @@ pub fn wire(win: &AppWindow) {
                 "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
                 "popup_style" => crate::backdrop::request(ui),
                 // the tint and the popovers' own look are live; the app behind them isn't
-                "popup_alpha" | "popup_tint" | "popup_border" | "selection" | "text_shadow" | "text_glow" => {}
+                "popup_alpha" | "popup_tint" | "popup_border" | "selection" => {}
                 _ => crate::backdrop::request_soon(ui),
             }
             save_soon(ui);

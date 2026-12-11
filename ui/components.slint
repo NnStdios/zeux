@@ -491,15 +491,11 @@ export component NumSlider inherits HorizontalLayout {
     callback changed(float);
     spacing: 8px;
     alignment: end;
-    // the slider's range: the soft one, stretched to a value beyond it (typed), and grown by half
-    // each time a drag is let go while pushed past an end (up to the hard limits). While you drag
-    // the value stays on the track, under the knob.
-    property <float> lo: min(root.soft-min, root.value, root.ext-lo);
-    property <float> hi: max(root.soft-max, root.value, root.ext-hi);
-    property <float> ext-lo: root.soft-min;
-    property <float> ext-hi: root.soft-max;
-    // -1 / 1: the drag is pushed past the low / high end
-    property <int> pushed;
+    // the slider's range: the soft one, stretched to a value beyond it. Dragging on past an end
+    // keeps going (up to the hard limits) with the knob held at that end, so letting go never
+    // moves it; typed values work the same way.
+    property <float> lo: min(root.soft-min, root.value);
+    property <float> hi: max(root.soft-max, root.value);
     property <float> span: max(0.000001, root.hi - root.lo);
     // the range when the drag started: it holds still while you drag
     property <float> drag-lo;
@@ -522,22 +518,14 @@ export component NumSlider inherits HorizontalLayout {
         grabbed => {
             root.drag-lo = root.lo;
             root.drag-hi = root.hi;
-            root.pushed = 0;
         }
         changed(v) => {
-            root.pushed = v > 1.03 ? 1 : v < -0.03 ? -1 : 0;
             let span = max(0.000001, root.drag-hi - root.drag-lo);
-            let raw = root.drag-lo + pow(max(0, min(1, v)), root.curve) * span;
+            // a little past an end is still the end (a hand that overshoots); further on, the
+            // value goes on at the track's own rate
+            let past = v > 1.05 ? v - 1.05 : v < -0.05 ? v + 0.05 : 0;
+            let raw = root.drag-lo + pow(max(0, min(1, v)), root.curve) * span + past * span;
             root.apply(root.step > 0 ? round(raw / root.step) * root.step : raw);
-        }
-        released => {
-            let span = root.drag-hi - root.drag-lo;
-            if (root.pushed > 0 && root.drag-hi < root.hard-max) {
-                root.ext-hi = min(root.hard-max, root.drag-hi + span * 0.5);
-            } else if (root.pushed < 0 && root.drag-lo > root.hard-min) {
-                root.ext-lo = max(root.hard-min, root.drag-lo - span * 0.5);
-            }
-            root.pushed = 0;
         }
     }
     box := Rectangle {
@@ -811,50 +799,6 @@ export component SectionLabel inherits Text {
     letter-spacing: 0.6px;
 }
 
-// Text with the theme's text shadow and glow (Theme.text-shadow, Theme.text-glow): the glow is
-// an outline around the letters (no extra text drawn), the shadow one copy 1px lower. With
-// both off it is a plain Text.
-export component FxText {
-    in property <string> text;
-    in property <color> color: Theme.text;
-    in property <length> font-size: Theme.fs-md;
-    in property <int> font-weight: 400;
-    in property <TextWrap> wrap: no-wrap;
-    in property <TextOverflow> overflow: clip;
-    in property <TextVerticalAlignment> vertical-alignment: top;
-    property <float> fade: root.color.alpha / 255;
-    preferred-width: main.preferred-width;
-    preferred-height: main.preferred-height;
-    min-height: main.min-height;
-    if Theme.text-shadow.alpha > 0: Text {
-        x: 0;
-        y: 1px;
-        width: root.width;
-        height: root.height;
-        text: root.text;
-        color: Theme.text-shadow.with-alpha(Theme.text-shadow.alpha / 255 * root.fade);
-        font-size: root.font-size;
-        font-weight: root.font-weight;
-        wrap: root.wrap;
-        overflow: root.overflow;
-        vertical-alignment: root.vertical-alignment;
-    }
-    main := Text {
-        width: root.width;
-        height: root.height;
-        text: root.text;
-        color: root.color;
-        font-size: root.font-size;
-        font-weight: root.font-weight;
-        wrap: root.wrap;
-        overflow: root.overflow;
-        vertical-alignment: root.vertical-alignment;
-        stroke: Theme.text-glow.alpha > 0 ? Theme.text-glow.with-alpha(Theme.text-glow.alpha / 255 * root.fade) : transparent;
-        stroke-width: Theme.text-glow-size;
-        stroke-style: outside;
-    }
-}
-
 export component Divider inherits Rectangle {
     height: 1px;
     background: Theme.divider;
@@ -1110,33 +1054,6 @@ export component SmoothCaret inherits Rectangle {
         blink.running = false;
         hold.stop();
         hold.start();
-        // moves close together (a held key): a block goes see-through until they stop
-        if (Caret.glide && root.block && recent.running) {
-            root.gliding = true;
-            settle.stop();
-            settle.start();
-        }
-        recent.stop();
-        recent.start();
-    }
-    // a held key moves a block caret: drawn see-through so the letters it passes show. It stays
-    // see-through a little longer than the gap between two repeats, which varies (a busy frame,
-    // vim working out a motion), so it doesn't flick back to solid on the way
-    property <bool> gliding;
-    property <float> glide-op: root.gliding && !root.hollow && !root.wire ? 0.42 : 1;
-    // the last move was a moment ago
-    recent := Timer {
-        interval: 200ms;
-        running: false;
-        triggered => { self.running = false; }
-    }
-    settle := Timer {
-        interval: 240ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.gliding = false;
-        }
     }
 
     hold := Timer {
@@ -1188,14 +1105,14 @@ export component SmoothCaret inherits Rectangle {
         // the coordinates as they are: a fitted path is shrunk and moved to make room for its
         // stroke, which put a hollow or wireframe caret several px off in a wide, short field
         fit: preserve;
-        fill: root.hollow || root.wire ? transparent : root.tone.with-alpha(root.op * root.glide-op);
+        fill: root.hollow || root.wire ? transparent : root.tone.with-alpha(root.op);
         stroke: root.tone.with-alpha(root.op);
         stroke-width: root.hollow || root.wire ? root.stroke : 0px;
         commands: CaretFx.quad-path;
     }
     // moving: the letter it is headed for, where the stretch already covers it (no letter
     // hidden under a solid block while you hold a key)
-    if root.stretched && root.active && root.block && !root.hollow && !root.wire && !root.gliding && (root.inked || root.glyph != ""): Rectangle {
+    if root.stretched && root.active && root.block && !root.hollow && !root.wire && (root.inked || root.glyph != ""): Rectangle {
         property <length> qx0: min(min(CaretFx.x0, CaretFx.x1), min(CaretFx.x2, CaretFx.x3)) * 1px;
         property <length> qx1: max(max(CaretFx.x0, CaretFx.x1), max(CaretFx.x2, CaretFx.x3)) * 1px;
         property <length> qy0: min(min(CaretFx.y0, CaretFx.y1), min(CaretFx.y2, CaretFx.y3)) * 1px;
@@ -1243,15 +1160,12 @@ export component SmoothCaret inherits Rectangle {
         background: root.hollow ? transparent : root.tone;
         border-width: root.hollow ? root.stroke : 0px;
         border-color: root.tone;
-        opacity: root.visible-now ? root.op * root.glide-op : 0;
-        // going see-through is at once (a fade would show it solid for a moment, then not)
-        animate opacity { duration: Theme.animations && Caret.blink-fade && !root.gliding ? Caret.blink-time * 0.16 : 0ms; }
+        opacity: root.visible-now ? root.op : 0;
+        animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
         clip: root.block && root.inked;
         // the letters under a solid block, in the background color so they stay readable: the
         // field's own text, where the field draws it
         if root.block && !root.hollow && root.inked: Text {
-            opacity: root.gliding ? 0 : 1;
-            animate opacity { duration: Theme.animations ? 110ms : 0ms; }
             x: root.ink-x - parent.x;
             y: root.ink-y - parent.y;
             width: root.ink-width;
@@ -1265,8 +1179,6 @@ export component SmoothCaret inherits Rectangle {
         }
         // (no field text given: the character, centered)
         if root.block && !root.hollow && !root.inked && root.glyph != "": Text {
-            opacity: root.gliding ? 0 : 1;
-            animate opacity { duration: Theme.animations ? 110ms : 0ms; }
             x: 0;
             width: parent.width;
             height: parent.height;

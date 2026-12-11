@@ -490,7 +490,6 @@ export global AppState {
     in-out property <bool> font-src-system: true;
     in-out property <bool> font-src-bundled: true;
     in-out property <bool> font-src-google: true;
-    callback set-glass(float);
     callback set-translucent(bool);
     // ---- vim mode in the composer ----
     in-out property <bool> vim-enabled: false;
@@ -633,7 +632,7 @@ export global AppState {
     callback add-account(string, string);
     callback emoji-picked(string);
     callback reload-themes();
-    // a theme value was changed in Settings ("accent", "radius", "glass", "window_alpha",
+    // a theme value was changed in Settings ("accent", "radius", "panel", "window_alpha",
     // "popup_alpha", "popup_blur"): it now wins over the theme
     callback theme-touched(string);
     // writes the current look into the user's themes folder as a .toml file

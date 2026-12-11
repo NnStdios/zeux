@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Member, GifItem, VimMark } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, FxText } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -106,7 +106,7 @@ component MessageRow inherits Rectangle {
                     height: 14px;
                     colorize: Theme.success;
                 }
-                FxText {
+                Text {
                     text: m.text;
                     color: Theme.text-faint;
                     font-size: Theme.fs-sm;
@@ -182,7 +182,7 @@ component MessageRow inherits Rectangle {
                                 }
                             }
                         }
-                        FxText {
+                        Text {
                             text: m.reply-text;
                             color: Theme.text-faint;
                             font-size: Theme.fs-xs;
@@ -195,7 +195,7 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         Rectangle {
                             width: at.preferred-width;
-                            at := FxText {
+                            at := Text {
                                 text: m.author;
                                 color: m.role-color == transparent ? Theme.text : (Theme.dark ? m.role-color : m.role-color.darker(0.45));
                                 font-weight: 650;
@@ -230,7 +230,7 @@ component MessageRow inherits Rectangle {
                             vertical-alignment: center;
                         }
                     }
-                    if m.text != "": FxText {
+                    if m.text != "": Text {
                         text: m.text + (m.edited ? "  (edited)" : "");
                         wrap: word-wrap;
                         color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
