@@ -974,6 +974,11 @@ fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2e
 
 /// Opens or saves a file with the system's dialog; "" when cancelled.
 pub fn pick_file(save: bool, name: &str) -> String {
+    // scripted tests: no native dialog (another window), the file named here instead
+    if let Some(dir) = std::env::var_os("ZEUX_TEST_FILES") {
+        let name = if name.is_empty() { "zeux-test-input" } else { name };
+        return std::path::PathBuf::from(dir).join(name).to_string_lossy().into_owned();
+    }
     let mut d = rfd::FileDialog::new();
     if !name.is_empty() {
         d = d.set_file_name(name);
@@ -1013,9 +1018,14 @@ pub fn account_action(action: &str, text: &str) {
             s.set_e2ee_step("idle".into());
         }
         "save-key" => {
+            // the key on screen, if the caller didn't pass it
+            let key = if text.trim().is_empty() { s.get_e2ee_text().to_string() } else { text.to_string() };
+            if key.trim().is_empty() {
+                return;
+            }
             let path = pick_file(true, "zeux-recovery-key.txt");
             if !path.is_empty() {
-                match std::fs::write(&path, format!("Matrix recovery key\n\n{text}\n")) {
+                match std::fs::write(&path, format!("Matrix recovery key\n\n{key}\n")) {
                     Ok(()) => toast(&ui, &format!("Saved to {path}")),
                     Err(e) => toast(&ui, &format!("Couldn't save: {e}")),
                 }
