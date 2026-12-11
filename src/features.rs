@@ -1027,6 +1027,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.titlebar_drag = s.get_titlebar_drag();
     p.filters = app.x.filters.clone();
     p.link_previews = s.get_link_previews();
+    p.chat_previews = s.get_chat_previews();
     p.upload_mp4 = s.get_upload_mp4();
     p.upload_png = s.get_upload_png();
     p.upload_ogg = s.get_upload_ogg();
@@ -1123,6 +1124,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         material::set_custom_frame(ui.window(), !p.system_titlebar);
         s.set_titlebar_drag(p.titlebar_drag);
         s.set_link_previews(p.link_previews);
+        s.set_chat_previews(p.chat_previews);
         s.set_upload_mp4(p.upload_mp4);
         s.set_upload_png(p.upload_png);
         s.set_upload_ogg(p.upload_ogg);

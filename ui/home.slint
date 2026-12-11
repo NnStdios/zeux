@@ -77,6 +77,45 @@ component LiveCard inherits Rectangle {
     ta := TouchArea { }
 }
 
+// one count on Home's stats row: "3 unread", "Matrix 1 account · 2 @"
+component Stat inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+    in property <color> tone: Theme.text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> dim;
+    height: 30px;
+    width: sl.preferred-width;
+    border-radius: 15px;
+    background: root.dim ? Theme.hover.with-alpha(0.5) : root.tone.with-alpha(0.12);
+    sl := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 12px;
+        spacing: 6px;
+        if root.has-icon: Image {
+            source: root.icon;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.dim ? Theme.text-faint : root.tone;
+        }
+        Text {
+            text: root.value;
+            color: root.dim ? Theme.text-faint : Theme.text;
+            font-size: Theme.fs-sm;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.dim ? Theme.text-faint : Theme.text-muted;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component InboxRow inherits Rectangle {
     in property <InboxItem> item;
     callback clicked();
@@ -237,56 +276,39 @@ export component HomeDashboard inherits Glass {
             padding-top: 24px;
             spacing: 22px;
             alignment: start;
-            // greeting
-            HorizontalLayout {
-                spacing: 14px;
-                VerticalLayout {
-                    spacing: 4px;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: AppState.me-name == "" ? AppState.greeting : AppState.greeting + ", " + AppState.me-name;
-                        color: Theme.text;
-                        font-size: Theme.fs-2xl;
-                        font-weight: 750;
-                    }
-                    Text {
-                        text: "\{AppState.workspaces.length > 0 ? AppState.workspaces[0].mentions : 0} new mentions · \{AppState.live.length} live · \{AppState.accounts.length} accounts in this profile";
-                        color: Theme.text-muted;
-                        font-size: Theme.fs-sm;
-                    }
+            // what's waiting, at a glance
+            if AppState.accounts.length > 0 && AppState.workspaces.length > 0: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Stat {
+                    value: AppState.workspaces[0].unread-chats;
+                    label: AppState.workspaces[0].unread-chats == 1 ? "unread chat" : "unread chats";
+                    tone: Theme.accent;
+                    dim: AppState.workspaces[0].unread-chats == 0;
                 }
-                for ws in AppState.workspaces: Rectangle {
-                    visible: ws.kind != "home";
-                    width: ws.kind != "home" ? 112px : 0px;
-                    height: 56px;
-                    border-radius: Theme.r-md;
-                    background: Theme.proto(ws.kind).with-alpha(0.12);
-                    border-width: 1px;
-                    border-color: Theme.proto(ws.kind).with-alpha(0.35);
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        spacing: 10px;
-                        Image {
-                            source: Icons.proto(ws.kind);
-                            width: 20px;
-                            height: 20px;
-                            y: (parent.height - self.height) / 2;
-                            colorize: Theme.proto(ws.kind);
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            Text {
-                                text: ws.name;
-                                color: Theme.text;
-                                font-weight: 650;
-                                font-size: Theme.fs-sm;
-                            }
-                            Text {
-                                text: "\{ws.accounts} acc · \{ws.mentions} @";
-                                color: Theme.text-faint;
-                                font-size: 10px;
-                            }
-                        }
+                Stat {
+                    value: AppState.workspaces[0].mentions;
+                    label: AppState.workspaces[0].mentions == 1 ? "mention" : "mentions";
+                    tone: Theme.accent-2;
+                    icon: Icons.inbox;
+                    has-icon: true;
+                    dim: AppState.workspaces[0].mentions == 0;
+                }
+                if AppState.live.length > 0: Stat {
+                    value: AppState.live.length;
+                    label: "live";
+                    tone: Theme.danger;
+                    icon: Icons.live;
+                    has-icon: true;
+                }
+                // per protocol (Home's own entry is empty: it leaves a gap before these)
+                for ws in AppState.workspaces: HorizontalLayout {
+                    if ws.kind != "home" && ws.accounts > 0: Stat {
+                        value: ws.accounts;
+                        label: (ws.accounts == 1 ? "account" : "accounts") + (ws.unread-chats > 0 ? " · \{ws.unread-chats} unread" : "") + (ws.mentions > 0 ? " · \{ws.mentions} @" : "");
+                        tone: Theme.proto(ws.kind);
+                        icon: Icons.proto(ws.kind);
+                        has-icon: true;
                     }
                 }
             }
@@ -307,7 +329,7 @@ export component HomeDashboard inherits Glass {
                         font-weight: 700;
                     }
                     Text {
-                        text: "Zeux shows your Matrix rooms and spaces and your Mumble servers side by side. Sign in to one to start; everything stays on this computer.";
+                        text: "Sign in to a Matrix account or connect to a Mumble server.";
                         color: Theme.text-muted;
                         font-size: Theme.fs-sm;
                         wrap: word-wrap;
@@ -350,7 +372,7 @@ export component HomeDashboard inherits Glass {
                         colorize: Theme.danger;
                     }
                     SectionLabel {
-                        text: "LIVE NOW · ACROSS ALL SERVERS";
+                        text: "LIVE";
                         vertical-alignment: center;
                     }
                 }
@@ -378,14 +400,10 @@ export component HomeDashboard inherits Glass {
                             colorize: Theme.accent;
                         }
                         SectionLabel {
-                            text: "INBOX · MENTIONS, REPLIES, CALLS";
+                            text: "INBOX";
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
-                        Chip { text: "All"; solid: true; tone: Theme.accent-2; }
-                        Chip { text: "Matrix"; tone: Theme.matrix; }
-                        Chip { text: "Mumble"; tone: Theme.mumble; }
-                        if AppState.demo: Chip { text: "Discord"; tone: Theme.discord; }
                     }
                     Rectangle {
                         height: il.preferred-height;
@@ -401,7 +419,7 @@ export component HomeDashboard inherits Glass {
                                 clicked => { AppState.open-inbox(i); }
                             }
                             if AppState.inbox.length == 0: Text {
-                                text: "Nothing new. Mentions and replies show up here.";
+                                text: "Nothing new";
                                 color: Theme.text-faint;
                                 font-size: Theme.fs-sm;
                                 horizontal-alignment: center;
@@ -426,7 +444,7 @@ export component HomeDashboard inherits Glass {
                             colorize: Theme.idle;
                         }
                         SectionLabel {
-                            text: "FAVORITES · ANY PROTOCOL";
+                            text: "FAVORITES";
                             vertical-alignment: center;
                         }
                     }

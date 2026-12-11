@@ -422,27 +422,6 @@ export component ChannelSidebar inherits Glass {
                 }
             }
         }
-        if AppState.server-protocol == "discord": Rectangle {
-            height: 30px;
-            background: Theme.discord.with-alpha(0.12);
-            HorizontalLayout {
-                padding-left: 14px;
-                spacing: 6px;
-                Image {
-                    source: Icons.shield;
-                    width: 14px;
-                    height: 14px;
-                    y: (parent.height - self.height) / 2;
-                    colorize: Theme.discord.brighter(0.3);
-                }
-                Text {
-                    text: "Low-risk mode · official client fingerprint";
-                    color: Theme.text-muted;
-                    font-size: 11px;
-                    vertical-alignment: center;
-                }
-            }
-        }
         Flickable {
             // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
             mouse-drag-pan-enabled: false;
@@ -472,7 +451,7 @@ component DmRow inherits Rectangle {
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
     callback clicked();
-    height: 48px;
+    height: AppState.chat-previews ? 48px : 36px;
     border-radius: Theme.r-sm + 2px;
     background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Theme.anim; easing: Motion.ease; }
@@ -481,7 +460,7 @@ component DmRow inherits Rectangle {
         padding-right: 8px;
         spacing: 10px;
         Avatar {
-            size: 34px;
+            size: AppState.chat-previews ? 34px : 26px;
             y: (parent.height - self.height) / 2;
             initials: dm.initials;
             tone: dm.color;
@@ -508,7 +487,7 @@ component DmRow inherits Rectangle {
                     font-size: 10px;
                 }
             }
-            Text {
+            if AppState.chat-previews: Text {
                 text: dm.preview;
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
@@ -622,11 +601,6 @@ export component HomeSidebar inherits Glass {
                 font-size: Theme.fs-lg;
                 font-weight: 750;
             }
-            Text {
-                text: "Everything, from every account";
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-            }
         }
         VerticalLayout {
             padding-left: 8px;
@@ -635,19 +609,8 @@ export component HomeSidebar inherits Glass {
             NavItem {
                 text: "Overview";
                 icon: Icons.home;
-                selected: AppState.home-page == "overview";
-                clicked => { AppState.go-home-overview(); }
-            }
-            NavItem {
-                text: "Inbox · mentions & replies";
-                icon: Icons.inbox;
                 badge: AppState.workspaces.length > 0 ? AppState.workspaces[0].mentions : 0;
-                clicked => { AppState.go-home-overview(); }
-            }
-            NavItem {
-                text: "Live now";
-                icon: Icons.live;
-                tone: Theme.danger;
+                selected: AppState.home-page == "overview";
                 clicked => { AppState.go-home-overview(); }
             }
         }

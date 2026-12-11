@@ -16,7 +16,7 @@ component PageTitle inherits VerticalLayout {
         font-size: Theme.fs-xl;
         font-weight: 750;
     }
-    Text {
+    if root.subtitle != "": Text {
         text: root.subtitle;
         color: Theme.text-muted;
         font-size: Theme.fs-sm;
@@ -213,7 +213,6 @@ component AccountsPage inherits VerticalLayout {
     spacing: 18px;
     PageTitle {
         title: "Accounts & profiles";
-        subtitle: "A profile is a group of protocol accounts (e.g. Personal / Work). Switching profiles swaps the whole context instantly. Every protocol supports multiple accounts at once.";
     }
     SectionLabel { text: "APP PROFILES"; }
     HorizontalLayout {
@@ -1213,6 +1212,21 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Message previews";
+                    desc: "The last message under each chat's name in the sidebar.";
+                    off-default: !AppState.chat-previews;
+                    reset => { AppState.chat-previews = true; AppState.caret-changed(); }
+                    Toggle {
+                        controlled: true;
+                        checked: AppState.chat-previews;
+                        toggled(on) => {
+                            AppState.chat-previews = on;
+                            AppState.caret-changed();
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Animations";
                     off-default: !Theme.animations;
                     reset => { Theme.animations = true; AppState.theme-touched("animations"); }
@@ -1278,7 +1292,6 @@ component VoicePage inherits VerticalLayout {
     spacing: 18px;
     PageTitle {
         title: "Voice & video";
-        subtitle: "Low-latency Opus audio, noise suppression and native screenshare (hardware encoding, QUIC transport).";
     }
     Card {
         height: vl.preferred-height;
@@ -1399,7 +1412,6 @@ component NotificationsPage inherits VerticalLayout {
     spacing: 18px;
     PageTitle {
         title: "Notifications";
-        subtitle: "Per protocol, per account, per profile. Mentions always reach the Home inbox.";
     }
     Card {
         height: nl.preferred-height;
@@ -1475,7 +1487,6 @@ component KeybindsPage inherits VerticalLayout {
     property <string> new-reg: "a";
     PageTitle {
         title: "Keybinds";
-        subtitle: "Keyboard-first. Everything is reachable without the mouse.";
     }
     Card {
         height: el.preferred-height;
@@ -2543,7 +2554,6 @@ component PluginsPage inherits VerticalLayout {
     spacing: 16px;
     PageTitle {
         title: "Plugins";
-        subtitle: "WASM plugins in a sandbox (wasmtime + WIT). Each plugin declares permissions you approve. They can add commands, buttons, panels, embeds and themes.";
     }
     Segmented {
         width: 300px;

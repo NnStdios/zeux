@@ -154,13 +154,16 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
         .map(|w| {
             if w.kind == "home" {
                 let m = p.inbox.iter().filter(|(i, _)| i.unread).count() as i32;
-                Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32 }
+                let rooms = p.workspaces.iter().flat_map(|w| &w.servers).flat_map(|s| &s.channels).filter(|c| c.unread).count();
+                let unread_chats = (p.dms.iter().filter(|d| d.item.unread > 0).count() + rooms) as i32;
+                Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32, unread_chats }
             } else {
                 let mentions: i32 = w.servers.iter().map(|s| s.channels.iter().map(|c| c.mentions).sum::<i32>()).sum();
-                let unread = w.servers.iter().any(|s| s.channels.iter().any(|c| c.unread));
+                let unread_chats = w.servers.iter().flat_map(|s| &s.channels).filter(|c| c.unread).count() as i32;
+                let unread = unread_chats > 0;
                 let accounts = p.accounts.iter().filter(|a| a.protocol == w.kind).count() as i32;
                 let filtered = app.x.filters.iter().any(|f| f == w.kind);
-                Workspace { kind: w.kind.into(), name: w.name.into(), filtered, unread, mentions, accounts }
+                Workspace { kind: w.kind.into(), name: w.name.into(), filtered, unread, mentions, accounts, unread_chats }
             }
         })
         .collect()
@@ -279,7 +282,6 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_show_gif(false);
     if i == 0 {
         app.dm = None;
-        s.set_greeting(zeux_core::time::greeting().into());
         s.set_home_page("overview".into());
         features::set_active_rail(app, ui);
         features::refresh_dms(app, ui);

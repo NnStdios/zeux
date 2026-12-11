@@ -158,6 +158,8 @@ pub struct Prefs {
     pub filters: Vec<String>,
     /// A preview card under messages with a link (the homeserver fetches the page).
     pub link_previews: bool,
+    /// The last message under each chat's name in the sidebar.
+    pub chat_previews: bool,
     /// What attachments are turned into before sending (each file can change it).
     pub upload_mp4: bool,
     pub upload_png: bool,
@@ -182,6 +184,7 @@ impl Default for Prefs {
             titlebar_drag: true,
             filters: Vec::new(),
             link_previews: true,
+            chat_previews: true,
             upload_mp4: false,
             upload_png: false,
             upload_ogg: false,
@@ -291,6 +294,7 @@ impl Prefs {
             put("titlebar_drag", self.titlebar_drag.to_string());
             put("filters", self.filters.join(","));
             put("link_previews", self.link_previews.to_string());
+            put("chat_previews", self.chat_previews.to_string());
             put("upload_mp4", self.upload_mp4.to_string());
             put("upload_png", self.upload_png.to_string());
             put("upload_ogg", self.upload_ogg.to_string());
@@ -469,6 +473,7 @@ impl Prefs {
                 "titlebar_drag" => self.titlebar_drag = b,
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "link_previews" => self.link_previews = b,
+                "chat_previews" => self.chat_previews = b,
                 "upload_mp4" => self.upload_mp4 = b,
                 "upload_png" => self.upload_png = b,
                 "upload_ogg" => self.upload_ogg = b,

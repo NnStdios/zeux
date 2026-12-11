@@ -255,12 +255,6 @@ export component StreamPicker inherits Glass {
                 clicked => { AppState.show-stream-picker = false; }
             }
         }
-        Text {
-            text: "Native capture + hardware encoding (Sunshine-style), not WebRTC. Viewers get a low-latency QUIC stream through your Zeux relay.";
-            color: Theme.text-muted;
-            font-size: Theme.fs-sm;
-            wrap: word-wrap;
-        }
         Segmented {
             options: ["Screens", "Windows", "Apps (with audio)"];
             selected <=> root.tab;
@@ -343,7 +337,7 @@ export component StreamPicker inherits Glass {
                     font-size: Theme.fs-sm;
                 }
                 Text {
-                    text: "Per-process loopback (Windows) / PipeWire node (Linux). Your voice chat is never echoed.";
+                    text: "Your voice isn't included.";
                     color: Theme.text-faint;
                     font-size: Theme.fs-xs;
                 }
