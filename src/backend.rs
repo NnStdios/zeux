@@ -1,8 +1,8 @@
 //! The real accounts (docs/PLAN.md §10): runs the `zeux-core` hub with the Matrix and Mumble
 //! adapters, and maps what they report onto the UI's model.
 //!
-//! When at least one real account exists, profile 0 is the real one ("Me"); the mock profiles
-//! stay after it as demos. Its workspaces are Home, Matrix and Mumble; Matrix spaces and Mumble
+//! Profile 0 is the real one ("Me"). In demo builds (`--features demo`) it only exists once
+//! there is an account, and the made-up profiles follow it. Its workspaces are Home, Matrix and Mumble; Matrix spaces and Mumble
 //! servers are its servers, Matrix DMs are its DMs. Everything here runs on the UI thread: the
 //! hub wakes it with `invoke_from_event_loop` and [`pump`] takes the batch.
 
@@ -89,6 +89,9 @@ fn status_text(s: &core::Status) -> &'static str {
 /// profile, if there are accounts, is the one the app opens with.
 pub fn start(app: &mut App) {
     if std::env::var_os("ZEUX_NO_BACKEND").is_some() {
+        if app.profiles.is_empty() {
+            app.profiles.push(empty_profile());
+        }
         return;
     }
     let data = crate::prefs::config_dir();
@@ -114,7 +117,7 @@ pub fn start(app: &mut App) {
             pending_open: None,
         })
     });
-    if saved > 0 {
+    if saved > 0 || !DEMO || app.profiles.is_empty() {
         app.profiles.insert(0, empty_profile());
         with_net(|n| n.real = true);
     }
@@ -454,7 +457,18 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
 fn rebuild(app: &mut App, ui: &AppWindow) {
     let Some((real, any, switch)) = with_net(|n| (n.real, !n.accounts.is_empty(), n.switch_on_login)) else { return };
     if !any {
-        if real {
+        if real && !DEMO {
+            // the last account is gone: an empty profile, Home says how to add one
+            app.profiles[0] = empty_profile();
+            app.p = 0;
+            app.last_server.clear();
+            app.last_channel.clear();
+            let s = st(ui);
+            s.set_me_name("".into());
+            s.set_me_handle("".into());
+            s.set_me_initials("?".into());
+            apply_profile(app, ui);
+        } else if real {
             // the last account is gone: back to the demo profiles
             app.profiles.remove(0);
             with_net(|n| n.real = false);
@@ -515,9 +529,10 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     if let Some(a) = with_net(|n| n.accounts.first().cloned()).flatten() {
         s.set_me_handle(a.handle.clone().into());
-        if !a.display_name.is_empty() {
-            s.set_me_name(a.display_name.clone().into());
-            s.set_me_initials(initials(&a.display_name));
+        let name = if a.display_name.is_empty() { a.handle.trim_start_matches('@').split(':').next().unwrap_or("").to_string() } else { a.display_name.clone() };
+        if !name.is_empty() {
+            s.set_me_initials(initials(&name));
+            s.set_me_name(name.into());
         }
     }
     // the DM that was open

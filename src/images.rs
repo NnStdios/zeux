@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "demo"), allow(dead_code))]
 //! Procedural "photos" for the prototype. They are generated off the UI thread at startup,
 //! the way a real image decoder would work (download, then decode in the background, then a texture).
 

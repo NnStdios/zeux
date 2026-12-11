@@ -63,6 +63,9 @@ windows-sys = { version = "0.59", features = [
 [features]
 # Skia renderer (Direct3D on Windows, OpenGL/Vulkan on Linux). Experimental here: see docs/PLAN.md.
 skia = ["slint/renderer-skia"]
+# The UI prototype's made-up profiles, chats and people (src/mock.rs), next to the real
+# accounts. For working on the UI without a network: `cargo run --features demo`.
+demo = []
 
 [build-dependencies]
 slint-build = "1.19.1"

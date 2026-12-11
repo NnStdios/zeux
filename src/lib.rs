@@ -1,6 +1,6 @@
 //! Zeux UI: the whole app except the launcher (src/main.rs).
-//! UI prototype: all data is mock data (src/mock.rs); there is no backend.
-//! The backend later replaces `mock` and implements the same callbacks over AppState.
+//! The real accounts come from the backend (src/backend.rs). The made-up profiles, chats and
+//! people of the UI prototype (src/mock.rs) are only in builds with `--features demo`.
 
 mod backdrop;
 mod backend;
@@ -21,6 +21,10 @@ mod vim;
 mod vimre;
 
 pub use launch::Launch;
+
+/// `cargo build --features demo`: the made-up profiles and chats (src/mock.rs) next to the
+/// real accounts, for working on the UI without a network. Off in everyday builds.
+pub(crate) const DEMO: bool = cfg!(feature = "demo");
 
 slint::include_modules!();
 
@@ -203,6 +207,9 @@ fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
 }
 
 fn typing_for(server: &str, channel: &str) -> &'static str {
+    if !DEMO {
+        return "";
+    }
     match (server, channel) {
         ("rust", "general") => "ferris_fan and lifetimes_lena are typing…",
         ("kafeterija", "opšte") => "ana is typing…",
@@ -251,6 +258,7 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_show_gif(false);
     if i == 0 {
         app.dm = None;
+        s.set_greeting(zeux_core::time::greeting().into());
         s.set_home_page("overview".into());
         features::set_active_rail(app, ui);
         features::refresh_dms(app, ui);
@@ -532,7 +540,8 @@ fn update_me_in_voice(app: &mut App, ui: &AppWindow) {
 }
 
 fn tick_voice(app: &mut App) {
-    if app.ws == 0 {
+    // the made-up voice users take turns talking
+    if !DEMO || app.ws == 0 {
         return;
     }
     let (p, ws, sv) = (app.p, app.ws, app.server);
@@ -685,10 +694,15 @@ pub fn run(launch: Launch) {
     s.set_accent_swatches(model(mock::accent_swatches()));
     s.set_emoji_categories(model(mock::emoji_categories()));
     s.set_recent_emoji(model(["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"].iter().map(|e| mock::emoji(e)).collect()));
-    let gifs = mock::gifs();
+    let gifs = if DEMO { mock::gifs() } else { vec![] };
     s.set_gifs(model(gifs.clone()));
     s.set_keybinds(model(mock::keybinds()));
-    s.set_stream_sources(model(mock::stream_sources()));
+    s.set_stream_sources(model(if DEMO { mock::stream_sources() } else { vec![] }));
+    s.set_demo(DEMO);
+    if !DEMO {
+        s.set_me_name("".into());
+        s.set_me_initials("?".into());
+    }
     s.set_themes_dir(theme::user_dir().map(|p| p.display().to_string()).unwrap_or_default().into());
     s.set_version(env!("CARGO_PKG_VERSION").into());
     s.set_system_blur_supported(blur);
@@ -696,7 +710,7 @@ pub fn run(launch: Launch) {
     material::set_custom_frame(ui.window(), !system_titlebar);
 
     let app = App {
-        profiles: vec![mock::personal_profile(), mock::work_profile()],
+        profiles: if DEMO { vec![mock::personal_profile(), mock::work_profile()] } else { vec![] },
         p: 0,
         ws: 0,
         server: 0,
@@ -708,8 +722,8 @@ pub fn run(launch: Launch) {
         channels: Rc::new(VecModel::default()),
         servers: Rc::new(VecModel::default()),
         accounts: Rc::new(VecModel::default()),
-        plugins: Rc::new(VecModel::from(mock::plugins())),
-        store: Rc::new(VecModel::from(mock::store_plugins())),
+        plugins: Rc::new(VecModel::from(if DEMO { mock::plugins() } else { vec![] })),
+        store: Rc::new(VecModel::from(if DEMO { mock::store_plugins() } else { vec![] })),
         images: HashMap::new(),
         last_server: HashMap::new(),
         last_channel: HashMap::new(),
@@ -732,8 +746,9 @@ pub fn run(launch: Launch) {
     APP.with(|a| *a.borrow_mut() = Some(app));
 
     with_app(|app, ui| {
-        features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);
+        // first: outside demo builds it makes the only profile
         backend::start(app);
+        features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);
         apply_profile(app, ui);
     });
     wire_callbacks(&ui);
@@ -752,9 +767,9 @@ pub fn run(launch: Launch) {
     });
 
     // ---- background work (never blocks the first frame) ----
-    // 1) "decoding" images
+    // 1) "decoding" images (the demo chats' pictures)
     let weak = ui.as_weak();
-    std::thread::spawn(move || {
+    if DEMO { std::thread::spawn(move || {
         let bufs = images::generate_all();
         let _ = weak.upgrade_in_event_loop(move |_ui| {
             with_app(|app, ui| {
@@ -769,7 +784,7 @@ pub fn run(launch: Launch) {
                 let _ = ui;
             });
         });
-    });
+    }); }
     // 2) system fonts for the font picker: scanned after the first frame (see scan_system_fonts)
     // 3) user themes from the themes/ folder
     let weak = ui.as_weak();

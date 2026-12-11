@@ -244,7 +244,7 @@ export component HomeDashboard inherits Glass {
                     spacing: 4px;
                     horizontal-stretch: 1;
                     Text {
-                        text: "Good evening, " + AppState.me-name;
+                        text: AppState.me-name == "" ? AppState.greeting : AppState.greeting + ", " + AppState.me-name;
                         color: Theme.text;
                         font-size: Theme.fs-2xl;
                         font-weight: 750;
@@ -290,8 +290,56 @@ export component HomeDashboard inherits Glass {
                     }
                 }
             }
+            // no accounts yet: where to start
+            if AppState.accounts.length == 0: Rectangle {
+                border-radius: Theme.r-lg;
+                background: @linear-gradient(135deg, Theme.accent.with-alpha(0.16) 0%, Theme.glass 70%);
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.35);
+                height: wl.preferred-height;
+                wl := VerticalLayout {
+                    padding: 22px;
+                    spacing: 10px;
+                    Text {
+                        text: "Add your first account";
+                        color: Theme.text;
+                        font-size: Theme.fs-xl;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: "Zeux shows your Matrix rooms and spaces and your Mumble servers side by side. Sign in to one to start; everything stays on this computer.";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        padding-top: 4px;
+                        Button {
+                            text: "Sign in to Matrix";
+                            has-icon: true;
+                            icon: Icons.proto-matrix;
+                            clicked => {
+                                AppState.add-account-protocol = "matrix";
+                                AppState.show-add-account = true;
+                            }
+                        }
+                        Button {
+                            text: "Connect to Mumble";
+                            kind: "secondary";
+                            has-icon: true;
+                            icon: Icons.proto-mumble;
+                            clicked => {
+                                AppState.add-account-protocol = "mumble";
+                                AppState.show-add-account = true;
+                            }
+                        }
+                    }
+                }
+            }
             // live
-            VerticalLayout {
+            if AppState.live.length > 0: VerticalLayout {
                 spacing: 10px;
                 HorizontalLayout {
                     spacing: 8px;
@@ -337,7 +385,7 @@ export component HomeDashboard inherits Glass {
                         Chip { text: "All"; solid: true; tone: Theme.accent-2; }
                         Chip { text: "Matrix"; tone: Theme.matrix; }
                         Chip { text: "Mumble"; tone: Theme.mumble; }
-                        Chip { text: "Discord"; tone: Theme.discord; }
+                        if AppState.demo: Chip { text: "Discord"; tone: Theme.discord; }
                     }
                     Rectangle {
                         height: il.preferred-height;
@@ -351,6 +399,14 @@ export component HomeDashboard inherits Glass {
                             for it[i] in AppState.inbox: InboxRow {
                                 item: it;
                                 clicked => { AppState.open-inbox(i); }
+                            }
+                            if AppState.inbox.length == 0: Text {
+                                text: "Nothing new. Mentions and replies show up here.";
+                                color: Theme.text-faint;
+                                font-size: Theme.fs-sm;
+                                horizontal-alignment: center;
+                                height: 64px;
+                                vertical-alignment: center;
                             }
                         }
                     }
@@ -377,6 +433,12 @@ export component HomeDashboard inherits Glass {
                     for f[i] in AppState.favorites: FavCard {
                         fav: f;
                         clicked => { AppState.open-favorite(i); }
+                    }
+                    if AppState.favorites.length == 0: Text {
+                        text: "Star a room or a DM to keep it here.";
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
                     }
                 }
             }

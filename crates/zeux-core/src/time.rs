@@ -53,3 +53,13 @@ mod tests {
         assert_eq!(super::clock(now).len(), 5);
     }
 }
+
+/// "Good morning" / "Good afternoon" / "Good evening", by the local hour.
+pub fn greeting() -> &'static str {
+    use chrono::Timelike;
+    match Local::now().hour() {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        _ => "Good evening",
+    }
+}

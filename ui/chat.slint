@@ -1370,7 +1370,7 @@ export component ChatPanel inherits Glass {
                                 font-size: Theme.fs-md;
                             }
                         }
-                        Rectangle {
+                        if AppState.gifs.length > 0: Rectangle {
                             width: 40px;
                             height: 36px;
                             y: parent.height - self.height - 7px;
@@ -1500,14 +1500,14 @@ export component ChatPanel inherits Glass {
                     font-size: 11px;
                     vertical-alignment: center;
                 }
-                if !AppState.vim-enabled: Image {
+                if !AppState.vim-enabled && AppState.demo: Image {
                     source: Icons.cloud;
                     width: 13px;
                     height: 13px;
                     y: (parent.height - self.height) / 2;
                     colorize: Theme.text-faint;
                 }
-                if !AppState.vim-enabled: Text {
+                if !AppState.vim-enabled && AppState.demo: Text {
                     text: "Big files go through Zeux Cloud";
                     color: Theme.text-faint;
                     font-size: 11px;

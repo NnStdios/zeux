@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "demo"), allow(dead_code))]
 //! Mock data. Shows the exact shape of the data the UI expects from the backend.
 //! Nothing here talks to the network: everything is generated locally and deterministically.
 

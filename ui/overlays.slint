@@ -167,7 +167,7 @@ export component AddAccountModal inherits Glass {
         }
         HorizontalLayout {
             spacing: 10px;
-            for pr in ["matrix", "mumble", "discord"]: Rectangle {
+            for pr in AppState.demo ? ["matrix", "mumble", "discord"] : ["matrix", "mumble"]: Rectangle {
                 horizontal-stretch: 1;
                 height: 74px;
                 border-radius: Theme.r-md;
