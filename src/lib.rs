@@ -1085,6 +1085,13 @@ fn memtest(file: String) {
                 }
                 "settings" => open_settings(ui, n as i32),
                 "close" => st(ui).set_show_settings(false),
+                // the window's size in pixels (`size:2560,1400`)
+                "size" => {
+                    let mut it = v.split(',').filter_map(|x| x.trim().parse::<u32>().ok());
+                    if let (Some(w), Some(h)) = (it.next(), it.next()) {
+                        ui.window().set_size(slint::PhysicalSize::new(w, h));
+                    }
+                }
                 "view" => {
                     let v = v.clone();
                     slint::Timer::single_shot(Duration::ZERO, move || apply_start_view(&v));
