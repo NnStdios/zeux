@@ -799,6 +799,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
     let mut dm_keys = Vec::new();
     // Home's inbox: every chat with something new, the latest first
     let mut inbox: Vec<(u64, InboxItem, Target)> = Vec::new();
+    let mut live: Vec<(LiveItem, Target)> = Vec::new();
     for (i, acc) in n.accounts.iter().enumerate() {
         p.accounts.push(ui_account(i, acc));
         let ws = if acc.protocol == "matrix" { 1 } else { 2 };
@@ -822,6 +823,23 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                         unread: true,
                         account: acc.handle.clone().into(),
                         account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
+                        hidden: false,
+                    },
+                    Target::Channel { ws, server, channel: ci },
+                ));
+            }
+            // Home's activity: people in a voice channel, or in a room's call
+            for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.users.iter().any(|u| !u.is_me)) {
+                live.push((
+                    LiveItem {
+                        protocol: acc.protocol.into(),
+                        server: si.name.clone().into(),
+                        channel: ch.name.clone().into(),
+                        streaming: "".into(),
+                        users: model(sd.channels[ci].users.clone()),
+                        color: sd.server.color,
+                        joinable: ch.kind == core::ChannelKind::Voice,
+                        hidden: false,
                     },
                     Target::Channel { ws, server, channel: ci },
                 ));
@@ -842,10 +860,13 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                     preview: msgs.last().map(|m| m.text.clone()).unwrap_or_else(|| d.preview.clone().into()),
                     time: core::time::short(d.ts_ms).into(),
                     unread: d.unread as i32,
-                    status: "online".into(),
+                    status: d.presence.clone().into(),
                     account_color: ac,
                     muted: d.muted,
+                    activity: d.status.clone().into(),
+                    account: acc.handle.clone().into(),
                 },
+                user: d.user.clone(),
                 messages: msgs,
                 account: acc.handle.clone(),
                 account_color: ac,
@@ -867,6 +888,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                         unread: true,
                         account: acc.handle.clone().into(),
                         account_color: ac,
+                        hidden: false,
                     },
                     Target::Dm(p.dms.len() - 1),
                 ));
@@ -877,6 +899,9 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
     n.dm_keys = dm_keys;
     inbox.sort_by(|a, b| b.0.cmp(&a.0));
     p.inbox = inbox.into_iter().map(|(_, i, t)| (i, t)).collect();
+    // the busiest first
+    live.sort_by(|a, b| b.0.users.row_count().cmp(&a.0.users.row_count()));
+    p.live = live;
     p.profile.accounts = p.accounts.len() as i32;
     if let Some(a) = n.accounts.first() {
         let name = if a.display_name.is_empty() { a.handle.clone() } else { a.display_name.clone() };
@@ -1007,6 +1032,8 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         }
     }
     crate::features::refresh_dms(app, ui);
+    // the inbox, the activity and the friends follow what the accounts said
+    crate::features::refresh_home(app, ui);
 }
 
 /// Shows a profile; one with nothing to open yet starts at Home.
@@ -1844,6 +1871,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
                 },
                 section: section.into(),
                 protocol: "matrix".into(),
+                id: m.id.clone().into(),
             }
         })
         .collect();

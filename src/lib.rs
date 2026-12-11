@@ -258,14 +258,12 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
     s.set_active_profile(app.p as i32);
     let me_handle = p.accounts.first().map(|a| a.handle.clone()).unwrap_or_default();
     s.set_me_handle(me_handle);
-    s.set_inbox(model(p.inbox.iter().map(|(i, _)| i.clone()).collect()));
-    s.set_live(model(p.live.iter().map(|(l, _)| l.clone()).collect()));
-    s.set_favorites(model(p.favorites.iter().map(|(f, _)| f.clone()).collect()));
     app.accounts.set_vec(p.accounts.clone());
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
     s.set_profiles(model(profiles));
     features::refresh_dms(app, ui);
+    features::refresh_home(app, ui);
     refresh_workspaces(app, ui);
     refresh_servers(app, ui);
     let start = app.prof().start;
@@ -1538,8 +1536,7 @@ fn wire_callbacks(win: &AppWindow) {
         with_app(|app, ui| {
             let Some((item, t)) = app.prof().inbox.get(i as usize).cloned() else { return };
             app.prof_mut().inbox[i as usize].0.unread = false;
-            let items: Vec<InboxItem> = app.prof().inbox.iter().map(|(i, _)| i.clone()).collect();
-            st(ui).set_inbox(model(items));
+            features::refresh_home(app, ui);
             refresh_workspaces(app, ui);
             open_target(app, ui, t);
             if item.kind == "stream" {
@@ -1552,9 +1549,10 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_join_live(|i| {
         with_app(|app, ui| {
-            let Some((_, t)) = app.prof().live.get(i as usize).cloned() else { return };
+            let Some((l, t)) = app.prof().live.get(i as usize).cloned() else { return };
             open_target(app, ui, t);
-            if let Target::Channel { channel, .. } = t {
+            // a voice channel: in; a room with a call: it's open (calls aren't supported yet)
+            if let (Target::Channel { channel, .. }, true) = (t, l.joinable) {
                 join_voice(app, ui, channel);
             }
         })

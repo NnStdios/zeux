@@ -280,6 +280,8 @@ pub enum Target {
 
 pub struct DmData {
     pub item: DmItem,
+    /// The other person's address (user id).
+    pub user: String,
     pub messages: Vec<Message>,
     pub account: String,
     pub account_color: Color,
@@ -363,6 +365,7 @@ fn members(names: &[&str], admins: &[&str], protocol: &str) -> (Vec<Member>, i32
         activity: s(p.activity),
         section: section.into(),
         protocol: s(protocol),
+        id: s(""),
     };
     let adm: Vec<&Person> = all.iter().filter(|p| admins.contains(&p.name)).collect();
     let online: Vec<&Person> = all.iter().filter(|p| !admins.contains(&p.name) && p.status != "offline").collect();
@@ -639,8 +642,11 @@ pub fn personal_profile() -> ProfileData {
                 status: s(p.status),
                 account_color: c(ac),
                 muted: false,
+                activity: s(p.activity),
+                account: account.into(),
             },
             messages: dm_msgs(name, lines),
+            user: name.into(),
             account: account.into(),
             account_color: c(ac),
             mentions: 0,
@@ -667,9 +673,9 @@ pub fn personal_profile() -> ProfileData {
     ];
 
     let live = vec![
-        (LiveItem { protocol: s("mumble"), server: s("Kafana Voice"), channel: s("CS2 — Team A"), streaming: s(""), users: model(vec![vu("jelena", true, false, false, false), vu("nikola", false, false, false, false), vu("luka", true, false, false, false)]), color: c(0xf59e0b) }, Target::Channel { ws: 2, server: 0, channel: 2 }),
-        (LiveItem { protocol: s("discord"), server: s("Game Night"), channel: s("Lounge"), streaming: s("vuk"), users: model(vec![vu("vuk", true, false, false, true), vu("tea", false, false, false, false), vu("filip", false, false, true, false)]), color: c(0x6366f1) }, Target::Channel { ws: 3, server: 0, channel: 8 }),
-        (LiveItem { protocol: s("matrix"), server: s("Linux Gaming"), channel: s("Game Night"), streaming: s(""), users: model(vec![vu("dunja", true, false, false, false), vu("aleksa", false, true, false, false), vu("iva", false, false, false, false)]), color: c(0x22c55e) }, Target::Channel { ws: 1, server: 1, channel: 6 }),
+        (LiveItem { protocol: s("mumble"), server: s("Kafana Voice"), channel: s("CS2 — Team A"), streaming: s(""), users: model(vec![vu("jelena", true, false, false, false), vu("nikola", false, false, false, false), vu("luka", true, false, false, false)]), color: c(0xf59e0b), joinable: true, hidden: false }, Target::Channel { ws: 2, server: 0, channel: 2 }),
+        (LiveItem { protocol: s("discord"), server: s("Game Night"), channel: s("Lounge"), streaming: s("vuk"), users: model(vec![vu("vuk", true, false, false, true), vu("tea", false, false, false, false), vu("filip", false, false, true, false)]), color: c(0x6366f1), joinable: true, hidden: false }, Target::Channel { ws: 3, server: 0, channel: 8 }),
+        (LiveItem { protocol: s("matrix"), server: s("Linux Gaming"), channel: s("Game Night"), streaming: s(""), users: model(vec![vu("dunja", true, false, false, false), vu("aleksa", false, true, false, false), vu("iva", false, false, false, false)]), color: c(0x22c55e), joinable: true, hidden: false }, Target::Channel { ws: 1, server: 1, channel: 6 }),
     ];
 
     let fav = |name: &str, sub: &str, initials: &str, c1: u32, c2: u32, protocol: &str, mentions: i32, t: Target| {
@@ -734,8 +740,9 @@ pub fn work_profile() -> ProfileData {
     ];
     let f = |n: &str| person(n);
     let dms = vec![DmData {
-        item: DmItem { name: s("stefan"), avatar: s(""), initials: f("stefan").initials(), color: c(f("stefan").color), protocol: s("matrix"), preview: s("deploy is green ✅"), time: s("15:02"), unread: 1, status: s("online"), account_color: c(0x2dd4bf), muted: false },
+        item: DmItem { name: s("stefan"), avatar: s(""), initials: f("stefan").initials(), color: c(f("stefan").color), protocol: s("matrix"), preview: s("deploy is green ✅"), time: s("15:02"), unread: 1, status: s("online"), account_color: c(0x2dd4bf), muted: false, activity: s(""), account: s("@trowe:acme.example") },
         messages: dm_msgs("stefan", &[("stefan", "deploy is green ✅")]),
+        user: "stefan".into(),
         account: "@trowe:acme.example".into(),
         account_color: c(0x2dd4bf),
         mentions: 0,
@@ -746,7 +753,7 @@ pub fn work_profile() -> ProfileData {
         workspaces: vec![WorkspaceData { kind: "home", name: "Home", servers: vec![] }, matrix, mumble],
         dms,
         inbox: vec![inb("matrix", "mention", "stefan", "in #platform · Acme Corp", "@trowe can you take a look at the flaky CI job?", "14:40", true, "@trowe:acme.example", 0x2dd4bf, Target::Channel { ws: 1, server: 0, channel: 4 })],
-        live: vec![(LiveItem { protocol: s("mumble"), server: s("Standup Room"), channel: s("Daily standup"), streaming: s(""), users: model(vec![vu("marko", true, false, false, false), vu("stefan", false, false, false, false)]), color: c(0xf59e0b) }, Target::Channel { ws: 2, server: 0, channel: 0 })],
+        live: vec![(LiveItem { protocol: s("mumble"), server: s("Standup Room"), channel: s("Daily standup"), streaming: s(""), users: model(vec![vu("marko", true, false, false, false), vu("stefan", false, false, false, false)]), color: c(0xf59e0b), joinable: true, hidden: false }, Target::Channel { ws: 2, server: 0, channel: 0 })],
         favorites: vec![(FavItem { name: s("#platform"), subtitle: s("Acme Corp · Matrix"), initials: s("AC"), color: c(0x14b8a6), color2: c(0x134e4a), protocol: s("matrix"), mentions: 3, unread: true }, Target::Channel { ws: 1, server: 0, channel: 4 })],
         start: Target::Channel { ws: 1, server: 0, channel: 4 },
     }
@@ -781,6 +788,7 @@ fn inb(protocol: &str, kind: &str, who: &str, context: &str, preview: &str, time
             unread,
             account: s(account),
             account_color: c(ac),
+            hidden: false,
         },
         t,
     )

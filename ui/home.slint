@@ -1,81 +1,8 @@
 // Zeux: Home workspace. The shared view of all protocols and accounts.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, InboxItem, LiveItem, FavItem } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button } from "components.slint";
-
-component LiveCard inherits Rectangle {
-    in property <LiveItem> item;
-    in property <int> index;
-    width: 300px;
-    height: 150px;
-    border-radius: Theme.r-lg;
-    clip: true;
-    background: @linear-gradient(140deg, item.color.with-alpha(0.55) 0%, Theme.glass-strong 70%);
-    border-width: 1px;
-    border-color: ta.has-hover ? Theme.proto(item.protocol).with-alpha(0.7) : Theme.glass-border;
-    animate border-color { duration: Theme.anim; easing: Motion.ease; }
-    VerticalLayout {
-        padding: 14px;
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 6px;
-            Chip {
-                text: Theme.proto-name(item.protocol);
-                tone: Theme.proto(item.protocol);
-                icon: Icons.proto(item.protocol);
-                has-icon: true;
-            }
-            if item.streaming != "": Chip {
-                text: "LIVE";
-                tone: Theme.danger;
-                solid: true;
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-        Text {
-            text: item.channel;
-            color: Theme.text;
-            font-size: Theme.fs-lg;
-            font-weight: 700;
-            overflow: elide;
-        }
-        Text {
-            text: item.server + (item.streaming != "" ? " · " + item.streaming + " is sharing their screen" : "");
-            color: Theme.text-muted;
-            font-size: Theme.fs-xs;
-            overflow: elide;
-        }
-        Rectangle { vertical-stretch: 1; }
-        HorizontalLayout {
-            spacing: -8px;
-            alignment: start;
-            for u in item.users: Avatar {
-                size: 28px;
-                initials: u.initials;
-                tone: u.color;
-                talking: u.talking;
-            }
-            Rectangle { width: 22px; }
-            Text {
-                text: "\{item.users.length} in voice";
-                color: Theme.text-muted;
-                font-size: Theme.fs-xs;
-                vertical-alignment: center;
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
-    }
-    Button {
-        x: parent.width - self.width - 14px;
-        y: parent.height - self.height - 12px;
-        width: 76px;
-        height: 30px;
-        text: "Join";
-        clicked => { AppState.join-live(root.index); }
-    }
-    ta := TouchArea { }
-}
+import { AppState, InboxItem, LiveItem, FavItem, Friend } from "state.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField } from "components.slint";
 
 // one count on Home's stats row: "3 unread", "Matrix 1 account · 2 @"
 component Stat inherits Rectangle {
@@ -242,18 +169,18 @@ component FavCard inherits Rectangle {
                 font-weight: 750;
             }
             Rectangle {
-                x: parent.width - 14px;
-                y: parent.height - 14px;
-                width: 18px;
-                height: 18px;
-                border-radius: 9px;
+                x: parent.width - 16px;
+                y: parent.height - 16px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
                 background: Theme.proto(fav.protocol);
                 border-width: 2px;
                 border-color: Theme.popup;
                 Image {
                     source: Icons.proto(fav.protocol);
-                    width: 11px;
-                    height: 11px;
+                    width: 14px;
+                    height: 14px;
                     colorize: #ffffff;
                 }
             }
@@ -286,8 +213,169 @@ component FavCard inherits Rectangle {
     }
 }
 
+// Something happening right now: people in a voice channel, a call in a room, a stream.
+component ActivityRow inherits Rectangle {
+    in property <LiveItem> item;
+    in property <int> index;
+    in property <bool> cursor;
+    height: al.preferred-height;
+    border-radius: Theme.r-md;
+    background: ta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: root.cursor ? Theme.accent.with-alpha(0.8) : ta.has-hover ? Theme.proto(item.protocol).with-alpha(0.6) : Theme.glass-border;
+    animate background, border-color { duration: Theme.anim; easing: Motion.ease; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.join-live(root.index); }
+    }
+    al := HorizontalLayout {
+        padding: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-md;
+            background: @linear-gradient(140deg, item.color.with-alpha(0.9) 0%, item.color.darker(0.4) 100%);
+            Image {
+                source: item.streaming != "" ? Icons.live : item.joinable ? Icons.volume : Icons.phone;
+                width: 20px;
+                height: 20px;
+                colorize: #ffffff;
+            }
+            Rectangle {
+                x: parent.width - 14px;
+                y: parent.height - 14px;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.proto(item.protocol);
+                border-width: 2px;
+                border-color: Theme.popup;
+                Image {
+                    source: Icons.proto(item.protocol);
+                    width: 12px;
+                    height: 12px;
+                    colorize: #ffffff;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text {
+                text: item.channel;
+                color: Theme.text;
+                font-weight: 650;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+            Text {
+                text: item.server + (item.streaming != "" ? " · " + item.streaming + " is sharing their screen" : "");
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: -6px;
+                alignment: start;
+                for u[i] in item.users: Avatar {
+                    visible: i < 6;
+                    width: i < 6 ? 20px : 0px;
+                    size: 20px;
+                    initials: u.initials;
+                    tone: u.color;
+                    talking: u.talking;
+                    ring: Theme.popup;
+                }
+                Rectangle { width: 14px; }
+                Text {
+                    text: (item.joinable ? "\{item.users.length} in voice" : "\{item.users.length} in the call");
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Button {
+            width: 64px;
+            height: 28px;
+            y: (parent.height - self.height) / 2;
+            text: item.joinable ? "Join" : "Open";
+            kind: item.joinable ? "primary" : "secondary";
+            clicked => { AppState.join-live(root.index); }
+        }
+    }
+}
+
+// Home's right side: what's happening now, on every platform.
+component ActivitySection inherits VerticalLayout {
+    spacing: 8px;
+    alignment: start;
+    HorizontalLayout {
+        spacing: 8px;
+        Image {
+            source: Icons.live;
+            width: 16px;
+            height: 16px;
+            colorize: Theme.danger;
+        }
+        SectionLabel {
+            text: "ACTIVITY";
+            vertical-alignment: center;
+        }
+    }
+    for l[i] in AppState.live: VerticalLayout {
+        if !l.hidden: ActivityRow {
+            item: l;
+            index: i;
+            cursor: AppState.pane == "page" && AppState.page-cursor == 2000 + i;
+        }
+    }
+    Text {
+        text: "Nobody's in a voice channel or a call right now.";
+        visible: AppState.live.length == 0;
+        height: AppState.live.length == 0 ? self.preferred-height : 0px;
+        color: Theme.text-faint;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+}
+
+component FavoritesSection inherits VerticalLayout {
+    spacing: 8px;
+    alignment: start;
+    HorizontalLayout {
+        spacing: 8px;
+        Image {
+            source: Icons.star;
+            width: 16px;
+            height: 16px;
+            colorize: Theme.idle;
+        }
+        SectionLabel {
+            text: "FAVORITES";
+            vertical-alignment: center;
+        }
+    }
+    for f[i] in AppState.favorites: FavCard {
+        fav: f;
+        cursor: AppState.pane == "page" && AppState.page-cursor == 1000 + i;
+        clicked => { AppState.open-favorite(i); }
+    }
+    if AppState.favorites.length == 0: Text {
+        text: "Star a room or a DM to keep it here.";
+        color: Theme.text-faint;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+}
+
 export component HomeDashboard inherits Glass {
     clip: true;
+    property <bool> wide: self.width >= 1250px;
     hfl := Flickable {
         // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
         mouse-drag-pan-enabled: false;
@@ -319,22 +407,15 @@ export component HomeDashboard inherits Glass {
                     selected: AppState.home-filter == "mentions";
                     clicked => { AppState.home-filter = AppState.home-filter == "mentions" ? "" : "mentions"; }
                 }
-                if AppState.live.length > 0: Stat {
-                    value: AppState.live.length;
-                    label: "live";
-                    tone: Theme.danger;
-                    icon: Icons.live;
-                    has-icon: true;
-                    clicked => { AppState.join-live(0); }
-                }
-                // per protocol (Home's own entry is empty: it leaves a gap before these)
+                // per platform, with two or more: what's new on each (click: only that one)
                 for ws in AppState.workspaces: HorizontalLayout {
-                    if ws.kind != "home" && ws.accounts > 0: Stat {
-                        value: ws.accounts;
-                        label: (ws.accounts == 1 ? "account" : "accounts") + (ws.unread-chats > 0 ? " · \{ws.unread-chats} unread" : "") + (ws.mentions > 0 ? " · \{ws.mentions} @" : "");
+                    if ws.kind != "home" && ws.accounts > 0 && AppState.rail-ws.length > 2: Stat {
+                        value: ws.name;
+                        label: ws.unread-chats == 0 && ws.mentions == 0 ? "all read" : (ws.unread-chats > 0 ? "\{ws.unread-chats} unread" : "") + (ws.unread-chats > 0 && ws.mentions > 0 ? " · " : "") + (ws.mentions > 0 ? "\{ws.mentions} @" : "");
                         tone: Theme.proto(ws.kind);
                         icon: Icons.proto(ws.kind);
                         has-icon: true;
+                        dim: ws.unread-chats == 0 && ws.mentions == 0 && AppState.home-filter != ws.kind;
                         selected: AppState.home-filter == ws.kind;
                         clicked => { AppState.home-filter = AppState.home-filter == ws.kind ? "" : ws.kind; }
                     }
@@ -388,31 +469,6 @@ export component HomeDashboard inherits Glass {
                     }
                 }
             }
-            // live
-            if AppState.live.length > 0: VerticalLayout {
-                spacing: 10px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Image {
-                        source: Icons.live;
-                        width: 16px;
-                        height: 16px;
-                        colorize: Theme.danger;
-                    }
-                    SectionLabel {
-                        text: "LIVE";
-                        vertical-alignment: center;
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 14px;
-                    alignment: start;
-                    for l[i] in AppState.live: LiveCard {
-                        item: l;
-                        index: i;
-                    }
-                }
-            }
             HorizontalLayout {
                 spacing: 22px;
                 // inbox
@@ -443,7 +499,7 @@ export component HomeDashboard inherits Glass {
                             padding: 6px;
                             spacing: 2px;
                             for it[i] in AppState.inbox: VerticalLayout {
-                                if AppState.home-filter == "" || (AppState.home-filter == "mentions" && it.kind == "mention") || it.protocol == AppState.home-filter: InboxRow {
+                                if !it.hidden && (AppState.home-filter == "" || (AppState.home-filter == "mentions" && it.kind == "mention") || it.protocol == AppState.home-filter): InboxRow {
                                     item: it;
                                     cursor: AppState.pane == "page" && AppState.page-cursor == i;
                                     clicked => { AppState.open-inbox(i); }
@@ -461,36 +517,169 @@ export component HomeDashboard inherits Glass {
                         }
                     }
                 }
-                // favorites
+                // favorites, then what's happening; side by side when there's room
                 VerticalLayout {
                     horizontal-stretch: 2;
                     min-width: 260px;
-                    spacing: 8px;
+                    spacing: 22px;
                     alignment: start;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Image {
-                            source: Icons.star;
-                            width: 16px;
-                            height: 16px;
-                            colorize: Theme.idle;
-                        }
-                        SectionLabel {
-                            text: "FAVORITES";
-                            vertical-alignment: center;
-                        }
+                    FavoritesSection { }
+                    if !root.wide: ActivitySection { }
+                }
+                if root.wide: ActivitySection {
+                    horizontal-stretch: 2;
+                    min-width: 280px;
+                }
+            }
+        }
+    }
+}
+
+component FriendRow inherits Rectangle {
+    in property <Friend> f;
+    in property <bool> cursor;
+    height: 56px;
+    border-radius: Theme.r-md;
+    background: ta.has-hover ? Theme.hover : transparent;
+    border-width: root.cursor ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.6);
+    animate background { duration: Theme.anim; easing: Motion.ease; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.open-dm(f.dm); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                AppState.open-ctx-menu("dm", f.dm, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        Avatar {
+            size: 38px;
+            y: (parent.height - self.height) / 2;
+            initials: f.initials;
+            tone: f.color;
+            url: f.avatar;
+            status: f.status;
+            ring: Theme.popup;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: f.name;
+                color: f.status == "offline" ? Theme.text-muted : Theme.text;
+                font-weight: 650;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+            Text {
+                text: f.activity != "" ? f.activity : f.handle;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+        // the account they're a friend of (with more than one)
+        if AppState.accounts.length > 1: HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 6px;
+            Image {
+                source: Icons.proto(f.protocol);
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.proto(f.protocol);
+            }
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 4px;
+                background: f.account-color;
+            }
+            Text {
+                text: f.account;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+            }
+        }
+        IconButton {
+            icon: Icons.message;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.open-dm(f.dm); }
+        }
+    }
+}
+
+// Home → Friends: everyone you have a DM with, on every account the rail shows, by who's online.
+export component FriendsPage inherits Glass {
+    clip: true;
+    VerticalLayout {
+        padding: 24px;
+        padding-bottom: 12px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: "Friends";
+                color: Theme.text;
+                font-size: Theme.fs-xl;
+                font-weight: 750;
+                vertical-alignment: center;
+            }
+            Text {
+                text: AppState.friends.length == 1 ? "1 person" : "\{AppState.friends.length} people";
+                color: Theme.text-faint;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            SearchField {
+                width: 260px;
+                placeholder: "Search friends";
+                text <=> AppState.friend-filter;
+                edited(t) => { AppState.friend-filter-changed(t); }
+            }
+            Button {
+                text: "New chat";
+                has-icon: true;
+                icon: Icons.plus;
+                clicked => { AppState.show-new-chat = true; }
+            }
+        }
+        fl := Flickable {
+            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+            mouse-drag-pan-enabled: false;
+            vertical-stretch: 1;
+            VerticalLayout {
+                width: fl.width;
+                spacing: 2px;
+                alignment: start;
+                for f[i] in AppState.friends: VerticalLayout {
+                    if f.section != "": HorizontalLayout {
+                        padding-left: 10px;
+                        padding-top: i == 0 ? 0px : 14px;
+                        padding-bottom: 4px;
+                        SectionLabel { text: f.section; }
                     }
-                    for f[i] in AppState.favorites: FavCard {
-                        fav: f;
-                        cursor: AppState.pane == "page" && AppState.page-cursor == 1000 + i;
-                        clicked => { AppState.open-favorite(i); }
+                    FriendRow {
+                        f: f;
+                        cursor: AppState.pane == "page" && AppState.page-cursor == i;
                     }
-                    if AppState.favorites.length == 0: Text {
-                        text: "Star a room or a DM to keep it here.";
-                        color: Theme.text-faint;
-                        font-size: Theme.fs-sm;
-                        wrap: word-wrap;
-                    }
+                }
+                if AppState.friends.length == 0: Text {
+                    text: AppState.friend-filter != "" ? "Nobody by that name." : "No one yet. Start a chat with someone and they show up here.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                    horizontal-alignment: center;
+                    height: 80px;
+                    vertical-alignment: center;
                 }
             }
         }

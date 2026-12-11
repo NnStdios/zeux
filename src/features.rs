@@ -24,6 +24,8 @@ impl Default for PersonPrefs {
 pub struct State {
     /// Protocols shown in the rail (empty: all).
     pub filters: Vec<String>,
+    /// Accounts shown (handles; empty: all), on top of `filters`.
+    pub accounts_shown: Vec<String>,
     /// The rail's servers: (workspace, server).
     pub rail: Vec<(usize, usize)>,
     pub prefs: Prefs,
@@ -50,6 +52,7 @@ impl State {
     pub fn new(p: &Prefs) -> Self {
         State {
             filters: p.filters.clone(),
+            accounts_shown: p.accounts_shown.clone(),
             prefs: p.clone(),
             startup_theme: p.theme.preset.clone(),
             font_chain: fontchain::parse(p.theme.font.as_deref(), theme::default_font(), theme::LEGACY_FONT),
@@ -71,34 +74,190 @@ pub fn set_active_rail(app: &App, ui: &AppWindow) {
     st(ui).set_active_server(rail_pos(app).map_or(-1, |i| i as i32));
 }
 
-/// The rail lists the servers of every protocol (each with its badge), or only of the protocols
-/// whose filter is on. Opening a room elsewhere doesn't change it.
-pub fn refresh_rail(app: &mut App, ui: &AppWindow) {
-    let p = &app.profiles[app.p];
-    let mut rail = Vec::new();
-    for (wi, w) in p.workspaces.iter().enumerate().skip(1) {
-        if !app.x.filters.is_empty() && !app.x.filters.iter().any(|f| f == w.kind) {
-            continue;
-        }
-        rail.extend((0..w.servers.len()).map(|si| (wi, si)));
+// What's shown: the rail's platform filters (only platforms you have an account on count), and
+// on top of them the account filter (the user panel's name; only accounts on the platforms
+// shown count). Nothing picked: everything.
+
+/// The platforms with an account (the rail shows only these).
+fn connected(app: &App, kind: &str) -> bool {
+    app.prof().accounts.iter().any(|a| a.protocol == kind)
+}
+
+pub fn platform_shown(app: &App, kind: &str) -> bool {
+    let on: Vec<&String> = app.x.filters.iter().filter(|f| connected(app, f)).collect();
+    on.is_empty() || on.iter().any(|f| *f == kind)
+}
+
+/// The accounts the account filter can pick from: those on the platforms shown.
+pub fn listed_accounts(app: &App) -> Vec<Account> {
+    app.prof().accounts.iter().filter(|a| platform_shown(app, &a.protocol)).cloned().collect()
+}
+
+/// The account filter as it applies now (empty: every listed account).
+fn picked_accounts(app: &App) -> Vec<String> {
+    let listed = listed_accounts(app);
+    app.x.accounts_shown.iter().filter(|h| listed.iter().any(|a| a.handle.as_str() == h.as_str())).cloned().collect()
+}
+
+/// A chat, server or call of this account on this platform is shown.
+pub fn shown(app: &App, protocol: &str, account: &str) -> bool {
+    if !platform_shown(app, protocol) {
+        return false;
     }
+    let picked = picked_accounts(app);
+    picked.is_empty() || picked.iter().any(|h| h == account)
+}
+
+/// The rail lists the servers of every protocol (each with its badge), or only of the protocols
+/// whose filter is on (and of the accounts picked). Opening a room elsewhere doesn't change it.
+pub fn refresh_rail(app: &mut App, ui: &AppWindow) {
+    let mut rail = Vec::new();
+    for (wi, w) in app.prof().workspaces.iter().enumerate().skip(1) {
+        for (si, sd) in w.servers.iter().enumerate() {
+            if shown(app, &sd.server.protocol, &sd.server.account) {
+                rail.push((wi, si));
+            }
+        }
+    }
+    let p = &app.profiles[app.p];
     let v: Vec<Server> = rail.iter().map(|&(w, s)| server_ui(&p.workspaces[w].servers[s])).collect();
     app.x.rail = rail;
     app.servers.set_vec(v);
-    st(ui).set_servers(ModelRc::from(app.servers.clone()));
+    let s = st(ui);
+    s.set_servers(ModelRc::from(app.servers.clone()));
+    // Home, then the platforms you have an account on
+    let ws: Vec<i32> = (0..p.workspaces.len()).filter(|&i| i == 0 || connected(app, p.workspaces[i].kind)).map(|i| i as i32).collect();
+    s.set_filtering(app.x.filters.iter().any(|f| connected(app, f)));
+    s.set_rail_ws(model(ws));
+    let (picked, listed) = (picked_accounts(app).len(), listed_accounts(app).len());
+    s.set_account_filter_label(if picked > 0 { format!("{picked} of {listed} accounts shown").into() } else { "".into() });
     set_active_rail(app, ui);
 }
 
 fn toggle_filter(app: &mut App, ui: &AppWindow, i: usize) {
     let Some(kind) = app.prof().workspaces.get(i).map(|w| w.kind.to_string()) else { return };
+    // only the platforms you have an account on count (one left on from before doesn't)
+    let keep: Vec<String> = app.x.filters.iter().filter(|f| connected(app, f)).cloned().collect();
+    app.x.filters = keep;
     if let Some(at) = app.x.filters.iter().position(|f| *f == kind) {
         app.x.filters.remove(at);
     } else {
         app.x.filters.push(kind);
     }
+    filters_changed(app, ui);
+}
+
+/// The account filter: `handle` in or out ("" clears it).
+pub fn toggle_account(app: &mut App, ui: &AppWindow, handle: &str) {
+    if handle.is_empty() {
+        app.x.accounts_shown.clear();
+    } else {
+        // picks for accounts the platform filter hides are forgotten
+        app.x.accounts_shown = picked_accounts(app);
+        if let Some(at) = app.x.accounts_shown.iter().position(|h| h == handle) {
+            app.x.accounts_shown.remove(at);
+        } else {
+            app.x.accounts_shown.push(handle.to_string());
+        }
+        // every account picked is the same as none
+        if app.x.accounts_shown.len() == listed_accounts(app).len() {
+            app.x.accounts_shown.clear();
+        }
+    }
+    filters_changed(app, ui);
+}
+
+pub fn filters_changed(app: &mut App, ui: &AppWindow) {
     refresh_workspaces(app, ui);
     refresh_rail(app, ui);
+    refresh_dms(app, ui);
+    refresh_home(app, ui);
     store_prefs(app, ui);
+}
+
+/// Home's lists: the inbox and the activity (what the filters leave out is hidden, the indices
+/// stay), the favorites, and the friends.
+pub fn refresh_home(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    let p = app.prof();
+    let inbox: Vec<InboxItem> = p.inbox.iter().map(|(i, _)| InboxItem { hidden: !shown(app, &i.protocol, &i.account), ..i.clone() }).collect();
+    let account_of = |t: &mock::Target| match *t {
+        mock::Target::Channel { ws, server, .. } => p.workspaces.get(ws).and_then(|w| w.servers.get(server)).map(|sd| sd.server.account.to_string()).unwrap_or_default(),
+        mock::Target::Dm(d) => p.dms.get(d).map(|d| d.account.clone()).unwrap_or_default(),
+    };
+    let live: Vec<LiveItem> = p.live.iter().map(|(l, t)| LiveItem { hidden: !shown(app, &l.protocol, &account_of(t)), ..l.clone() }).collect();
+    s.set_inbox(model(inbox));
+    s.set_live(model(live));
+    s.set_favorites(model(p.favorites.iter().map(|(f, _)| f.clone()).collect()));
+}
+
+/// Home → Friends: the people of the DMs shown, by presence, then by name.
+pub fn refresh_friends(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    let q = s.get_friend_filter().to_lowercase();
+    let p = app.prof();
+    let rank = |st: &str| match st {
+        "online" | "dnd" => 0,
+        "idle" => 1,
+        "offline" => 3,
+        _ => 2,
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut v: Vec<(usize, Friend)> = Vec::new();
+    for (row, &di) in app.x.dm_rows.iter().enumerate() {
+        let d = &p.dms[di];
+        if !seen.insert((d.account.clone(), d.user.clone())) {
+            continue;
+        }
+        if !q.is_empty() && !d.item.name.to_lowercase().contains(&q) && !d.user.to_lowercase().contains(&q) {
+            continue;
+        }
+        v.push((
+            rank(&d.item.status),
+            Friend {
+                name: d.item.name.clone(),
+                handle: d.user.clone().into(),
+                avatar: d.item.avatar.clone(),
+                initials: d.item.initials.clone(),
+                color: d.item.color,
+                protocol: d.item.protocol.clone(),
+                account: d.account.clone().into(),
+                account_color: d.account_color,
+                status: d.item.status.clone(),
+                activity: d.item.activity.clone(),
+                section: "".into(),
+                dm: row as i32,
+            },
+        ));
+    }
+    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+    // nobody's presence known (the server sends none): one list
+    let unknown_only = v.iter().all(|x| x.0 == 2);
+    for i in 0..v.len() {
+        if i == 0 || v[i].0 != v[i - 1].0 {
+            let n = v.iter().filter(|x| x.0 == v[i].0).count();
+            let label = match v[i].0 {
+                0 => "ONLINE",
+                1 => "AWAY",
+                3 => "OFFLINE",
+                _ if unknown_only => "EVERYONE",
+                _ => "UNKNOWN",
+            };
+            v[i].1.section = format!("{label} — {n}").into();
+        }
+    }
+    s.set_friends(model(v.into_iter().map(|x| x.1).collect()));
+}
+
+fn open_friends(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    if app.ws != 0 {
+        select_workspace(app, ui, 0);
+    }
+    app.dm = None;
+    s.set_active_dm(-1);
+    s.set_home_page("friends".into());
+    refresh_friends(app, ui);
 }
 
 // ------------------------------------------------------------------ chat search
@@ -251,7 +410,7 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let chat = !home || s.get_home_page() == "dm";
     let members = s.get_show_members() && !home;
     // Home's overview or a server's page instead of a chat
-    let page = (home && s.get_home_page() == "overview") || (!home && s.get_server_home());
+    let page = (home && matches!(s.get_home_page().as_str(), "overview" | "friends")) || (!home && s.get_server_home());
     let cur = s.get_pane().to_string();
     let next = match (cur.as_str(), dir) {
         // an overlay closed: the keyboard back where it was (the message box at first)
@@ -287,8 +446,8 @@ fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
 
 /// Rows of the sidebar list (DMs at Home, channels elsewhere).
 fn side_len(app: &App, ui: &AppWindow) -> usize {
-    // at Home: Overview, then the DMs
-    if st(ui).get_active_kind() == "home" { app.x.dm_rows.len() + 1 } else { app.channels.row_count() }
+    // at Home: Overview, Friends, then the DMs
+    if st(ui).get_active_kind() == "home" { app.x.dm_rows.len() + 2 } else { app.channels.row_count() }
 }
 
 /// What the page pane's j / k walk: the inbox rows shown (the filter hides some) and the
@@ -297,6 +456,9 @@ fn page_items(app: &App, ui: &AppWindow) -> Vec<i32> {
     let s = st(ui);
     if s.get_active_kind() != "home" {
         return (0..s.get_server_rooms().row_count() as i32).collect();
+    }
+    if s.get_home_page() == "friends" {
+        return (0..s.get_friends().row_count() as i32).collect();
     }
     let f = s.get_home_filter().to_string();
     let mut v: Vec<i32> = app
@@ -308,6 +470,7 @@ fn page_items(app: &App, ui: &AppWindow) -> Vec<i32> {
         .map(|(i, _)| i as i32)
         .collect();
     v.extend((0..app.prof().favorites.len() as i32).map(|i| 1000 + i));
+    v.extend(s.get_live().iter().enumerate().filter(|(_, l)| !l.hidden).map(|(i, _)| 2000 + i as i32));
     v
 }
 
@@ -333,7 +496,13 @@ fn page_open(app: &mut App, ui: &AppWindow) {
         return;
     }
     if s.get_active_kind() == "home" {
-        if c >= 1000 {
+        if s.get_home_page() == "friends" {
+            if let Some(f) = s.get_friends().row_data(c as usize) {
+                s.invoke_open_dm(f.dm);
+            }
+        } else if c >= 2000 {
+            s.invoke_join_live(c - 2000);
+        } else if c >= 1000 {
             s.invoke_open_favorite(c - 1000);
         } else {
             s.invoke_open_inbox(c);
@@ -378,7 +547,10 @@ fn side_open(app: &mut App, ui: &AppWindow) {
             app.dm = None;
             s.set_home_page("overview".into());
             pane_move(app, ui, "l");
-        } else if let Some(&d) = app.x.dm_rows.get(i as usize - 1) {
+        } else if i == 1 {
+            open_friends(app, ui);
+            pane_move(app, ui, "l");
+        } else if let Some(&d) = app.x.dm_rows.get(i as usize - 2) {
             open_dm(app, ui, d);
             pane_move(app, ui, "composer");
         }
@@ -405,10 +577,14 @@ pub fn refresh_dms(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     let q = if s.get_active_kind() == "home" { s.get_side_filter().to_lowercase() } else { String::new() };
     let dms = &app.profiles[app.p].dms;
-    let rows: Vec<usize> = (0..dms.len()).filter(|&i| q.is_empty() || dms[i].item.name.to_lowercase().contains(&q)).collect();
+    let rows: Vec<usize> = (0..dms.len())
+        .filter(|&i| shown(app, &dms[i].item.protocol, &dms[i].account))
+        .filter(|&i| q.is_empty() || dms[i].item.name.to_lowercase().contains(&q))
+        .collect();
     s.set_dms(model(rows.iter().map(|&i| dms[i].item.clone()).collect()));
     s.set_active_dm(app.dm.and_then(|d| rows.iter().position(|&r| r == d)).map_or(-1, |p| p as i32));
     app.x.dm_rows = rows;
+    refresh_friends(app, ui);
 }
 
 /// The member list of the open server, filtered by the members pane's `/` filter.
@@ -483,8 +659,9 @@ fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
     let h = hash(name);
     let pp = app.x.people.get(name).cloned().unwrap_or_default();
     let months = ["Jan", "Mar", "Apr", "Jun", "Aug", "Sep", "Nov", "Dec"];
-    UserProfile {
+    let mut u = UserProfile {
         name: name.into(),
+        avatar: "".into(),
         initials,
         color,
         handle: handle.into(),
@@ -501,6 +678,42 @@ fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
         volume: pp.volume,
         muted: pp.muted,
         note: pp.note.into(),
+    };
+    if crate::backend::is_real(app) && app.p == 0 {
+        real_profile(app, ui, &mut u);
+    }
+    u
+}
+
+/// A real account's person: what the server said about them, nothing made up.
+fn real_profile(app: &App, ui: &AppWindow, u: &mut UserProfile) {
+    let s = st(ui);
+    u.about = "".into();
+    u.joined = "".into();
+    u.mutual = "".into();
+    u.activity = "".into();
+    if u.is_me {
+        let a = app.prof().accounts.first();
+        u.handle = s.get_me_handle();
+        u.avatar = s.get_me_avatar();
+        u.protocol = a.map(|a| a.protocol.clone()).unwrap_or_default();
+        return;
+    }
+    // the open chat's member list, else a DM with them
+    if let Some(m) = s.get_members().iter().find(|m| m.name == u.name) {
+        u.handle = if m.id.is_empty() { m.name.clone() } else { m.id.clone() };
+        u.avatar = m.avatar.clone();
+        u.status = m.status.clone();
+        if m.activity != m.id {
+            u.activity = m.activity.clone();
+        }
+        u.protocol = m.protocol.clone();
+    } else if let Some(d) = app.prof().dms.iter().find(|d| d.item.name == u.name) {
+        u.handle = d.user.clone().into();
+        u.avatar = d.item.avatar.clone();
+        u.status = d.item.status.clone();
+        u.activity = d.item.activity.clone();
+        u.protocol = d.item.protocol.clone();
     }
 }
 
@@ -568,7 +781,7 @@ pub(crate) fn clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, 
     })
 }
 
-fn copy_text(ui: &AppWindow, text: &str) {
+pub fn copy_text(ui: &AppWindow, text: &str) {
     match clipboard(|c| c.set_text(text.to_string())) {
         Ok(()) => toast(ui, "Copied"),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
@@ -1105,6 +1318,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.system_titlebar = s.get_system_titlebar();
     p.titlebar_drag = s.get_titlebar_drag();
     p.filters = app.x.filters.clone();
+    p.accounts_shown = app.x.accounts_shown.clone();
     p.link_previews = s.get_link_previews();
     p.chat_previews = s.get_chat_previews();
     p.voice_ptt = s.get_ptt();
@@ -1227,6 +1441,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_player_mode(p.player_mode);
         s.set_mpv_config(p.mpv_config);
         app.x.filters = p.filters.clone();
+        app.x.accounts_shown = p.accounts_shown.clone();
         refresh_workspaces(app, ui);
         refresh_rail(app, ui);
     }
@@ -1339,11 +1554,13 @@ pub fn wire(win: &AppWindow) {
     s.on_clear_filters(|| {
         with_app(|app, ui| {
             app.x.filters.clear();
-            refresh_workspaces(app, ui);
-            refresh_rail(app, ui);
-            store_prefs(app, ui);
+            filters_changed(app, ui);
         })
     });
+    s.on_open_friends(|| with_app(open_friends));
+    s.on_friend_filter_changed(|_| with_app(|app, ui| refresh_friends(app, ui)));
+    s.on_me_menu(|x, y| with_app(|app, ui| crate::menus::open_up(app, ui, "me", x, y)));
+    s.on_account_menu(|x, y| with_app(|app, ui| crate::menus::open_up(app, ui, "accounts", x, y)));
 
     // panes, search, filters
     s.on_pane_move(|d| with_app(|app, ui| pane_move(app, ui, &d)));

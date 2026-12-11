@@ -153,42 +153,40 @@ export component TitleBar inherits Rectangle {
     }
 }
 
+// The keyboard's ring (rail pane): just outside the button, the same shape, never on a neighbour
+// (the rail's buttons are 10px apart).
+component KbRing inherits Rectangle {
+    border-width: 2px;
+    border-color: Theme.accent;
+    animate border-radius { duration: Theme.anim; easing: Motion.ease; }
+}
+
+// Home or a platform: a square like the servers. Home opens Home; a platform toggles its filter.
 component WorkspaceButton inherits Rectangle {
     in property <Workspace> ws;
-    // Home: you're there. A protocol: its filter is on.
+    // Home: you're there. A platform: its filter is on.
     in property <bool> selected;
-    // a protocol: what you have open is on it (a thin mark, it changes nothing)
+    // a platform: what you have open is on it (a thin mark, it changes nothing)
     in property <bool> here;
     // the keyboard is on it (rail pane)
     in property <bool> kb;
     callback clicked();
     callback menu(length, length);
-    width: 52px;
-    height: 54px;
-    if root.kb: Rectangle {
-        x: 4px;
-        y: -1px;
-        width: 44px;
-        height: 44px;
-        border-radius: Theme.r-md + 2px;
-        border-width: 2px;
-        border-color: Theme.accent;
-    }
+    width: 46px;
+    height: 46px;
     property <color> c: Theme.proto(ws.kind);
+    if root.kb: KbRing { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: Theme.r-md + 4px; }
     // selection indicator on the left
     Rectangle {
-        x: -10px;
+        x: -12px;
         y: (parent.height - self.height) / 2;
         width: 4px;
-        height: root.selected && ws.kind == "home" ? 30px : root.here ? 8px : (ta.has-hover ? 14px : 0px);
+        height: root.selected && ws.kind == "home" ? 32px : root.here ? 8px : (ta.has-hover ? 16px : 0px);
         border-radius: 2px;
-        background: ws.kind == "home" ? root.c : root.c.with-alpha(0.7);
+        background: ws.kind == "home" ? Theme.text : root.c.with-alpha(0.8);
         animate height { duration: Theme.anim; easing: Motion.ease; }
     }
     Rectangle {
-        y: 2px;
-        width: 40px;
-        height: 34px;
         border-radius: Theme.r-md;
         background: root.selected ? root.c.with-alpha(0.22) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
         border-width: 1px;
@@ -196,55 +194,48 @@ component WorkspaceButton inherits Rectangle {
         animate background, border-color { duration: Theme.anim; easing: Motion.ease; }
         if ws.kind == "home": Image {
             source: Icons.logo;
-            width: 20px;
-            height: 20px;
+            width: 24px;
+            height: 24px;
         }
         if ws.kind != "home": Image {
             source: Icons.proto(ws.kind);
-            width: 19px;
-            height: 19px;
-            colorize: root.selected ? root.c : Theme.text-muted;
-        }
-        // filter on
-        if ws.kind != "home" && root.selected: Rectangle {
-            x: parent.width - 11px;
-            y: -3px;
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            background: root.c;
-            border-width: 2px;
-            border-color: Theme.bg;
-            Image {
-                source: Icons.check;
-                width: 8px;
-                height: 8px;
-                colorize: #ffffff;
-            }
+            width: 22px;
+            height: 22px;
+            colorize: root.selected ? root.c : (ta.has-hover ? Theme.text : Theme.text-muted);
         }
     }
-    Text {
-        y: 38px;
-        width: parent.width;
-        text: ws.name;
-        font-size: 10px;
-        font-weight: root.selected ? 700 : 550;
-        color: root.selected ? Theme.text : Theme.text-faint;
-        horizontal-alignment: center;
+    // filter on
+    if ws.kind != "home" && root.selected: Rectangle {
+        x: parent.width - 12px;
+        y: -4px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.c;
+        border-width: 2px;
+        border-color: Theme.bg;
+        Image {
+            source: Icons.check;
+            width: 9px;
+            height: 9px;
+            colorize: #ffffff;
+        }
     }
     if ws.mentions > 0 && !(root.selected && ws.kind != "home"): Badge {
-        x: parent.width - self.width + 2px;
-        y: -3px;
+        x: parent.width - self.width + 4px;
+        y: parent.height - self.height + 4px;
         count: ws.mentions;
         ring: Theme.bg;
     }
-    if ws.mentions == 0 && ws.unread: Rectangle {
-        x: parent.width - 10px;
-        y: 0px;
-        width: 8px;
-        height: 8px;
-        border-radius: 4px;
+    if ws.mentions == 0 && ws.unread && !(root.selected && ws.kind != "home"): Rectangle {
+        x: parent.width - 8px;
+        y: -2px;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
         background: Theme.text;
+        border-width: 2px;
+        border-color: Theme.bg;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -252,6 +243,16 @@ component WorkspaceButton inherits Rectangle {
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        changed has-hover => {
+            if (self.has-hover) {
+                AppState.rail-tip = ws.kind == "home" ? "Home" : ws.name;
+                AppState.rail-tip-sub = ws.kind == "home" ? "Every platform and account"
+                    : root.selected ? "Shown · click to stop filtering" : "Click to show only " + ws.name;
+                AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
+            } else if (AppState.rail-tip == (ws.kind == "home" ? "Home" : ws.name)) {
+                AppState.rail-tip = "";
             }
         }
     }
@@ -267,17 +268,13 @@ component ServerButton inherits Rectangle {
     callback menu(length, length);
     width: 46px;
     height: 46px;
+    // the server's own icon, once fetched: it is the whole button (a see-through one has
+    // nothing behind it, not the initials)
+    property <image> pic: server.avatar == "" ? @image-url("") : AppState.avatar-of(server.avatar, AppState.avatar-rev);
+    property <bool> has-pic: root.pic.width > 0;
+    property <length> radius: root.selected || ta.has-hover ? Theme.r-md : self.width / 2;
     // the keyboard's ring: the same shape as the icon (round until hovered or open)
-    if root.kb: Rectangle {
-        x: -3px;
-        y: -3px;
-        width: 52px;
-        height: 52px;
-        border-radius: root.selected || ta.has-hover ? Theme.r-md + 3px : self.width / 2;
-        animate border-radius { duration: Theme.anim; easing: Motion.ease; }
-        border-width: 2px;
-        border-color: Theme.accent;
-    }
+    if root.kb: KbRing { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: root.radius + 4px; }
     // indicator
     Rectangle {
         x: -12px;
@@ -289,13 +286,11 @@ component ServerButton inherits Rectangle {
         animate height { duration: Theme.anim; easing: Motion.ease; }
     }
     Rectangle {
-        border-radius: root.selected || ta.has-hover ? Theme.r-md : self.width / 2;
+        border-radius: root.radius;
         animate border-radius { duration: Theme.anim; easing: Motion.ease; }
-        background: @linear-gradient(140deg, server.color 0%, server.color2 100%);
-        border-width: root.selected ? 2px : 0px;
-        border-color: #ffffffaa;
+        background: root.has-pic ? transparent : @linear-gradient(140deg, server.color 0%, server.color2 100%);
         clip: true;
-        Text {
+        if !root.has-pic: Text {
             text: server.initials;
             color: #ffffff;
             font-size: 15px;
@@ -303,27 +298,26 @@ component ServerButton inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        // the server's own icon, once fetched
-        if server.avatar != "": Image {
+        if root.has-pic: Image {
             width: parent.width;
             height: parent.height;
-            source: AppState.avatar-of(server.avatar, AppState.avatar-rev);
+            source: root.pic;
             image-fit: cover;
         }
     }
     if show-protocol: Rectangle {
-        x: parent.width - self.width + 4px;
-        y: parent.height - self.height + 4px;
-        width: 20px;
-        height: 20px;
-        border-radius: 10px;
+        x: parent.width - self.width + 5px;
+        y: parent.height - self.height + 5px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
         background: Theme.proto(server.protocol);
         border-width: 2px;
         border-color: Theme.bg;
         Image {
             source: Icons.proto(server.protocol);
-            width: 12px;
-            height: 12px;
+            width: 14px;
+            height: 14px;
             colorize: #ffffff;
         }
     }
@@ -339,10 +333,9 @@ component ServerButton inherits Rectangle {
     }
     if server.mentions > 0: Badge {
         x: parent.width - self.width + 5px;
-        y: parent.height - self.height + 4px;
+        y: -4px;
         count: server.mentions;
         ring: Theme.bg;
-        visible: !root.show-protocol;
     }
     if server.live: Rectangle {
         x: -3px;
@@ -370,107 +363,137 @@ component ServerButton inherits Rectangle {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
+        changed has-hover => {
+            if (self.has-hover) {
+                AppState.rail-tip = server.name;
+                AppState.rail-tip-sub = Theme.proto-name(server.protocol) + " · " + server.account;
+                AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
+            } else if (AppState.rail-tip == server.name) {
+                AppState.rail-tip = "";
+            }
+        }
     }
 }
 
 export component Rail inherits Glass {
     width: 74px;
     property <bool> home: AppState.active-kind == "home";
-    VerticalLayout {
-        padding-top: 12px;
-        padding-bottom: 12px;
-        spacing: 6px;
-        alignment: start;
-        // Home, then the protocol filters: click to show only those (several at once is fine),
-        // none on shows everything. Opening a room never changes them.
-        for ws[i] in AppState.workspaces: HorizontalLayout {
-            alignment: center;
-            WorkspaceButton {
-                ws: ws;
-                selected: ws.kind == "home" ? root.home : ws.filtered;
-                kb: AppState.pane == "rail" && AppState.rail-cursor == i;
-                here: !root.home && ws.kind == AppState.active-kind;
-                clicked => {
-                    if (ws.kind == "home") {
-                        AppState.select-workspace(i);
-                    } else {
-                        AppState.toggle-filter(i);
-                    }
-                }
-                menu(x, y) => { AppState.open-ctx-menu("workspace", i, x, y); }
+    // leaving the rail takes its hover label away (a button that went away mid-hover can't)
+    rta := TouchArea {
+        changed has-hover => {
+            if (!self.has-hover) {
+                AppState.rail-tip = "";
             }
         }
-        HorizontalLayout {
-            alignment: center;
-            padding-top: 4px;
-            padding-bottom: 4px;
-            Rectangle {
-                width: 34px;
-                height: 2px;
-                border-radius: 1px;
-                background: Theme.divider;
-            }
-        }
-        HorizontalLayout {
-            alignment: center;
-            Rectangle {
-                property <bool> any: AppState.workspaces[1].filtered || AppState.workspaces[2].filtered || AppState.workspaces[3].filtered;
-                width: ft.preferred-width + 8px;
-                height: 14px;
-                border-radius: 4px;
-                background: self.any && fta.has-hover ? Theme.hover-strong : transparent;
-                ft := Text {
-                    text: parent.any ? (fta.has-hover ? "CLEAR" : "FILTERED") : "SERVERS";
-                    font-size: 9px;
-                    font-weight: 800;
-                    letter-spacing: 0.8px;
-                    color: parent.any ? Theme.accent : Theme.text-faint;
-                }
-                fta := TouchArea {
-                    mouse-cursor: parent.any ? pointer : default;
-                    clicked => { AppState.clear-filters(); }
-                }
-            }
-        }
-        Flickable {
-            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-            mouse-drag-pan-enabled: false;
-            vertical-stretch: 1;
+        VerticalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 6px;
+            alignment: start;
+            // Home, then the platforms you have an account on: click one to show only it (several
+            // at once is fine), none on shows everything. Opening a room never changes them.
             VerticalLayout {
-                padding-top: 4px;
                 spacing: 10px;
-                alignment: start;
-                for s[i] in AppState.servers: HorizontalLayout {
+                for wi[i] in AppState.rail-ws: HorizontalLayout {
                     alignment: center;
-                    ServerButton {
-                        server: s;
-                        selected: !root.home && i == AppState.active-server;
-                        kb: AppState.pane == "rail" && AppState.rail-cursor == i + AppState.workspaces.length;
-                        show-protocol: true;
-                        show-account: true;
-                        clicked => { AppState.select-server(i); }
-                        menu(x, y) => { AppState.open-ctx-menu("server", i, x, y); }
+                    WorkspaceButton {
+                        ws: AppState.workspaces[wi];
+                        selected: wi == 0 ? root.home : AppState.workspaces[wi].filtered;
+                        kb: AppState.pane == "rail" && AppState.rail-cursor == i;
+                        here: !root.home && AppState.workspaces[wi].kind == AppState.active-kind;
+                        clicked => {
+                            if (wi == 0) {
+                                AppState.select-workspace(0);
+                            } else {
+                                AppState.toggle-filter(wi);
+                            }
+                        }
+                        menu(x, y) => { AppState.open-ctx-menu("workspace", wi, x, y); }
                     }
                 }
-                HorizontalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 46px;
-                        height: 46px;
-                        border-radius: ata.has-hover ? Theme.r-md : 23px;
-                        background: ata.has-hover ? Theme.success.with-alpha(0.2) : Theme.hover;
-                        border-width: 1px;
-                        border-color: Theme.glass-border;
-                        animate border-radius, background { duration: Theme.anim; easing: Motion.ease; }
-                        Image {
-                            source: Icons.plus;
-                            width: 20px;
-                            height: 20px;
-                            colorize: ata.has-hover ? Theme.success : Theme.text-muted;
+            }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 6px;
+                padding-bottom: 4px;
+                Rectangle {
+                    width: 34px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.divider;
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    property <bool> any: AppState.filtering;
+                    width: ft.preferred-width + 8px;
+                    height: 14px;
+                    border-radius: 4px;
+                    background: self.any && fta.has-hover ? Theme.hover-strong : transparent;
+                    ft := Text {
+                        text: parent.any ? (fta.has-hover ? "CLEAR" : "FILTERED") : "SERVERS";
+                        font-size: 9px;
+                        font-weight: 800;
+                        letter-spacing: 0.8px;
+                        color: parent.any ? Theme.accent : Theme.text-faint;
+                    }
+                    fta := TouchArea {
+                        mouse-cursor: parent.any ? pointer : default;
+                        clicked => { AppState.clear-filters(); }
+                    }
+                }
+            }
+            Flickable {
+                // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+                mouse-drag-pan-enabled: false;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 10px;
+                    alignment: start;
+                    for s[i] in AppState.servers: HorizontalLayout {
+                        alignment: center;
+                        ServerButton {
+                            server: s;
+                            selected: !root.home && i == AppState.active-server;
+                            kb: AppState.pane == "rail" && AppState.rail-cursor == i + AppState.rail-ws.length;
+                            show-protocol: true;
+                            show-account: true;
+                            clicked => { AppState.select-server(i); }
+                            menu(x, y) => { AppState.open-ctx-menu("server", i, x, y); }
                         }
-                        ata := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { AppState.open-settings(0); }
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 46px;
+                            height: 46px;
+                            border-radius: ata.has-hover ? Theme.r-md : 23px;
+                            background: ata.has-hover ? Theme.success.with-alpha(0.2) : Theme.hover;
+                            border-width: 1px;
+                            border-color: Theme.glass-border;
+                            animate border-radius, background { duration: Theme.anim; easing: Motion.ease; }
+                            Image {
+                                source: Icons.plus;
+                                width: 20px;
+                                height: 20px;
+                                colorize: ata.has-hover ? Theme.success : Theme.text-muted;
+                            }
+                            ata := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.open-settings(0); }
+                                changed has-hover => {
+                                    if (self.has-hover) {
+                                        AppState.rail-tip = "Add an account";
+                                        AppState.rail-tip-sub = "Matrix or Mumble";
+                                        AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
+                                    } else if (AppState.rail-tip == "Add an account") {
+                                        AppState.rail-tip = "";
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -359,6 +359,8 @@ Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
 - **Chatovi se pojavljuju postepeno pri prijavi**: sada se cela lista pojavi odjednom kad stigne prvi sync. Treba prikazati ono što je u kešu odmah, pa dodavati sobe kako stižu (sliding sync / `RoomListService` daje listu u delovima), bez skakanja redova ispod kursora.
 - **Redosled soba po poslednjoj poruci**: sobe sa mostova (Discord, Telegram…) treba da idu po poslednjoj poruci, kao DM-ovi; serveri (spaces) i dalje po svom redu. Most se prepoznaje po botu/`m.bridge` stanju sobe. Izbor po serveru: abecedno, po aktivnosti, ili ručno.
 - **Ugrađeni plejer u poruci**: video i zvuk da se puštaju u samoj poruci (mali mpv prikaz u kartici, kontrole ispod), a ne samo u prozoru plejera. Jedan aktivan plejer u isto vreme; skrolovanje van vidika ga pauzira ili prebacuje u mali plutajući prozor.
+- **Sopstveni status u meniju profilne slike**: online / odsutan / ne uznemiravaj / nevidljiv i statusna poruka, kao na Discordu. Na Matrixu ide preko `PUT /presence`, ali sync petlja šalje `set_presence=online` pri svakom syncu i može da pregazi ručni izbor; sync treba da šalje izabrano stanje (ili `offline` za nevidljiv). Mumble ima samo self-mute/deafen i komentar.
+- **Pozivi u Matrix sobama**: Aktivnost na Home prikazuje ko je u pozivu (MatrixRTC / Element Call), ali „Open“ samo otvara sobu; pridruživanje pozivu (LiveKit) još ne postoji.
 - Fontovi sa Google Fonts: u pretrazi su za sada samo popularni, i ne mogu da se preuzmu (u listi fontova se preskaču dok nisu instalirani). Treba preuzimanje i keš u folderu aplikacije.
 
 ## 12. Otvorena pitanja

@@ -6,7 +6,7 @@ import { Aurora, XrayFrame, Scrim, SearchField } from "components.slint";
 import { TitleBar, Rail, ProfileMenu } from "shell.slint";
 import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
 import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
-import { HomeDashboard } from "home.slint";
+import { HomeDashboard, FriendsPage } from "home.slint";
 import { ServerHome } from "space.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
 import { SettingsView } from "settings.slint";
@@ -44,6 +44,7 @@ export component AppWindow inherits Window {
     property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account || AppState.show-account || AppState.show-new-chat
         || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || AppState.show-player;
     property <bool> home-overview: home && AppState.home-page == "overview";
+    property <bool> home-friends: home && AppState.home-page == "friends";
     // xray popovers on a see-through window: around a dialog or menu that covers the app, the
     // app becomes a still snapshot with a hole where it is, so it shows the real window
     // background (on an opaque window they draw that background themselves)
@@ -139,7 +140,7 @@ export component AppWindow inherits Window {
                 rail := FocusScope {
                     width: 74px;
                     property <int> tick: AppState.pane-tick;
-                    property <int> count: AppState.workspaces.length + AppState.servers.length;
+                    property <int> count: AppState.rail-ws.length + AppState.servers.length;
                     changed tick => {
                         if (AppState.pane == "rail") {
                             self.focus();
@@ -149,7 +150,7 @@ export component AppWindow inherits Window {
                         if (self.has-focus) {
                             AppState.pane = "rail";
                             if (AppState.rail-cursor < 0 || AppState.rail-cursor >= self.count) {
-                                AppState.rail-cursor = root.home || AppState.active-server < 0 ? 0 : AppState.workspaces.length + AppState.active-server;
+                                AppState.rail-cursor = root.home || AppState.active-server < 0 ? 0 : AppState.rail-ws.length + AppState.active-server;
                             }
                         }
                     }
@@ -168,10 +169,10 @@ export component AppWindow inherits Window {
                         } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
                             if (AppState.rail-cursor == 0) {
                                 AppState.select-workspace(0);
-                            } else if (AppState.rail-cursor < AppState.workspaces.length) {
-                                AppState.toggle-filter(AppState.rail-cursor);
+                            } else if (AppState.rail-cursor < AppState.rail-ws.length) {
+                                AppState.toggle-filter(AppState.rail-ws[AppState.rail-cursor]);
                             } else {
-                                AppState.select-server(AppState.rail-cursor - AppState.workspaces.length);
+                                AppState.select-server(AppState.rail-cursor - AppState.rail-ws.length);
                                 // opened: straight to typing in it
                                 AppState.pane-move("composer");
                             }
@@ -274,7 +275,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
-                if root.home-overview || (!root.home && AppState.server-home): page := FocusScope {
+                if root.home-overview || root.home-friends || (!root.home && AppState.server-home): page := FocusScope {
                     horizontal-stretch: 1;
                     property <int> tick: AppState.pane-tick;
                     changed tick => {
@@ -318,6 +319,10 @@ export component AppWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                     }
+                    if root.home-friends: FriendsPage {
+                        width: parent.width;
+                        height: parent.height;
+                    }
                     if !root.home && AppState.server-home: ServerHome {
                         width: parent.width;
                         height: parent.height;
@@ -328,8 +333,8 @@ export component AppWindow inherits Window {
                         border-color: Theme.accent.with-alpha(0.45);
                     }
                 }
-                if !root.home-overview && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
-                if AppState.show-members && (root.home ? !root.home-overview && AppState.members.length > 0 : !AppState.server-home): MembersPanel { }
+                if !root.home-overview && !root.home-friends && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
+                if AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home): MembersPanel { }
             }
             }
         }
@@ -419,7 +424,7 @@ export component AppWindow inherits Window {
         }
         if AppState.show-ctx-menu: ContextMenu {
             x: max(8px, min(parent.width - self.width - 8px, AppState.ctx-menu-x));
-            y: max(8px, min(parent.height - self.height - 8px, AppState.ctx-menu-y));
+            y: max(8px, min(parent.height - self.height - 8px, AppState.ctx-menu-up ? AppState.ctx-menu-y - self.height : AppState.ctx-menu-y));
         }
         if AppState.show-user: Scrim {
             dismiss => { AppState.show-user = false; }
@@ -437,6 +442,37 @@ export component AppWindow inherits Window {
             react-to: AppState.react-for;
             x: max(8px, min(parent.width - self.width - 8px, AppState.react-x - self.width));
             y: AppState.react-y + self.height + 8px <= parent.height ? AppState.react-y : max(8px, AppState.react-y - self.height - 46px);
+        }
+        // the rail's hover label, beside the button
+        if AppState.rail-tip != "" && !root.modal && !AppState.show-profile-menu: Rectangle {
+            x: 92px;
+            y: AppState.rail-tip-y - self.height / 2;
+            width: tipl.preferred-width;
+            height: tipl.preferred-height;
+            border-radius: Theme.r-sm + 2px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000066;
+            tipl := VerticalLayout {
+                padding-top: 7px;
+                padding-bottom: 7px;
+                padding-left: 11px;
+                padding-right: 12px;
+                spacing: 1px;
+                Text {
+                    text: AppState.rail-tip;
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    font-weight: 700;
+                }
+                if AppState.rail-tip-sub != "": Text {
+                    text: AppState.rail-tip-sub;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
         }
         if AppState.show-image: ImageViewer { }
         if AppState.show-player: PlayerView { }

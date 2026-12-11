@@ -405,6 +405,7 @@ export component UserProfileCard inherits Glass {
                             size: 74px;
                             initials: root.u.initials;
                             tone: root.u.color;
+                            url: root.u.avatar;
                             status: root.u.status;
                             protocol: root.u.protocol;
                             ring: Theme.popup;
@@ -460,7 +461,9 @@ export component UserProfileCard inherits Glass {
                     font-size: Theme.fs-sm;
                 }
             }
-            Rectangle {
+            // what they wrote about themselves, since when, in common (a real account has none of
+            // this to show yet)
+            if root.u.about != "" || root.u.joined != "": Rectangle {
                 height: about.preferred-height;
                 border-radius: Theme.r-md;
                 background: Theme.hover;
@@ -569,6 +572,7 @@ export component UserMenu inherits Glass {
                 size: 26px;
                 initials: AppState.user.initials;
                 tone: AppState.user.color;
+                url: AppState.user.avatar;
             }
             Text {
                 text: AppState.user.name;
@@ -721,7 +725,9 @@ export component ContextMenu inherits Glass {
                 cta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
-                        AppState.show-ctx-menu = false;
+                        if (!item.keep) {
+                            AppState.show-ctx-menu = false;
+                        }
                         AppState.ctx-menu-pick(item.id);
                     }
                 }

@@ -156,6 +156,8 @@ pub struct Prefs {
     pub titlebar_drag: bool,
     /// Protocols shown in the rail (empty: all).
     pub filters: Vec<String>,
+    /// Accounts shown (their handles; empty: all), on top of the protocol filters.
+    pub accounts_shown: Vec<String>,
     /// A preview card under messages with a link (the homeserver fetches the page).
     pub link_previews: bool,
     /// The last message under each chat's name in the sidebar.
@@ -193,6 +195,7 @@ impl Default for Prefs {
             system_titlebar: false,
             titlebar_drag: true,
             filters: Vec::new(),
+            accounts_shown: Vec::new(),
             link_previews: true,
             chat_previews: true,
             voice_ptt: false,
@@ -310,6 +313,7 @@ impl Prefs {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
             put("titlebar_drag", self.titlebar_drag.to_string());
             put("filters", self.filters.join(","));
+            put("accounts_shown", self.accounts_shown.join(","));
             put("link_previews", self.link_previews.to_string());
             put("chat_previews", self.chat_previews.to_string());
             if local {
@@ -402,7 +406,7 @@ impl Prefs {
                 Some((g, key)) => (Some(g), key.to_string()),
                 None => (None, k.clone()),
             };
-            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "filters");
+            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "filters" | "accounts_shown");
             let val = if text_only {
                 Value::String(v)
             } else if v == "true" || v == "false" {
@@ -498,6 +502,7 @@ impl Prefs {
                 // was "profile_click", when the profile was the default
                 "titlebar_drag" => self.titlebar_drag = b,
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
+                "accounts_shown" => self.accounts_shown = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "link_previews" => self.link_previews = b,
                 "chat_previews" => self.chat_previews = b,
                 "voice_ptt" => self.voice_ptt = b,

@@ -118,6 +118,10 @@ pub struct DmInfo {
     pub unread: u32,
     pub mentions: u32,
     pub muted: bool,
+    /// The other person's presence ("online", "idle", "offline"; "" when unknown) and their
+    /// status message.
+    pub presence: String,
+    pub status: String,
 }
 
 /// An invitation to a room or a DM the account hasn't answered yet.

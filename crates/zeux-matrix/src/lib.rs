@@ -898,23 +898,11 @@ impl Account {
             .collect();
         // presence, as the server last sent it (some servers don't send any)
         let ids: Vec<OwnedUserId> = members.iter().map(|m| m.user_id().to_owned()).collect();
-        if let Ok(evs) = self.client.state_store().get_presence_events(&ids).await {
-            let mut by: HashMap<String, (String, String)> = HashMap::new();
-            for ev in evs.iter().filter_map(|r| r.deserialize().ok()) {
-                let c = &ev.content;
-                let p = match c.presence {
-                    PresenceState::Online if c.currently_active != Some(false) => "online",
-                    PresenceState::Online | PresenceState::Unavailable => "idle",
-                    PresenceState::Offline => "offline",
-                    _ => "",
-                };
-                by.insert(ev.sender.to_string(), (p.to_string(), c.status_msg.clone().unwrap_or_default().trim().to_string()));
-            }
-            for (_, m) in &mut v {
-                if let Some((p, s)) = by.remove(&m.id) {
-                    m.presence = p;
-                    m.status = s;
-                }
+        let mut by = presence_of(&self.client, &ids).await;
+        for (_, m) in &mut v {
+            if let Some((p, s)) = by.remove(&m.id) {
+                m.presence = p;
+                m.status = s;
             }
         }
         v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
@@ -1206,7 +1194,45 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
 
 // ------------------------------------------------------------------ room list
 
+/// Presence and status message by user id, as the server last sent them (some send none).
+async fn presence_of(client: &Client, ids: &[OwnedUserId]) -> HashMap<String, (String, String)> {
+    let mut by = HashMap::new();
+    if ids.is_empty() {
+        return by;
+    }
+    let Ok(evs) = client.state_store().get_presence_events(ids).await else { return by };
+    for ev in evs.iter().filter_map(|r| r.deserialize().ok()) {
+        let c = &ev.content;
+        let p = match c.presence {
+            PresenceState::Online if c.currently_active != Some(false) => "online",
+            PresenceState::Online | PresenceState::Unavailable => "idle",
+            PresenceState::Offline => "offline",
+            _ => "",
+        };
+        by.insert(ev.sender.to_string(), (p.to_string(), c.status_msg.clone().unwrap_or_default().trim().to_string()));
+    }
+    by
+}
+
+/// Who is in a room's call (MatrixRTC / Element Call), with their names.
+async fn call_of(room: &Room) -> Vec<VoiceUserInfo> {
+    let me = room.own_user_id().to_owned();
+    let mut v = Vec::new();
+    for uid in room.active_room_call_participants() {
+        if v.iter().any(|u: &VoiceUserInfo| u.id == uid.as_str()) {
+            continue;
+        }
+        let name = match room.get_member_no_sync(&uid).await {
+            Ok(Some(m)) => m.name().to_string(),
+            _ => uid.localpart().to_string(),
+        };
+        v.push(VoiceUserInfo { id: uid.to_string(), name, muted: false, deafened: false, is_me: uid == me });
+    }
+    v
+}
+
 struct RoomRow {
+    call: Vec<VoiceUserInfo>,
     id: OwnedRoomId,
     name: String,
     avatar: String,
@@ -1292,6 +1318,8 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
                 unread: if muted { 0 } else { (counts.notification_count as u32).max(u32::from(unread)) },
                 mentions,
                 muted,
+                presence: String::new(),
+                status: String::new(),
             });
             continue;
         }
@@ -1300,6 +1328,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         rows.insert(
             room.room_id().to_owned(),
             RoomRow {
+                call: if is_space { vec![] } else { call_of(&room).await },
                 id: room.room_id().to_owned(),
                 name,
                 avatar: room.avatar_url().map(|u| u.to_string()).unwrap_or_default(),
@@ -1314,6 +1343,15 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         );
     }
     dms.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms).then_with(|| a.name.cmp(&b.name)));
+    // the people DMs are with: are they around
+    let ids: Vec<OwnedUserId> = dms.iter().filter_map(|d| UserId::parse(d.user.as_str()).ok()).collect();
+    let by = presence_of(client, &ids).await;
+    for d in &mut dms {
+        if let Some((p, s)) = by.get(&d.user).cloned() {
+            d.presence = p;
+            d.status = s;
+        }
+    }
 
     let in_a_space: HashSet<OwnedRoomId> = rows.values().filter(|r| r.is_space).flat_map(|r| r.children.iter().map(|c| c.0.clone())).collect();
     let mut tops: Vec<&RoomRow> = rows.values().filter(|r| r.is_space && !in_a_space.contains(&r.id)).collect();
@@ -1329,7 +1367,8 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         ts_ms: r.ts_ms,
         muted: r.muted,
         depth,
-        users: vec![],
+        // a call going on in it
+        users: r.call.clone(),
     };
     let sorted_children = |s: &RoomRow| -> Vec<&RoomRow> {
         let mut c: Vec<(&Option<String>, &RoomRow)> = s.children.iter().filter_map(|(id, o)| rows.get(id).map(|r| (o, r))).collect();

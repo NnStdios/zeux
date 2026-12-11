@@ -91,12 +91,72 @@ fn is_muted(app: &App, c: Chat) -> bool {
     }
 }
 
+/// A menu that opens upward from (x, y): the user panel's (your picture, your name).
+pub fn open_up(app: &mut App, ui: &AppWindow, what: &str, x: f32, y: f32) {
+    open(app, ui, what, 0, x, y);
+    st(ui).set_ctx_menu_up(true);
+}
+
+/// Your picture's menu: your profile, your addresses to copy, accounts, settings.
+fn me_items(app: &App) -> Vec<MenuItem> {
+    let mut items = vec![item("profile-me", "View profile"), divider()];
+    for (i, a) in app.prof().accounts.iter().enumerate() {
+        items.push(item(&format!("copy:{i}"), &format!("Copy {}", a.handle)));
+    }
+    if !app.prof().accounts.is_empty() {
+        items.push(divider());
+    }
+    items.push(item("manage-accounts", "Accounts"));
+    items.push(item("settings", "Settings"));
+    items
+}
+
+/// Your name's menu: which accounts are shown (those on the platforms the rail shows).
+fn account_items(app: &App) -> Vec<MenuItem> {
+    let listed = features::listed_accounts(app);
+    let picked: Vec<String> = app.x.accounts_shown.iter().filter(|h| listed.iter().any(|a| a.handle.as_str() == h.as_str())).cloned().collect();
+    let mut items = vec![MenuItem { checked: picked.is_empty(), keep: true, ..item("acc-all", "All accounts") }, divider()];
+    for a in &listed {
+        let i = app.prof().accounts.iter().position(|b| b.handle == a.handle).unwrap_or(0);
+        items.push(MenuItem {
+            checked: picked.iter().any(|h| h.as_str() == a.handle.as_str()),
+            keep: true,
+            hint: proto_name(&a.protocol).into(),
+            ..item(&format!("acc:{i}"), &a.handle)
+        });
+    }
+    let hidden = app.prof().accounts.len() - listed.len();
+    if hidden > 0 {
+        items.push(divider());
+        items.push(MenuItem { hint: "rail filter".into(), ..item("", &format!("{hidden} more on hidden platforms")) });
+    }
+    items
+}
+
+fn proto_name(p: &str) -> &'static str {
+    match p {
+        "matrix" => "Matrix",
+        "mumble" => "Mumble",
+        "discord" => "Discord",
+        _ => "",
+    }
+}
+
 pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
     let s = st(ui);
+    s.set_ctx_menu_up(false);
     let mut items = Vec::new();
     let mut title = String::new();
     let mut chats = Vec::new();
     match what {
+        "me" => {
+            title = s.get_me_name().to_string();
+            items = me_items(app);
+        }
+        "accounts" => {
+            title = "Show accounts".into();
+            items = account_items(app);
+        }
         "mic" => {
             items.push(MenuItem { checked: s.get_mic_muted(), ..item("mute", "Mute microphone") });
             items.push(divider());
@@ -221,6 +281,29 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             let (x, y) = (s.get_ctx_menu_x(), s.get_ctx_menu_y());
             features::show_user(app, ui, &title, x, y, false);
         }
+        "profile-me" => {
+            let name = s.get_me_name().to_string();
+            features::show_user(app, ui, &name, 0.0, 0.0, false);
+        }
+        "manage-accounts" => open_settings(ui, 0),
+        "settings" => open_settings(ui, 1),
+        "acc-all" => {
+            features::toggle_account(app, ui, "");
+            s.set_ctx_menu_items(model(account_items(app)));
+        }
+        _ if id.starts_with("copy:") => {
+            if let Some(a) = id[5..].parse::<usize>().ok().and_then(|i| app.prof().accounts.get(i)) {
+                let h = a.handle.to_string();
+                features::copy_text(ui, &h);
+            }
+        }
+        _ if id.starts_with("acc:") => {
+            if let Some(a) = id[4..].parse::<usize>().ok().and_then(|i| app.prof().accounts.get(i)) {
+                let h = a.handle.to_string();
+                features::toggle_account(app, ui, &h);
+                s.set_ctx_menu_items(model(account_items(app)));
+            }
+        }
         _ => {}
     }
 }
@@ -292,12 +375,11 @@ fn set_muted(app: &mut App, ui: &AppWindow, chats: &[Chat], muted: bool) {
 }
 
 fn refresh_after(app: &mut App, ui: &AppWindow) {
-    let s = st(ui);
-    s.set_inbox(model(app.prof().inbox.iter().map(|(i, _)| i.clone()).collect()));
     refresh_workspaces(app, ui);
     refresh_servers(app, ui);
     if app.ws > 0 {
         refresh_channels(app, ui);
     }
     features::refresh_dms(app, ui);
+    features::refresh_home(app, ui);
 }

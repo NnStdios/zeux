@@ -293,31 +293,63 @@ export component UserPanel inherits Rectangle {
         padding-left: 8px;
         padding-right: 4px;
         spacing: 8px;
-        Avatar {
-            size: 34px;
-            y: (parent.height - self.height) / 2;
-            initials: AppState.me-initials;
-            tone: AppState.me-color;
-            url: AppState.me-avatar;
-            status: AppState.me-status;
-            ring: Theme.popup;
-        }
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            spacing: 0px;
-            Text {
-                text: AppState.me-name;
-                color: Theme.text;
-                font-weight: 650;
-                font-size: Theme.fs-sm;
-                overflow: elide;
+        // your picture: your menu (profile, copy your address, accounts, settings)
+        Rectangle {
+            width: 34px;
+            Avatar {
+                size: 34px;
+                y: (parent.height - self.height) / 2;
+                initials: AppState.me-initials;
+                tone: AppState.me-color;
+                url: AppState.me-avatar;
+                status: AppState.me-status;
+                ring: Theme.popup;
+                opacity: mea.pressed ? 0.75 : 1;
             }
-            Text {
-                text: AppState.me-handle;
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                overflow: elide;
+            mea := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.me-menu(self.absolute-position.x, self.absolute-position.y - 8px); }
+            }
+        }
+        // your name: which accounts are shown (on the platforms the rail shows)
+        Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.r-sm;
+            background: aca.has-hover ? Theme.hover-strong : transparent;
+            animate background { duration: Theme.anim; easing: Motion.ease; }
+            VerticalLayout {
+                alignment: center;
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 0px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: AppState.me-name;
+                        color: Theme.text;
+                        font-weight: 650;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                    }
+                    Image {
+                        source: Icons.chevron-down;
+                        width: 12px;
+                        height: 12px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: aca.has-hover ? Theme.text-muted : Theme.text-faint;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text {
+                    text: AppState.account-filter-label != "" ? AppState.account-filter-label : AppState.me-handle;
+                    color: AppState.account-filter-label != "" ? Theme.accent : Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+            }
+            aca := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.account-menu(self.absolute-position.x, self.absolute-position.y - 8px); }
             }
         }
         IconButton {
@@ -655,6 +687,14 @@ export component HomeSidebar inherits Glass {
                 cursor: AppState.side-cursor == 0 && AppState.pane == "sidebar";
                 clicked => { AppState.go-home-overview(); }
             }
+            // everyone you have a DM with, on every account, with who's online
+            NavItem {
+                text: "Friends";
+                icon: Icons.users;
+                selected: AppState.home-page == "friends";
+                cursor: AppState.side-cursor == 1 && AppState.pane == "sidebar";
+                clicked => { AppState.open-friends(); }
+            }
         }
         if AppState.invites.length > 0: VerticalLayout {
             padding-left: 8px;
@@ -701,7 +741,7 @@ export component HomeSidebar inherits Glass {
                 for d[i] in AppState.dms: DmRow {
                     dm: d;
                     selected: AppState.home-page == "dm" && i == AppState.active-dm;
-                    cursor: i + 1 == AppState.side-cursor && AppState.pane == "sidebar";
+                    cursor: i + 2 == AppState.side-cursor && AppState.pane == "sidebar";
                     clicked => { AppState.open-dm(i); }
                     menu(x, y) => { AppState.open-ctx-menu("dm", i, x, y); }
                 }

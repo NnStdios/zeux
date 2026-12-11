@@ -162,6 +162,7 @@ export struct Member {
     activity: string,
     section: string,      // non-empty = starts a new section
     protocol: string,
+    id: string,           // their user id ("" in the demo)
 }
 
 export struct InboxItem {
@@ -176,6 +177,7 @@ export struct InboxItem {
     unread: bool,
     account: string,
     account-color: color,
+    hidden: bool,         // the rail's platform / account filters leave it out
 }
 
 export struct DmItem {
@@ -187,9 +189,27 @@ export struct DmItem {
     preview: string,
     time: string,
     unread: int,
-    status: string,
+    status: string,       // their presence: online | idle | offline | "" (unknown)
     account-color: color,
     muted: bool,
+    activity: string,     // their status message
+    account: string,      // the account's handle
+}
+
+/// Someone on Home's Friends page: a person you have a DM with, on any account.
+export struct Friend {
+    name: string,
+    handle: string,
+    avatar: string,
+    initials: string,
+    color: color,
+    protocol: string,
+    account: string,
+    account-color: color,
+    status: string,
+    activity: string,
+    section: string,      // non-empty = starts a new section
+    dm: int,              // index into AppState.dms
 }
 
 /// An invitation the user hasn't answered (Home → Invites).
@@ -210,6 +230,8 @@ export struct LiveItem {
     streaming: string,
     users: [VoiceUser],
     color: color,
+    joinable: bool,       // a voice channel (else a room with a call: open it)
+    hidden: bool,         // the rail's filters leave it out
 }
 
 export struct FavItem {
@@ -364,10 +386,12 @@ export struct MenuItem {
     hint: string,
     checked: bool,
     danger: bool,
+    keep: bool,           // picking it leaves the menu open (a toggle in a list)
 }
 
 export struct UserProfile {
     name: string,
+    avatar: string,       // see AppState.avatar-of
     initials: string,
     color: color,
     handle: string,
@@ -406,6 +430,11 @@ export global AppState {
     in-out property <color> me-color: #8b7bff;
     in-out property <string> me-status: "online";
     in-out property <string> me-handle: "@trowe:matrix.org";
+    // the user panel's second line when the account filter is on ("2 of 3 accounts")
+    in-out property <string> account-filter-label;
+    // the pfp in the user panel: your menu; the name: which accounts are shown
+    callback me-menu(length, length);
+    callback account-menu(length, length);
 
     // ---- navigation ----
     in-out property <[Workspace]> workspaces;
@@ -415,7 +444,15 @@ export global AppState {
     in-out property <int> active-server: -1;
     in-out property <[Channel]> channels;
     in-out property <int> active-channel: -1;
-    in-out property <string> home-page: "overview";  // overview | dm
+    in-out property <string> home-page: "overview";  // overview | dm | friends
+    // the rail's platforms: Home and the ones with an account (indices into workspaces)
+    in-out property <[int]> rail-ws;
+    // some platform filter is on
+    in-out property <bool> filtering;
+    // the rail's hover label: a server's or platform's name, by the button (window y)
+    in-out property <string> rail-tip;
+    in-out property <string> rail-tip-sub;
+    in-out property <length> rail-tip-y;
     in-out property <int> active-dm: -1;
 
     // ---- current server/channel header ----
@@ -448,6 +485,10 @@ export global AppState {
     in-out property <[DmItem]> dms;
     in-out property <[InviteItem]> invites;
     in-out property <[LiveItem]> live;
+    in-out property <[Friend]> friends;
+    in-out property <string> friend-filter;
+    callback friend-filter-changed(string);
+    callback open-friends();
     in-out property <[FavItem]> favorites;
     in-out property <[Account]> accounts;
     in-out property <[Plugin]> plugins;
@@ -689,6 +730,8 @@ export global AppState {
     in-out property <[MenuItem]> ctx-menu-items;
     in-out property <length> ctx-menu-x;
     in-out property <length> ctx-menu-y;
+    // the menu sits above (x, y), not below it (it opened from the bottom of the window)
+    in-out property <bool> ctx-menu-up;
     // what was right-clicked: "channel" "dm" "server" "workspace" "inbox" "mic" "deafen", its index
     callback open-ctx-menu(string, int, length, length);
     callback ctx-menu-pick(string);
