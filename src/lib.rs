@@ -845,8 +845,10 @@ pub fn run(launch: Launch) {
             }
             if let WindowEvent::Focused(f) = ev {
                 // the caret: an outline that doesn't blink while another window has the focus
+                // and looping animations stop (if set so)
                 if let Some(ui) = weak.upgrade() {
                     ui.global::<CaretFx>().set_window_active(*f);
+                    ui.global::<Theme>().set_focused(*f);
                 }
             }
             if matches!(ev, WindowEvent::Resized(_)) {
@@ -1032,7 +1034,7 @@ fn memtest(file: String) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
+                "click" | "rclick" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -1095,7 +1097,7 @@ fn memtest(file: String) {
     std::mem::forget(timer);
 }
 
-/// A ZEUX_MEMSTEPS input step: `click:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
+/// A ZEUX_MEMSTEPS input step: `click:x,y` `rclick:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
 /// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `snap:file.png`, `active` (as if the window
 /// had the focus).
 fn test_input(ui: &AppWindow, k: &str, v: &str) {
@@ -1126,11 +1128,12 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             w.dispatch_event(WindowEvent::PointerMoved { position });
             w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
         }
-        "click" => {
+        "click" | "rclick" => {
             let position = at();
+            let button = if k == "rclick" { PointerEventButton::Right } else { PointerEventButton::Left };
             w.dispatch_event(WindowEvent::PointerMoved { position });
-            w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
-            w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+            w.dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.dispatch_event(WindowEvent::PointerReleased { position, button });
         }
         "wheel" => {
             let position = slint::LogicalPosition::new(w.size().width as f32 / 2.0 / w.scale_factor(), w.size().height as f32 / 2.0 / w.scale_factor());

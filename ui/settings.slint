@@ -135,7 +135,8 @@ component Section inherits VerticalLayout {
         }
     }
     Rectangle {
-        clip: true;
+        // clipped only while it opens or closes: open, what glows around its contents shows
+        clip: self.height < body.preferred-height - 0.5px;
         height: root.open ? body.preferred-height : 0px;
         animate height { duration: Theme.animations ? 160ms : 0ms; easing: ease-out; }
         body := VerticalLayout {
@@ -663,7 +664,7 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Panel color";
                     theme-key: "panel";
-                    desc: "Sidebar, chat and lists: " + AppState.color-hex(Theme.glass-tint) + " at " + round(Theme.glass-alpha * 1000) / 10 + " %. Dark panels keep light text readable over a bright background.";
+                    desc: "Sidebar, chat and lists: " + AppState.color-hex(Theme.glass-tint.with-alpha(Theme.glass-alpha)) + ". The last two hex digits are the opacity. Dark panels keep light text readable over a bright background.";
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: end;
@@ -705,31 +706,13 @@ component AppearancePage inherits VerticalLayout {
                 if root.picking-panel: HorizontalLayout {
                     alignment: end;
                     padding-bottom: 8px;
-                    spacing: 16px;
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 6px;
-                        Text {
-                            text: "Opacity";
-                            color: Theme.text-muted;
-                            font-size: Theme.fs-xs;
-                            horizontal-alignment: right;
-                        }
-                        NumSlider {
-                            slider-width: 140px;
-                            value: Theme.glass-alpha * 100;
-                            soft-min: 0; soft-max: 60; hard-min: 0; hard-max: 100; curve: 2; decimals: 1; unit: "%";
-                            changed(v) => {
-                                Theme.glass-alpha = v / 100;
-                                AppState.theme-touched("panel");
-                            }
-                        }
-                    }
                     ColorPicker {
                         width: 260px;
-                        value: Theme.glass-tint;
+                        alpha: true;
+                        value: Theme.glass-tint.with-alpha(Theme.glass-alpha);
                         changed(c) => {
-                            Theme.glass-tint = c;
+                            Theme.glass-tint = c.with-alpha(1);
+                            Theme.glass-alpha = c.alpha / 255;
                             AppState.theme-touched("panel");
                         }
                     }
@@ -872,7 +855,7 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Selection color";
                     theme-key: "selection";
-                    desc: Theme.selection-custom ? "Selected text: " + AppState.color-hex(Theme.selection-color) + " at " + round(Theme.selection-color.alpha * 100 / 255) + " %." : "Selected text: the accent (the protocol's color in the message box).";
+                    desc: Theme.selection-custom ? "Selected text: " + AppState.color-hex(Theme.selection-color) + ". The last two hex digits are the opacity." : "Selected text: the accent (the protocol's color in the message box).";
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: end;
@@ -911,34 +894,12 @@ component AppearancePage inherits VerticalLayout {
                 if root.picking-sel: HorizontalLayout {
                     alignment: end;
                     padding-bottom: 8px;
-                    spacing: 16px;
-                    VerticalLayout {
-                        alignment: start;
-                        spacing: 6px;
-                        Text {
-                            text: "Opacity";
-                            color: Theme.text-muted;
-                            font-size: Theme.fs-xs;
-                            horizontal-alignment: right;
-                        }
-                        NumSlider {
-                            slider-width: 140px;
-                            value: (Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38) * 100;
-                            soft-min: 5; soft-max: 100; hard-min: 0; hard-max: 100; unit: "%";
-                            changed(v) => {
-                                let c = Theme.selection-custom ? Theme.selection-color : Theme.accent;
-                                Theme.selection-color = c.with-alpha(v / 100);
-                                Theme.selection-custom = true;
-                                AppState.theme-touched("selection");
-                            }
-                        }
-                    }
                     ColorPicker {
                         width: 260px;
-                        value: (Theme.selection-custom ? Theme.selection-color : Theme.accent).with-alpha(1);
+                        alpha: true;
+                        value: Theme.selection-custom ? Theme.selection-color : Theme.accent.with-alpha(0.38);
                         changed(c) => {
-                            let a = Theme.selection-custom ? Theme.selection-color.alpha / 255 : 0.38;
-                            Theme.selection-color = c.with-alpha(a);
+                            Theme.selection-color = c;
                             Theme.selection-custom = true;
                             AppState.theme-touched("selection");
                         }
@@ -1153,8 +1114,8 @@ component AppearancePage inherits VerticalLayout {
                 Divider { }
                 SettingRow {
                     title: "Pause when Zeux isn't focused";
-                    desc: "Zero idle work: nothing draws while you're not looking.";
-                    Toggle { checked <=> AppState.pause-gifs-unfocused; }
+                    desc: "Typing dots, previews and other loops stop while another window has the focus, so Zeux draws nothing while you're not looking.";
+                    Toggle { checked <=> Theme.pause-unfocused; toggled => { AppState.theme-touched("pause_unfocused"); } }
                 }
             }
         }
@@ -1240,7 +1201,7 @@ component VoicePage inherits VerticalLayout {
                         background: Theme.hover-strong;
                         Rectangle {
                             x: 0;
-                            width: parent.width * (0.35 + 0.3 * abs(sin(animation-tick() / 600ms * 180deg)));
+                            width: parent.width * (0.35 + 0.3 * abs(sin((Theme.live ? animation-tick() : 0ms) / 600ms * 180deg)));
                             border-radius: 4px;
                             background: self.width / parent.width > AppState.input-sensitivity ? Theme.success : Theme.warning;
                         }
@@ -1627,7 +1588,7 @@ component CursorPage inherits VerticalLayout {
         }
     }
     Section {
-        title: "SIZE, COLOR AND GLOW";
+        title: "APPEARANCE";
         open: false;
         Card {
             height: cl.preferred-height;
@@ -2061,7 +2022,7 @@ component CursorPage inherits VerticalLayout {
         }
     }
     Section {
-        title: "MOVEMENT EFFECTS";
+        title: "EFFECTS";
         open: false;
         Card {
             height: fl.preferred-height;

@@ -29,7 +29,7 @@ component FakeScreen inherits Rectangle {
     in property <color> c: #8b7bff;
     clip: true;
     background: @linear-gradient(160deg, #0d1020 0%, c.darker(0.6) 100%);
-    property <float> t: animation-tick() / 1ms;
+    property <float> t: (Theme.live ? animation-tick() : 0ms) / 1ms;
     Rectangle {
         x: parent.width * (0.2 + 0.15 * sin(t / 3000 * 360deg));
         y: parent.height * (0.1 + 0.1 * cos(t / 4100 * 360deg));
@@ -227,6 +227,7 @@ export component StreamViewer inherits Glass {
 
 export component StreamPicker inherits Glass {
     popup: true;
+    covers-app: true;
     width: 680px;
     height: pl.preferred-height;
     property <int> tab: 0;

@@ -458,7 +458,8 @@ export component Rail inherits Glass {
 
 export component ProfileMenu inherits Glass {
     popup: true;
-    width: 320px;
+    covers-app: true;
+    width: 360px;
     height: pl.preferred-height;
     pl := VerticalLayout {
         padding: 10px;
@@ -535,8 +536,10 @@ export component ProfileMenu inherits Glass {
                     color: Theme.text-muted;
                     font-size: Theme.fs-sm;
                     vertical-alignment: center;
+                    // never wider than the menu: the shortcut stays inside it
+                    horizontal-stretch: 1;
+                    overflow: elide;
                 }
-                Rectangle { horizontal-stretch: 1; }
                 Kbd { text: "Ctrl Shift P"; y: (parent.height - self.height) / 2; }
                 Rectangle { width: 4px; }
             }

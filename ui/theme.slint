@@ -19,6 +19,11 @@ export global Theme {
     // Translucent window: the OS blurs the desktop behind it (Windows 11 Acrylic), and the
     // background only tints that blur. Set by Rust (setting + OS support), not by themes.
     in-out property <bool> translucent: false;
+    // Zeux is the focused window (Rust follows it), and whether looping animations (typing dots,
+    // shimmer, previews) stop while it isn't: then nothing draws until something changes
+    in-out property <bool> focused: true;
+    in-out property <bool> pause-unfocused: true;
+    out property <bool> live: focused || !pause-unfocused;
     // How much of the background color covers the blur in that mode (0 = clear glass).
     in-out property <float> window-alpha: 0.62;
     out property <color> base: translucent ? bg.with-alpha(window-alpha) : bg;

@@ -137,6 +137,8 @@ pub struct ThemePrefs {
     pub selection: Option<String>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
+    /// Looping animations stop while another window has the focus
+    pub pause_unfocused: Option<bool>,
     pub translucent: Option<bool>,
 }
 
@@ -315,6 +317,9 @@ impl Prefs {
             }
             if let Some(x) = t.animations {
                 put("theme.animations", x.to_string());
+            }
+            if let Some(x) = t.pause_unfocused {
+                put("theme.pause_unfocused", x.to_string());
             }
             if let Some(x) = t.translucent {
                 put("theme.translucent", x.to_string());
@@ -502,6 +507,7 @@ impl Prefs {
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),
+                "theme.pause_unfocused" => t.pause_unfocused = Some(b),
                 k if k.starts_with("macro.") => {
                     if !macros_cleared {
                         self.macros.clear();

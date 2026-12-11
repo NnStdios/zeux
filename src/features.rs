@@ -1053,6 +1053,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     });
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
+    th.pause_unfocused = Some(t.get_pause_unfocused());
     th.translucent = Some(t.get_translucent());
     p
 }
@@ -1193,6 +1194,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.animations {
             t.set_animations(v);
+        }
+        if let Some(v) = th.pause_unfocused {
+            t.set_pause_unfocused(v);
         }
         if !startup {
             if let Some(v) = th.translucent {
@@ -1401,7 +1405,11 @@ pub fn wire(win: &AppWindow) {
             marks: vim_marks(&o.marks),
         }
     });
-    s.on_color_hex(|c| hex_of(c).into());
+    // with the opacity as two more digits when it isn't solid
+    s.on_color_hex(|c| match c.alpha() {
+        255 => hex_of(c).into(),
+        a => format!("{}{a:02x}", hex_of(c)).into(),
+    });
     s.on_parse_color(|t| match theme::hex(t.trim()) {
         Some(color) => crate::ParsedColor { valid: true, color },
         None => crate::ParsedColor { valid: false, color: Default::default() },
