@@ -1,0 +1,17 @@
+[package]
+name = "zeux-voice"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: the voice engine (microphone, speakers, Opus, noise suppression, voice detection), protocol-neutral."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+# libopus translated to Rust: no C toolchain or cmake on any OS
+unsafe-libopus = "0.2"
+# RNNoise in Rust
+nnnoiseless = { version = "0.5", default-features = false }
+
+# Audio devices. WASAPI on Windows; on Linux cpal would link ALSA, which the
+# cross-compiled build can't, so there voice waits for a PipeWire backend.
+[target.'cfg(windows)'.dependencies]
+cpal = "0.15"

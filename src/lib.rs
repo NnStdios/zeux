@@ -17,6 +17,7 @@ mod convert;
 mod mock;
 mod player;
 mod prefs;
+mod ptt;
 mod recent;
 mod splash;
 mod sysfont;
@@ -1594,6 +1595,9 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_leave_voice(|| {
         with_app(|app, ui| {
+            if backend::leave_voice(ui) {
+                return;
+            }
             let voice = app.voice;
             remove_me_from_voice(app);
             let s = st(ui);
@@ -1611,6 +1615,7 @@ fn wire_callbacks(win: &AppWindow) {
             let s = st(ui);
             s.set_mic_muted(!s.get_mic_muted());
             update_me_in_voice(app, ui);
+            backend::self_state(ui);
         })
     });
     s.on_toggle_deafen(|| {
@@ -1620,8 +1625,11 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_deafened(d);
             s.set_mic_muted(d || s.get_mic_muted());
             update_me_in_voice(app, ui);
+            backend::self_state(ui);
         })
     });
+    s.on_voice_settings_changed(|| with_app(backend::voice_settings_changed));
+    s.on_list_devices(|| with_app(|_, ui| backend::list_devices(ui)));
     s.on_start_stream(|src| {
         with_app(|app, ui| {
             let s = st(ui);

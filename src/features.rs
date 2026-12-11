@@ -1028,6 +1028,12 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.filters = app.x.filters.clone();
     p.link_previews = s.get_link_previews();
     p.chat_previews = s.get_chat_previews();
+    p.voice_ptt = s.get_ptt();
+    p.voice_ptt_key = s.get_ptt_key().clamp(1, 254) as u32;
+    p.voice_sensitivity = s.get_input_sensitivity();
+    p.voice_noise = s.get_noise_suppression();
+    p.voice_input = s.get_input_device().to_string();
+    p.voice_output = s.get_output_device().to_string();
     p.upload_mp4 = s.get_upload_mp4();
     p.upload_png = s.get_upload_png();
     p.upload_ogg = s.get_upload_ogg();
@@ -1125,6 +1131,13 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_titlebar_drag(p.titlebar_drag);
         s.set_link_previews(p.link_previews);
         s.set_chat_previews(p.chat_previews);
+        s.set_ptt(p.voice_ptt);
+        s.set_ptt_key(p.voice_ptt_key as i32);
+        s.set_ptt_key_name(crate::ptt::name(p.voice_ptt_key).into());
+        s.set_input_sensitivity(p.voice_sensitivity);
+        s.set_noise_suppression(p.voice_noise);
+        s.set_input_device(p.voice_input.clone().into());
+        s.set_output_device(p.voice_output.clone().into());
         s.set_upload_mp4(p.upload_mp4);
         s.set_upload_png(p.upload_png);
         s.set_upload_ogg(p.upload_ogg);

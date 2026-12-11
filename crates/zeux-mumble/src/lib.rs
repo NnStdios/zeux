@@ -4,13 +4,17 @@
 //! folder). The server's certificate is pinned on first use (TOFU), like Mumble does after
 //! asking: a later different certificate stops the connection.
 //!
-//! No voice yet, so Zeux joins self-muted and self-deafened: others see that it can't hear
-//! them, and the server sends no audio over TCP.
+//! Voice (`voice.rs`, `crypt.rs`, the engine in zeux-voice): until the user joins voice,
+//! Zeux sits in its channel self-muted and self-deafened, so others see it can't hear them.
+//! Joining starts the microphone and speakers; packets go over UDP, encrypted with the
+//! keys from `CryptSetup`, or through the control connection while UDP doesn't get through.
 //!
 //! Account folder: `account.toml` (host, port, user, server password, server fingerprint),
 //! `cert.pem`, `key.pem`.
 
+mod crypt;
 mod proto;
+mod voice;
 
 use proto::kind;
 use prost::Message as _;
@@ -19,7 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -394,6 +398,101 @@ impl World {
     }
 }
 
+// ------------------------------------------------------------------ voice
+
+/// What the user wants of voice; kept across reconnects.
+#[derive(Default)]
+struct Want {
+    on: bool,
+    mute: bool,
+    deaf: bool,
+    config: VoiceConfig,
+}
+
+/// One connection's voice side.
+struct Rt {
+    format: voice::Format,
+    crypt: Option<crypt::CryptState>,
+    udp: Option<Arc<tokio::net::UdpSocket>>,
+    /// The server answered a UDP ping: voice can go over UDP.
+    last_udp: Option<Instant>,
+    engine: Option<zeux_voice::Engine>,
+    /// Our frame counter (10 ms frames).
+    seq: u64,
+    talking: (Vec<String>, bool),
+    ping_ms: u32,
+    max_bandwidth: Option<u32>,
+    sent: VoiceStatus,
+}
+
+impl Rt {
+    fn new() -> Rt {
+        Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, engine: None, seq: 0, talking: (Vec::new(), false), ping_ms: 0, max_bandwidth: None, sent: VoiceStatus::default() }
+    }
+
+    fn udp_good(&self) -> bool {
+        self.udp.is_some() && self.crypt.is_some() && self.last_udp.is_some_and(|t| t.elapsed() < Duration::from_secs(12))
+    }
+
+    /// Opus bitrate within the server's limit (which counts the packets' overhead too).
+    fn bitrate(&self) -> i32 {
+        let cap = self.max_bandwidth.map(|b| b as i32 - 18_000).unwrap_or(i32::MAX);
+        48_000.min(cap).max(8_000)
+    }
+
+    fn settings(&self, c: &VoiceConfig) -> zeux_voice::Settings {
+        zeux_voice::Settings {
+            ptt: c.ptt,
+            sensitivity: c.sensitivity,
+            noise_suppression: c.noise_suppression,
+            bitrate: self.bitrate(),
+            input: (!c.input.is_empty()).then(|| c.input.clone()),
+            output: (!c.output.is_empty()).then(|| c.output.clone()),
+        }
+    }
+
+    /// A decrypted (or tunnelled) packet from the server; the ping's timestamp if it was one.
+    fn incoming(&mut self, plain: &[u8]) -> Option<u64> {
+        match voice::parse(self.format, plain)? {
+            voice::Packet::Audio(a) => {
+                if let Some(e) = &self.engine {
+                    e.receive(a.session, a.seq, &a.opus, a.last);
+                }
+                None
+            }
+            voice::Packet::Ping(ts) => Some(ts),
+        }
+    }
+
+    /// Tells the UI when something it shows changed.
+    fn report(&mut self, ctx: &Ctx, error: String) {
+        let s = VoiceStatus { on: self.engine.is_some(), udp: self.udp_good(), ping_ms: self.ping_ms, error };
+        if s != self.sent || !s.error.is_empty() {
+            ctx.send(Event::Voice { account: ctx.id.clone(), status: s.clone() });
+            self.sent = VoiceStatus { error: String::new(), ..s };
+        }
+    }
+}
+
+/// Our own mute / deafen as the server shows them; text only is both.
+fn self_state(me: Option<u32>, want: &Want, live: bool) -> Vec<u8> {
+    let (mute, deaf) = if live { (want.mute || want.deaf, want.deaf) } else { (true, true) };
+    proto::frame(kind::USER_STATE, &proto::UserState { session: me, self_mute: Some(mute), self_deaf: Some(deaf), ..Default::default() })
+}
+
+async fn start_engine(rt: &Rt, want: &Want, tx: &mpsc::UnboundedSender<(Vec<u8>, bool)>) -> Result<zeux_voice::Engine, String> {
+    let settings = rt.settings(&want.config);
+    let tx = tx.clone();
+    let e = tokio::task::spawn_blocking(move || zeux_voice::Engine::start(settings, Box::new(move |p, last| {
+        let _ = tx.send((p, last));
+    })))
+    .await
+    .map_err(|e| e.to_string())??;
+    e.set_muted(want.mute);
+    e.set_deafened(want.deaf);
+    Ok(e)
+}
+
 // ------------------------------------------------------------------ connection
 
 enum End {
@@ -435,9 +534,14 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
     let mut failures = 0u32;
     let mut ever_connected = false;
     let world = Arc::new(Mutex::new(World::default()));
+    let mut want = Want::default();
     loop {
         ctx.send(Event::Account(account_info(&ctx, &saved, Status::Connecting)));
-        match session(&ctx, &mut saved, &world, &mut rx, &mut ever_connected).await {
+        let end = session(&ctx, &mut saved, &world, &mut rx, &mut ever_connected, &mut want).await;
+        if want.on {
+            ctx.send(Event::Voice { account: ctx.id.clone(), status: VoiceStatus::default() });
+        }
+        match end {
             End::Stop => return,
             End::Retry(why) => {
                 if first_login && !ever_connected {
@@ -457,6 +561,9 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                         cmd = rx.recv() => match cmd {
                             None => return,
                             Some(AccountCommand::Logout) => { ctx.forget(); return; }
+                            Some(AccountCommand::Voice { on }) => want.on = on,
+                            Some(AccountCommand::SelfState { mute, deaf }) => { want.mute = mute; want.deaf = deaf; }
+                            Some(AccountCommand::VoiceConfig(c)) => want.config = c,
                             Some(_) => {}
                         }
                     }
@@ -477,7 +584,7 @@ fn account_info(ctx: &Ctx, s: &Saved, status: Status) -> AccountInfo {
         display_name: s.user.clone(),
         server: if s.port == DEFAULT_PORT || s.port == 0 { s.host.clone() } else { format!("{}:{}", s.host, s.port) },
         status,
-        note: if s.fingerprint.is_empty() { "certificate · text only".into() } else { format!("certificate · server {}… · text only", &s.fingerprint[..12.min(s.fingerprint.len())]) },
+        note: if s.fingerprint.is_empty() { "certificate".into() } else { format!("certificate · server {}…", &s.fingerprint[..12.min(s.fingerprint.len())]) },
     }
 }
 
@@ -487,6 +594,7 @@ async fn session(
     world: &Arc<Mutex<World>>,
     rx: &mut mpsc::UnboundedReceiver<AccountCommand>,
     ever_connected: &mut bool,
+    want: &mut Want,
 ) -> End {
     let (certs, key) = match identity(&ctx.dir, &saved.user) {
         Ok(x) => x,
@@ -508,6 +616,7 @@ async fn session(
         Err(_) => return End::Retry(format!("{addr}: no answer")),
     };
     let _ = tcp.set_nodelay(true);
+    let peer = tcp.peer_addr().ok();
     let name = rustls_pki_types::ServerName::try_from(saved.host.clone()).unwrap_or_else(|_| rustls_pki_types::ServerName::try_from("mumble.invalid").expect("valid name"));
     let tls = match tokio::time::timeout(Duration::from_secs(15), tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp)).await {
         Ok(Ok(t)) => t,
@@ -566,9 +675,6 @@ async fn session(
                 let _ = ftx.send(Err(format!("connection closed: {e}")));
                 return;
             }
-            if k == kind::UDP_TUNNEL {
-                continue;
-            }
             if ftx.send(Ok((k, body))).is_err() {
                 return;
             }
@@ -589,6 +695,14 @@ async fn session(
     }
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     ping.tick().await;
+    let mut rt = Rt::new();
+    // the engine's packets to send; UDP datagrams as they come
+    let (vtx, mut vrx) = mpsc::unbounded_channel::<(Vec<u8>, bool)>();
+    let (utx, mut urx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let mut _udp_reader: Option<AbortOnDrop> = None;
+    let mut vtick = tokio::time::interval(Duration::from_millis(100));
+    vtick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut ticks = 0u32;
     let mut synced = false;
     let mut dirty = false;
     let publish = |w: &World, saved: &Saved| {
@@ -603,6 +717,80 @@ async fn session(
                     Err(e) => return End::Retry(e),
                 };
                 let mut out = Vec::new();
+                match k {
+                    kind::UDP_TUNNEL => {
+                        rt.incoming(&body);
+                        continue;
+                    }
+                    kind::VERSION => {
+                        if let Ok(v) = proto::Version::decode(body.as_slice()) {
+                            rt.format = voice::Format::for_server(v.version_v2, v.version_v1);
+                        }
+                        continue;
+                    }
+                    kind::PING => {
+                        if let Some(ts) = proto::Ping::decode(body.as_slice()).ok().and_then(|p| p.timestamp) {
+                            rt.ping_ms = time::now_ms().saturating_sub(ts).min(10_000) as u32;
+                            rt.report(ctx, String::new());
+                        }
+                        continue;
+                    }
+                    kind::CRYPT_SETUP => {
+                        let c = proto::CryptSetup::decode(body.as_slice()).unwrap_or_default();
+                        let arr = |v: &Option<Vec<u8>>| v.as_deref().and_then(|b| <[u8; 16]>::try_from(b).ok());
+                        match (arr(&c.key), arr(&c.client_nonce), arr(&c.server_nonce)) {
+                            (Some(k), Some(cn), Some(sn)) => {
+                                rt.crypt = Some(crypt::CryptState::new(k, cn, sn));
+                                // ping over UDP on the next tick
+                                ticks = 0;
+                                if rt.udp.is_none() {
+                                    if let Some(peer) = peer {
+                                        let local = if peer.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+                                        if let Ok(sock) = tokio::net::UdpSocket::bind(local).await {
+                                            if sock.connect(peer).await.is_ok() {
+                                                let sock = Arc::new(sock);
+                                                let (s2, tx2) = (sock.clone(), utx.clone());
+                                                _udp_reader = Some(AbortOnDrop(tokio::spawn(async move {
+                                                    let mut buf = vec![0u8; 2048];
+                                                    while let Ok(n) = s2.recv(&mut buf).await {
+                                                        if tx2.send(buf[..n].to_vec()).is_err() {
+                                                            return;
+                                                        }
+                                                    }
+                                                })));
+                                                rt.udp = Some(sock);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // the server resyncs its nonce
+                            (_, _, Some(sn)) => {
+                                if let Some(c) = rt.crypt.as_mut() {
+                                    c.decrypt_iv = sn;
+                                }
+                            }
+                            // it asks for ours
+                            _ => {
+                                if let Some(c) = &rt.crypt {
+                                    let m = proto::CryptSetup { client_nonce: Some(c.encrypt_iv.to_vec()), ..Default::default() };
+                                    if let Err(e) = wr.write_all(&proto::frame(kind::CRYPT_SETUP, &m)).await {
+                                        return End::Retry(format!("send: {e}"));
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    kind::SERVER_CONFIG => {
+                        if let Some(b) = proto::ServerConfig::decode(body.as_slice()).ok().and_then(|c| c.max_bandwidth) {
+                            rt.max_bandwidth = Some(b);
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+                let mut start_voice = false;
                 {
                 let mut w = world.lock().unwrap();
                 match k {
@@ -646,6 +834,9 @@ async fn session(
                                     return End::Retry(why);
                                 }
                                 w.users.remove(&s);
+                                if let Some(e) = &rt.engine {
+                                    e.forget(s);
+                                }
                                 dirty = true;
                             }
                         }
@@ -654,11 +845,14 @@ async fn session(
                         let s = proto::ServerSync::decode(body.as_slice()).unwrap_or_default();
                         w.me = s.session;
                         w.welcome = s.welcome_text.unwrap_or_default();
+                        if s.max_bandwidth.is_some() {
+                            rt.max_bandwidth = s.max_bandwidth;
+                        }
                         synced = true;
                         *ever_connected = true;
-                        // text only for now: tell the others we can't hear them
-                        let me = proto::UserState { session: s.session, self_mute: Some(true), self_deaf: Some(true), ..Default::default() };
-                        out.extend(proto::frame(kind::USER_STATE, &me));
+                        // text only until the user joins voice: tell the others we can't hear them
+                        out.extend(self_state(s.session, want, false));
+                        start_voice = want.on;
                         ctx.send(Event::Account(account_info(ctx, saved, Status::Connected)));
                         publish(&w, saved);
                         dirty = false;
@@ -713,6 +907,67 @@ async fn session(
                 if !out.is_empty() {
                     if let Err(e) = wr.write_all(&out).await {
                         return End::Retry(format!("send: {e}"));
+                    }
+                }
+                if start_voice {
+                    let me = world.lock().unwrap().me;
+                    match start_engine(&rt, want, &vtx).await {
+                        Ok(e) => {
+                            rt.engine = Some(e);
+                            if let Err(e) = wr.write_all(&self_state(me, want, true)).await {
+                                return End::Retry(format!("send: {e}"));
+                            }
+                            rt.report(ctx, String::new());
+                        }
+                        Err(e) => {
+                            want.on = false;
+                            rt.report(ctx, e);
+                        }
+                    }
+                }
+            }
+            d = urx.recv() => {
+                let Some(d) = d else { continue };
+                let Some(plain) = rt.crypt.as_mut().and_then(|c| c.decrypt(&d)) else { continue };
+                // anything that decrypts proves UDP gets through both ways
+                let was = rt.udp_good();
+                rt.incoming(&plain);
+                rt.last_udp = Some(Instant::now());
+                if was != rt.udp_good() {
+                    rt.report(ctx, String::new());
+                }
+            }
+            p = vrx.recv() => {
+                let Some((opus, last)) = p else { continue };
+                if rt.engine.is_none() {
+                    continue;
+                }
+                let pkt = voice::audio(rt.format, rt.seq, &opus, last);
+                rt.seq += (zeux_voice::FRAME / 480) as u64;
+                if rt.udp_good() {
+                    if let (Some(c), Some(u)) = (rt.crypt.as_mut(), rt.udp.as_ref()) {
+                        let _ = u.send(&c.encrypt(&pkt)).await;
+                    }
+                } else if let Err(e) = wr.write_all(&proto::raw_frame(kind::UDP_TUNNEL, &pkt)).await {
+                    return End::Retry(format!("send: {e}"));
+                }
+            }
+            _ = vtick.tick() => {
+                ticks = ticks.wrapping_add(1);
+                // a UDP ping every 5 s: an answer is what lets voice use UDP
+                if ticks % 50 == 1 {
+                    if let (Some(c), Some(u)) = (rt.crypt.as_mut(), rt.udp.as_ref()) {
+                        let _ = u.send(&c.encrypt(&voice::ping(rt.format, time::now_ms()))).await;
+                    }
+                    rt.report(ctx, String::new());
+                }
+                if let Some(e) = &rt.engine {
+                    let mut users: Vec<String> = e.speaking().iter().map(|s| s.to_string()).collect();
+                    users.sort();
+                    let now = (users, e.talking());
+                    if now != rt.talking {
+                        rt.talking = now.clone();
+                        ctx.send(Event::Talking { account: ctx.id.clone(), users: now.0, me: now.1 });
                     }
                 }
             }
@@ -771,6 +1026,66 @@ async fn session(
                         }
                         Err(e) => ctx.notice(format!("Import failed: {e}")),
                     },
+                    AccountCommand::Voice { on } => {
+                        want.on = on;
+                        let me = world.lock().unwrap().me;
+                        if on && rt.engine.is_none() {
+                            match start_engine(&rt, want, &vtx).await {
+                                Ok(e) => rt.engine = Some(e),
+                                Err(e) => {
+                                    want.on = false;
+                                    rt.report(ctx, e);
+                                    continue;
+                                }
+                            }
+                        } else if !on {
+                            rt.engine = None;
+                            if rt.talking != (Vec::new(), false) {
+                                rt.talking = (Vec::new(), false);
+                                ctx.send(Event::Talking { account: ctx.id.clone(), users: Vec::new(), me: false });
+                            }
+                        }
+                        if let Err(e) = wr.write_all(&self_state(me, want, rt.engine.is_some())).await {
+                            return End::Retry(format!("send: {e}"));
+                        }
+                        rt.report(ctx, String::new());
+                    }
+                    AccountCommand::SelfState { mute, deaf } => {
+                        want.mute = mute;
+                        want.deaf = deaf;
+                        if let Some(e) = &rt.engine {
+                            e.set_muted(mute);
+                            e.set_deafened(deaf);
+                            let me = world.lock().unwrap().me;
+                            if let Err(e) = wr.write_all(&self_state(me, want, true)).await {
+                                return End::Retry(format!("send: {e}"));
+                            }
+                        }
+                    }
+                    AccountCommand::Ptt(down) => {
+                        if let Some(e) = &rt.engine {
+                            e.set_ptt(down);
+                        }
+                    }
+                    AccountCommand::VoiceConfig(c) => {
+                        let devices_changed = c.input != want.config.input || c.output != want.config.output;
+                        want.config = c;
+                        if let Some(e) = &rt.engine {
+                            e.set_settings(rt.settings(&want.config));
+                        }
+                        if devices_changed && rt.engine.is_some() {
+                            rt.engine = None;
+                            match start_engine(&rt, want, &vtx).await {
+                                Ok(e) => rt.engine = Some(e),
+                                Err(e) => {
+                                    want.on = false;
+                                    let me = world.lock().unwrap().me;
+                                    let _ = wr.write_all(&self_state(me, want, false)).await;
+                                    rt.report(ctx, e);
+                                }
+                            }
+                        }
+                    }
                     AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Media { .. }
                     | AccountCommand::SaveMedia { .. }

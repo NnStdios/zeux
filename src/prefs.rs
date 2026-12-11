@@ -160,6 +160,14 @@ pub struct Prefs {
     pub link_previews: bool,
     /// The last message under each chat's name in the sidebar.
     pub chat_previews: bool,
+    /// Voice: push-to-talk and its key (a Windows virtual-key code), voice detection,
+    /// RNNoise, and the devices ("" for the system's default). Only on this machine.
+    pub voice_ptt: bool,
+    pub voice_ptt_key: u32,
+    pub voice_sensitivity: f32,
+    pub voice_noise: bool,
+    pub voice_input: String,
+    pub voice_output: String,
     /// What attachments are turned into before sending (each file can change it).
     pub upload_mp4: bool,
     pub upload_png: bool,
@@ -185,6 +193,12 @@ impl Default for Prefs {
             filters: Vec::new(),
             link_previews: true,
             chat_previews: true,
+            voice_ptt: false,
+            voice_ptt_key: 5,
+            voice_sensitivity: 0.42,
+            voice_noise: true,
+            voice_input: String::new(),
+            voice_output: String::new(),
             upload_mp4: false,
             upload_png: false,
             upload_ogg: false,
@@ -295,6 +309,14 @@ impl Prefs {
             put("filters", self.filters.join(","));
             put("link_previews", self.link_previews.to_string());
             put("chat_previews", self.chat_previews.to_string());
+            if local {
+                put("voice_ptt", self.voice_ptt.to_string());
+                put("voice_ptt_key", self.voice_ptt_key.to_string());
+                put("voice_sensitivity", self.voice_sensitivity.to_string());
+                put("voice_noise", self.voice_noise.to_string());
+                put("voice_input", self.voice_input.clone());
+                put("voice_output", self.voice_output.clone());
+            }
             put("upload_mp4", self.upload_mp4.to_string());
             put("upload_png", self.upload_png.to_string());
             put("upload_ogg", self.upload_ogg.to_string());
@@ -474,6 +496,20 @@ impl Prefs {
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "link_previews" => self.link_previews = b,
                 "chat_previews" => self.chat_previews = b,
+                "voice_ptt" => self.voice_ptt = b,
+                "voice_ptt_key" => {
+                    if let Ok(x) = v.parse::<u32>() {
+                        self.voice_ptt_key = x.clamp(1, 254);
+                    }
+                }
+                "voice_sensitivity" => {
+                    if let Some(x) = f {
+                        self.voice_sensitivity = x.clamp(0.0, 1.0);
+                    }
+                }
+                "voice_noise" => self.voice_noise = b,
+                "voice_input" => self.voice_input = v.clone(),
+                "voice_output" => self.voice_output = v.clone(),
                 "upload_mp4" => self.upload_mp4 = b,
                 "upload_png" => self.upload_png = b,
                 "upload_ogg" => self.upload_ogg = b,

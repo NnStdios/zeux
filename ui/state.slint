@@ -489,6 +489,19 @@ export global AppState {
     in-out property <bool> echo-cancel: true;
     in-out property <bool> ptt: false;
     in-out property <float> input-sensitivity: 0.42;
+    // the audio devices by name ("" is the system's default)
+    in-out property <[string]> input-devices;
+    in-out property <[string]> output-devices;
+    in-out property <string> input-device;
+    in-out property <string> output-device;
+    // push-to-talk: the key (Windows virtual-key code) and its name; binding: waiting for a press
+    in-out property <int> ptt-key: 5;
+    in-out property <string> ptt-key-name: "Mouse 4";
+    in-out property <bool> ptt-binding;
+    // the microphone level for the meter, 0–1 (−60…0 dBFS), while in voice
+    in-out property <float> mic-level;
+    callback voice-settings-changed();
+    callback list-devices();
     in-out property <bool> notify-matrix: true;
     in-out property <bool> notify-mumble: true;
     in-out property <bool> notify-discord: false;

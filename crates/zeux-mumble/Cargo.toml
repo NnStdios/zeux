@@ -17,3 +17,6 @@ serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 p12-keystore = "0.4"
 base64 = "0.22"
+zeux-voice = { path = "../zeux-voice" }
+# OCB2-AES128 for the voice packets; already in the tree
+aes = "0.9"

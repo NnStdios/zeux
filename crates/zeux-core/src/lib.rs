@@ -260,6 +260,39 @@ pub enum Event {
     /// Where an attachment can be streamed from (`url` empty: it can't, e.g. it's encrypted;
     /// fetch it whole). `header` is an HTTP header line the request needs.
     StreamUrl { account: String, event: String, url: String, header: String },
+    /// Who is talking on an account right now (user ids, as in `VoiceUserInfo`; `me`: we are).
+    Talking { account: String, users: Vec<String>, me: bool },
+    /// The account's voice connection changed.
+    Voice { account: String, status: VoiceStatus },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoiceStatus {
+    /// Microphone and speakers are connected.
+    pub on: bool,
+    /// Voice goes over UDP (else it's tunnelled through the control connection).
+    pub udp: bool,
+    pub ping_ms: u32,
+    /// Why voice couldn't start or stopped ("" when fine).
+    pub error: String,
+}
+
+/// How voice behaves; the same for every account.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceConfig {
+    pub ptt: bool,
+    /// 0 (only loud speech opens the mic) – 1 (almost anything does).
+    pub sensitivity: f32,
+    pub noise_suppression: bool,
+    /// Device names, "" for the system's default.
+    pub input: String,
+    pub output: String,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        VoiceConfig { ptt: false, sensitivity: 0.42, noise_suppression: true, input: String::new(), output: String::new() }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -369,6 +402,14 @@ pub enum AccountCommand {
     ExportIdentity { path: String },
     /// Mumble: use this certificate from now on (.p12 / .pfx / .pem).
     ImportIdentity { path: String, password: String },
+    /// Voice: connect the microphone and speakers in the current channel, or go back to
+    /// text only (answered with `Event::Voice`).
+    Voice { on: bool },
+    /// Voice: mute or deafen ourselves.
+    SelfState { mute: bool, deaf: bool },
+    /// Voice: the push-to-talk key went down or up.
+    Ptt(bool),
+    VoiceConfig(VoiceConfig),
     Logout,
 }
 
@@ -422,6 +463,8 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
             Event::Servers { account, .. } => Some((1, account.clone(), String::new())),
             Event::Members { account, room, .. } => Some((2, account.clone(), room.clone())),
             Event::Invites { account, .. } => Some((3, account.clone(), String::new())),
+            Event::Talking { account, .. } => Some((4, account.clone(), String::new())),
+            Event::Voice { account, .. } => Some((5, account.clone(), String::new())),
             _ => None,
         };
         if let Some(k) = key {

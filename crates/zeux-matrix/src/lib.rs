@@ -568,7 +568,14 @@ impl Account {
                     ev.send(Event::StreamUrl { account: id, event, url, header: String::new() });
                 });
             }
-            AccountCommand::Join { .. } | AccountCommand::Logout | AccountCommand::ExportIdentity { .. } | AccountCommand::ImportIdentity { .. } => {}
+            AccountCommand::Join { .. }
+            | AccountCommand::Logout
+            | AccountCommand::ExportIdentity { .. }
+            | AccountCommand::ImportIdentity { .. }
+            | AccountCommand::Voice { .. }
+            | AccountCommand::SelfState { .. }
+            | AccountCommand::Ptt(_)
+            | AccountCommand::VoiceConfig(_) => {}
         }
     }
 

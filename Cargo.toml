@@ -35,6 +35,8 @@ regex = "1"
 zeux-core = { path = "crates/zeux-core" }
 zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
+# The voice engine, for its device list, microphone level (settings) and nothing else.
+zeux-voice = { path = "crates/zeux-voice" }
 # Native open / save dialogs (room keys, recovery key, Mumble certificate).
 rfd = "0.18"
 # libmpv, loaded at run time when something plays (src/player.rs); already in the tree.
@@ -61,6 +63,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

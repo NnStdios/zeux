@@ -209,6 +209,62 @@ pub struct ServerConfig {
     pub recording_allowed: Option<bool>,
 }
 
+#[derive(Clone, PartialEq, Message)]
+pub struct CryptSetup {
+    #[prost(bytes = "vec", optional, tag = "1")]
+    pub key: Option<Vec<u8>>,
+    #[prost(bytes = "vec", optional, tag = "2")]
+    pub client_nonce: Option<Vec<u8>>,
+    #[prost(bytes = "vec", optional, tag = "3")]
+    pub server_nonce: Option<Vec<u8>>,
+}
+
+/// The voice packets of Mumble 1.5+ (MumbleUDP.proto, proto3), after a one-byte type.
+pub mod udp {
+    use prost::Message;
+
+    pub const AUDIO: u8 = 0;
+    pub const PING: u8 = 1;
+
+    #[derive(Clone, PartialEq, Message)]
+    pub struct Audio {
+        /// Client to server: who hears it (0: the channel).
+        #[prost(uint32, optional, tag = "1")]
+        pub target: Option<u32>,
+        /// Server to client: how it was sent (0: normal talking).
+        #[prost(uint32, optional, tag = "2")]
+        pub context: Option<u32>,
+        #[prost(uint32, tag = "3")]
+        pub sender_session: u32,
+        #[prost(uint64, tag = "4")]
+        pub frame_number: u64,
+        #[prost(bytes = "vec", tag = "5")]
+        pub opus_data: Vec<u8>,
+        #[prost(float, repeated, tag = "6")]
+        pub positional_data: Vec<f32>,
+        #[prost(float, tag = "7")]
+        pub volume_adjustment: f32,
+        #[prost(bool, tag = "16")]
+        pub is_terminator: bool,
+    }
+
+    #[derive(Clone, PartialEq, Message)]
+    pub struct Ping {
+        #[prost(uint64, tag = "1")]
+        pub timestamp: u64,
+        #[prost(bool, tag = "2")]
+        pub request_extended_information: bool,
+        #[prost(uint64, tag = "3")]
+        pub server_version_v2: u64,
+        #[prost(uint32, tag = "4")]
+        pub user_count: u32,
+        #[prost(uint32, tag = "5")]
+        pub max_user_count: u32,
+        #[prost(uint32, tag = "6")]
+        pub max_bandwidth_per_user: u32,
+    }
+}
+
 /// Message type numbers on the control channel.
 pub mod kind {
     pub const VERSION: u16 = 0;
@@ -223,7 +279,7 @@ pub mod kind {
     pub const USER_STATE: u16 = 9;
     pub const TEXT_MESSAGE: u16 = 11;
     pub const PERMISSION_DENIED: u16 = 12;
-    #[allow(dead_code)]
+    pub const CRYPT_SETUP: u16 = 15;
     pub const SERVER_CONFIG: u16 = 24;
 }
 
@@ -234,6 +290,15 @@ pub fn frame(kind: u16, msg: &impl Message) -> Vec<u8> {
     v.extend_from_slice(&kind.to_be_bytes());
     v.extend_from_slice(&(body.len() as u32).to_be_bytes());
     v.extend_from_slice(&body);
+    v
+}
+
+/// A frame whose body isn't a protobuf (the voice packets in `UDPTunnel`).
+pub fn raw_frame(kind: u16, body: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(6 + body.len());
+    v.extend_from_slice(&kind.to_be_bytes());
+    v.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    v.extend_from_slice(body);
     v
 }
 

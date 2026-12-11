@@ -1,0 +1,534 @@
+//! The voice engine: microphone in, speakers out, Opus both ways. Protocol-neutral: the
+//! Mumble adapter (and later Discord) hands it the packets it receives and gets back the
+//! packets to send.
+//!
+//! - Capture runs at the device's rate, is mixed down to mono, resampled to 48 kHz, cleaned
+//!   by RNNoise when noise suppression is on, gated by push-to-talk or by voice detection,
+//!   and encoded as 20 ms Opus frames.
+//! - Each speaker gets an Opus decoder and a short buffer (about 40 ms before it starts, so
+//!   late packets don't click); lost frames are concealed by Opus. The output callback mixes
+//!   whatever the buffers hold.
+//!
+//! Devices: WASAPI on Windows. Elsewhere [`Engine::start`] says voice isn't available yet.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+mod opus;
+pub use opus::{Decoder, Encoder};
+
+/// The microphone level of the running engine (dBFS × −100), `u32::MAX` when none runs.
+static LEVEL: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// The microphone level in dBFS while an engine runs (for a meter in the settings).
+pub fn mic_level_db() -> Option<f32> {
+    let v = LEVEL.load(Ordering::Relaxed);
+    (v != u32::MAX).then(|| -(v as f32) / 100.0)
+}
+
+/// Opus works at 48 kHz; Mumble counts in 10 ms frames.
+pub const RATE: u32 = 48_000;
+/// Samples in one 20 ms packet.
+pub const FRAME: usize = 960;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub ptt: bool,
+    /// 0 (only loud speech opens the mic) – 1 (almost anything does).
+    pub sensitivity: f32,
+    pub noise_suppression: bool,
+    /// Opus bitrate in bit/s (the server's limit is applied by the caller).
+    pub bitrate: i32,
+    /// Device names; `None` for the system default.
+    pub input: Option<String>,
+    pub output: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { ptt: false, sensitivity: 0.42, noise_suppression: true, bitrate: 48_000, input: None, output: None }
+    }
+}
+
+/// What the engine hands to the protocol: one encoded frame, `last` when the speaker stops.
+pub type OnPacket = Box<dyn FnMut(Vec<u8>, bool) + Send>;
+
+/// Voice detection: the level (dBFS) speech has to reach for a given sensitivity.
+pub fn threshold_db(sensitivity: f32) -> f32 {
+    -60.0 + (1.0 - sensitivity.clamp(0.0, 1.0)) * 45.0
+}
+
+fn db(rms: f32) -> f32 {
+    if rms <= 1e-9 { -100.0 } else { 20.0 * rms.log10() }
+}
+
+/// A plain linear resampler, kept across calls. Good enough for speech.
+pub struct Resampler {
+    step: f64,
+    pos: f64,
+    prev: f32,
+}
+
+impl Resampler {
+    pub fn new(from: u32, to: u32) -> Self {
+        Resampler { step: from as f64 / to as f64, pos: 0.0, prev: 0.0 }
+    }
+    pub fn run(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        if (self.step - 1.0).abs() < 1e-9 {
+            out.extend_from_slice(input);
+            return;
+        }
+        let n = input.len();
+        if n == 0 {
+            return;
+        }
+        // the input as one sequence with the last sample of the previous call in front
+        while self.pos < n as f64 {
+            let i = self.pos as usize;
+            let f = (self.pos - i as f64) as f32;
+            let a = if i == 0 { self.prev } else { input[i - 1] };
+            let b = input[i];
+            out.push(a + (b - a) * f);
+            self.pos += self.step;
+        }
+        self.pos -= n as f64;
+        self.prev = input[n - 1];
+    }
+}
+
+struct Speaker {
+    dec: Decoder,
+    rs: Resampler,
+    /// Samples at the output device's rate.
+    buf: VecDeque<f32>,
+    /// Waiting to have enough before playing.
+    primed: bool,
+    next_seq: Option<u64>,
+    heard: Instant,
+}
+
+struct Shared {
+    muted: AtomicBool,
+    deafened: AtomicBool,
+    ptt_down: AtomicBool,
+    talking: AtomicBool,
+    /// The microphone level, dBFS × 100 (for a meter).
+    level: AtomicU32,
+    out_rate: AtomicU32,
+    settings: Mutex<Settings>,
+    speakers: Mutex<HashMap<u32, Speaker>>,
+    stop: AtomicBool,
+}
+
+pub struct Engine {
+    shared: Arc<Shared>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+        LEVEL.store(u32::MAX, Ordering::Relaxed);
+    }
+}
+
+impl Engine {
+    /// Opens the devices and starts listening. Packets to send arrive through `on_packet`
+    /// on the engine's own thread.
+    pub fn start(settings: Settings, on_packet: OnPacket) -> Result<Engine, String> {
+        let shared = Arc::new(Shared {
+            muted: AtomicBool::new(false),
+            deafened: AtomicBool::new(false),
+            ptt_down: AtomicBool::new(false),
+            talking: AtomicBool::new(false),
+            level: AtomicU32::new(0),
+            out_rate: AtomicU32::new(RATE),
+            settings: Mutex::new(settings),
+            speakers: Mutex::new(HashMap::new()),
+            stop: AtomicBool::new(false),
+        });
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, String>>();
+        let dev = {
+            let shared = shared.clone();
+            std::thread::Builder::new().name("zeux-voice-devices".into()).spawn(move || devices::run(shared, tx, ready_tx)).map_err(|e| e.to_string())?
+        };
+        let in_rate = match ready_rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                let _ = dev.join();
+                return Err(e);
+            }
+            Err(_) => return Err("the audio devices didn't open".into()),
+        };
+        let proc = {
+            let shared = shared.clone();
+            std::thread::Builder::new()
+                .name("zeux-voice-capture".into())
+                .spawn(move || capture(shared, rx, in_rate, on_packet))
+                .map_err(|e| e.to_string())?
+        };
+        Ok(Engine { shared, threads: vec![dev, proc] })
+    }
+
+    pub fn set_settings(&self, s: Settings) {
+        *self.shared.settings.lock().unwrap() = s;
+    }
+    pub fn set_muted(&self, on: bool) {
+        self.shared.muted.store(on, Ordering::Relaxed);
+    }
+    pub fn set_deafened(&self, on: bool) {
+        self.shared.deafened.store(on, Ordering::Relaxed);
+        if on {
+            self.shared.speakers.lock().unwrap().values_mut().for_each(|s| s.buf.clear());
+        }
+    }
+    pub fn set_ptt(&self, down: bool) {
+        self.shared.ptt_down.store(down, Ordering::Relaxed);
+    }
+    /// Whether we're sending right now.
+    pub fn talking(&self) -> bool {
+        self.shared.talking.load(Ordering::Relaxed)
+    }
+    /// The microphone level in dBFS.
+    pub fn level_db(&self) -> f32 {
+        -(self.shared.level.load(Ordering::Relaxed) as f32) / 100.0
+    }
+
+    /// One received frame from `speaker`. `seq` counts 10 ms frames (Mumble's frame number),
+    /// so a gap means lost audio that Opus fills in.
+    pub fn receive(&self, speaker: u32, seq: u64, opus: &[u8], last: bool) {
+        if self.shared.deafened.load(Ordering::Relaxed) {
+            return;
+        }
+        let out_rate = self.shared.out_rate.load(Ordering::Relaxed);
+        let mut sp = self.shared.speakers.lock().unwrap();
+        let s = match sp.entry(speaker) {
+            std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
+            std::collections::hash_map::Entry::Vacant(v) => match Decoder::new() {
+                Ok(dec) => v.insert(Speaker { dec, rs: Resampler::new(RATE, out_rate), buf: VecDeque::new(), primed: false, next_seq: None, heard: Instant::now() }),
+                Err(_) => return,
+            },
+        };
+        let mut pcm = Vec::with_capacity(FRAME * 2);
+        if let Some(next) = s.next_seq {
+            if seq > next && seq - next <= 10 {
+                // lost frames: let Opus conceal them
+                let _ = s.dec.conceal(((seq - next) as usize) * 480, &mut pcm);
+            } else if seq + 50 < next {
+                // the sender restarted its count
+            } else if seq < next {
+                return; // too late, already played past it
+            }
+        }
+        if !opus.is_empty() {
+            let _ = s.dec.decode(opus, &mut pcm);
+        }
+        let n = (pcm.len() / 480).max(1) as u64;
+        s.next_seq = Some(seq + n);
+        let mut out = Vec::with_capacity(pcm.len() * out_rate as usize / RATE as usize + 2);
+        s.rs.run(&pcm, &mut out);
+        s.buf.extend(out);
+        // no more than 300 ms behind
+        let cap = out_rate as usize * 3 / 10;
+        while s.buf.len() > cap {
+            s.buf.pop_front();
+        }
+        if last || s.buf.len() >= out_rate as usize / 25 {
+            s.primed = true;
+        }
+        if last {
+            s.next_seq = None;
+        }
+        s.heard = Instant::now();
+    }
+
+    /// The speakers heard in the last 250 ms.
+    pub fn speaking(&self) -> Vec<u32> {
+        let sp = self.shared.speakers.lock().unwrap();
+        sp.iter().filter(|(_, s)| s.heard.elapsed() < Duration::from_millis(250)).map(|(k, _)| *k).collect()
+    }
+
+    pub fn forget(&self, speaker: u32) {
+        self.shared.speakers.lock().unwrap().remove(&speaker);
+    }
+}
+
+/// Fills `out` (mono, at the device rate) from every speaker's buffer.
+fn mix(shared: &Shared, out: &mut [f32]) {
+    out.iter_mut().for_each(|x| *x = 0.0);
+    if shared.deafened.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut sp = shared.speakers.lock().unwrap();
+    for s in sp.values_mut() {
+        if !s.primed {
+            continue;
+        }
+        for x in out.iter_mut() {
+            match s.buf.pop_front() {
+                Some(v) => *x += v,
+                None => {
+                    // ran dry: wait for a buffer again
+                    s.primed = false;
+                    break;
+                }
+            }
+        }
+    }
+    for x in out.iter_mut() {
+        // soft limit so two loud people don't clip hard
+        *x = x.tanh();
+    }
+}
+
+/// The capture thread: device rate → 48 kHz → denoise → gate → Opus.
+fn capture(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Vec<f32>>, in_rate: u32, mut on_packet: OnPacket) {
+    let mut rs = Resampler::new(in_rate, RATE);
+    let mut pending: Vec<f32> = Vec::with_capacity(FRAME * 4);
+    let mut frame: Vec<f32> = Vec::with_capacity(FRAME);
+    let mut denoise = nnnoiseless::DenoiseState::new();
+    let mut den_out = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
+    let mut enc: Option<(Encoder, i32)> = None;
+    let mut sending = false;
+    let mut hold_until = Instant::now();
+    let mut voice_prob = 0f32;
+    loop {
+        let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(c) => c,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if shared.stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                continue;
+            }
+            Err(_) => return,
+        };
+        rs.run(&chunk, &mut pending);
+        let settings = shared.settings.lock().unwrap().clone();
+        while pending.len() >= 480 {
+            // 10 ms at a time: RNNoise's frame
+            let mut ten: Vec<f32> = pending.drain(..480).collect();
+            if settings.noise_suppression {
+                let scaled: Vec<f32> = ten.iter().map(|x| x * 32767.0).collect();
+                voice_prob = denoise.process_frame(&mut den_out, &scaled);
+                ten = den_out.iter().map(|x| x / 32767.0).collect();
+            }
+            frame.extend_from_slice(&ten);
+            if frame.len() < FRAME {
+                continue;
+            }
+            let rms = (frame.iter().map(|x| x * x).sum::<f32>() / frame.len() as f32).sqrt();
+            let level = db(rms);
+            let l = (-level * 100.0).clamp(0.0, 10000.0) as u32;
+            shared.level.store(l, Ordering::Relaxed);
+            LEVEL.store(l, Ordering::Relaxed);
+            let blocked = shared.muted.load(Ordering::Relaxed) || shared.deafened.load(Ordering::Relaxed);
+            let open = !blocked
+                && if settings.ptt {
+                    shared.ptt_down.load(Ordering::Relaxed)
+                } else {
+                    let loud = level >= threshold_db(settings.sensitivity);
+                    // with RNNoise on, its own voice guess has to agree (keyboards, fans)
+                    loud && (!settings.noise_suppression || voice_prob > 0.35)
+                };
+            let now = Instant::now();
+            if open {
+                hold_until = now + Duration::from_millis(if settings.ptt { 120 } else { 300 });
+            }
+            let send = !blocked && (open || now < hold_until);
+            if send || sending {
+                if enc.as_ref().is_none_or(|(_, b)| *b != settings.bitrate) {
+                    enc = Encoder::new(settings.bitrate).ok().map(|e| (e, settings.bitrate));
+                }
+                if let Some((e, _)) = enc.as_mut() {
+                    let pcm: Vec<i16> = frame.iter().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16).collect();
+                    if let Ok(pkt) = e.encode(&pcm) {
+                        on_packet(pkt, !send);
+                    }
+                }
+            }
+            sending = send;
+            shared.talking.store(send, Ordering::Relaxed);
+            frame.clear();
+        }
+        if shared.stop.load(Ordering::Relaxed) {
+            return;
+        }
+    }
+}
+
+/// The names of the input and output devices, for the settings.
+pub fn device_names() -> (Vec<String>, Vec<String>) {
+    devices::names()
+}
+
+#[cfg(windows)]
+mod devices {
+    use super::*;
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{FromSample, Sample, SizedSample};
+
+    pub fn names() -> (Vec<String>, Vec<String>) {
+        let host = cpal::default_host();
+        let ins = host.input_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+        let outs = host.output_devices().map(|d| d.filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+        (ins, outs)
+    }
+
+    fn find(host: &cpal::Host, name: &Option<String>, input: bool) -> Option<cpal::Device> {
+        if let Some(n) = name {
+            let mut it = if input { host.input_devices().ok()? } else { host.output_devices().ok()? };
+            if let Some(d) = it.find(|d| d.name().ok().as_deref() == Some(n.as_str())) {
+                return Some(d);
+            }
+        }
+        if input { host.default_input_device() } else { host.default_output_device() }
+    }
+
+    fn input_stream<T: SizedSample>(dev: &cpal::Device, cfg: &cpal::StreamConfig, tx: std::sync::mpsc::Sender<Vec<f32>>) -> Result<cpal::Stream, String>
+    where
+        f32: FromSample<T>,
+    {
+        let ch = cfg.channels as usize;
+        dev.build_input_stream(
+            cfg,
+            move |data: &[T], _: &cpal::InputCallbackInfo| {
+                let mono: Vec<f32> = data.chunks(ch).map(|f| f.iter().map(|s| f32::from_sample(*s)).sum::<f32>() / ch as f32).collect();
+                let _ = tx.send(mono);
+            },
+            |e| eprintln!("voice input: {e}"),
+            None,
+        )
+        .map_err(|e| format!("microphone: {e}"))
+    }
+
+    fn output_stream<T: SizedSample + FromSample<f32>>(dev: &cpal::Device, cfg: &cpal::StreamConfig, shared: Arc<Shared>) -> Result<cpal::Stream, String> {
+        let ch = cfg.channels as usize;
+        let mut mono: Vec<f32> = Vec::new();
+        dev.build_output_stream(
+            cfg,
+            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                let frames = data.len() / ch;
+                mono.resize(frames, 0.0);
+                mix(&shared, &mut mono);
+                for (f, v) in data.chunks_mut(ch).zip(mono.iter()) {
+                    let s = T::from_sample(*v);
+                    f.iter_mut().for_each(|x| *x = s);
+                }
+            },
+            |e| eprintln!("voice output: {e}"),
+            None,
+        )
+        .map_err(|e| format!("speakers: {e}"))
+    }
+
+    pub fn run(shared: Arc<Shared>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
+        let host = cpal::default_host();
+        let settings = shared.settings.lock().unwrap().clone();
+        let open = || -> Result<(cpal::Stream, cpal::Stream, u32), String> {
+            let idev = find(&host, &settings.input, true).ok_or("no microphone")?;
+            let odev = find(&host, &settings.output, false).ok_or("no speakers or headphones")?;
+            let icfg = idev.default_input_config().map_err(|e| format!("microphone: {e}"))?;
+            let ocfg = odev.default_output_config().map_err(|e| format!("speakers: {e}"))?;
+            let in_rate = icfg.sample_rate().0;
+            shared.out_rate.store(ocfg.sample_rate().0, Ordering::Relaxed);
+            let ic: cpal::StreamConfig = icfg.config();
+            let oc: cpal::StreamConfig = ocfg.config();
+            let istream = match icfg.sample_format() {
+                cpal::SampleFormat::F32 => input_stream::<f32>(&idev, &ic, tx.clone()),
+                cpal::SampleFormat::I16 => input_stream::<i16>(&idev, &ic, tx.clone()),
+                cpal::SampleFormat::U16 => input_stream::<u16>(&idev, &ic, tx.clone()),
+                cpal::SampleFormat::I32 => input_stream::<i32>(&idev, &ic, tx.clone()),
+                f => Err(format!("microphone: {f} samples aren't supported")),
+            }?;
+            let ostream = match ocfg.sample_format() {
+                cpal::SampleFormat::F32 => output_stream::<f32>(&odev, &oc, shared.clone()),
+                cpal::SampleFormat::I16 => output_stream::<i16>(&odev, &oc, shared.clone()),
+                cpal::SampleFormat::U16 => output_stream::<u16>(&odev, &oc, shared.clone()),
+                cpal::SampleFormat::I32 => output_stream::<i32>(&odev, &oc, shared.clone()),
+                f => Err(format!("speakers: {f} samples aren't supported")),
+            }?;
+            istream.play().map_err(|e| format!("microphone: {e}"))?;
+            ostream.play().map_err(|e| format!("speakers: {e}"))?;
+            Ok((istream, ostream, in_rate))
+        };
+        let streams = match open() {
+            Ok((i, o, rate)) => {
+                let _ = ready.send(Ok(rate));
+                (i, o)
+            }
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        // the streams live as long as this thread
+        while !shared.stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        drop(streams);
+        drop(tx);
+    }
+}
+
+#[cfg(not(windows))]
+mod devices {
+    use super::*;
+    pub fn names() -> (Vec<String>, Vec<String>) {
+        (Vec::new(), Vec::new())
+    }
+    pub fn run(_: Arc<Shared>, _: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
+        let _ = ready.send(Err("voice isn't available on this system yet".into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resampler_keeps_length_and_shape() {
+        let input: Vec<f32> = (0..4410).map(|i| (i as f32 / 44.1 * 0.2).sin()).collect();
+        let mut rs = Resampler::new(44_100, 48_000);
+        let mut out = Vec::new();
+        for c in input.chunks(441) {
+            rs.run(c, &mut out);
+        }
+        assert!((out.len() as i64 - 4800).abs() <= 2, "{}", out.len());
+        // a slow sine stays a slow sine: no jumps at chunk borders
+        assert!(out.windows(2).all(|w| (w[0] - w[1]).abs() < 0.05));
+    }
+
+    #[test]
+    fn opus_round_trip() {
+        let mut e = Encoder::new(48_000).unwrap();
+        let mut d = Decoder::new().unwrap();
+        let tone: Vec<i16> = (0..FRAME).map(|i| ((i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin() * 8000.0) as i16).collect();
+        let mut pcm = Vec::new();
+        for _ in 0..5 {
+            let p = e.encode(&tone).unwrap();
+            assert!(!p.is_empty() && p.len() < 400);
+            d.decode(&p, &mut pcm).unwrap();
+        }
+        assert_eq!(pcm.len(), FRAME * 5);
+        let tail = &pcm[FRAME * 4..];
+        let rms = (tail.iter().map(|x| x * x).sum::<f32>() / tail.len() as f32).sqrt();
+        assert!(rms > 0.1 && rms < 0.4, "rms {rms}");
+        let before = pcm.len();
+        d.conceal(960, &mut pcm).unwrap();
+        assert_eq!(pcm.len(), before + 960);
+    }
+
+    #[test]
+    fn thresholds() {
+        assert!(threshold_db(1.0) < threshold_db(0.0));
+        assert_eq!(threshold_db(1.0), -60.0);
+        assert!(db(0.0) < -90.0);
+    }
+}

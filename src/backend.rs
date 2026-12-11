@@ -57,6 +57,12 @@ struct Net {
     pending: HashMap<(String, String), Vec<PendingUpload>>,
     /// the attachment the player waits for (event id, message index)
     to_play: Option<(String, i32)>,
+    /// The account whose voice is on (one at a time).
+    voice: Option<String>,
+    /// Who talks, by account: their user ids, and whether we do.
+    talking: HashMap<String, (HashSet<String>, bool)>,
+    ptt_down: bool,
+    binder: Option<crate::ptt::Binder>,
 }
 
 #[derive(Clone)]
@@ -297,8 +303,14 @@ pub fn start(app: &mut App) {
             pics: Pics::default(),
             pending: HashMap::new(),
             to_play: None,
+            voice: None,
+            talking: HashMap::new(),
+            ptt_down: false,
+            binder: None,
         })
     });
+    // push-to-talk, binding its key, and the settings' mic meter
+    VOICE_TIMER.with(|t| t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(20), voice_poll));
     if saved > 0 || !DEMO || app.profiles.is_empty() {
         app.profiles.insert(0, empty_profile());
         with_net(|n| n.real = true);
@@ -376,11 +388,18 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 rebuild_needed = true;
             }
             Event::AccountGone(id) => {
+                if with_net(|n| n.voice.as_deref() == Some(id.as_str())).unwrap_or(false) {
+                    st(ui).set_in_voice(false);
+                }
                 with_net(|n| {
                     n.accounts.retain(|a| a.id != id);
                     n.servers.remove(&id);
                     n.dms.remove(&id);
                     n.invites.remove(&id);
+                    n.talking.remove(&id);
+                    if n.voice.as_deref() == Some(id.as_str()) {
+                        n.voice = None;
+                    }
                     n.msgs.retain(|k, _| k.0 != id);
                     if n.dialog.as_deref() == Some(id.as_str()) {
                         n.dialog = None;
@@ -459,6 +478,11 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     _ => {}
                 }
             }
+            Event::Talking { account, users, me } => {
+                with_net(|n| n.talking.insert(account.clone(), (users.into_iter().collect(), me)));
+                talking_in(app, &account);
+            }
+            Event::Voice { account, status } => voice_in(ui, &account, status),
             Event::StreamUrl { event, url, header, .. } => {
                 let Some((id, mi)) = with_net(|n| n.to_play.clone()).flatten() else { continue };
                 if id != event {
@@ -635,7 +659,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                         name: u.name.clone().into(),
                         initials: initials(&u.name),
                         color: person_color(&u.name),
-                        talking: false,
+                        talking: n.talking.get(&acc.id).is_some_and(|(t, me)| if u.is_me { *me } else { t.contains(&u.id) }),
                         muted: u.muted,
                         deafened: u.deafened,
                         streaming: false,
@@ -1787,9 +1811,163 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     }
     let Some(account) = sd.server.id.split(SEP).next().map(str::to_string) else { return true };
     let Some(ch) = sd.channels.get(real).map(|c| c.id.clone()) else { return true };
+    let (channel_name, server_name) = (sd.channels[real].name.clone(), sd.server.name.clone());
     account_cmd(&account, AccountCommand::Join { channel: ch });
+    // in a Mumble channel is in its voice: turn it on (and off on another account)
+    let prev = with_net(|n| n.voice.replace(account.clone())).flatten();
+    if prev.as_deref() != Some(account.as_str()) {
+        if let Some(p) = prev {
+            account_cmd(&p, AccountCommand::Voice { on: false });
+        }
+        let s = st(ui);
+        account_cmd(&account, AccountCommand::VoiceConfig(voice_config(ui)));
+        account_cmd(&account, AccountCommand::SelfState { mute: s.get_mic_muted(), deaf: s.get_deafened() });
+        account_cmd(&account, AccountCommand::Voice { on: true });
+    }
+    let s = st(ui);
+    s.set_in_voice(true);
+    s.set_voice_channel(channel_name.into());
+    s.set_voice_server(server_name);
+    s.set_voice_protocol("mumble".into());
     select_channel(app, ui, real);
     true
+}
+
+// ------------------------------------------------------------------ voice
+
+thread_local! {
+    static VOICE_TIMER: slint::Timer = slint::Timer::default();
+}
+
+fn voice_config(ui: &AppWindow) -> core::VoiceConfig {
+    let s = st(ui);
+    core::VoiceConfig {
+        ptt: s.get_ptt(),
+        sensitivity: s.get_input_sensitivity(),
+        noise_suppression: s.get_noise_suppression(),
+        input: s.get_input_device().to_string(),
+        output: s.get_output_device().to_string(),
+    }
+}
+
+/// The voice card's Leave: back to text only. False when no real voice is on.
+pub fn leave_voice(ui: &AppWindow) -> bool {
+    let Some(acc) = with_net(|n| n.voice.take()).flatten() else { return false };
+    account_cmd(&acc, AccountCommand::Voice { on: false });
+    let s = st(ui);
+    s.set_in_voice(false);
+    s.set_streaming(false);
+    true
+}
+
+/// Mute / deafen changed in the UI.
+pub fn self_state(ui: &AppWindow) {
+    let s = st(ui);
+    if let Some(acc) = with_net(|n| n.voice.clone()).flatten() {
+        account_cmd(&acc, AccountCommand::SelfState { mute: s.get_mic_muted(), deaf: s.get_deafened() });
+    }
+}
+
+/// A voice setting changed: every Mumble account follows it, and it's saved.
+pub fn voice_settings_changed(app: &mut App, ui: &AppWindow) {
+    let cfg = voice_config(ui);
+    let ids: Vec<String> = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "mumble").map(|a| a.id.clone()).collect()).unwrap_or_default();
+    for id in ids {
+        account_cmd(&id, AccountCommand::VoiceConfig(cfg.clone()));
+    }
+    crate::features::store_prefs(app, ui);
+}
+
+pub fn list_devices(ui: &AppWindow) {
+    let (ins, outs) = zeux_voice::device_names();
+    let s = st(ui);
+    s.set_input_devices(model(ins.into_iter().map(SharedString::from).collect()));
+    s.set_output_devices(model(outs.into_iter().map(SharedString::from).collect()));
+}
+
+fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
+    if !status.error.is_empty() {
+        toast(ui, &format!("Voice: {}", status.error));
+    }
+    let mine = with_net(|n| n.voice.as_deref() == Some(account)).unwrap_or(false);
+    if !mine {
+        return;
+    }
+    let s = st(ui);
+    if !status.on && !status.error.is_empty() {
+        with_net(|n| n.voice = None);
+        s.set_in_voice(false);
+        return;
+    }
+    s.set_ping(status.ping_ms as i32);
+}
+
+/// Who talks changed on an account: light up their rows without rebuilding everything.
+fn talking_in(app: &mut App, account: &str) {
+    let Some((t, servers)) = with_net(|n| (n.talking.get(account).cloned().unwrap_or_default(), n.servers.get(account).cloned().unwrap_or_default())) else { return };
+    let mut touched = false;
+    for ws in app.profiles[0].workspaces.iter_mut() {
+        for sd in ws.servers.iter_mut() {
+            let mut parts = sd.server.id.split(SEP);
+            if parts.next() != Some(account) {
+                continue;
+            }
+            let sid = parts.next().unwrap_or("").to_string();
+            let Some(si) = servers.iter().find(|s| s.id == sid) else { continue };
+            for (ch, cc) in sd.channels.iter_mut().zip(si.channels.iter()) {
+                for (u, cu) in ch.users.iter_mut().zip(cc.users.iter()) {
+                    let on = if cu.is_me { t.1 } else { t.0.contains(&cu.id) };
+                    if u.talking != on {
+                        u.talking = on;
+                        touched = true;
+                    }
+                }
+            }
+        }
+    }
+    if touched && is_real(app) {
+        refresh_channel_rows(app);
+    }
+}
+
+/// Every 20 ms: the push-to-talk key, binding a new one, the mic meter.
+fn voice_poll() {
+    let ui = ui();
+    let s = st(&ui);
+    if s.get_ptt_binding() {
+        let r = with_net(|n| n.binder.get_or_insert_with(Default::default).poll());
+        match r {
+            Some(crate::ptt::Bound::Key(k)) => {
+                with_net(|n| n.binder = None);
+                s.set_ptt_binding(false);
+                s.set_ptt_key(k as i32);
+                s.set_ptt_key_name(crate::ptt::name(k).into());
+                crate::features::save_prefs(&ui);
+            }
+            Some(crate::ptt::Bound::Cancelled) => {
+                with_net(|n| n.binder = None);
+                s.set_ptt_binding(false);
+            }
+            _ => {}
+        }
+        return;
+    }
+    let Some(acc) = with_net(|n| n.voice.clone()).flatten() else {
+        if s.get_mic_level() != 0.0 {
+            s.set_mic_level(0.0);
+        }
+        return;
+    };
+    if s.get_ptt() {
+        let down = crate::ptt::down(s.get_ptt_key().max(1) as u32);
+        if with_net(|n| std::mem::replace(&mut n.ptt_down, down) != down).unwrap_or(false) {
+            account_cmd(&acc, AccountCommand::Ptt(down));
+        }
+    }
+    let level = zeux_voice::mic_level_db().map(|db| ((db + 60.0) / 60.0).clamp(0.0, 1.0)).unwrap_or(0.0);
+    if (s.get_mic_level() - level).abs() > 0.01 {
+        s.set_mic_level(level);
+    }
 }
 
 // ------------------------------------------------------------------ accounts and the dialog

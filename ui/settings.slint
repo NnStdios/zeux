@@ -151,34 +151,79 @@ component Section inherits VerticalLayout {
     }
 }
 
-component FakeSelect inherits Rectangle {
+component DeviceOption inherits Rectangle {
     in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.r-sm;
+    background: oa.has-hover ? Theme.hover-strong : transparent;
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.text;
+        color: root.on ? Theme.accent : Theme.text-muted;
+        font-size: Theme.fs-sm;
+        font-weight: root.on ? 650 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    oa := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A device picker: opens a list under itself.
+component DeviceSelect inherits VerticalLayout {
+    in property <string> value;
+    in property <[string]> options;
+    callback picked(string);
+    property <bool> open;
     width: 280px;
-    height: 34px;
-    border-radius: Theme.r-sm + 2px;
-    background: ta.has-hover ? Theme.hover-strong : Theme.hover;
-    border-width: 1px;
-    border-color: Theme.glass-border;
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 10px;
-        Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: Theme.fs-sm;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            overflow: elide;
+    spacing: 4px;
+    Rectangle {
+        height: 34px;
+        border-radius: Theme.r-sm + 2px;
+        background: ta.has-hover ? Theme.hover-strong : Theme.hover;
+        border-width: 1px;
+        border-color: root.open ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 10px;
+            Text {
+                text: root.value == "" ? "System default" : root.value;
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Image {
+                source: root.open ? Icons.chevron-right : Icons.chevron-down;
+                width: 14px;
+                height: 14px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-muted;
+            }
         }
-        Image {
-            source: Icons.chevron-down;
-            width: 14px;
-            height: 14px;
-            y: (parent.height - self.height) / 2;
-            colorize: Theme.text-muted;
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open = !root.open; }
         }
     }
-    ta := TouchArea { mouse-cursor: pointer; }
+    if root.open: Rectangle {
+        border-radius: Theme.r-sm + 2px;
+        background: Theme.hover;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        height: dl.preferred-height;
+        dl := VerticalLayout {
+            padding: 4px;
+            DeviceOption { text: "System default"; on: root.value == ""; clicked => { root.open = false; root.picked(""); } }
+            for o in root.options: DeviceOption { text: o; on: root.value == o; clicked => { root.open = false; root.picked(o); } }
+        }
+    }
 }
 
 // ---------------- Accounts and profiles ----------------
@@ -1290,6 +1335,7 @@ component AppearancePage inherits VerticalLayout {
 // ---------------- Voice & video ----------------
 component VoicePage inherits VerticalLayout {
     spacing: 18px;
+    init => { AppState.list-devices(); }
     PageTitle {
         title: "Voice & video";
     }
@@ -1301,54 +1347,74 @@ component VoicePage inherits VerticalLayout {
             padding-bottom: 6px;
             SettingRow {
                 title: "Input device";
-                desc: "WASAPI (Windows) · PipeWire (Linux)";
-                FakeSelect { text: "Microphone (Shure MV7)"; }
+                DeviceSelect {
+                    value: AppState.input-device;
+                    options: AppState.input-devices;
+                    picked(d) => { AppState.input-device = d; AppState.voice-settings-changed(); }
+                }
             }
             Divider { }
             SettingRow {
                 title: "Output device";
-                FakeSelect { text: "Headphones (USB DAC)"; }
+                DeviceSelect {
+                    value: AppState.output-device;
+                    options: AppState.output-devices;
+                    picked(d) => { AppState.output-device = d; AppState.voice-settings-changed(); }
+                }
             }
             Divider { }
             SettingRow {
                 title: "Input sensitivity";
-                desc: "Voice activity threshold";
+                desc: AppState.ptt ? "Push to talk is on: the mic opens only while you hold the key." : "Your voice is sent when the bar passes the line. The bar moves while you're in voice.";
                 VerticalLayout {
                     spacing: 6px;
                     width: 280px;
                     Rectangle {
+                        // the line sits where voice detection opens: −60 dBFS + (1 − sensitivity) × 45 dB
+                        property <float> mark: 0.75 * (1 - AppState.input-sensitivity);
                         height: 8px;
                         border-radius: 4px;
                         background: Theme.hover-strong;
                         Rectangle {
                             x: 0;
-                            width: parent.width * (0.35 + 0.3 * abs(sin((Theme.live ? animation-tick() : 0ms) / 600ms * 180deg)));
+                            width: parent.width * AppState.mic-level;
                             border-radius: 4px;
-                            background: self.width / parent.width > AppState.input-sensitivity ? Theme.success : Theme.warning;
+                            background: AppState.mic-level >= parent.mark ? Theme.success : Theme.warning;
+                        }
+                        if !AppState.ptt: Rectangle {
+                            x: parent.width * parent.mark - 1px;
+                            width: 2px;
+                            height: 14px;
+                            background: Theme.text;
                         }
                     }
-                    FSlider { value <=> AppState.input-sensitivity; }
+                    FSlider {
+                        value <=> AppState.input-sensitivity;
+                        released => { AppState.voice-settings-changed(); }
+                    }
                 }
             }
             Divider { }
             SettingRow {
                 title: "Noise suppression";
-                desc: "DeepFilterNet (local, real-time)";
-                Toggle { checked <=> AppState.noise-suppression; }
-            }
-            Divider { }
-            SettingRow {
-                title: "Echo cancellation";
-                Toggle { checked <=> AppState.echo-cancel; }
+                desc: "RNNoise, on this computer. Also keeps keyboards and fans from opening the mic.";
+                Toggle { checked <=> AppState.noise-suppression; toggled => { AppState.voice-settings-changed(); } }
             }
             Divider { }
             SettingRow {
                 title: "Push to talk";
-                desc: "Global system shortcut";
+                desc: AppState.ptt-binding ? "Press the key or mouse button to use (Esc cancels)." : "Works while Zeux is in the background too. Click the key to change it.";
                 HorizontalLayout {
                     spacing: 10px;
-                    Kbd { text: "Mouse 4"; y: (parent.height - self.height) / 2; }
-                    Toggle { checked <=> AppState.ptt; }
+                    Kbd {
+                        text: AppState.ptt-binding ? "Press a key…" : AppState.ptt-key-name;
+                        y: (parent.height - self.height) / 2;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { AppState.ptt-binding = true; }
+                        }
+                    }
+                    Toggle { checked <=> AppState.ptt; toggled => { AppState.voice-settings-changed(); } }
                 }
             }
         }
