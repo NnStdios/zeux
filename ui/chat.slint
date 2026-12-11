@@ -1354,6 +1354,13 @@ export component ChatPanel inherits Glass {
                                 tint: root.pc;
                                 glyph: AppState.char-at(input.text, input.cursor-position-byte-offset);
                                 glyph-size: input.font-size;
+                                ink-text: input.text;
+                                ink-x: input.x;
+                                ink-y: input.y;
+                                ink-width: input.width;
+                                ink-height: input.height;
+                                ink-size: input.font-size;
+                                ink-family: input.font-family;
                             }
                             if AppState.draft == "": Text {
                                 x: 6px;

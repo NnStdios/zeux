@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark } from "state.slint";
+import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark, FontEntry } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
@@ -483,10 +483,93 @@ component PresetCard inherits Rectangle {
     }
 }
 
+// One font in the list: a grip to drag it by, its place, its name in its own face, and ✕.
+component FontRowLook inherits Rectangle {
+    in property <FontEntry> f;
+    in property <int> place;
+    in property <bool> can-remove;
+    // the copy that follows the pointer while it is dragged
+    in property <bool> lifted;
+    callback remove();
+    height: 38px;
+    border-radius: Theme.r-sm;
+    background: root.lifted ? Theme.popup.with-alpha(0.96) : root.f.used ? Theme.accent.with-alpha(0.13) : transparent;
+    border-width: root.lifted ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.5);
+    drop-shadow-blur: root.lifted ? 18px : 0px;
+    drop-shadow-offset-y: root.lifted ? 4px : 0px;
+    drop-shadow-color: Theme.shadow;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 8px;
+        // the grip: two columns of dots
+        Rectangle {
+            width: 9px;
+            for n in 6: Rectangle {
+                x: mod(n, 2) * 5px;
+                y: (parent.height - 12.5px) / 2 + floor(n / 2) * 5px;
+                width: 2.5px;
+                height: 2.5px;
+                border-radius: 1.25px;
+                background: root.lifted ? Theme.accent : Theme.text-faint;
+            }
+        }
+        Text {
+            width: 18px;
+            text: root.place + ".";
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.f.label;
+            font-family: root.f.family;
+            font-size: 15px;
+            color: root.f.installed ? Theme.text : Theme.text-faint;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            text: root.f.used ? "in use" : !root.f.installed ? "not installed: skipped" : "fallback";
+            color: root.f.used ? Theme.accent : Theme.text-faint;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 13px;
+            background: root.can-remove && xta.has-hover ? Theme.hover-strong : transparent;
+            opacity: root.can-remove ? 1 : 0.3;
+            Text {
+                text: "✕";
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            xta := TouchArea {
+                enabled: root.can-remove;
+                mouse-cursor: pointer;
+                clicked => { root.remove(); }
+            }
+        }
+    }
+}
+
 component AppearancePage inherits VerticalLayout {
     spacing: 18px;
     property <string> font-query;
     property <bool> picking-sel;
+    // a font being dragged in the list: which, how far, and where it would land
+    property <int> drag-from: -1;
+    property <length> drag-top;
+    property <length> drag-y0;
+    property <length> drag-dy;
+    property <int> drag-to: root.drag-from < 0 ? -1 : max(0, min(AppState.font-chain.length - 1, root.drag-from + round(root.drag-dy / 42px)));
     PageTitle {
         title: "Appearance";
         subtitle: "Everything is a token: colors, glass, radius, fonts, density. Presets live in the app; your own themes are .toml files in the themes folder below, applied live as you save them.";
@@ -867,66 +950,61 @@ component AppearancePage inherits VerticalLayout {
                     wrap: word-wrap;
                 }
                 Rectangle { height: 4px; }
-                for f[i] in AppState.font-chain: Rectangle {
+                for f[i] in AppState.font-chain: slot := Rectangle {
                     height: 38px;
                     border-radius: Theme.r-sm;
-                    background: f.used ? Theme.accent.with-alpha(0.13) : (fra.has-hover ? Theme.hover : transparent);
-                    fra := TouchArea { }
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 6px;
-                        spacing: 8px;
-                        Text {
-                            width: 18px;
-                            text: (i + 1) + ".";
-                            color: Theme.text-faint;
-                            font-size: Theme.fs-xs;
-                            vertical-alignment: center;
-                        }
-                        Text {
-                            text: f.label;
-                            font-family: f.family;
-                            font-size: 15px;
-                            color: f.installed ? Theme.text : Theme.text-faint;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: f.used ? "in use" : !f.installed ? "not installed: skipped" : "fallback";
-                            color: f.used ? Theme.accent : Theme.text-faint;
-                            font-size: Theme.fs-xs;
-                            vertical-alignment: center;
-                        }
-                        for act[k] in ["↑", "↓", "✕"]: Rectangle {
-                            property <bool> able: k == 0 ? i > 0 : k == 1 ? i < AppState.font-chain.length - 1 : AppState.font-chain.length > 1;
-                            width: 26px;
-                            height: 26px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: 13px;
-                            background: self.able && ata.has-hover ? Theme.hover-strong : transparent;
-                            opacity: self.able ? 1 : 0.3;
-                            Text {
-                                text: act;
-                                color: Theme.text-muted;
-                                font-size: Theme.fs-sm;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                    background: fra.has-hover && root.drag-from < 0 && !f.used ? Theme.hover : transparent;
+                    // the others make room for the one being dragged
+                    property <length> shift: root.drag-from < 0 || i == root.drag-from ? 0px
+                        : root.drag-from < i && i <= root.drag-to ? -42px
+                        : root.drag-to <= i && i < root.drag-from ? 42px : 0px;
+                    fra := TouchArea {
+                        mouse-cursor: root.drag-from == i ? MouseCursor.grabbing : MouseCursor.grab;
+                        pointer-event(e) => {
+                            if (e.button != PointerEventButton.left) {
+                                return;
                             }
-                            ata := TouchArea {
-                                enabled: parent.able;
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    if (k == 2) {
-                                        AppState.font-remove(i);
-                                    } else {
-                                        AppState.font-shift(i, k == 0 ? -1 : 1);
-                                    }
+                            if (e.kind == PointerEventKind.down) {
+                                root.drag-from = i;
+                                root.drag-top = slot.y;
+                                root.drag-y0 = self.mouse-y;
+                                root.drag-dy = 0;
+                            } else if (e.kind == PointerEventKind.up && root.drag-from == i) {
+                                let to = root.drag-to;
+                                root.drag-from = -1;
+                                root.drag-dy = 0;
+                                if (to != i) {
+                                    AppState.font-shift(i, to - i);
                                 }
                             }
                         }
+                        moved => {
+                            if (root.drag-from == i) {
+                                root.drag-dy = max(-i * 42px, min((AppState.font-chain.length - 1 - i) * 42px, self.mouse-y - root.drag-y0));
+                            }
+                        }
+                    }
+                    FontRowLook {
+                        y: parent.shift;
+                        animate y { duration: Theme.animations ? 130ms : 0ms; easing: ease-out; }
+                        width: parent.width;
+                        f: f;
+                        place: i + 1 + (parent.shift < 0 ? -1 : parent.shift > 0 ? 1 : 0);
+                        can-remove: AppState.font-chain.length > 1 && root.drag-from < 0;
+                        // its place stays empty while it is carried
+                        opacity: root.drag-from == i ? 0 : 1;
+                        remove => { AppState.font-remove(i); }
                     }
                 }
+            }
+            // the one being dragged, over the others
+            if root.drag-from >= 0 && root.drag-from < AppState.font-chain.length: FontRowLook {
+                x: 12px;
+                y: root.drag-top + root.drag-dy;
+                width: parent.width - 24px;
+                f: AppState.font-chain[root.drag-from];
+                place: root.drag-to + 1;
+                lifted: true;
             }
         }
         HorizontalLayout {
@@ -2758,6 +2836,13 @@ component CursorTestBar inherits Rectangle {
                 mode: root.mode;
                 glyph: AppState.char-at(box.text, box.cursor-position-byte-offset);
                 glyph-size: box.font-size;
+                ink-text: box.text;
+                ink-x: box.x;
+                ink-y: box.y;
+                ink-width: box.width;
+                ink-height: box.height;
+                ink-size: box.font-size;
+                ink-family: box.font-family;
                 glyph-family: box.font-family;
             }
         }

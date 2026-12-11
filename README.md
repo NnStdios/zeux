@@ -104,7 +104,7 @@ Vrednosti (mogu se kombinovati zarezom): `home`, `matrix`, `mumble`, `discord`, 
 
 `ZEUX_MEMTEST=putanja.tsv` prolazi kroz aplikaciju po skripti (prostori, četovi, DM-ovi, Settings i njegove strane) i posle svakog koraka upiše memoriju (Task Manager, committed, working set), pa gasi aplikaciju. Za poređenje buildova i renderera.
 - `ZEUX_MEMSTEPS` daje svoj spisak koraka umesto podrazumevanog, razdvojenih zarezom (ili `;` kad korak ima zarez): `ws:N`, `chat:N`, `dm:N`, `settings:N`, `close`, `idle`, `view:<kao ZEUX_VIEW>`.
-- Ulaz iz same aplikacije (Slint događaji, bez OS fokusa, ništa drugo na ekranu ga ne dobija): `click:x,y`, `move:x,y` (logički px), `wheel:dy`, `type:tekst`, `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `active` (kao da prozor ima fokus) i `snap:fajl.png` (slika prozora).
+- Ulaz iz same aplikacije (Slint događaji, bez OS fokusa, ništa drugo na ekranu ga ne dobija): `click:x,y`, `down:x,y` i `up:x,y` (pritisak i puštanje posebno, za prevlačenje), `move:x,y` (logički px), `wheel:dy`, `type:tekst`, `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `active` (kao da prozor ima fokus) i `snap:fajl.png` (slika prozora).
 - `ZEUX_MEMSTEP_MS` je razmak između koraka (podrazumevano 1500).
 
 ## Brz start

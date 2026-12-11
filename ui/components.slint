@@ -1020,6 +1020,20 @@ export component SmoothCaret inherits Rectangle {
     in property <string> glyph;
     in property <length> glyph-size: Theme.fs-md;
     in property <string> glyph-family: Theme.font-family;
+    // The field's own text and where the field is (in this caret's coordinates): a solid block
+    // shows the letters under it from this, in the background color, exactly where the field
+    // draws them, and while it moves along a line, all the letters the stretch covers. Without
+    // it, `glyph` is drawn centered in the block.
+    in property <string> ink-text;
+    in property <length> ink-x;
+    in property <length> ink-y;
+    in property <length> ink-width;
+    in property <length> ink-height;
+    in property <length> ink-size: Theme.fs-md;
+    in property <string> ink-family;
+    in property <TextWrap> ink-wrap: word-wrap;
+    in property <TextVerticalAlignment> ink-valign: top;
+    property <bool> inked: root.ink-text != "";
     // a CaretSpill elsewhere draws the glow and effects (when this one's field clips them)
     in property <bool> spill-outside: false;
     property <bool> on: true;
@@ -1097,20 +1111,27 @@ export component SmoothCaret inherits Rectangle {
         hold.stop();
         hold.start();
         // moves close together (a held key): a block goes see-through until they stop
-        let now = animation-tick();
-        if (Caret.glide && root.block && now - root.last-move < 140ms) {
+        if (Caret.glide && root.block && recent.running) {
             root.gliding = true;
             settle.stop();
             settle.start();
         }
-        root.last-move = now;
+        recent.stop();
+        recent.start();
     }
-    property <duration> last-move: -1s;
-    // a held key moves a block caret: drawn see-through so the letters it passes show
+    // a held key moves a block caret: drawn see-through so the letters it passes show. It stays
+    // see-through a little longer than the gap between two repeats, which varies (a busy frame,
+    // vim working out a motion), so it doesn't flick back to solid on the way
     property <bool> gliding;
     property <float> glide-op: root.gliding && !root.hollow && !root.wire ? 0.42 : 1;
+    // the last move was a moment ago
+    recent := Timer {
+        interval: 200ms;
+        running: false;
+        triggered => { self.running = false; }
+    }
     settle := Timer {
-        interval: 150ms;
+        interval: 240ms;
         running: false;
         triggered => {
             self.running = false;
@@ -1174,17 +1195,32 @@ export component SmoothCaret inherits Rectangle {
     }
     // moving: the letter it is headed for, where the stretch already covers it (no letter
     // hidden under a solid block while you hold a key)
-    if root.stretched && root.active && root.block && !root.hollow && !root.wire && !root.gliding && root.glyph != "": Rectangle {
+    if root.stretched && root.active && root.block && !root.hollow && !root.wire && !root.gliding && (root.inked || root.glyph != ""): Rectangle {
         property <length> qx0: min(min(CaretFx.x0, CaretFx.x1), min(CaretFx.x2, CaretFx.x3)) * 1px;
         property <length> qx1: max(max(CaretFx.x0, CaretFx.x1), max(CaretFx.x2, CaretFx.x3)) * 1px;
         property <length> qy0: min(min(CaretFx.y0, CaretFx.y1), min(CaretFx.y2, CaretFx.y3)) * 1px;
         property <length> qy1: max(max(CaretFx.y0, CaretFx.y1), max(CaretFx.y2, CaretFx.y3)) * 1px;
-        x: max(root.tx, self.qx0);
-        y: max(root.ty, self.qy0);
-        width: max(0px, min(root.tx + root.cw, self.qx1) - self.x);
-        height: max(0px, min(root.ty + root.ch, self.qy1) - self.y);
+        // along a line: every letter the stretch covers; across lines (where its box would reach
+        // past the slanted stretch) only the one it heads for
+        property <bool> flat: root.inked && self.qy1 - self.qy0 <= root.ch * 1.3;
+        x: self.flat ? self.qx0 : max(root.tx, self.qx0);
+        y: self.flat ? self.qy0 : max(root.ty, self.qy0);
+        width: self.flat ? self.qx1 - self.qx0 : max(0px, min(root.tx + root.cw, self.qx1) - self.x);
+        height: self.flat ? self.qy1 - self.qy0 : max(0px, min(root.ty + root.ch, self.qy1) - self.y);
         clip: true;
-        Text {
+        if root.inked: Text {
+            x: root.ink-x - parent.x;
+            y: root.ink-y - parent.y;
+            width: root.ink-width;
+            height: root.ink-height;
+            text: root.ink-text;
+            color: Theme.bg;
+            font-size: root.ink-size;
+            font-family: root.ink-family;
+            wrap: root.ink-wrap;
+            vertical-alignment: root.ink-valign;
+        }
+        if !root.inked: Text {
             x: root.tx - parent.x;
             y: root.ty - parent.y;
             width: root.cw;
@@ -1208,9 +1244,27 @@ export component SmoothCaret inherits Rectangle {
         border-width: root.hollow ? root.stroke : 0px;
         border-color: root.tone;
         opacity: root.visible-now ? root.op * root.glide-op : 0;
-        animate opacity { duration: Theme.animations && Caret.blink-fade ? Caret.blink-time * 0.16 : 0ms; }
-        // the character under a solid block, in the background color so it stays readable
-        if root.block && !root.hollow && root.glyph != "": Text {
+        // going see-through is at once (a fade would show it solid for a moment, then not)
+        animate opacity { duration: Theme.animations && Caret.blink-fade && !root.gliding ? Caret.blink-time * 0.16 : 0ms; }
+        clip: root.block && root.inked;
+        // the letters under a solid block, in the background color so they stay readable: the
+        // field's own text, where the field draws it
+        if root.block && !root.hollow && root.inked: Text {
+            opacity: root.gliding ? 0 : 1;
+            animate opacity { duration: Theme.animations ? 110ms : 0ms; }
+            x: root.ink-x - parent.x;
+            y: root.ink-y - parent.y;
+            width: root.ink-width;
+            height: root.ink-height;
+            text: root.ink-text;
+            color: Theme.bg;
+            font-size: root.ink-size;
+            font-family: root.ink-family;
+            wrap: root.ink-wrap;
+            vertical-alignment: root.ink-valign;
+        }
+        // (no field text given: the character, centered)
+        if root.block && !root.hollow && !root.inked && root.glyph != "": Text {
             opacity: root.gliding ? 0 : 1;
             animate opacity { duration: Theme.animations ? 110ms : 0ms; }
             x: 0;

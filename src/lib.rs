@@ -1031,7 +1031,7 @@ fn memtest(file: String) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
+                "click" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -1114,6 +1114,17 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             ui.global::<CaretFx>().set_window_active(true);
         }
         "move" => w.dispatch_event(WindowEvent::PointerMoved { position: at() }),
+        // a press and a release on their own (a drag: down, moves, up)
+        "down" => {
+            let position = at();
+            w.dispatch_event(WindowEvent::PointerMoved { position });
+            w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        }
+        "up" => {
+            let position = at();
+            w.dispatch_event(WindowEvent::PointerMoved { position });
+            w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        }
         "click" => {
             let position = at();
             w.dispatch_event(WindowEvent::PointerMoved { position });

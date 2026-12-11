@@ -58,11 +58,12 @@ pub fn remove(v: &mut Vec<String>, i: usize) {
     }
 }
 
-/// Moves an entry up (`d` < 0) or down.
-pub fn shift(v: &mut [String], i: usize, d: i32) {
+/// Moves an entry `d` places up (`d` < 0) or down; the ones in between make room (a drag).
+pub fn shift(v: &mut Vec<String>, i: usize, d: i32) {
     let j = i as i64 + d as i64;
     if i < v.len() && j >= 0 && (j as usize) < v.len() {
-        v.swap(i, j as usize);
+        let f = v.remove(i);
+        v.insert(j as usize, f);
     }
 }
 
@@ -91,6 +92,17 @@ pub const GOOGLE: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_dragged_down_lets_the_others_up() {
+        let mut v: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        shift(&mut v, 0, 2);
+        assert_eq!(v, ["b", "c", "a", "d"]);
+        shift(&mut v, 3, -3);
+        assert_eq!(v, ["d", "b", "c", "a"]);
+        shift(&mut v, 1, 9);
+        assert_eq!(v, ["d", "b", "c", "a"]);
+    }
 
     #[test]
     fn a_list_with_the_system_font() {
