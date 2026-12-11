@@ -1,0 +1,277 @@
+//! The part of Mumble.proto (proto2) Zeux uses, written out by hand so the build needs no
+//! `protoc`. Tags and types follow mumble-voip/mumble src/Mumble.proto.
+
+#![allow(clippy::derive_partial_eq_without_eq)]
+
+use prost::Message;
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Version {
+    #[prost(uint32, optional, tag = "1")]
+    pub version_v1: Option<u32>,
+    #[prost(uint64, optional, tag = "5")]
+    pub version_v2: Option<u64>,
+    #[prost(string, optional, tag = "2")]
+    pub release: Option<String>,
+    #[prost(string, optional, tag = "3")]
+    pub os: Option<String>,
+    #[prost(string, optional, tag = "4")]
+    pub os_version: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Authenticate {
+    #[prost(string, optional, tag = "1")]
+    pub username: Option<String>,
+    #[prost(string, optional, tag = "2")]
+    pub password: Option<String>,
+    #[prost(string, repeated, tag = "3")]
+    pub tokens: Vec<String>,
+    #[prost(int32, repeated, packed = "false", tag = "4")]
+    pub celt_versions: Vec<i32>,
+    #[prost(bool, optional, tag = "5")]
+    pub opus: Option<bool>,
+    #[prost(int32, optional, tag = "6")]
+    pub client_type: Option<i32>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Ping {
+    #[prost(uint64, optional, tag = "1")]
+    pub timestamp: Option<u64>,
+    #[prost(uint32, optional, tag = "2")]
+    pub good: Option<u32>,
+    #[prost(uint32, optional, tag = "3")]
+    pub late: Option<u32>,
+    #[prost(uint32, optional, tag = "4")]
+    pub lost: Option<u32>,
+    #[prost(uint32, optional, tag = "5")]
+    pub resync: Option<u32>,
+    #[prost(uint32, optional, tag = "6")]
+    pub udp_packets: Option<u32>,
+    #[prost(uint32, optional, tag = "7")]
+    pub tcp_packets: Option<u32>,
+    #[prost(float, optional, tag = "8")]
+    pub udp_ping_avg: Option<f32>,
+    #[prost(float, optional, tag = "9")]
+    pub udp_ping_var: Option<f32>,
+    #[prost(float, optional, tag = "10")]
+    pub tcp_ping_avg: Option<f32>,
+    #[prost(float, optional, tag = "11")]
+    pub tcp_ping_var: Option<f32>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Reject {
+    #[prost(int32, optional, tag = "1")]
+    pub r#type: Option<i32>,
+    #[prost(string, optional, tag = "2")]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ServerSync {
+    #[prost(uint32, optional, tag = "1")]
+    pub session: Option<u32>,
+    #[prost(uint32, optional, tag = "2")]
+    pub max_bandwidth: Option<u32>,
+    #[prost(string, optional, tag = "3")]
+    pub welcome_text: Option<String>,
+    #[prost(uint64, optional, tag = "4")]
+    pub permissions: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ChannelRemove {
+    #[prost(uint32, optional, tag = "1")]
+    pub channel_id: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ChannelState {
+    #[prost(uint32, optional, tag = "1")]
+    pub channel_id: Option<u32>,
+    #[prost(uint32, optional, tag = "2")]
+    pub parent: Option<u32>,
+    #[prost(string, optional, tag = "3")]
+    pub name: Option<String>,
+    #[prost(uint32, repeated, packed = "false", tag = "4")]
+    pub links: Vec<u32>,
+    #[prost(string, optional, tag = "5")]
+    pub description: Option<String>,
+    #[prost(uint32, repeated, packed = "false", tag = "6")]
+    pub links_add: Vec<u32>,
+    #[prost(uint32, repeated, packed = "false", tag = "7")]
+    pub links_remove: Vec<u32>,
+    #[prost(bool, optional, tag = "8")]
+    pub temporary: Option<bool>,
+    #[prost(int32, optional, tag = "9")]
+    pub position: Option<i32>,
+    #[prost(bytes = "vec", optional, tag = "10")]
+    pub description_hash: Option<Vec<u8>>,
+    #[prost(uint32, optional, tag = "11")]
+    pub max_users: Option<u32>,
+    #[prost(bool, optional, tag = "12")]
+    pub is_enter_restricted: Option<bool>,
+    #[prost(bool, optional, tag = "13")]
+    pub can_enter: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct UserRemove {
+    #[prost(uint32, optional, tag = "1")]
+    pub session: Option<u32>,
+    #[prost(uint32, optional, tag = "2")]
+    pub actor: Option<u32>,
+    #[prost(string, optional, tag = "3")]
+    pub reason: Option<String>,
+    #[prost(bool, optional, tag = "4")]
+    pub ban: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct UserState {
+    #[prost(uint32, optional, tag = "1")]
+    pub session: Option<u32>,
+    #[prost(uint32, optional, tag = "2")]
+    pub actor: Option<u32>,
+    #[prost(string, optional, tag = "3")]
+    pub name: Option<String>,
+    #[prost(uint32, optional, tag = "4")]
+    pub user_id: Option<u32>,
+    #[prost(uint32, optional, tag = "5")]
+    pub channel_id: Option<u32>,
+    #[prost(bool, optional, tag = "6")]
+    pub mute: Option<bool>,
+    #[prost(bool, optional, tag = "7")]
+    pub deaf: Option<bool>,
+    #[prost(bool, optional, tag = "8")]
+    pub suppress: Option<bool>,
+    #[prost(bool, optional, tag = "9")]
+    pub self_mute: Option<bool>,
+    #[prost(bool, optional, tag = "10")]
+    pub self_deaf: Option<bool>,
+    #[prost(string, optional, tag = "14")]
+    pub comment: Option<String>,
+    #[prost(string, optional, tag = "15")]
+    pub hash: Option<String>,
+    #[prost(bool, optional, tag = "18")]
+    pub priority_speaker: Option<bool>,
+    #[prost(bool, optional, tag = "19")]
+    pub recording: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct TextMessage {
+    #[prost(uint32, optional, tag = "1")]
+    pub actor: Option<u32>,
+    #[prost(uint32, repeated, packed = "false", tag = "2")]
+    pub session: Vec<u32>,
+    #[prost(uint32, repeated, packed = "false", tag = "3")]
+    pub channel_id: Vec<u32>,
+    #[prost(uint32, repeated, packed = "false", tag = "4")]
+    pub tree_id: Vec<u32>,
+    #[prost(string, optional, tag = "5")]
+    pub message: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct PermissionDenied {
+    #[prost(uint32, optional, tag = "1")]
+    pub permission: Option<u32>,
+    #[prost(uint32, optional, tag = "2")]
+    pub channel_id: Option<u32>,
+    #[prost(uint32, optional, tag = "3")]
+    pub session: Option<u32>,
+    #[prost(string, optional, tag = "4")]
+    pub reason: Option<String>,
+    #[prost(int32, optional, tag = "5")]
+    pub r#type: Option<i32>,
+    #[prost(string, optional, tag = "6")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct ServerConfig {
+    #[prost(uint32, optional, tag = "1")]
+    pub max_bandwidth: Option<u32>,
+    #[prost(string, optional, tag = "2")]
+    pub welcome_text: Option<String>,
+    #[prost(bool, optional, tag = "3")]
+    pub allow_html: Option<bool>,
+    #[prost(uint32, optional, tag = "4")]
+    pub message_length: Option<u32>,
+    #[prost(uint32, optional, tag = "5")]
+    pub image_message_length: Option<u32>,
+    #[prost(uint32, optional, tag = "6")]
+    pub max_users: Option<u32>,
+    #[prost(bool, optional, tag = "7")]
+    pub recording_allowed: Option<bool>,
+}
+
+/// Message type numbers on the control channel.
+pub mod kind {
+    pub const VERSION: u16 = 0;
+    pub const UDP_TUNNEL: u16 = 1;
+    pub const AUTHENTICATE: u16 = 2;
+    pub const PING: u16 = 3;
+    pub const REJECT: u16 = 4;
+    pub const SERVER_SYNC: u16 = 5;
+    pub const CHANNEL_REMOVE: u16 = 6;
+    pub const CHANNEL_STATE: u16 = 7;
+    pub const USER_REMOVE: u16 = 8;
+    pub const USER_STATE: u16 = 9;
+    pub const TEXT_MESSAGE: u16 = 11;
+    pub const PERMISSION_DENIED: u16 = 12;
+    #[allow(dead_code)]
+    pub const SERVER_CONFIG: u16 = 24;
+}
+
+/// One frame: 2 bytes type, 4 bytes length (big endian), then the protobuf.
+pub fn frame(kind: u16, msg: &impl Message) -> Vec<u8> {
+    let body = msg.encode_to_vec();
+    let mut v = Vec::with_capacity(6 + body.len());
+    v.extend_from_slice(&kind.to_be_bytes());
+    v.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    v.extend_from_slice(&body);
+    v
+}
+
+pub fn reject_reason(r: &Reject) -> String {
+    let what = match r.r#type.unwrap_or(0) {
+        1 => "wrong client version",
+        2 => "invalid user name",
+        3 => "wrong password for this user",
+        4 => "wrong server password",
+        5 => "that user name is in use",
+        6 => "the server is full",
+        7 => "the server wants a certificate",
+        8 => "the authenticator refused",
+        9 => "the server takes no new connections",
+        _ => "rejected",
+    };
+    match r.reason.as_deref().filter(|s| !s.is_empty()) {
+        Some(reason) => format!("{what}: {reason}"),
+        None => what.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_layout() {
+        let f = frame(kind::PING, &Ping { timestamp: Some(5), ..Default::default() });
+        assert_eq!(&f[..2], &[0, 3]);
+        assert_eq!(u32::from_be_bytes([f[2], f[3], f[4], f[5]]) as usize, f.len() - 6);
+        assert_eq!(Ping::decode(&f[6..]).unwrap().timestamp, Some(5));
+    }
+
+    #[test]
+    fn repeated_fields_are_unpacked() {
+        // proto2 default: each value with its own tag (0x10 = field 2, varint)
+        let b = TextMessage { session: vec![1, 2], message: Some("hi".into()), ..Default::default() }.encode_to_vec();
+        assert_eq!(&b[..4], &[0x10, 1, 0x10, 2]);
+    }
+}

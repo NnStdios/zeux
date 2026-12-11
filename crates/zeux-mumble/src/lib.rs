@@ -1,0 +1,749 @@
+//! Mumble for Zeux: the TLS control channel (channel tree, users, text chat).
+//!
+//! Identity is a client certificate (made with rcgen on first use, kept in the account
+//! folder). The server's certificate is pinned on first use (TOFU), like Mumble does after
+//! asking: a later different certificate stops the connection.
+//!
+//! No voice yet, so Zeux joins self-muted and self-deafened: others see that it can't hear
+//! them, and the server sends no audio over TCP.
+//!
+//! Account folder: `account.toml` (host, port, user, server password, server fingerprint),
+//! `cert.pem`, `key.pem`.
+
+mod proto;
+
+use proto::kind;
+use prost::Message as _;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio_rustls::rustls;
+use zeux_core::*;
+
+pub const DEFAULT_PORT: u16 = 64738;
+const HISTORY: usize = 500;
+
+pub struct MumbleConnector;
+
+impl Connector for MumbleConnector {
+    fn protocol(&self) -> &'static str {
+        "mumble"
+    }
+    fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
+        Box::pin(run(ctx, start, rx))
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Saved {
+    host: String,
+    port: u16,
+    user: String,
+    #[serde(default)]
+    password: String,
+    /// SHA-256 of the server's certificate, hex; empty until the first connection.
+    #[serde(default)]
+    fingerprint: String,
+}
+
+fn load(dir: &Path) -> Result<Saved, String> {
+    let s = std::fs::read_to_string(dir.join("account.toml")).map_err(|e| format!("no account file: {e}"))?;
+    toml::from_str(&s).map_err(|e| format!("bad account file: {e}"))
+}
+
+fn store(dir: &Path, s: &Saved) {
+    if let Ok(t) = toml::to_string(s) {
+        let _ = std::fs::write(dir.join("account.toml"), t);
+    }
+}
+
+/// The client certificate, made the first time.
+fn identity(dir: &Path, user: &str) -> Result<(Vec<rustls_pki_types::CertificateDer<'static>>, rustls_pki_types::PrivateKeyDer<'static>), String> {
+    use rustls_pki_types::pem::PemObject;
+    let (cp, kp) = (dir.join("cert.pem"), dir.join("key.pem"));
+    if !cp.exists() || !kp.exists() {
+        let name = if user.trim().is_empty() { "zeux".to_string() } else { user.trim().to_string() };
+        let ck = rcgen::generate_simple_self_signed(vec![name]).map_err(|e| format!("can't make a certificate: {e}"))?;
+        std::fs::write(&kp, ck.signing_key.serialize_pem()).map_err(|e| e.to_string())?;
+        std::fs::write(&cp, ck.cert.pem()).map_err(|e| e.to_string())?;
+    }
+    let certs = rustls_pki_types::CertificateDer::pem_file_iter(&cp)
+        .map_err(|e| format!("bad certificate: {e}"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("bad certificate: {e}"))?;
+    let key = rustls_pki_types::PrivateKeyDer::from_pem_file(&kp).map_err(|e| format!("bad key: {e}"))?;
+    Ok((certs, key))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Accepts the certificate the account was pinned to, or any on first use (and remembers it).
+#[derive(Debug)]
+struct Pin {
+    expected: String,
+    seen: Mutex<String>,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for Pin {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls_pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
+        _server_name: &rustls_pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls_pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        let fp = hex(&Sha256::digest(end_entity.as_ref()));
+        *self.seen.lock().unwrap() = fp.clone();
+        if !self.expected.is_empty() && self.expected != fp {
+            return Err(rustls::Error::General("the server's certificate changed since the last connection".into()));
+        }
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+// ------------------------------------------------------------------ text
+
+/// Mumble text is a small HTML subset: keep the words and line breaks.
+pub fn html_to_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match (in_tag, ch) {
+            (false, '<') => {
+                in_tag = true;
+                tag.clear();
+            }
+            (true, '>') => {
+                in_tag = false;
+                let t = tag.trim().trim_start_matches('/').to_ascii_lowercase();
+                let name = t.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+                if matches!(name, "br" | "p" | "div" | "li" | "tr") && !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                if name == "img" {
+                    out.push_str("[image]");
+                }
+            }
+            (true, c) => tag.push(c),
+            (false, c) => out.push(c),
+        }
+    }
+    unescape(out.trim())
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i..];
+        let Some(end) = after.find(';').filter(|&e| e <= 10) else {
+            out.push('&');
+            rest = &after[1..];
+            continue;
+        };
+        let ent = &after[1..end];
+        let ch = match ent {
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" | "#39" => Some('\''),
+            "nbsp" => Some(' '),
+            _ => ent
+                .strip_prefix("#x")
+                .or_else(|| ent.strip_prefix("#X"))
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| ent.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match ch {
+            Some(c) => {
+                out.push(c);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &after[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn text_to_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '\n' => out.push_str("<br>"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ state
+
+#[derive(Clone, Default)]
+struct Chan {
+    parent: Option<u32>,
+    name: String,
+    description: String,
+    position: i32,
+}
+
+#[derive(Clone, Default)]
+struct User {
+    name: String,
+    channel: u32,
+    mute: bool,
+    deaf: bool,
+    self_mute: bool,
+    self_deaf: bool,
+    suppress: bool,
+}
+
+#[derive(Default)]
+struct World {
+    channels: BTreeMap<u32, Chan>,
+    users: HashMap<u32, User>,
+    me: Option<u32>,
+    history: HashMap<u32, Vec<MessageInfo>>,
+    unread: HashMap<u32, (bool, u32)>,
+    open: Option<u32>,
+    welcome: String,
+    seq: u64,
+}
+
+impl World {
+    fn my_channel(&self) -> u32 {
+        self.me.and_then(|m| self.users.get(&m)).map(|u| u.channel).unwrap_or(0)
+    }
+    fn my_name(&self) -> String {
+        self.me.and_then(|m| self.users.get(&m)).map(|u| u.name.clone()).unwrap_or_default()
+    }
+
+    fn snapshot(&self, saved: &Saved) -> ServerInfo {
+        let mut kids: HashMap<Option<u32>, Vec<u32>> = HashMap::new();
+        for (id, c) in &self.channels {
+            // the root has no parent; a channel whose parent we don't know hangs off the root
+            let p = if *id == 0 { None } else { Some(c.parent.filter(|p| self.channels.contains_key(p)).unwrap_or(0)) };
+            kids.entry(p).or_default().push(*id);
+        }
+        for v in kids.values_mut() {
+            v.sort_by(|a, b| {
+                let (ca, cb) = (&self.channels[a], &self.channels[b]);
+                ca.position.cmp(&cb.position).then_with(|| ca.name.to_lowercase().cmp(&cb.name.to_lowercase()))
+            });
+        }
+        let mut channels = Vec::new();
+        let mut stack: Vec<(u32, i32)> = kids.get(&None).map(|v| v.iter().rev().map(|&c| (c, 0)).collect()).unwrap_or_default();
+        while let Some((id, depth)) = stack.pop() {
+            let c = &self.channels[&id];
+            let mut users: Vec<VoiceUserInfo> = self
+                .users
+                .iter()
+                .filter(|(_, u)| u.channel == id)
+                .map(|(s, u)| VoiceUserInfo {
+                    id: s.to_string(),
+                    name: u.name.clone(),
+                    muted: u.mute || u.self_mute || u.suppress,
+                    deafened: u.deaf || u.self_deaf,
+                    is_me: Some(*s) == self.me,
+                })
+                .collect();
+            users.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            let (unread, mentions) = self.unread.get(&id).copied().unwrap_or((false, 0));
+            channels.push(ChannelInfo {
+                id: id.to_string(),
+                name: if id == 0 && c.name.is_empty() { "Root".into() } else { c.name.clone() },
+                kind: ChannelKind::Voice,
+                topic: html_to_text(&c.description).lines().next().unwrap_or("").to_string(),
+                unread,
+                mentions,
+                depth,
+                users,
+            });
+            if let Some(k) = kids.get(&Some(id)) {
+                for &k in k.iter().rev() {
+                    stack.push((k, depth + 1));
+                }
+            }
+        }
+        let online = self.users.len();
+        let default_channel = channels.iter().position(|c| c.id == self.my_channel().to_string()).unwrap_or(0);
+        ServerInfo {
+            id: format!("mumble:{}:{}", saved.host, saved.port),
+            name: self.channels.get(&0).map(|c| c.name.clone()).filter(|n| !n.is_empty() && n != "Root").unwrap_or_else(|| saved.host.clone()),
+            meta: format!("mumble://{}{} · {online} online", saved.host, if saved.port == DEFAULT_PORT { String::new() } else { format!(":{}", saved.port) }),
+            channels,
+            default_channel,
+        }
+    }
+
+    fn push(&mut self, channel: u32, m: MessageInfo) {
+        let h = self.history.entry(channel).or_default();
+        h.push(m);
+        if h.len() > HISTORY {
+            let n = h.len() - HISTORY;
+            h.drain(..n);
+        }
+    }
+
+    fn next_id(&mut self) -> String {
+        self.seq += 1;
+        format!("mb{}", self.seq)
+    }
+}
+
+// ------------------------------------------------------------------ connection
+
+enum End {
+    /// Stop for good (logout, or a login that failed).
+    Stop,
+    /// Try again later; the text says why.
+    Retry(String),
+}
+
+async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) {
+    let (mut saved, first_login) = match start {
+        Start::Login(LoginRequest::Mumble { host, port, user, password }) => {
+            let s = Saved { host: host.trim().to_string(), port: if port == 0 { DEFAULT_PORT } else { port }, user: user.trim().to_string(), password, fingerprint: String::new() };
+            store(&ctx.dir, &s);
+            (s, true)
+        }
+        Start::Login(_) => return,
+        Start::Restore => match load(&ctx.dir) {
+            Ok(s) => (s, false),
+            Err(e) => {
+                ctx.send(Event::Account(account_info(&ctx, &Saved::default(), Status::Offline(e))));
+                while let Some(cmd) = rx.recv().await {
+                    if let AccountCommand::Logout = cmd {
+                        ctx.forget();
+                        return;
+                    }
+                }
+                return;
+            }
+        },
+    };
+    let mut failures = 0u32;
+    let mut ever_connected = false;
+    let world = Arc::new(Mutex::new(World::default()));
+    loop {
+        ctx.send(Event::Account(account_info(&ctx, &saved, Status::Connecting)));
+        match session(&ctx, &mut saved, &world, &mut rx, &mut ever_connected).await {
+            End::Stop => return,
+            End::Retry(why) => {
+                if first_login && !ever_connected {
+                    ctx.send(Event::LoginFailed { protocol: "mumble", error: why });
+                    ctx.forget();
+                    return;
+                }
+                failures += 1;
+                ctx.send(Event::Account(account_info(&ctx, &saved, Status::Offline(why))));
+                let wait = Duration::from_secs((2u64 << failures.min(5)).min(60));
+                // wait, but still answer a logout
+                let deadline = tokio::time::sleep(wait);
+                tokio::pin!(deadline);
+                loop {
+                    tokio::select! {
+                        _ = &mut deadline => break,
+                        cmd = rx.recv() => match cmd {
+                            None => return,
+                            Some(AccountCommand::Logout) => { ctx.forget(); return; }
+                            Some(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        if ever_connected {
+            failures = failures.min(1);
+        }
+    }
+}
+
+fn account_info(ctx: &Ctx, s: &Saved, status: Status) -> AccountInfo {
+    AccountInfo {
+        id: ctx.id.clone(),
+        protocol: "mumble",
+        handle: s.user.clone(),
+        display_name: s.user.clone(),
+        server: if s.port == DEFAULT_PORT || s.port == 0 { s.host.clone() } else { format!("{}:{}", s.host, s.port) },
+        status,
+        note: if s.fingerprint.is_empty() { "certificate · text only".into() } else { format!("certificate · server {}… · text only", &s.fingerprint[..12.min(s.fingerprint.len())]) },
+    }
+}
+
+async fn session(
+    ctx: &Ctx,
+    saved: &mut Saved,
+    world: &Arc<Mutex<World>>,
+    rx: &mut mpsc::UnboundedReceiver<AccountCommand>,
+    ever_connected: &mut bool,
+) -> End {
+    let (certs, key) = match identity(&ctx.dir, &saved.user) {
+        Ok(x) => x,
+        Err(e) => return End::Retry(e),
+    };
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let pin = Arc::new(Pin { expected: saved.fingerprint.clone(), seen: Mutex::new(String::new()), provider: provider.clone() });
+    let config = match rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map(|b| b.dangerous().with_custom_certificate_verifier(pin.clone()).with_client_auth_cert(certs, key))
+    {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) | Err(e) => return End::Retry(format!("TLS setup: {e}")),
+    };
+    let addr = format!("{}:{}", saved.host, saved.port);
+    let tcp = match tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(&addr)).await {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => return End::Retry(format!("{addr}: {e}")),
+        Err(_) => return End::Retry(format!("{addr}: no answer")),
+    };
+    let _ = tcp.set_nodelay(true);
+    let name = rustls_pki_types::ServerName::try_from(saved.host.clone()).unwrap_or_else(|_| rustls_pki_types::ServerName::try_from("mumble.invalid").expect("valid name"));
+    let tls = match tokio::time::timeout(Duration::from_secs(15), tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp)).await {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => return End::Retry(format!("TLS: {e}")),
+        Err(_) => return End::Retry("TLS: no answer".into()),
+    };
+    let fp = pin.seen.lock().unwrap().clone();
+    if saved.fingerprint.is_empty() && !fp.is_empty() {
+        saved.fingerprint = fp;
+        store(&ctx.dir, saved);
+    }
+    let (mut rd, mut wr) = tokio::io::split(tls);
+
+    let os = if cfg!(windows) { "Windows" } else { "Linux" };
+    let mut hello = proto::frame(
+        kind::VERSION,
+        &proto::Version {
+            version_v1: Some((1 << 16) | (5 << 8)),
+            version_v2: Some((1u64 << 48) | (5u64 << 32)),
+            release: Some(format!("Zeux {}", env!("CARGO_PKG_VERSION"))),
+            os: Some(os.into()),
+            os_version: Some(String::new()),
+        },
+    );
+    hello.extend(proto::frame(
+        kind::AUTHENTICATE,
+        &proto::Authenticate {
+            username: Some(saved.user.clone()),
+            password: (!saved.password.is_empty()).then(|| saved.password.clone()),
+            opus: Some(true),
+            client_type: Some(0),
+            ..Default::default()
+        },
+    ));
+    if let Err(e) = wr.write_all(&hello).await {
+        return End::Retry(format!("send: {e}"));
+    }
+
+    // frames from the reader task
+    let (ftx, mut frx) = mpsc::unbounded_channel::<Result<(u16, Vec<u8>), String>>();
+    let reader = tokio::spawn(async move {
+        loop {
+            let mut head = [0u8; 6];
+            if let Err(e) = rd.read_exact(&mut head).await {
+                let _ = ftx.send(Err(format!("connection closed: {e}")));
+                return;
+            }
+            let k = u16::from_be_bytes([head[0], head[1]]);
+            let len = u32::from_be_bytes([head[2], head[3], head[4], head[5]]) as usize;
+            if len > 8 << 20 {
+                let _ = ftx.send(Err("bad frame from the server".into()));
+                return;
+            }
+            let mut body = vec![0u8; len];
+            if let Err(e) = rd.read_exact(&mut body).await {
+                let _ = ftx.send(Err(format!("connection closed: {e}")));
+                return;
+            }
+            if k == kind::UDP_TUNNEL {
+                continue;
+            }
+            if ftx.send(Ok((k, body))).is_err() {
+                return;
+            }
+        }
+    });
+    struct AbortOnDrop(tokio::task::JoinHandle<()>);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _reader = AbortOnDrop(reader);
+
+    {
+        let mut w = world.lock().unwrap();
+        let (history, open, seq) = (std::mem::take(&mut w.history), w.open, w.seq);
+        *w = World { history, open, seq, ..Default::default() };
+    }
+    let mut ping = tokio::time::interval(Duration::from_secs(15));
+    ping.tick().await;
+    let mut synced = false;
+    let mut dirty = false;
+    let publish = |w: &World, saved: &Saved| {
+        ctx.send(Event::Servers { account: ctx.id.clone(), servers: vec![w.snapshot(saved)], dms: vec![] });
+    };
+    loop {
+        tokio::select! {
+            f = frx.recv() => {
+                let Some(f) = f else { return End::Retry("connection closed".into()) };
+                let (k, body) = match f {
+                    Ok(x) => x,
+                    Err(e) => return End::Retry(e),
+                };
+                let mut out = Vec::new();
+                {
+                let mut w = world.lock().unwrap();
+                match k {
+                    kind::REJECT => {
+                        let r = proto::Reject::decode(body.as_slice()).unwrap_or_default();
+                        return End::Retry(proto::reject_reason(&r));
+                    }
+                    kind::CHANNEL_STATE => {
+                        let Ok(c) = proto::ChannelState::decode(body.as_slice()) else { continue };
+                        let Some(id) = c.channel_id else { continue };
+                        let e = w.channels.entry(id).or_default();
+                        if let Some(p) = c.parent { e.parent = Some(p); }
+                        if let Some(n) = c.name { e.name = n; }
+                        if let Some(d) = c.description { e.description = d; }
+                        if let Some(p) = c.position { e.position = p; }
+                        dirty = true;
+                    }
+                    kind::CHANNEL_REMOVE => {
+                        if let Ok(c) = proto::ChannelRemove::decode(body.as_slice()) {
+                            if let Some(id) = c.channel_id { w.channels.remove(&id); dirty = true; }
+                        }
+                    }
+                    kind::USER_STATE => {
+                        let Ok(u) = proto::UserState::decode(body.as_slice()) else { continue };
+                        let Some(s) = u.session else { continue };
+                        let e = w.users.entry(s).or_default();
+                        if let Some(n) = u.name { e.name = n; }
+                        if let Some(c) = u.channel_id { e.channel = c; }
+                        if let Some(v) = u.mute { e.mute = v; }
+                        if let Some(v) = u.deaf { e.deaf = v; }
+                        if let Some(v) = u.self_mute { e.self_mute = v; }
+                        if let Some(v) = u.self_deaf { e.self_deaf = v; }
+                        if let Some(v) = u.suppress { e.suppress = v; }
+                        dirty = true;
+                    }
+                    kind::USER_REMOVE => {
+                        if let Ok(u) = proto::UserRemove::decode(body.as_slice()) {
+                            if let Some(s) = u.session {
+                                if Some(s) == w.me {
+                                    let why = u.reason.filter(|r| !r.is_empty()).map(|r| format!("removed from the server: {r}")).unwrap_or_else(|| "removed from the server".into());
+                                    return End::Retry(why);
+                                }
+                                w.users.remove(&s);
+                                dirty = true;
+                            }
+                        }
+                    }
+                    kind::SERVER_SYNC => {
+                        let s = proto::ServerSync::decode(body.as_slice()).unwrap_or_default();
+                        w.me = s.session;
+                        w.welcome = s.welcome_text.unwrap_or_default();
+                        synced = true;
+                        *ever_connected = true;
+                        // text only for now: tell the others we can't hear them
+                        let me = proto::UserState { session: s.session, self_mute: Some(true), self_deaf: Some(true), ..Default::default() };
+                        out.extend(proto::frame(kind::USER_STATE, &me));
+                        ctx.send(Event::Account(account_info(ctx, saved, Status::Connected)));
+                        publish(&w, saved);
+                        dirty = false;
+                        let welcome = html_to_text(&w.welcome);
+                        let ch = w.my_channel();
+                        if !welcome.is_empty() {
+                            let id = w.next_id();
+                            let m = MessageInfo { id, sender: "Server".into(), ts_ms: time::now_ms(), text: welcome, kind: MsgKind::Notice, ..Default::default() };
+                            w.push(ch, m);
+                            send_timeline(ctx, &w, ch);
+                        }
+                    }
+                    kind::TEXT_MESSAGE => {
+                        let Ok(t) = proto::TextMessage::decode(body.as_slice()) else { continue };
+                        let text = html_to_text(t.message.as_deref().unwrap_or(""));
+                        let actor = t.actor.and_then(|a| w.users.get(&a)).map(|u| u.name.clone()).unwrap_or_else(|| "Server".into());
+                        let private = t.channel_id.is_empty() && t.tree_id.is_empty();
+                        let ch = t.channel_id.first().or(t.tree_id.first()).copied().unwrap_or_else(|| w.my_channel());
+                        let me = w.my_name();
+                        let id = w.next_id();
+                        let m = MessageInfo {
+                            id,
+                            sender_id: t.actor.map(|a| a.to_string()).unwrap_or_default(),
+                            sender: actor,
+                            ts_ms: time::now_ms(),
+                            mentions_me: private || (!me.is_empty() && text.to_lowercase().contains(&me.to_lowercase())),
+                            text: if private { format!("(private) {text}") } else { text },
+                            ..Default::default()
+                        };
+                        let mention = m.mentions_me;
+                        w.push(ch, m);
+                        if w.open != Some(ch) {
+                            let e = w.unread.entry(ch).or_insert((false, 0));
+                            e.0 = true;
+                            if mention { e.1 += 1; }
+                            dirty = true;
+                        }
+                        send_timeline(ctx, &w, ch);
+                    }
+                    kind::PERMISSION_DENIED => {
+                        let p = proto::PermissionDenied::decode(body.as_slice()).unwrap_or_default();
+                        let why = p.reason.filter(|r| !r.is_empty()).unwrap_or_else(|| "permission denied".into());
+                        ctx.notice(format!("Mumble: {why}"));
+                    }
+                    _ => {}
+                }
+                if synced && dirty && frx.is_empty() {
+                    publish(&w, saved);
+                    dirty = false;
+                }
+                }
+                if !out.is_empty() {
+                    if let Err(e) = wr.write_all(&out).await {
+                        return End::Retry(format!("send: {e}"));
+                    }
+                }
+            }
+            _ = ping.tick() => {
+                let p = proto::Ping { timestamp: Some(time::now_ms()), ..Default::default() };
+                if let Err(e) = wr.write_all(&proto::frame(kind::PING, &p)).await {
+                    return End::Retry(format!("send: {e}"));
+                }
+            }
+            cmd = rx.recv() => {
+                let Some(cmd) = cmd else { return End::Stop };
+                match cmd {
+                    AccountCommand::Logout => {
+                        let _ = wr.shutdown().await;
+                        ctx.forget();
+                        return End::Stop;
+                    }
+                    AccountCommand::Open { room } => {
+                        let Ok(ch) = room.parse::<u32>() else { continue };
+                        let mut w = world.lock().unwrap();
+                        w.open = Some(ch);
+                        if w.unread.remove(&ch).is_some() {
+                            publish(&w, saved);
+                        }
+                        send_timeline(ctx, &w, ch);
+                    }
+                    AccountCommand::Send { room, text, .. } => {
+                        let Ok(ch) = room.parse::<u32>() else { continue };
+                        let msg = proto::TextMessage { channel_id: vec![ch], message: Some(text_to_html(&text)), ..Default::default() };
+                        if let Err(e) = wr.write_all(&proto::frame(kind::TEXT_MESSAGE, &msg)).await {
+                            return End::Retry(format!("send: {e}"));
+                        }
+                        // the server doesn't echo our own messages
+                        let mut w = world.lock().unwrap();
+                        let (me, sid) = (w.my_name(), w.me.map(|s| s.to_string()).unwrap_or_default());
+                        let id = w.next_id();
+                        w.push(ch, MessageInfo { id, sender_id: sid, sender: me, ts_ms: time::now_ms(), text, own: true, ..Default::default() });
+                        send_timeline(ctx, &w, ch);
+                    }
+                    AccountCommand::Join { channel } => {
+                        let Ok(ch) = channel.parse::<u32>() else { continue };
+                        let me = world.lock().unwrap().me;
+                        let u = proto::UserState { session: me, channel_id: Some(ch), ..Default::default() };
+                        if let Err(e) = wr.write_all(&proto::frame(kind::USER_STATE, &u)).await {
+                            return End::Retry(format!("send: {e}"));
+                        }
+                    }
+                    AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } => {}
+                }
+            }
+        }
+    }
+}
+
+fn send_timeline(ctx: &Ctx, w: &World, ch: u32) {
+    let messages = w.history.get(&ch).cloned().unwrap_or_default();
+    ctx.send(Event::Timeline { account: ctx.id.clone(), room: ch.to_string(), messages, at_start: true });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_round_trip() {
+        assert_eq!(html_to_text("hi <b>there</b><br>a &lt;3 &amp; b"), "hi there\na <3 & b");
+        assert_eq!(html_to_text("<p>one</p><p>two</p>"), "one\ntwo");
+        assert_eq!(html_to_text("x &#128512; &#x41; &bogus; &"), "x 😀 A &bogus; &");
+        assert_eq!(text_to_html("a<b>&\"\nc"), "a&lt;b&gt;&amp;&quot;<br>c");
+        assert_eq!(html_to_text(&text_to_html("<tag> & \"quote\"\nline")), "<tag> & \"quote\"\nline");
+    }
+
+    #[test]
+    fn tree_order_and_depth() {
+        let mut w = World::default();
+        let mut add = |id, parent: Option<u32>, name: &str, pos| {
+            w.channels.insert(id, Chan { parent, name: name.into(), description: String::new(), position: pos });
+        };
+        add(0, None, "Root", 0);
+        add(1, Some(0), "Lobby", 0);
+        add(2, Some(0), "AFK", 10);
+        add(3, Some(1), "Games", 0);
+        w.users.insert(7, User { name: "ana".into(), channel: 3, ..Default::default() });
+        w.me = Some(7);
+        let saved = Saved { host: "voice.example.net".into(), port: DEFAULT_PORT, ..Default::default() };
+        let s = w.snapshot(&saved);
+        let names: Vec<(&str, i32)> = s.channels.iter().map(|c| (c.name.as_str(), c.depth)).collect();
+        assert_eq!(names, vec![("Root", 0), ("Lobby", 1), ("Games", 2), ("AFK", 1)]);
+        assert_eq!(s.channels[2].users.len(), 1);
+        assert!(s.channels[2].users[0].is_me);
+        assert_eq!(s.default_channel, 2);
+        assert_eq!(s.meta, "mumble://voice.example.net · 1 online");
+    }
+
+    #[test]
+    fn makes_and_reuses_a_certificate() {
+        let dir = std::env::temp_dir().join(format!("zeux-mumble-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (c1, _) = identity(&dir, "tester").unwrap();
+        let (c2, _) = identity(&dir, "tester").unwrap();
+        assert_eq!(c1, c2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

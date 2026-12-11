@@ -1,0 +1,17 @@
+[package]
+name = "zeux-mumble"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: Mumble client (TLS control channel, text chat, channel tree)."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+zeux-core = { path = "../zeux-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
+rustls-pki-types = "1"
+prost = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+sha2 = "0.10"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"

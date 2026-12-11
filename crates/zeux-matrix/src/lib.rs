@@ -1,0 +1,804 @@
+//! Matrix for Zeux, on matrix-rust-sdk.
+//!
+//! One task per account. It signs in (password) or restores the saved session, then runs the
+//! classic `/sync` loop and, for the room on screen, a `matrix-sdk-ui` [`Timeline`]. Everything
+//! is cached in the SDK's SQLite store (state, event cache, E2EE keys), encrypted with a random
+//! passphrase kept next to the session.
+//!
+//! Account folder: `session.json` (homeserver, user, device, access token, store passphrase)
+//! and `store/`.
+
+#![recursion_limit = "256"]
+
+use futures_util::StreamExt;
+use matrix_sdk::authentication::matrix::MatrixSession;
+use matrix_sdk::config::SyncSettings;
+use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation};
+use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
+use matrix_sdk::store::RoomLoadSettings;
+use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
+use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
+use matrix_sdk_ui::timeline::{
+    EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineItem,
+    TimelineItemContent, VirtualTimelineItem,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use zeux_core::*;
+
+/// How many of the newest timeline items are sent to the UI.
+const SHOWN: usize = 400;
+
+pub struct MatrixConnector;
+
+impl Connector for MatrixConnector {
+    fn protocol(&self) -> &'static str {
+        "matrix"
+    }
+    fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
+        Box::pin(run(ctx, start, rx))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    homeserver: String,
+    passphrase: String,
+    session: MatrixSession,
+}
+
+fn session_path(dir: &Path) -> std::path::PathBuf {
+    dir.join("session.json")
+}
+
+fn save(dir: &Path, s: &Saved) -> std::io::Result<()> {
+    let tmp = dir.join("session.json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?)?;
+    std::fs::rename(tmp, session_path(dir))
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut b = vec![0u8; bytes];
+    getrandom::fill(&mut b).expect("OS random numbers");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// `@nnra:example.org` → `example.org`.
+fn server_of(user: &str) -> Option<&str> {
+    user.strip_prefix('@').and_then(|u| u.split_once(':')).map(|(_, s)| s).filter(|s| !s.is_empty())
+}
+
+async fn build_client(dir: &Path, homeserver: &str, passphrase: &str, discover: bool) -> matrix_sdk::Result<Client, matrix_sdk::ClientBuildError> {
+    let b = Client::builder().sqlite_store(dir.join("store"), Some(passphrase)).handle_refresh_tokens();
+    let b = if discover { b.server_name_or_homeserver_url(homeserver) } else { b.homeserver_url(homeserver) };
+    b.build().await
+}
+
+async fn login(ctx: &Ctx, homeserver: String, user: String, password: String) -> Result<Client, String> {
+    let hs = if homeserver.trim().is_empty() { server_of(user.trim()).unwrap_or("matrix.org").to_string() } else { homeserver.trim().to_string() };
+    let passphrase = random_hex(32);
+    let client = build_client(&ctx.dir, &hs, &passphrase, true).await.map_err(|e| format!("{hs}: {e}"))?;
+    client
+        .matrix_auth()
+        .login_username(user.trim(), &password)
+        .initial_device_display_name("Zeux")
+        .await
+        .map_err(|e| e.to_string())?;
+    let session = client.matrix_auth().session().ok_or("no session after login")?;
+    save(&ctx.dir, &Saved { homeserver: client.homeserver().to_string(), passphrase, session }).map_err(|e| format!("can't save the session: {e}"))?;
+    Ok(client)
+}
+
+async fn restore(ctx: &Ctx) -> Result<Client, String> {
+    let raw = std::fs::read(session_path(&ctx.dir)).map_err(|e| format!("no saved session: {e}"))?;
+    let saved: Saved = serde_json::from_slice(&raw).map_err(|e| format!("bad session file: {e}"))?;
+    let client = build_client(&ctx.dir, &saved.homeserver, &saved.passphrase, false).await.map_err(|e| e.to_string())?;
+    client.matrix_auth().restore_session(saved.session, RoomLoadSettings::default()).await.map_err(|e| e.to_string())?;
+    Ok(client)
+}
+
+fn info(ctx: &Ctx, client: &Client, status: Status, display_name: &str, note: &str) -> AccountInfo {
+    AccountInfo {
+        id: ctx.id.clone(),
+        protocol: "matrix",
+        handle: client.user_id().map(|u| u.to_string()).unwrap_or_default(),
+        display_name: display_name.to_string(),
+        server: client.homeserver().host_str().unwrap_or_default().to_string(),
+        status,
+        note: note.to_string(),
+    }
+}
+
+async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) {
+    let mut recovery_key = String::new();
+    let client = match start {
+        Start::Login(LoginRequest::Matrix { homeserver, user, password, recovery_key: rk }) => {
+            recovery_key = rk;
+            match login(&ctx, homeserver, user, password).await {
+                Ok(c) => c,
+                Err(e) => {
+                    ctx.send(Event::LoginFailed { protocol: "matrix", error: e });
+                    ctx.forget();
+                    return;
+                }
+            }
+        }
+        Start::Login(_) => return,
+        Start::Restore => match restore(&ctx).await {
+            Ok(c) => c,
+            Err(e) => {
+                // keep the folder: the user can sign out of it in Settings
+                ctx.send(Event::Account(AccountInfo {
+                    id: ctx.id.clone(),
+                    protocol: "matrix",
+                    handle: ctx.id.clone(),
+                    display_name: String::new(),
+                    server: String::new(),
+                    status: Status::Offline(e),
+                    note: String::new(),
+                }));
+                while let Some(cmd) = rx.recv().await {
+                    if let AccountCommand::Logout = cmd {
+                        ctx.forget();
+                        return;
+                    }
+                }
+                return;
+            }
+        },
+    };
+    Account::new(ctx, client).run(rx, recovery_key).await;
+}
+
+type DiffStream = Pin<Box<dyn futures_util::Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>;
+
+struct Open {
+    room: OwnedRoomId,
+    timeline: Arc<Timeline>,
+    items: Vector<Arc<TimelineItem>>,
+    /// in a mutex only to make `Account` Sync; never locked (`get_mut`)
+    stream: std::sync::Mutex<DiffStream>,
+    shown: Vec<MessageInfo>,
+}
+
+struct Account {
+    ctx: Ctx,
+    client: Client,
+    me: OwnedUserId,
+    name: String,
+    note: String,
+    status: Status,
+    open: Option<Open>,
+    last_servers: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
+}
+
+impl Account {
+    fn new(ctx: Ctx, client: Client) -> Self {
+        let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
+        let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
+        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None }
+    }
+
+    fn announce(&self) {
+        self.ctx.send(Event::Account(info(&self.ctx, &self.client, self.status.clone(), &self.name, &self.note)));
+    }
+
+    fn set_status(&mut self, s: Status) {
+        if self.status != s {
+            self.status = s;
+            self.announce();
+        }
+    }
+
+    async fn run(mut self, mut rx: mpsc::UnboundedReceiver<AccountCommand>, recovery_key: String) {
+        self.announce();
+        // what the store has, before the network answers
+        self.publish_rooms().await;
+        let mut sessions = self.client.subscribe_to_session_changes();
+        let client = self.client.clone();
+        let mut sync = Box::pin(client.sync_stream(SyncSettings::default().timeout(Duration::from_secs(30))).await);
+        let mut first = true;
+        let mut failures = 0u32;
+        let (fetched_tx, mut fetched_rx) = mpsc::unbounded_channel::<String>();
+        {
+            // the display name and key recovery don't hold up the first sync
+            let (c, tx) = (self.client.clone(), fetched_tx.clone());
+            tokio::spawn(async move {
+                if let Ok(Some(n)) = c.account().get_display_name().await {
+                    let _ = tx.send(format!("name:{n}"));
+                }
+            });
+        }
+        if !recovery_key.trim().is_empty() {
+            let (c, tx) = (self.client.clone(), fetched_tx.clone());
+            let key = recovery_key.trim().to_string();
+            tokio::spawn(async move {
+                c.encryption().wait_for_e2ee_initialization_tasks().await;
+                let r = c.encryption().recovery().recover(&key).await;
+                let _ = tx.send(match r {
+                    Ok(()) => "recovered".to_string(),
+                    Err(e) => format!("notice:Recovery key didn't work: {e}"),
+                });
+            });
+        }
+        loop {
+            tokio::select! {
+                r = sync.next() => {
+                    match r {
+                        Some(Ok(_)) => {
+                            failures = 0;
+                            self.set_status(Status::Connected);
+                            self.publish_rooms().await;
+                            if first {
+                                first = false;
+                            }
+                        }
+                        Some(Err(e)) => {
+                            failures += 1;
+                            if let Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken(_)) = e.client_api_error_kind() {
+                                self.set_status(Status::Offline("signed out by the server".into()));
+                                break;
+                            }
+                            self.set_status(Status::Offline(short_err(&e.to_string())));
+                            tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60))).await;
+                        }
+                        None => break,
+                    }
+                }
+                Ok(change) = sessions.recv() => {
+                    match change {
+                        SessionChange::TokensRefreshed => self.save_session(),
+                        SessionChange::UnknownToken(_) => {
+                            self.set_status(Status::Offline("signed out by the server".into()));
+                        }
+                    }
+                }
+                Some(msg) = fetched_rx.recv() => {
+                    if let Some(n) = msg.strip_prefix("name:") {
+                        self.name = n.to_string();
+                        self.announce();
+                    } else if msg == "recovered" {
+                        self.note = format!("{} · keys recovered", self.note);
+                        self.announce();
+                        self.ctx.notice("Matrix: encryption keys recovered");
+                        if let Some(o) = &self.open {
+                            let t = o.timeline.clone();
+                            tokio::spawn(async move { t.retry_decryption(Vec::<String>::new()).await });
+                        }
+                    } else if let Some(n) = msg.strip_prefix("notice:") {
+                        self.ctx.notice(n);
+                    }
+                }
+                diffs = next_diffs(&mut self.open) => {
+                    if let Some(diffs) = diffs {
+                        self.apply_diffs(diffs);
+                    }
+                }
+                cmd = rx.recv() => {
+                    let Some(cmd) = cmd else { break };
+                    if let AccountCommand::Logout = cmd {
+                        self.logout().await;
+                        return;
+                    }
+                    self.command(cmd).await;
+                }
+            }
+        }
+        // the sync loop ended (signed out by the server): wait for the user to sign out here
+        while let Some(cmd) = rx.recv().await {
+            if let AccountCommand::Logout = cmd {
+                self.logout().await;
+                return;
+            }
+        }
+    }
+
+    fn save_session(&self) {
+        let path = session_path(&self.ctx.dir);
+        let Ok(raw) = std::fs::read(&path) else { return };
+        let Ok(mut saved) = serde_json::from_slice::<Saved>(&raw) else { return };
+        if let Some(s) = self.client.matrix_auth().session() {
+            saved.session = s;
+            let _ = save(&self.ctx.dir, &saved);
+        }
+    }
+
+    async fn logout(self) {
+        let _ = self.client.matrix_auth().logout().await;
+        let Account { ctx, client, open, .. } = self;
+        drop(open);
+        drop(client);
+        // the store's files close a moment after the client is gone
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(&ctx.dir).is_ok() || !ctx.dir.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        ctx.forget();
+    }
+
+    async fn command(&mut self, cmd: AccountCommand) {
+        match cmd {
+            AccountCommand::Open { room } => self.open_room(&room).await,
+            AccountCommand::Send { room, text, reply_to } => {
+                let Some(t) = self.timeline_for(&room).await else { return };
+                let ctx_events = self.ctx.events.clone();
+                let id = self.ctx.id.clone();
+                tokio::spawn(async move {
+                    let r = match reply_to.and_then(|e| OwnedEventId::try_from(e).ok()) {
+                        Some(ev) => t.send_reply(RoomMessageEventContentWithoutRelation::text_markdown(&text), ev).await.map(|_| ()),
+                        None => t.send(RoomMessageEventContent::text_markdown(&text).into()).await.map(|_| ()),
+                    };
+                    if let Err(e) = r {
+                        ctx_events.send(Event::Notice { account: id, text: format!("Not sent: {e}") });
+                    }
+                });
+            }
+            AccountCommand::React { room, event, key } => {
+                let Some(t) = self.timeline_for(&room).await else { return };
+                let Some(item) = item_id(&event) else { return };
+                tokio::spawn(async move {
+                    let _ = t.toggle_reaction(&item, &key).await;
+                });
+            }
+            AccountCommand::LoadOlder { room } => {
+                if let Some(t) = self.timeline_for(&room).await {
+                    tokio::spawn(async move {
+                        let _ = t.paginate_backwards(50).await;
+                    });
+                }
+            }
+            AccountCommand::Join { .. } | AccountCommand::Logout => {}
+        }
+    }
+
+    /// The open room's timeline, or a new one for a room that isn't open.
+    async fn timeline_for(&self, room: &str) -> Option<Arc<Timeline>> {
+        if let Some(o) = self.open.as_ref().filter(|o| o.room.as_str() == room) {
+            return Some(o.timeline.clone());
+        }
+        let r = self.client.get_room(&OwnedRoomId::try_from(room).ok()?)?;
+        r.timeline().await.ok().map(Arc::new)
+    }
+
+    async fn open_room(&mut self, room: &str) {
+        if self.open.as_ref().is_some_and(|o| o.room.as_str() == room) {
+            // shown again: send what we have (the UI may have dropped it)
+            if let Some(o) = &self.open {
+                let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
+                self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: room.to_string(), messages: o.shown.clone(), at_start });
+            }
+            return;
+        }
+        self.open = None;
+        let Ok(room_id) = OwnedRoomId::try_from(room) else { return };
+        let Some(r) = self.client.get_room(&room_id) else { return };
+        let timeline = match r.timeline().await {
+            Ok(t) => Arc::new(t),
+            Err(e) => {
+                self.ctx.notice(format!("Can't open the room: {e}"));
+                return;
+            }
+        };
+        let (items, stream) = timeline.subscribe().await;
+        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![] };
+        self.publish_timeline(&mut o);
+        let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
+        self.open = Some(o);
+        self.publish_members(&r).await;
+        tokio::spawn(async move {
+            if n < 40 {
+                let _ = timeline.paginate_backwards(60).await;
+            }
+            let _ = timeline.mark_as_read(ReceiptType::Read).await;
+        });
+    }
+
+    fn apply_diffs(&mut self, diffs: Vec<VectorDiff<Arc<TimelineItem>>>) {
+        let Some(mut o) = self.open.take() else { return };
+        for d in diffs {
+            d.apply(&mut o.items);
+        }
+        let before = o.shown.last().map(|m| m.id.clone());
+        self.publish_timeline(&mut o);
+        if o.shown.last().map(|m| m.id.clone()) != before {
+            let t = o.timeline.clone();
+            tokio::spawn(async move {
+                let _ = t.mark_as_read(ReceiptType::Read).await;
+            });
+        }
+        self.open = Some(o);
+    }
+
+    fn publish_timeline(&self, o: &mut Open) {
+        let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
+        let skip = o.items.len().saturating_sub(SHOWN);
+        let messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter_map(|e| message(e, &self.me)).collect();
+        if messages == o.shown && !messages.is_empty() {
+            return;
+        }
+        o.shown = messages.clone();
+        self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: o.room.to_string(), messages, at_start });
+    }
+
+    async fn publish_members(&self, room: &Room) {
+        let Ok(members) = room.members_no_sync(RoomMemberships::JOIN).await else { return };
+        let mut v: Vec<(i64, MemberInfo)> = members
+            .iter()
+            .map(|m| {
+                let pl = match m.power_level() {
+                    matrix_sdk::ruma::events::room::power_levels::UserPowerLevel::Infinite => i64::MAX,
+                    matrix_sdk::ruma::events::room::power_levels::UserPowerLevel::Int(i) => i64::from(i),
+                    _ => 0,
+                };
+                (pl, MemberInfo { id: m.user_id().to_string(), name: m.name().to_string(), admin: pl >= 50 })
+            })
+            .collect();
+        v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+        v.truncate(500);
+        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect() });
+    }
+
+    async fn publish_rooms(&mut self) {
+        let (servers, dms) = rooms_snapshot(&self.client).await;
+        if self.last_servers.as_ref().is_some_and(|(s, d)| *s == servers && *d == dms) {
+            return;
+        }
+        self.last_servers = Some((servers.clone(), dms.clone()));
+        self.ctx.send(Event::Servers { account: self.ctx.id.clone(), servers, dms });
+    }
+}
+
+async fn next_diffs(open: &mut Option<Open>) -> Option<Vec<VectorDiff<Arc<TimelineItem>>>> {
+    match open {
+        Some(o) => o.stream.get_mut().unwrap_or_else(|e| e.into_inner()).next().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn short_err(e: &str) -> String {
+    let e = e.lines().next().unwrap_or(e);
+    if e.chars().count() > 120 { format!("{}…", e.chars().take(120).collect::<String>()) } else { e.to_string() }
+}
+
+fn item_id(id: &str) -> Option<TimelineEventItemId> {
+    match id.strip_prefix("txn:") {
+        Some(t) => Some(TimelineEventItemId::TransactionId(OwnedTransactionId::from(t))),
+        None => OwnedEventId::try_from(id).ok().map(TimelineEventItemId::EventId),
+    }
+}
+
+fn name_of(profile: &TimelineDetails<matrix_sdk_ui::timeline::Profile>, user: &UserId) -> String {
+    match profile {
+        TimelineDetails::Ready(p) => p.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| user.localpart().to_string()),
+        _ => user.localpart().to_string(),
+    }
+}
+
+fn size_text(bytes: u64) -> String {
+    match bytes {
+        0 => String::new(),
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
+        b if b < 1024 * 1024 * 1024 => format!("{:.1} MB", b as f64 / 1048576.0),
+        b => format!("{:.2} GB", b as f64 / 1073741824.0),
+    }
+}
+
+/// What the UI shows for one timeline event (`None`: nothing, e.g. most state events).
+fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
+    let sender = name_of(e.sender_profile(), e.sender());
+    let mut m = MessageInfo {
+        id: match e.identifier() {
+            TimelineEventItemId::EventId(id) => id.to_string(),
+            TimelineEventItemId::TransactionId(t) => format!("txn:{t}"),
+        },
+        sender_id: e.sender().to_string(),
+        sender: sender.clone(),
+        ts_ms: u64::from(e.timestamp().0),
+        own: e.is_own(),
+        mentions_me: e.is_highlighted(),
+        ..Default::default()
+    };
+    match e.send_state() {
+        Some(EventSendState::NotSentYet { .. }) => m.pending = true,
+        Some(EventSendState::SendingFailed { .. }) => m.failed = true,
+        _ => {}
+    }
+    match e.content() {
+        TimelineItemContent::MsgLike(ml) => {
+            match &ml.kind {
+                MsgLikeKind::Message(msg) => {
+                    m.edited = msg.is_edited();
+                    match msg.msgtype() {
+                        MessageType::Text(t) => m.text = t.body.clone(),
+                        MessageType::Emote(t) => {
+                            m.kind = MsgKind::Emote;
+                            m.text = t.body.clone();
+                        }
+                        MessageType::Notice(t) => {
+                            m.kind = MsgKind::Notice;
+                            m.text = t.body.clone();
+                        }
+                        MessageType::Image(i) => {
+                            m.file_name = i.filename.clone().unwrap_or_else(|| i.body.clone());
+                            m.file_size = size_text(i.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+                            m.text = i.caption().map(str::to_string).unwrap_or_default();
+                        }
+                        MessageType::File(f) => {
+                            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
+                            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+                            m.text = f.caption().map(str::to_string).unwrap_or_default();
+                        }
+                        MessageType::Video(f) => {
+                            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
+                            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+                            m.text = f.caption().map(str::to_string).unwrap_or_default();
+                        }
+                        MessageType::Audio(f) => {
+                            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
+                            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+                            m.text = f.caption().map(str::to_string).unwrap_or_default();
+                        }
+                        other => m.text = other.body().to_string(),
+                    }
+                }
+                MsgLikeKind::Sticker(s) => m.text = format!("[sticker] {}", s.content().body),
+                MsgLikeKind::Poll(p) => m.text = format!("📊 {}", p.fallback_text().unwrap_or_default()),
+                MsgLikeKind::Redacted => {
+                    m.kind = MsgKind::System;
+                    m.text = format!("{sender} deleted a message");
+                }
+                MsgLikeKind::UnableToDecrypt(_) => {
+                    m.kind = MsgKind::Undecryptable;
+                    m.text = "🔒 Waiting for the key to decrypt this message".into();
+                }
+                _ => return None,
+            }
+            if let Some(r) = &ml.in_reply_to {
+                match &r.event {
+                    TimelineDetails::Ready(ev) => {
+                        m.reply_author = name_of(&ev.sender_profile, &ev.sender);
+                        m.reply_text = match &ev.content {
+                            TimelineItemContent::MsgLike(x) => match &x.kind {
+                                MsgLikeKind::Message(msg) => msg.body().to_string(),
+                                MsgLikeKind::UnableToDecrypt(_) => "🔒 encrypted".into(),
+                                _ => String::new(),
+                            },
+                            _ => String::new(),
+                        };
+                    }
+                    _ => {
+                        m.reply_author = "…".into();
+                    }
+                }
+            }
+            for (key, senders) in e.reactions().iter() {
+                m.reactions.push(ReactionInfo { key: key.clone(), count: senders.len() as u32, mine: senders.contains_key(me) });
+            }
+        }
+        TimelineItemContent::MembershipChange(c) => {
+            let who = c.display_name().unwrap_or_else(|| c.user_id().localpart().to_string());
+            m.kind = MsgKind::System;
+            m.text = match c.change()? {
+                MembershipChange::Joined | MembershipChange::InvitationAccepted => format!("{who} joined"),
+                MembershipChange::Left => format!("{who} left"),
+                MembershipChange::Banned | MembershipChange::KickedAndBanned => format!("{sender} banned {who}"),
+                MembershipChange::Unbanned => format!("{sender} unbanned {who}"),
+                MembershipChange::Kicked => format!("{sender} removed {who}"),
+                MembershipChange::Invited => format!("{sender} invited {who}"),
+                MembershipChange::InvitationRejected => format!("{who} declined the invitation"),
+                MembershipChange::InvitationRevoked => format!("{sender} withdrew {who}'s invitation"),
+                MembershipChange::Knocked => format!("{who} asked to join"),
+                _ => return None,
+            };
+        }
+        TimelineItemContent::ProfileChange(p) => {
+            let Some(ch) = p.displayname_change() else { return None };
+            m.kind = MsgKind::System;
+            m.text = match (&ch.old, &ch.new) {
+                (Some(o), Some(n)) => format!("{o} is now {n}"),
+                (None, Some(n)) => format!("{} set their name to {n}", p.user_id().localpart()),
+                (Some(o), None) => format!("{o} removed their name"),
+                _ => return None,
+            };
+        }
+        _ => return None,
+    }
+    Some(m)
+}
+
+// ------------------------------------------------------------------ room list
+
+struct RoomRow {
+    id: OwnedRoomId,
+    name: String,
+    topic: String,
+    unread: bool,
+    mentions: u32,
+    is_space: bool,
+    /// (child, order)
+    children: Vec<(OwnedRoomId, Option<String>)>,
+}
+
+async fn space_children(room: &Room) -> Vec<(OwnedRoomId, Option<String>)> {
+    let Ok(events) = room.get_state_events_static::<SpaceChildEventContent>().await else { return vec![] };
+    let mut v = Vec::new();
+    for e in events {
+        let json = match &e {
+            matrix_sdk::deserialized_responses::RawSyncOrStrippedState::Sync(raw) => raw.json().get().to_string(),
+            matrix_sdk::deserialized_responses::RawSyncOrStrippedState::Stripped(raw) => raw.json().get().to_string(),
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) else { continue };
+        let Some(key) = val.get("state_key").and_then(|k| k.as_str()) else { continue };
+        let content = val.get("content");
+        // an m.space.child without `via` means the child was removed
+        let via = content.and_then(|c| c.get("via")).and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
+        if !via {
+            continue;
+        }
+        let order = content.and_then(|c| c.get("order")).and_then(|o| o.as_str()).map(str::to_string);
+        if let Ok(id) = OwnedRoomId::try_from(key) {
+            v.push((id, order));
+        }
+    }
+    v
+}
+
+/// The sidebar for one account: top-level spaces become servers (sub-spaces become
+/// categories), rooms in no space go to "Other rooms", DMs go to Home.
+async fn rooms_snapshot(client: &Client) -> (Vec<ServerInfo>, Vec<DmInfo>) {
+    let mut rows: HashMap<OwnedRoomId, RoomRow> = HashMap::new();
+    let mut dms = Vec::new();
+    for room in client.joined_rooms() {
+        let name = room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| room.room_id().to_string());
+        let counts = room.unread_notification_counts();
+        let unread = counts.notification_count > 0 || room.num_unread_messages() > 0;
+        let mentions = counts.highlight_count as u32;
+        if room.is_direct().await.unwrap_or(false) && !room.is_space() {
+            let user = room.direct_targets().into_iter().next().map(|u| u.to_string()).unwrap_or_default();
+            dms.push(DmInfo {
+                room: room.room_id().to_string(),
+                name,
+                user,
+                preview: String::new(),
+                ts_ms: room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0),
+                unread: counts.notification_count as u32,
+            });
+            continue;
+        }
+        let is_space = room.is_space();
+        let children = if is_space { space_children(&room).await } else { vec![] };
+        rows.insert(
+            room.room_id().to_owned(),
+            RoomRow { id: room.room_id().to_owned(), name, topic: room.topic().unwrap_or_default(), unread, mentions, is_space, children },
+        );
+    }
+    dms.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms).then_with(|| a.name.cmp(&b.name)));
+
+    let in_a_space: HashSet<OwnedRoomId> = rows.values().filter(|r| r.is_space).flat_map(|r| r.children.iter().map(|c| c.0.clone())).collect();
+    let mut tops: Vec<&RoomRow> = rows.values().filter(|r| r.is_space && !in_a_space.contains(&r.id)).collect();
+    tops.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    let text = |r: &RoomRow, depth: i32| ChannelInfo {
+        id: r.id.to_string(),
+        name: r.name.clone(),
+        kind: ChannelKind::Text,
+        topic: r.topic.clone(),
+        unread: r.unread,
+        mentions: r.mentions,
+        depth,
+        users: vec![],
+    };
+    let sorted_children = |s: &RoomRow| -> Vec<&RoomRow> {
+        let mut c: Vec<(&Option<String>, &RoomRow)> = s.children.iter().filter_map(|(id, o)| rows.get(id).map(|r| (o, r))).collect();
+        c.sort_by(|a, b| match (a.0, b.0) {
+            (Some(x), Some(y)) => x.cmp(y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            _ => a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()),
+        });
+        c.into_iter().map(|x| x.1).collect()
+    };
+
+    let mut servers = Vec::new();
+    for top in tops {
+        let mut channels = Vec::new();
+        let mut seen = HashSet::new();
+        seen.insert(top.id.clone());
+        for c in sorted_children(top) {
+            if !c.is_space && seen.insert(c.id.clone()) {
+                channels.push(text(c, 0));
+            }
+        }
+        // sub-spaces: a category each, with all the rooms below it
+        for sub in sorted_children(top).into_iter().filter(|c| c.is_space) {
+            if !seen.insert(sub.id.clone()) {
+                continue;
+            }
+            let mut rooms = Vec::new();
+            let mut stack = vec![sub];
+            while let Some(s) = stack.pop() {
+                for c in sorted_children(s) {
+                    if !seen.insert(c.id.clone()) {
+                        continue;
+                    }
+                    if c.is_space {
+                        stack.push(c);
+                    } else {
+                        rooms.push(text(c, 0));
+                    }
+                }
+            }
+            if !rooms.is_empty() {
+                channels.push(ChannelInfo {
+                    id: format!("cat:{}", sub.id),
+                    name: sub.name.to_uppercase(),
+                    kind: ChannelKind::Category,
+                    topic: String::new(),
+                    unread: false,
+                    mentions: 0,
+                    depth: 0,
+                    users: vec![],
+                });
+                channels.extend(rooms);
+            }
+        }
+        let n = channels.iter().filter(|c| c.kind != ChannelKind::Category).count();
+        let default_channel = channels.iter().position(|c| c.kind != ChannelKind::Category).unwrap_or(0);
+        servers.push(ServerInfo {
+            id: top.id.to_string(),
+            name: top.name.clone(),
+            meta: format!("Space · {n} room{}", if n == 1 { "" } else { "s" }),
+            channels,
+            default_channel,
+        });
+    }
+    let mut loose: Vec<&RoomRow> = rows.values().filter(|r| !r.is_space && !in_a_space.contains(&r.id)).collect();
+    loose.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    if !loose.is_empty() {
+        let n = loose.len();
+        servers.push(ServerInfo {
+            id: "other".into(),
+            name: "Other rooms".into(),
+            meta: format!("{n} room{} outside a space", if n == 1 { "" } else { "s" }),
+            channels: loose.into_iter().map(|r| text(r, 0)).collect(),
+            default_channel: 0,
+        });
+    }
+    (servers, dms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_from_user_id() {
+        assert_eq!(server_of("@nnra:example.org"), Some("example.org"));
+        assert_eq!(server_of("nnra"), None);
+        assert_eq!(server_of("@nnra:"), None);
+    }
+
+    #[test]
+    fn sizes() {
+        assert_eq!(size_text(0), "");
+        assert_eq!(size_text(2048), "2.0 KB");
+        assert_eq!(size_text(5 * 1048576), "5.0 MB");
+    }
+
+    #[test]
+    fn item_ids() {
+        assert!(matches!(item_id("txn:abc"), Some(TimelineEventItemId::TransactionId(_))));
+        assert!(matches!(item_id("$ev:example.org"), Some(TimelineEventItemId::EventId(_))));
+        assert!(item_id("nonsense").is_none());
+    }
+}

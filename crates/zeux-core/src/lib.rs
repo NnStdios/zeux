@@ -1,0 +1,475 @@
+//! Zeux core: what every protocol adapter and the UI agree on.
+//!
+//! - The model ([`AccountInfo`], [`ServerInfo`], [`ChannelInfo`], [`MessageInfo`]…): plain Rust,
+//!   no Slint, so the adapters build and test without the UI.
+//! - The bus: the UI sends a [`Command`] to the [`Hub`]; adapters answer with [`Event`]s. The hub
+//!   runs a tokio runtime on its own thread, so the UI thread never waits on the network.
+//!   Events are queued and the UI is woken once per batch (`wake`), then takes them all with
+//!   [`Hub::drain`], which keeps only the newest snapshot of each room's timeline.
+//! - Account folders: `<data>/accounts/<protocol>/<id>/`, one per signed-in account. What is in
+//!   one is up to its adapter (session, store, certificate).
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+
+pub mod time;
+
+// ------------------------------------------------------------------ model
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Connecting,
+    Connected,
+    /// Not connected; the text says why ("" when signed out on purpose).
+    Offline(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccountInfo {
+    /// `<protocol>/<folder>`, stable across restarts.
+    pub id: String,
+    pub protocol: &'static str,
+    /// `@user:server` on Matrix, the user name on Mumble.
+    pub handle: String,
+    pub display_name: String,
+    /// Homeserver or `host:port`.
+    pub server: String,
+    pub status: Status,
+    /// A short line for Settings → Accounts ("E2EE · device ABCDEF").
+    pub note: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelKind {
+    Category,
+    Text,
+    Voice,
+}
+
+impl ChannelKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChannelKind::Category => "category",
+            ChannelKind::Text => "text",
+            ChannelKind::Voice => "voice",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VoiceUserInfo {
+    pub id: String,
+    pub name: String,
+    pub muted: bool,
+    pub deafened: bool,
+    pub is_me: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelInfo {
+    /// Room id on Matrix, channel id on Mumble. Categories get a made-up one.
+    pub id: String,
+    pub name: String,
+    pub kind: ChannelKind,
+    pub topic: String,
+    pub unread: bool,
+    pub mentions: u32,
+    pub depth: i32,
+    pub users: Vec<VoiceUserInfo>,
+}
+
+/// A Matrix space, a room group ("Other rooms") or a Mumble server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerInfo {
+    pub id: String,
+    pub name: String,
+    /// "Space · 14 rooms", "mumble://host · 9 online".
+    pub meta: String,
+    pub channels: Vec<ChannelInfo>,
+    /// Channel to open first (index into `channels`).
+    pub default_channel: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DmInfo {
+    /// The room (Matrix) the conversation lives in.
+    pub room: String,
+    pub name: String,
+    pub user: String,
+    pub preview: String,
+    pub ts_ms: u64,
+    pub unread: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReactionInfo {
+    pub key: String,
+    pub count: u32,
+    pub mine: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MsgKind {
+    #[default]
+    Text,
+    Emote,
+    Notice,
+    /// Membership changes, topic changes…
+    System,
+    /// Encrypted and we have no key (yet).
+    Undecryptable,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MessageInfo {
+    /// Event id, or a local id while it is being sent.
+    pub id: String,
+    pub sender_id: String,
+    pub sender: String,
+    pub ts_ms: u64,
+    pub text: String,
+    pub kind: MsgKind,
+    pub own: bool,
+    pub edited: bool,
+    pub pending: bool,
+    pub failed: bool,
+    pub mentions_me: bool,
+    pub reply_author: String,
+    pub reply_text: String,
+    pub reactions: Vec<ReactionInfo>,
+    /// An attachment: file name and size ("2.4 MB"); images are shown as files for now.
+    pub file_name: String,
+    pub file_size: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemberInfo {
+    pub id: String,
+    pub name: String,
+    pub admin: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// An account appeared or its status changed.
+    Account(AccountInfo),
+    /// Signed out or its login failed: forget it.
+    AccountGone(String),
+    LoginFailed { protocol: &'static str, error: String },
+    /// Everything an account shows in the sidebar, replacing what it showed before.
+    Servers { account: String, servers: Vec<ServerInfo>, dms: Vec<DmInfo> },
+    /// The newest messages of an open room, oldest first, replacing what was there.
+    /// `at_start`: there is nothing older.
+    Timeline { account: String, room: String, messages: Vec<MessageInfo>, at_start: bool },
+    Members { account: String, room: String, members: Vec<MemberInfo> },
+    /// A short note for the user (a toast).
+    Notice { account: String, text: String },
+}
+
+#[derive(Clone, Debug)]
+pub enum LoginRequest {
+    Matrix { homeserver: String, user: String, password: String, recovery_key: String },
+    Mumble { host: String, port: u16, user: String, password: String },
+}
+
+impl LoginRequest {
+    pub fn protocol(&self) -> &'static str {
+        match self {
+            LoginRequest::Matrix { .. } => "matrix",
+            LoginRequest::Mumble { .. } => "mumble",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum AccountCommand {
+    /// The room is on screen: follow its timeline (and stop following the one before).
+    Open { room: String },
+    Send { room: String, text: String, reply_to: Option<String> },
+    React { room: String, event: String, key: String },
+    LoadOlder { room: String },
+    /// Mumble: move into a channel.
+    Join { channel: String },
+    Logout,
+}
+
+#[derive(Clone, Debug)]
+pub enum Command {
+    Login(LoginRequest),
+    Account { account: String, cmd: AccountCommand },
+}
+
+// ------------------------------------------------------------------ bus
+
+/// The adapter side of the event queue.
+#[derive(Clone)]
+pub struct Events {
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    queue: Mutex<Vec<Event>>,
+    pending: AtomicBool,
+    wake: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Events {
+    pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Events { shared: Arc::new(Shared { queue: Mutex::new(Vec::new()), pending: AtomicBool::new(false), wake: Box::new(wake) }) }
+    }
+
+    pub fn send(&self, e: Event) {
+        self.shared.queue.lock().unwrap().push(e);
+        if !self.shared.pending.swap(true, Ordering::AcqRel) {
+            (self.shared.wake)();
+        }
+    }
+
+    /// Everything queued so far; of several snapshots of one thing only the newest is kept.
+    pub fn drain(&self) -> Vec<Event> {
+        self.shared.pending.store(false, Ordering::Release);
+        let v = std::mem::take(&mut *self.shared.queue.lock().unwrap());
+        coalesce(v)
+    }
+}
+
+fn coalesce(v: Vec<Event>) -> Vec<Event> {
+    use std::collections::HashSet;
+    let mut seen: HashSet<(u8, String, String)> = HashSet::new();
+    let mut out: Vec<Event> = Vec::with_capacity(v.len());
+    for e in v.into_iter().rev() {
+        let key = match &e {
+            Event::Timeline { account, room, .. } => Some((0, account.clone(), room.clone())),
+            Event::Servers { account, .. } => Some((1, account.clone(), String::new())),
+            Event::Members { account, room, .. } => Some((2, account.clone(), room.clone())),
+            _ => None,
+        };
+        if let Some(k) = key {
+            if !seen.insert(k) {
+                continue;
+            }
+        }
+        out.push(e);
+    }
+    out.reverse();
+    out
+}
+
+/// What an adapter gets to run one account.
+pub struct Ctx {
+    pub id: String,
+    pub dir: PathBuf,
+    pub events: Events,
+}
+
+impl Ctx {
+    pub fn send(&self, e: Event) {
+        self.events.send(e);
+    }
+    pub fn notice(&self, text: impl Into<String>) {
+        self.send(Event::Notice { account: self.id.clone(), text: text.into() });
+    }
+    /// The account is gone for good: delete its folder and tell the UI.
+    pub fn forget(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+        self.send(Event::AccountGone(self.id.clone()));
+    }
+}
+
+pub enum Start {
+    /// The account folder exists: sign in with what is saved there.
+    Restore,
+    Login(LoginRequest),
+}
+
+pub type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// One protocol. `run` lives as long as the account: it returns after a logout, a failed
+/// login, or when the hub shuts down (the runtime drops it).
+pub trait Connector: Send + Sync + 'static {
+    fn protocol(&self) -> &'static str;
+    fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture;
+}
+
+pub struct Hub {
+    tx: mpsc::UnboundedSender<Command>,
+    events: Events,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Hub {
+    /// Starts the runtime and every account saved under `data_dir/accounts`.
+    /// `wake` is called (from any thread) when events are waiting; call [`Hub::drain`] then.
+    pub fn start(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>, wake: impl Fn() + Send + Sync + 'static) -> Hub {
+        let events = Events::new(wake);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let ev = events.clone();
+        let thread = std::thread::Builder::new()
+            .name("zeux-net".into())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("zeux-net").enable_all().build() {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        ev.send(Event::Notice { account: String::new(), text: format!("network runtime failed: {e}") });
+                        return;
+                    }
+                };
+                rt.block_on(dispatch(data_dir, connectors, ev, rx));
+                rt.shutdown_timeout(std::time::Duration::from_millis(500));
+            })
+            .ok();
+        Hub { tx, events, thread }
+    }
+
+    pub fn send(&self, cmd: Command) {
+        let _ = self.tx.send(cmd);
+    }
+
+    pub fn drain(&self) -> Vec<Event> {
+        self.events.drain()
+    }
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        // closing the channel ends `dispatch`, which ends the runtime
+        let (tx, _) = mpsc::unbounded_channel();
+        drop(std::mem::replace(&mut self.tx, tx));
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+pub fn accounts_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("accounts")
+}
+
+/// Saved accounts of one protocol: (id, folder), oldest first.
+pub fn saved_accounts(data_dir: &Path, protocol: &str) -> Vec<(String, PathBuf)> {
+    let dir = accounts_dir(data_dir).join(protocol);
+    let mut v: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| (format!("{protocol}/{}", e.file_name().to_string_lossy()), e.path()))
+        .collect();
+    v.sort();
+    v
+}
+
+/// A new account folder name: time based, so the list sorts by when it was added.
+fn new_folder(base: &Path) -> PathBuf {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let mut n = 0;
+    loop {
+        let p = base.join(format!("a{t:013}{}", if n == 0 { String::new() } else { format!("-{n}") }));
+        if !p.exists() {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>, events: Events, mut rx: mpsc::UnboundedReceiver<Command>) {
+    use std::collections::HashMap;
+    let mut accounts: HashMap<String, mpsc::UnboundedSender<AccountCommand>> = HashMap::new();
+    let spawn = |c: &dyn Connector, id: String, dir: PathBuf, start: Start, accounts: &mut HashMap<String, mpsc::UnboundedSender<AccountCommand>>| {
+        let (atx, arx) = mpsc::unbounded_channel();
+        accounts.insert(id.clone(), atx);
+        tokio::spawn(c.run(Ctx { id, dir, events: events.clone() }, start, arx));
+    };
+    if let Some(d) = &data_dir {
+        for c in &connectors {
+            for (id, dir) in saved_accounts(d, c.protocol()) {
+                spawn(c.as_ref(), id, dir, Start::Restore, &mut accounts);
+            }
+        }
+    }
+    while let Some(cmd) = rx.recv().await {
+        match cmd {
+            Command::Login(req) => {
+                let protocol = req.protocol();
+                let Some(c) = connectors.iter().find(|c| c.protocol() == protocol) else {
+                    events.send(Event::LoginFailed { protocol, error: format!("{protocol} is not supported yet") });
+                    continue;
+                };
+                let Some(d) = &data_dir else {
+                    events.send(Event::LoginFailed { protocol, error: "no folder to keep the account in".into() });
+                    continue;
+                };
+                let base = accounts_dir(d).join(protocol);
+                let dir = new_folder(&base);
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    events.send(Event::LoginFailed { protocol, error: format!("can't create {}: {e}", dir.display()) });
+                    continue;
+                }
+                let id = format!("{protocol}/{}", dir.file_name().unwrap_or_default().to_string_lossy());
+                spawn(c.as_ref(), id, dir, Start::Login(req), &mut accounts);
+            }
+            Command::Account { account, cmd } => {
+                if let Some(tx) = accounts.get(&account) {
+                    if tx.send(cmd).is_err() {
+                        accounts.remove(&account);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coalesce_keeps_newest_snapshot_in_place() {
+        let tl = |room: &str, n: usize| Event::Timeline {
+            account: "matrix/a".into(),
+            room: room.into(),
+            messages: vec![MessageInfo::default(); n],
+            at_start: false,
+        };
+        let out = coalesce(vec![tl("!a", 1), Event::Notice { account: String::new(), text: "x".into() }, tl("!b", 1), tl("!a", 3)]);
+        assert_eq!(out.len(), 3);
+        match &out[2] {
+            Event::Timeline { room, messages, .. } => {
+                assert_eq!(room, "!a");
+                assert_eq!(messages.len(), 3);
+            }
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn wake_once_per_batch() {
+        use std::sync::atomic::AtomicUsize;
+        let n = Arc::new(AtomicUsize::new(0));
+        let n2 = n.clone();
+        let ev = Events::new(move || {
+            n2.fetch_add(1, Ordering::SeqCst);
+        });
+        ev.send(Event::AccountGone("a".into()));
+        ev.send(Event::AccountGone("b".into()));
+        assert_eq!(n.load(Ordering::SeqCst), 1);
+        assert_eq!(ev.drain().len(), 2);
+        ev.send(Event::AccountGone("c".into()));
+        assert_eq!(n.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn folders_sort_by_age() {
+        let base = std::env::temp_dir().join(format!("zeux-core-test-{}", std::process::id()));
+        let a = new_folder(&base);
+        std::fs::create_dir_all(&a).unwrap();
+        let b = new_folder(&base);
+        assert_ne!(a, b);
+        assert!(b > a);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

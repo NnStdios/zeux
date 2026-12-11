@@ -8,6 +8,9 @@ license = "MIT OR Apache-2.0"
 # The UI is a library: on Windows it ships as zeux_ui.dll, loaded by the tiny zeux.exe
 # launcher after the instant-start snapshot is on screen (see src/splash.rs). On Linux the
 # launcher links it statically, so there it is still a single binary.
+[workspace]
+members = ["crates/*"]
+
 [lib]
 name = "zeux_ui"
 path = "src/lib.rs"
@@ -28,6 +31,10 @@ arboard = { version = "3.7", default-features = false, features = ["image-data"]
 png = "0.18"
 # Vim search patterns (src/vimre.rs); already in the tree.
 regex = "1"
+# The backend (docs/PLAN.md §10): protocol-neutral core, Matrix and Mumble adapters.
+zeux-core = { path = "crates/zeux-core" }
+zeux-matrix = { path = "crates/zeux-matrix" }
+zeux-mumble = { path = "crates/zeux-mumble" }
 
 # Windows only: the instant-start snapshot window (src/splash.rs). Same version winit already uses.
 # Linux: load fontconfig at run time like Wayland/X11/EGL already are, so the binary needs no

@@ -1,0 +1,16 @@
+[package]
+name = "zeux-matrix"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: Matrix adapter around matrix-rust-sdk."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+zeux-core = { path = "../zeux-core" }
+matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "bundled-sqlite", "rustls-aws-lc-rs", "markdown"] }
+matrix-sdk-ui = { version = "0.20", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+futures-util = "0.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.4"

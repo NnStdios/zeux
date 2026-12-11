@@ -1,0 +1,12 @@
+[package]
+name = "zeux-core"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: the protocol-neutral model, the command/event bus and the account files."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
