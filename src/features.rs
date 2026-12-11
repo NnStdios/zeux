@@ -1027,6 +1027,13 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.titlebar_drag = s.get_titlebar_drag();
     p.filters = app.x.filters.clone();
     p.link_previews = s.get_link_previews();
+    p.upload_mp4 = s.get_upload_mp4();
+    p.upload_png = s.get_upload_png();
+    p.upload_ogg = s.get_upload_ogg();
+    p.upload_jxl = s.get_upload_jxl();
+    p.player_volume = s.get_player_volume();
+    p.player_mute = s.get_player_mute();
+    p.mpv_config = s.get_mpv_config();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1116,6 +1123,13 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         material::set_custom_frame(ui.window(), !p.system_titlebar);
         s.set_titlebar_drag(p.titlebar_drag);
         s.set_link_previews(p.link_previews);
+        s.set_upload_mp4(p.upload_mp4);
+        s.set_upload_png(p.upload_png);
+        s.set_upload_ogg(p.upload_ogg);
+        s.set_upload_jxl(p.upload_jxl);
+        s.set_player_volume(p.player_volume);
+        s.set_player_mute(p.player_mute);
+        s.set_mpv_config(p.mpv_config);
         app.x.filters = p.filters.clone();
         refresh_workspaces(app, ui);
         refresh_rail(app, ui);

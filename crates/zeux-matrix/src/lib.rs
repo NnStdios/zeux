@@ -419,7 +419,11 @@ impl Account {
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let ctx_events = self.ctx.events.clone();
                 let id = self.ctx.id.clone();
+                let order = self.uploads.clone();
                 tokio::spawn(async move {
+                    // after the files sent with it (they're queued in turn; the send queue
+                    // keeps that order)
+                    let _turn = order.lock().await;
                     let r = match reply_to.and_then(|e| OwnedEventId::try_from(e).ok()) {
                         Some(ev) => t.send_reply(RoomMessageEventContentWithoutRelation::text_markdown(&text), ev).await.map(|_| ()),
                         None => t.send(RoomMessageEventContent::text_markdown(&text).into()).await.map(|_| ()),

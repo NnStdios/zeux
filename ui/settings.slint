@@ -407,6 +407,90 @@ component AccountsPage inherits VerticalLayout {
             }
         }
     }
+    Card {
+        height: upl.preferred-height;
+        upl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            SettingRow {
+                title: "Send MKV and WebM videos as MP4";
+                desc: "Repacks the video, no quality lost, for apps that only play MP4. Each file can still change it in its preview." + (AppState.has-ffmpeg ? "" : " Needs ffmpeg on the PATH.");
+                off-default: AppState.upload-mp4;
+                reset => { AppState.upload-mp4 = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: AppState.has-ffmpeg;
+                    checked: AppState.upload-mp4;
+                    toggled(on) => {
+                        AppState.upload-mp4 = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+            SettingRow {
+                title: "Send JPEG XL pictures as PNG";
+                desc: "Most apps can't show JPEG XL yet; a PNG is bigger but shows everywhere.";
+                off-default: AppState.upload-png;
+                reset => { AppState.upload-png = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: true;
+                    checked: AppState.upload-png;
+                    toggled(on) => {
+                        AppState.upload-png = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+            SettingRow {
+                title: "Send MKA audio as OGG";
+                desc: "Repacks the audio (Opus, Vorbis, FLAC), no quality lost, so more apps play it." + (AppState.has-ffmpeg ? "" : " Needs ffmpeg on the PATH.");
+                off-default: AppState.upload-ogg;
+                reset => { AppState.upload-ogg = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: AppState.has-ffmpeg;
+                    checked: AppState.upload-ogg;
+                    toggled(on) => {
+                        AppState.upload-ogg = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+            SettingRow {
+                title: "Compress pictures as JPEG XL";
+                desc: "Much smaller files: a JPEG is repacked without loss, others look the same. Most other apps can't show JPEG XL yet." + (AppState.has-jxl-tool ? "" : " Needs cjxl or ffmpeg on the PATH.");
+                off-default: AppState.upload-jxl;
+                reset => { AppState.upload-jxl = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: AppState.has-jxl-tool;
+                    checked: AppState.upload-jxl;
+                    toggled(on) => {
+                        AppState.upload-jxl = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+            SettingRow {
+                title: "Use my mpv config";
+                desc: "The video player reads your mpv.conf, scripts and key bindings." + (AppState.has-libmpv ? "" : " The built-in player needs libmpv (libmpv-2.dll next to zeux.exe, or mpv.net installed); until then videos open in your system's player.");
+                off-default: AppState.mpv-config;
+                reset => { AppState.mpv-config = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: AppState.has-libmpv;
+                    checked: AppState.mpv-config;
+                    toggled(on) => {
+                        AppState.mpv-config = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ---------------- Appearance ----------------

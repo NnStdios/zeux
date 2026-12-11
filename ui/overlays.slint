@@ -874,3 +874,157 @@ export component Toast inherits Rectangle {
         vertical-alignment: center;
     }
 }
+
+// One option of a waiting file ("Send as MP4"): a line of text and a switch.
+component UploadOption inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> checked;
+    callback toggled(bool);
+    spacing: 14px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text { text: root.title; color: Theme.text; font-weight: 600; wrap: word-wrap; }
+        Text { text: root.desc; color: Theme.text-faint; font-size: Theme.fs-xs; wrap: word-wrap; }
+    }
+    Toggle {
+        y: (parent.height - self.height) / 2;
+        controlled: true;
+        checked: root.checked;
+        toggled(on) => { root.toggled(on); }
+    }
+}
+
+// A file waiting in the composer, looked at before it's sent: the picture or the video's
+// first frame (it plays), and what it's turned into on the way out.
+export component UploadPreview inherits Glass {
+    popup: true;
+    covers-app: true;
+    width: min(760px, root.parent-w - 80px);
+    in property <length> parent-w;
+    in property <length> parent-h;
+    height: ul.preferred-height;
+    property <length> pic-h: min(440px, root.parent-h - 300px);
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape || e.text == Key.Return) {
+                AppState.show-upload = false;
+                return accept;
+            }
+            if (e.text == " " && AppState.upload-kind != "image") {
+                AppState.play-pending();
+                return accept;
+            }
+            reject
+        }
+    }
+    init => { keys.focus(); }
+    ul := VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: AppState.upload-file.name;
+                    color: Theme.text;
+                    font-size: Theme.fs-lg;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: AppState.upload-file.size + (AppState.upload-note != "" ? " · " + AppState.upload-note : "");
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                }
+            }
+            IconButton {
+                icon: Icons.x;
+                y: (parent.height - self.height) / 2;
+                clicked => { AppState.show-upload = false; }
+            }
+        }
+        Rectangle {
+            height: AppState.upload-kind == "image" || AppState.upload-kind == "video" ? root.pic-h : 120px;
+            border-radius: Theme.r-md;
+            background: #00000055;
+            clip: true;
+            if AppState.upload-has-image: Image {
+                width: parent.width;
+                height: parent.height;
+                source: AppState.upload-image;
+                image-fit: contain;
+            }
+            if !AppState.upload-has-image && AppState.upload-kind != "image": Image {
+                source: AppState.upload-kind == "audio" ? Icons.sound-wave : AppState.upload-kind == "video" ? Icons.video : Icons.file;
+                width: 40px;
+                height: 40px;
+                colorize: Theme.text-faint;
+            }
+            if AppState.upload-kind == "video" || AppState.upload-kind == "audio": Rectangle {
+                width: 64px;
+                height: 64px;
+                border-radius: 32px;
+                background: pta.has-hover ? #000000c8 : #00000098;
+                Path {
+                    width: 22px;
+                    height: 24px;
+                    x: (parent.width - self.width) / 2 + 3px;
+                    commands: "M 0 0 L 22 12 L 0 24 Z";
+                    fill: #ffffff;
+                    stroke-width: 0px;
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.play-pending(); }
+                }
+            }
+        }
+        if AppState.up-can-mp4: UploadOption {
+            title: "Send as MP4";
+            desc: "Repacks the video into MP4, no quality lost, for apps that only play MP4 (Discord, older phones).";
+            checked: AppState.up-mp4;
+            toggled(on) => { AppState.pending-option("mp4", on); }
+        }
+        if AppState.up-can-ogg: UploadOption {
+            title: "Send as OGG";
+            desc: "Repacks the audio into OGG, no quality lost, so more apps play it.";
+            checked: AppState.up-ogg;
+            toggled(on) => { AppState.pending-option("ogg", on); }
+        }
+        if AppState.up-can-png: UploadOption {
+            title: "Send as PNG";
+            desc: "Most apps can't show JPEG XL yet. A PNG shows everywhere, but it's bigger.";
+            checked: AppState.up-png;
+            toggled(on) => { AppState.pending-option("png", on); }
+        }
+        if AppState.up-can-jxl: UploadOption {
+            title: "Compress as JPEG XL";
+            desc: "A much smaller file that looks the same (a JPEG is repacked without any loss). Most other apps can't show JPEG XL yet.";
+            checked: AppState.up-jxl;
+            toggled(on) => { AppState.pending-option("jxl", on); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button {
+                text: "Remove";
+                kind: "ghost";
+                clicked => {
+                    AppState.show-upload = false;
+                    AppState.remove-pending(AppState.upload-index);
+                }
+            }
+            Button {
+                text: "Done";
+                clicked => { AppState.show-upload = false; }
+            }
+        }
+    }
+}

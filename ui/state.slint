@@ -237,6 +237,10 @@ export struct PendingFile {
     size: string,
     thumb: image,
     has-thumb: bool,
+    // image | video | audio | file
+    kind: string,
+    // what it's sent as, when that's not what it is ("MP4", "PNG")
+    badge: string,
 }
 
 export struct GifItem {
@@ -625,6 +629,25 @@ export global AppState {
     callback attach();
     in-out property <[PendingFile]> pending-files;
     callback remove-pending(int);
+    // a waiting file, looked at before it's sent (click its tile)
+    callback open-pending(int);
+    in-out property <bool> show-upload;
+    in-out property <int> upload-index;
+    in-out property <PendingFile> upload-file;
+    in-out property <string> upload-kind; // image | video | audio | file
+    in-out property <string> upload-note;
+    in-out property <image> upload-image;
+    in-out property <bool> upload-has-image;
+    in-out property <bool> up-can-mp4;
+    in-out property <bool> up-mp4;
+    in-out property <bool> up-can-png;
+    in-out property <bool> up-png;
+    in-out property <bool> up-can-ogg;
+    in-out property <bool> up-ogg;
+    in-out property <bool> up-can-jxl;
+    in-out property <bool> up-jxl;
+    callback pending-option(string, bool);
+    callback play-pending();
     // Ctrl+V in the composer: a picture on the clipboard waits to be sent; false: paste text
     callback paste-image() -> bool;
     // a link: open it in the browser
@@ -650,6 +673,19 @@ export global AppState {
     in-out property <bool> titlebar-drag: true;
     // a preview card under messages with a link (the homeserver fetches it)
     in-out property <bool> link-previews: true;
+    // what attachments become before they're sent (the defaults; each file can change it)
+    in-out property <bool> upload-mp4;
+    in-out property <bool> upload-png;
+    in-out property <bool> upload-ogg;
+    in-out property <bool> upload-jxl;
+    // the tools found on the PATH (the options need them)
+    in-out property <bool> has-ffmpeg;
+    in-out property <bool> has-jxl-tool;
+    // the player: volume 0–150 and mute (kept), the user's own mpv config
+    in-out property <int> player-volume: 100;
+    in-out property <bool> player-mute;
+    in-out property <bool> mpv-config;
+    in-out property <bool> has-libmpv;
 
     // ---- cursor and settings sharing ----
     callback caret-changed();

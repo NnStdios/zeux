@@ -52,11 +52,59 @@ struct Net {
     pending: HashMap<(String, String), Vec<PendingUpload>>,
 }
 
+#[derive(Clone)]
 struct PendingUpload {
     path: String,
     name: String,
     size: String,
     thumb: Option<Image>,
+    /// what it's turned into on the way out
+    opts: crate::convert::Options,
+}
+
+/// "image", "video", "audio" or "file", by the name.
+fn kind_of(name: &str) -> &'static str {
+    let m = core::media::mime_of_name(name);
+    if m.starts_with("image/") {
+        "image"
+    } else if m.starts_with("video/") {
+        "video"
+    } else if m.starts_with("audio/") {
+        "audio"
+    } else {
+        "file"
+    }
+}
+
+fn badge(o: &crate::convert::Options) -> &'static str {
+    if o.mp4 {
+        "MP4"
+    } else if o.png {
+        "PNG"
+    } else if o.ogg {
+        "OGG"
+    } else if o.jxl {
+        "JXL"
+    } else {
+        ""
+    }
+}
+
+/// Settings → Uploads: what files are turned into unless the file's preview says otherwise.
+fn upload_defaults(ui: &AppWindow) -> crate::convert::Options {
+    let s = st(ui);
+    crate::convert::Options { mp4: s.get_upload_mp4(), png: s.get_upload_png(), ogg: s.get_upload_ogg(), jxl: s.get_upload_jxl() }
+}
+
+fn pending_row(f: &PendingUpload) -> PendingFile {
+    PendingFile {
+        name: f.name.clone().into(),
+        size: f.size.clone().into(),
+        thumb: f.thumb.clone().unwrap_or_default(),
+        has_thumb: f.thumb.is_some(),
+        kind: kind_of(&f.name).into(),
+        badge: badge(&f.opts).into(),
+    }
 }
 
 /// How much the timeline's pictures may take (decoded, in RAM) before the oldest go.
@@ -1158,12 +1206,19 @@ fn add_pending(ui: &AppWindow, key: (String, String), path: String) {
     if len > 100 << 20 {
         toast(ui, &format!("{name} is over 100 MB; most servers won't take it"));
     }
-    with_net(|n| n.pending.entry(key.clone()).or_default().push(PendingUpload { path: path.clone(), name: name.clone(), size: size_text(len), thumb: None }));
-    // the thumbnail, off the UI thread
-    if len < 40 << 20 && core::media::can_decode(core::media::mime_of_name(&name)) {
+    let opts = crate::convert::for_file(&path, upload_defaults(ui));
+    with_net(|n| n.pending.entry(key.clone()).or_default().push(PendingUpload { path: path.clone(), name: name.clone(), size: size_text(len), thumb: None, opts }));
+    // the thumbnail (a video's first frame), off the UI thread
+    let picture = len < 40 << 20 && core::media::can_decode(core::media::mime_of_name(&name));
+    let video = kind_of(&name) == "video";
+    if picture || video {
         std::thread::spawn(move || {
-            let Ok(bytes) = std::fs::read(&path) else { return };
-            let Ok(pic) = core::media::decode(&bytes, 192) else { return };
+            let pic = if video {
+                crate::convert::poster(&path, 192)
+            } else {
+                std::fs::read(&path).ok().and_then(|b| core::media::decode(&b, 192).ok())
+            };
+            let Some(pic) = pic else { return };
             let _ = slint::invoke_from_event_loop(move || {
                 with_net(|n| {
                     if let Some(f) = n.pending.get_mut(&key).and_then(|v| v.iter_mut().find(|f| f.path == path)) {
@@ -1190,7 +1245,7 @@ pub fn show_pending(app: &App, ui: &AppWindow) {
         key.and_then(|k| n.pending.get(&k))
             .map(|v| {
                 v.iter()
-                    .map(|f| PendingFile { name: f.name.clone().into(), size: f.size.clone().into(), thumb: f.thumb.clone().unwrap_or_default(), has_thumb: f.thumb.is_some() })
+                    .map(pending_row)
                     .collect()
             })
             .unwrap_or_default()
@@ -1222,6 +1277,96 @@ pub fn remove_pending(app: &mut App, ui: &AppWindow, i: usize) {
         });
     }
     show_pending(app, ui);
+}
+
+/// A waiting file's preview: the picture (bigger), what it's sent as.
+pub fn preview_pending(app: &mut App, ui: &AppWindow, i: usize) {
+    let Some(k) = open_key(app) else { return };
+    let Some(f) = with_net(|n| n.pending.get(&k).and_then(|v| v.get(i).cloned())).flatten() else { return };
+    let s = st(ui);
+    s.set_upload_index(i as i32);
+    s.set_upload_file(pending_row(&f));
+    s.set_upload_kind(kind_of(&f.name).into());
+    s.set_upload_note("".into());
+    s.set_upload_has_image(false);
+    show_options(ui, &f);
+    s.set_show_upload(true);
+    // the picture at a size that fills the preview, off the UI thread
+    let (path, kind) = (f.path.clone(), kind_of(&f.name));
+    if matches!(kind, "image" | "video") {
+        std::thread::spawn(move || {
+            let pic = if kind == "video" {
+                crate::convert::poster(&path, 1280)
+            } else {
+                std::fs::read(&path).ok().and_then(|b| core::media::decode(&b, 1600).ok())
+            };
+            let note = pic.as_ref().map(|p| format!("{} × {}", p.width, p.height)).unwrap_or_default();
+            let _ = slint::invoke_from_event_loop(move || {
+                let ui = crate::ui();
+                let s = st(&ui);
+                if !s.get_show_upload() || s.get_upload_index() != i as i32 {
+                    return;
+                }
+                if let Some(p) = pic {
+                    s.set_upload_image(to_image(&p));
+                    s.set_upload_has_image(true);
+                    if kind == "image" {
+                        s.set_upload_note(note.into());
+                    }
+                }
+            });
+        });
+    }
+}
+
+fn show_options(ui: &AppWindow, f: &PendingUpload) {
+    let s = st(ui);
+    let a = crate::convert::applies(&f.path);
+    s.set_up_can_mp4(a.mp4);
+    s.set_up_can_png(a.png);
+    s.set_up_can_ogg(a.ogg);
+    s.set_up_can_jxl(a.jxl);
+    s.set_up_mp4(f.opts.mp4);
+    s.set_up_png(f.opts.png);
+    s.set_up_ogg(f.opts.ogg);
+    s.set_up_jxl(f.opts.jxl);
+}
+
+/// A switch in the preview: what this one file is sent as.
+pub fn pending_option(app: &mut App, ui: &AppWindow, what: &str, on: bool) {
+    let Some(k) = open_key(app) else { return };
+    let i = st(ui).get_upload_index().max(0) as usize;
+    let f = with_net(|n| {
+        let f = n.pending.get_mut(&k)?.get_mut(i)?;
+        match what {
+            "mp4" => f.opts.mp4 = on,
+            "png" => f.opts.png = on,
+            "ogg" => f.opts.ogg = on,
+            "jxl" => f.opts.jxl = on,
+            _ => {}
+        }
+        // one at a time: a picture isn't sent both as PNG and as JPEG XL
+        if on {
+            let o = &mut f.opts;
+            *o = crate::convert::Options { mp4: what == "mp4" && o.mp4, png: what == "png" && o.png, ogg: what == "ogg" && o.ogg, jxl: what == "jxl" && o.jxl };
+        }
+        Some(f.clone())
+    })
+    .flatten();
+    if let Some(f) = f {
+        show_options(ui, &f);
+        st(ui).set_upload_file(pending_row(&f));
+    }
+    show_pending(app, ui);
+}
+
+/// The preview's play button: the waiting video or audio, in the player.
+pub fn play_pending(app: &mut App, ui: &AppWindow) {
+    let Some(k) = open_key(app) else { return };
+    let i = st(ui).get_upload_index().max(0) as usize;
+    if let Some(path) = with_net(|n| n.pending.get(&k).and_then(|v| v.get(i)).map(|f| f.path.clone())).flatten() {
+        crate::player::play_file(ui, &path);
+    }
 }
 
 /// Files wait in the open chat's composer.
@@ -1461,12 +1606,44 @@ pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     let reply = reply.filter(|r| r.starts_with('$'));
     with_net(|n| n.reply_event = None);
     let files = with_net(|n| n.pending.remove(&(account.clone(), room.clone()))).flatten().unwrap_or_default();
-    let mut reply_once = reply;
-    for f in files {
-        account_cmd(&account, AccountCommand::SendFile { room: room.clone(), path: f.path, reply_to: reply_once.take() });
-    }
-    if !text.trim().is_empty() {
-        account_cmd(&account, AccountCommand::Send { room, text: text.to_string(), reply_to: reply_once });
+    let text = text.to_string();
+    let send_all = move |paths: Vec<String>, account: String, room: String, text: String| {
+        let mut reply_once = reply;
+        for path in paths {
+            account_cmd(&account, AccountCommand::SendFile { room: room.clone(), path, reply_to: reply_once.take() });
+        }
+        if !text.trim().is_empty() {
+            account_cmd(&account, AccountCommand::Send { room, text, reply_to: reply_once });
+        }
+    };
+    if files.iter().all(|f| f.opts == crate::convert::Options::default()) {
+        send_all(files.into_iter().map(|f| f.path).collect(), account, room, text);
+    } else {
+        // conversions first (ffmpeg, cjxl), off the UI thread; then everything in order
+        toast(ui, "Converting…");
+        let dir = media_cache_dir();
+        // without the thumbnails (they stay on this thread)
+        let files: Vec<(String, String, crate::convert::Options)> = files.into_iter().map(|f| (f.path, f.name, f.opts)).collect();
+        std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            let mut errors = Vec::new();
+            for (path, name, opts) in files {
+                let (p, err) = match &dir {
+                    Some(d) => crate::convert::prepare(&path, opts, d),
+                    None => (path.clone(), None),
+                };
+                if let Some(e) = err {
+                    errors.push(format!("{name}: {e}, sent as it is"));
+                }
+                paths.push(p);
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                send_all(paths, account, room, text);
+                if !errors.is_empty() {
+                    toast(&crate::ui(), &errors.join(" · "));
+                }
+            });
+        });
     }
     show_pending(app, ui);
     true

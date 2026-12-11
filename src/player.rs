@@ -17,3 +17,8 @@ pub fn open_with_system(path: &str) {
     let mut c = std::process::Command::new("xdg-open");
     let _ = c.arg(path).spawn();
 }
+
+/// libmpv can be loaded (the built-in player works).
+pub fn available() -> bool {
+    false
+}

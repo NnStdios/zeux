@@ -158,6 +158,16 @@ pub struct Prefs {
     pub filters: Vec<String>,
     /// A preview card under messages with a link (the homeserver fetches the page).
     pub link_previews: bool,
+    /// What attachments are turned into before sending (each file can change it).
+    pub upload_mp4: bool,
+    pub upload_png: bool,
+    pub upload_ogg: bool,
+    pub upload_jxl: bool,
+    /// The player's volume (0–150) and mute, kept from video to video.
+    pub player_volume: i32,
+    pub player_mute: bool,
+    /// The player reads the user's own mpv.conf, scripts and input.conf.
+    pub mpv_config: bool,
     pub theme: ThemePrefs,
 }
 
@@ -172,6 +182,13 @@ impl Default for Prefs {
             titlebar_drag: true,
             filters: Vec::new(),
             link_previews: true,
+            upload_mp4: false,
+            upload_png: false,
+            upload_ogg: false,
+            upload_jxl: false,
+            player_volume: 100,
+            player_mute: false,
+            mpv_config: false,
             theme: ThemePrefs::default(),
         }
     }
@@ -274,6 +291,13 @@ impl Prefs {
             put("titlebar_drag", self.titlebar_drag.to_string());
             put("filters", self.filters.join(","));
             put("link_previews", self.link_previews.to_string());
+            put("upload_mp4", self.upload_mp4.to_string());
+            put("upload_png", self.upload_png.to_string());
+            put("upload_ogg", self.upload_ogg.to_string());
+            put("upload_jxl", self.upload_jxl.to_string());
+            put("player_volume", self.player_volume.to_string());
+            put("player_mute", self.player_mute.to_string());
+            put("mpv_config", self.mpv_config.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -445,6 +469,17 @@ impl Prefs {
                 "titlebar_drag" => self.titlebar_drag = b,
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "link_previews" => self.link_previews = b,
+                "upload_mp4" => self.upload_mp4 = b,
+                "upload_png" => self.upload_png = b,
+                "upload_ogg" => self.upload_ogg = b,
+                "upload_jxl" => self.upload_jxl = b,
+                "player_volume" => {
+                    if let Ok(x) = v.parse::<i32>() {
+                        self.player_volume = x.clamp(0, 150);
+                    }
+                }
+                "player_mute" => self.player_mute = b,
+                "mpv_config" => self.mpv_config = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),

@@ -13,6 +13,7 @@ mod fonts;
 mod images;
 pub mod launch;
 mod material;
+mod convert;
 mod mock;
 mod player;
 mod prefs;
@@ -1780,6 +1781,23 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_attach(|| with_app(backend::attach));
     s.on_remove_pending(|i| with_app(|app, ui| backend::remove_pending(app, ui, i.max(0) as usize)));
     s.on_paste_image(|| with_app(backend::paste_image));
+    // the tools some options need (ffmpeg, cjxl, libmpv): looked for off the UI thread, so
+    // the start doesn't wait for the PATH to be searched
+    std::thread::spawn(|| {
+        let ffmpeg = convert::has_tool("ffmpeg");
+        let jxl = convert::has_tool("cjxl") || ffmpeg;
+        let mpv = player::available();
+        let _ = slint::invoke_from_event_loop(move || {
+            let w = ui();
+            let s = st(&w);
+            s.set_has_ffmpeg(ffmpeg);
+            s.set_has_jxl_tool(jxl);
+            s.set_has_libmpv(mpv);
+        });
+    });
+    s.on_open_pending(|i| with_app(|app, ui| backend::preview_pending(app, ui, i.max(0) as usize)));
+    s.on_pending_option(|w, on| with_app(|app, ui| backend::pending_option(app, ui, &w, on)));
+    s.on_play_pending(|| with_app(backend::play_pending));
     s.on_open_link(|url| backend::open_link(&url));
     s.on_save_media(|i| {
         with_app(|app, ui| {

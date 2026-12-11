@@ -277,6 +277,7 @@ component MessageRow inherits Rectangle {
                                 }
                             }
                             if m.media-kind == "video" && m.duration != "": Chip {
+                                width: self.preferred-width;
                                 x: parent.width - self.width - 8px;
                                 y: parent.height - self.height - 8px;
                                 text: m.duration;
@@ -284,6 +285,7 @@ component MessageRow inherits Rectangle {
                                 solid: true;
                             }
                             if m.is-gif: Chip {
+                                width: self.preferred-width;
                                 x: 8px;
                                 y: 8px;
                                 text: "GIF";
@@ -1383,6 +1385,37 @@ export component ChatPanel inherits Glass {
                                     font-size: 10px;
                                     horizontal-alignment: center;
                                 }
+                            }
+                            if f.has-thumb && f.kind == "video": Rectangle {
+                                width: 30px;
+                                height: 30px;
+                                border-radius: 15px;
+                                background: #00000098;
+                                Path {
+                                    width: 11px;
+                                    height: 12px;
+                                    x: (parent.width - self.width) / 2 + 1px;
+                                    commands: "M 0 0 L 11 6 L 0 12 Z";
+                                    fill: #ffffff;
+                                    stroke-width: 0px;
+                                }
+                            }
+                            if f.badge != "": Chip {
+                                width: self.preferred-width;
+                                x: 4px;
+                                y: parent.height - self.height - 4px;
+                                text: "→ " + f.badge;
+                                tone: #000000a0;
+                                solid: true;
+                            }
+                            Rectangle {
+                                border-radius: Theme.r-md;
+                                border-width: 1px;
+                                border-color: pfta.has-hover ? Theme.text.with-alpha(0.35) : transparent;
+                            }
+                            pfta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.open-pending(fi); }
                             }
                             Rectangle {
                                 x: parent.width - self.width - 4px;
