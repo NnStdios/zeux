@@ -242,7 +242,7 @@ export component AccountDialog inherits Glass {
                             text: e;
                             font-size: 30px;
                             horizontal-alignment: center;
-                            overflow: clip;
+                            vertical-alignment: center;
                             height: 40px;
                         }
                     }
@@ -250,7 +250,7 @@ export component AccountDialog inherits Glass {
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: center;
-                    for e in AppState.e2ee-emojis: Text {
+                    for e in AppState.e2ee-emoji-names: Text {
                         width: 70px;
                         text: e;
                         color: Theme.text-muted;
@@ -327,7 +327,8 @@ export component AccountDialog inherits Glass {
         HorizontalLayout {
             spacing: 8px;
             alignment: end;
-            if !root.confirm-out: Button {
+            // not while a verification or a new key is waiting on an answer
+            if !root.confirm-out && (step == "idle" || step == "done" || step == "error"): Button {
                 text: "Sign out";
                 kind: "ghost";
                 clicked => { root.confirm-out = true; }

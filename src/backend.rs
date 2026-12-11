@@ -969,7 +969,11 @@ fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2e
     };
     s.set_e2ee_step(name.into());
     s.set_e2ee_text(text.into());
-    s.set_e2ee_emojis(model(emojis));
+    // "🚀 Rocket" → the symbol for the big row, the name under it
+    let split = |e: &SharedString| e.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_else(|| (e.to_string(), String::new()));
+    let (syms, names): (Vec<SharedString>, Vec<SharedString>) = emojis.iter().map(split).map(|(a, b)| (a.into(), b.into())).unzip();
+    s.set_e2ee_emojis(model(syms));
+    s.set_e2ee_emoji_names(model(names));
 }
 
 /// Opens or saves a file with the system's dialog; "" when cancelled.
