@@ -5,7 +5,7 @@ import { AppState } from "state.slint";
 import { Aurora, XrayFrame, Scrim, SearchField } from "components.slint";
 import { TitleBar, Rail, ProfileMenu } from "shell.slint";
 import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
-import { ChatPanel, MembersPanel } from "chat.slint";
+import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
 import { HomeDashboard } from "home.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
 import { SettingsView } from "settings.slint";
@@ -94,6 +94,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (e.text == Key.Escape) {
+                if (AppState.react-for >= 0) { AppState.react-for = -1; return accept; }
                 if (AppState.show-image) { AppState.show-image = false; return accept; }
                 if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }
                 if (AppState.show-user) { AppState.show-user = false; return accept; }
@@ -351,6 +352,16 @@ export component AppWindow inherits Window {
         if AppState.show-user: UserProfileCard {
             x: (parent.width - self.width) / 2;
             y: max(40px, (parent.height - self.height) / 2 - 20px);
+        }
+        // the reaction picker, by the button that opened it
+        if AppState.react-for >= 0: Scrim {
+            background: transparent;
+            dismiss => { AppState.react-for = -1; }
+        }
+        if AppState.react-for >= 0: EmojiPicker {
+            react-to: AppState.react-for;
+            x: max(8px, min(parent.width - self.width - 8px, AppState.react-x - self.width));
+            y: AppState.react-y + self.height + 8px <= parent.height ? AppState.react-y : max(8px, AppState.react-y - self.height - 46px);
         }
         if AppState.show-image: ImageViewer { }
         Toast {

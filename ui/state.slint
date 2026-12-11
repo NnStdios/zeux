@@ -415,6 +415,15 @@ export global AppState {
     in-out property <int> settings-page: 1;
     in-out property <bool> show-emoji;
     in-out property <int> emoji-category;
+    // reactions you used last, newest first (src/recent.rs); the hover toolbar has the first few
+    in-out property <[string]> recent-reactions: ["👍", "👎", "💀", "😭"];
+    in-out property <[string]> toolbar-reactions: ["👍", "👎", "💀", "😭"];
+    // the reaction picker: for message `react-for` (-1: closed), its corner at (x, y) in the window
+    in-out property <int> react-for: -1;
+    in-out property <length> react-x;
+    in-out property <length> react-y;
+    // the emoji picker's search: matching emoji (names and :shortcodes:)
+    pure callback emoji-search(string) -> [string];
     in-out property <bool> show-gif;
     in-out property <bool> show-switcher;
     in-out property <bool> show-profile-menu;

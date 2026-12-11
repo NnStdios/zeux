@@ -6,6 +6,7 @@ mod backdrop;
 mod backend;
 mod caret;
 mod drafts;
+mod emoji;
 mod features;
 mod fontchain;
 mod fonts;
@@ -14,6 +15,7 @@ pub mod launch;
 mod material;
 mod mock;
 mod prefs;
+mod recent;
 mod splash;
 mod sysfont;
 mod theme;
@@ -59,6 +61,8 @@ struct App {
     themes: Vec<theme::ThemeSpec>,
     fonts: Vec<String>,
     recent_emoji: Vec<SharedString>,
+    /// Reactions used last, newest first (src/recent.rs).
+    recent_reactions: Vec<String>,
     reply: Option<(String, String)>,
     /// unsent text per chat (src/drafts.rs); the open chat's is in AppState.draft
     drafts: std::collections::BTreeMap<String, drafts::Draft>,
@@ -115,6 +119,19 @@ impl App {
 
 fn st(ui: &AppWindow) -> AppState<'_> {
     ui.global::<AppState>()
+}
+
+/// The reaction picker's list and the hover toolbar's first few.
+fn show_reactions(app: &App, s: &AppState) {
+    let all: Vec<SharedString> = app.recent_reactions.iter().map(|r| SharedString::from(r.as_str())).collect();
+    s.set_toolbar_reactions(model(all.iter().take(4).cloned().collect()));
+    s.set_recent_reactions(model(all));
+}
+
+/// A reaction was added: it goes first in the recent ones.
+fn reacted(app: &mut App, ui: &AppWindow, key: &str) {
+    recent::used(&mut app.recent_reactions, key);
+    show_reactions(app, &st(ui));
 }
 
 // ------------------------------------------------------------------ helpers
@@ -692,7 +709,8 @@ pub fn run(launch: Launch) {
     let s = st(&ui);
     s.set_presets(model(themes.iter().map(theme::preview).collect()));
     s.set_accent_swatches(model(mock::accent_swatches()));
-    s.set_emoji_categories(model(mock::emoji_categories()));
+    s.set_emoji_categories(model(emoji::categories()));
+    s.on_emoji_search(|q| model(emoji::search(&q)));
     s.set_recent_emoji(model(["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"].iter().map(|e| mock::emoji(e)).collect()));
     let gifs = if DEMO { mock::gifs() } else { vec![] };
     s.set_gifs(model(gifs.clone()));
@@ -731,6 +749,7 @@ pub fn run(launch: Launch) {
         themes,
         fonts: vec![],
         recent_emoji: vec![],
+        recent_reactions: recent::load(),
         reply: None,
         drafts: drafts::load(),
         chat_key: None,
@@ -743,6 +762,7 @@ pub fn run(launch: Launch) {
     };
     s.set_plugins(ModelRc::from(app.plugins.clone()));
     s.set_store_plugins(ModelRc::from(app.store.clone()));
+    show_reactions(&app, &s);
     APP.with(|a| *a.borrow_mut() = Some(app));
 
     with_app(|app, ui| {
@@ -1497,8 +1517,11 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_toggle_reaction(|mi, ri| {
-        with_app(|app, _| {
+        with_app(|app, ui| {
             let Some(mut m) = app.messages.row_data(mi as usize) else { return };
+            if let Some(r) = m.reactions.row_data(ri as usize).filter(|r| !r.mine) {
+                reacted(app, ui, &r.emoji);
+            }
             if backend::is_real(app) {
                 if let Some(r) = m.reactions.row_data(ri as usize) {
                     backend::react(app, mi as usize, &r.emoji);
@@ -1516,7 +1539,12 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_quick_react(|mi, emoji| {
-        with_app(|app, _| {
+        with_app(|app, ui| {
+            // already yours: the toolbar and the picker take it back, like clicking its chip
+            let mine = app.messages.row_data(mi as usize).is_some_and(|m| m.reactions.iter().any(|r| r.emoji == emoji && r.mine));
+            if !mine {
+                reacted(app, ui, &emoji);
+            }
             if backend::react(app, mi as usize, &emoji) {
                 return;
             }
