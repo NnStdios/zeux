@@ -589,7 +589,7 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
     st.set_player_loading(true);
     st.set_player_buffering(false);
     st.set_player_cached(0.0);
-    st.set_player_audio_only(is_audio(what));
+    st.set_player_audio_only(is_audio(title) || is_audio(what));
     st.set_show_player(true);
     PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads }));
     true

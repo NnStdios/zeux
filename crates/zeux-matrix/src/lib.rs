@@ -516,15 +516,31 @@ impl Account {
                     ev.send(Event::Preview { account: id, url, preview });
                 });
             }
-            AccountCommand::StreamUrl { room, event } => {
+            AccountCommand::StreamUrl { room, event, path } => {
                 let c = self.content_of(&room, &event);
                 let (client, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
                 tokio::spawn(async move {
-                    let (url, header) = match c {
-                        Some(c) => media::stream_url(&client, &c).await.unwrap_or_default(),
-                        None => (String::new(), String::new()),
+                    let Some(c) = c else {
+                        ev.send(Event::StreamUrl { account: id, event, url: String::new(), header: String::new() });
+                        return;
                     };
-                    ev.send(Event::StreamUrl { account: id, event, url, header });
+                    if let Some((url, header)) = media::stream_url(&client, &c).await {
+                        ev.send(Event::StreamUrl { account: id, event, url, header });
+                        return;
+                    }
+                    // encrypted: decrypted into the cache as it comes, played while it does
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    let (ev2, id2) = (ev.clone(), id.clone());
+                    tokio::spawn(async move {
+                        if let Err(e) = media::fetch_progressive(&client, &c, &path, tx).await {
+                            ev2.send(Event::Notice { account: id2, text: format!("Couldn't download it: {}", short_err(&e)) });
+                        }
+                    });
+                    let url = match rx.await {
+                        Ok(part) => format!("appending://{part}"),
+                        Err(_) => String::new(),
+                    };
+                    ev.send(Event::StreamUrl { account: id, event, url, header: String::new() });
                 });
             }
             AccountCommand::Join { .. } | AccountCommand::Logout | AccountCommand::ExportIdentity { .. } | AccountCommand::ImportIdentity { .. } => {}

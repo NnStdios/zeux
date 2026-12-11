@@ -1092,6 +1092,13 @@ fn media_cache_dir() -> Option<std::path::PathBuf> {
     Some(d)
 }
 
+/// Where an attachment is kept once it's fetched (by its event, with its own name).
+fn cache_path(event: &str) -> Option<String> {
+    let name = with_net(|n| n.pics.names.get(event).map(|x| x.0.clone())).flatten().unwrap_or_default();
+    let p = media_cache_dir()?.join(format!("{:08x}-{}", hash(event) as u32, safe_name(&name)));
+    Some(p.to_string_lossy().into_owned())
+}
+
 fn safe_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
     let n = n.trim().trim_start_matches('.').to_string();
@@ -1110,9 +1117,8 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
     let name = with_net(|n| n.pics.names.get(m.id.as_str()).map(|x| x.0.clone())).flatten().unwrap_or_default();
     let name = safe_name(&name);
     let path = if open {
-        let Some(dir) = media_cache_dir() else { return true };
-        let p = dir.join(format!("{:08x}-{name}", hash(m.id.as_str()) as u32));
-        p.to_string_lossy().into_owned()
+        let Some(p) = cache_path(m.id.as_str()) else { return true };
+        p
     } else {
         pick_file(true, &name)
     };
@@ -1149,8 +1155,15 @@ pub fn play_media(app: &mut App, ui: &AppWindow, mi: usize) {
         save_media(app, ui, mi, AfterSave::Open);
         return;
     }
+    let Some(path) = cache_path(m.id.as_str()) else { return };
+    // fetched before: straight from the cache
+    if std::fs::metadata(&path).is_ok_and(|x| x.len() > 0) {
+        crate::player::play_message_file(ui, &path, mi as i32);
+        return;
+    }
     with_net(|n| n.to_play = Some((m.id.to_string(), mi as i32)));
-    account_cmd(&account, AccountCommand::StreamUrl { room, event: m.id.to_string() });
+    toast(ui, "Loading…");
+    account_cmd(&account, AccountCommand::StreamUrl { room, event: m.id.to_string(), path });
 }
 
 /// A fetched attachment onto the clipboard: a picture as a picture (it pastes anywhere),

@@ -344,8 +344,10 @@ pub enum AccountCommand {
     SendFile { room: String, path: String, reply_to: Option<String> },
     /// A link's preview, fetched by the server (Matrix: the homeserver's URL previews).
     Preview { url: String },
-    /// An attachment's address for streaming it (answered with `Event::StreamUrl`).
-    StreamUrl { room: String, event: String },
+    /// An attachment's address for streaming it (answered with `Event::StreamUrl`). An
+    /// encrypted one is fetched into `path` as it downloads, decrypted on the way, and the
+    /// answer comes once there's enough of it to start.
+    StreamUrl { room: String, event: String, path: String },
     E2ee(E2eeAction),
     /// Mumble: save the certificate and key (PEM) to a file.
     ExportIdentity { path: String },

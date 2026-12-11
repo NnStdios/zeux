@@ -9,6 +9,8 @@ license = "MIT OR Apache-2.0"
 zeux-core = { path = "../zeux-core" }
 matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "bundled-sqlite", "rustls-aws-lc-rs", "markdown"] }
 matrix-sdk-ui = { version = "0.20", default-features = false }
+# Its attachment decryptor, for playing an encrypted video while it downloads (already in the tree).
+matrix-sdk-crypto = { version = "0.20", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 futures-util = "0.3"
 serde = { version = "1.0.230", features = ["derive"] }

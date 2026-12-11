@@ -99,6 +99,106 @@ pub async fn stream_url(client: &Client, c: &Content) -> Option<(String, String)
     Some((url, format!("Authorization: Bearer {token}")))
 }
 
+/// Downloads an encrypted attachment into `path`, decrypting it as the bytes come: a player
+/// can read the growing `<path>.part` (its name goes to `ready` once there's 1 MB, or all of
+/// it). The file only becomes `path` when it's whole and its hash matches.
+pub async fn fetch_progressive(client: &Client, c: &Content, path: &str, ready: tokio::sync::oneshot::Sender<String>) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let Some(MediaSource::Encrypted(file)) = source(c) else { return Err("not an encrypted file".into()) };
+    let (server, id) = file.url.parts().map_err(|e| e.to_string())?;
+    let token = client.access_token().ok_or("signed out")?;
+    let base = client.homeserver().as_str().trim_end_matches('/').to_string();
+    let v1_11 = client.server_versions().await.map(|v| v.contains(&matrix_sdk::ruma::api::MatrixVersion::V1_11)).unwrap_or(true);
+    let url = if v1_11 { format!("{base}/_matrix/client/v1/media/download/{server}/{id}") } else { format!("{base}/_matrix/media/v3/download/{server}/{id}") };
+    let mut resp = matrix_sdk::reqwest::Client::new()
+        .get(url)
+        .header("Authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?;
+    let info: matrix_sdk::encryption::MediaEncryptionInfo = (*file).clone().into();
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    let (path, part) = (path.to_string(), format!("{path}.part"));
+    let writer = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        /// The downloaded chunks, as one stream for the decryptor.
+        struct Chunks {
+            rx: std::sync::mpsc::Receiver<Vec<u8>>,
+            cur: Vec<u8>,
+            at: usize,
+        }
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                while self.at >= self.cur.len() {
+                    match self.rx.recv() {
+                        Ok(v) => {
+                            self.cur = v;
+                            self.at = 0;
+                        }
+                        Err(_) => return Ok(0),
+                    }
+                }
+                let n = buf.len().min(self.cur.len() - self.at);
+                buf[..n].copy_from_slice(&self.cur[self.at..self.at + n]);
+                self.at += n;
+                Ok(n)
+            }
+        }
+        let mut src = Chunks { rx, cur: Vec::new(), at: 0 };
+        let mut dec = matrix_sdk_crypto::AttachmentDecryptor::new(&mut src, info).map_err(|e| e.to_string())?;
+        let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 256 << 10];
+        let (mut written, mut ready) = (0usize, Some(ready));
+        loop {
+            let n = match dec.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) => {
+                    drop(out);
+                    let _ = std::fs::remove_file(&part);
+                    // "Hash mismatch": not the file that was sent
+                    return Err(format!("{e}"));
+                }
+            };
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            out.flush().map_err(|e| e.to_string())?;
+            written += n;
+            if written >= 1 << 20 {
+                if let Some(r) = ready.take() {
+                    let _ = r.send(part.clone());
+                }
+            }
+        }
+        drop(out);
+        // whole and checked: the cache keeps it (copied: the player may still have the part open)
+        std::fs::copy(&part, &path).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&part);
+        if let Some(r) = ready.take() {
+            let _ = r.send(path.clone());
+        }
+        Ok(())
+    });
+    loop {
+        match resp.chunk().await {
+            Ok(Some(b)) => {
+                if tx.send(b.to_vec()).is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                drop(tx);
+                let _ = writer.await;
+                return Err(e.to_string());
+            }
+        }
+    }
+    drop(tx);
+    writer.await.map_err(|e| e.to_string())?
+}
+
 /// The file itself.
 fn source(c: &Content) -> Option<MediaSource> {
     Some(match c {
