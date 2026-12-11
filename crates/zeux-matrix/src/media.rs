@@ -281,6 +281,23 @@ pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) ->
     if last.is_empty() { Ok(None) } else { Err(last) }
 }
 
+/// A profile picture or room icon, small: the server's square thumbnail, else the file.
+pub async fn avatar(client: &Client, url: &str) -> Option<Picture> {
+    let uri = matrix_sdk::ruma::OwnedMxcUri::from(url);
+    if !uri.is_valid() {
+        return None;
+    }
+    let src = MediaSource::Plain(uri);
+    let thumb = MediaThumbnailSettings::with_method(matrix_sdk::ruma::media::Method::Crop, UInt::from(96u32), UInt::from(96u32));
+    for format in [MediaFormat::Thumbnail(thumb), MediaFormat::File] {
+        let Ok(bytes) = client.media().get_media_content(&MediaRequestParameters { source: src.clone(), format }, true).await else { continue };
+        if let Ok(Ok(p)) = tokio::task::spawn_blocking(move || zm::decode(&bytes, 128)).await {
+            return Some(p);
+        }
+    }
+    None
+}
+
 /// Downloads the attachment (decrypted) to `path`.
 pub async fn save(client: &Client, c: &Content, path: &str) -> Result<(), String> {
     let src = source(c).ok_or("nothing to save")?;

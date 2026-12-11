@@ -34,6 +34,7 @@ export struct Workspace {
 export struct Server {
     id: string,
     name: string,
+    avatar: string,
     initials: string,
     color: color,
     color2: color,
@@ -100,6 +101,7 @@ export struct RoomCard {
 export struct Message {
     id: string,
     author: string,
+    avatar: string,
     initials: string,
     color: color,
     role-color: color,
@@ -152,6 +154,7 @@ export struct Message {
 
 export struct Member {
     name: string,
+    avatar: string,
     initials: string,
     color: color,
     role-color: color,
@@ -177,6 +180,7 @@ export struct InboxItem {
 
 export struct DmItem {
     name: string,
+    avatar: string,       // see AppState.avatar-of
     initials: string,
     color: color,
     protocol: string,
@@ -398,6 +402,7 @@ export global AppState {
     // a build with the made-up chats (--features demo): their fake extras show too
     in-out property <bool> demo: true;
     in-out property <string> me-initials: "T";
+    in-out property <string> me-avatar;
     in-out property <color> me-color: #8b7bff;
     in-out property <string> me-status: "online";
     in-out property <string> me-handle: "@trowe:matrix.org";
@@ -797,6 +802,10 @@ export global AppState {
     in-out property <int> player-area-w;
     in-out property <int> player-area-h;
     // pause, seek (fraction), seek-by (s), volume (0–150), mute, speed, fullscreen, close
+    // a profile picture or server icon by its address ("account\u{1f}mxc://…"); empty until
+    // fetched. `rev` goes up as pictures arrive, so every avatar looks again.
+    pure callback avatar-of(string, int) -> image;
+    in-out property <int> avatar-rev;
     callback player-cmd(string, float);
     // a key to mpv (text, ctrl, alt, shift); false: mpv has no such key
     callback player-key(string, bool, bool, bool) -> bool;

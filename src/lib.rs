@@ -1909,6 +1909,7 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
+    s.on_avatar_of(|key, _rev| backend::avatar_of(&key));
     s.on_player_cmd(|w, v| player::command(&ui(), &w, v));
     s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));
     s.on_player_mouse(|x, y, w| player::mouse(x, y, &w));

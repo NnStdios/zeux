@@ -126,6 +126,7 @@ fn info(ctx: &Ctx, client: &Client, status: Status, display_name: &str, note: &s
         protocol: "matrix",
         handle: client.user_id().map(|u| u.to_string()).unwrap_or_default(),
         display_name: display_name.to_string(),
+        avatar: String::new(),
         server: client.homeserver().host_str().unwrap_or_default().to_string(),
         status,
         note: note.to_string(),
@@ -162,6 +163,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                     protocol: "matrix",
                     handle: ctx.id.clone(),
                     display_name: String::new(),
+                    avatar: String::new(),
                     server: String::new(),
                     status: Status::Offline(e),
                     note: String::new(),
@@ -221,6 +223,7 @@ struct Account {
     client: Client,
     me: OwnedUserId,
     name: String,
+    avatar: String,
     note: String,
     status: Status,
     open: Option<Open>,
@@ -243,11 +246,13 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None }
     }
 
     fn announce(&self) {
-        self.ctx.send(Event::Account(info(&self.ctx, &self.client, self.status.clone(), &self.name, &self.note)));
+        let mut i = info(&self.ctx, &self.client, self.status.clone(), &self.name, &self.note);
+        i.avatar = self.avatar.clone();
+        self.ctx.send(Event::Account(i));
     }
 
     fn set_status(&mut self, s: Status) {
@@ -288,6 +293,9 @@ impl Account {
             tokio::spawn(async move {
                 if let Ok(Some(n)) = c.account().get_display_name().await {
                     let _ = tx.send(format!("name:{n}"));
+                }
+                if let Ok(Some(u)) = c.account().get_avatar_url().await {
+                    let _ = tx.send(format!("avatar:{u}"));
                 }
             });
         }
@@ -359,6 +367,9 @@ impl Account {
                 Some(msg) = fetched_rx.recv() => {
                     if let Some(n) = msg.strip_prefix("name:") {
                         self.name = n.to_string();
+                        self.announce();
+                    } else if let Some(u) = msg.strip_prefix("avatar:") {
+                        self.avatar = u.to_string();
                         self.announce();
                     } else if msg == "recovered" {
                         self.note = format!("{} · keys recovered", self.note);
@@ -490,6 +501,14 @@ impl Account {
                             text: format!("Couldn't {} the invite: {}", if accept { "accept" } else { "decline" }, short_err(&e.to_string())),
                         }),
                     }
+                });
+            }
+            AccountCommand::Avatar { url } => {
+                let (client, ev, id, sem) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
+                tokio::spawn(async move {
+                    let _turn = sem.acquire().await;
+                    let picture = media::avatar(&client, &url).await;
+                    ev.send(Event::Avatar { account: id, url, picture });
                 });
             }
             AccountCommand::Media { room, event, full, max_side } => {
@@ -874,7 +893,7 @@ impl Account {
                     matrix_sdk::ruma::events::room::power_levels::UserPowerLevel::Int(i) => i64::from(i),
                     _ => 0,
                 };
-                (pl, MemberInfo { id: m.user_id().to_string(), name: m.name().to_string(), admin: pl >= 50, presence: String::new(), status: String::new() })
+                (pl, MemberInfo { id: m.user_id().to_string(), name: m.name().to_string(), avatar: m.avatar_url().map(|u| u.to_string()).unwrap_or_default(), admin: pl >= 50, presence: String::new(), status: String::new() })
             })
             .collect();
         // presence, as the server last sent it (some servers don't send any)
@@ -1057,6 +1076,10 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
         },
         sender_id: e.sender().to_string(),
         sender: sender.clone(),
+        sender_avatar: match e.sender_profile() {
+            TimelineDetails::Ready(p) => p.avatar_url.as_ref().map(|u| u.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        },
         ts_ms: u64::from(e.timestamp().0),
         own: e.is_own(),
         mentions_me: e.is_highlighted(),
@@ -1186,6 +1209,7 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
 struct RoomRow {
     id: OwnedRoomId,
     name: String,
+    avatar: String,
     topic: String,
     unread: bool,
     mentions: u32,
@@ -1247,10 +1271,21 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         let unread = !muted && (counts.notification_count > 0 || room.num_unread_messages() > 0 || room.is_marked_unread());
         let mentions = counts.highlight_count as u32;
         if room.is_direct().await.unwrap_or(false) && !room.is_space() {
-            let user = room.direct_targets().into_iter().next().map(|u| u.to_string()).unwrap_or_default();
+            let target = room.direct_targets().into_iter().next();
+            let user = target.as_ref().map(|u| u.to_string()).unwrap_or_default();
+            // the room's own picture, else the other person's
+            let mut avatar = room.avatar_url().map(|u| u.to_string()).unwrap_or_default();
+            if avatar.is_empty() {
+                if let Some(uid) = target.as_ref().and_then(|t| t.as_user_id()) {
+                    if let Ok(Some(m)) = room.get_member_no_sync(uid).await {
+                        avatar = m.avatar_url().map(|u| u.to_string()).unwrap_or_default();
+                    }
+                }
+            }
             dms.push(DmInfo {
                 room: room.room_id().to_string(),
                 name,
+                avatar,
                 user,
                 preview: String::new(),
                 ts_ms: room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0),
@@ -1267,6 +1302,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
             RoomRow {
                 id: room.room_id().to_owned(),
                 name,
+                avatar: room.avatar_url().map(|u| u.to_string()).unwrap_or_default(),
                 topic: room.topic().unwrap_or_default(),
                 unread,
                 mentions,
@@ -1356,6 +1392,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         servers.push(ServerInfo {
             id: top.id.to_string(),
             name: top.name.clone(),
+            avatar: top.avatar.clone(),
             meta: format!("Space · {n} room{}", if n == 1 { "" } else { "s" }),
             topic: top.topic.clone(),
             channels,
@@ -1369,6 +1406,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         servers.push(ServerInfo {
             id: "other".into(),
             name: "Other rooms".into(),
+            avatar: String::new(),
             meta: format!("{n} room{} outside a space", if n == 1 { "" } else { "s" }),
             topic: String::new(),
             channels: loose.into_iter().map(|r| text(r, 0)).collect(),

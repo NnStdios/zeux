@@ -303,6 +303,13 @@ component ServerButton inherits Rectangle {
             horizontal-alignment: center;
             vertical-alignment: center;
         }
+        // the server's own icon, once fetched
+        if server.avatar != "": Image {
+            width: parent.width;
+            height: parent.height;
+            source: AppState.avatar-of(server.avatar, AppState.avatar-rev);
+            image-fit: cover;
+        }
     }
     if show-protocol: Rectangle {
         x: parent.width - self.width + 4px;

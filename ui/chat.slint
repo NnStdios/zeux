@@ -129,6 +129,7 @@ component MessageRow inherits Rectangle {
                         size: 40px;
                         initials: m.initials;
                         tone: m.color;
+                        url: m.avatar;
                     }
                     if !m.grouped: TouchArea {
                         x: 0;
@@ -861,6 +862,7 @@ component MemberRow inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     initials: mem.initials;
                     tone: mem.color;
+                    url: mem.avatar;
                     status: mem.status;
                     ring: Theme.popup;
                 }

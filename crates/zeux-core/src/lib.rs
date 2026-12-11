@@ -37,6 +37,8 @@ pub struct AccountInfo {
     /// `@user:server` on Matrix, the user name on Mumble.
     pub handle: String,
     pub display_name: String,
+    /// The account's own picture (Matrix: an mxc:// URI), if it has one.
+    pub avatar: String,
     /// Homeserver or `host:port`.
     pub server: String,
     pub status: Status,
@@ -92,6 +94,8 @@ pub struct ChannelInfo {
 pub struct ServerInfo {
     pub id: String,
     pub name: String,
+    /// Its icon's address (Matrix: an mxc:// URI; fetch with `AccountCommand::Avatar`).
+    pub avatar: String,
     /// "Space · 14 rooms", "mumble://host · 9 online".
     pub meta: String,
     /// What it's about (a space's topic, a Mumble server's welcome text).
@@ -106,6 +110,8 @@ pub struct DmInfo {
     /// The room (Matrix) the conversation lives in.
     pub room: String,
     pub name: String,
+    /// The other person's picture (an mxc:// URI), if they have one.
+    pub avatar: String,
     pub user: String,
     pub preview: String,
     pub ts_ms: u64,
@@ -175,6 +181,8 @@ pub struct MessageInfo {
     pub id: String,
     pub sender_id: String,
     pub sender: String,
+    /// The sender's picture (an mxc:// URI), if known.
+    pub sender_avatar: String,
     pub ts_ms: u64,
     pub text: String,
     pub kind: MsgKind,
@@ -231,6 +239,7 @@ pub fn first_link(text: &str) -> Option<String> {
 pub struct MemberInfo {
     pub id: String,
     pub name: String,
+    pub avatar: String,
     pub admin: bool,
     /// "online", "idle", "offline", or "" when the server doesn't say
     pub presence: String,
@@ -265,6 +274,8 @@ pub enum Event {
     /// The picture of a message's attachment (`full`: the whole image, for the viewer; else
     /// the size the timeline shows). `None`: it couldn't be had (`error` says why).
     Media { account: String, event: String, full: bool, picture: Option<media::Picture>, animation: Option<media::Animation>, error: String },
+    /// A picture asked for with `AccountCommand::Avatar` (`None`: there's none to be had).
+    Avatar { account: String, url: String, picture: Option<media::Picture> },
     /// An attachment was saved to a file or opened (or that failed).
     Saved { account: String, text: String, path: String, then: AfterSave },
     /// A link's preview (`None`: the page has none).
@@ -399,6 +410,8 @@ pub enum AccountCommand {
     AnswerInvite { room: String, accept: bool },
     /// The picture of an event's attachment, at most `max_side` pixels on its longer side.
     Media { room: String, event: String, full: bool, max_side: u32 },
+    /// A profile picture or room icon, small (answered with `Event::Avatar`).
+    Avatar { url: String },
     /// Download an event's attachment to `path` (`open`: then open it with the system's app).
     SaveMedia { room: String, event: String, path: String, then: AfterSave },
     /// Upload a file to a room (as an image, video, audio or file, by what it is).

@@ -206,6 +206,89 @@ impl Pics {
     }
 }
 
+// ------------------------------------------------------------------ avatars
+
+/// Profile pictures and server icons, by `avatar_key`. Read from Slint bindings
+/// (`AppState.avatar-of`), so it lives apart from `Net` and asks for missing ones later.
+#[derive(Default)]
+struct Avatars {
+    pics: HashMap<String, Image>,
+    asked: HashSet<String>,
+    queue: Vec<String>,
+    flushing: bool,
+    bumping: bool,
+}
+
+thread_local! {
+    static AVATARS: std::cell::RefCell<Avatars> = Default::default();
+}
+
+const AVATAR_SEP: char = '\u{1f}';
+
+/// What a row keeps for its picture: the account that can fetch it and the address.
+pub fn avatar_key(account: &str, url: &str) -> SharedString {
+    if url.is_empty() || account.is_empty() {
+        return SharedString::new();
+    }
+    format!("{account}{AVATAR_SEP}{url}").into()
+}
+
+/// The picture for `key`, or an empty image (then it's fetched, once).
+pub fn avatar_of(key: &str) -> Image {
+    if key.is_empty() {
+        return Image::default();
+    }
+    AVATARS.with(|a| {
+        let Ok(mut a) = a.try_borrow_mut() else { return Image::default() };
+        if let Some(i) = a.pics.get(key) {
+            return i.clone();
+        }
+        if a.asked.insert(key.to_string()) {
+            a.queue.push(key.to_string());
+            if !a.flushing {
+                a.flushing = true;
+                // not from inside a binding: the account is asked once this frame is done
+                slint::Timer::single_shot(Duration::ZERO, flush_avatars);
+            }
+        }
+        Image::default()
+    })
+}
+
+fn flush_avatars() {
+    let queue = AVATARS.with(|a| {
+        let mut a = a.borrow_mut();
+        a.flushing = false;
+        std::mem::take(&mut a.queue)
+    });
+    for key in queue {
+        if let Some((account, url)) = key.split_once(AVATAR_SEP) {
+            account_cmd(account, AccountCommand::Avatar { url: url.to_string() });
+        }
+    }
+}
+
+fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::media::Picture>) {
+    let Some(p) = picture else { return };
+    let key = avatar_key(account, url).to_string();
+    let bump = AVATARS.with(|a| {
+        let mut a = a.borrow_mut();
+        a.pics.insert(key, to_image(&p));
+        !std::mem::replace(&mut a.bumping, true)
+    });
+    if bump {
+        // a batch of them redraws once
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(120), move || {
+            AVATARS.with(|a| a.borrow_mut().bumping = false);
+            if let Some(ui) = weak.upgrade() {
+                let s = st(&ui);
+                s.set_avatar_rev(s.get_avatar_rev().wrapping_add(1));
+            }
+        });
+    }
+}
+
 fn to_image(p: &core::media::Picture) -> Image {
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&p.rgba, p.width, p.height);
     Image::from_rgba8(buf)
@@ -464,6 +547,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_new_chat_error(error.into());
             }
             Event::Media { event, full, picture, animation, error, .. } => media_in(app, ui, &event, full, picture, animation, &error),
+            Event::Avatar { account, url, picture } => avatar_in(ui, &account, &url, picture),
             Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
             Event::Saved { text, path, then, .. } => {
                 if !text.is_empty() {
@@ -679,6 +763,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
         server: Server {
             id: format!("{}{SEP}{}", acc.id, si.id).into(),
             name: si.name.clone().into(),
+            avatar: avatar_key(&acc.id, &si.avatar),
             initials: initials(&si.name),
             color: c(c1),
             color2: c(c2),
@@ -750,6 +835,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
             p.dms.push(mock::DmData {
                 item: DmItem {
                     name: d.name.clone().into(),
+                    avatar: avatar_key(&acc.id, &d.avatar),
                     initials: initials(&d.name),
                     color: person_color(&d.user),
                     protocol: acc.protocol.into(),
@@ -819,6 +905,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             s.set_me_name("".into());
             s.set_me_handle("".into());
             s.set_me_initials("?".into());
+            s.set_me_avatar("".into());
             apply_profile(app, ui);
         } else if real {
             // the last account is gone: back to the demo profiles
@@ -886,6 +973,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             s.set_me_initials(initials(&name));
             s.set_me_name(name.into());
         }
+        s.set_me_avatar(avatar_key(&a.id, &a.avatar));
     }
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
@@ -937,7 +1025,7 @@ pub fn start_ok(app: &App) -> bool {
 
 // ------------------------------------------------------------------ messages
 
-fn to_messages(v: &[core::MessageInfo], pics: &mut Pics) -> Vec<Message> {
+fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<Message> {
     let mut out = Vec::with_capacity(v.len());
     let mut last_day = None;
     for m in v {
@@ -945,6 +1033,7 @@ fn to_messages(v: &[core::MessageInfo], pics: &mut Pics) -> Vec<Message> {
         let mut x = Message {
             id: m.id.clone().into(),
             author: m.sender.clone().into(),
+            avatar: avatar_key(account, &m.sender_avatar),
             initials: initials(&m.sender),
             color: person_color(&m.sender_id),
             role_color: Color::from_argb_u8(0, 0, 0, 0),
@@ -1629,7 +1718,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     let on = st(ui).get_link_previews();
     let msgs = with_net(|n| {
         n.pics.links_on = on;
-        to_messages(infos, &mut n.pics)
+        to_messages(account, infos, &mut n.pics)
     })
     .unwrap_or_default();
     let key = (account.to_string(), room.to_string());
@@ -1740,6 +1829,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
             };
             Member {
                 name: m.name.clone().into(),
+                avatar: avatar_key(account, &m.avatar),
                 initials: initials(&m.name),
                 color: person_color(&m.id),
                 role_color: if m.admin { c(0x56d8f5) } else { Color::from_argb_u8(0, 0, 0, 0) },
@@ -2417,7 +2507,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
         "fake-msg" => {
             let text = v.replace("\\n", "\n");
             let info = core::MessageInfo { id: format!("fake{}", app.messages.row_count()), sender: "tester".into(), sender_id: "@tester:x".into(), ts_ms: core::time::now_ms(), text, ..Default::default() };
-            let m = with_net(|n| to_messages(&[info], &mut n.pics)).unwrap_or_default();
+            let m = with_net(|n| to_messages("", &[info], &mut n.pics)).unwrap_or_default();
             for m in m {
                 app.messages.push(m);
             }

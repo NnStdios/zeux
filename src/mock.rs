@@ -355,6 +355,7 @@ fn members(names: &[&str], admins: &[&str], protocol: &str) -> (Vec<Member>, i32
     let mut out = Vec::new();
     let mk = |p: &Person, section: String| Member {
         name: s(p.name),
+        avatar: s(""),
         initials: p.initials(),
         color: c(p.color),
         role_color: role(p.role),
@@ -402,6 +403,7 @@ fn server(
         server: Server {
             id: s(id),
             name: s(name),
+            avatar: s(""),
             initials: s(initials),
             color: c(c1),
             color2: c(c2),
@@ -627,6 +629,7 @@ pub fn personal_profile() -> ProfileData {
         DmData {
             item: DmItem {
                 name: s(p.name),
+                avatar: s(""),
                 initials: p.initials(),
                 color: c(p.color),
                 protocol: s(protocol),
@@ -731,7 +734,7 @@ pub fn work_profile() -> ProfileData {
     ];
     let f = |n: &str| person(n);
     let dms = vec![DmData {
-        item: DmItem { name: s("stefan"), initials: f("stefan").initials(), color: c(f("stefan").color), protocol: s("matrix"), preview: s("deploy is green ✅"), time: s("15:02"), unread: 1, status: s("online"), account_color: c(0x2dd4bf), muted: false },
+        item: DmItem { name: s("stefan"), avatar: s(""), initials: f("stefan").initials(), color: c(f("stefan").color), protocol: s("matrix"), preview: s("deploy is green ✅"), time: s("15:02"), unread: 1, status: s("online"), account_color: c(0x2dd4bf), muted: false },
         messages: dm_msgs("stefan", &[("stefan", "deploy is green ✅")]),
         account: "@trowe:acme.example".into(),
         account_color: c(0x2dd4bf),

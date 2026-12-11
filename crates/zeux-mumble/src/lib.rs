@@ -390,6 +390,7 @@ impl World {
         let default_channel = channels.iter().position(|c| c.id == self.my_channel().to_string()).unwrap_or(0);
         ServerInfo {
             id: format!("mumble:{}:{}", saved.host, saved.port),
+            avatar: String::new(),
             name: self.channels.get(&0).map(|c| c.name.clone()).filter(|n| !n.is_empty() && n != "Root").unwrap_or_else(|| saved.host.clone()),
             meta: format!("mumble://{}{} · {online} online", saved.host, if saved.port == DEFAULT_PORT { String::new() } else { format!(":{}", saved.port) }),
             topic: html_to_text(&self.welcome).trim().to_string(),
@@ -598,6 +599,7 @@ fn account_info(ctx: &Ctx, s: &Saved, status: Status) -> AccountInfo {
         protocol: "mumble",
         handle: s.user.clone(),
         display_name: s.user.clone(),
+        avatar: String::new(),
         server: if s.port == DEFAULT_PORT || s.port == 0 { s.host.clone() } else { format!("{}:{}", s.host, s.port) },
         status,
         note: if s.fingerprint.is_empty() { "certificate".into() } else { format!("certificate · server {}…", &s.fingerprint[..12.min(s.fingerprint.len())]) },
@@ -1122,6 +1124,7 @@ async fn session(
                     }
                     AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Media { .. }
+                    | AccountCommand::Avatar { .. }
                     | AccountCommand::SaveMedia { .. }
                     | AccountCommand::SendFile { .. }
                     | AccountCommand::Preview { .. }

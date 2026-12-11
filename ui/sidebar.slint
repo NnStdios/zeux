@@ -298,6 +298,7 @@ export component UserPanel inherits Rectangle {
             y: (parent.height - self.height) / 2;
             initials: AppState.me-initials;
             tone: AppState.me-color;
+            url: AppState.me-avatar;
             status: AppState.me-status;
             ring: Theme.popup;
         }
@@ -496,6 +497,7 @@ component DmRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             initials: dm.initials;
             tone: dm.color;
+            url: dm.avatar;
             protocol: dm.protocol;
             ring: Theme.popup;
         }

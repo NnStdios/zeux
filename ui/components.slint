@@ -190,6 +190,9 @@ export component Avatar inherits Rectangle {
     in property <bool> talking: false;
     in property <bool> square: false;
     in property <color> ring: Theme.bg;
+    // the picture's address (AppState.avatar-of); initials until it's here
+    in property <string> url: "";
+    property <image> pic: url == "" ? @image-url("") : AppState.avatar-of(url, AppState.avatar-rev);
     width: size;
     height: size;
 
@@ -211,6 +214,12 @@ export component Avatar inherits Rectangle {
             font-weight: 700;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+        if root.pic.width > 0: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.pic;
+            image-fit: cover;
         }
     }
     if status != "" && protocol == "": Rectangle {
