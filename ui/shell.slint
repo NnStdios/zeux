@@ -284,9 +284,9 @@ component ServerButton inherits Rectangle {
     property <image> shaped: root.has-pic && !root.round ? AppState.icon-shape(server.avatar, AppState.avatar-rev, root.radius / root.width, Theme.icon-pow) : root.pic;
     // the keyboard's ring: the same shape as the icon
     if root.kb: KbRing { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: root.radius + 4px; }
-    // indicator
+    // indicator (in the same place for a smaller icon inside a folder)
     Rectangle {
-        x: -12px;
+        x: -12px - (46px - root.width) / 2;
         y: (parent.height - self.height) / 2;
         width: 4px;
         height: root.selected ? 32px : (ta.has-hover ? 16px : (server.unread ? 8px : 0px));
@@ -294,11 +294,12 @@ component ServerButton inherits Rectangle {
         background: Theme.text;
         animate height { duration: Theme.anim; easing: Motion.ease; }
     }
+    // an open folder is only its icon, on the band behind its servers (no surface of its own)
     IconShape {
         r: root.radius;
-        fill: server.folder ? (ta.has-hover ? Theme.hover-strong : Theme.hover) : root.has-pic ? transparent : @linear-gradient(140deg, server.color 0%, server.color2 100%);
-        stroke: server.folder ? Theme.glass-border : transparent;
-        stroke-width: server.folder ? 1px : 0px;
+        fill: server.folder ? (server.open ? transparent : ta.has-hover ? Theme.hover-strong : Theme.hover) : root.has-pic ? transparent : @linear-gradient(140deg, server.color 0%, server.color2 100%);
+        stroke: server.folder && !server.open ? Theme.glass-border : transparent;
+        stroke-width: server.folder && !server.open ? 1px : 0px;
     }
     // a folder: four of its servers small, or (open) a folder
     if server.folder && server.open: Image {
@@ -339,7 +340,7 @@ component ServerButton inherits Rectangle {
         if !root.has-pic: Text {
             text: server.initials;
             color: #ffffff;
-            font-size: 15px;
+            font-size: 15px * root.width / 46px;
             font-weight: 750;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -538,17 +539,17 @@ export component Rail inherits Glass {
                         Rectangle {
                             width: 46px;
                             height: 46px;
-                            // an open folder's band, behind it and its servers
+                            // an open folder's band, behind it and its servers: as wide as the
+                            // other icons (its servers are drawn a little smaller inside it)
                             if (s.folder && s.open) || s.in-folder: Rectangle {
-                                x: -6px;
-                                y: s.folder ? -6px : 0px;
-                                width: 58px;
-                                height: s.folder ? 62px : (s.folder-end ? 52px : 56px);
+                                y: 0px;
+                                width: 46px;
+                                height: s.folder-end ? 46px : 56px;
                                 background: Theme.hover;
-                                border-top-left-radius: s.folder ? Theme.icon-radius(58px) : 0px;
-                                border-top-right-radius: s.folder ? Theme.icon-radius(58px) : 0px;
-                                border-bottom-left-radius: s.folder-end ? Theme.icon-radius(58px) : 0px;
-                                border-bottom-right-radius: s.folder-end ? Theme.icon-radius(58px) : 0px;
+                                border-top-left-radius: s.folder ? Theme.icon-radius(46px) : 0px;
+                                border-top-right-radius: s.folder ? Theme.icon-radius(46px) : 0px;
+                                border-bottom-left-radius: s.folder-end ? Theme.icon-radius(46px) : 0px;
+                                border-bottom-right-radius: s.folder-end ? Theme.icon-radius(46px) : 0px;
                             }
                             if parent.line-above: Rectangle {
                                 x: -4px;
@@ -576,6 +577,8 @@ export component Rail inherits Glass {
                                 border-color: Theme.accent;
                             }
                         ServerButton {
+                            width: s.in-folder ? 38px : 46px;
+                            height: self.width;
                             index: i;
                             server: s;
                             selected: !root.home && i == AppState.active-server;
