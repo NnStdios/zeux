@@ -920,6 +920,11 @@ impl Account {
             if let Some(o) = &self.open {
                 let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
                 self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: room.to_string(), messages: o.shown.clone(), at_start });
+                // looked at again: what came in meanwhile is read now
+                if let Some(r) = self.client.get_room(&o.room) {
+                    let t = o.timeline.clone();
+                    tokio::spawn(async move { read_up(&t, &r).await });
+                }
             }
             return;
         }
@@ -944,7 +949,7 @@ impl Account {
             if n < 40 {
                 let _ = timeline.paginate_backwards(60).await;
             }
-            let _ = timeline.mark_as_read(receipt_type()).await;
+            read_up(&timeline, &r).await;
         });
     }
 
@@ -1457,6 +1462,14 @@ async fn push_presence(client: Client, p: zeux_core::Presence) {
     // invisible: no status either (it would show while you look offline)
     req.status_msg = (!p.status.trim().is_empty() && p.state != "invisible").then(|| p.status.trim().to_string());
     let _ = client.send(req).await;
+}
+
+/// An opened room is read: the timeline's receipt (it skips events already read), then the
+/// read marker and receipt on the room's latest event, whatever kind it is, and the "marked
+/// unread" flag another client may have set goes.
+async fn read_up(t: &Timeline, r: &Room) {
+    let _ = t.mark_as_read(receipt_type()).await;
+    mark_read(r).await;
 }
 
 /// Sends a read receipt (and moves the read marker) to a room's latest event.

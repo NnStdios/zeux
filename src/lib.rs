@@ -437,7 +437,10 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
         if let Some(pos) = features::rail_pos(app) {
             app.servers.set_row_data(pos, srv);
         }
+        // read: it leaves the inbox
+        app.profiles[p].inbox.retain(|(_, t)| !matches!(*t, mock::Target::Channel { ws: w, server: s, channel: c } if (w, s, c) == (ws, sv, real)));
         refresh_workspaces(app, ui);
+        features::refresh_home(app, ui);
     }
     refresh_channels(app, ui);
     // a real account's room: its messages come from the backend
@@ -480,7 +483,9 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     let key = format!("{}/dm/{}/{}", app.prof().profile.name, app.prof().dms[i].account, app.prof().dms[i].item.name);
     switch_draft(app, ui, key);
     let d = &mut app.profiles[app.p].dms[i];
+    let was_unread = d.item.unread > 0 || d.mentions > 0;
     d.item.unread = 0;
+    d.mentions = 0;
     s.set_channel_name(d.item.name.clone());
     s.set_channel_kind("dm".into());
     s.set_channel_topic(format!("Direct message · {}", d.account).into());
@@ -489,6 +494,12 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_server_account_color(d.account_color);
     s.set_typing("".into());
     let msgs = d.messages.clone();
+    if was_unread {
+        // read: it leaves the inbox
+        app.profiles[app.p].inbox.retain(|(_, t)| *t != mock::Target::Dm(i));
+        refresh_workspaces(app, ui);
+        features::refresh_home(app, ui);
+    }
     features::refresh_dms(app, ui);
     set_messages(app, ui, msgs);
     backend::open_dm(app, ui);

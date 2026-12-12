@@ -739,8 +739,20 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     None => s.set_show_add_account(false),
                 }
             }
-            Event::Servers { account, servers, dms } => {
+            Event::Servers { account, mut servers, mut dms } => {
                 with_net(|n| {
+                    // the chat on screen is read, whatever the server's count says (its receipt
+                    // may still be on the way)
+                    if let Some((_, room)) = n.open.as_ref().filter(|(a, _)| *a == account) {
+                        for ch in servers.iter_mut().flat_map(|s| s.channels.iter_mut()).filter(|c| c.id == *room) {
+                            ch.unread = false;
+                            ch.mentions = 0;
+                        }
+                        for d in dms.iter_mut().filter(|d| d.room == *room) {
+                            d.unread = 0;
+                            d.mentions = 0;
+                        }
+                    }
                     n.servers.insert(account.clone(), servers);
                     n.dms.insert(account, dms);
                 });
