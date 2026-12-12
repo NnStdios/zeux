@@ -1,164 +1,164 @@
-# Zeux (radno ime)
+# Zeux (working name)
 
-Brz, nativni klijent za **Matrix**, **Mumble** i **Discord** sa pravim multi-account modelom, glassmorphism dizajnom koji se potpuno menja kroz teme, i nativnim screenshare-om bez WebRTC-a.
+A fast, native client for **Matrix**, **Mumble** and **Discord** with a real multi-account model, a glassmorphism design that themes can change completely, and native screenshare without WebRTC.
 
-> **Status: UI/UX prototip.** Sve je mock: nema mreže ni backend-a. Podaci su u `src/mock.rs` i pokazuju tačan oblik onoga što UI očekuje od backend-a.
+> **Status: UI/UX prototype.** Everything is mock: there is no network and no backend. The data lives in `src/mock.rs` and shows the exact shape of what the UI expects from the backend.
 
-Kompletan plan (UX, arhitektura, istraživanje screenshare-a, Discord „low-risk“, pluginovi, roadmap): **[docs/PLAN.md](docs/PLAN.md)**.
+The full plan (UX, architecture, screenshare research, Discord "low-risk", plugins, roadmap): **[docs/PLAN.md](docs/PLAN.md)**.
 
-## Pokretanje
+## Running
 
-Potreban je Rust (stable, https://rustup.rs).
+You need Rust (stable, https://rustup.rs).
 
 **Windows**
 ```powershell
 cargo run --release
 ```
-Za pakovanje u `dist\zeux-windows\` (`zeux.exe`, `zeux_ui.dll`, teme i font): `scripts\build-windows.ps1`.
+To package into `dist\zeux-windows\` (`zeux.exe`, `zeux_ui.dll`, themes and font): `scripts\build-windows.ps1`.
 
-**Font**: podrazumevani font je Maple Mono, izgrađen iz submodula `fonts/maple-font` (fork sa podešavanjima u njegovom `config.json`). `git submodule update --init --depth 1`, pa `scripts\build-font.ps1` (ili `scripts/build-font.sh` na Linuxu; `-Cjk` / `--cjk` dodaje kineske glifove, fajlovi su tada mnogo veći). Treba Python 3.10+ (ili `uv`); paketi za build idu u `fonts/.venv`. Rezultat je `fonts/bundled/` (TTF-ovi, licenca i `family.txt`), koji build skripte kopiraju u `fonts/` pored programa. Fontovi se ne ugrađuju u binary: Zeux ih pri startu prijavi Slint-u (`SLINT_FONT_PATH`, `src/fonts.rs`). Bez tog foldera radi sa sistemskim fontovima kao ranije. Na Windowsu `zeux.exe` i `zeux_ui.dll` moraju biti u istom folderu (vidi „Brz start“).
+**Font**: the default font is Maple Mono, built from the `fonts/maple-font` submodule (a fork with the settings in its `config.json`). `git submodule update --init --depth 1`, then `scripts\build-font.ps1` (or `scripts/build-font.sh` on Linux; `-Cjk` / `--cjk` adds Chinese glyphs, and the files are then much larger). It needs Python 3.10+ (or `uv`); the build packages go into `fonts/.venv`. The result is `fonts/bundled/` (the TTFs, the licence and `family.txt`), which the build scripts copy into `fonts/` next to the program. The fonts are not embedded in the binary: Zeux registers them with Slint at startup (`SLINT_FONT_PATH`, `src/fonts.rs`). Without that folder it runs with the system fonts as before. On Windows, `zeux.exe` and `zeux_ui.dll` must be in the same folder (see "Fast start").
 
-**Linux**, sa Windowsa (za slanje nekome): potrebni su `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) u PATH-u i python.
+**Linux**, from Windows (to send to someone): you need `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) on the PATH, and python.
 ```powershell
-scripts\build-linux.ps1         # pravi dist\zeux-linux-x86_64.tar.gz
+scripts\build-linux.ps1         # makes dist\zeux-linux-x86_64.tar.gz
 ```
-Arhiva sadrži jedan binary `zeux`, teme i README. Radi na glibc 2.31+ (Ubuntu 20.04, Debian 11, Fedora 32 i novije), na Waylandu i na X11. Ne traži `-dev` pakete ni instalaciju: OpenGL/EGL, Wayland, X11, xkbcommon i fontconfig učitava pri pokretanju. Linker je `zig cc` preko `scripts/zig/zigcc.py`.
+The archive holds a single `zeux` binary, the themes and the README. It runs on glibc 2.31+ (Ubuntu 20.04, Debian 11, Fedora 32 and newer), on Wayland and on X11. It needs no `-dev` packages and no installation: it loads OpenGL/EGL, Wayland, X11, xkbcommon and fontconfig at startup. The linker is `zig cc` through `scripts/zig/zigcc.py`.
 
-Na samom Linuxu: `./scripts/build-linux.sh` (builduje u `dist/zeux-linux/`).
+On Linux itself: `./scripts/build-linux.sh` (builds into `dist/zeux-linux/`).
 
-**CI:** `.github/workflows/build.yml` builduje Windows `.exe` i Linux binary na svaki push i stavlja ih kao artifakte.
+**CI:** `.github/workflows/build.yml` builds the Windows `.exe` and the Linux binary on every push and uploads them as artifacts.
 
-Za brže iteracije tokom razvoja koristi `cargo run --profile fastrel` (bez LTO-a).
+For faster iteration during development, use `cargo run --profile fastrel` (no LTO).
 
-## Šta možeš da probaš u prototipu
+## What you can try in the prototype
 
-| Gde | Šta |
+| Where | What |
 |---|---|
-| Rail levo | **Home** i workspace-ovi po protokolu (Matrix, Mumble, Discord) sa badge-ovima. Ispod su serveri aktivnog workspace-a, a u Home-u pinovani favoriti sa protokol-oznakom. |
-| Title bar | Prebacivanje **app profila** (Personal ↔ Work) menja ceo skup naloga. Tu je i pretraga (`Ctrl+P`). |
-| Kanali | Klik na tekst kanal ga otvara (prvi put uz skeleton „async“ učitavanje, posle trenutno iz keša). Klik na voice kanal te ubacuje u voice. Kategorije se skupljaju. |
-| Chat | Slanje poruke (Enter), reakcije (klik), quick-react i reply na hover, emoji picker, GIF picker (šalje GIF), slike, embed-ovi i Zeux Cloud fajlovi. |
-| Mumble | Stablo kanala, ko priča (animirano), mute/deaf. |
-| Voice kartica | **Share** otvara picker za screenshare, a **Go Live** pokreće stream i viewer sa statistikom. Klik na **LIVE** korisnika otvara njegov stream. |
-| Podešavanja | Nalozi i profili (dodavanje naloga), **Izgled** (7 tema, akcent, staklo, providan prozor i jačina tinte, radijus, font size i **lista fontova**), glas i video, **prečice** (vim mod, glatki kursor), pluginovi (toggle i store), o aplikaciji (meri vreme do prvog frejma i pokazuje memoriju uživo: privatnu, kao „Memory“ u Task Manageru, i ukupno u RAM-u). |
+| Rail on the left | **Home** and per-protocol workspaces (Matrix, Mumble, Discord) with badges. Below them are the active workspace's servers, and in Home the pinned favourites with a protocol mark. |
+| Title bar | Switching the **app profile** (Personal ↔ Work) changes the whole set of accounts. Search is there too (`Ctrl+P`). |
+| Channels | Clicking a text channel opens it (the first time with a skeleton "async" load, after that instantly from the cache). Clicking a voice channel puts you in voice. Categories collapse. |
+| Chat | Sending a message (Enter), reactions (click), quick-react and reply on hover, emoji picker, GIF picker (sends a GIF), images, embeds and Zeux Cloud files. |
+| Mumble | Channel tree, who is talking (animated), mute/deaf. |
+| Voice card | **Share** opens the screenshare picker, and **Go Live** starts a stream and a viewer with statistics. Clicking a **LIVE** user opens their stream. |
+| Settings | Accounts and profiles (adding accounts), **Appearance** (7 themes, accent, glass, translucent window and tint strength, radius, font size and the **font list**), voice and video, **shortcuts** (vim mode, smooth cursor), plugins (toggle and store), about (measures the time to first frame and shows memory live: private, like "Memory" in Task Manager, and the total in RAM). |
 
-Prečice: `Ctrl+P` (quick switcher), `Ctrl+,` (podešavanja), `Esc` (zatvara popup), `Shift+Enter` (nov red), `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) (panovi).
+Shortcuts: `Ctrl+P` (quick switcher), `Ctrl+,` (settings), `Esc` (closes a popup), `Shift+Enter` (new line), `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) (panes).
 
-### Providan prozor (Windows 11)
-Podrazumevana tema **Frost** je mirna grafitna, bez jakih prelaza: radijus 20, corner shape 2.5, staklo 5 %, window tint 20 %, xray popoveri bez tinte, font 16. Pozadina prozora je poluprovidna preko sistemskog Acrylic blura (kao na macOS-u), a paneli su staklo preko nje. **Podešavanja → Izgled**: „Translucent window“ i klizač „Window tint“ (koliko boje teme ide preko blura). Potreban je Windows 11 22H2 (build 22621) ili noviji. Na starijem Windowsu i na Linuxu prozor je neproziran, u boji teme. `ZEUX_OPAQUE=1` isključuje providnost.
+### Translucent window (Windows 11)
+The default theme **Frost** is a calm graphite, without strong gradients: radius 20, corner shape 2.5, glass 5 %, window tint 20 %, xray popovers without tint, font 16. The window background is translucent over the system Acrylic blur (as on macOS), and the panels are glass on top of it. **Settings → Appearance**: "Translucent window" and the "Window tint" slider (how much of the theme colour goes over the blur). It needs Windows 11 22H2 (build 22621) or newer. On older Windows and on Linux the window is opaque, in the theme colour. `ZEUX_OPAQUE=1` turns translucency off.
 
-### Vim mod
-**Podešavanja → Keybinds & vim → Vim mode** uključuje modalno kucanje u polju za poruku (više redova; `Shift+Enter` je nov red i bez vima). Mod, započeta komanda, `recording @a` i `:` komandna linija stoje u statusnoj liniji ispod polja, ne u njemu.
-- Kretanje, operatori (`d c y g~ gu gU > <`), tekst-objekti (`iw a" i( ip`...), brojevi, registri (`"a`, `"A`, `"+` = clipboard), `.` ponavljanje, `u` / `Ctrl+R`, `Ctrl+A/X`.
-- **Visual block** (`Ctrl+V`): `d x y c I A r ~ u U p o O $` nad blokom; `I`, `A` i `c` upišu isti tekst u svaki red bloka (`A` dopuni kraće redove razmacima). Blok crta aplikacija preko polja. **Replace** mod: `R`.
-- **Clipboard kao u terminalu**: sa vimom `Ctrl+Shift+C` kopira označeno, `Ctrl+Shift+V` nalepi (u insertu na kursor, u normalu ispred kursora, u visualu preko označenog, u `:` liniji u nju). `Ctrl+V` je visual block, a u insertu ubacuje sledeći taster doslovno (kao u vimu).
-- **`:s` pregled uživo** (kao Neovim-ov `inccommand`): dok kucaš `:%s/d`, označeno je ono što obrazac pogađa; posle druge `/` tekst već izgleda kako će izgledati (pogoci nestanu, pa se pojavljuje zamena, označena), a `/g` menja sve u redu umesto samo prvog. Esc vraća tekst, Enter ga primenjuje.
-- **Vim obrasci** (`src/vimre.rs`, prevode se u `regex`): `/`, `?`, `n`, `N` i `:s` rade sa pravim vim obrascima: `\v \m \M \V`, `\c \C`, `\( \)` i `\1`…, `\| \+ \? \= \{n,m} \{-}`, `\< \>`, `\zs \ze`, klase (`\d \w \s \a`…), `[...]`, i **`\%V`** (samo unutar poslednjeg visual izbora, i bloka: `:'<,'>s/\%Va/d/g`). Zamena: `&`, `\0`–`\9`, `\n \r \t`, `\u \l \U \L \e`. `ignorecase` i `smartcase`, i zastavice `i` / `I`. Loš obrazac javi grešku (npr. `E54`) i ne menja ništa.
-- **`:` iz visual moda** ostavlja označeno (kao Neovim) i dodaje `'<,'>`; kursor prelazi u komandnu liniju ispod polja i trepće tamo, a ne preko teksta. Oznake ostaju i kad prozor izgubi fokus.
-- `dd` na praznom redu ne dira registre ni clipboard (`p` posle toga i dalje lepi poslednji pravi tekst); u imenovani registar (`"add`) ide normalno.
-- **Makroi**: `qa ... q`, `@a`, `@@`. Snimljeni makroi se odmah pamte i vide u **Keybinds & vim → Macros**, gde mogu da se menjaju, dodaju i brišu.
-- **Pretraga u tekstu**: `/ ? n N * #`.
-- **`:` komande**: `:s/a/b/g`, `:d`, `:y`, `:j`, `:norm`, `:sort`, `:m`, `:t`, `:noh`, `:reg`, `:set`, `:let`, `:map` porodica, `:w` (šalje), `:q`... i komande aplikacije: `:e ime` (otvori sobu/osobu), `:theme ime`, `:settings`, `:search tekst`, `:reply`, `:mute`, `:deafen`, `:me`, `:profile ime`, `:filter matrix`, `:set titlebar=system`.
-- **Tvoj vim/nvim config** (opciono, toggle „Use my vim / nvim config“): čita `init.vim` / `init.lua` / `.vimrc` i uzima mapiranja (`map`, `noremap`, `vim.keymap.set`, `nvim_set_keymap`), `mapleader` i nekoliko `set` opcija. Ostalo (pluginovi, autocmd, Lua funkcije) se tiho preskače.
+### Vim mode
+**Settings → Keybinds & vim → Vim mode** turns on modal typing in the message field (multi-line; `Shift+Enter` is a new line without vim too). The mode, a command in progress, `recording @a` and the `:` command line sit in the status line under the field, not in it.
+- Motions, operators (`d c y g~ gu gU > <`), text objects (`iw a" i( ip`...), counts, registers (`"a`, `"A`, `"+` = clipboard), `.` repeat, `u` / `Ctrl+R`, `Ctrl+A/X`.
+- **Visual block** (`Ctrl+V`): `d x y c I A r ~ u U p o O $` on a block; `I`, `A` and `c` write the same text into every line of the block (`A` pads shorter lines with spaces). The app draws the block over the field. **Replace** mode: `R`.
+- **Clipboard like in a terminal**: with vim, `Ctrl+Shift+C` copies the selection, `Ctrl+Shift+V` pastes (in insert at the cursor, in normal before the cursor, in visual over the selection, in the `:` line into it). `Ctrl+V` is visual block, and in insert it inserts the next key literally (as in vim).
+- **`:s` live preview** (like Neovim's `inccommand`): while you type `:%s/d`, what the pattern matches is highlighted; after the second `/` the text already looks the way it will (the matches disappear and the replacement appears, highlighted), and `/g` changes everything on the line instead of only the first. Esc restores the text, Enter applies it.
+- **Vim patterns** (`src/vimre.rs`, translated into `regex`): `/`, `?`, `n`, `N` and `:s` work with real vim patterns: `\v \m \M \V`, `\c \C`, `\( \)` and `\1`…, `\| \+ \? \= \{n,m} \{-}`, `\< \>`, `\zs \ze`, classes (`\d \w \s \a`…), `[...]`, and **`\%V`** (only inside the last visual selection, block too: `:'<,'>s/\%Va/d/g`). Replacement: `&`, `\0`–`\9`, `\n \r \t`, `\u \l \U \L \e`. `ignorecase` and `smartcase`, and the `i` / `I` flags. A bad pattern reports an error (e.g. `E54`) and changes nothing.
+- **`:` from visual mode** keeps the selection (as Neovim does) and adds `'<,'>`; the cursor moves to the command line under the field and blinks there, not over the text. The highlights stay even when the window loses focus.
+- `dd` on an empty line doesn't touch the registers or the clipboard (`p` after it still pastes the last real text); into a named register (`"add`) it goes as usual.
+- **Macros**: `qa ... q`, `@a`, `@@`. Recorded macros are saved right away and show in **Keybinds & vim → Macros**, where they can be edited, added and deleted.
+- **Search in the text**: `/ ? n N * #`.
+- **`:` commands**: `:s/a/b/g`, `:d`, `:y`, `:j`, `:norm`, `:sort`, `:m`, `:t`, `:noh`, `:reg`, `:set`, `:let`, the `:map` family, `:w` (sends), `:q`... and app commands: `:e name` (open a room/person), `:theme name`, `:settings`, `:search text`, `:reply`, `:mute`, `:deafen`, `:me`, `:profile name`, `:filter matrix`, `:set titlebar=system`.
+- **Your vim/nvim config** (optional, toggle "Use my vim / nvim config"): reads `init.vim` / `init.lua` / `.vimrc` and takes the mappings (`map`, `noremap`, `vim.keymap.set`, `nvim_set_keymap`), `mapleader` and a few `set` options. The rest (plugins, autocmd, Lua functions) is quietly skipped.
 
-**Panovi** (kao `Ctrl+W` u vimu): `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) prelazi između raila sa serverima, sidebara, chata, polja za poruku i liste članova. Na railu: `j k` biraju, `Enter` otvara server ili pali filter, `l` nazad. U panelu: `j k gg G Enter`; `/` pretražuje taj panel (chat: pretraga poruka sa `n N`; sidebar i članovi: filter). U chatu `r` reply, `y` kopira, `o` otvara sliku ili profil, `i` vraća u polje.
+**Panes** (like `Ctrl+W` in vim): `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) moves between the server rail, the sidebar, the chat, the message field and the member list. On the rail: `j k` select, `Enter` opens a server or turns on a filter, `l` goes back. In a panel: `j k gg G Enter`; `/` searches that panel (chat: message search with `n N`; sidebar and members: filter). In the chat, `r` replies, `y` copies, `o` opens an image or a profile, `i` goes back to the field.
 
-### Kursor
-**Podešavanja → Cursor**, sa poljem za probu prikačenim na dnu strane (ostaje vidljivo dok skroluješ, prati kursor kad dodaš redove; sa vimom ima pravi vim: `Esc`, `hjkl`, `w`, `o`…; dugmad za svaki mod i *Demo*, uključen na početku, koji ga šeta po tekstu: koraci po jedan znak, držan taster, skokovi po rečima i redovima, a sa vimom i visual, visual line, block, replace, insert i `:s` pregled; ne uzima tastaturu, a staje čim klikneš ili kucaš u polje):
-- **Oblik po modu**: kucanje (insert), vim normal, visual, replace i komandna linija; line / block / hollow / underline. Pun blok je neproziran, a slovo ispod njega se crta u boji pozadine (kao u Neovide-u).
-- **Izgled**: debljina linije, visina, debljina underline-a, boja (podrazumevano boja teksta, tj. bela na tamnoj temi; akcent, gotove boje ili birač boja sa hex poljem), providnost, zaobljeni uglovi sa radijusom (i razvučen kursor ih prati), glow (prekidač; kad je uključen otvara svoj deo: jačina, veličina, **falloff** kao eksponent, 1 ravnomerno, više drži svetlo uz kursor, manje ga širi, i boja: boja kursora, gotove boje ili birač). Glow prati i razvučen kursor dok se kreće, duž cele putanje. **Treptanje**: brzina, pauza pre treptanja, fade (trepće i pun blok). Dok ide preko teksta, pun blok i dalje pokazuje slovo na koje stiže. Kad drugi prozor ima fokus, kursor ostaje kao obris i ne trepće.
-- **Kretanje** (Neovide-ov model, `src/caret.rs`): svaki ugao kursora je opruga. Uglovi okrenuti ka cilju stižu prvi, zadnji kasne, pa se kursor razvuče u četvorougao i skupi kad stigne (oba zadnja ugla kasne jednako kad ide pravo, kao u Neovide-u). Podešava se **vreme pomeraja u ms** (podrazumevano 100; Neovide ima 150), **trail** (koliko zadnja ivica kasni), bounce, taper i najveća dužina. Kucanje i kratki pomeraji (do dva znaka u redu) podrazumevano traju kao i svaki drugi pomeraj; uz prekidač dobijaju svoje vreme (Neovide: 40 ms, 0 = skok). **Kriva kretanja**: opruge (Neovide) ili ease-out kriva (expo, quart, cubic, sine, linear) koja stiže tačno za zadato vreme. U vim visual modu kursor ostaje vidljiv na svom znaku, a označeno je ostalo.
-- **Efekti** (Neovide VFX): railgun, torpedo, pixie dust (čestice), sonic boom, ripple (prsten gde stane), wireframe; providnost, trajanje, gustina, brzina, uvijanje, spirala.
-- Kad Zeux nije fokusiran prozor, kursor je obris i ne trepće. Kad miruje, ne troši ništa: tajmer radi samo dok se kreće.
-- **Deljenje kursora**: *Copy* stavlja na clipboard Zeux kod samo sa podešavanjima kursora, *Import* ga vraća (iz punog koda uzima samo kursor).
-- Uvoz Cursor Smith (Obsidian) koda, i `2|…` vim preseta sa svih pet modova. Oblik, boje, glow i treptanje prelaze kakvi jesu; klizanje i smear se prevode u kretanje iznad (nije 1:1, ali se slično oseća).
+### Cursor
+**Settings → Cursor**, with a test field pinned to the bottom of the page (it stays visible while you scroll and follows the cursor when you add lines; with vim it has real vim: `Esc`, `hjkl`, `w`, `o`…; buttons for each mode and *Demo*, on at the start, which walks the cursor around the text: one-character steps, a held key, word and line jumps, and with vim also visual, visual line, block, replace, insert and the `:s` preview; it doesn't take the keyboard, and it stops as soon as you click or type in the field):
+- **Shape per mode**: typing (insert), vim normal, visual, replace and the command line; line / block / hollow / underline. A full block is opaque, and the letter under it is drawn in the background colour (as in Neovide).
+- **Look**: line thickness, height, underline thickness, colour (by default the text colour, i.e. white on a dark theme; the accent, preset colours or a colour picker with a hex field), opacity, rounded corners with a radius (a stretched cursor follows them too), glow (a switch; when on it opens its own section: strength, size, **falloff** as an exponent, 1 is even, higher keeps the light close to the cursor, lower spreads it, and colour: the cursor colour, preset colours or a picker). The glow also follows a stretched cursor while it moves, along the whole path. **Blinking**: speed, pause before blinking, fade (a full block blinks too). While it passes over text, a full block still shows the letter it is arriving at. When another window has focus, the cursor stays as an outline and doesn't blink.
+- **Motion** (Neovide's model, `src/caret.rs`): every corner of the cursor is a spring. The corners facing the target arrive first and the trailing ones lag, so the cursor stretches into a quadrilateral and shrinks back when it arrives (both trailing corners lag equally when it moves straight, as in Neovide). You can set the **move time in ms** (100 by default; Neovide has 150), the **trail** (how far the trailing edge lags), bounce, taper and the maximum length. Typing and short moves (up to two characters on a line) take the same time as any other move by default; with a switch they get their own time (Neovide: 40 ms, 0 = jump). **Motion curve**: springs (Neovide) or an ease-out curve (expo, quart, cubic, sine, linear) that arrives exactly in the set time. In vim visual mode the cursor stays visible on its character, and the rest is highlighted.
+- **Effects** (Neovide VFX): railgun, torpedo, pixie dust (particles), sonic boom, ripple (a ring where it stops), wireframe; opacity, duration, density, speed, curl, spiral.
+- When Zeux isn't the focused window, the cursor is an outline and doesn't blink. When it is still, it costs nothing: the timer only runs while it moves.
+- **Sharing the cursor**: *Copy* puts a Zeux code with only the cursor settings on the clipboard, *Import* brings it back (from a full code it takes only the cursor).
+- Importing Cursor Smith (Obsidian) codes, and `2|…` vim presets with all five modes. Shape, colours, glow and blinking carry over as they are; gliding and smear are translated into the motion above (not 1:1, but it feels similar).
 
-### Podešavanja
-- Strane su podeljene u delove koji se otvaraju i zatvaraju (prvi je otvoren; otvaranje jednog ne zatvara ostale).
-- Pored imena podešavanja koje nije na podrazumevanoj vrednosti stoji mala strelica ↺ koja ga vraća (kod teme: na vrednost teme).
-- Klizači: dok vučeš, vrednost ostaje ispod dugmeta. Ako pustiš dok guraš preko kraja, opseg klizača se proširi za pola (do tvrde granice); polje pored prima bilo koji broj.
-- Glow i efekti kursora se crtaju van polja koje skroluje (poruka, polje za probu), pa ih ivica polja ne seče.
-- **Fontovi**: od fontova uz aplikaciju Slint-u se daju samo težine koje UI koristi (Regular, SemiBold, Bold, ExtraBold; oko 10 MB umesto 29, jer ih Slint drži cele u memoriji). Sistemski fontovi za pretragu dolaze iz Slint-ove liste (samo imena), bez posebnog skeniranja svih fajlova. Snimak prozora iza Settings-a se pušta čim se zatvore.
-- **Fontovi**: lista po redu; koristi se prvi koji je instaliran, a „System font“ (font desktopa, prati promene) je jedna stavka liste. Podrazumevano: Maple Mono NFP (uz aplikaciju), pa sistemski. Jedna pretraga sa filterima po izvoru (System, Bundled, Google; Google za sada samo popularni, bez preuzimanja). Slova kojih nema u fontu i dalje dolaze iz sistemskog fallbacka.
+### Settings
+- Pages are split into sections that open and close (the first is open; opening one doesn't close the others).
+- Next to the name of a setting that isn't at its default value is a small ↺ arrow that resets it (for a theme: to the theme's value).
+- Sliders: while you drag, the value stays under the handle. If you let go while pushing past the end, the slider's range grows by half (up to a hard limit); the field next to it takes any number.
+- The cursor's glow and effects are drawn outside the field that scrolls (the message, the test field), so the field's edge doesn't clip them.
+- **Fonts**: of the fonts that come with the app, only the weights the UI uses are given to Slint (Regular, SemiBold, Bold, ExtraBold; about 10 MB instead of 29, because Slint keeps them whole in memory). The system fonts for search come from Slint's list (names only), without a separate scan of all files. The snapshot of the window behind Settings is released as soon as they close.
+- **Fonts**: an ordered list; the first one that is installed is used, and "System font" (the desktop font, which follows changes) is one entry in the list. By default: Maple Mono NFP (bundled with the app), then the system one. One search with filters by source (System, Bundled, Google; Google for now only the popular ones, without downloading). Letters the font lacks still come from the system fallback.
 
-### Profili, slike, filteri, deljenje podešavanja
-- Klik na avatar ili ime otvara meni: Profile, Message, Mention, Copy name i **jačina glasa te osobe** (0–200 %, mute). Desni klik na osobu otvara isti meni svuda: chat, lista članova, voice, lista DM-ova.
-- Klik na sliku otvara pregled: točkić zumira, prevlačenje pomera, dupli klik 1:1, `+ - 0 1`, `Ctrl+C` kopira, `Ctrl+S` čuva u `Pictures\Zeux`.
-- Protokol dugmad na railu su **filteri** (toggle, više odjednom). Otvaranje sobe ih ne menja; rail uvek pokazuje sve servere, a filter ih samo sužava.
-- **Share settings**: tema, kursor, vim + makroi i raspored kao jedan kod (`ZEUX1....`), sa izborom šta ide u kod.
-- **Izgled → Title bar**: Zeux (svoj) ili System (sistemski okvir), na svim platformama. Prevlačenje prozora za title bar može da se isključi (za tiling WM).
-- **Font**: podrazumevano ugrađeni Maple Mono (i za UI i za kod). **Izgled → Font → Use the system font** umesto njega prati font sistema i njegove promene (Windows, KDE, GNOME, fontconfig); lista fontova ga drži na vrhu.
-- Kratak chat stoji pri dnu, uz polje za poruku.
+### Profiles, images, filters, sharing settings
+- Clicking an avatar or a name opens a menu: Profile, Message, Mention, Copy name and **that person's voice volume** (0–200 %, mute). Right-clicking a person opens the same menu everywhere: chat, member list, voice, DM list.
+- Clicking an image opens a preview: the wheel zooms, dragging pans, a double click is 1:1, `+ - 0 1`, `Ctrl+C` copies, `Ctrl+S` saves to `Pictures\Zeux`.
+- The protocol buttons on the rail are **filters** (toggles, several at once). Opening a room doesn't change them; the rail always shows all servers, and a filter only narrows them.
+- **Share settings**: theme, cursor, vim + macros and layout as one code (`ZEUX1....`), with a choice of what goes into the code.
+- **Appearance → Title bar**: Zeux (its own) or System (the system frame), on all platforms. Dragging the window by the title bar can be turned off (for tiling WMs).
+- **Font**: by default the built-in Maple Mono (for both the UI and code). **Appearance → Font → Use the system font** instead follows the system font and its changes (Windows, KDE, GNOME, fontconfig); the font list keeps it at the top.
+- A short chat sits at the bottom, next to the message field.
 
-**Nacrti po chatu**: ono što je otkucano a nije poslato (i poruka na koju se odgovara) ostaje uz taj kanal ili DM kad pređeš u drugi, i posle zatvaranja aplikacije (`drafts.toml` pored `prefs.toml`, upisuje se par sekundi posle kucanja i pri zatvaranju). Zatvoren baner „Replying to“ više ne šalje odgovor.
+**Drafts per chat**: what was typed but not sent (and the message being replied to) stays with that channel or DM when you switch to another, and after the app is closed (`drafts.toml` next to `prefs.toml`, written a couple of seconds after typing and on close). A closed "Replying to" banner no longer sends a reply.
 
-Sva podešavanja se pamte u `prefs.toml` (`%LOCALAPPDATA%\Zeux`, odnosno `~/.config/zeux`): grupe kao `[caret]` i `[theme]`, vrednosti sa tipom (`true`, `800`, `0.5`, `"block"`) i `version` za buduće izmene formata. Može da se menja rukom dok je Zeux zatvoren (komentari se ne čuvaju kad Zeux ponovo upiše fajl). Upisuje se u nov fajl koji onda zameni stari, pa pad usred upisa ne ostavi pola fajla. Ako fajl nije ispravan TOML, Zeux ga preimenuje u `prefs.toml.broken` i kreće od podrazumevanih. Stari `prefs.txt` se pročita jednom i ostane kao `prefs.txt.old`. Testovi: `cargo test --lib` (vim, prefs, kursor).
+All settings are saved in `prefs.toml` (`%LOCALAPPDATA%\Zeux`, or `~/.config/zeux`): groups such as `[caret]` and `[theme]`, typed values (`true`, `800`, `0.5`, `"block"`) and a `version` for future format changes. It can be edited by hand while Zeux is closed (comments are not kept when Zeux writes the file again). It is written to a new file that then replaces the old one, so a crash in the middle of a write doesn't leave half a file. If the file isn't valid TOML, Zeux renames it to `prefs.toml.broken` and starts from the defaults. An old `prefs.txt` is read once and stays as `prefs.txt.old`. Tests: `cargo test --lib` (vim, prefs, cursor).
 
-### Direktno na određeni ekran (za demo i screenshot-ove)
+### Straight to a given screen (for demos and screenshots)
 ```powershell
 $env:ZEUX_VIEW="home"; cargo run --release
 ```
-Vrednosti (mogu se kombinovati zarezom): `home`, `matrix`, `mumble`, `discord`, `voice`, `stream`, `picker`, `emoji`, `gif`, `switcher`, `add`, `profile`, `settings`, `accounts`, `voicesettings`, `plugins`, `about`, `keybinds`, `cursor`, `share`, `work`, `light`, `opaque`, `vim` (uključi vim i fokusiraj polje za poruku).
+Values (they can be combined with a comma): `home`, `matrix`, `mumble`, `discord`, `voice`, `stream`, `picker`, `emoji`, `gif`, `switcher`, `add`, `profile`, `settings`, `accounts`, `voicesettings`, `plugins`, `about`, `keybinds`, `cursor`, `share`, `work`, `light`, `opaque`, `vim` (turns on vim and focuses the message field).
 
-`ZEUX_BENCH=putanja.txt` upisuje u fajl vreme do prvog frejma živog UI-ja i vreme kad se pojavio start ekran (oba u ms od kreiranja procesa), plus vremensku liniju događaja, pa gasi aplikaciju.
+`ZEUX_BENCH=path.txt` writes to the file the time to the live UI's first frame and the time the start screen appeared (both in ms from process creation), plus a timeline of events, then quits the app.
 
-`ZEUX_MEMTEST=putanja.tsv` prolazi kroz aplikaciju po skripti (prostori, četovi, DM-ovi, Settings i njegove strane) i posle svakog koraka upiše memoriju (Task Manager, committed, working set), pa gasi aplikaciju. Za poređenje buildova i renderera.
-- `ZEUX_MEMSTEPS` daje svoj spisak koraka umesto podrazumevanog, razdvojenih zarezom (ili `;` kad korak ima zarez): `ws:N`, `chat:N`, `dm:N`, `settings:N`, `close`, `idle`, `view:<kao ZEUX_VIEW>`.
-- Ulaz iz same aplikacije (Slint događaji, bez OS fokusa, ništa drugo na ekranu ga ne dobija): `click:x,y`, `down:x,y` i `up:x,y` (pritisak i puštanje posebno, za prevlačenje), `move:x,y` (logički px), `wheel:dy`, `type:tekst`, `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `active` (kao da prozor ima fokus) i `snap:fajl.png` (slika prozora).
-- `ZEUX_MEMSTEP_MS` je razmak između koraka (podrazumevano 1500).
+`ZEUX_MEMTEST=path.tsv` goes through the app by a script (spaces, chats, DMs, Settings and its pages) and after every step writes the memory (Task Manager, committed, working set), then quits the app. For comparing builds and renderers.
+- `ZEUX_MEMSTEPS` gives its own list of steps instead of the default, separated by commas (or `;` when a step has a comma): `ws:N`, `chat:N`, `dm:N`, `settings:N`, `close`, `idle`, `view:<like ZEUX_VIEW>`.
+- Input from inside the app (Slint events, without OS focus, nothing else on the screen gets it): `click:x,y`, `down:x,y` and `up:x,y` (press and release separately, for dragging), `move:x,y` (logical px), `wheel:dy`, `type:text`, `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `active` (as if the window had focus) and `snap:file.png` (a picture of the window).
+- `ZEUX_MEMSTEP_MS` is the gap between steps (1500 by default).
 
-## Brz start
+## Fast start
 
-Na Windowsu GPU drajver troši 0,5–1 s pre nego što bilo koji GPU prozor može da prikaže nešto. Izmereno je na RTX 2080 Ti, i za OpenGL i za Direct3D, čak i za prazan prozor. Zato Zeux prvo prikaže **mali start ekran**:
+On Windows the GPU driver spends 0.5–1 s before any GPU window can show anything. This was measured on an RTX 2080 Ti, for both OpenGL and Direct3D, even for an empty window. So Zeux first shows a **small start screen**:
 
-1. Mali `zeux.exe` (0,2 MB) odmah otvori običan Win32 prozor, bez GPU-a.
-   - Prozor je na mestu i u veličini gde će biti aplikacija, sa istim materijalom (Acrylic blur ili boja teme) i zaobljenim uglovima.
-   - Na njemu je obris aplikacije: title bar, rail, sidebar, chat i members kao stakleni paneli, sa sivim „kostima“ umesto sadržaja i blagim sjajem koji prelazi preko njih.
-2. Tek tada učita UI iz `zeux_ui.dll`. Windows pre pokretanja proverava ceo .exe, a to traje duže što je fajl veći, pa je UI izdvojen u DLL.
-3. Pravi prozor se otvara tačno ispod start ekrana. Kad iscrta prvi frame, dobija fokus, a start ekran nestaje. Paneli se poklapaju, pa izgleda kao da je sadržaj samo stigao.
+1. A small `zeux.exe` (0.2 MB) right away opens a plain Win32 window, without the GPU.
+   - The window is in the place and at the size where the app will be, with the same material (Acrylic blur or the theme colour) and rounded corners.
+   - On it is an outline of the app: title bar, rail, sidebar, chat and members as glass panels, with grey "bones" in place of content and a soft shimmer that passes over them.
+2. Only then does it load the UI from `zeux_ui.dll`. Before starting, Windows checks the whole .exe, and that takes longer the bigger the file is, so the UI is split out into a DLL.
+3. The real window opens exactly under the start screen. When it has drawn its first frame, it gets focus and the start screen disappears. The panels line up, so it looks as if the content just arrived.
 
-Izmereno (release, od kreiranja procesa): start ekran posle **~55 ms**, živi UI posle **0,6–0,85 s**. Bez ovoga je ekran ostajao prazan 0,8–1,15 s.
+Measured (release, from process creation): the start screen after **~55 ms**, the live UI after **0.6–0.85 s**. Without this the screen stayed empty for 0.8–1.15 s.
 
-- Pamte se samo položaj prozora i boje teme (`%LOCALAPPDATA%\Zeux\window.txt`), nikad sadržaj.
-- `ZEUX_NO_SPLASH=1` isključuje start ekran; `ZEUX_SPLASH_ONLY=1` prikazuje samo njega 4 s (za dizajn).
-- Na Linuxu nema start ekrana jer Mesa drajveri obično kreću brzo. Tamo je i dalje jedan binary.
-- `cargo build --release --features skia` uključuje Skia renderer (na Windowsu preko Direct3D-a). U radu je brži (~155 prema ~90 fps pri punom crtanju), start je isti, a binary je oko 10 MB veći.
-- `examples/startup_probe.rs` meri koliko sam drajver troši na prazan prozor, odvojeno od našeg UI-ja.
+- Only the window position and the theme colours are saved (`%LOCALAPPDATA%\Zeux\window.txt`), never any content.
+- `ZEUX_NO_SPLASH=1` turns the start screen off; `ZEUX_SPLASH_ONLY=1` shows only it for 4 s (for design work).
+- On Linux there is no start screen because Mesa drivers usually start fast. There it is still a single binary.
+- `cargo build --release --features skia` turns on the Skia renderer (on Windows through Direct3D). It is faster in use (~155 versus ~90 fps when drawing everything), the start is the same, and the binary is about 10 MB larger.
+- `examples/startup_probe.rs` measures how much the driver alone spends on an empty window, separately from our UI.
 
-## Teme
+## Themes
 
-Ugrađene teme se nalaze u `src/theme.rs`. Svoje teme su `.toml` fajlovi u folderu tema: `%LOCALAPPDATA%\Zeux\themes` (odnosno `~/.config/zeux/themes`), `themes/` pored exe-a ili u trenutnom direktorijumu. Folderi se prate: sačuvaš fajl i tema se odmah primeni, bez restarta. Svi ključevi su opisani u [themes/README.md](themes/README.md) (to se kopira i u folder tema), primer je `themes/aurora-borealis.toml`. **Izgled → Save current as theme file** upiše trenutni izgled sa svim ključevima.
+The built-in themes are in `src/theme.rs`. Your own themes are `.toml` files in a themes folder: `%LOCALAPPDATA%\Zeux\themes` (or `~/.config/zeux/themes`), `themes/` next to the exe, or in the current directory. The folders are watched: save the file and the theme applies right away, without a restart. All keys are described in [themes/README.md](themes/README.md) (that file is also copied into the themes folder), and an example is `themes/aurora-borealis.toml`. **Appearance → Save current as theme file** writes out the current look with all its keys.
 
-**Popoveri** (podešavanja, meniji, kartice) imaju tri stila (`popup_style`): **xray** (podrazumevano, i u Frost-u) pokazuje pozadinu samog prozora, ne aplikaciju; uživo je i ne košta ništa. Na providnom prozoru podešavanja i dodavanje naloga su pravi xray kao u Hyprland-u: kroz njih se vidi zamućen desktop, a aplikacija oko njih ostaje (dok je dijalog otvoren, to je mirna slika aplikacije sa rupom na mestu dijaloga, osvežava se pri promeni teme i veličine prozora). **blur** je zamućen snimak aplikacije (`src/backdrop.rs`, nije uživo; podešava se jačina i broj prolaza), **solid** je sama aplikacija ispod tinte. Tinta (boja i jačina, i 0) se podešava u Izgledu ili u temi. **Boja označenog teksta** je podrazumevano accent (u polju za poruku boja protokola), a u Izgledu (ili `selection` u temi) može biti bilo koja boja sa providnošću. Animacije u celoj aplikaciji koriste ease-out-expo (brz početak, mekano zaustavljanje). **Corner shape** (`rounding_power`, kao u Hyprland-u) menja oblik uglova panela: 2 je krug, više je „squircle“. Klizači u Izgledu i Kursoru imaju polje za broj pored sebe (kao u Blender-u): klizač pokriva uobičajen opseg, a u polje se može upisati i vrednost van njega (Enter primeni, Esc odustane, strelice gore/dole menjaju za korak). Vrednost van opsega ga proširi: klizač tada ide do nje, a ako ga vučeš preko kraja, vrednost raste dalje (do tvrde granice). Prevlačenje mišem više ne skroluje stranu (samo točkić), pa klizač ne „ispadne“ iz ruke.
+**Popovers** (settings, menus, cards) have three styles (`popup_style`): **xray** (the default, also in Frost) shows the background of the window itself, not the app; it is live and costs nothing. On a translucent window, settings and adding an account are real xray as in Hyprland: you see the blurred desktop through them, and the app around them stays (while the dialog is open, that is a still picture of the app with a hole where the dialog is, refreshed when the theme or the window size changes). **blur** is a blurred snapshot of the app (`src/backdrop.rs`, not live; strength and number of passes can be set), **solid** is the app itself under the tint. The tint (colour and strength, 0 included) is set in Appearance or in the theme. The **selected text colour** is the accent by default (in the message field the protocol colour), and in Appearance (or `selection` in the theme) it can be any colour with transparency. Animations across the whole app use ease-out-expo (fast start, soft stop). **Corner shape** (`rounding_power`, as in Hyprland) changes the shape of the panel corners: 2 is a circle, higher is a "squircle". The sliders in Appearance and Cursor have a number field next to them (as in Blender): the slider covers the usual range, and a value outside it can be typed into the field (Enter applies, Esc cancels, the up/down arrows change it by a step). A value outside the range extends it: the slider then goes up to it, and if you drag it past the end, the value keeps growing (up to a hard limit). Dragging with the mouse no longer scrolls the page (only the wheel does), so a slider doesn't "slip out of your hand".
 
-## Struktura
+## Structure
 
 ```
-ui/            Slint UI (kompajlira se u Rust kod u build.rs)
-  theme.slint    tokeni teme (Theme global)
-  state.slint    ugovor UI ↔ backend: strukture + AppState (property-ji i callback-ovi)
+ui/            Slint UI (compiled into Rust code in build.rs)
+  theme.slint    theme tokens (Theme global)
+  state.slint    the UI ↔ backend contract: structs + AppState (properties and callbacks)
   components.slint, shell.slint, sidebar.slint, chat.slint, home.slint,
   stream.slint, settings.slint, overlays.slint, app.slint
-  icons/         SVG ikonice (sopstvene)
+  icons/         SVG icons (our own)
 src/
-  main.rs        pokretač: start ekran, pa učitavanje UI-ja (Windows: zeux_ui.dll)
-  lib.rs         kontroler: navigacija, voice, stream, teme, prozor
-  launch.rs      podaci koje pokretač predaje UI-ju
-  splash.rs      start ekran (Windows, CPU-crtan skelet aplikacije)
-  material.rs    providan prozor: Acrylic blur, tamni naslov, zaobljeni uglovi (Windows 11)
-  vim.rs         vim mod za polje za poruku (+ testovi)
-  prefs.rs       zapamćena podešavanja, share kodovi, Cursor Smith uvoz
-  caret.rs       kretanje i deformacija kursora (opruge, kao Cursor Smith)
-  backdrop.rs    zamagljeni popoveri (snimak prozora + blur)
-  fonts.rs       ugrađeni font (Maple Mono iz fonts/bundled)
-  sysfont.rs     sistemski font i praćenje promena
-  features.rs    filteri, panovi, profili, slike, podešavanja
-  mock.rs        mock podaci (zameniti backend-om)
-  theme.rs       preset-i i učitavanje .toml tema
-  images.rs      proceduralne „slike“, generisane van UI niti
+  main.rs        launcher: start screen, then loading the UI (Windows: zeux_ui.dll)
+  lib.rs         controller: navigation, voice, stream, themes, window
+  launch.rs      data the launcher hands to the UI
+  splash.rs      start screen (Windows, CPU-drawn skeleton of the app)
+  material.rs    translucent window: Acrylic blur, dark title, rounded corners (Windows 11)
+  vim.rs         vim mode for the message field (+ tests)
+  prefs.rs       saved settings, share codes, Cursor Smith import
+  caret.rs       cursor motion and deformation (springs, like Cursor Smith)
+  backdrop.rs    blurred popovers (window snapshot + blur)
+  fonts.rs       built-in font (Maple Mono from fonts/bundled)
+  sysfont.rs     system font and watching for changes
+  features.rs    filters, panes, profiles, images, settings
+  mock.rs        mock data (to be replaced by the backend)
+  theme.rs       presets and loading .toml themes
+  images.rs      procedural "images", generated off the UI thread
 docs/PLAN.md     plan
 ```
 
-## Za backend developera
-- Ne diraj `ui/`. Popuni modele iz `ui/state.slint` (`AppState`) i implementiraj callback-ove (`select-channel`, `send-message`, `join-voice`, `start-stream`…). U `src/lib.rs` se vidi šta koji callback treba da uradi.
-- Sav mrežni rad ide van UI niti, a UI se ažurira preko `slint::invoke_from_event_loop` / `upgrade_in_event_loop`. Primer je učitavanje slika i fontova u `lib.rs`.
+## For the backend developer
+- Don't touch `ui/`. Fill in the models from `ui/state.slint` (`AppState`) and implement the callbacks (`select-channel`, `send-message`, `join-voice`, `start-stream`…). `src/lib.rs` shows what each callback should do.
+- All network work runs off the UI thread, and the UI is updated through `slint::invoke_from_event_loop` / `upgrade_in_event_loop`. Loading images and fonts in `lib.rs` is an example.

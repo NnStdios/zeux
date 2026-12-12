@@ -261,7 +261,7 @@ fn typing_for(server: &str, channel: &str) -> &'static str {
     }
     match (server, channel) {
         ("rust", "general") => "ferris_fan and lifetimes_lena are typing…",
-        ("kafeterija", "opšte") => "ana is typing…",
+        ("kafeterija", "general") => "ana is typing…",
         ("kafana", "Lobby") => "luka is typing…",
         ("gamenight", "general") => "vuk is typing…",
         _ => "",

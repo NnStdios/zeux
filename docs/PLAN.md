@@ -1,165 +1,165 @@
-# Zeux: plan za UI/UX i arhitekturu
+# Zeux: UI/UX and architecture plan
 
-> Radno ime: **Zeux**. Jedan kristal sa više faseta: svaki protokol je jedna faseta, a staklo je ujedno i vizuelni jezik (glassmorphism). Ime je privremeno i menja se na jednom mestu (`Cargo.toml` i naslov u `ui/app.slint`).
+> Working name: **Zeux**. One crystal with many facets: every protocol is a facet, and the glass is also the visual language (glassmorphism). The name is temporary and is changed in one place (`Cargo.toml` and the title in `ui/app.slint`).
 
-Ovaj dokument pokriva:
+This document covers:
 
-1. viziju i principe,
-2. izbor UI tehnologije,
-3. informacionu arhitekturu (profili, nalozi, workspace-ovi, Home),
-4. raspored ekrana i interakcije,
-5. sistem tema,
-6. medije, upload i animirane slike,
-7. protokole (Matrix, Mumble, Discord) i rizik od bana na Discordu,
-8. istraživanje screenshare-a i preporuku,
-9. plugin sistem,
-10. arhitekturu backenda (za onoga ko ga piše),
-11. roadmap.
+1. the vision and principles,
+2. the choice of UI technology,
+3. the information architecture (profiles, accounts, workspaces, Home),
+4. the screen layout and interactions,
+5. the theme system,
+6. media, uploads and animated images,
+7. the protocols (Matrix, Mumble, Discord) and the risk of a Discord ban,
+8. screenshare research and a recommendation,
+9. the plugin system,
+10. the backend architecture (for whoever writes it),
+11. the roadmap.
 
 ---
 
-## 1. Vizija i principi
+## 1. Vision and principles
 
-Jedan nativni klijent za Matrix, Mumble i Discord. Mora biti brži i lepši od Element/Discord/Comet klijenata, sa ozbiljnim multi-account modelom.
+One native client for Matrix, Mumble and Discord. It has to be faster and better looking than the Element/Discord/Comet clients, with a serious multi-account model.
 
-**Nepregovarajući principi**
+**Non-negotiable principles**
 
-| Princip | Šta konkretno znači |
+| Principle | What it means in practice |
 |---|---|
-| **Instant start** | Nešto na ekranu za manje od 50 ms: start ekran sa obrisom aplikacije (vidi deo 10). Živi UI čim GPU drajver dozvoli. Podaci dolaze iz lokalnog keša (poslednji layout, lista soba), a mreža se kači tek posle toga. |
-| **Nula idle rada** | Kad se ništa ne dešava, ne crta se ništa: nema beskonačnih animacija u pozadini i nema polling-a. Animirani GIF-ovi se vrte samo dok su vidljivi. |
-| **Sve async** | UI nit nikada ne čeka mrežu, disk ili dekodiranje. Sve ide kroz kanal ka UI-u i update-i se spajaju u jedan po frejmu. |
-| **Cache-first** | Sve što je ikad prikazano čuva se u lokalnoj SQLite bazi, pa se pri ponovnom otvaranju prikazuje istog momenta. |
-| **Virtualizacija** | Timeline, lista članova i lista soba renderuju samo vidljive redove. 100 000 poruka ne sme da uspori ništa. |
-| **Keyboard-first** | Sve se može uraditi tastaturom: `Ctrl+P` je univerzalni skok, `Ctrl+1..9` menja workspace. |
-| **Sve je tema** | Nijedna boja, radijus ni font nisu hardkodirani u komponentama. Sve se čita iz `Theme` tokena. |
+| **Instant start** | Something on screen in under 50 ms: a start screen with an outline of the app (see section 10). The live UI as soon as the GPU driver allows. Data comes from the local cache (the last layout, the room list), and the network is hooked up only after that. |
+| **Zero idle work** | When nothing is happening, nothing is drawn: no endless animations in the background and no polling. Animated GIFs only play while they are visible. |
+| **Everything async** | The UI thread never waits on the network, the disk or decoding. Everything goes through a channel to the UI, and updates are merged into one per frame. |
+| **Cache-first** | Everything that was ever shown is kept in a local SQLite database, so it shows instantly when reopened. |
+| **Virtualisation** | The timeline, the member list and the room list render only the visible rows. 100 000 messages must not slow anything down. |
+| **Keyboard-first** | Everything can be done from the keyboard: `Ctrl+P` is the universal jump, `Ctrl+1..9` switches workspace. |
+| **Everything is a theme** | No colour, radius or font is hard-coded in the components. Everything is read from `Theme` tokens. |
 
 ---
 
-## 2. UI tehnologija: zašto Slint
+## 2. UI technology: why Slint
 
-| Opcija | Start | Render | Teme/stil | Zrelost za desktop | Komentar |
+| Option | Start | Render | Themes/style | Desktop maturity | Comment |
 |---|---|---|---|---|---|
-| **Slint 1.19** ✅ | ~desetine ms | GPU (FemtoVG/Skia) ili software | Deklarativni `.slint` jezik i globalni `Theme` koji se menja u runtime-u | Dobra (1.17+ ima drag&drop, tray, tooltips, a 1.16 ima prečice i Markdown tekst) | UI se kompajlira u Rust kod, bez parsiranja i bez JS-a. Mali binary. Ima live-preview alat za dizajnere. |
-| GPUI (Zed) | Vrlo brz | GPU | Tailwind-ish API u Rust kodu | API se menja, slabija dokumentacija | Plan B ako nam zatreba ekstremna kontrola nad renderom (npr. ogroman timeline). |
-| iced | Brz | wgpu | Stilovi u Rust kodu | Solidan | wgpu init na Windowsu zna da traje 100–300 ms. |
-| egui | Brz | GPU | Ograničeno | Solidan | Immediate mode, teško se postiže „premium“ izgled. |
-| Tauri/Electron | Spor | Webview | CSS | — | Upravo ono što ne želimo. |
+| **Slint 1.19** ✅ | ~tens of ms | GPU (FemtoVG/Skia) or software | Declarative `.slint` language and a global `Theme` changed at runtime | Good (1.17+ has drag&drop, tray, tooltips, and 1.16 has shortcuts and Markdown text) | The UI compiles to Rust code, with no parsing and no JS. Small binary. It has a live-preview tool for designers. |
+| GPUI (Zed) | Very fast | GPU | Tailwind-ish API in Rust code | The API changes, weaker documentation | Plan B if we ever need extreme control over rendering (e.g. a huge timeline). |
+| iced | Fast | wgpu | Styles in Rust code | Solid | wgpu init on Windows can take 100–300 ms. |
+| egui | Fast | GPU | Limited | Solid | Immediate mode, hard to get a "premium" look. |
+| Tauri/Electron | Slow | Webview | CSS | — | Exactly what we don't want. |
 
-**Odluka: Slint.** UI se piše deklarativno, a logika ostaje u Rustu. Teme se menjaju u runtime-u postavljanjem `Theme` globala, pa nema ponovnog kompajliranja.
+**Decision: Slint.** The UI is written declaratively, and the logic stays in Rust. Themes change at runtime by setting the `Theme` global, so there is no recompiling.
 
-**Licenca:** Slint ima besplatnu „Royalty-free“ licencu za desktop aplikacije, uz atribuciju. Proveriti tačne uslove pre izdavanja.
+**Licence:** Slint has a free "Royalty-free" licence for desktop applications, with attribution. Check the exact terms before release.
 
-**Ograničenje: Slint nema backdrop-blur unutar prozora.** Glassmorphism zato gradimo u slojevima:
+**Limitation: Slint has no backdrop blur inside a window.** So we build the glassmorphism in layers:
 
-1. **Sada, Windows 11 (podrazumevano):** prozor je providan, a ispod njega je sistemski **Acrylic** blur. To je isti efekat kao na macOS-u: kroz aplikaciju se nazire zamućena radna površina. Preko blura ide tanka tinta boje teme (`window_alpha`, klizač „Window tint“), a preko nje stakleni paneli. Blur radi DWM (`src/material.rs`: `DWMWA_SYSTEMBACKDROP_TYPE` + `DwmExtendFrameIntoClientArea`), pa Zeux ne troši nijedan GPU ciklus po frejmu. Podrazumevana tema **Frost** je mirna: grafit sa jedva vidljivim prelivom.
-2. **Bez sistemskog blura** (stariji Windows, Linux, ili isključeno): pozadina je boja teme sa blagim „aurora“ prelivom, a paneli su poluprovidni sa svetlim ivicama od 1 px. Izgledaju kao matirano staklo bez ikakve cene.
-3. **Kasnije, Linux:** KDE blur protokol (`org_kde_kwin_blur`) na KWin-u. Na drugim compositor-ima pravi blur zavisi od njih, pa tamo ostaje opcija 2 ili frosted wallpaper: korisnikova pozadinska slika se zamuti **jednom** (off-thread, keš na disku), a svaki panel crta svoj isečak.
+1. **Now, Windows 11 (default):** the window is translucent, and under it is the system **Acrylic** blur. It is the same effect as on macOS: the blurred desktop shows through the app. A thin tint of the theme colour goes over the blur (`window_alpha`, the "Window tint" slider), and the glass panels go on top of that. DWM does the blur (`src/material.rs`: `DWMWA_SYSTEMBACKDROP_TYPE` + `DwmExtendFrameIntoClientArea`), so Zeux spends no GPU cycles per frame on it. The default theme **Frost** is calm: graphite with a barely visible gradient.
+2. **Without the system blur** (older Windows, Linux, or turned off): the background is the theme colour with a soft "aurora" gradient, and the panels are translucent with light 1 px borders. They look like frosted glass at no cost.
+3. **Later, Linux:** the KDE blur protocol (`org_kde_kwin_blur`) on KWin. On other compositors real blur depends on them, so there it stays option 2 or a frosted wallpaper: the user's wallpaper is blurred **once** (off-thread, cached on disk), and each panel draws its own cut-out of it.
 
 ---
 
-## 3. Informaciona arhitektura
+## 3. Information architecture
 
 ```
-App profil  (npr. "Lični", "Posao")          ← prebacivanje celog konteksta u jednom kliku
- └─ Nalozi protokola                          ← proizvoljan broj po protokolu
+App profile  (e.g. "Personal", "Work")        ← switches the whole context in one click
+ └─ Protocol accounts                          ← any number per protocol
      ├─ Matrix: @trowe:matrix.org, @trowe:tchncs.de
-     ├─ Mumble: identitet (sertifikat) + server
-     └─ Discord: nalog (low-risk mode)
-Workspace-ovi (na rail-u levo)
- ├─ 🏠 Home     ← zajedničko: inbox, svi DM-ovi, favoriti, ko je uživo
- ├─ Matrix      ← space-ovi i sobe iz SVIH Matrix naloga trenutnog profila
- ├─ Mumble      ← serveri i kanali iz svih Mumble identiteta
- └─ Discord     ← guild-ovi iz svih Discord naloga
+     ├─ Mumble: identity (certificate) + server
+     └─ Discord: account (low-risk mode)
+Workspaces (on the rail on the left)
+ ├─ 🏠 Home     ← shared: inbox, all DMs, favourites, who is live
+ ├─ Matrix      ← spaces and rooms from ALL Matrix accounts of the current profile
+ ├─ Mumble      ← servers and channels from all Mumble identities
+ └─ Discord     ← guilds from all Discord accounts
 ```
 
-### 3.1 App profili (multi-account same aplikacije)
-- Profil je **grupa naloga protokola**, sa sopstvenim podešavanjima notifikacija i (opciono) sopstvenom temom.
-- Prebacivanje ide preko čipa u gornjem levom uglu (title bar) ili prečicom `Ctrl+Shift+P`. Prelaz je trenutan jer je svaki profil već učitan u memoriji (lazy, ali sa toplim kešom).
-- Nalog može pripadati u više profila istovremeno, na primer isti Mumble identitet u profilima „Lični“ i „Posao“.
+### 3.1 App profiles (multi-account for the app itself)
+- A profile is a **group of protocol accounts**, with its own notification settings and (optionally) its own theme.
+- Switching is done with the chip in the top left corner (title bar) or with `Ctrl+Shift+P`. The switch is instant because every profile is already loaded in memory (lazily, but with a warm cache).
+- An account can belong to several profiles at once, for example the same Mumble identity in both the "Personal" and "Work" profiles.
 
-### 3.2 Multi-account po protokolu
-- Svaki nalog dobija **boju naloga** (account color), koja se prikazuje kao mala tačka na ikonici servera na rail-u, u headeru sidebara („as @trowe:matrix.org“) i u composer-u („Šalješ kao …“).
-- Kad ista soba postoji u dva naloga (isti Matrix room), prikazuje se jednom, a u headeru postoji izbor naloga sa kog se šalje.
-- U vrhu sidebara je filter naloga: „Svi nalozi“ ili samo jedan.
+### 3.2 Multi-account per protocol
+- Every account gets an **account colour**, shown as a small dot on the server icon on the rail, in the sidebar header ("as @trowe:matrix.org") and in the composer ("Sending as …").
+- When the same room exists in two accounts (the same Matrix room), it is shown once, and the header has a choice of which account to send from.
+- At the top of the sidebar is an account filter: "All accounts" or just one.
 
-### 3.3 Vizuelno označavanje protokola
-Svaki protokol ima **potpisnu boju i glif**:
+### 3.3 Visual protocol marking
+Every protocol has a **signature colour and glyph**:
 
-| Protokol | Boja | Gde se vidi |
+| Protocol | Colour | Where it shows |
 |---|---|---|
-| Home | akcent teme (Glacier `#56D8F5`) | rail, aktivni indikatori |
-| Matrix | `#0DBD8B` | traka od 3 px na ivici sidebara, oznaka sekcije na rail-u, badge na avatarima u Home-u |
-| Mumble | `#F5A524` | isto |
-| Discord | `#5865F2` | isto, uz oznaku „low-risk mode“ |
+| Home | theme accent (Glacier `#56D8F5`) | rail, active indicators |
+| Matrix | `#0DBD8B` | a 3 px strip on the edge of the sidebar, the section mark on the rail, a badge on avatars in Home |
+| Mumble | `#F5A524` | the same |
+| Discord | `#5865F2` | the same, with a "low-risk mode" mark |
 
-U **Home** workspace-u svaka stavka (DM, mention, favorit) ima mali protokol-badge u uglu avatara. Tako se uvek vidi odakle poruka stiže, a sve stoji na jednom mestu.
+In the **Home** workspace every item (DM, mention, favourite) has a small protocol badge in the corner of the avatar. That way you can always see where a message comes from, while everything is in one place.
 
 ### 3.4 Home workspace
-- **Inbox:** mention-i, odgovori na tvoje poruke i pozivi iz svih protokola, sortirani po vremenu, sa filterima po protokolu i nalogu.
-- **Direktne poruke:** spojena lista DM-ova iz svih naloga.
-- **Favoriti:** bilo koji server ili kanal iz bilo kog protokola može se pin-ovati.
-- **Uživo:** ko je trenutno u voice-u i ko strimuje, sa svih servera, uz dugme „Pridruži se“.
+- **Inbox:** mentions, replies to your messages and calls from all protocols, sorted by time, with filters by protocol and account.
+- **Direct messages:** a merged list of DMs from all accounts.
+- **Favourites:** any server or channel from any protocol can be pinned.
+- **Live:** who is in voice right now and who is streaming, from all servers, with a "Join" button.
 
 ---
 
-## 4. Raspored i ekrani
+## 4. Layout and screens
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
-│ [Profil ▾]        [  Ctrl+P  Pretraži sve…  ]          [🔔] [—] [▢] [✕] │ title bar
+│ [Profile ▾]       [  Ctrl+P  Search everything…  ]     [🔔] [—] [▢] [✕] │ title bar
 ├────┬──────────────────┬──────────────────────────────────┬────────────────┤
-│ 🏠 │ ▌Space header    │ # kanal · tema           [👥][📌]│ Članovi        │
-│────│  as @nalog       │                                  │ ── Online ──   │
-│ M  │ ▾ TEKST          │  poruke (virtualizovana lista)   │  avatar ime    │
-│ ●  │  # general    3  │  slike / GIF / embed / reakcije   │  …             │
-│ ●  │  # rust          │  odgovori, niti                  │                │
+│ 🏠 │ ▌Space header    │ # channel · topic        [👥][📌]│ Members        │
+│────│  as @account     │                                  │ ── Online ──   │
+│ M  │ ▾ TEXT           │  messages (virtualised list)     │  avatar name   │
+│ ●  │  # general    3  │  images / GIF / embed / reactions │  …             │
+│ ●  │  # rust          │  replies, threads                │                │
 │────│ ▾ VOICE          │                                  │                │
 │ Mu │  🔊 Lobby        │                                  │                │
 │ ●  │    ◉ ana  🎙     │ ┌──────────────────────────────┐ │                │
-│────│    ◉ marko 📺    │ │ + │ Poruka…        😊 GIF 📎 │ │                │
+│────│    ◉ marko 📺    │ │ + │ Message…       😊 GIF 📎 │ │                │
 │ D  ├──────────────────┤ └──────────────────────────────┘ │                │
-│ ●  │ [voice kartica]  │                                  │                │
-│ +  │ [ja 🎙 🎧 ⚙]     │                                  │                │
+│ ●  │ [voice card]     │                                  │                │
+│ +  │ [me 🎙 🎧 ⚙]     │                                  │                │
 └────┴──────────────────┴──────────────────────────────────┴────────────────┘
- rail   sidebar            glavni panel                       desni panel
+ rail   sidebar            main panel                         right panel
 ```
 
-### Ekrani u prototipu (svi su klikabilni)
-1. **Home:** inbox, spojeni DM-ovi, favoriti i „Uživo“.
-2. **Chat (Matrix/Discord):** grupisanje poruka po autoru, odgovori, reakcije (klik ih menja), slike, GIF-ovi, embed-ovi, skeleton učitavanje pri prvom otvaranju kanala (demonstracija async-a), slanje poruke.
-3. **Mumble server:** stablo kanala sa korisnicima, indikator ko priča (animiran samo dok si u voice-u), mute/deaf statusi, ulazak u kanal.
-4. **Voice kartica:** ping, kodek, „Podeli ekran“ i prekid veze.
-5. **Stream viewer:** prikaz screenshare-a sa statistikom (kodek, FPS, bitrate, latencija, enkoder) i listom gledalaca.
-6. **Emoji i GIF picker:** kategorije, pretraga, nedavno korišćeni.
-7. **Quick switcher `Ctrl+P`:** fuzzy pretraga kroz sve kanale svih protokola.
-8. **Podešavanja:** nalozi i profili, izgled (teme, akcent, staklo, radijus, font, gustina), pluginovi, glas i video (uključujući screenshare kvalitet), notifikacije, prečice, o aplikaciji (meri vreme starta).
-9. **Account switcher:** prebacivanje app profila.
+### Screens in the prototype (all clickable)
+1. **Home:** inbox, merged DMs, favourites and "Live".
+2. **Chat (Matrix/Discord):** grouping messages by author, replies, reactions (a click toggles them), images, GIFs, embeds, a skeleton load the first time a channel opens (a demonstration of async), sending a message.
+3. **Mumble server:** a channel tree with users, an indicator of who is talking (animated only while you are in voice), mute/deaf states, joining a channel.
+4. **Voice card:** ping, codec, "Share screen" and disconnect.
+5. **Stream viewer:** shows a screenshare with statistics (codec, FPS, bitrate, latency, encoder) and a list of viewers.
+6. **Emoji and GIF picker:** categories, search, recently used.
+7. **Quick switcher `Ctrl+P`:** fuzzy search across all channels of all protocols.
+8. **Settings:** accounts and profiles, appearance (themes, accent, glass, radius, font, density), plugins, voice and video (including screenshare quality), notifications, shortcuts, about (measures the start time).
+9. **Account switcher:** switching the app profile.
 
-### Prečice (plan)
-| Prečica | Akcija |
+### Shortcuts (plan)
+| Shortcut | Action |
 |---|---|
 | `Ctrl+P` | Quick switcher |
 | `Ctrl+1..9` | Workspace (1 = Home) |
-| `Alt+↑/↓` | Prethodni/sledeći kanal |
-| `Alt+Shift+↑/↓` | Sledeći nepročitani |
-| `Ctrl+Shift+P` | Promena profila |
+| `Alt+↑/↓` | Previous/next channel |
+| `Alt+Shift+↑/↓` | Next unread |
+| `Ctrl+Shift+P` | Switch profile |
 | `Ctrl+Shift+M` / `Ctrl+Shift+D` | Mute / deafen |
-| `Ctrl+,` | Podešavanja |
-| `Esc` | Zatvori popup / označi kanal kao pročitan |
-| `Shift+Enter` | Nov red u poruci |
-| `Ctrl+h/j/k/l` (ili `Ctrl+W h/j/k/l`) | Prelazak između panova (sidebar, chat, polje, članovi) |
-| `/` | Pretraga u panelu koji ima fokus (tekst, chat, lista) |
-| PTT | Globalna prečica (sistemski hook) |
+| `Ctrl+,` | Settings |
+| `Esc` | Close popup / mark channel as read |
+| `Shift+Enter` | New line in a message |
+| `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) | Move between panes (sidebar, chat, field, members) |
+| `/` | Search in the focused panel (text, chat, list) |
+| PTT | Global shortcut (system hook) |
 
 ---
 
-## 5. Sistem tema
+## 5. Theme system
 
-**Tokeni** (`ui/theme.slint`, global `Theme`):
-`bg`, `bg-aurora-1..3`, `glass`, `glass-strong`, `glass-border`, `text`, `text-muted`, `text-faint`, `accent`, `accent-2`, `accent-fg`, `danger`, `warning`, `success`, `radius-sm/md/lg`, `glass-opacity`, `font-family`, `font-size`, `density` (compact/cozy), `mono-font`, kao i protokol boje.
+**Tokens** (`ui/theme.slint`, global `Theme`):
+`bg`, `bg-aurora-1..3`, `glass`, `glass-strong`, `glass-border`, `text`, `text-muted`, `text-faint`, `accent`, `accent-2`, `accent-fg`, `danger`, `warning`, `success`, `radius-sm/md/lg`, `glass-opacity`, `font-family`, `font-size`, `density` (compact/cozy), `mono-font`, as well as the protocol colours.
 
-**Format teme** (`themes/*.toml` pored exe fajla učitava se automatski):
+**Theme format** (`themes/*.toml` next to the exe file is loaded automatically):
 ```toml
 name = "Midnight Glass"
 dark = true
@@ -176,114 +176,114 @@ font = "Segoe UI Variable"
 font_size = 14
 ```
 
-**Fontovi:**
-- **Sistemski fontovi:** lista se pravi preko `fontdb`-a. To već radi u prototipu, gde Podešavanja → Izgled izlistavaju fontove instalirane na sistemu.
-- **Google Fonts:** pretraga, preuzimanje i keš u `data/fonts`. U prototipu je samo UI, preuzimanje radi backend.
-- **Svoj .ttf/.otf:** prevuci fajl u podešavanja.
+**Fonts:**
+- **System fonts:** the list is made with `fontdb`. This already works in the prototype, where Settings → Appearance lists the fonts installed on the system.
+- **Google Fonts:** search, download and cache in `data/fonts`. In the prototype it is UI only; the backend does the downloading.
+- **Your own .ttf/.otf:** drag the file into settings.
 
-Teme se mogu deliti kao `.toml` i kao deo pluginova.
-
----
-
-## 6. Mediji, upload i animirane slike
-
-- **Formati:** GIF (`gif`), WebP i animirani WebP (`image-webp`), APNG, AVIF (`dav1d`), JPEG XL i animirani JXL (`jxl-oxide`), video preview (ffmpeg ili HW dekoder).
-- **Pipeline:** download → dekodiranje van UI niti → frejmovi kao GPU teksture u LRU kešu (limit u MB) → animacija samo za vidljive stavke → pauza kad prozor nije fokusiran (opciono) → `prefers-reduced-motion` opcija.
-- **Progresivno učitavanje:** blurhash/thumbhash placeholder odmah, zatim thumbnail (Matrix thumbnail API ili Discord proxy), pa puna slika na klik.
-- **Veliki upload preko Zeux home servera:** kad je fajl veći od limita platforme, Zeux ga uploaduje na naš server i u kanal šalje link sa metapodacima. Zeux klijenti link renderuju kao pravu sliku ili video (range requests, streaming, bez limita veličine). Ostali klijenti vide običan link sa OpenGraph preview-om. Ovo je za kasniju fazu, prototip samo prikazuje „Zeux Cloud“ embed.
+Themes can be shared as `.toml` and as part of plugins.
 
 ---
 
-## 7. Protokoli
+## 6. Media, uploads and animated images
 
-### 7.1 Matrix (prioritet 1)
-- `matrix-rust-sdk` + `matrix-sdk-ui` (`RoomListService`, `Timeline`), native sliding sync, E2EE preko `vodozemac`-a, SQLite store. Ovo nam daje async učitavanje i keš skoro besplatno.
-- Verifikacija uređaja (emoji/QR), backup ključeva, cross-signing: UI za to je planiran u podešavanjima.
-- Spaces se mapiraju na „servere“ na rail-u, a sobe van space-a idu u grupu „Ostale sobe“.
-- Pozivi: MatrixRTC (Element Call/LiveKit) za interop. To je WebRTC, ali samo za kompatibilnost sa Element korisnicima. Naš screenshare ide posebnim kanalom (vidi §8).
+- **Formats:** GIF (`gif`), WebP and animated WebP (`image-webp`), APNG, AVIF (`dav1d`), JPEG XL and animated JXL (`jxl-oxide`), video preview (ffmpeg or a HW decoder).
+- **Pipeline:** download → decode off the UI thread → frames as GPU textures in an LRU cache (limit in MB) → animate only visible items → pause when the window isn't focused (optional) → a `prefers-reduced-motion` option.
+- **Progressive loading:** a blurhash/thumbhash placeholder right away, then a thumbnail (the Matrix thumbnail API or the Discord proxy), then the full image on click.
+- **Large uploads through the Zeux home server:** when a file is larger than the platform's limit, Zeux uploads it to our server and sends a link with metadata to the channel. Zeux clients render the link as a real image or video (range requests, streaming, no size limit). Other clients see a plain link with an OpenGraph preview. This is for a later phase; the prototype only shows the "Zeux Cloud" embed.
 
-### 7.2 Mumble (prioritet 1)
-- Sopstvena Rust implementacija: TLS kontrolni kanal (protobuf `Mumble.proto`), UDP voice sa OCB2-AES128 i fallback na TCP tunel, novi protobuf UDP format (Mumble 1.5+), Opus.
-- Identitet je klijentski sertifikat, pa se nalog čuva kao sertifikat + server. Podržati uvoz postojećeg Mumble sertifikata.
-- Audio: `cpal` (WASAPI/PipeWire/ALSA), DeepFilterNet ili RNNoise za šum, AGC, VAD i PTT, jitter buffer, per-user volume.
-- Stablo kanala, ACL, linkovani kanali, tekst poruke (HTML podskup), slike u chatu.
+---
 
-### 7.3 Discord (prioritet 2, „low-risk mode“)
+## 7. Protocols
 
-**Realnost:** Discord ToS ne dozvoljava automatizaciju korisničkih naloga, a korišćenje alternativnih klijenata je siva zona. Sprovođenje je nedosledno. Glavni rizik su automatski sistemi koji označe klijent koji se ne ponaša kao zvanični i zato ga tretiraju kao „self-bot“. **Low risk ≠ no risk.** Testirati na sporednom nalogu.
+### 7.1 Matrix (priority 1)
+- `matrix-rust-sdk` + `matrix-sdk-ui` (`RoomListService`, `Timeline`), native sliding sync, E2EE through `vodozemac`, SQLite store. This gives us async loading and caching almost for free.
+- Device verification (emoji/QR), key backup, cross-signing: the UI for these is planned in settings.
+- Spaces map to "servers" on the rail, and rooms outside a space go into an "Other rooms" group.
+- Calls: MatrixRTC (Element Call/LiveKit) for interop. That is WebRTC, but only for compatibility with Element users. Our screenshare goes through a separate channel (see §8).
 
-Opcije:
+### 7.2 Mumble (priority 1)
+- Our own Rust implementation: a TLS control channel (protobuf `Mumble.proto`), UDP voice with OCB2-AES128 and a fallback to a TCP tunnel, the new protobuf UDP format (Mumble 1.5+), Opus.
+- The identity is a client certificate, so an account is stored as certificate + server. Support importing an existing Mumble certificate.
+- Audio: `cpal` (WASAPI/PipeWire/ALSA), DeepFilterNet or RNNoise for noise, AGC, VAD and PTT, a jitter buffer, per-user volume.
+- Channel tree, ACLs, linked channels, text messages (an HTML subset), images in chat.
 
-| Opcija | Rizik | Mogućnosti |
+### 7.3 Discord (priority 2, "low-risk mode")
+
+**Reality:** the Discord ToS doesn't allow automating user accounts, and using alternative clients is a grey area. Enforcement is inconsistent. The main risk is automated systems that flag a client that doesn't behave like the official one and therefore treat it as a "self-bot". **Low risk ≠ no risk.** Test on a secondary account.
+
+Options:
+
+| Option | Risk | Capabilities |
 |---|---|---|
-| A) Bot bridge (sopstveni bot ili mautrix-discord u bot modu) | Nula (po pravilima) | Pojavljuješ se kao bot, nema tvojih DM-ova, server mora da doda bota |
-| B) Korisnički nalog, „ponašaj se kao zvanični klijent“ | Nizak do srednji | Sve: DM-ovi, serveri, kao da si u Discordu |
+| A) Bot bridge (our own bot or mautrix-discord in bot mode) | None (by the rules) | You appear as a bot, none of your DMs, the server has to add the bot |
+| B) User account, "behave like the official client" | Low to medium | Everything: DMs, servers, as if you were in Discord |
 
-**Plan za B (low-risk mode):**
-- Identičan fingerprint kao zvanični desktop klijent: HTTP headeri, `X-Super-Properties`, gateway IDENTIFY properties, capabilities, kompresija. Verzija build-a se ažurira automatski.
-- **Samo akcije koje korisnik ručno pokrene.** Nema automatizacije, nema masovnog fetchovanja članova (koriste se lazy member subscription-i kao u zvaničnom klijentu), nema auto-join-a.
-- Poštovanje rate limita uz jitter, i nikad paralelne sesije sa više IP adresa.
-- Login preko QR koda (remote auth) ili zvanične login stranice u ugrađenom prozoru. Captcha se **ne rešava automatski**: prikazuje se zvanični hCaptcha i korisnik ga sam rešava.
-- Jasno upozorenje u UI-u pri dodavanju naloga i oznaka „low-risk mode“ na workspace-u.
-- **Voice/video:** Discord uvodi obavezni DAVE (E2EE) za voice i video, što je značajan posao. Zato voice ide u posebnu, kasniju fazu.
+**Plan for B (low-risk mode):**
+- A fingerprint identical to the official desktop client: HTTP headers, `X-Super-Properties`, gateway IDENTIFY properties, capabilities, compression. The build version updates automatically.
+- **Only actions the user starts by hand.** No automation, no mass fetching of members (lazy member subscriptions are used, as in the official client), no auto-join.
+- Respect rate limits with jitter, and never parallel sessions from several IP addresses.
+- Login with a QR code (remote auth) or the official login page in an embedded window. Captchas are **not solved automatically**: the official hCaptcha is shown and the user solves it themselves.
+- A clear warning in the UI when adding the account, and a "low-risk mode" mark on the workspace.
+- **Voice/video:** Discord is bringing in mandatory DAVE (E2EE) for voice and video, which is a lot of work. So voice goes into a separate, later phase.
 
 ---
 
-## 8. Screenshare: istraživanje i preporuka
+## 8. Screenshare: research and recommendation
 
-### 8.1 Šta postoji
-| Pristup | Latencija | 1→N | Kvalitet | Napomena |
+### 8.1 What exists
+| Approach | Latency | 1→N | Quality | Note |
 |---|---|---|---|---|
-| **Sunshine/Moonlight** | 5–20 ms LAN | ❌ samo 1:1 | Odličan: HW encode (NVENC/AMF/QSV/VAAPI), H.264/HEVC/AV1, do 4K120, surround Opus | UDP sa Reed-Solomon FEC i ENet kontrolom. Napravljen za game streaming, nema relay. Sunshine je GPL-3 C++, pa uzimamo ideje, ne kod. |
-| WebRTC | 100–300 ms | SFU | Ograničen bitrate i FPS u praksi | Ne želimo ga, ostaje samo za Matrix interop. |
-| **Media over QUIC (MoQ)** | Nisko (zavisi od podešavanja) | ✅ preko relay-a | Zavisi od enkodera | IETF pub/sub preko QUIC-a (draft `moq-transport` -19/-20 u 2026, još nije RFC), relay-i za fan-out, prioriteti i delimična pouzdanost. `moq-rs` je najaktivnija Rust implementacija. Meta ga koristi za Instagram Live ingest. |
+| **Sunshine/Moonlight** | 5–20 ms LAN | ❌ 1:1 only | Excellent: HW encode (NVENC/AMF/QSV/VAAPI), H.264/HEVC/AV1, up to 4K120, surround Opus | UDP with Reed-Solomon FEC and ENet control. Built for game streaming, no relay. Sunshine is GPL-3 C++, so we take ideas, not code. |
+| WebRTC | 100–300 ms | SFU | Limited bitrate and FPS in practice | We don't want it; it stays only for Matrix interop. |
+| **Media over QUIC (MoQ)** | Low (depends on tuning) | ✅ through a relay | Depends on the encoder | IETF pub/sub over QUIC (draft `moq-transport` -19/-20 in 2026, not an RFC yet), relays for fan-out, priorities and partial reliability. `moq-rs` is the most active Rust implementation. Meta uses it for Instagram Live ingest. |
 
-### 8.2 Preporuka: „Zeux Stream“ (hibrid)
-1. **Capture:** Windows Graphics Capture (prozor ili ekran, bez žutog okvira na Win11), a za fallback DXGI Desktop Duplication. Na Linuxu PipeWire preko `xdg-desktop-portal` ScreenCast (Wayland) i XShm/KMS za X11. Zero-copy GPU tekstura ide direktno u enkoder.
-2. **Encode:** hardverski (NVENC, AMF, QSV, VAAPI, Vulkan Video). Prioritet kodeka je AV1 > HEVC > H.264, uz pregovaranje sa gledaocima. AV1 SVC (L1T3) i simulcast (npr. 1080p60 + 540p30) omogućavaju gledaocima na slaboj vezi da uzmu niži sloj. Prvi korak je preko ffmpeg-a (`ffmpeg-next`), kasnije direktno preko SDK-a.
-3. **Audio (tu smo bolji od Discorda):** per-app capture (Windows *process loopback* API, a na Linuxu PipeWire node izabrane aplikacije), Opus 48 kHz stereo 128–256 kbps sa 10 ms frejmovima, opciono 510 kbps „music mode“ i surround. Sinhronizacija sa videom preko zajedničkog sata.
-4. **Kursor kao zaseban track** (pozicija i slika): oštar kursor, manje bitova u video stream-u.
+### 8.2 Recommendation: "Zeux Stream" (hybrid)
+1. **Capture:** Windows Graphics Capture (window or screen, no yellow border on Win11), with DXGI Desktop Duplication as a fallback. On Linux, PipeWire through the `xdg-desktop-portal` ScreenCast (Wayland) and XShm/KMS for X11. A zero-copy GPU texture goes straight into the encoder.
+2. **Encode:** hardware (NVENC, AMF, QSV, VAAPI, Vulkan Video). Codec priority is AV1 > HEVC > H.264, negotiated with the viewers. AV1 SVC (L1T3) and simulcast (e.g. 1080p60 + 540p30) let viewers on a weak connection take a lower layer. The first step is through ffmpeg (`ffmpeg-next`), later directly through the SDKs.
+3. **Audio (where we beat Discord):** per-app capture (the Windows *process loopback* API, and on Linux the PipeWire node of the chosen application), Opus 48 kHz stereo 128–256 kbps with 10 ms frames, an optional 510 kbps "music mode" and surround. Synchronised with the video through a shared clock.
+4. **The cursor as a separate track** (position and image): a sharp cursor, fewer bits in the video stream.
 5. **Transport:**
-   - **1:1 (P2P):** QUIC (`quinn`) sa NAT hole punching-om i datagram režimom uz FEC (`reed-solomon-simd`), po uzoru na Moonlight. Cilj je gaming latencija.
-   - **1→N:** MoQ-kompatibilni track-ovi (`video-hi`, `video-lo`, `audio`, `cursor`) kroz **relay na Zeux home serveru**. Relay ne dekodira, samo prosleđuje (jeftino).
-6. **Decode i prikaz:** D3D11VA, VAAPI ili Vulkan Video, sa zero-copy importom teksture u Slint renderer (Slint ima wgpu/OpenGL integraciju).
-7. **Ciljevi:** 1080p60 ispod 40 ms glass-to-glass preko interneta, 4K120 na LAN-u, 1440p120 „game mode“.
+   - **1:1 (P2P):** QUIC (`quinn`) with NAT hole punching and datagram mode with FEC (`reed-solomon-simd`), modelled on Moonlight. The goal is gaming latency.
+   - **1→N:** MoQ-compatible tracks (`video-hi`, `video-lo`, `audio`, `cursor`) through a **relay on the Zeux home server**. The relay doesn't decode, it only forwards (cheap).
+6. **Decode and display:** D3D11VA, VAAPI or Vulkan Video, with a zero-copy texture import into the Slint renderer (Slint has wgpu/OpenGL integration).
+7. **Goals:** 1080p60 under 40 ms glass-to-glass over the internet, 4K120 on a LAN, a 1440p120 "game mode".
 
 ---
 
-## 9. Plugin sistem
+## 9. Plugin system
 
-- **WASM komponente** (`wasmtime`, WIT interfejsi) u sandbox-u, bez direktnog pristupa sistemu.
-- **Manifest sa dozvolama:** mrežni domeni, čitanje/pisanje poruka, UI slotovi, notifikacije. Korisnik ih odobrava pri instalaciji, kao na telefonu.
-- **Tačke proširenja:** akcije nad porukom, dugmići u composer-u, slash komande, paneli u desnom panelu, renderer-i za embed-ove, teme, zvukovi.
-- Hot-reload tokom razvoja i „Plugin store“ (u prototipu je samo UI).
+- **WASM components** (`wasmtime`, WIT interfaces) in a sandbox, with no direct access to the system.
+- **A manifest with permissions:** network domains, reading/writing messages, UI slots, notifications. The user approves them on install, as on a phone.
+- **Extension points:** message actions, composer buttons, slash commands, panels in the right panel, embed renderers, themes, sounds.
+- Hot reload during development and a "Plugin store" (UI only in the prototype).
 
 ---
 
-## 10. Arhitektura (za backend developera)
+## 10. Architecture (for the backend developer)
 
-**Cargo workspace (predlog):**
+**Cargo workspace (proposal):**
 ```
 crates/
-  zeux-app        ← ovaj UI (Slint) + glue; NE sadrži protokol logiku
-  zeux-core       ← state store, event bus, jedinstveni model (Account, Workspace, Server, Channel, Message, VoiceState)
-  zeux-store      ← SQLite keš (rusqlite): poslednji layout i liste za instant start
-  zeux-matrix     ← adapter oko matrix-rust-sdk
-  zeux-mumble     ← Mumble protokol + voice
+  zeux-app        ← this UI (Slint) + glue; does NOT contain protocol logic
+  zeux-core       ← state store, event bus, a single model (Account, Workspace, Server, Channel, Message, VoiceState)
+  zeux-store      ← SQLite cache (rusqlite): the last layout and lists for an instant start
+  zeux-matrix     ← adapter around matrix-rust-sdk
+  zeux-mumble     ← Mumble protocol + voice
   zeux-discord    ← low-risk adapter
   zeux-audio      ← capture/playback, Opus, DSP
-  zeux-media      ← dekodiranje slika i animacija, keš tekstura
+  zeux-media      ← image and animation decoding, texture cache
   zeux-stream     ← screenshare (capture/encode/transport/decode)
   zeux-plugins    ← wasmtime host
 server/
-  zeux-home       ← upload (veliki fajlovi), stream relay, sync profila/tema
+  zeux-home       ← uploads (large files), stream relay, profile/theme sync
 ```
 
-**Nitovi:** Slint event loop na glavnoj niti služi samo za crtanje i input. Mreža i obrada rade na `tokio` runtime-u. Adapteri šalju `CoreEvent` u `zeux-core`, a core spaja promene i jednom po frejmu poziva `slint::invoke_from_event_loop` da ažurira modele (`VecModel` diff, ne zamena cele liste).
+**Threads:** the Slint event loop on the main thread is only for drawing and input. Networking and processing run on a `tokio` runtime. Adapters send `CoreEvent`s to `zeux-core`, and the core merges the changes and once per frame calls `slint::invoke_from_event_loop` to update the models (a `VecModel` diff, not replacing the whole list).
 
-**Ugovor između UI-a i backend-a:** Slint strukture u `ui/state.slint` (`Workspace`, `Server`, `Channel`, `Message`, `Member`, `VoiceUser`, `InboxItem`, `Account`, `Profile`, `Plugin`) su **tačno ono što UI očekuje**. Mock podaci u `src/mock.rs` pokazuju oblik. Backend treba da popuni iste modele i da implementira callback-e iz `AppWindow`-a (`select-channel`, `send-message`, `toggle-reaction`, `join-voice`, `start-stream`…).
+**The contract between the UI and the backend:** the Slint structs in `ui/state.slint` (`Workspace`, `Server`, `Channel`, `Message`, `Member`, `VoiceUser`, `InboxItem`, `Account`, `Profile`, `Plugin`) are **exactly what the UI expects**. The mock data in `src/mock.rs` shows the shape. The backend should fill the same models and implement the callbacks from `AppWindow` (`select-channel`, `send-message`, `toggle-reaction`, `join-voice`, `start-stream`…).
 
-**Skica protokol interfejsa:**
+**A sketch of the protocol interface:**
 ```rust
 #[async_trait]
 pub trait ProtocolAdapter: Send + Sync {
@@ -295,89 +295,89 @@ pub trait ProtocolAdapter: Send + Sync {
     async fn send(&self, ch: &ChannelId, msg: OutgoingMessage) -> Result<MsgId>;
     async fn react(&self, msg: &MsgId, emoji: &str, on: bool) -> Result<()>;
     async fn join_voice(&self, ch: &ChannelId) -> Result<VoiceSession>;
-    fn events(&self) -> BoxStream<'static, CoreEvent>; // real-time update-i
+    fn events(&self) -> BoxStream<'static, CoreEvent>; // real-time updates
 }
 ```
 
-**Startup: šta je izmereno.** Mereno na Windows 11, i9-9900K, RTX 2080 Ti, 2160×1350, od kreiranja procesa:
+**Startup: what was measured.** Measured on Windows 11, i9-9900K, RTX 2080 Ti, 2160×1350, from process creation:
 
-| Šta | Vreme | Napomena |
+| What | Time | Note |
 |---|---|---|
-| Prazan Slint prozor, OpenGL (FemtoVG) | ~800 ms | GPU drajver: ~280 ms za kontekst, ostalo za prvi prikaz |
-| Prazan Slint prozor, Direct3D (Skia) | ~750–1000 ms | isti problem: nije do API-ja nego do drajvera |
-| Prazan Slint prozor, CPU renderer | ~90–160 ms | ali Zeux tako crta ~15 fps pri punom osvežavanju: neupotrebljivo |
-| Pre `main()`, .exe od 16 MB | ~120 ms | Windows (Defender i provera koda) čita ceo fajl; mali .exe ~35 ms |
-| Zeux ranije (jedan .exe) | ekran prazan 0,8–1,15 s | |
-| **Zeux sada: start ekran** | **~55 ms** | mali `zeux.exe` (0,2 MB) + Win32 prozor, crtan na CPU-u |
-| **Zeux sada: živi UI** | **0,6–0,85 s** | `zeux_ui.dll` se učitava dok je start ekran prikazan |
+| Empty Slint window, OpenGL (FemtoVG) | ~800 ms | GPU driver: ~280 ms for the context, the rest for the first present |
+| Empty Slint window, Direct3D (Skia) | ~750–1000 ms | the same problem: it's the driver, not the API |
+| Empty Slint window, CPU renderer | ~90–160 ms | but Zeux draws ~15 fps that way on a full redraw: unusable |
+| Before `main()`, a 16 MB .exe | ~120 ms | Windows (Defender and code checks) reads the whole file; a small .exe ~35 ms |
+| Zeux before (one .exe) | screen empty for 0.8–1.15 s | |
+| **Zeux now: start screen** | **~55 ms** | small `zeux.exe` (0.2 MB) + a Win32 window, drawn on the CPU |
+| **Zeux now: live UI** | **0.6–0.85 s** | `zeux_ui.dll` loads while the start screen is shown |
 
-**Kako radi brz start (Windows):**
-- Pri zatvaranju aplikacija pamti samo položaj prozora i boje teme (`window.txt`), ne sadržaj.
-- Pri pokretanju pokretač odmah otvori start ekran na istom mestu. Ima isti materijal (Acrylic ili boja teme) i obris aplikacije: stakleni paneli sa „kostima“ i sjajem koji prelazi preko njih (~60 fps, crtano na CPU-u). Zatim učita UI iz DLL-a.
-- Pravi prozor se otvara tačno ispod. Kad iscrta prvi frame, dobija fokus, a start ekran nestaje. Paneli se poklapaju (provereno nizom snimaka ekrana).
-- Skeniranje sistemskih fontova za izbor fonta kreće tek posle prvog frame-a.
+**How the fast start works (Windows):**
+- On close, the app saves only the window position and the theme colours (`window.txt`), not any content.
+- On launch, the launcher right away opens the start screen in the same place. It has the same material (Acrylic or the theme colour) and the outline of the app: glass panels with "bones" and a shimmer that passes over them (~60 fps, drawn on the CPU). Then it loads the UI from the DLL.
+- The real window opens exactly underneath. When it has drawn its first frame, it gets focus and the start screen disappears. The panels line up (checked with a series of screenshots).
+- Scanning the system fonts for the font picker starts only after the first frame.
 
-**Sledeći koraci za brži živi UI:**
-- Slint pri prikazu crta prvi frame u skrivenom prozoru. Windows taj frame odbaci, pa se crta ponovo (~280 ms bačeno). Vredi prijaviti Slint timu ili zakrpiti.
-- Potpisan .exe/.dll može da skrati proveru koju Windows radi pri pokretanju.
-- Skia/Direct3D je bolji u radu (~155 prema ~90 fps); vredi ga razmotriti kao podrazumevani renderer kad se reši veličina binary-ja.
+**Next steps for a faster live UI:**
+- On show, Slint draws the first frame in a hidden window. Windows throws that frame away, so it is drawn again (~280 ms wasted). Worth reporting to the Slint team or patching.
+- A signed .exe/.dll can shorten the check Windows does on launch.
+- Skia/Direct3D is better in use (~155 versus ~90 fps); worth considering as the default renderer once the binary size is solved.
 
-Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
+The prototype shows both times in Settings → About.
 
 ---
 
 ## 11. Roadmap
 
-| Faza | Sadržaj |
+| Phase | Contents |
 |---|---|
-| **F0 (ovo)** | UI/UX prototip sa mock podacima: Windows i Linux build (Linux se pravi i sa Windowsa, preko zig-a), providan prozor, vim mod, glatki kursor |
-| F1 | `zeux-core` + `zeux-store` + Matrix tekst (sync, E2EE, slike), pravi multi-account |
-| F2 | Mumble: tekst + voice, audio pipeline |
-| F3 | Zeux home server: veliki upload-i, sync profila; teme iz fajlova; animirane slike |
-| F4 | Zeux Stream v1 (1:1 P2P), zatim v2 (relay 1→N, simulcast) |
-| F5 | Discord low-risk (tekst), zatim Discord voice (DAVE) |
-| F6 | Javni plugin API + store, Google Fonts, sistemski blur |
+| **F0 (this)** | UI/UX prototype with mock data: Windows and Linux builds (Linux can also be built from Windows, with zig), translucent window, vim mode, smooth cursor |
+| F1 | `zeux-core` + `zeux-store` + Matrix text (sync, E2EE, images), real multi-account |
+| F2 | Mumble: text + voice, audio pipeline |
+| F3 | Zeux home server: large uploads, profile sync; themes from files; animated images |
+| F4 | Zeux Stream v1 (1:1 P2P), then v2 (relay 1→N, simulcast) |
+| F5 | Discord low-risk (text), then Discord voice (DAVE) |
+| F6 | Public plugin API + store, Google Fonts, system blur |
 
 ---
 
-## 11.1 TODO (posle F0)
-- **Vim/nvim config**: sada se uzimaju samo mapiranja, `mapleader` i nekoliko `set` opcija. Lua funkcije kao desna strana mapiranja, `autocmd`, `command!`, pluginovi i `:source` drugih fajlova nisu podržani. Pravo rešenje bi bio ugrađeni `nvim --embed` (RPC) kad je nvim instaliran; tada bi polje za poruku bilo pravi nvim bafer.
-- Jačina glasa i beleške po osobi su samo u memoriji; čuvati ih u `zeux-store` uz nalog.
-- Cursor Smith uvoz: oblik po vim modu, izgled, glow i treptanje 1:1; klizanje i smear se prevode u Neovide-ov model (vreme, trail, bounce, taper). Pop slova, baklja i typewriter se preskaču.
-- Vim u poljima podešavanja: sada samo u polju za probu kursora. Ostala polja (pretraga, uvoz koda) su obična.
-- Xray popoveri: pravi „see-through“ postoji samo kod velikih dijaloga na providnom prozoru; aplikacija oko njih je tada mirna slika (ne vide se nove poruke dok je dijalog otvoren). Kad je više popovera jedan preko drugog, donji su u slici (svaki sa pozadinom prozora ispod svoje tinte), a samo gornji je živ. Mali meniji crtaju kopiju pozadine prozora (boja + aurora), bez desktopa ispod. Za pravi efekat svuda bi trebali posebni prozori za popovere.
-- Birač boja postoji samo za boju kursora; teme (accent, tinta…) bi mogle da ga koriste isto.
-- Poslate poruke (i njihovi embedovi) su samo u memoriji i nestaju sa zatvaranjem; sa backendom idu u `zeux-store` (SQLite keš) po chatu. Nacrti po chatu se već čuvaju (`drafts.toml`).
-- Pretraga u chatu radi nad učitanim porukama; sa backendom ide na server-side search (Matrix `/search`).
-- **Pregledi linkova** (OpenCloud, YouTube, obični sajtovi): kartica sa naslovom, slikom i opisom (OpenGraph / oEmbed), YouTube sa plejerom ili bar sličicom i trajanjem, OpenCloud sa imenom fajla, veličinom i pregledom. Dohvatanje ide preko backenda (ne otkriva IP svakom sajtu, kešira se u `zeux-store`). Ugrađeno blokiranje reklama i trackera za te preglede i ugrađeni pregledač, po uzoru na uBlock Origin: iste liste filtera (EasyList, EasyPrivacy), npr. preko `adblock-rust` (Brave-ov engine, MPL).
-- **Nalozi deljeni između profila**: sada svaki profil ima svoje naloge (mock `ProfileData.accounts`). Treba: nalozi se dodaju (login) jednom, na nivou aplikacije; profil je samo spisak šta se gde prikazuje (koji nalozi, serveri, sobe) i njihov redosled, posebno za svaki profil. Isti nalog može biti u više profila, sa drugačijim redosledom.
-- ~~**Backend: deafen bez mute**~~: urađeno (Ctrl+klik ili desni klik na slušalice; običan deafen posle vraća mikrofon kakav je bio). Na Mumble-u je to lokalno, jer server utišava svakog ko je deafen.
-- **Backend: biranje izvora zvuka za screenshare** kao u Equibop-u: ceo sistem, jedna aplikacija (po procesu), ili bez zvuka; na Windowsu preko WASAPI process loopback, na Linuxu preko PipeWire čvorova.
-- **Efekti kucanja** (iz povratne informacije): slovo koje iskače ili klizi na mesto dok kucaš, i posebne animacije za brisanje reči, reda i celog polja (npr. tekst koji se rasprši ili padne). Slint-ov `TextInput` ne daje da se slova crtaju pojedinačno, pa ide kao sloj iznad polja: pri izmeni se uporedi stari i novi tekst; za ubačeno slovo se na mestu kursora nacrta kopija koja se skalira i bledi (samo slovo u polju se sakrije dok traje, ili se kopija crta preko njega u boji pozadine), a za obrisan deo (reč: `Ctrl+Backspace` / `db`, red: `dd`, sve: `ggdG` ili brisanje selekcije) kopija tog teksta na staroj poziciji koja odlazi i bledi. Pozicije se mere kao kod `VimMarks` (tačno za monospace font). Podešavanja: vrsta efekta, trajanje, isključeno po difoltu.
-- **Jedna profilna slika za sve platforme**: jedno mesto u podešavanjima naloga gde se slika (ili animacija) postavi jednom, a Zeux je pošalje svakoj platformi u obliku koji ona prima. Matrix: animirani JXL/WebP/GIF ide kao što jeste ili kao GIF/WebP koji klijenti prikazuju, limit veličine je onaj sa home servera (`/media/config`), a prikazuje se uvek ono što je na serveru. Discord: animacija samo uz Nitro (inače prvi frejm kao PNG), konverzija u GIF uz proveru veličine i dimenzija (smanjiti frejmove, paletu ili rezoluciju dok ne stane). Mumble nema profilne slike, pa se preskače. Pre slanja pregled kako će izgledati na svakoj platformi i šta se menja.
-- **Video plejer, šta fali**: šifrovani video se dešifruje u keš dok stiže i pušta se od prvog megabajta, ali premotavanje unapred čeka da taj deo stigne (nema range zahteva kao za nešifrovane). Prava verzija bi bila lokalni HTTP server sa range zahtevima koji dešifruje AES-CTR od bilo kog mesta (heš se proverava tek na kraju).
-- **Chatovi se pojavljuju postepeno pri prijavi**: sada se cela lista pojavi odjednom kad stigne prvi sync. Treba prikazati ono što je u kešu odmah, pa dodavati sobe kako stižu (sliding sync / `RoomListService` daje listu u delovima), bez skakanja redova ispod kursora.
-- **Redosled soba po poslednjoj poruci**: sobe sa mostova (Discord, Telegram…) treba da idu po poslednjoj poruci, kao DM-ovi; serveri (spaces) i dalje po svom redu. Most se prepoznaje po botu/`m.bridge` stanju sobe. Izbor po serveru: abecedno, po aktivnosti, ili ručno.
-- **Ugrađeni plejer u poruci**: urađeno za video sa slikom (pušta se na mestu slike, ⤢ ga prebacuje u prozor plejera, promena chata ga zaustavlja). Ostaje: zvučni fajlovi u svojoj kartici, video iz cloud kartice, i da skrolovanje van vidika pauzira ili prebaci u mali plutajući prozor.
-- **mpv config u podešavanjima** (ideje, da se pažljivo razmotre kasnije): ugrađeni `mpv.conf` i `input.conf` koji se menjaju u Podešavanjima → Mediji; uvoz korisničkog configa (kopija u Zeux-ov folder); git repo sa mpv configom kao osnova (kloniranje, ažuriranje, sopstvene izmene preko njega).
-- **Automatsko pojačanje mikrofona**: samo digitalno, u Zeux-u (AGC posle šuma, pre enkodera), nikad menjanjem sistemske jačine mikrofona. Ako se ikad doda sistemska varijanta, isključivo uz izričito uključivanje.
-- **Suzbijanje šuma, istraživanje**: više opcija i njihove kombinacije (Mumble je imao Speex + RNNoise zajedno: bez udaraca i bez šuma). Sadašnji propušta tastaturu. Pogledati novije modele (DeepFilterNet, noviji RNNoise, NVIDIA/Krisp-like otvoreni modeli), cenu na CPU-u i kašnjenje, pa ponuditi izbor u Podešavanjima → Glas.
-- **Glas na Linuxu preko PipeWire-a direktno** (pored PulseAudio „simple“ koji ostaje kao rezerva): sopstveni čvorovi, bolji izbor uređaja i manje kašnjenje.
-- **Memorija slika**: animirani avatari (do 24 MB frejmova svaki), obični avatari i ikone servera se nikad ne izbacuju iz memorije; isti avatar u više redova se šalje GPU-u kao posebna tekstura za svaki red. Treba LRU izbacivanje i deljenje jedne teksture po slici.
-- ~~**Sopstveni status u meniju profilne slike**~~: urađeno (online / odsutan / nevidljiv i statusna poruka; sync šalje izabrano stanje, nevidljiv je `offline`). Uz to privatne potvrde čitanja i isključivo slanje „kuca…“. Ostaje: „ne uznemiravaj“ (Matrix nema takvo stanje; lokalno bi utišalo obaveštenja).
-- **Mumble identitet i više servera**: nalog je ime + sertifikat, serveri se dodaju na njega (svaki svoja veza, povezivanje i prekid desnim klikom). Ostaje: uvoz omiljenih servera iz zvaničnog klijenta (`mumble.sqlite`), i Zeux-ov sopstveni tip chata koji spaja protokole.
-- **Redosled i fascikle servera u railu**: urađeno (prevlačenje, desni klik, `rail.toml` pored podešavanja; prvi put se uzima redosled iz Cinny-ja (`in.cinny.spaces`, sa fasciklama) ili Elementa (`space_order`)). Ostaje: vraćanje redosleda nazad u Cinny/Element (sada samo čitamo), uvoz omiljenih iz zvaničnog Mumble klijenta, i automatsko skrolovanje raila dok se prevlači.
-- **Pozivi u Matrix sobama**: Aktivnost na Home prikazuje ko je u pozivu (MatrixRTC / Element Call), ali „Open“ samo otvara sobu; pridruživanje pozivu (LiveKit) još ne postoji.
-- **Više animacija u UI-u** (nije hitno): Podešavanja da se otvaraju tako što blokovi redom iskaču (kratko kašnjenje po bloku), meniji na desni klik da klize/rastu iz tačke klika, dijalozi da se skaliraju i blede, prelazi između soba i stranica, redovi u listama kad se pojave. Sve preko `Theme.anim` (i „bez animacija“ ga stavlja na 0), bez stalnog crtanja kad ništa ne ide.
-- **Cloud linkovi**: urađeno za Nextcloud, OpenCloud (i ownCloud Infinite Scale) i stari ownCloud: kartica sa imenom, veličinom, slikom i Play (mpv strimuje fajl). Po difoltu tek na klik, jer server oblaka vidi IP adresu. Ostaje: Seafile (`/f/<token>`), deljenja sa lozinkom (polje za lozinku), sadržaj foldera (lista fajlova), i preuzimanje u Downloads iz kartice. Urađeno: spisak oblaka kojima se veruje (njihovi linkovi se učitaju odmah) i sličica videa iz mpv-a kad server nema pregled.
-- **Poruke**: desni klik / „…“ meni (Odgovori, Reakcija, Kopiraj tekst i link, Otvori/Sačuvaj fajl, Obriši svoju). Ostaje: izmena poruke, niti (thread) i potvrda pre brisanja.
-- **Glas na Linuxu**: PulseAudio „simple“ API, učitan pri pokretanju (radi i na PipeWire-u preko pipewire-pulse). Spisak uređaja je iz `pactl`; bez njega samo podrazumevani.
-- **Obaveštenja (sistemska i zvuk)**: još ne postoje. Kad se dodaju: nalog sakriven u biraču naloga (ili isključen u Podešavanjima) ne javlja ništa, ni obaveštenje ni zvuk, ni tačku/broj nepročitanih; isto i za utišane sobe.
-- Fontovi sa Google Fonts: u pretrazi su za sada samo popularni, i ne mogu da se preuzmu (u listi fontova se preskaču dok nisu instalirani). Treba preuzimanje i keš u folderu aplikacije.
+## 11.1 TODO (after F0)
+- **Vim/nvim config**: right now only the mappings, `mapleader` and a few `set` options are taken. Lua functions as the right-hand side of a mapping, `autocmd`, `command!`, plugins and `:source` of other files are not supported. The real solution would be an embedded `nvim --embed` (RPC) when nvim is installed; the message field would then be a real nvim buffer.
+- Per-person voice volume and notes are only in memory; store them in `zeux-store` with the account.
+- Cursor Smith import: shape per vim mode, look, glow and blinking 1:1; gliding and smear are translated into Neovide's model (time, trail, bounce, taper). Letter pop, torch and typewriter are skipped.
+- Vim in settings fields: right now only in the cursor test field. The other fields (search, code import) are plain.
+- Xray popovers: real "see-through" exists only for the large dialogs on a translucent window; the app around them is then a still picture (new messages don't show while the dialog is open). When several popovers are stacked, the lower ones are in the picture (each with the window background under its tint), and only the top one is live. Small menus draw a copy of the window background (colour + aurora), without the desktop underneath. For the real effect everywhere, popovers would need separate windows.
+- The colour picker exists only for the cursor colour; themes (accent, tint…) could use it the same way.
+- Sent messages (and their embeds) are only in memory and disappear on close; with the backend they go into `zeux-store` (the SQLite cache) per chat. Per-chat drafts are already saved (`drafts.toml`).
+- Chat search works over the loaded messages; with the backend it becomes server-side search (Matrix `/search`).
+- **Link previews** (OpenCloud, YouTube, ordinary sites): a card with a title, image and description (OpenGraph / oEmbed), YouTube with a player or at least a thumbnail and duration, OpenCloud with the file name, size and a preview. Fetching goes through the backend (it doesn't reveal the IP to every site, and is cached in `zeux-store`). Built-in ad and tracker blocking for those previews and the built-in browser, modelled on uBlock Origin: the same filter lists (EasyList, EasyPrivacy), e.g. through `adblock-rust` (Brave's engine, MPL).
+- **Accounts shared between profiles**: right now each profile has its own accounts (mock `ProfileData.accounts`). What's needed: accounts are added (logged in) once, at the app level; a profile is only a list of what shows where (which accounts, servers, rooms) and their order, separately for each profile. The same account can be in several profiles, with a different order.
+- ~~**Backend: deafen without mute**~~: done (Ctrl+click or right-click on the headphones; a plain deafen afterwards restores the microphone as it was). On Mumble it is local, because the server mutes anyone who is deafened.
+- **Backend: choosing the audio source for screenshare** as in Equibop: the whole system, one application (per process), or no audio; on Windows through WASAPI process loopback, on Linux through PipeWire nodes.
+- **Typing effects** (from feedback): a letter that pops or slides into place as you type, and special animations for deleting a word, a line and the whole field (e.g. text that scatters or falls). Slint's `TextInput` doesn't let letters be drawn one by one, so it goes as a layer over the field: on a change, compare the old and new text; for an inserted letter, draw a copy at the cursor that scales and fades (the letter in the field itself is hidden while it lasts, or the copy is drawn over it in the background colour), and for a deleted part (word: `Ctrl+Backspace` / `db`, line: `dd`, everything: `ggdG` or deleting a selection) a copy of that text at the old position that moves away and fades. Positions are measured as for `VimMarks` (exact for a monospace font). Settings: effect type, duration, off by default.
+- **One profile picture for all platforms**: one place in the account settings where the picture (or animation) is set once, and Zeux sends it to each platform in the form it accepts. Matrix: animated JXL/WebP/GIF goes as it is or as a GIF/WebP that clients display, the size limit is the homeserver's (`/media/config`), and what is shown is always what is on the server. Discord: animation only with Nitro (otherwise the first frame as a PNG), conversion to GIF with a size and dimension check (reduce frames, palette or resolution until it fits). Mumble has no profile pictures, so it is skipped. Before sending, a preview of how it will look on each platform and what changes.
+- **Video player, what's missing**: encrypted video is decrypted into the cache as it arrives and plays from the first megabyte, but seeking forward waits for that part to arrive (there are no range requests as for unencrypted video). The real version would be a local HTTP server with range requests that decrypts AES-CTR from any position (the hash is checked only at the end).
+- **Chats appear gradually on login**: right now the whole list appears at once when the first sync arrives. It should show what is in the cache right away, then add rooms as they arrive (sliding sync / `RoomListService` delivers the list in parts), without rows jumping under the cursor.
+- **Room order by last message**: rooms from bridges (Discord, Telegram…) should be ordered by last message, like DMs; servers (spaces) still in their own order. A bridge is recognised by its bot / the room's `m.bridge` state. A choice per server: alphabetical, by activity, or manual.
+- **Inline player in a message**: done for video with a thumbnail (it plays in place of the image, ⤢ moves it to the player window, switching chats stops it). Still to do: audio files in their own card, video from a cloud card, and scrolling out of view pausing it or moving it into a small floating window.
+- **mpv config in settings** (ideas, to be thought through carefully later): a built-in `mpv.conf` and `input.conf` edited in Settings → Media; importing the user's config (a copy in Zeux's folder); a git repo with an mpv config as a base (clone, update, your own changes on top).
+- **Automatic microphone gain**: digital only, in Zeux (AGC after noise suppression, before the encoder), never by changing the system microphone volume. If a system variant is ever added, only with explicit opt-in.
+- **Noise suppression, research**: more options and combinations of them (Mumble had Speex + RNNoise together: no thumps and no noise). The current one lets the keyboard through. Look at newer models (DeepFilterNet, newer RNNoise, NVIDIA/Krisp-like open models), their CPU cost and latency, then offer a choice in Settings → Voice.
+- **Voice on Linux through PipeWire directly** (alongside the PulseAudio "simple" API, which stays as a fallback): our own nodes, better device choice and lower latency.
+- **Image memory**: animated avatars (up to 24 MB of frames each), plain avatars and server icons are never evicted from memory; the same avatar in several rows is sent to the GPU as a separate texture for each row. Needs LRU eviction and one shared texture per image.
+- ~~**Your own status in the profile picture menu**~~: done (online / away / invisible and a status message; sync sends the chosen state, invisible is `offline`). Along with it private read receipts and turning off sending "typing…". Still to do: "do not disturb" (Matrix has no such state; locally it would mute notifications).
+- **Mumble identity and several servers**: an account is a name + certificate, and servers are added to it (each its own connection, connect and disconnect by right-click). Still to do: importing favourite servers from the official client (`mumble.sqlite`), and Zeux's own chat type that combines protocols.
+- **Order and folders of servers on the rail**: done (dragging, right-click, `rail.toml` next to the settings; the first time, the order is taken from Cinny (`in.cinny.spaces`, with folders) or Element (`space_order`)). Still to do: writing the order back to Cinny/Element (right now we only read), importing favourites from the official Mumble client, and auto-scrolling the rail while dragging.
+- **Calls in Matrix rooms**: Activity in Home shows who is in a call (MatrixRTC / Element Call), but "Open" only opens the room; joining the call (LiveKit) doesn't exist yet.
+- **More animations in the UI** (not urgent): Settings opening with blocks popping in one after another (a short delay per block), right-click menus sliding/growing from the click point, dialogs scaling and fading, transitions between rooms and pages, list rows as they appear. All through `Theme.anim` (and "no animations" sets it to 0), with no constant drawing when nothing is moving.
+- **Cloud links**: done for Nextcloud, OpenCloud (and ownCloud Infinite Scale) and old ownCloud: a card with the name, size, image and Play (mpv streams the file). By default only on click, because the cloud server sees the IP address. Still to do: Seafile (`/f/<token>`), password-protected shares (a password field), folder contents (a file list), and downloading to Downloads from the card. Done: a list of trusted clouds (their links load right away) and a video thumbnail from mpv when the server has no preview.
+- **Messages**: a right-click / "…" menu (Reply, React, Copy text and link, Open/Save file, Delete your own). Still to do: editing a message, threads and a confirmation before deleting.
+- **Voice on Linux**: the PulseAudio "simple" API, loaded at startup (it also works on PipeWire through pipewire-pulse). The device list comes from `pactl`; without it, only the default.
+- **Notifications (system and sound)**: don't exist yet. When they are added: an account hidden in the account picker (or turned off in Settings) reports nothing, no notification, no sound, no unread dot/count; the same for muted rooms.
+- Fonts from Google Fonts: for now only the popular ones are in the search, and they can't be downloaded (they are skipped in the font list until installed). Needs downloading and a cache in the app's folder.
 
-## 12. Otvorena pitanja
-- Konačno ime i logo.
-- Da li UI ostaje na engleskom uz prevode (Slint `@tr` + gettext) ili je srpski primaran?
-- Self-host home server za svakog korisnika ili centralni servis (ili oba)?
-- Discord: da li je opcija A (bot) prihvatljiva kao „sigurni režim“ uz B?
-- U listi zahteva je stavka „nnra“: šta je to tačno?
+## 12. Open questions
+- The final name and logo.
+- Does the UI stay in English with translations (Slint `@tr` + gettext), or is Serbian primary?
+- A self-hosted home server for every user, or a central service (or both)?
+- Discord: is option A (bot) acceptable as a "safe mode" alongside B?
+- The request list has an item "nnra": what exactly is it?

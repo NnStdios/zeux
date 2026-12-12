@@ -89,7 +89,7 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# Dev build ali sa optimizovanim zavisnostima, da UI ne bude trom tokom razvoja.
+# Dev build, but with optimised dependencies, so the UI isn't sluggish during development.
 [profile.dev.package."*"]
 opt-level = 2
 

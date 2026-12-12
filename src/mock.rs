@@ -461,14 +461,14 @@ fn rust_general() -> Vec<Message> {
 
 fn kafeterija() -> Vec<Message> {
     group(vec![
-        divider(msg("ana", "18:02", "Ej, ko je za kafanu večeras? 🍻"), "Today"),
-        msg("marko", "18:04", "ja sam tu od 9"),
-        with_reactions(msg("nikola", "18:05", "ja kasnim malo, završavam build"), &[("😂", 3, false)]),
-        mention(msg("jelena", "18:11", "@trowe dolaziš? doneo si onaj HDMI kabl?")),
+        divider(msg("ana", "18:02", "Hey, who's up for the pub tonight? 🍻"), "Today"),
+        msg("marko", "18:04", "I'm there from 9"),
+        with_reactions(msg("nikola", "18:05", "I'll be a bit late, finishing a build"), &[("😂", 3, false)]),
+        mention(msg("jelena", "18:11", "@trowe you coming? did you bring that HDMI cable?")),
         with_image(msg("nikola", "18:12", ""), "gif:0", 300.0, 188.0, 0xff5d8f, 0x7c3aed),
-        with_reply(with_reactions(msg("ana", "18:13", "hahaha ovo je bilo kod mene na rođendanu"), &[("🤣", 6, true), ("❤️", 2, false)]), "nikola", "GIF"),
-        with_image(msg("mila", "18:20", "zalazak sa terase 🌇"), "ridges", 380.0, 238.0, 0xffd6a5, 0x434e8f),
-        msg("marko", "18:26", "ulazim u Mumble kad krenem, Kafana kanal"),
+        with_reply(with_reactions(msg("ana", "18:13", "hahaha this was at my birthday"), &[("🤣", 6, true), ("❤️", 2, false)]), "nikola", "GIF"),
+        with_image(msg("mila", "18:20", "sunset from the terrace 🌇"), "ridges", 380.0, 238.0, 0xffd6a5, 0x434e8f),
+        msg("marko", "18:26", "I'll hop on Mumble when I head out, Kafana channel"),
     ])
 }
 
@@ -476,10 +476,10 @@ fn mumble_lobby() -> Vec<Message> {
     group(vec![
         divider(system("marko connected", "19:40"), "Today"),
         system("jelena moved to CS2 — Team A", "19:41"),
-        msg("luka", "19:44", "ko ima mesta u timu B?"),
+        msg("luka", "19:44", "who has room in team B?"),
         bot(msg("stefan", "19:50", "MOTD: server restart at 04:00 · new default codec Opus 96 kbps, 10 ms frames")),
-        with_reactions(msg("mila", "19:52", "96 kbps zvuči 🔥 razlika se baš čuje"), &[("🔥", 4, false)]),
-        msg("vuk", "20:01", "streamujem raid u Gaming → Raid, slobodno uđite da gledate"),
+        with_reactions(msg("mila", "19:52", "96 kbps sounds 🔥 you can really hear the difference"), &[("🔥", 4, false)]),
+        msg("vuk", "20:01", "streaming the raid in Gaming → Raid, feel free to come watch"),
     ])
 }
 
@@ -560,10 +560,10 @@ pub fn personal_profile() -> ProfileData {
                 &["borrowck", "cargo_cult", "unsafe_ulla", "aleksa"], &["borrowck"], 1),
             server("kafeterija", "Kafeterija", "KF", 0xe879f9, 0x7e22ce, "matrix", "@trowe:tchncs.de", ACC_B, "Private space · 4 rooms · 7 members",
                 vec![
-                    cat("SOBE"),
-                    ch("opšte", "text", "Dogovori, kafana, život").unread(1).msgs(kafeterija()),
+                    cat("ROOMS"),
+                    ch("general", "text", "Plans, the pub, life").unread(1).msgs(kafeterija()),
                     ch("memes", "text", "").unread(0).msgs(generic(12, &friends, 9)),
-                    ch("muzika", "text", "").msgs(generic(13, &friends, 7)),
+                    ch("music", "text", "").msgs(generic(13, &friends, 7)),
                 ],
                 &friends, &["ana"], 1),
         ],
@@ -580,7 +580,7 @@ pub fn personal_profile() -> ProfileData {
                     ch("CS2 — Team A", "voice", "").depth(1).users(vec![vu("jelena", true, false, false, false), vu("nikola", false, false, false, false), vu("luka", true, false, false, false)]).msgs(generic(15, &friends, 6)),
                     ch("CS2 — Team B", "voice", "").depth(1).msgs(generic(16, &friends, 4)),
                     ch("Raid", "voice", "").depth(1).users(vec![vu("vuk", true, false, false, true), vu("tea", false, false, false, false), vu("sara", false, true, false, false)]).msgs(generic(17, &gamers, 5)),
-                    ch("Muzika", "voice", "").users(vec![vu("mila", false, false, false, false)]).msgs(generic(18, &friends, 4)),
+                    ch("Music", "voice", "").users(vec![vu("mila", false, false, false, false)]).msgs(generic(18, &friends, 4)),
                     ch("AFK", "voice", "").users(vec![vu("ana", false, true, true, false)]).msgs(vec![]),
                 ],
                 &["marko", "stefan", "jelena", "nikola", "luka", "vuk", "tea", "sara", "mila", "ana", "filip"], &["stefan"], 0),
@@ -663,7 +663,7 @@ pub fn personal_profile() -> ProfileData {
     };
 
     let dms = vec![
-        dm("ana", "matrix", "vidimo se u 9 😄", "20:31", 2, "@trowe:tchncs.de", ACC_B, &[("ana", "jel ti treba prevoz večeras?"), ("me", "može, hvala! oko 9?"), ("ana", "važi"), ("ana", "vidimo se u 9 😄")]),
+        dm("ana", "matrix", "see you at 9 😄", "20:31", 2, "@trowe:tchncs.de", ACC_B, &[("ana", "do you need a ride tonight?"), ("me", "sure, thanks! around 9?"), ("ana", "ok"), ("ana", "see you at 9 😄")]),
         dm("vuk", "discord", "did you see the stream?", "20:18", 1, "trowe", ACC_D, &[("vuk", "yo"), ("vuk", "did you see the stream? AV1 holds up insanely well")]),
         dm("lifetimes_lena", "matrix", "thanks for the review!", "19:02", 0, "@trowe:matrix.org", ACC_A, &[("me", "left a few comments on the PR"), ("lifetimes_lena", "thanks for the review! fixing now")]),
         dm("luka", "mumble", "ping me when you join", "18:40", 0, "trowe@voice.example.net", ACC_C, &[("luka", "ping me when you join, we need a 5th")]),
@@ -673,11 +673,11 @@ pub fn personal_profile() -> ProfileData {
 
     let inbox = vec![
         inb("matrix", "mention", "ferris_fan", "in #general · Rust Lang", "@trowe you asked about matrix-rust-sdk: sliding sync is native now…", "10:02", true, "@trowe:matrix.org", ACC_A, Target::Channel { ws: 1, server: 0, channel: 4 }),
-        inb("matrix", "mention", "jelena", "in #opšte · Kafeterija", "@trowe dolaziš? doneo si onaj HDMI kabl?", "18:11", true, "@trowe:tchncs.de", ACC_B, Target::Channel { ws: 1, server: 3, channel: 1 }),
+        inb("matrix", "mention", "jelena", "in #general · Kafeterija", "@trowe you coming? did you bring that HDMI cable?", "18:11", true, "@trowe:tchncs.de", ACC_B, Target::Channel { ws: 1, server: 3, channel: 1 }),
         inb("discord", "reply", "filip", "replied in #general · Game Night", "@trowe isn't that your new client? the stream looks crazy sharp", "18:45", true, "trowe", ACC_D, Target::Channel { ws: 3, server: 0, channel: 4 }),
         inb("discord", "stream", "vuk", "started streaming in Lounge · Game Night", "Raid · 1440p120 · AV1", "18:40", true, "trowe", ACC_D, Target::Channel { ws: 3, server: 0, channel: 8 }),
-        inb("mumble", "call", "luka", "poked you · Kafana Voice", "ko ima mesta u timu B?", "19:44", false, "trowe", ACC_C, Target::Channel { ws: 2, server: 0, channel: 0 }),
-        inb("matrix", "dm", "ana", "direct message", "vidimo se u 9 😄", "20:31", true, "@trowe:tchncs.de", ACC_B, Target::Dm(0)),
+        inb("mumble", "call", "luka", "poked you · Kafana Voice", "who has room in team B?", "19:44", false, "trowe", ACC_C, Target::Channel { ws: 2, server: 0, channel: 0 }),
+        inb("matrix", "dm", "ana", "direct message", "see you at 9 😄", "20:31", true, "@trowe:tchncs.de", ACC_B, Target::Dm(0)),
         inb("matrix", "reply", "lifetimes_lena", "invited you to #rust-gui-wg", "Working group for native Rust GUI toolkits", "09:12", false, "@trowe:matrix.org", ACC_A, Target::Channel { ws: 1, server: 0, channel: 6 }),
     ];
 
@@ -692,7 +692,7 @@ pub fn personal_profile() -> ProfileData {
     };
     let favorites = vec![
         fav("#general", "Rust Lang · Matrix", "Rs", 0xf97316, 0x7c2d12, "matrix", 2, Target::Channel { ws: 1, server: 0, channel: 4 }),
-        fav("#opšte", "Kafeterija · Matrix", "KF", 0xe879f9, 0x7e22ce, "matrix", 1, Target::Channel { ws: 1, server: 3, channel: 1 }),
+        fav("#general", "Kafeterija · Matrix", "KF", 0xe879f9, 0x7e22ce, "matrix", 1, Target::Channel { ws: 1, server: 3, channel: 1 }),
         fav("Lobby", "Kafana Voice · Mumble", "KV", 0xf59e0b, 0x9a3412, "mumble", 0, Target::Channel { ws: 2, server: 0, channel: 0 }),
         fav("#general", "Game Night · Discord", "GN", 0x6366f1, 0x312e81, "discord", 1, Target::Channel { ws: 3, server: 0, channel: 4 }),
         fav("#homelab", "Self-hosted · Matrix", "SH", 0x0ea5e9, 0x1e3a8a, "matrix", 1, Target::Channel { ws: 1, server: 2, channel: 2 }),
