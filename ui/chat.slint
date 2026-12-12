@@ -390,8 +390,9 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         padding-top: 4px;
                         Rectangle {
-                            width: m.image-w;
-                            height: m.image-h;
+                            // as large as it comes, narrower (and as much lower) in a narrow window
+                            width: min(m.image-w, max(120px, root.width - 110px));
+                            height: m.image-h * self.width / max(1px, m.image-w);
                             border-radius: Theme.r-md;
                             clip: true;
                             background: @linear-gradient(135deg, m.placeholder-1 0%, m.placeholder-2 100%);
@@ -550,7 +551,7 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         padding-top: 4px;
                         Rectangle {
-                            width: min(460px, root.width - 110px);
+                            width: min(560px, root.width - 110px);
                             height: cl.preferred-height;
                             border-radius: Theme.r-sm + 2px;
                             background: Theme.glass-strong;
@@ -632,7 +633,7 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         padding-top: 4px;
                         Rectangle {
-                            width: min(460px, root.width - 110px);
+                            width: min(560px, root.width - 110px);
                             height: el.preferred-height;
                             border-radius: Theme.r-sm + 2px;
                             background: eta2.has-hover && m.embed-url != "" ? Theme.hover-strong : Theme.glass-strong;

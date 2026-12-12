@@ -305,7 +305,7 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, String>) {
                 meta: format!("{what}{size} · {} on {}", s.product, s.host).into(),
                 kind,
                 file: s.file_url.into(),
-                image: s.picture.as_ref().filter(|p| p.width >= 32 && p.height >= 32).map(|p| (to_image(p), (432.0 * p.height as f32 / p.width as f32).min(260.0))),
+                image: s.picture.as_ref().filter(|p| p.width >= 32 && p.height >= 32).map(|p| (to_image(p), (532.0 * p.height as f32 / p.width as f32).min(340.0))),
             }
         }
         Err(e) => Cloud::Failed(format!("Couldn't look it up: {e}").into()),
@@ -745,9 +745,9 @@ fn duration_text(ms: u64) -> String {
 
 /// The size an attachment's picture takes in the timeline.
 fn fit(kind: MediaKind, w: u32, h: u32) -> (f32, f32) {
-    let (max_w, max_h) = if kind == MediaKind::Sticker { (180.0, 180.0) } else { (420.0, 320.0) };
+    let (max_w, max_h) = if kind == MediaKind::Sticker { (180.0, 180.0) } else { (560.0, 440.0) };
     if w == 0 || h == 0 {
-        return if kind == MediaKind::Video { (360.0, 203.0) } else if kind == MediaKind::Sticker { (160.0, 160.0) } else { (320.0, 220.0) };
+        return if kind == MediaKind::Video { (480.0, 270.0) } else if kind == MediaKind::Sticker { (160.0, 160.0) } else { (400.0, 280.0) };
     }
     let (w, h) = (w as f32, h as f32);
     let s = (max_w / w).min(max_h / h).min(if kind == MediaKind::Sticker { 1.0 } else { 2.0 });
@@ -1753,7 +1753,7 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
 
 /// Asks for the pictures of the open chat's attachments it doesn't have yet.
 fn ask_pictures(ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
-    let side = (420.0 * ui.window().scale_factor()).round().clamp(200.0, 1400.0) as u32;
+    let side = (560.0 * ui.window().scale_factor()).round().clamp(200.0, 1400.0) as u32;
     let want: Vec<String> = with_net(|n| {
         let mut v = vec![];
         for m in infos.iter().rev() {
@@ -1799,7 +1799,7 @@ fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
         site: p.site.into(),
         title: p.title.into(),
         desc: p.description.into(),
-        image: p.image.as_ref().filter(|i| i.width >= 64 && i.height >= 48).map(|i| (to_image(i), (432.0 * i.height as f32 / i.width as f32).min(240.0))),
+        image: p.image.as_ref().filter(|i| i.width >= 64 && i.height >= 48).map(|i| (to_image(i), (532.0 * i.height as f32 / i.width as f32).min(320.0))),
     });
     with_net(|n| {
         n.pics.previews.insert(url.to_string(), pv);
