@@ -218,6 +218,8 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
     app.channels.set_vec(v);
     s.set_channels(ModelRc::from(app.channels.clone()));
     s.set_active_channel(if home { -1 } else { app.visible.iter().position(|&r| r == app.channel).map(|x| x as i32).unwrap_or(-1) });
+    s.set_server_offline(sd.offline.clone().into());
+    s.set_server_connecting(sd.connecting);
 }
 
 /// Updates only the channel rows that are visible (e.g. the voice users).
@@ -325,8 +327,9 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_member_cursor(-1);
     s.set_side_cursor(-1);
     features::refresh_members(app, ui);
-    // the room you had open here, else the server's own page
-    match app.last_channel.get(&(app.p, app.ws, i)).copied() {
+    // the room you had open here, else the server's own page (also while it has no rooms:
+    // a Mumble server that isn't connected)
+    match app.last_channel.get(&(app.p, app.ws, i)).copied().filter(|&ch| ch < sd.channels.len()) {
         Some(ch) => {
             app.channel = ch;
             refresh_channels(app, ui);
@@ -837,6 +840,8 @@ pub fn run(launch: Launch) {
     APP.with(|a| *a.borrow_mut() = Some(app));
 
     with_app(|app, ui| {
+        // what others are told, before any account says anything
+        zeux_core::set_presence(features::presence_of(&prefs));
         // first: outside demo builds it makes the only profile
         backend::start(app);
         features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);
@@ -896,6 +901,18 @@ pub fn run(launch: Launch) {
         ui.global::<Theme>().on_backdrop_wanted(move || {
             if let Some(ui) = weak.upgrade() {
                 backdrop::request(&ui);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.global::<Theme>().on_set_hole(move |key, x, y, w, h, r| {
+            if let Some(ui) = weak.upgrade() {
+                backdrop::set_hole(&ui, &key, [x, y, w, h, r]);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.global::<Theme>().on_holes_open(move |keys| {
+            if let Some(ui) = weak.upgrade() {
+                backdrop::holes_open(&ui, &keys);
             }
         });
     }
@@ -1500,6 +1517,8 @@ fn wire_callbacks(win: &AppWindow) {
                 s.set_active_kind(app.prof().workspaces[ws].kind.into());
             }
             select_server(app, ui, sv);
+            // opening a Mumble server that isn't connected connects it
+            backend::open_offline_server(app, ui);
         })
     });
     s.on_select_channel(|vi| {
@@ -1861,6 +1880,14 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_connect_account(|p, server, user, password, extra| backend::connect(&p, &server, &user, &password, &extra));
+    s.on_login_protocol(|p| backend::login_protocol(&p));
+    s.on_add_mumble_server(|server, password| backend::add_mumble_server(&server, &password));
+    s.on_server_link(|what| {
+        with_app(|app, ui| {
+            let (ws, sv) = (app.ws, app.server);
+            backend::server_link(app, ui, ws, sv, &what);
+        })
+    });
     s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, i as usize)));
     s.on_account_action(|a, t| backend::account_action(&a, &t));
     s.on_verify_session(|| with_app(|app, ui| backend::verify_session(app, ui)));
@@ -1908,6 +1935,7 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_avatar_of(|key, _rev| backend::avatar_of(&key));
+    s.on_icon_shape(|key, _rev, frac, power| backend::icon_shape(&key, frac, power));
     s.on_player_cmd(|w, v| player::command(&ui(), &w, v));
     s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));
     s.on_player_mouse(|x, y, w| player::mouse(x, y, &w));

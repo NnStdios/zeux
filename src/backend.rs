@@ -233,6 +233,58 @@ pub fn avatar_key(account: &str, url: &str) -> SharedString {
     format!("{account}{AVATAR_SEP}{url}").into()
 }
 
+thread_local! {
+    /// Server pictures cut to the rail icons' shape: (key, radius share ‰, power %) → picture.
+    static SHAPED: RefCell<HashMap<(String, u32, u32), Image>> = RefCell::new(HashMap::new());
+}
+
+/// A server's picture with its corners cut to a superellipse: `frac` the radius as a share of
+/// the side, `power` the rounding power (Slint only clips round corners). Square, from the
+/// middle of the picture.
+pub fn icon_shape(key: &str, frac: f32, power: f32) -> Image {
+    let base = avatar_of(key);
+    let k = (key.to_string(), (frac.clamp(0.0, 0.5) * 1000.0).round() as u32, (power.clamp(1.0, 50.0) * 100.0).round() as u32);
+    if let Some(i) = SHAPED.with(|s| s.borrow().get(&k).cloned()) {
+        return i;
+    }
+    let Some(px) = base.to_rgba8() else { return base };
+    let out = Image::from_rgba8(cut_corners(&px, frac, power));
+    SHAPED.with(|s| s.borrow_mut().insert(k, out.clone()));
+    out
+}
+
+fn cut_corners(src: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, frac: f32, power: f32) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    let side = w.min(h);
+    let (ox, oy) = ((w - side) / 2, (h - side) / 2);
+    let r = frac.clamp(0.0, 0.5) * side as f32;
+    let mut out = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(side as u32, side as u32);
+    let sp = src.as_slice();
+    let dst = out.make_mut_slice();
+    for y in 0..side {
+        for x in 0..side {
+            let mut p = sp[(y + oy) * w + x + ox];
+            let a = corner_coverage(x as f32 + 0.5, y as f32 + 0.5, side as f32, r, power);
+            p.a = (p.a as f32 * a).round() as u8;
+            dst[y * side + x] = p;
+        }
+    }
+    out
+}
+
+/// How much of the pixel at (x, y) is inside a side × side square with superellipse corners
+/// of radius r (about a pixel of soft edge).
+fn corner_coverage(x: f32, y: f32, side: f32, r: f32, power: f32) -> f32 {
+    if r <= 0.0 {
+        return 1.0;
+    }
+    let dx = if x < r { r - x } else if x > side - r { x - (side - r) } else { return 1.0 };
+    let dy = if y < r { r - y } else if y > side - r { y - (side - r) } else { return 1.0 };
+    let n = power.max(1.0);
+    let norm = ((dx / r).powf(n) + (dy / r).powf(n)).powf(1.0 / n);
+    ((1.0 - norm) * r + 0.5).clamp(0.0, 1.0)
+}
+
 /// The picture for `key`, or an empty image (then it's fetched, once).
 pub fn avatar_of(key: &str) -> Image {
     if key.is_empty() {
@@ -499,11 +551,21 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_login_error(format!("{}: {error}", if protocol == "matrix" { "Matrix" } else { "Mumble" }).into());
                 with_net(|n| n.switch_on_login = false);
             }
-            Event::LoggedIn { .. } => {
+            Event::LoggedIn { account } => {
                 let s = st(ui);
                 s.set_login_busy(false);
                 s.set_login_error("".into());
-                s.set_show_add_account(false);
+                // a new Mumble identity: on to adding a server to it
+                let mumble = account
+                    .starts_with("mumble/")
+                    .then(|| with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.handle.clone())).flatten().unwrap_or_else(|| "your new identity".into()));
+                match mumble {
+                    Some(handle) => {
+                        s.set_add_server_name(handle.into());
+                        s.set_add_server_for(account.into());
+                    }
+                    None => s.set_show_add_account(false),
+                }
             }
             Event::Servers { account, servers, dms } => {
                 with_net(|n| {
@@ -781,6 +843,8 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
         members,
         member_count: count,
         default_channel: si.default_channel,
+        offline: si.offline.clone(),
+        connecting: si.connecting,
     }
 }
 
@@ -918,6 +982,10 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
 
 /// Puts the accounts' state into the real profile, keeping the user where they are.
 fn rebuild(app: &mut App, ui: &AppWindow) {
+    // a popover frozen under another one shows what changed (Settings' account list)
+    if ui.global::<crate::Theme>().get_xray_layered() {
+        crate::backdrop::request_soon(ui);
+    }
     let Some((real, any, switch)) = with_net(|n| (n.real, !n.accounts.is_empty(), n.switch_on_login)) else { return };
     if !any {
         if real && !DEMO {
@@ -991,7 +1059,8 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     }
     app.accounts.set_vec(app.profiles[0].accounts.clone());
     s.set_accounts(ModelRc::from(app.accounts.clone()));
-    if let Some(a) = with_net(|n| n.accounts.first().cloned()).flatten() {
+    // you: the first account with a profile (a Mumble identity is only a name)
+    if let Some(a) = with_net(|n| n.accounts.iter().find(|a| a.protocol != "mumble").or(n.accounts.first()).cloned()).flatten() {
         s.set_me_handle(a.handle.clone().into());
         let name = if a.display_name.is_empty() { a.handle.trim_start_matches('@').split(':').next().unwrap_or("").to_string() } else { a.display_name.clone() };
         if !name.is_empty() {
@@ -1012,8 +1081,13 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
                 let sd = &app.profiles[0].workspaces[ws].servers[sv];
                 app.channel = here_channel.and_then(|id| sd.channels.iter().position(|c| c.id == id)).unwrap_or(sd.default_channel);
                 s.set_server_meta(sd.meta.clone().into());
+                let gone = sd.channels.is_empty() && !s.get_server_home();
                 refresh_servers(app, ui);
                 refresh_channels(app, ui);
+                // a Mumble server that went offline under an open channel: its page says so
+                if gone {
+                    open_server_home(app, ui);
+                }
             }
             None if app.profiles[0].workspaces[ws].servers.is_empty() => {
                 refresh_servers(app, ui);
@@ -1946,10 +2020,48 @@ pub fn set_reply(id: &str) {
     with_net(|n| n.reply_event = Some(id.to_string()));
 }
 
+thread_local! {
+    /// The chat we last said we're typing in, and when.
+    static TYPING: RefCell<Option<((String, String), std::time::Instant)>> = const { RefCell::new(None) };
+}
+
+/// The message box changed: a typing notification (again every few seconds while it goes
+/// on), or that it stopped once the box is empty. Nothing when they're off (Settings → Privacy).
+pub fn typing(app: &mut App, ui: &AppWindow) {
+    if !is_real(app) || !zeux_core::presence().typing {
+        return;
+    }
+    let Some(key) = open_key(app) else { return };
+    let empty = st(ui).get_draft().trim().is_empty();
+    let last = TYPING.with(|t| t.borrow().clone());
+    match (empty, last) {
+        (true, Some((k, _))) => {
+            account_cmd(&k.0, AccountCommand::Typing { room: k.1, typing: false });
+            TYPING.with(|t| *t.borrow_mut() = None);
+        }
+        (true, None) => {}
+        (false, last) => {
+            if last.as_ref().is_some_and(|(k, at)| *k == key && at.elapsed() < Duration::from_secs(3)) {
+                return;
+            }
+            // moved to another chat while typing: that one stops
+            if let Some((k, _)) = last.filter(|(k, _)| *k != key) {
+                account_cmd(&k.0, AccountCommand::Typing { room: k.1, typing: false });
+            }
+            account_cmd(&key.0, AccountCommand::Typing { room: key.1.clone(), typing: true });
+            TYPING.with(|t| *t.borrow_mut() = Some((key, std::time::Instant::now())));
+        }
+    }
+}
+
 /// Sends a message in a real chat, after the files waiting in its composer. `true`: handled
 /// (nothing to show locally: the echo comes back).
 pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     let Some((account, room)) = open_key(app) else { return false };
+    // sent: no longer typing
+    if TYPING.with(|t| t.borrow_mut().take()).is_some() {
+        account_cmd(&account, AccountCommand::Typing { room: room.clone(), typing: false });
+    }
     let reply = if st(ui).get_reply_to().is_empty() { None } else { with_net(|n| n.reply_event.take()).flatten() };
     let reply = reply.filter(|r| r.starts_with('$'));
     with_net(|n| n.reply_event = None);
@@ -2232,11 +2344,12 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
             LoginRequest::Matrix { homeserver, user, password: password.to_string(), recovery_key: extra.to_string() }
         }
         "mumble" => {
-            if server.trim().is_empty() || user.trim().is_empty() {
-                s.set_login_error("Enter the server and a user name.".into());
+            // an identity; servers are added to it next (a server given here is added too)
+            if user.trim().is_empty() {
+                s.set_login_error("Enter a user name.".into());
                 return;
             }
-            let (host, port) = split_host(server.trim());
+            let (host, port) = if server.trim().is_empty() { (String::new(), 0) } else { split_host(server.trim()) };
             LoginRequest::Mumble { host, port, user: user.to_string(), password: password.to_string(), cert: extra.to_string(), cert_password: String::new() }
         }
         _ => return,
@@ -2285,6 +2398,82 @@ pub fn login_preview(user: &str, homeserver: &str) -> String {
 /// surrounding space and a trailing slash go.
 fn clean_server(s: &str) -> String {
     s.trim().trim_end_matches('/').to_string()
+}
+
+/// Add account's tab: on Mumble, a server for the identity you have (the one picked before,
+/// else the first), unless you asked for a new identity.
+pub fn login_protocol(p: &str) {
+    let ui = ui();
+    let s = st(&ui);
+    let ids: Vec<(String, String)> = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "mumble").map(|a| (a.id.clone(), a.handle.clone())).collect()).unwrap_or_default();
+    if p != "mumble" {
+        s.set_add_server_for("".into());
+        return;
+    }
+    let now = s.get_add_server_for().to_string();
+    if ids.iter().any(|(id, _)| *id == now) {
+        return;
+    }
+    let (id, name) = ids.into_iter().next().unwrap_or_default();
+    s.set_add_server_name(name.into());
+    s.set_add_server_for(id.into());
+}
+
+/// Add account → a Mumble server for the identity `add-server-for`.
+pub fn add_mumble_server(server: &str, password: &str) {
+    let ui = ui();
+    let s = st(&ui);
+    let account = s.get_add_server_for().to_string();
+    if server.trim().is_empty() {
+        s.set_login_error("Enter the server's address.".into());
+        return;
+    }
+    if account.is_empty() {
+        return;
+    }
+    let (host, port) = split_host(server.trim());
+    account_cmd(&account, AccountCommand::AddServer { host: host.clone(), port, password: password.to_string() });
+    s.set_login_error("".into());
+    s.set_show_add_account(false);
+    toast(&ui, &format!("Connecting to {host}…"));
+}
+
+/// The open server is a Mumble one that isn't connected (and isn't on its way): connect it.
+pub fn open_offline_server(app: &mut App, ui: &AppWindow) {
+    let (ws, sv) = (app.ws, app.server);
+    let Some(sd) = app.profiles[app.p].workspaces.get(ws).and_then(|w| w.servers.get(sv)) else { return };
+    if !sd.offline.is_empty() && !sd.connecting {
+        server_link(app, ui, ws, sv, "connect");
+    }
+}
+
+/// A Mumble server: "connect", "disconnect" (remembered: it stays so at the next start) or
+/// "remove" (forget it).
+pub fn server_link(app: &mut App, ui: &AppWindow, ws: usize, server: usize, what: &str) {
+    if !is_real(app) || app.p != 0 {
+        return;
+    }
+    let Some(sd) = app.profiles[0].workspaces.get(ws).and_then(|w| w.servers.get(server)) else { return };
+    if sd.server.protocol != "mumble" {
+        return;
+    }
+    let Some((account, sid)) = sd.server.id.split_once(SEP) else { return };
+    let (account, sid, name) = (account.to_string(), sid.to_string(), sd.server.name.to_string());
+    let in_voice_here = st(ui).get_in_voice() && st(ui).get_voice_server() == name.as_str() && with_net(|n| n.voice.as_deref() == Some(account.as_str())).unwrap_or(false);
+    let cmd = match what {
+        "connect" => AccountCommand::Connect { server: sid, on: true },
+        "disconnect" => AccountCommand::Connect { server: sid, on: false },
+        "remove" => AccountCommand::RemoveServer { server: sid },
+        _ => return,
+    };
+    if what != "connect" && in_voice_here {
+        with_net(|n| n.voice = None);
+        st(ui).set_in_voice(false);
+    }
+    account_cmd(&account, cmd);
+    if what == "remove" {
+        toast(ui, &format!("Removed {name}"));
+    }
 }
 
 /// "host", "host:port", "mumble://host:port/…" → (host, port).
@@ -2411,6 +2600,14 @@ pub fn account_action(action: &str, text: &str) {
     let Some(id) = with_net(|n| n.dialog.clone()).flatten() else { return };
     let e2ee = |a: E2eeAction| account_cmd(&id, AccountCommand::E2ee(a));
     match action {
+        "add-server" => {
+            let name = with_net(|n| n.accounts.iter().find(|a| a.id == id).map(|a| a.handle.clone())).flatten().unwrap_or_default();
+            s.set_add_server_name(name.into());
+            s.set_add_server_for(id.into());
+            s.set_add_account_protocol("mumble".into());
+            s.set_show_account(false);
+            s.set_show_add_account(true);
+        }
         "idle" => {
             s.set_e2ee_step("idle".into());
             e2ee(E2eeAction::Status);
@@ -2566,6 +2763,25 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_corners_cut() {
+        // the middle and the edges' middles stay, the corner tip goes
+        assert_eq!(corner_coverage(50.0, 50.0, 100.0, 20.0, 4.0), 1.0);
+        assert_eq!(corner_coverage(0.5, 50.0, 100.0, 20.0, 4.0), 1.0);
+        assert_eq!(corner_coverage(0.5, 0.5, 100.0, 20.0, 4.0), 0.0);
+        // a squarer corner keeps more of it than a round one
+        let (round, square) = (corner_coverage(4.0, 4.0, 100.0, 20.0, 2.0), corner_coverage(4.0, 4.0, 100.0, 20.0, 6.0));
+        assert!(square > round, "{round} {square}");
+        let mut px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(40, 30);
+        for p in px.make_mut_slice() {
+            *p = slint::Rgba8Pixel { r: 9, g: 9, b: 9, a: 255 };
+        }
+        let out = cut_corners(&px, 0.5, 2.0);
+        assert_eq!((out.width(), out.height()), (30, 30));
+        assert_eq!(out.as_slice()[0].a, 0);
+        assert_eq!(out.as_slice()[15 * 30 + 15].a, 255);
+    }
 
     #[test]
     fn hosts() {

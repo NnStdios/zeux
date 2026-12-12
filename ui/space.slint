@@ -177,7 +177,38 @@ export component ServerHome inherits Glass {
                     font-size: Theme.fs-sm;
                     wrap: word-wrap;
                 }
-                HorizontalLayout {
+                // a Mumble server that isn't connected: say so, and connect on a click
+                if AppState.server-offline != "": Rectangle {
+                    height: ol.preferred-height;
+                    border-radius: Theme.r-lg;
+                    background: Theme.glass;
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+                    ol := HorizontalLayout {
+                        padding: 16px;
+                        spacing: 12px;
+                        Text {
+                            text: AppState.server-offline;
+                            color: AppState.server-connecting ? Theme.text-muted : Theme.text;
+                            font-size: Theme.fs-sm;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if !AppState.server-connecting: Button {
+                            text: "Connect";
+                            height: 32px;
+                            clicked => { AppState.server-link("connect"); }
+                        }
+                        if !AppState.server-connecting: Button {
+                            text: "Remove server";
+                            kind: "ghost";
+                            height: 32px;
+                            clicked => { AppState.server-link("remove"); }
+                        }
+                    }
+                }
+                if AppState.server-offline == "": HorizontalLayout {
                     spacing: 8px;
                     SectionLabel {
                         text: AppState.server-protocol == "mumble" ? "CHANNELS" : "ROOMS · LATEST FIRST";
@@ -191,7 +222,7 @@ export component ServerHome inherits Glass {
                         clicked => { AppState.server-mark-read(); }
                     }
                 }
-                Rectangle {
+                if AppState.server-offline == "": Rectangle {
                     height: rl.preferred-height;
                     border-radius: Theme.r-lg;
                     background: Theme.glass;

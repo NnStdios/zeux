@@ -103,6 +103,10 @@ pub struct ServerInfo {
     pub channels: Vec<ChannelInfo>,
     /// Channel to open first (index into `channels`).
     pub default_channel: usize,
+    /// Mumble: "" while connected; otherwise what to show instead of its channels
+    /// ("Not connected", "Connecting…", "Can't connect: why"). Opening it connects.
+    pub offline: String,
+    pub connecting: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -386,7 +390,8 @@ pub enum E2eeAction {
 #[derive(Clone, Debug)]
 pub enum LoginRequest {
     Matrix { homeserver: String, user: String, password: String, recovery_key: String },
-    /// `cert`: a certificate to use (.p12 / .pfx / .pem), "" to make a new one.
+    /// `cert`: a certificate to use (.p12 / .pfx / .pem), "" to make a new one. `host` ""
+    /// makes only the identity; servers are added to it later (`AccountCommand::AddServer`).
     Mumble { host: String, port: u16, user: String, password: String, cert: String, cert_password: String },
 }
 
@@ -404,6 +409,8 @@ pub enum AccountCommand {
     /// The room is on screen: follow its timeline (and stop following the one before).
     Open { room: String },
     Send { room: String, text: String, reply_to: Option<String> },
+    /// You're typing in a room (true, again every few seconds while you are) or stopped.
+    Typing { room: String, typing: bool },
     React { room: String, event: String, key: String },
     LoadOlder { room: String },
     /// Mumble: move into a channel.
@@ -431,6 +438,13 @@ pub enum AccountCommand {
     ExportIdentity { path: String },
     /// Mumble: use this certificate from now on (.p12 / .pfx / .pem).
     ImportIdentity { path: String, password: String },
+    /// Mumble: save a server for this identity and connect to it.
+    AddServer { host: String, port: u16, password: String },
+    /// Mumble: connect to a saved server (`server`: its `ServerInfo::id`) or leave it. It is
+    /// remembered: a server left stays unconnected at the next start.
+    Connect { server: String, on: bool },
+    /// Mumble: forget a saved server.
+    RemoveServer { server: String },
     /// Voice: connect the microphone and speakers in the current channel, or go back to
     /// text only (answered with `Event::Voice`).
     Voice { on: bool },
@@ -511,7 +525,54 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
     out
 }
 
+// ------------------------------------------------------------------ presence
+
+/// What others are told about you, the same for every account (Settings → Accounts →
+/// Privacy). Adapters read it when they start and follow it as it changes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Presence {
+    /// "online", "idle" or "invisible" (others see you offline).
+    pub state: String,
+    /// Your status message ("" for none).
+    pub status: String,
+    /// Read receipts that only your own sessions see.
+    pub private_receipts: bool,
+    /// Others see when you're typing.
+    pub typing: bool,
+}
+
+impl Default for Presence {
+    fn default() -> Self {
+        Presence { state: "online".into(), status: String::new(), private_receipts: false, typing: true }
+    }
+}
+
+static PRESENCE: std::sync::OnceLock<tokio::sync::watch::Sender<Presence>> = std::sync::OnceLock::new();
+
+fn presence_tx() -> &'static tokio::sync::watch::Sender<Presence> {
+    PRESENCE.get_or_init(|| tokio::sync::watch::channel(Presence::default()).0)
+}
+
+/// Set before the accounts start (so none says "online" first), and whenever it changes.
+pub fn set_presence(p: Presence) {
+    presence_tx().send_if_modified(|old| {
+        let changed = *old != p;
+        *old = p;
+        changed
+    });
+}
+
+pub fn presence() -> Presence {
+    presence_tx().borrow().clone()
+}
+
+/// Wakes when the presence changes.
+pub fn watch_presence() -> tokio::sync::watch::Receiver<Presence> {
+    presence_tx().subscribe()
+}
+
 /// What an adapter gets to run one account.
+#[derive(Clone)]
 pub struct Ctx {
     pub id: String,
     pub dir: PathBuf,

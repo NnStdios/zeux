@@ -133,6 +133,10 @@ pub struct ThemePrefs {
     pub popup_style: Option<String>,
     pub popup_passes: Option<f32>,
     pub rounding_power: Option<f32>,
+    /// Rail icons: the window's corners, or their own (all three set together)
+    pub icon_follow: Option<bool>,
+    pub icon_round: Option<f32>,
+    pub icon_power: Option<f32>,
     /// "accent" or a hex color with alpha
     pub selection: Option<String>,
     pub compact: Option<bool>,
@@ -162,6 +166,12 @@ pub struct Prefs {
     pub link_previews: bool,
     /// The last message under each chat's name in the sidebar.
     pub chat_previews: bool,
+    /// What others are told (zeux_core::Presence): "online" | "idle" | "invisible", a status
+    /// message, private read receipts, typing notifications. Only on this machine.
+    pub presence: String,
+    pub status_msg: String,
+    pub private_receipts: bool,
+    pub send_typing: bool,
     /// Voice: push-to-talk and its key (a Windows virtual-key code), voice detection,
     /// RNNoise, and the devices ("" for the system's default). Only on this machine.
     pub voice_ptt: bool,
@@ -198,6 +208,10 @@ impl Default for Prefs {
             accounts_shown: Vec::new(),
             link_previews: true,
             chat_previews: true,
+            presence: "online".into(),
+            status_msg: String::new(),
+            private_receipts: false,
+            send_typing: true,
             voice_ptt: false,
             voice_ptt_key: 5,
             voice_sensitivity: 0.42,
@@ -317,6 +331,10 @@ impl Prefs {
             put("link_previews", self.link_previews.to_string());
             put("chat_previews", self.chat_previews.to_string());
             if local {
+                put("presence", self.presence.clone());
+                put("status_msg", self.status_msg.clone());
+                put("private_receipts", self.private_receipts.to_string());
+                put("send_typing", self.send_typing.to_string());
                 put("voice_ptt", self.voice_ptt.to_string());
                 put("voice_ptt_key", self.voice_ptt_key.to_string());
                 put("voice_sensitivity", self.voice_sensitivity.to_string());
@@ -368,6 +386,15 @@ impl Prefs {
             if let Some(x) = t.rounding_power {
                 put("theme.rounding_power", x.to_string());
             }
+            if let Some(x) = t.icon_follow {
+                put("theme.icon_follow", x.to_string());
+            }
+            if let Some(x) = t.icon_round {
+                put("theme.icon_round", x.to_string());
+            }
+            if let Some(x) = t.icon_power {
+                put("theme.icon_power", x.to_string());
+            }
             if let Some(x) = &t.selection {
                 put("theme.selection", x.clone());
             }
@@ -406,7 +433,7 @@ impl Prefs {
                 Some((g, key)) => (Some(g), key.to_string()),
                 None => (None, k.clone()),
             };
-            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "filters" | "accounts_shown");
+            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "filters" | "accounts_shown" | "status_msg" | "presence");
             let val = if text_only {
                 Value::String(v)
             } else if v == "true" || v == "false" {
@@ -505,6 +532,10 @@ impl Prefs {
                 "accounts_shown" => self.accounts_shown = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "link_previews" => self.link_previews = b,
                 "chat_previews" => self.chat_previews = b,
+                "presence" if matches!(v.as_str(), "online" | "idle" | "invisible") => self.presence = v.clone(),
+                "status_msg" => self.status_msg = v.clone(),
+                "private_receipts" => self.private_receipts = b,
+                "send_typing" => self.send_typing = b,
                 "voice_ptt" => self.voice_ptt = b,
                 "voice_ptt_key" => {
                     if let Ok(x) = v.parse::<u32>() {
@@ -594,6 +625,9 @@ impl Prefs {
                 "theme.popup_style" => t.popup_style = Some(v.clone()),
                 "theme.popup_blur_passes" => t.popup_passes = f,
                 "theme.rounding_power" => t.rounding_power = f,
+                "theme.icon_follow" => t.icon_follow = Some(b),
+                "theme.icon_round" => t.icon_round = f,
+                "theme.icon_power" => t.icon_power = f,
                 "theme.selection" => t.selection = Some(v.clone()),
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),

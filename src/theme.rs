@@ -39,6 +39,12 @@ pub struct ThemeSpec {
     /// Corner shape of panels and popovers (Hyprland's rounding_power): 2 = circle, higher is
     /// squarer, lower cuts the corner (1..10).
     pub rounding_power: Option<f32>,
+    /// Rail icons (servers, platforms): the window's corners (true, the default), or their own:
+    /// `icon_round` the radius as a share of the icon's size (0.5 is a circle), `icon_power`
+    /// their rounding power.
+    pub icon_follow: Option<bool>,
+    pub icon_round: Option<f32>,
+    pub icon_power: Option<f32>,
     /// Selected text, with alpha (`#56d8f559`); default: the accent at 38 %.
     pub selection: Option<String>,
     /// Edge of popovers (default: `glass_border`).
@@ -289,6 +295,9 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("popup_blur = {}", f(t.get_popup_blur())),
         format!("popup_blur_passes = {}", t.get_popup_blur_passes()),
         format!("rounding_power = {}", f(t.get_rounding_power())),
+        format!("icon_follow = {}", t.get_icon_follow()),
+        format!("icon_round = {}", f(t.get_icon_round())),
+        format!("icon_power = {}", f(t.get_icon_power())),
         format!("popup_border = {}", hx(t.get_popup_border())),
         if t.get_selection_custom() { format!("selection = {}", hx(t.get_selection_color())) } else { "# selection = \"#rrggbbaa\"  (default: the accent)".into() },
         format!("scrim = {}", hx(t.get_scrim())),
@@ -383,6 +392,9 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     t.set_popup_blur(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 400.0));
     t.set_popup_blur_passes(spec.popup_blur_passes.unwrap_or(3).clamp(1, 12) as i32);
     t.set_rounding_power(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0));
+    t.set_icon_follow(spec.icon_follow.unwrap_or(true));
+    t.set_icon_round(spec.icon_round.unwrap_or(0.5).clamp(0.0, 0.5));
+    t.set_icon_power(spec.icon_power.unwrap_or(2.0).clamp(1.0, 50.0));
     match spec.selection.as_deref().and_then(hex) {
         Some(c) => {
             t.set_selection_custom(true);

@@ -7,6 +7,14 @@ export global Motion {
     out property <easing> ease: ease-out-expo;
 }
 
+// A piece of the xray snapshot (window coordinates).
+export struct ShotRect {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+}
+
 export global Theme {
     in-out property <bool> dark: true;
 
@@ -55,12 +63,26 @@ export global Theme {
     in-out property <length> shot-width;
     in-out property <length> shot-height;
     in-out property <bool> shot-on;
-    // where the covering dialog is (window coordinates) and its corner radius
-    in-out property <length> hole-x;
-    in-out property <length> hole-y;
-    in-out property <length> hole-w;
-    in-out property <length> hole-h;
-    in-out property <length> hole-r;
+    // the snapshot couldn't be taken: popovers draw their own background instead
+    in-out property <bool> shot-failed;
+    // the parts of the window the snapshot covers: all of it but the holes, one per open
+    // covering popover, cut along their corners (src/backdrop.rs works them out)
+    in-out property <[ShotRect]> shot-pieces;
+    // a covering popover is at (x, y, w, h) with corner radius r (window coordinates);
+    // its key says which one (app.slint lists the open ones)
+    callback set-hole(string, length, length, length, length, length);
+    // the covering popovers open now, by key, comma-separated
+    callback holes-open(string);
+    // the topmost of them: it alone is live, the ones under it are in the snapshot (each
+    // showing the window background under its tint, as they would be)
+    in-out property <string> xray-top;
+    // the snapshot has the popovers under the top one in it
+    in-out property <bool> xray-layered;
+    // taking that second snapshot: the app as the first one (`shot-base`, all of it but
+    // `base-pieces`), the lower popovers live over the window background, the top one hidden
+    in-out property <bool> capturing-lower;
+    in-out property <image> shot-base;
+    in-out property <[ShotRect]> base-pieces;
     // the window size (popovers draw a copy of the window background, positioned to line up)
     in-out property <length> win-w;
     in-out property <length> win-h;
@@ -119,11 +141,25 @@ export global Theme {
     // higher is squarer (a squircle), lower cuts the corner toward a straight line
     in-out property <float> rounding-power: 2;
 
+    // rail icons (servers, platforms): the window's corners (radius and power), or their own
+    in-out property <bool> icon-follow: true;
+    // their own: the radius as a share of the icon's size (0.5 is a circle), and the power
+    in-out property <float> icon-round: 0.5;
+    in-out property <float> icon-power: 2;
+    out property <float> icon-pow: icon-follow ? rounding-power : icon-power;
+    public pure function icon-radius(size: length) -> length {
+        return icon-follow ? min(r-md, size / 2) : size * clamp(icon-round, 0, 0.5);
+    }
+
     // An SVG path of a w × h rectangle with corners of radius r shaped by `rounding-power`
     // (each corner is one cubic, fitted to the superellipse at 45°), inset by `i` px.
     public pure function corner-path(w: float, h: float, r0: float, i: float) -> string {
+        return corner-path-p(w, h, r0, i, rounding-power);
+    }
+    // the same with its own power
+    public pure function corner-path-p(w: float, h: float, r0: float, i: float, power: float) -> string {
         let r = max(0, min(r0 - i, min(w, h) / 2 - i));
-        let k = (8 * pow(2, -1 / max(1, rounding-power)) - 4) / 3 * r;
+        let k = (8 * pow(2, -1 / max(1, power)) - 4) / 3 * r;
         let a = i;
         let b = i;
         let c = w - i;

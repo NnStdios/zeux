@@ -268,7 +268,12 @@ impl Account {
         self.publish_rooms().await;
         let mut sessions = self.client.subscribe_to_session_changes();
         let client = self.client.clone();
-        let mut sync = Box::pin(client.sync_stream(SyncSettings::default().timeout(Duration::from_secs(30))).await);
+        // what others are told: synced with it from the first request, so nobody sees an
+        // "online" you didn't want
+        let mut pres_rx = zeux_core::watch_presence();
+        let mut pres = pres_rx.borrow_and_update().clone();
+        tokio::spawn(push_presence(self.client.clone(), pres.clone()));
+        let mut sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
         let mut first = true;
         // verification requests from the account's other sessions
         let (req_tx, mut req_rx) = mpsc::unbounded_channel();
@@ -313,6 +318,20 @@ impl Account {
         }
         loop {
             tokio::select! {
+                Ok(()) = pres_rx.changed() => {
+                    let p = pres_rx.borrow_and_update().clone();
+                    if p != pres {
+                        let restart = p.state != pres.state;
+                        if p.state != pres.state || p.status != pres.status {
+                            tokio::spawn(push_presence(self.client.clone(), p.clone()));
+                        }
+                        pres = p;
+                        // the sync says it too, on every request: a new one says the new state
+                        if restart {
+                            sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
+                        }
+                    }
+                }
                 r = sync.next() => {
                     match r {
                         Some(Ok(resp)) => {
@@ -439,6 +458,16 @@ impl Account {
     async fn command(&mut self, cmd: AccountCommand) {
         match cmd {
             AccountCommand::Open { room } => self.open_room(&room).await,
+            AccountCommand::Typing { room, typing } => {
+                // off in Settings → Privacy: nobody hears about it (it runs out by itself)
+                if zeux_core::presence().typing {
+                    if let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) {
+                        tokio::spawn(async move {
+                            let _ = r.typing_notice(typing).await;
+                        });
+                    }
+                }
+            }
             AccountCommand::Send { room, text, reply_to } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let ctx_events = self.ctx.events.clone();
@@ -600,6 +629,9 @@ impl Account {
             | AccountCommand::Logout
             | AccountCommand::ExportIdentity { .. }
             | AccountCommand::ImportIdentity { .. }
+            | AccountCommand::AddServer { .. }
+            | AccountCommand::Connect { .. }
+            | AccountCommand::RemoveServer { .. }
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }
             | AccountCommand::Ptt(_)
@@ -610,7 +642,7 @@ impl Account {
                 let rooms: Vec<_> = rooms.iter().filter_map(|r| OwnedRoomId::try_from(r.as_str()).ok()).filter_map(|id| c.get_room(&id)).collect();
                 // the open room's timeline knows its latest event: mark it the usual way
                 if let Some(o) = self.open.as_ref().filter(|o| rooms.iter().any(|r| r.room_id() == o.room)) {
-                    let _ = o.timeline.mark_as_read(ReceiptType::Read).await;
+                    let _ = o.timeline.mark_as_read(receipt_type()).await;
                 }
                 tokio::spawn(async move {
                     for r in rooms.into_iter().filter(|r| Some(r.room_id().as_str()) != open.as_deref()) {
@@ -830,7 +862,7 @@ impl Account {
             if n < 40 {
                 let _ = timeline.paginate_backwards(60).await;
             }
-            let _ = timeline.mark_as_read(ReceiptType::Read).await;
+            let _ = timeline.mark_as_read(receipt_type()).await;
         });
     }
 
@@ -844,7 +876,7 @@ impl Account {
         if o.shown.last().map(|m| m.id.clone()) != before {
             let t = o.timeline.clone();
             tokio::spawn(async move {
-                let _ = t.mark_as_read(ReceiptType::Read).await;
+                let _ = t.mark_as_read(receipt_type()).await;
             });
         }
         self.open = Some(o);
@@ -1270,6 +1302,33 @@ async fn space_children(room: &Room) -> Vec<(OwnedRoomId, Option<String>)> {
     v
 }
 
+/// A public read receipt, or one only your own sessions see (Settings → Privacy).
+fn receipt_type() -> ReceiptType {
+    if zeux_core::presence().private_receipts { ReceiptType::ReadPrivate } else { ReceiptType::Read }
+}
+
+fn presence_state(p: &zeux_core::Presence) -> PresenceState {
+    match p.state.as_str() {
+        "idle" => PresenceState::Unavailable,
+        "invisible" => PresenceState::Offline,
+        _ => PresenceState::Online,
+    }
+}
+
+fn sync_settings(p: &zeux_core::Presence) -> SyncSettings {
+    SyncSettings::default().timeout(Duration::from_secs(30)).set_presence(presence_state(p))
+}
+
+/// Tells the homeserver the presence and status message right away (the sync only says the state).
+async fn push_presence(client: Client, p: zeux_core::Presence) {
+    use matrix_sdk::ruma::api::client::presence::set_presence::v3::Request;
+    let Some(me) = client.user_id().map(|u| u.to_owned()) else { return };
+    let mut req = Request::new(me, presence_state(&p));
+    // invisible: no status either (it would show while you look offline)
+    req.status_msg = (!p.status.trim().is_empty() && p.state != "invisible").then(|| p.status.trim().to_string());
+    let _ = client.send(req).await;
+}
+
 /// Sends a read receipt (and moves the read marker) to a room's latest event.
 async fn mark_read(r: &Room) {
     use matrix_sdk::room::{MessagesOptions, Receipts};
@@ -1277,7 +1336,9 @@ async fn mark_read(r: &Room) {
     o.limit = 1u32.into();
     if let Ok(m) = r.messages(o).await {
         if let Some(id) = m.chunk.first().and_then(|e| e.event_id()) {
-            let _ = r.send_multiple_receipts(Receipts::new().fully_read_marker(id.to_owned()).public_read_receipt(id.to_owned())).await;
+            let receipts = Receipts::new().fully_read_marker(id.to_owned());
+            let receipts = if zeux_core::presence().private_receipts { receipts.private_read_receipt(id.to_owned()) } else { receipts.public_read_receipt(id.to_owned()) };
+            let _ = r.send_multiple_receipts(receipts).await;
         }
     }
     if r.is_marked_unread() {
@@ -1436,6 +1497,8 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
             topic: top.topic.clone(),
             channels,
             default_channel,
+            offline: String::new(),
+            connecting: false,
         });
     }
     let mut loose: Vec<&RoomRow> = rows.values().filter(|r| !r.is_space && !in_a_space.contains(&r.id)).collect();
@@ -1450,6 +1513,8 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
             topic: String::new(),
             channels: loose.into_iter().map(|r| text(r, 0)).collect(),
             default_channel: 0,
+            offline: String::new(),
+            connecting: false,
         });
     }
     (servers, dms)

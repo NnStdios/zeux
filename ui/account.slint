@@ -76,6 +76,7 @@ component StatusRow inherits HorizontalLayout {
 
 export component AccountDialog inherits Glass {
     popup: true;
+    hole-key: "account";
     covers-app: true;
     width: 580px;
     height: dl.preferred-height;
@@ -310,6 +311,12 @@ export component AccountDialog inherits Glass {
         // ---------------- Mumble: the certificate ----------------
         if a.protocol == "mumble": VerticalLayout {
             spacing: 10px;
+            Label { text: "SERVERS"; }
+            HorizontalLayout {
+                spacing: 8px;
+                Line { text: "Every server you add to this identity is you, with this name and certificate. Right-click a server to disconnect or remove it."; horizontal-stretch: 1; }
+                Button { text: "Add a server…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("add-server", ""); } }
+            }
             Label { text: "CERTIFICATE"; }
             Line { text: "On Mumble the certificate is who you are: keep a copy, or bring the one from your Mumble client (.p12, Mumble's Certificate Wizard → Export). Importing reconnects with it."; }
             HorizontalLayout {
@@ -357,6 +364,7 @@ export component AccountDialog inherits Glass {
 // "+" by Direct messages: a DM with someone, or a room to join, on Matrix.
 export component NewChatDialog inherits Glass {
     popup: true;
+    hole-key: "new-chat";
     covers-app: true;
     width: 480px;
     height: nl.preferred-height;

@@ -2,9 +2,11 @@
 //! so we take a snapshot of the window without popovers and let them draw it:
 //!
 //! - `popup_style = "blur"`: blurred on the CPU, shown behind a popover's tint.
-//! - xray on a see-through window, while Settings or Add account is open: the app around the
-//!   dialog is drawn from the snapshot (without the window background and title bar) and the
-//!   live app is hidden, so the dialog shows the real window background and nothing else.
+//! - xray on a see-through window, while a popover is open: the live app is hidden and drawn
+//!   from the snapshot instead (without the window background and title bar), all of it but a
+//!   hole under each open popover, cut along its corners. So every popover shows the real
+//!   window background and nothing else, and popovers over popovers stack as they should:
+//!   only the app is cut, never another popover.
 //!
 //! Either is a still image: what changes in the app while the dialog is open shows up at the
 //! next snapshot (a theme setting, a resize, opening another popover). The capture always shows
@@ -14,9 +16,10 @@
 
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer, Timer};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::{AppWindow, Theme};
+use crate::{AppWindow, ShotRect, Theme};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -35,6 +38,140 @@ thread_local! {
     static SHOT: RefCell<Option<Shot>> = const { RefCell::new(None) };
     static REBLUR: RefCell<Option<Timer>> = const { RefCell::new(None) };
     static SOON: RefCell<Option<Timer>> = const { RefCell::new(None) };
+    /// Where each covering popover last said it is: x, y, w, h, corner radius.
+    static HOLES: RefCell<HashMap<String, [f32; 5]>> = RefCell::new(HashMap::new());
+    /// The popovers open now (their keys).
+    static OPEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A covering popover moved, resized or opened.
+pub fn set_hole(ui: &AppWindow, key: &str, rect: [f32; 5]) {
+    if key.is_empty() {
+        return;
+    }
+    let changed = HOLES.with(|h| h.borrow_mut().insert(key.to_string(), rect) != Some(rect));
+    if changed {
+        cut(ui);
+    }
+}
+
+/// The covering popovers from the bottom up, as app.slint draws them.
+const Z: [&str; 11] = ["profile-menu", "stream-picker", "settings", "add-account", "account", "upload", "new-chat", "switcher", "user-menu", "ctx-menu", "user"];
+
+fn z(key: &str) -> usize {
+    Z.iter().position(|k| *k == key).unwrap_or(Z.len())
+}
+
+/// The open popovers changed: new holes, and a new snapshot (what opened or closed may have
+/// changed the app under them).
+pub fn holes_open(ui: &AppWindow, keys: &str) {
+    let mut v: Vec<String> = keys.split(',').map(str::trim).filter(|k| !k.is_empty()).map(String::from).collect();
+    v.sort_by_key(|k| z(k));
+    ui.global::<Theme>().set_xray_top(v.last().cloned().unwrap_or_default().into());
+    OPEN.with(|o| *o.borrow_mut() = v);
+    cut(ui);
+    if ui.global::<Theme>().get_xray_dialog() {
+        request(ui);
+    }
+}
+
+/// The open popovers' holes, from the bottom up.
+fn open_holes() -> Vec<[f32; 5]> {
+    OPEN.with(|o| HOLES.with(|h| o.borrow().iter().filter_map(|k| h.borrow().get(k).copied()).collect()))
+}
+
+fn model(w: f32, h: f32, holes: &[[f32; 5]], power: f32) -> slint::ModelRc<ShotRect> {
+    let v: Vec<ShotRect> = pieces(w, h, holes, power).into_iter().map(|[x, y, w, h]| ShotRect { x, y, w, h }).collect();
+    slint::ModelRc::new(slint::VecModel::from(v))
+}
+
+/// The snapshot's pieces: the window less the top popover's hole when the ones under it are
+/// in the snapshot, else less every hole.
+fn cut(ui: &AppWindow) {
+    let t = ui.global::<Theme>();
+    let (w, h) = (t.get_win_w(), t.get_win_h());
+    let holes = open_holes();
+    let shown: &[[f32; 5]] = if t.get_xray_layered() { &holes[holes.len().saturating_sub(1)..] } else { &holes };
+    t.set_shot_pieces(model(w, h, shown, t.get_rounding_power()));
+}
+
+/// How far in from the edge a corner of radius `r` shaped by `power` is, `d` px from its end
+/// (as Theme.corner-inset).
+fn corner_inset(r: f32, d: f32, power: f32) -> f32 {
+    if r <= 0.0 || d >= r {
+        return 0.0;
+    }
+    let n = power.max(1.0);
+    let u = (r - d) / r;
+    r - r * (1.0 - u.powf(n)).max(0.0).powf(1.0 / n)
+}
+
+/// The window (w × h) less the holes (x, y, w, h, r), as rectangles (x, y, w, h): bands of
+/// rows, a pixel tall along the holes' corners, the same bands one above another merged.
+pub fn pieces(w: f32, h: f32, holes: &[[f32; 5]], power: f32) -> Vec<[f32; 4]> {
+    // where the coverage can change
+    let mut ys = vec![0.0, h];
+    for &[_, hy, _, hh, r] in holes {
+        let r = r.min(hh / 2.0).max(0.0);
+        ys.push(hy);
+        ys.push(hy + hh);
+        let rows = r.ceil() as i32;
+        for i in 1..rows {
+            ys.push(hy + i as f32);
+            ys.push(hy + hh - i as f32);
+        }
+        ys.push(hy + r.ceil().min(hh / 2.0));
+        ys.push(hy + hh - r.ceil().min(hh / 2.0));
+    }
+    let mut ys: Vec<f32> = ys.into_iter().map(|y| y.clamp(0.0, h)).collect();
+    ys.sort_by(|a, b| a.total_cmp(b));
+    ys.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    let mut out: Vec<[f32; 4]> = Vec::new();
+    // the last band's free spans, to grow it downward while they stay the same
+    let mut open: Vec<(usize, [f32; 2])> = Vec::new();
+    for band in ys.windows(2) {
+        let (y0, y1) = (band[0], band[1]);
+        if y1 - y0 < 0.001 {
+            continue;
+        }
+        let mid = (y0 + y1) / 2.0;
+        let mut taken: Vec<[f32; 2]> = Vec::new();
+        for &[hx, hy, hw, hh, r] in holes {
+            if mid <= hy || mid >= hy + hh {
+                continue;
+            }
+            let r = r.min(hw / 2.0).min(hh / 2.0).max(0.0);
+            let d = (mid - hy).min(hy + hh - mid);
+            let inset = corner_inset(r, d, power);
+            taken.push([hx + inset, hx + hw - inset]);
+        }
+        taken.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut free: Vec<[f32; 2]> = Vec::new();
+        let mut x = 0.0f32;
+        for [a, b] in taken {
+            if a > x {
+                free.push([x, a.min(w)]);
+            }
+            x = x.max(b);
+        }
+        if x < w {
+            free.push([x, w]);
+        }
+        free.retain(|[a, b]| b - a > 0.001);
+        let same = free.len() == open.len() && free.iter().zip(&open).all(|(f, (_, o))| (f[0] - o[0]).abs() < 0.001 && (f[1] - o[1]).abs() < 0.001);
+        if same {
+            for (i, _) in &open {
+                out[*i][3] = y1 - out[*i][1];
+            }
+        } else {
+            open.clear();
+            for [a, b] in free {
+                open.push((out.len(), [a, b]));
+                out.push([a, y0, b - a, y1 - y0]);
+            }
+        }
+    }
+    out
 }
 
 fn wanted(ui: &AppWindow) -> Option<Kind> {
@@ -50,6 +187,8 @@ fn wanted(ui: &AppWindow) -> Option<Kind> {
 
 fn clear(ui: &AppWindow) {
     let t = ui.global::<Theme>();
+    t.set_shot_failed(false);
+    t.set_xray_layered(false);
     t.set_backdrop_on(false);
     t.set_shot_on(false);
     t.set_shot(Image::default());
@@ -116,15 +255,43 @@ fn refresh(ui: &AppWindow) {
     let t = ui.global::<Theme>();
     t.set_capturing(true);
     t.set_capture_shell(kind == Kind::Xray);
-    let shot = ui.window().take_snapshot();
+    let mut shot = ui.window().take_snapshot();
     t.set_capturing(false);
+    // popovers under the top one: a second snapshot with them over the window background
+    // (the app from the first one, around them), so the top one shows only the background
+    let holes = open_holes();
+    let mut layered = false;
+    if kind == Kind::Xray && holes.len() > 1 {
+        if let Ok(base) = &shot {
+            let (w, h) = (t.get_win_w(), t.get_win_h());
+            t.set_shot_base(Image::from_rgba8(base.clone()));
+            t.set_shot_width(base.width() as f32 / ui.window().scale_factor());
+            t.set_shot_height(base.height() as f32 / ui.window().scale_factor());
+            t.set_base_pieces(model(w, h, &holes[..holes.len() - 1], t.get_rounding_power()));
+            t.set_capturing_lower(true);
+            let second = ui.window().take_snapshot();
+            t.set_capturing_lower(false);
+            t.set_shot_base(Image::default());
+            if second.is_ok() {
+                shot = second;
+                layered = true;
+            }
+        }
+    }
     t.set_capture_shell(false);
+    t.set_xray_layered(layered);
     match shot {
         Ok(px) => {
             SHOT.with(|s| *s.borrow_mut() = Some(Shot { px, scale: ui.window().scale_factor(), kind }));
+            t.set_shot_failed(false);
+            cut(ui);
             show(ui);
         }
-        Err(_) => clear(ui),
+        Err(_) => {
+            clear(ui);
+            // popovers waiting for their hole draw their own background instead
+            t.set_shot_failed(true);
+        }
     }
     // the snapshot frame showed no popovers: draw again with them
     ui.window().request_redraw();
@@ -225,5 +392,46 @@ fn box_pass(src: &[[f32; 4]], dst: &mut [[f32; 4]], w: usize, h: usize, r: usize
                 acc[c] += pi[c] - po[c];
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(p: &[[f32; 4]]) -> f32 {
+        p.iter().map(|r| r[2] * r[3]).sum()
+    }
+
+    #[test]
+    fn no_holes_is_the_whole_window() {
+        assert_eq!(pieces(100.0, 50.0, &[], 2.0), vec![[0.0, 0.0, 100.0, 50.0]]);
+    }
+
+    #[test]
+    fn square_hole_leaves_a_frame() {
+        let p = pieces(100.0, 100.0, &[[20.0, 30.0, 40.0, 20.0, 0.0]], 2.0);
+        assert!((area(&p) - (10_000.0 - 800.0)).abs() < 0.01, "{p:?}");
+        assert_eq!(p.len(), 4);
+    }
+
+    #[test]
+    fn two_holes_overlapping_and_apart() {
+        let p = pieces(200.0, 100.0, &[[10.0, 10.0, 50.0, 50.0, 0.0], [40.0, 40.0, 50.0, 50.0, 0.0], [150.0, 10.0, 20.0, 20.0, 0.0]], 2.0);
+        let holes = 2500.0 + 2500.0 - 400.0 + 400.0;
+        assert!((area(&p) - (20_000.0 - holes)).abs() < 0.01, "{}", area(&p));
+        // nothing of the snapshot inside a hole
+        for r in &p {
+            let (cx, cy) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            assert!(!(cx > 10.0 && cx < 60.0 && cy > 10.0 && cy < 60.0), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn round_corners_keep_the_corner_tips() {
+        let p = pieces(100.0, 100.0, &[[10.0, 10.0, 80.0, 80.0, 12.0]], 2.0);
+        // a circle's corner leaves about (1 - π/4) r² per corner outside it
+        let corners = 4.0 * (1.0 - std::f32::consts::FRAC_PI_4) * 144.0;
+        assert!((area(&p) - (10_000.0 - 6400.0 + corners)).abs() < 8.0, "{}", area(&p));
     }
 }

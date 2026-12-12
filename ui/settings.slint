@@ -82,13 +82,11 @@ component SettingRow inherits HorizontalLayout {
             background: rta.has-hover ? Theme.accent.with-alpha(0.22) : Theme.hover;
             border-width: 1px;
             border-color: rta.has-hover ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-            Text {
-                text: "↺";
-                color: rta.has-hover ? Theme.accent : Theme.text-muted;
-                font-size: Theme.fs-md;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            Image {
+                source: Icons.reset;
+                width: 14px;
+                height: 14px;
+                colorize: rta.has-hover ? Theme.accent : Theme.text-muted;
             }
             rta := TouchArea {
                 mouse-cursor: pointer;
@@ -115,12 +113,15 @@ component Section inherits VerticalLayout {
         height: 26px;
         HorizontalLayout {
             spacing: 6px;
-            Text {
+            // the font has no ▾ ▸: the icon set's chevrons
+            Rectangle {
                 width: 12px;
-                text: root.open ? "▾" : "▸";
-                color: sta.has-hover ? Theme.text : Theme.text-faint;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
+                Image {
+                    source: root.open ? Icons.chevron-down : Icons.chevron-right;
+                    width: 12px;
+                    height: 12px;
+                    colorize: sta.has-hover ? Theme.text : Theme.text-faint;
+                }
             }
             SectionLabel {
                 text: root.title;
@@ -447,6 +448,65 @@ component AccountsPage inherits VerticalLayout {
                         AppState.link-previews = on;
                         AppState.caret-changed();
                     }
+                }
+            }
+        }
+    }
+    Card {
+        height: pvl.preferred-height;
+        pvl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            SettingRow {
+                title: "Show me as";
+                desc: AppState.presence-state == "invisible" ? "Invisible: you look offline to everyone, and no status message shows. You can still do everything." : AppState.presence-state == "idle" ? "Away, on every account that has presence (Matrix)." : "Online, on every account that has presence (Matrix). Also in your picture's menu.";
+                off-default: AppState.presence-state != "online";
+                reset => { AppState.presence-state = "online"; AppState.privacy-changed(); }
+                Options {
+                    options: ["online", "idle", "invisible"];
+                    labels: ["Online", "Away", "Invisible"];
+                    value: AppState.presence-state;
+                    picked(v) => { AppState.presence-state = v; AppState.privacy-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Status message";
+                desc: AppState.status-msg == "" ? "None. Type one and press Enter." : "Shown next to your name (Matrix). Clear it and press Enter to remove it.";
+                off-default: AppState.status-msg != "";
+                reset => { AppState.status-msg = ""; AppState.privacy-changed(); }
+                SearchField {
+                    width: 220px;
+                    show-icon: false;
+                    placeholder: "What are you up to?";
+                    text: AppState.status-msg;
+                    accepted(t) => { AppState.status-msg = t; AppState.privacy-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Private read receipts";
+                desc: "Others don't see how far you've read; your own sessions still do (Matrix's private receipts).";
+                off-default: AppState.private-receipts;
+                reset => { AppState.private-receipts = false; AppState.privacy-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.private-receipts;
+                    toggled(on) => { AppState.private-receipts = on; AppState.privacy-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Typing notifications";
+                desc: "Others see when you're typing to them (Matrix).";
+                off-default: !AppState.send-typing;
+                reset => { AppState.send-typing = true; AppState.privacy-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.send-typing;
+                    toggled(on) => { AppState.send-typing = on; AppState.privacy-changed(); }
                 }
             }
         }
@@ -1000,6 +1060,39 @@ component AppearancePage inherits VerticalLayout {
                         changed(v) => {
                             Theme.rounding-power = abs(v - 2) < 0.25 ? 2 : v;
                             AppState.theme-touched("rounding_power");
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Icons follow the window";
+                    theme-key: "icon_shape";
+                    desc: Theme.icon-follow ? "Servers and platforms in the rail have the window's corners." : "Servers and platforms in the rail have their own corners (below).";
+                    Toggle {
+                        checked <=> Theme.icon-follow;
+                        toggled => { AppState.theme-touched("icon_shape"); }
+                    }
+                }
+                if !Theme.icon-follow: SettingRow {
+                    title: "Icon roundness";
+                    theme-key: "icon_shape";
+                    desc: Theme.icon-round >= 0.495 ? "Round icons (100 %)." : Theme.icon-round <= 0.005 ? "Square icons (0 %)." : "Corners \{round(Theme.icon-round * 200)} % of the way from square to round.";
+                    NumSlider {
+                        value: round(Theme.icon-round * 200);
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; step: 1; unit: "%";
+                        changed(v) => { Theme.icon-round = v / 200; AppState.theme-touched("icon_shape"); }
+                    }
+                }
+                if !Theme.icon-follow: SettingRow {
+                    title: "Icon corner shape";
+                    theme-key: "icon_shape";
+                    desc: abs(Theme.icon-power - 2) < 0.05 ? "Power 2: round corners." : Theme.icon-power > 2 ? "Power \{round(Theme.icon-power * 10) / 10}: squarer corners (a squircle)." : "Power \{round(Theme.icon-power * 10) / 10}: cut toward a straight corner.";
+                    NumSlider {
+                        value: Theme.icon-power;
+                        soft-min: 1; soft-max: 10; hard-min: 1; hard-max: 50; step: 0.1; decimals: 1;
+                        changed(v) => {
+                            Theme.icon-power = abs(v - 2) < 0.25 ? 2 : v;
+                            AppState.theme-touched("icon_shape");
                         }
                     }
                 }
@@ -3026,6 +3119,7 @@ component CursorTestBar inherits Rectangle {
 
 export component SettingsView inherits Glass {
     popup: true;
+    hole-key: "settings";
     covers-app: true;
     // a text field let go of the keyboard (Esc): the window's keys take it back
     callback leave-field();

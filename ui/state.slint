@@ -387,6 +387,7 @@ export struct MenuItem {
     checked: bool,
     danger: bool,
     keep: bool,           // picking it leaves the menu open (a toggle in a list)
+    copy: string,         // a copy button on the row copies this (an account's address)
 }
 
 export struct UserProfile {
@@ -470,6 +471,11 @@ export global AppState {
     callback open-server-home();
     callback open-room-card(int);
     callback server-mark-read();
+    // Mumble: the open server isn't connected ("" while it is): what to show in its place
+    in-out property <string> server-offline;
+    in-out property <bool> server-connecting;
+    // connect | disconnect | remove (the open server)
+    callback server-link(string);
     in-out property <string> channel-name;
     in-out property <string> channel-kind: "text";
     in-out property <string> channel-topic;
@@ -848,6 +854,8 @@ export global AppState {
     // a profile picture or server icon by its address ("account\u{1f}mxc://…"); empty until
     // fetched. `rev` goes up as pictures arrive, so every avatar looks again.
     pure callback avatar-of(string, int) -> image;
+    // the same picture cut to a rail icon's shape: key, rev, radius / size, rounding power
+    pure callback icon-shape(string, int, float, float) -> image;
     in-out property <int> avatar-rev;
     callback player-cmd(string, float);
     // a key to mpv (text, ctrl, alt, shift); false: mpv has no such key
@@ -913,6 +921,23 @@ export global AppState {
     pure callback login-preview(string, string) -> string;
     in-out property <bool> login-busy;
     in-out property <string> login-error;
+    // ---- privacy (Settings → Accounts → Privacy; your picture's menu): what others are told
+    // online | idle | invisible (others see you offline)
+    in-out property <string> presence-state: "online";
+    in-out property <string> status-msg;
+    in-out property <bool> private-receipts;
+    in-out property <bool> send-typing: true;
+    // one of them changed: every account follows, and it's saved
+    callback privacy-changed();
+    // the message box's text changed (typing notifications)
+    callback draft-edited();
+    // Add account's tab changed (or it opened): Mumble asks for a server if you have an identity
+    callback login-protocol(string);
+    // Mumble: the identity (account id) a new server is added to ("": make a new identity)
+    in-out property <string> add-server-for;
+    in-out property <string> add-server-name;
+    // server ("host[:port]"), server password
+    callback add-mumble-server(string, string);
     // Settings → Accounts: a row's "⋯" opens the account dialog
     callback account-open(int);
     in-out property <bool> show-account;

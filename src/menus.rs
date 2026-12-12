@@ -11,6 +11,35 @@ enum Chat {
 
 thread_local! {
     static OPEN: RefCell<(String, Vec<Chat>, String)> = const { RefCell::new((String::new(), Vec::new(), String::new())) };
+    /// The server a server menu is about (workspace, server).
+    static OPEN_SERVER: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+}
+
+/// A server menu's server: the rail's `i`th, or the open one.
+fn server_at(app: &App, what: &str, i: usize) -> Option<(usize, usize)> {
+    let at = match what {
+        "server" => app.x.rail.get(i).copied(),
+        "this-server" => Some((app.ws, app.server)),
+        _ => None,
+    }?;
+    app.prof().workspaces.get(at.0).and_then(|w| w.servers.get(at.1)).map(|_| at)
+}
+
+/// Connect / Disconnect and Remove for a Mumble server (on the real accounts).
+fn link_items(app: &App, at: Option<(usize, usize)>) -> Vec<MenuItem> {
+    let Some((ws, sv)) = at else { return vec![] };
+    let sd = &app.prof().workspaces[ws].servers[sv];
+    if sd.server.protocol != "mumble" || app.p != 0 || !backend::is_real(app) {
+        return vec![];
+    }
+    let mut v = Vec::new();
+    if sd.offline.is_empty() || sd.connecting {
+        v.push(item("link-disconnect", if sd.connecting { "Stop connecting" } else { "Disconnect" }));
+    } else {
+        v.push(item("link-connect", "Connect"));
+    }
+    v.push(item("link-remove", "Remove server"));
+    v
 }
 
 fn item(id: &str, label: &str) -> MenuItem {
@@ -98,8 +127,13 @@ pub fn open_up(app: &mut App, ui: &AppWindow, what: &str, x: f32, y: f32) {
 }
 
 /// Your picture's menu: your profile, your addresses to copy, accounts, settings.
-fn me_items(app: &App) -> Vec<MenuItem> {
+fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
+    let now = st(ui).get_presence_state();
     let mut items = vec![item("profile-me", "View profile"), divider()];
+    for (id, label, hint) in [("online", "Online", ""), ("idle", "Away", ""), ("invisible", "Invisible", "look offline")] {
+        items.push(MenuItem { checked: now.as_str() == id, keep: true, hint: hint.into(), ..item(&format!("pres:{id}"), label) });
+    }
+    items.push(divider());
     for (i, a) in app.prof().accounts.iter().enumerate() {
         items.push(item(&format!("copy:{i}"), &format!("Copy {}", a.handle)));
     }
@@ -122,6 +156,7 @@ fn account_items(app: &App) -> Vec<MenuItem> {
             checked: picked.iter().any(|h| h.as_str() == a.handle.as_str()),
             keep: true,
             hint: proto_name(&a.protocol).into(),
+            copy: a.handle.clone(),
             ..item(&format!("acc:{i}"), &a.handle)
         });
     }
@@ -151,7 +186,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
     match what {
         "me" => {
             title = s.get_me_name().to_string();
-            items = me_items(app);
+            items = me_items(app, ui);
         }
         "accounts" => {
             title = "Show accounts".into();
@@ -171,7 +206,23 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
         }
         _ => {
             let (c, t) = chats_of(app, what, i.max(0) as usize);
+            let at = server_at(app, what, i.max(0) as usize);
+            OPEN_SERVER.with(|o| o.set(at));
+            let link = link_items(app, at);
+            // a server that isn't connected has no rooms, only Connect / Remove
             if c.is_empty() {
+                if link.is_empty() {
+                    return;
+                }
+                let (ws, sv) = at.unwrap_or_default();
+                title = app.prof().workspaces[ws].servers[sv].server.name.to_string();
+                items = link;
+                OPEN.with(|o| *o.borrow_mut() = (what.to_string(), Vec::new(), title.clone()));
+                s.set_ctx_menu_title(title.into());
+                s.set_ctx_menu_items(model(items));
+                s.set_ctx_menu_x(x);
+                s.set_ctx_menu_y(y);
+                s.set_show_ctx_menu(true);
                 return;
             }
             title = t;
@@ -191,6 +242,10 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             if what == "dm" {
                 items.push(divider());
                 items.push(item("profile", "Profile"));
+            }
+            if !link.is_empty() {
+                items.push(divider());
+                items.extend(link);
             }
             chats = c;
         }
@@ -275,6 +330,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         "voice-settings" => open_settings(ui, 2),
+        "link-connect" | "link-disconnect" | "link-remove" => {
+            if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
+                backend::server_link(app, ui, ws, sv, &id[5..]);
+            }
+        }
         "read" => mark_read(app, ui, &chats),
         "mute" | "unmute" => set_muted(app, ui, &chats, id == "mute"),
         "profile" => {
@@ -286,6 +346,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             features::show_user(app, ui, &name, 0.0, 0.0, false);
         }
         "manage-accounts" => open_settings(ui, 0),
+        _ if id.starts_with("pres:") => {
+            s.set_presence_state(id[5..].into());
+            features::privacy_changed(ui);
+            s.set_ctx_menu_items(model(me_items(app, ui)));
+        }
         "settings" => open_settings(ui, 1),
         "acc-all" => {
             features::toggle_account(app, ui, "");

@@ -49,10 +49,18 @@ export component Glass inherits Rectangle {
     // a dialog that covers the app (Settings, Add account): in xray style on a see-through
     // window the app around it is a snapshot with a hole here, so it shows the real background
     in property <bool> covers-app: false;
+    // which popover this is (app.slint's list of open ones uses the same names)
+    in property <string> hole-key;
     in property <length> radius: Theme.r-lg;
     property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
     // xray through a hole in the app: nothing but the tint
-    property <bool> hole: popup && root.covers-app && Theme.xray-dialog && Theme.shot-on;
+    property <bool> hole: popup && root.covers-app && Theme.xray-dialog && (Theme.shot-on || Theme.capturing-lower);
+    property <bool> top: root.hole-key == Theme.xray-top;
+    // under another covering popover: it's in the snapshot, as it looks (not live)
+    property <bool> frozen: popup && root.covers-app && Theme.xray-dialog && Theme.shot-on && Theme.xray-layered && !root.top && !Theme.capturing-lower;
+    // its hole isn't cut yet (the snapshot is a frame away): show nothing rather than a
+    // stand-in background that then turns see-through
+    property <bool> waiting: popup && root.covers-app && Theme.xray-dialog && !Theme.shot-on && !Theme.shot-failed;
     property <bool> blurred: popup && !root.hole && Theme.popup-style == "blur" && Theme.backdrop-on;
     // xray: a copy of the window background (lined up with the real one), not the app
     property <bool> xray-fill: popup && !root.hole && (Theme.popup-style == "xray"
@@ -75,14 +83,10 @@ export component Glass inherits Rectangle {
     drop-shadow-color: elevated && !root.hole ? Theme.shadow : transparent;
     // out of the snapshot the app keeps of itself: see-through, not hidden (a hidden panel
     // would drop the keyboard focus of a field in it, like a color picker's)
-    opacity: popup && Theme.capturing ? 0 : 1;
+    opacity: popup && (Theme.capturing || (Theme.capturing-lower && root.top) || root.waiting || root.frozen) ? 0 : 1;
     function report() {
         if (root.popup && root.covers-app) {
-            Theme.hole-x = root.ax;
-            Theme.hole-y = root.ay;
-            Theme.hole-w = root.width;
-            Theme.hole-h = root.height;
-            Theme.hole-r = root.radius;
+            Theme.set-hole(root.hole-key, root.ax, root.ay, root.width, root.height, root.radius);
         }
     }
     changed ax => { root.report(); }
@@ -145,6 +149,33 @@ export component Glass inherits Rectangle {
     }
 }
 
+// A rail icon's shape (Theme.icon-*): a rounded rectangle, or a drawn one when the icons'
+// rounding power isn't a circle's.
+export component IconShape inherits Rectangle {
+    in property <brush> fill;
+    in property <length> r;
+    in property <brush> stroke: transparent;
+    in property <length> stroke-width: 0px;
+    property <bool> round: abs(Theme.icon-pow - 2) < 0.05;
+    border-radius: root.round ? root.r : 0px;
+    background: root.round ? root.fill : transparent;
+    border-width: root.round ? root.stroke-width : 0px;
+    border-color: root.stroke;
+    if !root.round: Path {
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        fit: preserve;
+        fill: root.fill;
+        stroke: root.stroke;
+        stroke-width: root.stroke-width;
+        commands: Theme.corner-path-p(self.width / 1px, self.height / 1px, root.r / 1px, root.stroke-width / 2px, Theme.icon-pow);
+    }
+}
+
 // One piece of the xray snapshot: shows the part of it that lies under this rectangle.
 component ShotPiece inherits Rectangle {
     clip: true;
@@ -153,31 +184,20 @@ component ShotPiece inherits Rectangle {
         y: -root.y;
         width: Theme.shot-width;
         height: Theme.shot-height;
-        source: Theme.shot;
+        source: Theme.capturing-lower ? Theme.shot-base : Theme.shot;
         image-fit: fill;
         image-rendering: pixelated;
     }
 }
 
-// The app around a covering dialog, as the still snapshot, with a hole where the dialog is
-// (its corners cut along the dialog's corner shape, a row of pixels at a time). Fills the window.
+// The app around the covering popovers, as the still snapshot, with a hole where each of
+// them is (cut along their corners). Fills the window; src/backdrop.rs works out the pieces.
 export component XrayFrame inherits Rectangle {
-    property <length> hx: Theme.hole-x;
-    property <length> hy: Theme.hole-y;
-    property <length> hw: Theme.hole-w;
-    property <length> hh: Theme.hole-h;
-    property <float> r: min(Theme.hole-r, min(root.hw, root.hh) / 2) / 1px;
-    property <int> rows: ceil(root.r);
-    ShotPiece { x: 0; y: 0; width: root.width; height: max(0px, root.hy); }
-    ShotPiece { x: 0; y: root.hy + root.hh; width: root.width; height: max(0px, root.height - root.hy - root.hh); }
-    ShotPiece { x: 0; y: root.hy; width: max(0px, root.hx); height: root.hh; }
-    ShotPiece { x: root.hx + root.hw; y: root.hy; width: max(0px, root.width - root.hx - root.hw); height: root.hh; }
-    for i in root.rows: Rectangle {
-        property <length> cut: Theme.corner-inset(root.r, i + 0.5) * 1px;
-        ShotPiece { x: root.hx; y: root.hy + i * 1px; width: parent.cut; height: 1px; }
-        ShotPiece { x: root.hx + root.hw - parent.cut; y: root.hy + i * 1px; width: parent.cut; height: 1px; }
-        ShotPiece { x: root.hx; y: root.hy + root.hh - (i + 1) * 1px; width: parent.cut; height: 1px; }
-        ShotPiece { x: root.hx + root.hw - parent.cut; y: root.hy + root.hh - (i + 1) * 1px; width: parent.cut; height: 1px; }
+    for p in (Theme.capturing-lower ? Theme.base-pieces : Theme.shot-pieces): ShotPiece {
+        x: p.x;
+        y: p.y;
+        width: p.w;
+        height: p.h;
     }
 }
 
@@ -1562,7 +1582,7 @@ export component NavItem inherits Rectangle {
 export component Scrim inherits Rectangle {
     callback dismiss();
     background: Theme.scrim;
-    visible: !Theme.capturing;
+    visible: !Theme.capturing && !Theme.capturing-lower;
     // the title bar stays the window's while something is open over it: drag it, double-click
     // it, and its buttons (that corner has nothing of the scrim's, so they get the click) work
     property <length> bar: AppState.system-titlebar ? 0px : 46px;

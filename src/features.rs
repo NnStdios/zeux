@@ -1160,6 +1160,7 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     let keep_panel = (t.get_glass_tint(),);
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
     let keep3 = (t.get_selection_custom(), t.get_selection_color());
+    let keep_icons = (t.get_icon_follow(), t.get_icon_round(), t.get_icon_power());
     let size = t.get_font_size();
     theme::apply(ui, spec);
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1191,6 +1192,11 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     }
     if o("rounding_power") {
         t.set_rounding_power(keep2.2);
+    }
+    if o("icon_shape") {
+        t.set_icon_follow(keep_icons.0);
+        t.set_icon_round(keep_icons.1);
+        t.set_icon_power(keep_icons.2);
     }
     if o("selection") {
         t.set_selection_custom(keep3.0);
@@ -1321,6 +1327,10 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.accounts_shown = app.x.accounts_shown.clone();
     p.link_previews = s.get_link_previews();
     p.chat_previews = s.get_chat_previews();
+    p.presence = s.get_presence_state().to_string();
+    p.status_msg = s.get_status_msg().to_string();
+    p.private_receipts = s.get_private_receipts();
+    p.send_typing = s.get_send_typing();
     p.voice_ptt = s.get_ptt();
     p.voice_ptt_key = s.get_ptt_key().clamp(1, 254) as u32;
     p.voice_sensitivity = s.get_input_sensitivity();
@@ -1352,6 +1362,9 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.popup_style = o("popup_style").then(|| t.get_popup_style().to_string());
     th.popup_passes = o("popup_blur_passes").then(|| t.get_popup_blur_passes() as f32);
     th.rounding_power = o("rounding_power").then(|| t.get_rounding_power());
+    th.icon_follow = o("icon_shape").then(|| t.get_icon_follow());
+    th.icon_round = o("icon_shape").then(|| t.get_icon_round());
+    th.icon_power = o("icon_shape").then(|| t.get_icon_power());
     th.selection = o("selection").then(|| {
         let c = t.get_selection_color();
         if t.get_selection_custom() {
@@ -1375,6 +1388,23 @@ pub fn store_prefs(app: &mut App, ui: &AppWindow) {
 }
 
 /// Saves the settings once things rest for a moment (sliders send many changes a second).
+/// What others are told, from the prefs.
+pub fn presence_of(p: &Prefs) -> zeux_core::Presence {
+    zeux_core::Presence { state: p.presence.clone(), status: p.status_msg.clone(), private_receipts: p.private_receipts, typing: p.send_typing }
+}
+
+/// A privacy setting changed: every account follows it, and it's saved.
+pub fn privacy_changed(ui: &AppWindow) {
+    let s = st(ui);
+    zeux_core::set_presence(zeux_core::Presence {
+        state: s.get_presence_state().to_string(),
+        status: s.get_status_msg().to_string(),
+        private_receipts: s.get_private_receipts(),
+        typing: s.get_send_typing(),
+    });
+    save_soon(ui);
+}
+
 pub fn save_soon(ui: &AppWindow) {
     thread_local! {
         static SAVE: slint::Timer = slint::Timer::default();
@@ -1425,6 +1455,11 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_titlebar_drag(p.titlebar_drag);
         s.set_link_previews(p.link_previews);
         s.set_chat_previews(p.chat_previews);
+        s.set_presence_state(p.presence.clone().into());
+        s.set_status_msg(p.status_msg.clone().into());
+        s.set_private_receipts(p.private_receipts);
+        s.set_send_typing(p.send_typing);
+        zeux_core::set_presence(presence_of(p));
         s.set_ptt(p.voice_ptt);
         s.set_ptt_key(p.voice_ptt_key as i32);
         s.set_ptt_key_name(crate::ptt::name(p.voice_ptt_key).into());
@@ -1465,6 +1500,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_style", th.popup_style.is_some()),
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
+            ("icon_shape", th.icon_follow.is_some()),
             ("selection", th.selection.is_some()),
         ] {
             if on {
@@ -1489,6 +1525,15 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.rounding_power {
             t.set_rounding_power(v.clamp(1.0, 50.0));
+        }
+        if let Some(v) = th.icon_follow {
+            t.set_icon_follow(v);
+        }
+        if let Some(v) = th.icon_round {
+            t.set_icon_round(v.clamp(0.0, 0.5));
+        }
+        if let Some(v) = th.icon_power {
+            t.set_icon_power(v.clamp(1.0, 50.0));
         }
         if let Some(v) = &th.selection {
             match theme::hex(v) {
@@ -1812,6 +1857,8 @@ pub fn wire(win: &AppWindow) {
     });
 
     // cursor and sharing
+    s.on_privacy_changed(|| privacy_changed(&ui()));
+    s.on_draft_edited(|| with_app(|app, ui| crate::backend::typing(app, ui)));
     s.on_caret_changed(|| {
         let ui = ui();
         bump_rev(&ui);

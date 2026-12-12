@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Workspace, Server } from "state.slint";
-import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip } from "components.slint";
+import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape } from "components.slint";
 
 component WindowButton inherits Rectangle {
     in property <image> icon;
@@ -175,7 +175,8 @@ component WorkspaceButton inherits Rectangle {
     width: 46px;
     height: 46px;
     property <color> c: Theme.proto(ws.kind);
-    if root.kb: KbRing { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: Theme.r-md + 4px; }
+    property <length> radius: Theme.icon-radius(self.width);
+    if root.kb: KbRing { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: root.radius + 4px; }
     // selection indicator on the left
     Rectangle {
         x: -12px;
@@ -186,12 +187,11 @@ component WorkspaceButton inherits Rectangle {
         background: ws.kind == "home" ? Theme.text : root.c.with-alpha(0.8);
         animate height { duration: Theme.anim; easing: Motion.ease; }
     }
-    Rectangle {
-        border-radius: Theme.r-md;
-        background: root.selected ? root.c.with-alpha(0.22) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
-        border-width: 1px;
-        border-color: root.selected ? root.c.with-alpha(0.6) : Theme.glass-border;
-        animate background, border-color { duration: Theme.anim; easing: Motion.ease; }
+    IconShape {
+        r: root.radius;
+        fill: root.selected ? root.c.with-alpha(0.22) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
+        stroke-width: 1px;
+        stroke: root.selected ? root.c.with-alpha(0.6) : Theme.glass-border;
         if ws.kind == "home": Image {
             source: Icons.logo;
             width: 24px;
@@ -272,8 +272,12 @@ component ServerButton inherits Rectangle {
     // nothing behind it, not the initials)
     property <image> pic: server.avatar == "" ? @image-url("") : AppState.avatar-of(server.avatar, AppState.avatar-rev);
     property <bool> has-pic: root.pic.width > 0;
-    property <length> radius: root.selected || ta.has-hover ? Theme.r-md : self.width / 2;
-    // the keyboard's ring: the same shape as the icon (round until hovered or open)
+    // Settings → Appearance → Icons (the window's corners by default)
+    property <length> radius: Theme.icon-radius(self.width);
+    property <bool> round: abs(Theme.icon-pow - 2) < 0.05;
+    // a picture can only be clipped round: other shapes are cut out of it in Rust
+    property <image> shaped: root.has-pic && !root.round ? AppState.icon-shape(server.avatar, AppState.avatar-rev, root.radius / root.width, Theme.icon-pow) : root.pic;
+    // the keyboard's ring: the same shape as the icon
     if root.kb: KbRing { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: root.radius + 4px; }
     // indicator
     Rectangle {
@@ -285,11 +289,13 @@ component ServerButton inherits Rectangle {
         background: Theme.text;
         animate height { duration: Theme.anim; easing: Motion.ease; }
     }
+    IconShape {
+        r: root.radius;
+        fill: root.has-pic ? transparent : @linear-gradient(140deg, server.color 0%, server.color2 100%);
+    }
     Rectangle {
-        border-radius: root.radius;
-        animate border-radius { duration: Theme.anim; easing: Motion.ease; }
-        background: root.has-pic ? transparent : @linear-gradient(140deg, server.color 0%, server.color2 100%);
-        clip: true;
+        border-radius: root.round ? root.radius : 0px;
+        clip: root.round;
         if !root.has-pic: Text {
             text: server.initials;
             color: #ffffff;
@@ -301,7 +307,7 @@ component ServerButton inherits Rectangle {
         if root.has-pic: Image {
             width: parent.width;
             height: parent.height;
-            source: root.pic;
+            source: root.shaped;
             image-fit: cover;
         }
     }
@@ -504,6 +510,7 @@ export component Rail inherits Glass {
 
 export component ProfileMenu inherits Glass {
     popup: true;
+    hole-key: "profile-menu";
     covers-app: true;
     width: 360px;
     height: pl.preferred-height;

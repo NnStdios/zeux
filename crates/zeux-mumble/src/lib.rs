@@ -4,13 +4,19 @@
 //! folder). The server's certificate is pinned on first use (TOFU), like Mumble does after
 //! asking: a later different certificate stops the connection.
 //!
+//! An account is an identity: a user name and its certificate. Servers are added to it and
+//! each is a connection of its own, made when the user opens the server (or at start, if it
+//! was connected when Zeux closed). Channel and user ids are "{server key}/{id}", so the UI
+//! can tell the servers of one account apart.
+//!
 //! Voice (`voice.rs`, `crypt.rs`, the engine in zeux-voice): until the user joins voice,
 //! Zeux sits in its channel self-muted and self-deafened, so others see it can't hear them.
 //! Joining starts the microphone and speakers; packets go over UDP, encrypted with the
 //! keys from `CryptSetup`, or through the control connection while UDP doesn't get through.
+//! Voice is on one server at a time.
 //!
-//! Account folder: `account.toml` (host, port, user, server password, server fingerprint),
-//! `cert.pem`, `key.pem`.
+//! Account folder: `account.toml` (user; per server: host, port, server password, server
+//! fingerprint, whether to connect at start), `cert.pem`, `key.pem`, `muted-{key}.txt`.
 
 mod crypt;
 mod proto;
@@ -46,19 +52,69 @@ impl Connector for MumbleConnector {
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Saved {
+    user: String,
+    #[serde(default)]
+    servers: Vec<SavedServer>,
+    // a file from when an account was one server: that server
+    #[serde(default, skip_serializing)]
+    host: String,
+    #[serde(default, skip_serializing)]
+    port: u16,
+    #[serde(default, skip_serializing)]
+    password: String,
+    #[serde(default, skip_serializing)]
+    fingerprint: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct SavedServer {
+    /// Stays the same while the server is saved: ids in it are "{key}/{id}".
+    key: u32,
     host: String,
     port: u16,
-    user: String,
     #[serde(default)]
     password: String,
     /// SHA-256 of the server's certificate, hex; empty until the first connection.
     #[serde(default)]
     fingerprint: String,
+    /// Connect at start: it was connected when Zeux closed.
+    #[serde(default)]
+    auto: bool,
+    /// What it called itself the last time (its root channel's name).
+    #[serde(default)]
+    name: String,
+}
+
+impl SavedServer {
+    fn id(&self) -> String {
+        format!("mumble:{}:{}", self.host, self.port)
+    }
+    fn address(&self) -> String {
+        address(&self.host, self.port)
+    }
+}
+
+fn address(host: &str, port: u16) -> String {
+    if port == DEFAULT_PORT || port == 0 { format!("mumble://{host}") } else { format!("mumble://{host}:{port}") }
 }
 
 fn load(dir: &Path) -> Result<Saved, String> {
-    let s = std::fs::read_to_string(dir.join("account.toml")).map_err(|e| format!("no account file: {e}"))?;
-    toml::from_str(&s).map_err(|e| format!("bad account file: {e}"))
+    let t = std::fs::read_to_string(dir.join("account.toml")).map_err(|e| format!("no account file: {e}"))?;
+    let mut s: Saved = toml::from_str(&t).map_err(|e| format!("bad account file: {e}"))?;
+    if s.servers.is_empty() && !s.host.is_empty() {
+        s.servers.push(SavedServer {
+            key: 0,
+            host: std::mem::take(&mut s.host),
+            port: if s.port == 0 { DEFAULT_PORT } else { s.port },
+            password: std::mem::take(&mut s.password),
+            fingerprint: std::mem::take(&mut s.fingerprint),
+            auto: true,
+            name: String::new(),
+        });
+        let _ = std::fs::rename(dir.join("muted.txt"), dir.join("muted-0.txt"));
+        store(dir, &s);
+    }
+    Ok(s)
 }
 
 fn store(dir: &Path, s: &Saved) {
@@ -319,14 +375,14 @@ struct World {
     seq: u64,
 }
 
-fn load_muted(dir: &Path) -> HashSet<u32> {
-    std::fs::read_to_string(dir.join("muted.txt")).unwrap_or_default().split_whitespace().filter_map(|s| s.parse().ok()).collect()
+fn load_muted(dir: &Path, key: u32) -> HashSet<u32> {
+    std::fs::read_to_string(dir.join(format!("muted-{key}.txt"))).unwrap_or_default().split_whitespace().filter_map(|s| s.parse().ok()).collect()
 }
 
-fn save_muted(dir: &Path, m: &HashSet<u32>) {
+fn save_muted(dir: &Path, key: u32, m: &HashSet<u32>) {
     let mut v: Vec<u32> = m.iter().copied().collect();
     v.sort();
-    let _ = std::fs::write(dir.join("muted.txt"), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n"));
+    let _ = std::fs::write(dir.join(format!("muted-{key}.txt")), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n"));
 }
 
 impl World {
@@ -337,7 +393,7 @@ impl World {
         self.me.and_then(|m| self.users.get(&m)).map(|u| u.name.clone()).unwrap_or_default()
     }
 
-    fn snapshot(&self, saved: &Saved) -> ServerInfo {
+    fn snapshot(&self, conn: &Conn) -> ServerInfo {
         let mut kids: HashMap<Option<u32>, Vec<u32>> = HashMap::new();
         for (id, c) in &self.channels {
             // the root has no parent; a channel whose parent we don't know hangs off the root
@@ -359,7 +415,7 @@ impl World {
                 .iter()
                 .filter(|(_, u)| u.channel == id)
                 .map(|(s, u)| VoiceUserInfo {
-                    id: s.to_string(),
+                    id: format!("{}/{s}", conn.key),
                     name: u.name.clone(),
                     muted: u.mute || u.self_mute || u.suppress,
                     deafened: u.deaf || u.self_deaf,
@@ -369,7 +425,7 @@ impl World {
             users.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             let (unread, mentions) = self.unread.get(&id).copied().unwrap_or((false, 0));
             channels.push(ChannelInfo {
-                id: id.to_string(),
+                id: format!("{}/{id}", conn.key),
                 name: if id == 0 && c.name.is_empty() { "Root".into() } else { c.name.clone() },
                 kind: ChannelKind::Voice,
                 topic: html_to_text(&c.description).lines().next().unwrap_or("").to_string(),
@@ -387,16 +443,24 @@ impl World {
             }
         }
         let online = self.users.len();
-        let default_channel = channels.iter().position(|c| c.id == self.my_channel().to_string()).unwrap_or(0);
+        let mine = format!("{}/{}", conn.key, self.my_channel());
+        let default_channel = channels.iter().position(|ch| ch.id == mine).unwrap_or(0);
         ServerInfo {
-            id: format!("mumble:{}:{}", saved.host, saved.port),
+            id: format!("mumble:{}:{}", conn.host, conn.port),
             avatar: String::new(),
-            name: self.channels.get(&0).map(|c| c.name.clone()).filter(|n| !n.is_empty() && n != "Root").unwrap_or_else(|| saved.host.clone()),
-            meta: format!("mumble://{}{} · {online} online", saved.host, if saved.port == DEFAULT_PORT { String::new() } else { format!(":{}", saved.port) }),
+            name: self.name().unwrap_or_else(|| conn.host.clone()),
+            meta: format!("{} · {online} online", address(&conn.host, conn.port)),
             topic: html_to_text(&self.welcome).trim().to_string(),
             channels,
             default_channel,
+            offline: String::new(),
+            connecting: false,
         }
+    }
+
+    /// The server's own name: its root channel's, unless that is just "Root".
+    fn name(&self) -> Option<String> {
+        self.channels.get(&0).map(|c| c.name.clone()).filter(|n| !n.is_empty() && n != "Root")
     }
 
     fn push(&mut self, channel: u32, m: MessageInfo) {
@@ -417,7 +481,7 @@ impl World {
 // ------------------------------------------------------------------ voice
 
 /// What the user wants of voice; kept across reconnects.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Want {
     on: bool,
     mute: bool,
@@ -520,24 +584,42 @@ enum End {
 }
 
 async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) {
-    let (mut saved, first_login) = match start {
+    let saved = match start {
         Start::Login(LoginRequest::Mumble { host, port, user, password, cert, cert_password }) => {
+            let fail = |e: String| {
+                ctx.send(Event::LoginFailed { protocol: "mumble", error: e });
+                ctx.forget();
+            };
+            let user = user.trim().to_string();
+            if user.is_empty() {
+                return fail("enter a user name".into());
+            }
             if !cert.trim().is_empty() {
                 if let Err(e) = import_identity(&ctx.dir, Path::new(cert.trim()), &cert_password) {
-                    ctx.send(Event::LoginFailed { protocol: "mumble", error: e });
-                    ctx.forget();
-                    return;
+                    return fail(e);
                 }
             }
-            let s = Saved { host: host.trim().to_string(), port: if port == 0 { DEFAULT_PORT } else { port }, user: user.trim().to_string(), password, fingerprint: String::new() };
+            if let Err(e) = identity(&ctx.dir, &user) {
+                return fail(e);
+            }
+            let mut s = Saved { user, ..Default::default() };
+            if !host.trim().is_empty() {
+                let port = if port == 0 { DEFAULT_PORT } else { port };
+                s.servers.push(SavedServer { key: 0, host: host.trim().to_string(), port, password, auto: true, ..Default::default() });
+            }
             store(&ctx.dir, &s);
-            (s, true)
+            // the account first: the dialog goes on to adding a server to it
+            ctx.send(Event::Account(account_info(&ctx, &s)));
+            ctx.send(Event::LoggedIn { account: ctx.id.clone() });
+            s
         }
         Start::Login(_) => return,
         Start::Restore => match load(&ctx.dir) {
-            Ok(s) => (s, false),
+            Ok(s) => s,
             Err(e) => {
-                ctx.send(Event::Account(account_info(&ctx, &Saved::default(), Status::Offline(e))));
+                let mut info = account_info(&ctx, &Saved::default());
+                info.status = Status::Offline(e);
+                ctx.send(Event::Account(info));
                 while let Some(cmd) = rx.recv().await {
                     if let AccountCommand::Logout = cmd {
                         ctx.forget();
@@ -548,37 +630,289 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             }
         },
     };
+    let acc: AccRef = Arc::new(Mutex::new(Acc { saved, infos: HashMap::new() }));
+    {
+        let a = acc.lock().unwrap();
+        ctx.send(Event::Account(account_info(&ctx, &a.saved)));
+        publish_all(&ctx, &a);
+    }
+    // each connected server's commands
+    let mut sessions: HashMap<u32, mpsc::UnboundedSender<AccountCommand>> = HashMap::new();
+    // mute, deafen and the voice settings, for servers connected later
+    let mut want = Want::default();
+    // the server whose channel was joined last: voice goes there
+    let mut voice: Option<u32> = None;
+    let autos: Vec<u32> = acc.lock().unwrap().saved.servers.iter().filter(|s| s.auto).map(|s| s.key).collect();
+    for k in autos {
+        start_server(&ctx, &acc, &mut sessions, k, &want);
+    }
+    let forward = |sessions: &HashMap<u32, mpsc::UnboundedSender<AccountCommand>>, k: u32, cmd: AccountCommand| {
+        if let Some(t) = sessions.get(&k) {
+            let _ = t.send(cmd);
+        }
+    };
+    while let Some(cmd) = rx.recv().await {
+        match cmd {
+            AccountCommand::Logout => {
+                // dropping a session's sender ends it
+                sessions.clear();
+                ctx.forget();
+                return;
+            }
+            AccountCommand::AddServer { host, port, password } => {
+                let (host, port) = (host.trim().to_string(), if port == 0 { DEFAULT_PORT } else { port });
+                let key = {
+                    let mut a = acc.lock().unwrap();
+                    if host.is_empty() {
+                        None
+                    } else if let Some(s) = a.saved.servers.iter_mut().find(|s| s.host.eq_ignore_ascii_case(&host) && s.port == port) {
+                        // already saved: connect to it (with the new password, if one was given)
+                        if !password.is_empty() {
+                            s.password = password;
+                        }
+                        Some(s.key)
+                    } else {
+                        let key = a.saved.servers.iter().map(|s| s.key + 1).max().unwrap_or(0);
+                        a.saved.servers.push(SavedServer { key, host, port, password, ..Default::default() });
+                        Some(key)
+                    }
+                };
+                if let Some(k) = key {
+                    set_auto(&ctx, &acc, k, true);
+                    sessions.remove(&k);
+                    start_server(&ctx, &acc, &mut sessions, k, &want);
+                }
+            }
+            AccountCommand::Connect { server, on } => {
+                let Some(k) = key_of(&acc, &server) else { continue };
+                set_auto(&ctx, &acc, k, on);
+                if on {
+                    if !sessions.get(&k).is_some_and(|t| !t.is_closed()) {
+                        start_server(&ctx, &acc, &mut sessions, k, &want);
+                    }
+                } else {
+                    sessions.remove(&k);
+                    if voice == Some(k) {
+                        voice = None;
+                    }
+                }
+            }
+            AccountCommand::RemoveServer { server } => {
+                let Some(k) = key_of(&acc, &server) else { continue };
+                sessions.remove(&k);
+                if voice == Some(k) {
+                    voice = None;
+                }
+                let _ = std::fs::remove_file(ctx.dir.join(format!("muted-{k}.txt")));
+                let mut a = acc.lock().unwrap();
+                a.saved.servers.retain(|s| s.key != k);
+                a.infos.remove(&k);
+                store(&ctx.dir, &a.saved);
+                ctx.send(Event::Account(account_info(&ctx, &a.saved)));
+                publish_all(&ctx, &a);
+            }
+            AccountCommand::ExportIdentity { path } => match export_identity(&ctx.dir, Path::new(&path), "") {
+                Ok(()) => ctx.notice(format!("Certificate saved to {path}")),
+                Err(e) => ctx.notice(format!("Export failed: {e}")),
+            },
+            AccountCommand::ImportIdentity { path, password } => match import_identity(&ctx.dir, Path::new(&path), &password) {
+                Ok(()) => {
+                    ctx.notice("Certificate imported: reconnecting with it");
+                    let keys: Vec<u32> = sessions.keys().copied().collect();
+                    sessions.clear();
+                    for k in keys {
+                        start_server(&ctx, &acc, &mut sessions, k, &want);
+                    }
+                }
+                Err(e) => ctx.notice(format!("Import failed: {e}")),
+            },
+            AccountCommand::Open { room } => {
+                if let Some((k, ch)) = split_id(&room) {
+                    forward(&sessions, k, AccountCommand::Open { room: ch });
+                }
+            }
+            AccountCommand::Send { room, text, reply_to } => {
+                if let Some((k, ch)) = split_id(&room) {
+                    forward(&sessions, k, AccountCommand::Send { room: ch, text, reply_to });
+                }
+            }
+            AccountCommand::Join { channel } => {
+                let Some((k, ch)) = split_id(&channel) else { continue };
+                if let Some(v) = voice.filter(|v| *v != k) {
+                    forward(&sessions, v, AccountCommand::Voice { on: false });
+                }
+                voice = Some(k);
+                forward(&sessions, k, AccountCommand::Join { channel: ch });
+            }
+            AccountCommand::Voice { on } => {
+                if let Some(v) = voice {
+                    forward(&sessions, v, AccountCommand::Voice { on });
+                }
+            }
+            AccountCommand::Ptt(down) => {
+                if let Some(v) = voice {
+                    forward(&sessions, v, AccountCommand::Ptt(down));
+                }
+            }
+            AccountCommand::SelfState { mute, deaf } => {
+                want.mute = mute;
+                want.deaf = deaf;
+                for t in sessions.values() {
+                    let _ = t.send(AccountCommand::SelfState { mute, deaf });
+                }
+            }
+            AccountCommand::VoiceConfig(c) => {
+                want.config = c.clone();
+                for t in sessions.values() {
+                    let _ = t.send(AccountCommand::VoiceConfig(c.clone()));
+                }
+            }
+            AccountCommand::MarkRead { rooms } => {
+                for (k, rooms) in by_server(&rooms) {
+                    forward(&sessions, k, AccountCommand::MarkRead { rooms });
+                }
+            }
+            AccountCommand::Mute { rooms, muted } => {
+                for (k, rooms) in by_server(&rooms) {
+                    forward(&sessions, k, AccountCommand::Mute { rooms, muted });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// "3/17" → (3, "17").
+fn split_id(id: &str) -> Option<(u32, String)> {
+    let (k, rest) = id.split_once('/')?;
+    Some((k.parse().ok()?, rest.to_string()))
+}
+
+fn by_server(rooms: &[String]) -> BTreeMap<u32, Vec<String>> {
+    let mut out: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for (k, ch) in rooms.iter().filter_map(|r| split_id(r)) {
+        out.entry(k).or_default().push(ch);
+    }
+    out
+}
+
+/// The account's saved servers and what each shows now.
+struct Acc {
+    saved: Saved,
+    /// A connected server's channels, or what stands in for them.
+    infos: HashMap<u32, ServerInfo>,
+}
+
+type AccRef = Arc<Mutex<Acc>>;
+
+fn key_of(acc: &AccRef, server: &str) -> Option<u32> {
+    acc.lock().unwrap().saved.servers.iter().find(|s| s.id() == server).map(|s| s.key)
+}
+
+fn set_auto(ctx: &Ctx, acc: &AccRef, key: u32, on: bool) {
+    let mut a = acc.lock().unwrap();
+    if let Some(s) = a.saved.servers.iter_mut().find(|s| s.key == key) {
+        s.auto = on;
+    }
+    store(&ctx.dir, &a.saved);
+    ctx.send(Event::Account(account_info(ctx, &a.saved)));
+    publish_all(ctx, &a);
+}
+
+/// A server that isn't connected: its name, and `offline` in place of its channels.
+fn placeholder(s: &SavedServer, offline: &str, connecting: bool) -> ServerInfo {
+    ServerInfo {
+        id: s.id(),
+        name: if s.name.is_empty() { s.host.clone() } else { s.name.clone() },
+        avatar: String::new(),
+        meta: format!("{} · {}", s.address(), offline.to_lowercase()),
+        topic: String::new(),
+        channels: Vec::new(),
+        default_channel: 0,
+        offline: offline.to_string(),
+        connecting,
+    }
+}
+
+fn publish_all(ctx: &Ctx, a: &Acc) {
+    let servers = a.saved.servers.iter().map(|s| a.infos.get(&s.key).cloned().unwrap_or_else(|| placeholder(s, "Not connected", false))).collect();
+    ctx.send(Event::Servers { account: ctx.id.clone(), servers, dms: vec![] });
+}
+
+/// Server `key` shows `info` now (None: "Not connected").
+fn set_info(ctx: &Ctx, acc: &AccRef, key: u32, info: Option<ServerInfo>) {
+    let mut a = acc.lock().unwrap();
+    match info {
+        Some(i) => a.infos.insert(key, i),
+        None => a.infos.remove(&key),
+    };
+    publish_all(ctx, &a);
+}
+
+/// The same server in placeholder form: `offline`, or "Not connected" when it's None.
+fn show_offline(ctx: &Ctx, acc: &AccRef, key: u32, offline: Option<(&str, bool)>) {
+    let s = acc.lock().unwrap().saved.servers.iter().find(|s| s.key == key).cloned();
+    if let Some(s) = s {
+        set_info(ctx, acc, key, offline.map(|(t, c)| placeholder(&s, t, c)));
+    }
+}
+
+fn start_server(ctx: &Ctx, acc: &AccRef, sessions: &mut HashMap<u32, mpsc::UnboundedSender<AccountCommand>>, key: u32, want: &Want) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    sessions.insert(key, tx);
+    let want = Want { on: false, ..want.clone() };
+    tokio::spawn(server_loop(ctx.clone(), acc.clone(), key, rx, want));
+}
+
+/// One server: connects, and again after a drop, until its sender is dropped.
+async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedReceiver<AccountCommand>, mut want: Want) {
     let mut failures = 0u32;
     let mut ever_connected = false;
-    let world = Arc::new(Mutex::new(World { muted: load_muted(&ctx.dir), ..Default::default() }));
-    let mut want = Want::default();
+    let world = Arc::new(Mutex::new(World { muted: load_muted(&ctx.dir, key), ..Default::default() }));
     loop {
-        ctx.send(Event::Account(account_info(&ctx, &saved, Status::Connecting)));
-        let end = session(&ctx, &mut saved, &world, &mut rx, &mut ever_connected, &mut want).await;
+        let conn = {
+            let a = acc.lock().unwrap();
+            a.saved.servers.iter().find(|s| s.key == key).map(|s| Conn {
+                key,
+                user: a.saved.user.clone(),
+                host: s.host.clone(),
+                port: s.port,
+                password: s.password.clone(),
+                fingerprint: s.fingerprint.clone(),
+            })
+        };
+        let Some(mut conn) = conn else { return };
+        show_offline(&ctx, &acc, key, Some(("Connecting…", true)));
+        let end = session(&ctx, &acc, &mut conn, &world, &mut rx, &mut ever_connected, &mut want).await;
         if want.on {
-            ctx.send(Event::Voice { account: ctx.id.clone(), status: VoiceStatus::default() });
+            // voice ended with the connection: the UI leaves it
+            ctx.send(Event::Voice { account: ctx.id.clone(), status: VoiceStatus { error: "left the server".into(), ..Default::default() } });
+            want.on = false;
         }
         match end {
-            End::Stop => return,
+            End::Stop => {
+                show_offline(&ctx, &acc, key, None);
+                return;
+            }
             End::Retry(why) => {
-                if first_login && !ever_connected {
-                    ctx.send(Event::LoginFailed { protocol: "mumble", error: why });
-                    ctx.forget();
+                // never got in: say why and stop (opening it again tries again)
+                if !ever_connected {
+                    show_offline(&ctx, &acc, key, Some((&format!("Can't connect: {why}"), false)));
                     return;
                 }
                 failures += 1;
-                ctx.send(Event::Account(account_info(&ctx, &saved, Status::Offline(why))));
+                show_offline(&ctx, &acc, key, Some((&format!("Reconnecting ({why})"), true)));
                 let wait = Duration::from_secs((2u64 << failures.min(5)).min(60));
-                // wait, but still answer a logout
                 let deadline = tokio::time::sleep(wait);
                 tokio::pin!(deadline);
                 loop {
                     tokio::select! {
                         _ = &mut deadline => break,
                         cmd = rx.recv() => match cmd {
-                            None => return,
-                            Some(AccountCommand::Logout) => { ctx.forget(); return; }
-                            Some(AccountCommand::Voice { on }) => want.on = on,
+                            None => {
+                                show_offline(&ctx, &acc, key, None);
+                                return;
+                            }
                             Some(AccountCommand::SelfState { mute, deaf }) => { want.mute = mute; want.deaf = deaf; }
                             Some(AccountCommand::VoiceConfig(c)) => want.config = c,
                             Some(_) => {}
@@ -587,39 +921,55 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                 }
             }
         }
-        if ever_connected {
-            failures = failures.min(1);
-        }
+        failures = failures.min(1);
     }
 }
 
-fn account_info(ctx: &Ctx, s: &Saved, status: Status) -> AccountInfo {
+fn account_info(ctx: &Ctx, s: &Saved) -> AccountInfo {
+    let n = s.servers.len();
     AccountInfo {
         id: ctx.id.clone(),
         protocol: "mumble",
         handle: s.user.clone(),
         display_name: s.user.clone(),
         avatar: String::new(),
-        server: if s.port == DEFAULT_PORT || s.port == 0 { s.host.clone() } else { format!("{}:{}", s.host, s.port) },
-        status,
-        note: if s.fingerprint.is_empty() { "certificate".into() } else { format!("certificate · server {}…", &s.fingerprint[..12.min(s.fingerprint.len())]) },
+        server: match n {
+            0 => "no servers yet".into(),
+            1 => s.servers[0].address().trim_start_matches("mumble://").to_string(),
+            _ => format!("{n} servers"),
+        },
+        // the identity itself is always there; each server says how it's doing
+        status: Status::Connected,
+        note: "certificate".into(),
     }
+}
+
+/// One server's connection details.
+#[derive(Default)]
+struct Conn {
+    key: u32,
+    user: String,
+    host: String,
+    port: u16,
+    password: String,
+    fingerprint: String,
 }
 
 async fn session(
     ctx: &Ctx,
-    saved: &mut Saved,
+    acc: &AccRef,
+    conn: &mut Conn,
     world: &Arc<Mutex<World>>,
     rx: &mut mpsc::UnboundedReceiver<AccountCommand>,
     ever_connected: &mut bool,
     want: &mut Want,
 ) -> End {
-    let (certs, key) = match identity(&ctx.dir, &saved.user) {
+    let (certs, key) = match identity(&ctx.dir, &conn.user) {
         Ok(x) => x,
         Err(e) => return End::Retry(e),
     };
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let pin = Arc::new(Pin { expected: saved.fingerprint.clone(), seen: Mutex::new(String::new()), provider: provider.clone() });
+    let pin = Arc::new(Pin { expected: conn.fingerprint.clone(), seen: Mutex::new(String::new()), provider: provider.clone() });
     let config = match rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map(|b| b.dangerous().with_custom_certificate_verifier(pin.clone()).with_client_auth_cert(certs, key))
@@ -627,7 +977,7 @@ async fn session(
         Ok(Ok(c)) => c,
         Ok(Err(e)) | Err(e) => return End::Retry(format!("TLS setup: {e}")),
     };
-    let addr = format!("{}:{}", saved.host, saved.port);
+    let addr = format!("{}:{}", conn.host, conn.port);
     let tcp = match tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(&addr)).await {
         Ok(Ok(t)) => t,
         Ok(Err(e)) => return End::Retry(format!("{addr}: {e}")),
@@ -635,16 +985,20 @@ async fn session(
     };
     let _ = tcp.set_nodelay(true);
     let peer = tcp.peer_addr().ok();
-    let name = rustls_pki_types::ServerName::try_from(saved.host.clone()).unwrap_or_else(|_| rustls_pki_types::ServerName::try_from("mumble.invalid").expect("valid name"));
+    let name = rustls_pki_types::ServerName::try_from(conn.host.clone()).unwrap_or_else(|_| rustls_pki_types::ServerName::try_from("mumble.invalid").expect("valid name"));
     let tls = match tokio::time::timeout(Duration::from_secs(15), tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp)).await {
         Ok(Ok(t)) => t,
         Ok(Err(e)) => return End::Retry(format!("TLS: {e}")),
         Err(_) => return End::Retry("TLS: no answer".into()),
     };
     let fp = pin.seen.lock().unwrap().clone();
-    if saved.fingerprint.is_empty() && !fp.is_empty() {
-        saved.fingerprint = fp;
-        store(&ctx.dir, saved);
+    if conn.fingerprint.is_empty() && !fp.is_empty() {
+        conn.fingerprint = fp.clone();
+        let mut a = acc.lock().unwrap();
+        if let Some(s) = a.saved.servers.iter_mut().find(|s| s.key == conn.key) {
+            s.fingerprint = fp;
+        }
+        store(&ctx.dir, &a.saved);
     }
     let (mut rd, mut wr) = tokio::io::split(tls);
 
@@ -662,8 +1016,8 @@ async fn session(
     hello.extend(proto::frame(
         kind::AUTHENTICATE,
         &proto::Authenticate {
-            username: Some(saved.user.clone()),
-            password: (!saved.password.is_empty()).then(|| saved.password.clone()),
+            username: Some(conn.user.clone()),
+            password: (!conn.password.is_empty()).then(|| conn.password.clone()),
             opus: Some(true),
             client_type: Some(0),
             ..Default::default()
@@ -723,9 +1077,8 @@ async fn session(
     let mut ticks = 0u32;
     let mut synced = false;
     let mut dirty = false;
-    let publish = |w: &World, saved: &Saved| {
-        ctx.send(Event::Servers { account: ctx.id.clone(), servers: vec![w.snapshot(saved)], dms: vec![] });
-    };
+    let key = conn.key;
+    let publish = |w: &World, c: &Conn| set_info(ctx, acc, c.key, Some(w.snapshot(c)));
     loop {
         tokio::select! {
             f = frx.recv() => {
@@ -871,8 +1224,16 @@ async fn session(
                         // text only until the user joins voice: tell the others we can't hear them
                         out.extend(self_state(s.session, want, false));
                         start_voice = want.on;
-                        ctx.send(Event::Account(account_info(ctx, saved, Status::Connected)));
-                        publish(&w, saved);
+                        // keep its name for when it isn't connected
+                        let name = w.name().unwrap_or_default();
+                        {
+                            let mut a = acc.lock().unwrap();
+                            if let Some(s) = a.saved.servers.iter_mut().find(|s| s.key == key && s.name != name) {
+                                s.name = name;
+                                store(&ctx.dir, &a.saved);
+                            }
+                        }
+                        publish(&w, conn);
                         dirty = false;
                         let welcome = html_to_text(&w.welcome);
                         let ch = w.my_channel();
@@ -880,7 +1241,7 @@ async fn session(
                             let id = w.next_id();
                             let m = MessageInfo { id, sender: "Server".into(), ts_ms: time::now_ms(), text: welcome, kind: MsgKind::Notice, ..Default::default() };
                             w.push(ch, m);
-                            send_timeline(ctx, &w, ch);
+                            send_timeline(ctx, key, &w, ch);
                         }
                     }
                     kind::TEXT_MESSAGE => {
@@ -893,7 +1254,7 @@ async fn session(
                         let id = w.next_id();
                         let m = MessageInfo {
                             id,
-                            sender_id: t.actor.map(|a| a.to_string()).unwrap_or_default(),
+                            sender_id: t.actor.map(|a| format!("{key}/{a}")).unwrap_or_default(),
                             sender: actor,
                             ts_ms: time::now_ms(),
                             mentions_me: private || (!me.is_empty() && text.to_lowercase().contains(&me.to_lowercase())),
@@ -908,7 +1269,7 @@ async fn session(
                             if mention { e.1 += 1; }
                             dirty = true;
                         }
-                        send_timeline(ctx, &w, ch);
+                        send_timeline(ctx, key, &w, ch);
                     }
                     kind::PERMISSION_DENIED => {
                         let p = proto::PermissionDenied::decode(body.as_slice()).unwrap_or_default();
@@ -918,7 +1279,7 @@ async fn session(
                     _ => {}
                 }
                 if synced && dirty && frx.is_empty() {
-                    publish(&w, saved);
+                    publish(&w, conn);
                     dirty = false;
                 }
                 }
@@ -980,7 +1341,7 @@ async fn session(
                     rt.report(ctx, String::new());
                 }
                 if let Some(e) = &rt.engine {
-                    let mut users: Vec<String> = e.speaking().iter().map(|s| s.to_string()).collect();
+                    let mut users: Vec<String> = e.speaking().iter().map(|s| format!("{key}/{s}")).collect();
                     users.sort();
                     let now = (users, e.talking());
                     if now != rt.talking {
@@ -998,19 +1359,14 @@ async fn session(
             cmd = rx.recv() => {
                 let Some(cmd) = cmd else { return End::Stop };
                 match cmd {
-                    AccountCommand::Logout => {
-                        let _ = wr.shutdown().await;
-                        ctx.forget();
-                        return End::Stop;
-                    }
                     AccountCommand::Open { room } => {
                         let Ok(ch) = room.parse::<u32>() else { continue };
                         let mut w = world.lock().unwrap();
                         w.open = Some(ch);
                         if w.unread.remove(&ch).is_some() {
-                            publish(&w, saved);
+                            publish(&w, conn);
                         }
-                        send_timeline(ctx, &w, ch);
+                        send_timeline(ctx, key, &w, ch);
                     }
                     AccountCommand::MarkRead { rooms } => {
                         let mut w = world.lock().unwrap();
@@ -1019,7 +1375,7 @@ async fn session(
                             any |= w.unread.remove(&ch).is_some();
                         }
                         if any {
-                            publish(&w, saved);
+                            publish(&w, conn);
                         }
                     }
                     AccountCommand::Mute { rooms, muted } => {
@@ -1027,8 +1383,8 @@ async fn session(
                         for ch in rooms.iter().filter_map(|r| r.parse::<u32>().ok()) {
                             if muted { w.muted.insert(ch); } else { w.muted.remove(&ch); }
                         }
-                        save_muted(&ctx.dir, &w.muted);
-                        publish(&w, saved);
+                        save_muted(&ctx.dir, key, &w.muted);
+                        publish(&w, conn);
                     }
                     AccountCommand::Send { room, text, .. } => {
                         let Ok(ch) = room.parse::<u32>() else { continue };
@@ -1038,10 +1394,10 @@ async fn session(
                         }
                         // the server doesn't echo our own messages
                         let mut w = world.lock().unwrap();
-                        let (me, sid) = (w.my_name(), w.me.map(|s| s.to_string()).unwrap_or_default());
+                        let (me, sid) = (w.my_name(), w.me.map(|s| format!("{key}/{s}")).unwrap_or_default());
                         let id = w.next_id();
                         w.push(ch, MessageInfo { id, sender_id: sid, sender: me, ts_ms: time::now_ms(), text, own: true, ..Default::default() });
-                        send_timeline(ctx, &w, ch);
+                        send_timeline(ctx, key, &w, ch);
                     }
                     AccountCommand::Join { channel } => {
                         let Ok(ch) = channel.parse::<u32>() else { continue };
@@ -1051,17 +1407,6 @@ async fn session(
                             return End::Retry(format!("send: {e}"));
                         }
                     }
-                    AccountCommand::ExportIdentity { path } => match export_identity(&ctx.dir, Path::new(&path), "") {
-                        Ok(()) => ctx.notice(format!("Certificate saved to {path}")),
-                        Err(e) => ctx.notice(format!("Export failed: {e}")),
-                    },
-                    AccountCommand::ImportIdentity { path, password } => match import_identity(&ctx.dir, Path::new(&path), &password) {
-                        Ok(()) => {
-                            ctx.notice("Certificate imported: reconnecting with it");
-                            return End::Retry("reconnecting with the new certificate".into());
-                        }
-                        Err(e) => ctx.notice(format!("Import failed: {e}")),
-                    },
                     AccountCommand::Voice { on } => {
                         want.on = on;
                         let me = world.lock().unwrap().me;
@@ -1128,16 +1473,23 @@ async fn session(
                     | AccountCommand::SaveMedia { .. }
                     | AccountCommand::SendFile { .. }
                     | AccountCommand::Preview { .. }
-                    | AccountCommand::StreamUrl { .. } => {}
+                    | AccountCommand::StreamUrl { .. }
+                    | AccountCommand::Logout
+                    | AccountCommand::Typing { .. }
+                    | AccountCommand::ExportIdentity { .. }
+                    | AccountCommand::ImportIdentity { .. }
+                    | AccountCommand::AddServer { .. }
+                    | AccountCommand::Connect { .. }
+                    | AccountCommand::RemoveServer { .. } => {}
                 }
             }
         }
     }
 }
 
-fn send_timeline(ctx: &Ctx, w: &World, ch: u32) {
+fn send_timeline(ctx: &Ctx, key: u32, w: &World, ch: u32) {
     let messages = w.history.get(&ch).cloned().unwrap_or_default();
-    ctx.send(Event::Timeline { account: ctx.id.clone(), room: ch.to_string(), messages, at_start: true });
+    ctx.send(Event::Timeline { account: ctx.id.clone(), room: format!("{key}/{ch}"), messages, at_start: true });
 }
 
 #[cfg(test)]
@@ -1165,14 +1517,36 @@ mod tests {
         add(3, Some(1), "Games", 0);
         w.users.insert(7, User { name: "ana".into(), channel: 3, ..Default::default() });
         w.me = Some(7);
-        let saved = Saved { host: "voice.example.net".into(), port: DEFAULT_PORT, ..Default::default() };
-        let s = w.snapshot(&saved);
+        let conn = Conn { key: 4, host: "voice.example.net".into(), port: DEFAULT_PORT, ..Default::default() };
+        let s = w.snapshot(&conn);
         let names: Vec<(&str, i32)> = s.channels.iter().map(|c| (c.name.as_str(), c.depth)).collect();
         assert_eq!(names, vec![("Root", 0), ("Lobby", 1), ("Games", 2), ("AFK", 1)]);
         assert_eq!(s.channels[2].users.len(), 1);
         assert!(s.channels[2].users[0].is_me);
         assert_eq!(s.default_channel, 2);
         assert_eq!(s.meta, "mumble://voice.example.net · 1 online");
+        assert_eq!(s.channels[2].id, "4/3");
+        assert_eq!(s.channels[2].users[0].id, "4/7");
+    }
+
+    #[test]
+    fn old_single_server_file_becomes_a_list() {
+        let dir = std::env::temp_dir().join(format!("zeux-mumble-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("account.toml"), "host = \"h.net\"\nport = 64738\nuser = \"ana\"\nfingerprint = \"ab\"\n").unwrap();
+        std::fs::write(dir.join("muted.txt"), "3").unwrap();
+        let s = load(&dir).unwrap();
+        assert_eq!(s.user, "ana");
+        assert_eq!(s.servers.len(), 1);
+        assert_eq!((s.servers[0].host.as_str(), s.servers[0].fingerprint.as_str(), s.servers[0].auto), ("h.net", "ab", true));
+        assert_eq!(load_muted(&dir, 0).len(), 1);
+        // stored the new way: loads the same
+        let again = load(&dir).unwrap();
+        assert_eq!(again.servers.len(), 1);
+        assert!(!std::fs::read_to_string(dir.join("account.toml")).unwrap().starts_with("host"));
+        assert_eq!(split_id("2/17"), Some((2, "17".into())));
+        assert_eq!(split_id("17"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

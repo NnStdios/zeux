@@ -53,7 +53,15 @@ export component AppWindow inherits Window {
             || AppState.show-switcher || AppState.show-stream-picker
             || AppState.show-account || AppState.show-new-chat || AppState.show-upload)
         && Theme.popup-style == "xray" && Theme.translucent;
-    property <bool> hole: root.xray-dialog && Theme.shot-on && !Theme.capturing;
+    property <bool> hole: root.xray-dialog && ((Theme.shot-on && !Theme.capturing) || Theme.capturing-lower);
+    // the covering popovers that are open (their Glass `hole-key`s): each has a hole
+    property <string> open-holes: (AppState.show-settings ? "settings," : "") + (AppState.show-add-account ? "add-account," : "")
+        + (AppState.show-profile-menu ? "profile-menu," : "") + (AppState.show-user-menu ? "user-menu," : "")
+        + (AppState.show-ctx-menu ? "ctx-menu," : "") + (AppState.show-user ? "user," : "")
+        + (AppState.show-switcher ? "switcher," : "") + (AppState.show-stream-picker ? "stream-picker," : "")
+        + (AppState.show-account ? "account," : "") + (AppState.show-new-chat ? "new-chat," : "")
+        + (AppState.show-upload ? "upload," : "");
+    changed open-holes => { Theme.holes-open(self.open-holes); }
     changed xray-dialog => {
         Theme.xray-dialog = self.xray-dialog;
         Theme.shot-on = false;
@@ -70,6 +78,7 @@ export component AppWindow inherits Window {
     changed width => { Theme.win-w = self.width; }
     changed height => { Theme.win-h = self.height; }
     init => {
+        Theme.holes-open(self.open-holes);
         Theme.xray-dialog = self.xray-dialog;
         Theme.win-w = self.width;
         Theme.win-h = self.height;

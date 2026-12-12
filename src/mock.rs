@@ -264,6 +264,9 @@ pub struct ServerData {
     pub members: Vec<Member>,
     pub member_count: i32,
     pub default_channel: usize,
+    /// Mumble: not connected ("" while it is), and whether it's connecting.
+    pub offline: String,
+    pub connecting: bool,
 }
 
 pub struct WorkspaceData {
@@ -424,6 +427,8 @@ fn server(
         members,
         member_count: count,
         default_channel,
+        offline: String::new(),
+        connecting: false,
     }
 }
 

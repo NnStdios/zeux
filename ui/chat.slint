@@ -1588,6 +1588,7 @@ export component ChatPanel inherits Glass {
                                 // the lines below off and lost the caret)
                                 height: self.preferred-height;
                                 text <=> AppState.draft;
+                                edited => { AppState.draft-edited(); }
                                 single-line: false;
                                 wrap: word-wrap;
                                 color: Theme.text;
