@@ -364,6 +364,7 @@ thread_local! {
 /// The headphones button: deafen mutes too, undeafen puts the mic back how it was.
 pub fn toggle_deafen(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
+    let before = (s.get_mic_muted(), s.get_deafened());
     if s.get_deafened() {
         undeafen(ui);
     } else {
@@ -371,7 +372,7 @@ pub fn toggle_deafen(app: &mut App, ui: &AppWindow) {
         s.set_deafened(true);
         s.set_mic_muted(true);
     }
-    voice_changed(app, ui);
+    voice_changed(app, ui, before);
 }
 
 fn undeafen(ui: &AppWindow) {
@@ -384,6 +385,7 @@ fn undeafen(ui: &AppWindow) {
 /// talk to people you can't hear; after a deafen-only the mic is free.
 pub fn toggle_mute(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
+    let before = (s.get_mic_muted(), s.get_deafened());
     if s.get_mic_muted() && s.get_deafened() {
         s.set_deafened(false);
         s.set_mic_muted(false);
@@ -391,12 +393,28 @@ pub fn toggle_mute(app: &mut App, ui: &AppWindow) {
         s.set_mic_muted(!s.get_mic_muted());
     }
     MUTED_BEFORE_DEAFEN.with(|m| m.set(false));
-    voice_changed(app, ui);
+    voice_changed(app, ui, before);
 }
 
-fn voice_changed(app: &mut App, ui: &AppWindow) {
+/// After mute or deafen changed (`before`: what they were): the call and the people list
+/// follow, and a short sound says which way it went (Settings → Notifications → Sounds).
+fn voice_changed(app: &mut App, ui: &AppWindow, before: (bool, bool)) {
     update_me_in_voice(app, ui);
     backend::self_state(ui);
+    let s = st(ui);
+    let (muted, deafened) = (s.get_mic_muted(), s.get_deafened());
+    use zeux_voice::Cue;
+    let cue = if deafened != before.1 {
+        Some(if deafened { Cue::Deafen } else { Cue::Undeafen })
+    } else if muted != before.0 {
+        Some(if muted { Cue::Mute } else { Cue::Unmute })
+    } else {
+        None
+    };
+    if let Some(c) = cue.filter(|_| s.get_notify_sounds()) {
+        let out = s.get_output_device().to_string();
+        zeux_voice::play_cue(c, (!out.is_empty()).then_some(out));
+    }
 }
 
 /// A menu's action without showing the menu ("Mark all as read" on a server's page).
@@ -417,14 +435,16 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         "deafen-only" => {
+            let before = (s.get_mic_muted(), s.get_deafened());
             MUTED_BEFORE_DEAFEN.with(|m| m.set(s.get_mic_muted()));
             s.set_deafened(true);
-            voice_changed(app, ui);
+            voice_changed(app, ui, before);
         }
         "undeafen" => {
             if s.get_deafened() {
+                let before = (s.get_mic_muted(), true);
                 undeafen(ui);
-                voice_changed(app, ui);
+                voice_changed(app, ui, before);
             }
         }
         "voice-settings" => open_settings(ui, 2),

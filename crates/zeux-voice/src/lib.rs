@@ -29,6 +29,63 @@ pub fn mic_level_db() -> Option<f32> {
     (v != u32::MAX).then(|| -(v as f32) / 100.0)
 }
 
+/// The output rate of the running engine, 0 when none runs (a cue then opens the speakers
+/// on its own).
+static ENGINE_RATE: AtomicU32 = AtomicU32::new(0);
+/// Cue samples waiting to be mixed into the running engine's output.
+static CUES: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
+
+/// The short sounds that confirm a change to your own mic or sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Mute,
+    Unmute,
+    Deafen,
+    Undeafen,
+}
+
+/// A cue at `rate`: two short soft notes, going down when something turns off and up when it
+/// comes back; deafening sits lower than muting.
+pub fn cue_samples(cue: Cue, rate: u32) -> Vec<f32> {
+    let (a, b) = match cue {
+        Cue::Mute => (784.0, 523.25),
+        Cue::Unmute => (523.25, 784.0),
+        Cue::Deafen => (587.33, 392.0),
+        Cue::Undeafen => (392.0, 587.33),
+    };
+    let r = rate as f32;
+    let note = (r * 0.085) as usize;
+    let gap = (r * 0.012) as usize;
+    let mut out = Vec::with_capacity(note * 2 + gap);
+    for (i, f) in [a, b].into_iter().enumerate() {
+        if i == 1 {
+            out.extend(std::iter::repeat_n(0.0, gap));
+        }
+        for n in 0..note {
+            let t = n as f32 / r;
+            // 4 ms in, then a quick fall, and no click at the end
+            let env = (t / 0.004).min(1.0) * (-t * 38.0).exp() * (1.0 - n as f32 / note as f32).min(1.0);
+            let w = std::f32::consts::TAU * f * t;
+            out.push(0.16 * env * (w.sin() + 0.18 * (2.0 * w).sin()));
+        }
+    }
+    out
+}
+
+/// Plays a cue: over the call when voice runs, otherwise on its own on `output` (`None`: the
+/// system's default), on a thread of its own.
+pub fn play_cue(cue: Cue, output: Option<String>) {
+    let rate = ENGINE_RATE.load(Ordering::Relaxed);
+    if rate != 0 {
+        let mut q = CUES.lock().unwrap();
+        // a new one replaces one still playing, so quick presses don't pile up
+        q.clear();
+        q.extend(cue_samples(cue, rate));
+        return;
+    }
+    let _ = std::thread::Builder::new().name("zeux-cue".into()).spawn(move || devices::play(cue, output));
+}
+
 /// Opus works at 48 kHz; Mumble counts in 10 ms frames.
 pub const RATE: u32 = 48_000;
 /// Samples in one 20 ms packet.
@@ -135,6 +192,8 @@ impl Drop for Engine {
             let _ = t.join();
         }
         LEVEL.store(u32::MAX, Ordering::Relaxed);
+        ENGINE_RATE.store(0, Ordering::Relaxed);
+        CUES.lock().unwrap().clear();
     }
 }
 
@@ -167,6 +226,7 @@ impl Engine {
             }
             Err(_) => return Err("the audio devices didn't open".into()),
         };
+        ENGINE_RATE.store(shared.out_rate.load(Ordering::Relaxed), Ordering::Relaxed);
         let proc = {
             let shared = shared.clone();
             std::thread::Builder::new()
@@ -263,6 +323,16 @@ impl Engine {
 /// Fills `out` (mono, at the device rate) from every speaker's buffer.
 fn mix(shared: &Shared, out: &mut [f32]) {
     out.iter_mut().for_each(|x| *x = 0.0);
+    // cues play while deafened too: that's when you need to hear one
+    {
+        let mut q = CUES.lock().unwrap();
+        for x in out.iter_mut() {
+            match q.pop_front() {
+                Some(v) => *x = v,
+                None => break,
+            }
+        }
+    }
     if shared.deafened.load(Ordering::Relaxed) {
         return;
     }
@@ -427,6 +497,45 @@ mod devices {
             None,
         )
         .map_err(|e| format!("speakers: {e}"))
+    }
+
+    /// A cue on its own: opens the speakers for as long as it lasts.
+    pub fn play(cue: Cue, output: Option<String>) {
+        let host = cpal::default_host();
+        let Some(dev) = find(&host, &output, false) else { return };
+        let Ok(cfg) = dev.default_output_config() else { return };
+        let rate = cfg.sample_rate().0;
+        let samples = cue_samples(cue, rate);
+        let secs = samples.len() as f32 / rate as f32;
+        let q = Arc::new(Mutex::new(VecDeque::from(samples)));
+        let sc: cpal::StreamConfig = cfg.config();
+        let stream = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => cue_stream::<f32>(&dev, &sc, q),
+            cpal::SampleFormat::I16 => cue_stream::<i16>(&dev, &sc, q),
+            cpal::SampleFormat::U16 => cue_stream::<u16>(&dev, &sc, q),
+            cpal::SampleFormat::I32 => cue_stream::<i32>(&dev, &sc, q),
+            _ => return,
+        };
+        let Ok(stream) = stream else { return };
+        if stream.play().is_ok() {
+            std::thread::sleep(Duration::from_secs_f32(secs + 0.15));
+        }
+    }
+
+    fn cue_stream<T: SizedSample + FromSample<f32>>(dev: &cpal::Device, cfg: &cpal::StreamConfig, q: Arc<Mutex<VecDeque<f32>>>) -> Result<cpal::Stream, cpal::BuildStreamError> {
+        let ch = cfg.channels as usize;
+        dev.build_output_stream(
+            cfg,
+            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                let mut q = q.lock().unwrap();
+                for f in data.chunks_mut(ch) {
+                    let s = T::from_sample(q.pop_front().unwrap_or(0.0));
+                    f.iter_mut().for_each(|x| *x = s);
+                }
+            },
+            |e| eprintln!("cue output: {e}"),
+            None,
+        )
     }
 
     pub fn run(shared: Arc<Shared>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
@@ -599,6 +708,21 @@ mod devices {
         (pactl("sources"), pactl("sinks"))
     }
 
+    /// A cue on its own: a playback stream for as long as it lasts.
+    pub fn play(cue: Cue, output: Option<String>) {
+        let Ok(lib) = load() else { return };
+        let Ok(out) = lib.open(PLAYBACK, &output, "speakers") else { return };
+        let mut s = cue_samples(cue, RATE);
+        // silence after it, so the end is played before the stream closes
+        s.extend(std::iter::repeat_n(0.0, RATE as usize / 5));
+        for c in s.chunks(CHUNK) {
+            if !out.write(c) {
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+
     pub fn run(shared: Arc<Shared>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
         let lib = match load() {
             Ok(l) => l,
@@ -677,6 +801,17 @@ mod tests {
         let before = pcm.len();
         d.conceal(960, &mut pcm).unwrap();
         assert_eq!(pcm.len(), before + 960);
+    }
+
+    #[test]
+    fn cues_are_short_and_soft() {
+        for c in [Cue::Mute, Cue::Unmute, Cue::Deafen, Cue::Undeafen] {
+            let s = cue_samples(c, 48_000);
+            assert!(s.len() > 7000 && s.len() < 10_000, "{}", s.len());
+            assert!(s.iter().all(|x| x.abs() < 0.25));
+            assert!(s[0].abs() < 0.01 && s[s.len() - 1].abs() < 0.01);
+        }
+        assert_ne!(cue_samples(Cue::Mute, 48_000), cue_samples(Cue::Unmute, 48_000));
     }
 
     #[test]
