@@ -1422,7 +1422,15 @@ export component PlayerView inherits Rectangle {
                                 clicked => { AppState.player-cmd("pause", 0); }
                             }
                         }
-                        // the volume, next to play (as on YouTube): the slider opens while the
+                        // the file over and over (mpv's loop-file), right after play
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.repeat;
+                            tint: #ffffffdd;
+                            active: AppState.player-loop;
+                            clicked => { AppState.player-cmd("loop", 0); }
+                        }
+                        // the volume, after play and loop (as on YouTube): the slider opens while the
                         // pointer is on the button or the slider, or while it's dragged
                         vol := Rectangle {
                             property <bool> dragging;
@@ -1499,14 +1507,6 @@ export component PlayerView inherits Rectangle {
                                     }
                                 }
                             }
-                        }
-                        // the file over and over (mpv's loop-file)
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.repeat;
-                            tint: #ffffffdd;
-                            active: AppState.player-loop;
-                            clicked => { AppState.player-cmd("loop", 0); }
                         }
                         Rectangle { horizontal-stretch: 1; }
                         // on the right, in groups with a small gap between them: cut, then the
