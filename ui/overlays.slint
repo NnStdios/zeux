@@ -1369,11 +1369,12 @@ export component PlayerView inherits Rectangle {
             reject
         }
     }
-    // around the box: the app, dimmed; a click there closes it
+    // around the box: the app, dimmed; a click there sends the video back into the chat (it
+    // keeps playing), or closes a player that has no place there
     if root.boxed: Rectangle {
         background: #000000b0;
         TouchArea {
-            clicked => { AppState.player-cmd("close", 0); }
+            clicked => { AppState.player-cmd(AppState.player-can-inline ? "inline" : "close", 1); }
             scroll-event(e) => { return accept; }
         }
     }

@@ -917,7 +917,8 @@ fn with_player(f: impl FnOnce(&'static Api, H, &Arc<Shared>)) {
 
 /// The controls: "pause", "seek" (to a fraction), "seek-by" (seconds), "volume" (0–150),
 /// "mute", "speed", "loop" (the file over and over, or not), "fullscreen", "mode" (0 a box, 1 the whole window), "escape" (a step
-/// back: fullscreen, then the whole window, then closed), "close".
+/// back: fullscreen, then the whole window, then into the chat if it can play there, else closed),
+/// "close".
 pub fn command(ui: &AppWindow, what: &str, v: f32) {
     let st = ui.global::<AppState>();
     match what {
@@ -938,6 +939,9 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
                 set_mode(ui, 0);
             } else if st.get_player_mode() != 0 {
                 set_mode(ui, 0);
+            } else if st.get_player_can_inline() {
+                // back into the chat, still playing
+                st.set_player_inline(true);
             } else {
                 close(ui);
             }
