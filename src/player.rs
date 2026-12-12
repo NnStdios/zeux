@@ -612,19 +612,50 @@ fn tachytome_dir() -> Option<PathBuf> {
     }
     let d = builtin_dir()?.join("bundled").join("tachytome");
     let mark = d.join(".zeux-version");
-    if std::fs::read_to_string(&mark).ok().as_deref() != Some(tachytome::VERSION) {
+    let version = format!("{}+{ZEUX_TACHYTOME}", tachytome::VERSION);
+    if std::fs::read_to_string(&mark).ok().as_deref() != Some(version.as_str()) {
         let _ = std::fs::remove_dir_all(&d);
         for (rel, bytes) in tachytome::FILES {
             let p = d.join(rel);
             if let Some(parent) = p.parent() {
                 std::fs::create_dir_all(parent).ok()?;
             }
-            std::fs::write(&p, bytes).ok()?;
+            // its built-in config gets Zeux's own settings at the end (they win over the lines
+            // above them; what the user picks in its menu still wins over both)
+            if *rel == "tachytome.conf" {
+                let mut b = bytes.to_vec();
+                b.extend_from_slice(ZEUX_TACHYTOME_CONF.as_bytes());
+                std::fs::write(&p, b).ok()?;
+            } else {
+                std::fs::write(&p, bytes).ok()?;
+            }
         }
-        std::fs::write(&mark, tachytome::VERSION).ok()?;
+        std::fs::write(&mark, version).ok()?;
     }
     Some(d)
 }
+
+/// Bumped when [`ZEUX_TACHYTOME_CONF`] changes, so the bundled copy is written out again.
+const ZEUX_TACHYTOME: u32 = 1;
+
+/// The bundled Tachytome inside Zeux: in Zeux's language (English for now), and a menu without
+/// what makes no sense here: trashing the source (Zeux's files are its cache), updating itself
+/// (Zeux brings its own copy) and picking a language (it follows Zeux).
+const ZEUX_TACHYTOME_CONF: &str = "
+# ---- Zeux
+language=en
+selected_menu=zeux
+
+menu zeux {
+    base default
+    t none
+    d none
+    s-s settings {
+        l none
+        U none
+    }
+}
+";
 
 /// The user's mpv config folders that exist, with what each one is: mpv's own places, the
 /// Flatpak's and Snap's, the system's, mpv.net's and Scoop's on Windows.
