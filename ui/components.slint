@@ -176,15 +176,14 @@ export component IconShape inherits Rectangle {
     }
 }
 
-// One piece of the xray snapshot: shows the part of it that lies under this rectangle.
+// One piece of the xray snapshot: the part of it that lies under this rectangle, cut out
+// in src/backdrop.rs (its own small picture, not the whole snapshot clipped).
 component ShotPiece inherits Rectangle {
-    clip: true;
+    in property <image> img;
     Image {
-        x: -root.x;
-        y: -root.y;
-        width: Theme.shot-width;
-        height: Theme.shot-height;
-        source: Theme.capturing-lower ? Theme.shot-base : Theme.shot;
+        width: root.width;
+        height: root.height;
+        source: root.img;
         image-fit: fill;
         image-rendering: pixelated;
     }
@@ -198,6 +197,7 @@ export component XrayFrame inherits Rectangle {
         y: p.y;
         width: p.w;
         height: p.h;
+        img: p.img;
     }
 }
 

@@ -80,9 +80,37 @@ fn open_holes() -> Vec<[f32; 5]> {
     OPEN.with(|o| HOLES.with(|h| o.borrow().iter().filter_map(|k| h.borrow().get(k).copied()).collect()))
 }
 
-fn model(w: f32, h: f32, holes: &[[f32; 5]], power: f32) -> slint::ModelRc<ShotRect> {
-    let v: Vec<ShotRect> = pieces(w, h, holes, power).into_iter().map(|[x, y, w, h]| ShotRect { x, y, w, h }).collect();
+/// The pieces, each with its own part of the snapshot `src` (taken at `scale`). Slint uploads
+/// a texture for every Image element showing a picture made here (it can't tell they're the
+/// same), so pieces all showing the whole snapshot clipped took a window-sized texture each:
+/// a hundred or so for one round-cornered popover. Cut apart, together they're one window.
+fn model(w: f32, h: f32, holes: &[[f32; 5]], power: f32, src: Option<(&SharedPixelBuffer<Rgba8Pixel>, f32)>) -> slint::ModelRc<ShotRect> {
+    let v: Vec<ShotRect> = pieces(w, h, holes, power)
+        .into_iter()
+        .map(|[x, y, w, h]| {
+            let img = src.and_then(|(px, scale)| crop(px, [x, y, w, h], scale)).map(Image::from_rgba8_premultiplied).unwrap_or_default();
+            ShotRect { x, y, w, h, img }
+        })
+        .collect();
     slint::ModelRc::new(slint::VecModel::from(v))
+}
+
+/// The part of `src` under `r` (logical x, y, w, h), in physical pixels: edges rounded the
+/// same way for every piece, so neighbours meet without a gap or an overlap.
+fn crop(src: &SharedPixelBuffer<Rgba8Pixel>, r: [f32; 4], scale: f32) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    let (sw, sh) = (src.width() as usize, src.height() as usize);
+    let at = |v: f32, max: usize| ((v * scale).round().max(0.0) as usize).min(max);
+    let (x0, x1) = (at(r[0], sw), at(r[0] + r[2], sw));
+    let (y0, y1) = (at(r[1], sh), at(r[1] + r[3], sh));
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let mut out = SharedPixelBuffer::<Rgba8Pixel>::new((x1 - x0) as u32, (y1 - y0) as u32);
+    let (from, w) = (src.as_slice(), x1 - x0);
+    for (row, y) in out.make_mut_slice().chunks_exact_mut(w).zip(y0..y1) {
+        row.copy_from_slice(&from[y * sw + x0..y * sw + x1]);
+    }
+    Some(out)
 }
 
 /// The snapshot's pieces: the window less the top popover's hole when the ones under it are
@@ -92,7 +120,12 @@ fn cut(ui: &AppWindow) {
     let (w, h) = (t.get_win_w(), t.get_win_h());
     let holes = open_holes();
     let shown: &[[f32; 5]] = if t.get_xray_layered() { &holes[holes.len().saturating_sub(1)..] } else { &holes };
-    t.set_shot_pieces(model(w, h, shown, t.get_rounding_power()));
+    let pieces = SHOT.with(|s| {
+        let s = s.borrow();
+        let src = s.as_ref().filter(|s| s.kind == Kind::Xray).map(|s| (&s.px, s.scale));
+        model(w, h, shown, t.get_rounding_power(), src)
+    });
+    t.set_shot_pieces(pieces);
 }
 
 /// How far in from the edge a corner of radius `r` shaped by `power` is, `d` px from its end
@@ -192,6 +225,7 @@ fn clear(ui: &AppWindow) {
     t.set_backdrop_on(false);
     t.set_shot_on(false);
     t.set_shot(Image::default());
+    t.set_shot_pieces(slint::ModelRc::default());
     t.set_backdrop(Image::default());
     SHOT.with(|s| s.borrow_mut().take());
 }
@@ -267,11 +301,12 @@ fn refresh(ui: &AppWindow) {
             t.set_shot_base(Image::from_rgba8_premultiplied(base.clone()));
             t.set_shot_width(base.width() as f32 / ui.window().scale_factor());
             t.set_shot_height(base.height() as f32 / ui.window().scale_factor());
-            t.set_base_pieces(model(w, h, &holes[..holes.len() - 1], t.get_rounding_power()));
+            t.set_base_pieces(model(w, h, &holes[..holes.len() - 1], t.get_rounding_power(), Some((base, ui.window().scale_factor()))));
             t.set_capturing_lower(true);
             let second = ui.window().take_snapshot();
             t.set_capturing_lower(false);
             t.set_shot_base(Image::default());
+            t.set_base_pieces(slint::ModelRc::default());
             if second.is_ok() {
                 shot = second;
                 layered = true;

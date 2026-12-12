@@ -13,6 +13,9 @@ export struct ShotRect {
     y: length,
     w: length,
     h: length,
+    // just this rectangle of the snapshot: the renderer uploads a texture for every Image
+    // element showing a picture made in Rust, so the pieces mustn't all show the whole one
+    img: image,
 }
 
 export global Theme {
