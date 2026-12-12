@@ -1976,6 +1976,11 @@ pub fn wire(win: &AppWindow) {
             }
             let s = st(ui);
             s.set_viewer_image(m.image.clone());
+            // the whole picture's size (it's fetched at most 4096 px on its longer side)
+            let (fw, fh) = (m.full_w.max(0) as f32, m.full_h.max(0) as f32);
+            let k = if fw > 0.0 && fh > 0.0 { (4096.0 / fw.max(fh)).min(1.0) } else { 0.0 };
+            s.set_viewer_w((fw * k).round() as i32);
+            s.set_viewer_h((fh * k).round() as i32);
             let what = if m.is_gif { "GIF" } else { "Image" };
             s.set_viewer_title(format!("{what} from {} · {}", m.author, m.time).into());
             s.set_viewer_has_link(!m.media_kind.is_empty());

@@ -1711,6 +1711,7 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
     x.file_size = "".into();
     x.has_image = true;
     let (mut w0, mut h0) = (md.width, md.height);
+    (x.full_w, x.full_h) = (w0 as i32, h0 as i32);
     if w0 == 0 || h0 == 0 {
         // no size in the event: the picture's, once it's here (else a guess, wide for videos)
         pics.no_size.insert(m.id.clone());
@@ -1835,7 +1836,11 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         let waiting = with_net(|n| n.pics.viewer.as_deref() == Some(event)).unwrap_or(false);
         if waiting && s.get_show_image() {
             match &picture {
-                Some(p) => s.set_viewer_image(to_image(p)),
+                Some(p) => {
+                    s.set_viewer_image(to_image(p));
+                    s.set_viewer_w(p.width as i32);
+                    s.set_viewer_h(p.height as i32);
+                }
                 None if !error.is_empty() => toast(ui, &format!("Couldn't load the full image: {error}")),
                 None => {}
             }
@@ -2066,6 +2071,8 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
         let s = st(ui);
         s.set_viewer_image(avatar_of(key));
         s.set_viewer_title(format!("{name}'s picture").into());
+        s.set_viewer_w(0);
+        s.set_viewer_h(0);
         s.set_viewer_has_link(false);
         s.set_show_image(true);
         with_net(|n| {

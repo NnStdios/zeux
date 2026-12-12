@@ -834,8 +834,8 @@ export component ContextMenu inherits Glass {
 export component ImageViewer inherits Rectangle {
     background: #000000.with-alpha(0.82);
     forward-focus: keys;
-    property <length> iw: AppState.viewer-image.width * 1px;
-    property <length> ih: AppState.viewer-image.height * 1px;
+    property <length> iw: (AppState.viewer-w > 0 && AppState.viewer-h > 0 ? AppState.viewer-w : AppState.viewer-image.width) * 1px;
+    property <length> ih: (AppState.viewer-w > 0 && AppState.viewer-h > 0 ? AppState.viewer-h : AppState.viewer-image.height) * 1px;
     // fits the window (never enlarges)
     property <float> fit: min(1, min((self.width - 120px) / max(1px, root.iw), (self.height - 140px) / max(1px, root.ih)));
     in-out property <float> zoom: root.fit;

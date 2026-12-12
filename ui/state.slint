@@ -152,6 +152,9 @@ export struct Message {
     image-ready: bool,
     image-w: length,
     image-h: length,
+    // the picture's own size in pixels, when the event says (0: not known)
+    full-w: int,
+    full-h: int,
     placeholder-1: color,
     placeholder-2: color,
     is-gif: bool,
@@ -871,6 +874,10 @@ export global AppState {
     in-out property <bool> show-image;
     in-out property <image> viewer-image;
     in-out property <string> viewer-title;
+    // the size the picture is shown at (0: the image's own): the whole one's, known before it
+    // comes, so the timeline's small one is stretched to it and doesn't grow when it lands
+    in-out property <int> viewer-w;
+    in-out property <int> viewer-h;
     callback open-image(int);
     // a message's attachment: save it where you pick, or open it with the system's app (videos)
     callback save-media(int);
