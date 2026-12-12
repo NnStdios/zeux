@@ -547,6 +547,8 @@ export global AppState {
     in-out property <[Message]> messages;
     in-out property <bool> loading;
     in-out property <int> scroll-tick;
+    // bumped when new messages come in: the chat follows them only if it's near the bottom
+    in-out property <int> follow-tick;
     in-out property <[Member]> members;
     in-out property <int> member-count;
     in-out property <[InboxItem]> inbox;

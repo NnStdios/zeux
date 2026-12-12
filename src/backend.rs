@@ -2463,7 +2463,7 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
     let old: Vec<SharedString> = app.messages.iter().map(|m| m.id).collect();
     let same_prefix = !old.is_empty() && old.len() <= msgs.len() && old.iter().zip(msgs.iter()).all(|(a, b)| *a == b.id);
     if same_prefix {
-        let at_bottom = old.len() < msgs.len();
+        let added = old.len() < msgs.len();
         for (i, m) in msgs.iter().enumerate() {
             if i < old.len() {
                 let cur = app.messages.row_data(i);
@@ -2474,9 +2474,10 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
                 app.messages.push(m.clone());
             }
         }
-        if at_bottom {
+        // the chat follows them only if it's near the bottom (ChatPanel decides)
+        if added {
             let s = st(ui);
-            s.set_scroll_tick(s.get_scroll_tick() + 1);
+            s.set_follow_tick(s.get_follow_tick() + 1);
         }
         animate(app, ui);
         return;

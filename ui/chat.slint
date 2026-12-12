@@ -1254,6 +1254,16 @@ export component ChatPanel inherits Glass {
     changed tick => {
         list.content-y = min(0px, list.visible-height - list.content-height);
     }
+    // new messages: followed only when the view was at most a message or two above the bottom
+    // (the distance is measured with the new ones already in the list), so reading further up
+    // isn't interrupted
+    property <int> follow: AppState.follow-tick;
+    changed follow => {
+        if (list.content-height - list.visible-height + list.content-y <= 240px) {
+            list.content-y = min(0px, list.visible-height - list.content-height);
+            root.pinned = true;
+        }
+    }
     property <length> caret-x;
     property <length> caret-y;
     // the `:name` popup: shown while the composer is typed in (vim: in insert mode)
@@ -1562,6 +1572,12 @@ export component ChatPanel inherits Glass {
                 }
                 list := ListView {
                     visible: !AppState.loading;
+                    // a scroll by hand (wheel, drag, the scroll bar) always says whether the
+                    // list stays at the bottom: a moved-away list isn't pulled back down when
+                    // its content changes or a message comes in
+                    scrolled => {
+                        root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
+                    }
                     // A short chat sits at the bottom, next to the box, like a long one does:
                     // the first row carries the empty space above it.
                     for m[i] in AppState.messages: row := VerticalLayout {
