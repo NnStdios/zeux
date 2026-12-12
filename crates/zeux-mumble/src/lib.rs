@@ -1429,6 +1429,14 @@ async fn session(
                         if let Err(e) = wr.write_all(&self_state(me, want, rt.engine.is_some())).await {
                             return End::Retry(format!("send: {e}"));
                         }
+                        // leaving the call is leaving its channel: back to the root, where
+                        // the connection waits for text (there's no "nowhere" on Mumble)
+                        if !on && world.lock().unwrap().my_channel() != 0 {
+                            let u = proto::UserState { session: me, channel_id: Some(0), ..Default::default() };
+                            if let Err(e) = wr.write_all(&proto::frame(kind::USER_STATE, &u)).await {
+                                return End::Retry(format!("send: {e}"));
+                            }
+                        }
                         rt.report(ctx, String::new());
                     }
                     AccountCommand::SelfState { mute, deaf } => {
