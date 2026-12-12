@@ -820,13 +820,15 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
     st.set_player_message(message);
-    // a video of a message with a picture of it plays in the picture's place
+    // a video of a message with a picture of it plays in the picture's place (if the user
+    // wants that), a sound in its file card, always (the big player is a click away)
     let audio = is_audio(title) || is_audio(what);
     let row = (message >= 0).then(|| st.get_messages().row_data(message as usize)).flatten();
-    let can_inline = !audio && row.as_ref().is_some_and(|m| m.has_image && m.media_kind == "video");
+    let sound = row.as_ref().is_some_and(|m| m.media_kind == "audio");
+    let can_inline = sound || (!audio && row.as_ref().is_some_and(|m| m.has_image && m.media_kind == "video"));
     st.set_player_msg_id(row.map(|m| m.id).unwrap_or_default());
     st.set_player_can_inline(can_inline);
-    st.set_player_inline(can_inline && st.get_player_in_chat());
+    st.set_player_inline(can_inline && (sound || st.get_player_in_chat()));
     st.set_player_tachytome(tachytome);
     st.set_player_has_frame(false);
     st.set_player_frame(Image::default());
@@ -838,7 +840,7 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
     st.set_player_loading(true);
     st.set_player_buffering(false);
     st.set_player_cached(0.0);
-    st.set_player_audio_only(audio);
+    st.set_player_audio_only(audio || sound);
     st.set_show_player(true);
     PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads }));
     true

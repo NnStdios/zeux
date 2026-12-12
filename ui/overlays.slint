@@ -1217,15 +1217,16 @@ export component UploadPreview inherits Glass {
 // The video and audio player: mpv's picture, Zeux's controls over it (they fade out while it
 // plays and the mouse rests). Keys go to mpv: its bindings (or the user's input.conf) work.
 // The player's speed: a click steps up, a right click down (0.5× to 3×, round).
-component SpeedButton inherits Rectangle {
+export component SpeedButton inherits Rectangle {
     in property <bool> small;
+    in property <color> fg: #ffffffdd;
     width: root.small ? 40px : 54px;
     height: root.small ? 26px : 30px;
     border-radius: Theme.r-sm;
-    background: sp.has-hover ? #ffffff22 : #ffffff10;
+    background: root.fg.with-alpha(sp.has-hover ? 0.13 : 0.06);
     Text {
         text: (round(AppState.player-speed * 100) / 100) + "×";
-        color: #ffffffdd;
+        color: root.fg;
         font-size: root.small ? Theme.fs-xs : Theme.fs-sm;
         font-weight: 650;
     }
@@ -1328,11 +1329,17 @@ export component PlayerView inherits Rectangle {
             source: AppState.player-frame;
             visible: AppState.player-has-frame;
         }
-        if AppState.player-audio-only && !AppState.player-has-frame: Image {
-            source: Icons.sound-wave;
-            width: 72px;
-            height: 72px;
-            colorize: #ffffff55;
+        // a sound without a cover: the accent's glow and a wave that breathes while it plays
+        if AppState.player-audio-only && !AppState.player-has-frame: Rectangle {
+            background: @radial-gradient(circle, Theme.accent.with-alpha(0.28) 0%, Theme.accent-2.with-alpha(0.10) 45%, #00000000 80%);
+            Image {
+                source: Icons.sound-wave;
+                property <float> beat: AppState.player-paused ? 0 : (1 + sin(animation-tick() / 900ms * 1rad)) / 2;
+                width: 96px + 12px * self.beat;
+                height: self.width;
+                colorize: Theme.accent;
+                opacity: 0.75 + 0.25 * self.beat;
+            }
         }
         if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Text {
             y: parent.height / 2 + 60px;
