@@ -725,6 +725,11 @@ fn in_cache(what: &str) -> bool {
 
 /// Starts mpv on `what` (a path or a URL). `header`: an HTTP header the URL needs.
 fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) -> bool {
+    start_with(ui, what, header, title, message, false)
+}
+
+/// `ytdl`: `what` is a web page (YouTube and the like) that yt-dlp turns into a stream.
+fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32, ytdl: bool) -> bool {
     let Some(a) = api() else { return false };
     close(ui);
     let h = H(unsafe { (a.create)() });
@@ -769,13 +774,14 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
         }
     }
     // after the user's config, which mustn't undo these: Zeux draws the picture, plays one
-    // file (not the folder it's in), keeps the last frame, and doesn't hand links to yt-dlp
+    // file (not the folder it's in), keeps the last frame, and hands only a played link to
+    // yt-dlp
     for (k, v) in [
         ("vo", "libmpv"),
         ("hwdec", "auto-copy"),
         ("keep-open", "yes"),
         ("idle", "yes"),
-        ("ytdl", "no"),
+        ("ytdl", if ytdl { "yes" } else { "no" }),
         ("autocreate-playlist", "no"),
         ("resume-playback", "no"),
         ("save-position-on-quit", "no"),
@@ -865,6 +871,45 @@ pub fn play_message_file(ui: &AppWindow, path: &str, message: i32) {
     if !start(ui, path, "", &title, message) {
         open_with_system(path);
     }
+}
+
+/// A link that is video or audio: a page yt-dlp knows (YouTube, Vimeo, Twitch, SoundCloud…) or
+/// a media file on the web.
+pub fn is_media_link(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.rsplit_once('@').map_or(host, |x| x.1).split(':').next().unwrap_or("").to_ascii_lowercase();
+    let host = host.trim_start_matches("www.").trim_start_matches("m.");
+    let path = path.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    const SITES: [&str; 12] = [
+        "youtube.com", "youtu.be", "music.youtube.com", "vimeo.com", "twitch.tv", "clips.twitch.tv", "soundcloud.com", "streamable.com",
+        "dailymotion.com", "bandcamp.com", "v.redd.it", "odysee.com",
+    ];
+    const EXT: [&str; 14] = [".mp4", ".webm", ".mkv", ".mov", ".m4v", ".mp3", ".ogg", ".opus", ".flac", ".m4a", ".wav", ".aac", ".m3u8", ".mpd"];
+    let site = SITES.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")));
+    // a YouTube or Twitch front page isn't a video
+    let page = !path.is_empty();
+    (site && page) || EXT.iter().any(|e| path.ends_with(e))
+}
+
+/// yt-dlp is on the PATH (mpv needs it to play a web page).
+fn has_ytdlp() -> bool {
+    let names: &[&str] = if cfg!(windows) { &["yt-dlp.exe", "youtube-dl.exe"] } else { &["yt-dlp", "youtube-dl"] };
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| names.iter().any(|n| d.join(n).is_file())))
+}
+
+/// Plays a web link in the player. `false`: it can't (no libmpv, or no yt-dlp for a page);
+/// open it in the browser instead.
+pub fn play_link(ui: &AppWindow, url: &str) -> bool {
+    let file = {
+        let p = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+        [".mp4", ".webm", ".mkv", ".mov", ".m4v", ".mp3", ".ogg", ".opus", ".flac", ".m4a", ".wav", ".aac"].iter().any(|e| p.ends_with(e))
+    };
+    if !available() || (!file && !has_ytdlp()) {
+        return false;
+    }
+    let title = url.split_once("://").map_or(url, |x| x.1).trim_start_matches("www.");
+    start_with(ui, url, "", title, -1, !file)
 }
 
 /// Streams an attachment (it plays while it downloads). `false`: not possible here, fetch it.
@@ -1156,5 +1201,16 @@ mod tests {
     #[test]
     fn sizes_pack() {
         assert_eq!(unpack(pack(1920, 1080)), (1920, 1080));
+    }
+
+    #[test]
+    fn media_links() {
+        assert!(is_media_link("https://www.youtube.com/watch?v=abc"));
+        assert!(is_media_link("https://youtu.be/abc"));
+        assert!(is_media_link("https://m.youtube.com/shorts/abc"));
+        assert!(is_media_link("https://example.org/clip.MP4?x=1"));
+        assert!(!is_media_link("https://www.youtube.com/"));
+        assert!(!is_media_link("https://example.org/page.html"));
+        assert!(!is_media_link("https://notyoutube.com/watch?v=abc"));
     }
 }

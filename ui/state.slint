@@ -971,6 +971,8 @@ export global AppState {
     // chat), and where a chat being opened should be put back to (0: its bottom)
     in-out property <float> chat-from-bottom;
     in-out property <float> restore-from-bottom;
+    // video and audio links (YouTube…) play in the player, not the browser
+    in-out property <bool> player-links;
     // a wheel step in the chat, times Slint's own (1: Slint scrolls it)
     in-out property <float> scroll-speed: 2;
     // the bundled Tachytome (clip cutting) and its version

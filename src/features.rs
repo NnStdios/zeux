@@ -1603,6 +1603,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.mpv_tachytome = s.get_mpv_tachytome();
     p.player_in_chat = s.get_player_in_chat();
     p.scroll_speed = s.get_scroll_speed();
+    p.player_links = s.get_player_links();
     p.notify_matrix = s.get_notify_matrix();
     p.notify_mumble = s.get_notify_mumble();
     p.notify_discord = s.get_notify_discord();
@@ -1743,6 +1744,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_mpv_tachytome(p.mpv_tachytome);
         s.set_player_in_chat(p.player_in_chat);
         s.set_scroll_speed(p.scroll_speed);
+        s.set_player_links(p.player_links);
         s.set_notify_matrix(p.notify_matrix);
         s.set_notify_mumble(p.notify_mumble);
         s.set_notify_discord(p.notify_discord);

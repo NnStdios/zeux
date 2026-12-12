@@ -2076,7 +2076,13 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_open_pending(|i| with_app(|app, ui| backend::preview_pending(app, ui, i.max(0) as usize)));
     s.on_pending_option(|w, on| with_app(|app, ui| backend::pending_option(app, ui, &w, on)));
     s.on_play_pending(|| with_app(backend::play_pending));
-    s.on_open_link(|url| backend::open_link(&url));
+    // a video or audio link plays in the player when that's on (and it can), else the browser
+    s.on_open_link(|url| {
+        let ui = ui();
+        if !(st(&ui).get_player_links() && player::is_media_link(&url) && player::play_link(&ui, &url)) {
+            backend::open_link(&url);
+        }
+    });
     s.on_save_media(|i| {
         with_app(|app, ui| {
             if !backend::save_media(app, ui, i.max(0) as usize, zeux_core::AfterSave::Toast) {

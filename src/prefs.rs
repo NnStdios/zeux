@@ -202,6 +202,8 @@ pub struct Prefs {
     pub mpv_tachytome: bool,
     /// Videos play in the chat, in the attachment's place.
     pub player_in_chat: bool,
+    /// Video and audio links (YouTube and the like) play in the player.
+    pub player_links: bool,
     /// How far a wheel step scrolls the chat, times Slint's own (1: Slint's).
     pub scroll_speed: f32,
     /// Desktop notifications, per kind of account, and sounds.
@@ -249,6 +251,7 @@ impl Default for Prefs {
             mpv_tachytome: true,
             player_in_chat: true,
             scroll_speed: 2.0,
+            player_links: false,
             notify_matrix: true,
             notify_mumble: true,
             notify_discord: false,
@@ -383,6 +386,7 @@ impl Prefs {
             put("mpv_tachytome", self.mpv_tachytome.to_string());
             put("player_in_chat", self.player_in_chat.to_string());
             put("scroll_speed", self.scroll_speed.to_string());
+            put("player_links", self.player_links.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
             put("notify_discord", self.notify_discord.to_string());
@@ -604,6 +608,7 @@ impl Prefs {
                 "mpv_config_dir" => self.mpv_config_dir = v.clone(),
                 "mpv_tachytome" => self.mpv_tachytome = b,
                 "player_in_chat" => self.player_in_chat = b,
+                "player_links" => self.player_links = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_discord" => self.notify_discord = b,
