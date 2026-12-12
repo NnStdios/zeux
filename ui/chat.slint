@@ -99,6 +99,8 @@ component MessageRow inherits Rectangle {
     // y and height in the list, when it becomes selected (to scroll it into view)
     callback reveal(length, length);
     callback picked();
+    // the wheel over the row: the chat scrolls by it (false: leave it to the list)
+    callback wheel(length) -> bool;
     // reactions and replies (Mumble has neither)
     property <bool> social: AppState.server-protocol != "mumble";
     height: lay.preferred-height;
@@ -122,6 +124,12 @@ component MessageRow inherits Rectangle {
     }
     ta := TouchArea {
         clicked => { root.picked(); }
+        scroll-event(e) => {
+            if (e.delta-y != 0 && root.wheel(e.delta-y)) {
+                return accept;
+            }
+            return reject;
+        }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !m.system) {
                 AppState.open-ctx-menu("message", root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -1386,12 +1394,31 @@ export component ChatPanel inherits Glass {
     property <length> fitted: 0px;
     changed list-y => {
         if (list.content-height == root.fitted) {
-            root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
+            root.pinned = list.content-y <= list.visible-height - list.content-height + 2px;
         }
         if (!root.anchored) {
             root.from-bottom = list.content-height - list.visible-height + list.content-y;
         }
         root.want-older();
+    }
+    // a scroll by hand (wheel, drag, the scroll bar) always says whether the list stays at the
+    // bottom: a moved-away list isn't pulled back down when its content changes or a message
+    // comes in. Only a list really at the bottom stays pinned: a little tolerance here let a
+    // small step up count as the bottom, and the next row measured pulled the view back down.
+    function by-hand() {
+        root.pinned = list.content-y <= list.visible-height - list.content-height + 2px;
+        root.anchored = false;
+        root.from-bottom = list.content-height - list.visible-height + list.content-y;
+        root.want-older();
+    }
+    // the wheel, faster than Slint's own (AppState.scroll-speed times it)
+    function wheel(d: length) -> bool {
+        if (AppState.scroll-speed <= 1.01) {
+            return false;
+        }
+        list.content-y = max(min(0px, list.visible-height - list.content-height), min(0px, list.content-y + d * AppState.scroll-speed));
+        root.by-hand();
+        return true;
     }
     function fit-list() {
         root.list-gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
@@ -1703,12 +1730,7 @@ export component ChatPanel inherits Glass {
                     // a scroll by hand (wheel, drag, the scroll bar) always says whether the
                     // list stays at the bottom: a moved-away list isn't pulled back down when
                     // its content changes or a message comes in
-                    scrolled => {
-                        root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
-                        root.anchored = false;
-                        root.from-bottom = list.content-height - list.visible-height + list.content-y;
-                        root.want-older();
-                    }
+                    scrolled => { root.by-hand(); }
                     // A short chat sits at the bottom, next to the box, like a long one does:
                     // the first row carries the empty space above it.
                     for m[i] in AppState.messages: row := VerticalLayout {
@@ -1720,6 +1742,7 @@ export component ChatPanel inherits Glass {
                             index: i;
                             selected: i == AppState.cursor-msg && AppState.pane == "timeline";
                             reveal(y, h) => { root.scroll-to-msg(row.y + y, h); }
+                            wheel(d) => { return root.wheel(d); }
                             picked => {
                                 AppState.cursor-msg = i;
                                 timeline.focus();

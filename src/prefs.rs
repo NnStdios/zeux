@@ -202,6 +202,8 @@ pub struct Prefs {
     pub mpv_tachytome: bool,
     /// Videos play in the chat, in the attachment's place.
     pub player_in_chat: bool,
+    /// How far a wheel step scrolls the chat, times Slint's own (1: Slint's).
+    pub scroll_speed: f32,
     pub theme: ThemePrefs,
 }
 
@@ -241,6 +243,7 @@ impl Default for Prefs {
             mpv_config_dir: String::new(),
             mpv_tachytome: true,
             player_in_chat: true,
+            scroll_speed: 2.0,
             theme: ThemePrefs::default(),
         }
     }
@@ -370,6 +373,7 @@ impl Prefs {
             put("mpv_config_dir", self.mpv_config_dir.clone());
             put("mpv_tachytome", self.mpv_tachytome.to_string());
             put("player_in_chat", self.player_in_chat.to_string());
+            put("scroll_speed", self.scroll_speed.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -587,6 +591,11 @@ impl Prefs {
                 "mpv_config_dir" => self.mpv_config_dir = v.clone(),
                 "mpv_tachytome" => self.mpv_tachytome = b,
                 "player_in_chat" => self.player_in_chat = b,
+                "scroll_speed" => {
+                    if let Some(x) = f {
+                        self.scroll_speed = x.clamp(0.5, 6.0);
+                    }
+                }
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),

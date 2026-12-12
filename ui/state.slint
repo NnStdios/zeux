@@ -967,6 +967,8 @@ export global AppState {
     callback pick-mpv-config();
     // videos play in the chat, in the attachment's own place (else in a box over the app)
     in-out property <bool> player-in-chat: true;
+    // a wheel step in the chat, times Slint's own (1: Slint scrolls it)
+    in-out property <float> scroll-speed: 2;
     // the bundled Tachytome (clip cutting) and its version
     in-out property <bool> mpv-tachytome: true;
     in-out property <string> tachytome-version;

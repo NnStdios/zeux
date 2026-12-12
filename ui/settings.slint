@@ -1446,6 +1446,18 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Scroll speed";
+                    desc: "How far a step of the wheel or touchpad moves the chat.";
+                    off-default: abs(AppState.scroll-speed - 2) > 0.01;
+                    reset => { AppState.scroll-speed = 2; AppState.caret-changed(); }
+                    NumSlider {
+                        value: AppState.scroll-speed;
+                        soft-min: 0.5; soft-max: 4; hard-min: 0.5; hard-max: 6; step: 0.25; decimals: 2; unit: "×";
+                        changed(v) => { AppState.scroll-speed = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Animations";
                     off-default: !Theme.animations;
                     reset => { Theme.animations = true; AppState.theme-touched("animations"); }

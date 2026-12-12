@@ -1602,6 +1602,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.mpv_config_dir = s.get_mpv_config_dir().to_string();
     p.mpv_tachytome = s.get_mpv_tachytome();
     p.player_in_chat = s.get_player_in_chat();
+    p.scroll_speed = s.get_scroll_speed();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1737,6 +1738,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_mpv_config_dir(p.mpv_config_dir.clone().into());
         s.set_mpv_tachytome(p.mpv_tachytome);
         s.set_player_in_chat(p.player_in_chat);
+        s.set_scroll_speed(p.scroll_speed);
         crate::player::list_config_dirs(ui);
         app.x.filters = p.filters.clone();
         app.x.accounts_shown = p.accounts_shown.clone();
