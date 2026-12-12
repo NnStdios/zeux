@@ -524,6 +524,9 @@ export global AppState {
     in-out property <[Member]> members;
     in-out property <int> member-count;
     in-out property <[InboxItem]> inbox;
+    /// the inbox rows the filters leave, and those only the account filter hides
+    in-out property <int> inbox-shown;
+    in-out property <int> inbox-held;
     in-out property <[DmItem]> dms;
     in-out property <[InviteItem]> invites;
     in-out property <[LiveItem]> live;
@@ -664,6 +667,7 @@ export global AppState {
     callback open-inbox(int);
     callback inbox-menu(int, length, length);
     in-out property <string> home-filter;   // "" | mentions | matrix | mumble
+    callback home-filter-changed();
     callback join-live(int);
     callback go-home-overview();
     callback send-message(string);

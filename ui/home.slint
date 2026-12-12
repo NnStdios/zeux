@@ -376,6 +376,8 @@ component FavoritesSection inherits VerticalLayout {
 export component HomeDashboard inherits Glass {
     clip: true;
     property <bool> wide: self.width >= 1250px;
+    property <string> filter: AppState.home-filter;
+    changed filter => { AppState.home-filter-changed(); }
     hfl := Flickable {
         // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
         mouse-drag-pan-enabled: false;
@@ -499,15 +501,16 @@ export component HomeDashboard inherits Glass {
                             padding: 6px;
                             spacing: 2px;
                             for it[i] in AppState.inbox: VerticalLayout {
-                                if !it.hidden && (AppState.home-filter == "" || (AppState.home-filter == "mentions" && it.kind == "mention") || it.protocol == AppState.home-filter): InboxRow {
+                                if !it.hidden: InboxRow {
                                     item: it;
                                     cursor: AppState.pane == "page" && AppState.page-cursor == i;
                                     clicked => { AppState.open-inbox(i); }
                                     menu(x, y) => { AppState.inbox-menu(i, x, y); }
                                 }
                             }
-                            if AppState.inbox.length == 0: Text {
-                                text: "Nothing new";
+                            if AppState.inbox-shown == 0: Text {
+                                text: AppState.inbox-held > 0 ? "Nothing new on the accounts shown (\{AppState.inbox-held} on the others)" : "Nothing new";
+                                wrap: word-wrap;
                                 color: Theme.text-faint;
                                 font-size: Theme.fs-sm;
                                 horizontal-alignment: center;

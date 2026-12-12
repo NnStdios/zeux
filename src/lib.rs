@@ -166,10 +166,13 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
         .iter()
         .map(|w| {
             if w.kind == "home" {
-                let in_rooms: i32 = p.workspaces.iter().flat_map(|w| &w.servers).flat_map(|s| &s.channels).map(|c| c.mentions).sum();
-                let m = in_rooms + p.dms.iter().map(|d| d.mentions).sum::<i32>();
-                let rooms = p.workspaces.iter().flat_map(|w| &w.servers).flat_map(|s| &s.channels).filter(|c| c.unread).count();
-                let unread_chats = (p.dms.iter().filter(|d| d.item.unread > 0).count() + rooms) as i32;
+                // what the account filter shows, as the inbox below lists it
+                let servers = || p.workspaces.iter().flat_map(|w| &w.servers).filter(|s| features::shown(app, &s.server.protocol, &s.server.account));
+                let dms = || p.dms.iter().filter(|d| features::shown(app, &d.item.protocol, &d.account));
+                let in_rooms: i32 = servers().flat_map(|s| &s.channels).map(|c| c.mentions).sum();
+                let m = in_rooms + dms().map(|d| d.mentions).sum::<i32>();
+                let rooms = servers().flat_map(|s| &s.channels).filter(|c| c.unread).count();
+                let unread_chats = (dms().filter(|d| d.item.unread > 0).count() + rooms) as i32;
                 Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32, unread_chats }
             } else {
                 let mentions: i32 = w.servers.iter().map(|s| s.channels.iter().map(|c| c.mentions).sum::<i32>()).sum();

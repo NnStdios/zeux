@@ -350,7 +350,13 @@ pub fn filters_changed(app: &mut App, ui: &AppWindow) {
 pub fn refresh_home(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     let p = app.prof();
-    let inbox: Vec<InboxItem> = p.inbox.iter().map(|(i, _)| InboxItem { hidden: !shown(app, &i.protocol, &i.account), ..i.clone() }).collect();
+    // the account filter, and the stat picked above the list (mentions, one platform)
+    let f = s.get_home_filter().to_string();
+    let picked = |i: &InboxItem| f.is_empty() || (f == "mentions" && i.kind == "mention") || i.protocol.as_str() == f;
+    let inbox: Vec<InboxItem> = p.inbox.iter().map(|(i, _)| InboxItem { hidden: !picked(i) || !shown(app, &i.protocol, &i.account), ..i.clone() }).collect();
+    // nothing left to show: the list says so, not an empty box
+    s.set_inbox_shown(inbox.iter().filter(|i| !i.hidden).count() as i32);
+    s.set_inbox_held(p.inbox.iter().filter(|(i, _)| picked(i) && !shown(app, &i.protocol, &i.account)).count() as i32);
     let account_of = |t: &mock::Target| match *t {
         mock::Target::Channel { ws, server, .. } => p.workspaces.get(ws).and_then(|w| w.servers.get(server)).map(|sd| sd.server.account.to_string()).unwrap_or_default(),
         mock::Target::Dm(d) => p.dms.get(d).map(|d| d.account.clone()).unwrap_or_default(),
@@ -630,15 +636,7 @@ fn page_items(app: &App, ui: &AppWindow) -> Vec<i32> {
     if s.get_home_page() == "friends" {
         return (0..s.get_friends().row_count() as i32).collect();
     }
-    let f = s.get_home_filter().to_string();
-    let mut v: Vec<i32> = app
-        .prof()
-        .inbox
-        .iter()
-        .enumerate()
-        .filter(|(_, (it, _))| f.is_empty() || (f == "mentions" && it.kind == "mention") || it.protocol.as_str() == f)
-        .map(|(i, _)| i as i32)
-        .collect();
+    let mut v: Vec<i32> = s.get_inbox().iter().enumerate().filter(|(_, it)| !it.hidden).map(|(i, _)| i as i32).collect();
     v.extend((0..app.prof().favorites.len() as i32).map(|i| 1000 + i));
     v.extend(s.get_live().iter().enumerate().filter(|(_, l)| !l.hidden).map(|(i, _)| 2000 + i as i32));
     v
@@ -1792,6 +1790,7 @@ pub fn wire(win: &AppWindow) {
     });
     s.on_open_friends(|| with_app(open_friends));
     s.on_friend_filter_changed(|_| with_app(|app, ui| refresh_friends(app, ui)));
+    s.on_home_filter_changed(|| with_app(refresh_home));
     s.on_me_menu(|x, y| with_app(|app, ui| crate::menus::open_up(app, ui, "me", x, y)));
     s.on_account_menu(|x, y| with_app(|app, ui| crate::menus::open_up(app, ui, "accounts", x, y)));
 
