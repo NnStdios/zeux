@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark, FontEntry } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorPicker, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -893,8 +893,6 @@ component FontRowLook inherits Rectangle {
 component AppearancePage inherits VerticalLayout {
     spacing: 18px;
     property <string> font-query;
-    property <bool> picking-sel;
-    property <bool> picking-panel;
     // a font being dragged in the list: which, how far, and where it would land
     property <int> drag-from: -1;
     property <length> drag-top;
@@ -999,7 +997,7 @@ component AppearancePage inherits VerticalLayout {
                         alignment: end;
                         // light and dark, then any color
                         for c[i] in [{ tint: #ffffff, alpha: Theme.dark ? 0.06 : 0.5 }, { tint: #000000, alpha: 0.3 }]: Rectangle {
-                            property <bool> on: !root.picking-panel && Theme.glass-tint == c.tint && abs(Theme.glass-alpha - c.alpha) < 0.005;
+                            property <bool> on: Theme.glass-tint == c.tint && abs(Theme.glass-alpha - c.alpha) < 0.005;
                             width: 24px;
                             height: 24px;
                             y: (parent.height - self.height) / 2;
@@ -1012,37 +1010,20 @@ component AppearancePage inherits VerticalLayout {
                                 clicked => {
                                     Theme.glass-tint = c.tint;
                                     Theme.glass-alpha = c.alpha;
-                                    root.picking-panel = false;
                                     AppState.theme-touched("panel");
                                 }
                             }
                         }
-                        Rectangle {
-                            width: 24px;
-                            height: 24px;
+                        ColorSwatch {
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
-                            border-width: root.picking-panel ? 3px : 1px;
-                            border-color: root.picking-panel ? Theme.accent : Theme.glass-border;
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.picking-panel = !root.picking-panel; }
+                            alpha: true;
+                            marked: !((Theme.glass-tint == #ffffff && abs(Theme.glass-alpha - (Theme.dark ? 0.06 : 0.5)) < 0.005) || (Theme.glass-tint == #000000 && abs(Theme.glass-alpha - 0.3) < 0.005));
+                            value: Theme.glass-tint.with-alpha(Theme.glass-alpha);
+                            changed(c) => {
+                                Theme.glass-tint = c.with-alpha(1);
+                                Theme.glass-alpha = c.alpha / 255;
+                                AppState.theme-touched("panel");
                             }
-                        }
-                    }
-                }
-                if root.picking-panel: HorizontalLayout {
-                    alignment: end;
-                    padding-bottom: 8px;
-                    ColorPicker {
-                        width: 260px;
-                        alpha: true;
-                        value: Theme.glass-tint.with-alpha(Theme.glass-alpha);
-                        changed(c) => {
-                            Theme.glass-tint = c.with-alpha(1);
-                            Theme.glass-alpha = c.alpha / 255;
-                            AppState.theme-touched("panel");
                         }
                     }
                 }
@@ -1233,37 +1214,20 @@ component AppearancePage inherits VerticalLayout {
                                 mouse-cursor: pointer;
                                 clicked => {
                                     Theme.selection-custom = false;
-                                    root.picking-sel = false;
                                     AppState.theme-touched("selection");
                                 }
                             }
                         }
-                        Rectangle {
-                            width: 24px;
-                            height: 24px;
+                        ColorSwatch {
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
-                            border-width: root.picking-sel || Theme.selection-custom ? 3px : 1px;
-                            border-color: root.picking-sel ? Theme.accent : Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.picking-sel = !root.picking-sel; }
+                            alpha: true;
+                            marked: Theme.selection-custom;
+                            value: Theme.selection-custom ? Theme.selection-color : Theme.accent.with-alpha(0.38);
+                            changed(c) => {
+                                Theme.selection-color = c;
+                                Theme.selection-custom = true;
+                                AppState.theme-touched("selection");
                             }
-                        }
-                    }
-                }
-                if root.picking-sel: HorizontalLayout {
-                    alignment: end;
-                    padding-bottom: 8px;
-                    ColorPicker {
-                        width: 260px;
-                        alpha: true;
-                        value: Theme.selection-custom ? Theme.selection-color : Theme.accent.with-alpha(0.38);
-                        changed(c) => {
-                            Theme.selection-color = c;
-                            Theme.selection-custom = true;
-                            AppState.theme-touched("selection");
                         }
                     }
                 }
@@ -1905,8 +1869,6 @@ component KeybindsPage inherits VerticalLayout {
 component CursorPage inherits VerticalLayout {
     spacing: 18px;
     property <string> import-result;
-    property <bool> picking;
-    property <bool> picking-glow;
     PageTitle {
         title: "Cursor";
         subtitle: "The text caret: its shape in each mode, how it looks, blinks and moves, and how it stretches as it travels. Try it in the box pinned at the bottom.";
@@ -2057,38 +2019,17 @@ component CursorPage inherits VerticalLayout {
                             }
                         }
                         // your own color: opens the picker
-                        Rectangle {
-                            property <bool> custom: !Caret.use-text && !Caret.use-accent;
-                            width: 24px;
-                            height: 24px;
+                        ColorSwatch {
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
-                            border-width: root.picking || self.custom ? 3px : 1px;
-                            border-color: root.picking ? Theme.accent : self.custom ? Theme.text-muted : Theme.glass-border;
-                            Rectangle {
-                                z: -1;
-                                border-radius: 12px;
-                                background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                            glow: true;
+                            marked: !Caret.use-text && !Caret.use-accent;
+                            value: Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color;
+                            changed(c) => {
+                                Caret.use-text = false;
+                                Caret.use-accent = false;
+                                Caret.color = c;
+                                AppState.caret-changed();
                             }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.picking = !root.picking; }
-                            }
-                        }
-                    }
-                }
-                if root.picking: HorizontalLayout {
-                    alignment: end;
-                    padding-bottom: 8px;
-                    ColorPicker {
-                        width: 260px;
-                        value: Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color;
-                        changed(c) => {
-                            Caret.use-text = false;
-                            Caret.use-accent = false;
-                            Caret.color = c;
-                            AppState.caret-changed();
                         }
                     }
                 }
@@ -2205,36 +2146,16 @@ component CursorPage inherits VerticalLayout {
                                     }
                                 }
                             }
-                            Rectangle {
-                                width: 24px;
-                                height: 24px;
+                            ColorSwatch {
                                 y: (parent.height - self.height) / 2;
-                                border-radius: 12px;
-                                background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
-                                border-width: root.picking-glow ? 3px : 1px;
-                                border-color: root.picking-glow ? Theme.accent : Theme.glass-border;
-                                Rectangle {
-                                    z: -1;
-                                    border-radius: 12px;
-                                    background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+                                glow: true;
+                                marked: false;
+                                value: Caret.glow-use-caret ? (Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color) : Caret.glow-color;
+                                changed(c) => {
+                                    Caret.glow-use-caret = false;
+                                    Caret.glow-color = c;
+                                    AppState.caret-changed();
                                 }
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.picking-glow = !root.picking-glow; }
-                                }
-                            }
-                        }
-                    }
-                    if root.picking-glow: HorizontalLayout {
-                        alignment: end;
-                        padding-bottom: 8px;
-                        ColorPicker {
-                            width: 260px;
-                            value: Caret.glow-use-caret ? (Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color) : Caret.glow-color;
-                            changed(c) => {
-                                Caret.glow-use-caret = false;
-                                Caret.glow-color = c;
-                                AppState.caret-changed();
                             }
                         }
                     }

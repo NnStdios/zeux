@@ -991,6 +991,64 @@ export component ColorPicker inherits VerticalLayout {
     }
 }
 
+// A rainbow swatch that opens a color picker over the page (it closes on a click outside
+// it or Escape), so the settings around it don't move. `marked`: a color of your own is on.
+export component ColorSwatch inherits Rectangle {
+    in property <color> value;
+    in property <bool> alpha: false;
+    in property <bool> marked: false;
+    // a white glow over the rainbow (the caret's swatches)
+    in property <bool> glow: false;
+    callback changed(color);
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: @conic-gradient(#ff0000 0deg, #ffff00 60deg, #00ff00 120deg, #00ffff 180deg, #0000ff 240deg, #ff00ff 300deg, #ff0000 360deg);
+    border-width: root.marked ? 3px : 1px;
+    border-color: root.marked ? Theme.text-muted : Theme.glass-border;
+    if root.glow: Rectangle {
+        border-radius: 12px;
+        background: @radial-gradient(circle, #ffffff 0%, #ffffff00 70%);
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + 8px;
+        width: 284px;
+        height: box.preferred-height;
+        close-policy: close-on-click-outside;
+        box := Rectangle {
+            border-radius: Theme.r-md;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.popup-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000066;
+            FocusScope {
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        pop.close();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            VerticalLayout {
+                padding: 12px;
+                ColorPicker {
+                    alpha: root.alpha;
+                    value: root.value;
+                    changed(c) => { root.changed(c); }
+                }
+            }
+        }
+    }
+}
+
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in-out property <int> selected;
