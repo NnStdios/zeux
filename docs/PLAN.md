@@ -355,7 +355,7 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - **OpenCloud video preview** now works, but it has no play button on it, and it doesn't open in the small inline player; it opens maximised, the way all media used to open.
 - ~~**Attachment order**~~: done (the text is sent first, then its files). It was: adding a file attachment, writing a message and sending them put the attachment above the message.
 - **Shift+Tab in the emoji picker**: Tab moves to the next item, but Shift+Tab doesn't move back to the previous one.
-- **Reaction hover popup**: hovering a reaction shows who reacted in a popup that uses plain text (the emoji isn't in the emoji font) and doesn't follow the style of the other popovers.
+- ~~**Reaction hover popup**~~: done in code, not yet tried in the running app. It was: hovering a reaction shows who reacted in a popup that uses plain text (the emoji isn't in the emoji font) and doesn't follow the style of the other popovers.
 
 ### Design rules
 - **One clear design code for islands and backgrounds**: right now the inbox has a dark island, favourites have no island at all and activity has a light island background. Make this consistent. A light scheme somewhere, or no background where it makes sense, is fine, but follow the rules we settle on everywhere and write them down in `AGENTS.md`.

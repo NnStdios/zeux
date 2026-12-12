@@ -58,24 +58,35 @@ component ReactionChip inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    // who reacted, above the chip while the pointer is on it
-    if ta.has-hover && root.names != "": Rectangle {
+    // who reacted, above the chip while the pointer is on it: a popover like the others (the
+    // `:name` list, menus), with the emoji in the emoji font
+    if ta.has-hover && root.names != "": Glass {
         x: 0;
         y: -self.height - 6px;
-        width: min(tip.preferred-width + 20px, 320px);
-        height: tip.preferred-height + 12px;
-        border-radius: Theme.r-sm;
-        background: Theme.bg;
-        border-width: 1px;
-        border-color: Theme.glass-border;
-        tip := Text {
-            x: 10px;
-            width: parent.width - 20px;
-            text: root.names + " reacted with " + root.r.emoji;
-            color: Theme.text;
-            font-size: Theme.fs-xs;
-            wrap: word-wrap;
-            vertical-alignment: center;
+        width: min(tl.preferred-width, 340px);
+        height: tl.preferred-height;
+        popup: true;
+        radius: Theme.r-md;
+        tl := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 6px;
+            Text {
+                text: root.names + " reacted with";
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.r.emoji;
+                font-family: Theme.emoji-family;
+                font-size: 16px;
+                vertical-alignment: center;
+            }
         }
     }
 }
