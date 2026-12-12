@@ -1343,11 +1343,12 @@ export component PlayerView inherits Rectangle {
             top-ta := TouchArea {
                 Text {
                     x: 22px;
-                    y: 18px;
+                    // level with the close button
+                    y: 28px - self.height / 2;
                     width: parent.width - 100px;
                     text: AppState.player-title;
                     color: #ffffffdd;
-                    font-size: Theme.fs-md;
+                    font-size: Theme.fs-md * 1.5;
                     font-weight: 600;
                     overflow: elide;
                 }
@@ -1421,35 +1422,59 @@ export component PlayerView inherits Rectangle {
                                 clicked => { AppState.player-cmd("pause", 0); }
                             }
                         }
+                        // the volume, next to play (as on YouTube): the slider opens while the
+                        // pointer is on the button or the slider, or while it's dragged
+                        vol := Rectangle {
+                            property <bool> dragging;
+                            property <bool> open: vol-ta.has-hover || self.dragging;
+                            width: self.open ? 196px : 32px;
+                            height: 32px;
+                            y: (parent.height - self.height) / 2;
+                            clip: true;
+                            animate width { duration: Theme.anim; easing: Motion.ease; }
+                            vol-ta := TouchArea {
+                                IconButton {
+                                    x: 0;
+                                    y: 0;
+                                    icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
+                                    tint: #ffffffdd;
+                                    clicked => { AppState.player-cmd("mute", 0); }
+                                }
+                                FSlider {
+                                    x: 38px;
+                                    width: 110px;
+                                    y: (parent.height - self.height) / 2;
+                                    opacity: vol.open ? 1 : 0;
+                                    animate opacity { duration: Theme.anim; }
+                                    controlled: true;
+                                    value: AppState.player-volume / 150;
+                                    changed(v) => { AppState.player-cmd("volume", v * 150); }
+                                    grabbed => { vol.dragging = true; }
+                                    released => { vol.dragging = false; }
+                                }
+                                Text {
+                                    x: 150px;
+                                    width: 46px;
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: right;
+                                    opacity: vol.open ? 1 : 0;
+                                    animate opacity { duration: Theme.anim; }
+                                    text: AppState.player-mute ? "muted" : AppState.player-volume + " %";
+                                    color: #ffffffaa;
+                                    font-size: Theme.fs-xs;
+                                }
+                            }
+                        }
+                        Rectangle { width: 6px; }
                         Text {
                             vertical-alignment: center;
                             text: root.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + root.clock(AppState.player-dur) : "");
                             color: #ffffffcc;
                             font-size: Theme.fs-sm;
                         }
-                        Rectangle { horizontal-stretch: 1; }
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
-                            tint: #ffffffdd;
-                            clicked => { AppState.player-cmd("mute", 0); }
-                        }
-                        FSlider {
-                            width: 110px;
-                            y: (parent.height - self.height) / 2;
-                            controlled: true;
-                            value: AppState.player-volume / 150;
-                            changed(v) => { AppState.player-cmd("volume", v * 150); }
-                        }
-                        Text {
-                            width: 46px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            text: AppState.player-mute ? "muted" : AppState.player-volume + " %";
-                            color: #ffffffaa;
-                            font-size: Theme.fs-xs;
-                        }
-                        // speed: a click steps up, right click down
+                        Rectangle { width: 6px; }
+                        // speed, right of the time: a click steps up, right click down
                         Rectangle {
                             width: 54px;
                             height: 30px;
@@ -1475,7 +1500,24 @@ export component PlayerView inherits Rectangle {
                                 }
                             }
                         }
-                        Rectangle { width: 6px; }
+                        // the file over and over (mpv's loop-file)
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.repeat;
+                            tint: #ffffffdd;
+                            active: AppState.player-loop;
+                            clicked => { AppState.player-cmd("loop", 0); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        // on the right, in groups with a small gap between them: cut, then the
+                        // file (save, copy, link), then the window
+                        if AppState.player-tachytome: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.scissors;
+                            tint: #ffffffdd;
+                            clicked => { AppState.player-cmd("tachytome", 0); keys.focus(); }
+                        }
+                        if AppState.player-tachytome && AppState.player-message >= 0: Rectangle { width: 8px; }
                         if AppState.player-message >= 0: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.download;
@@ -1494,12 +1536,7 @@ export component PlayerView inherits Rectangle {
                             tint: #ffffffdd;
                             clicked => { AppState.copy-link(AppState.player-message); }
                         }
-                        if AppState.player-tachytome: IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.scissors;
-                            tint: #ffffffdd;
-                            clicked => { AppState.player-cmd("tachytome", 0); keys.focus(); }
-                        }
+                        if AppState.player-tachytome || AppState.player-message >= 0: Rectangle { width: 8px; }
                         if AppState.player-can-inline && !AppState.player-fullscreen: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.minimize-2;

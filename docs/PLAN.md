@@ -385,7 +385,7 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - **Mumble identity and several servers**: an account is a name + certificate, and servers are added to it (each its own connection, connect and disconnect by right-click). Still to do: importing favourite servers from the official client (`mumble.sqlite`), and Zeux's own chat type that combines protocols.
 
 ### Media and the player
-- **Player controls, new layout**:
+- **Player controls, new layout**: done in code (loop button, volume next to play that opens on hover, speed after the time, small gaps between the right-hand groups, cut first, title 1.5×); not yet tried in the running app. What was asked:
   - Add a loop button (mpv already supports looping).
   - Put the volume slider next to the play button, as on YouTube. The slider expands only while the pointer is over the volume button and then over the slider, and collapses otherwise.
   - Put the speed to the right of the time.

@@ -965,6 +965,8 @@ export global AppState {
     in-out property <float> player-cached;
     in-out property <bool> player-paused;
     in-out property <float> player-speed: 1;
+    // the file plays over and over (mpv's loop-file)
+    in-out property <bool> player-loop;
     in-out property <bool> player-fullscreen;
     // 0: a box over the app, 1: fills the window (fullscreen is on top of either)
     in-out property <int> player-mode;

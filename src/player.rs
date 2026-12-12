@@ -64,6 +64,7 @@ const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
 const END_FILE_REASON_ERROR: c_int = 4;
+const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
@@ -267,6 +268,8 @@ struct Status {
     volume: f64,
     mute: bool,
     speed: f64,
+    /// the file starts over at its end (mpv's `loop-file`)
+    looping: bool,
     fullscreen: bool,
     buffering: bool,
     cached: f64,
@@ -287,6 +290,7 @@ const D_BUF: u32 = 64;
 const D_ERR: u32 = 128;
 const D_LOADED: u32 = 256;
 const D_CLOSED: u32 = 512;
+const D_LOOP: u32 = 1024;
 
 fn pack(w: u32, h: u32) -> u64 {
     (u64::from(w) << 32) | u64::from(h)
@@ -345,6 +349,9 @@ fn post(shared: &Arc<Shared>) {
         }
         if dirty & D_SPEED != 0 {
             st.set_player_speed(status.speed as f32);
+        }
+        if dirty & D_LOOP != 0 {
+            st.set_player_loop(status.looping);
         }
         if dirty & D_FS != 0 && status.fullscreen != st.get_player_fullscreen() {
             st.set_player_fullscreen(status.fullscreen);
@@ -459,6 +466,8 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         ("volume", FORMAT_DOUBLE),
         ("mute", FORMAT_FLAG),
         ("speed", FORMAT_DOUBLE),
+        // a string: "no", "inf" or a count (mpv's own `L` changes it too)
+        ("loop-file", FORMAT_STRING),
         ("dwidth", FORMAT_INT64),
         ("dheight", FORMAT_INT64),
         ("fullscreen", FORMAT_FLAG),
@@ -536,6 +545,16 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
                     "speed" => {
                         s.speed = f64v();
                         s.dirty |= D_SPEED;
+                    }
+                    "loop-file" => {
+                        let v = if p.format == FORMAT_STRING && !p.data.is_null() {
+                            let c = unsafe { *(p.data as *const *const c_char) };
+                            if c.is_null() { String::new() } else { unsafe { CStr::from_ptr(c) }.to_string_lossy().into_owned() }
+                        } else {
+                            String::new()
+                        };
+                        s.looping = !v.is_empty() && v != "no";
+                        s.dirty |= D_LOOP;
                     }
                     "fullscreen" => {
                         s.fullscreen = flag();
@@ -893,7 +912,7 @@ fn with_player(f: impl FnOnce(&'static Api, H, &Arc<Shared>)) {
 }
 
 /// The controls: "pause", "seek" (to a fraction), "seek-by" (seconds), "volume" (0–150),
-/// "mute", "speed", "fullscreen", "mode" (0 a box, 1 the whole window), "escape" (a step
+/// "mute", "speed", "loop" (the file over and over, or not), "fullscreen", "mode" (0 a box, 1 the whole window), "escape" (a step
 /// back: fullscreen, then the whole window, then closed), "close".
 pub fn command(ui: &AppWindow, what: &str, v: f32) {
     let st = ui.global::<AppState>();
@@ -930,6 +949,7 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
         // shown at once (and kept for the next file), even before mpv can apply it
         "volume" => st.set_player_volume(v.clamp(0.0, 150.0).round() as i32),
         "mute" => st.set_player_mute(!st.get_player_mute()),
+        "loop" => st.set_player_loop(!st.get_player_loop()),
         _ => {}
     }
     with_player(|a, h, _| {
@@ -940,6 +960,7 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
             "volume" => h.set(a, "volume", &format!("{}", v.clamp(0.0, 150.0).round())),
             "mute" => h.set(a, "mute", if st.get_player_mute() { "yes" } else { "no" }),
             "speed" => h.set(a, "speed", &format!("{v}")),
+            "loop" => h.set(a, "loop-file", if st.get_player_loop() { "inf" } else { "no" }),
             "fullscreen" => h.cmd(a, &["cycle", "fullscreen"]),
             "tachytome" => h.cmd(a, &["script-binding", "tachytome/menu"]),
             _ => false,
