@@ -1150,6 +1150,9 @@ impl Account {
         self.publish_invites().await;
         let notif = self.notifications().await;
         let (servers, dms) = rooms_snapshot(&self.client, &notif).await;
+        if self.last_servers.is_none() && std::env::var_os("ZEUX_DEBUG_ROOMS").is_some() {
+            debug_rooms(&self.client, &self.ctx.dir.join("rooms.log")).await;
+        }
         if self.last_servers.as_ref().is_some_and(|(s, d)| *s == servers && *d == dms) {
             return;
         }
@@ -1510,6 +1513,45 @@ async fn space_parents(room: &Room) -> Vec<(OwnedRoomId, Option<OwnedUserId>)> {
         }
     }
     v
+}
+
+/// `ZEUX_DEBUG_ROOMS=1`: what the store says about each joined room, written once per run
+/// to `rooms.log` in the account's folder (ids, names, space links; nothing secret).
+async fn debug_rooms(client: &Client, path: &Path) {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for r in client.joined_rooms() {
+        let name = r.display_name().await.map(|n| n.to_string()).unwrap_or_default();
+        let create = r.create_content();
+        let _ = writeln!(
+            out,
+            "{} {:?} space={} state={:?} direct={} joined={} invited={} creator={:?} predecessor={:?} tombstone={:?} last_ts={:?}",
+            r.room_id(),
+            name,
+            r.is_space(),
+            r.state(),
+            r.is_direct().await.unwrap_or(false),
+            r.joined_members_count(),
+            r.invited_members_count(),
+            create.as_ref().map(|c| c.creator.to_string()),
+            create.as_ref().and_then(|c| c.predecessor.as_ref().map(|p| p.room_id.to_string())),
+            r.successor_room().map(|s| s.room_id.to_string()),
+            r.latest_event_timestamp().map(|t| u64::from(t.0)),
+        );
+        for (p, sender) in space_parents(&r).await {
+            let _ = writeln!(out, "    parent {p} by {sender:?}");
+        }
+        if r.is_space() {
+            let (kids, removed) = space_children(&r).await;
+            for (c, _) in kids {
+                let _ = writeln!(out, "    child {c}");
+            }
+            for c in removed {
+                let _ = writeln!(out, "    removed child {c}");
+            }
+        }
+    }
+    let _ = std::fs::write(path, out);
 }
 
 /// A public read receipt, or one only your own sessions see (Settings → Privacy).
