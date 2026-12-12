@@ -763,16 +763,24 @@ fn hash(s: &str) -> usize {
 }
 
 /// Who reacted (`who`: user ids, one a line), as the open chat's member list knows them; one
-/// it doesn't know goes by their address's name.
+/// it doesn't know goes by their address's name, the account itself by "You".
 pub fn reactors(who: &str) -> Vec<crate::Reactor> {
     NET.with(|n| {
         // read only, and never while the backend has it (this runs as the UI draws)
         let n = n.try_borrow().ok();
-        let members = n.as_ref().and_then(|n| n.as_ref()).and_then(|n| n.members.get(n.open.as_ref()?));
+        let net = n.as_ref().and_then(|n| n.as_ref());
+        let open = net.and_then(|n| n.open.as_ref());
+        let members = net.zip(open).and_then(|(n, o)| n.members.get(o));
+        let me = net.zip(open).and_then(|(n, o)| n.accounts.iter().find(|a| a.id == o.0)).map(|a| a.handle.as_str());
         who.lines()
             .filter(|id| !id.is_empty())
             .map(|id| match members.and_then(|v| v.iter().find(|m| m.id == id)) {
-                Some(m) => crate::Reactor { name: m.name.clone(), avatar: m.avatar.clone(), initials: m.initials.clone(), color: m.color },
+                Some(m) => crate::Reactor {
+                    name: if me == Some(id) { "You".into() } else { m.name.clone() },
+                    avatar: m.avatar.clone(),
+                    initials: m.initials.clone(),
+                    color: m.color,
+                },
                 None => {
                     let name = id.trim_start_matches('@').split(':').next().unwrap_or(id).to_string();
                     crate::Reactor { initials: initials(&name), name: name.into(), avatar: "".into(), color: person_color(id) }
