@@ -602,6 +602,70 @@ fn flush_avatars() {
     }
 }
 
+thread_local! {
+    /// The colour of each profile picture, for the profile card's banner.
+    static TONES: RefCell<HashMap<String, Color>> = RefCell::new(HashMap::new());
+}
+
+/// The colour a profile picture reads as (its saturated pixels count most), made light
+/// enough to be a banner behind white: `or` until the picture is here.
+pub fn avatar_tone(key: &str, or: Color) -> Color {
+    if let Some(c) = TONES.with(|t| t.borrow().get(key).copied()) {
+        return c;
+    }
+    let Some(px) = avatar_of(key).to_rgba8() else { return or };
+    let (mut r, mut g, mut b, mut wsum) = (0f64, 0f64, 0f64, 0f64);
+    for p in px.as_slice() {
+        let (pr, pg, pb, pa) = (p.r as f64 / 255.0, p.g as f64 / 255.0, p.b as f64 / 255.0, p.a as f64 / 255.0);
+        let (mx, mn) = (pr.max(pg).max(pb), pr.min(pg).min(pb));
+        // grey and near-black pixels say little about the picture's colour
+        let w = pa * (0.05 + (mx - mn) * (mx - mn) * 4.0) * (0.2 + mx);
+        r += pr * w;
+        g += pg * w;
+        b += pb * w;
+        wsum += w;
+    }
+    if wsum <= 0.0 {
+        return or;
+    }
+    let (r, g, b) = (r / wsum, g / wsum, b / wsum);
+    // as HSV: bright enough, not neon
+    let mx = r.max(g).max(b);
+    let mn = r.min(g).min(b);
+    let (s, v) = (if mx > 0.0 { (mx - mn) / mx } else { 0.0 }, mx);
+    let h = if mx == mn {
+        0.0
+    } else if mx == r {
+        60.0 * (((g - b) / (mx - mn)).rem_euclid(6.0))
+    } else if mx == g {
+        60.0 * ((b - r) / (mx - mn) + 2.0)
+    } else {
+        60.0 * ((r - g) / (mx - mn) + 4.0)
+    };
+    let (s, v) = ((s * 1.1).min(0.8), v.clamp(0.42, 0.78));
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = match (h / 60.0) as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let to = |f: f64| ((f + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let out = Color::from_rgb_u8(to(r1), to(g1), to(b1));
+    TONES.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.len() >= 512 {
+            t.clear();
+        }
+        t.insert(key.to_string(), out);
+    });
+    out
+}
+
 /// An avatar's frames, when it moves (none: it doesn't, or isn't here yet).
 pub fn avatar_anim(key: &str) -> AvatarAnim {
     AVATARS

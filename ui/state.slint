@@ -942,6 +942,8 @@ export global AppState {
     pure callback avatar-of(string, int) -> image;
     // its frames, when it moves
     pure callback avatar-anim(string, int) -> AvatarAnim;
+    // the colour a picture reads as (the profile card's banner); the colour given until it's here
+    pure callback avatar-tone(string, int, color) -> color;
     // the same picture cut to a rail icon's shape: key, rev, radius / size, rounding power
     pure callback icon-shape(string, int, float, float) -> image;
     in-out property <int> avatar-rev;

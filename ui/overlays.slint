@@ -422,13 +422,15 @@ export component UserProfileCard inherits Glass {
     clip: true;
     property <UserProfile> u: AppState.user;
     property <color> pc: Theme.proto(root.u.protocol);
+    // the banner: the colour of their picture (their own colour until it's here, or without one)
+    property <color> tone: AppState.avatar-tone(root.u.avatar, AppState.avatar-rev, root.u.color);
     // the card eats clicks (so the scrim behind it doesn't close it)
     TouchArea { }
     pl := VerticalLayout {
         // banner
         Rectangle {
             height: 86px;
-            background: @linear-gradient(135deg, root.u.color.with-alpha(0.85) 0%, root.u.color.darker(0.5).with-alpha(0.6) 60%, root.pc.with-alpha(0.35) 100%);
+            background: @linear-gradient(180deg, root.tone 0%, root.tone.darker(0.18) 100%);
             IconButton {
                 x: parent.width - self.width - 8px;
                 y: 8px;
