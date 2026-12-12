@@ -4,6 +4,7 @@ import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Member, GifItem, VimMark, PendingFile } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button } from "components.slint";
+import { InlinePlayer } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -387,8 +388,15 @@ component MessageRow inherits Rectangle {
                                     }
                                 }
                             }
+                            // the video itself, playing here
+                            if AppState.show-player && AppState.player-inline && !AppState.player-fullscreen && AppState.player-msg-id == m.id: InlinePlayer {
+                                width: parent.width;
+                                height: parent.height;
+                                border-radius: Theme.r-md;
+                                clip: true;
+                            }
                             // save, copy, copy a link: over the picture while the row is hovered
-                            if ta.has-hover && m.image-w >= 110px && m.media-kind != "": Rectangle {
+                            if ta.has-hover && m.image-w >= 110px && m.media-kind != "" && !(AppState.show-player && AppState.player-inline && AppState.player-msg-id == m.id): Rectangle {
                                 x: parent.width - self.width - 6px;
                                 y: 6px;
                                 width: mal.preferred-width;

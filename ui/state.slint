@@ -886,6 +886,10 @@ export global AppState {
     in-out property <[string]> mpv-config-dirs;
     in-out property <[string]> mpv-config-labels;
     in-out property <string> mpv-config-dir;
+    // Settings → Media's "Pick a folder…" for the mpv config
+    callback pick-mpv-config();
+    // videos play in the chat, in the attachment's own place (else in a box over the app)
+    in-out property <bool> player-in-chat: true;
     // the bundled Tachytome (clip cutting) and its version
     in-out property <bool> mpv-tachytome: true;
     in-out property <string> tachytome-version;
@@ -895,8 +899,14 @@ export global AppState {
     in-out property <image> player-frame;
     in-out property <bool> player-has-frame;
     in-out property <string> player-title;
-    // the message whose attachment plays (-1: a file of one's own)
+    // the message whose attachment plays (-1: a file of one's own), and its id
     in-out property <int> player-message: -1;
+    in-out property <string> player-msg-id;
+    // it plays in the chat, in place of the attachment's picture (it can when it has one)
+    in-out property <bool> player-inline;
+    in-out property <bool> player-can-inline;
+    // Tachytome is loaded (the bundled one or the user's): its button and the t key
+    in-out property <bool> player-tachytome;
     in-out property <float> player-pos;
     in-out property <float> player-dur;
     in-out property <float> player-cached;
@@ -911,7 +921,8 @@ export global AppState {
     in-out property <string> player-error;
     in-out property <int> player-area-w;
     in-out property <int> player-area-h;
-    // pause, seek (fraction), seek-by (s), volume (0–150), mute, speed, fullscreen, close
+    // pause, seek (fraction), seek-by (s), volume (0–150), mute, speed, fullscreen, close,
+    // inline (1 in the chat, 0 out of it), tachytome (its menu)
     // a profile picture or server icon by its address ("account\u{1f}mxc://…"); empty until
     // fetched. `rev` goes up as pictures arrive, so every avatar looks again.
     pure callback avatar-of(string, int) -> image;

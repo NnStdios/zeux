@@ -40,9 +40,11 @@ export component AppWindow inherits Window {
     forward-focus: keys;
 
     property <bool> home: AppState.active-kind == "home";
+    // the player over the app (not in the chat, where it plays in a message's place)
+    property <bool> player-over: AppState.show-player && (!AppState.player-inline || AppState.player-fullscreen);
     // an overlay that owns the keyboard is open
     property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account || AppState.show-account || AppState.show-new-chat
-        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || AppState.show-player || AppState.show-prompt;
+        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || root.player-over || AppState.show-prompt;
     property <bool> home-overview: home && AppState.home-page == "overview";
     property <bool> home-friends: home && AppState.home-page == "friends";
     // xray popovers on a see-through window: around a dialog or menu that covers the app, the
@@ -106,7 +108,7 @@ export component AppWindow inherits Window {
             }
             if (e.text == Key.Escape) {
                 if (AppState.react-for >= 0) { AppState.react-for = -1; return accept; }
-                if (AppState.show-player) { AppState.player-cmd("escape", 0); return accept; }
+                if (root.player-over) { AppState.player-cmd("escape", 0); return accept; }
                 if (AppState.show-image) { AppState.show-image = false; return accept; }
                 if (AppState.show-upload) { AppState.show-upload = false; return accept; }
                 if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }
@@ -492,7 +494,7 @@ export component AppWindow inherits Window {
             }
         }
         if AppState.show-image: ImageViewer { }
-        if AppState.show-player: PlayerView { }
+        if root.player-over: PlayerView { }
         Toast {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - (AppState.show-image ? 86px : 28px);

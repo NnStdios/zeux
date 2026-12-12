@@ -1247,11 +1247,11 @@ export component PlayerView inherits Rectangle {
             reject
         }
     }
-    // around the box: the app, dimmed; a click there doesn't stop the video
+    // around the box: the app, dimmed; a click there closes it
     if root.boxed: Rectangle {
         background: #000000b0;
         TouchArea {
-            clicked => { keys.focus(); }
+            clicked => { AppState.player-cmd("close", 0); }
             scroll-event(e) => { return accept; }
         }
     }
@@ -1477,6 +1477,18 @@ export component PlayerView inherits Rectangle {
                             tint: #ffffffdd;
                             clicked => { AppState.copy-link(AppState.player-message); }
                         }
+                        if AppState.player-tachytome: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.scissors;
+                            tint: #ffffffdd;
+                            clicked => { AppState.player-cmd("tachytome", 0); keys.focus(); }
+                        }
+                        if AppState.player-can-inline && !AppState.player-fullscreen: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.minimize-2;
+                            tint: #ffffffdd;
+                            clicked => { AppState.player-cmd("inline", 1); }
+                        }
                         if !AppState.player-fullscreen: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: AppState.player-mode == 0 ? Icons.maximize : Icons.restore;
@@ -1490,6 +1502,144 @@ export component PlayerView inherits Rectangle {
                             clicked => { AppState.player-cmd("fullscreen", 0); }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// A video playing in the chat, in its picture's place: the same player, with small controls
+// over it while the mouse is on it (or it's paused). Keys go to mpv once it's clicked.
+export component InlinePlayer inherits Rectangle {
+    background: #000000;
+    property <bool> show-ui: ta.has-hover || AppState.player-paused || AppState.player-error != "";
+    property <length> fw: AppState.player-frame.width * 1phx;
+    property <length> fh: AppState.player-frame.height * 1phx;
+    property <float> fit: min(root.width / max(1px, root.fw), root.height / max(1px, root.fh));
+    pure function clock(s: float) -> string {
+        let t = max(0, floor(s));
+        let m = floor(t / 60);
+        let sec = mod(t, 60);
+        return m + ":" + (sec < 10 ? "0" : "") + sec;
+    }
+    init => {
+        AppState.player-resized(self.width / 1phx, self.height / 1phx);
+        keys.focus();
+    }
+    changed width => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
+    changed height => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                AppState.player-cmd("close", 0);
+                return accept;
+            }
+            if (AppState.player-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
+                return accept;
+            }
+            reject
+        }
+    }
+    vid := Image {
+        width: root.fw * root.fit;
+        height: root.fh * root.fit;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: AppState.player-frame;
+        visible: AppState.player-has-frame;
+    }
+    if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Text {
+        text: AppState.player-loading ? "Loading…" : "Buffering…";
+        color: #ffffffaa;
+        font-size: Theme.fs-sm;
+    }
+    if AppState.player-error != "": Text {
+        width: parent.width - 24px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        text: AppState.player-error;
+        color: #ffffffcc;
+        font-size: Theme.fs-sm;
+    }
+    ta := TouchArea {
+        function hovered() {
+            AppState.player-mouse((self.mouse-x - vid.x) / max(1px, vid.width), (self.mouse-y - vid.y) / max(1px, vid.height), "move");
+        }
+        changed mouse-x => { if (self.has-hover) { self.hovered(); } }
+        changed mouse-y => { if (self.has-hover) { self.hovered(); } }
+        clicked => {
+            keys.focus();
+            AppState.player-cmd("pause", 0);
+        }
+        double-clicked => { AppState.player-cmd("inline", 0); }
+        // the timeline scrolls as usual
+        scroll-event(e) => { return reject; }
+        // the bottom: play, time, seek, mute, cut, bigger, close
+        Rectangle {
+            y: parent.height - self.height;
+            height: 40px;
+            opacity: root.show-ui ? 1 : 0;
+            animate opacity { duration: Theme.anim; }
+            background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 2px;
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: AppState.player-paused ? Icons.play : Icons.pause;
+                    tint: #ffffffe0;
+                    clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
+                }
+                Text {
+                    vertical-alignment: center;
+                    text: root.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + root.clock(AppState.player-dur) : "");
+                    color: #ffffffcc;
+                    font-size: Theme.fs-xs;
+                }
+                Rectangle { width: 6px; }
+                FSlider {
+                    horizontal-stretch: 1;
+                    y: (parent.height - self.height) / 2;
+                    controlled: true;
+                    value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
+                    enabled: AppState.player-dur > 0;
+                    changed(v) => { AppState.player-cmd("seek", v); }
+                }
+                Rectangle { width: 6px; }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
+                    tint: #ffffffe0;
+                    clicked => { AppState.player-cmd("mute", 0); }
+                }
+                if AppState.player-tachytome: IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.scissors;
+                    tint: #ffffffe0;
+                    clicked => { AppState.player-cmd("tachytome", 0); keys.focus(); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.maximize-2;
+                    tint: #ffffffe0;
+                    clicked => { AppState.player-cmd("inline", 0); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.x;
+                    tint: #ffffffe0;
+                    clicked => { AppState.player-cmd("close", 0); }
                 }
             }
         }

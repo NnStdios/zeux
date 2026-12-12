@@ -13,7 +13,7 @@
 //! clip cutter, bundled (vendor/tachytome, written out once per version).
 
 use crate::{AppState, AppWindow};
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;
@@ -40,6 +40,13 @@ struct MpvEventProperty {
 }
 
 #[repr(C)]
+struct MpvEventLogMessage {
+    prefix: *const c_char,
+    level: *const c_char,
+    text: *const c_char,
+}
+
+#[repr(C)]
 struct MpvEventEndFile {
     reason: c_int,
     error: c_int,
@@ -52,6 +59,7 @@ struct RenderParam {
 }
 
 const EVENT_SHUTDOWN: c_int = 1;
+const EVENT_LOG_MESSAGE: c_int = 2;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
@@ -77,6 +85,8 @@ struct Api {
     get_property_string: unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char,
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     command: unsafe extern "C" fn(Handle, *mut *const c_char) -> c_int,
+    request_log_messages: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
+    error_string: unsafe extern "C" fn(c_int) -> *const c_char,
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent,
     free: unsafe extern "C" fn(*mut c_void),
     render_create: unsafe extern "C" fn(*mut *mut c_void, Handle, *mut RenderParam) -> c_int,
@@ -150,6 +160,8 @@ fn api() -> Option<&'static Api> {
                 get_property_string: sym!("mpv_get_property_string"),
                 observe_property: sym!("mpv_observe_property"),
                 command: sym!("mpv_command"),
+                request_log_messages: sym!("mpv_request_log_messages"),
+                error_string: sym!("mpv_error_string"),
                 wait_event: sym!("mpv_wait_event"),
                 free: sym!("mpv_free"),
                 render_create: sym!("mpv_render_context_create"),
@@ -197,6 +209,32 @@ impl H {
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         unsafe { (a.command)(self.0, ptrs.as_mut_ptr()) >= 0 }
+    }
+}
+
+// ------------------------------------------------------------------ its log
+
+/// mpv's warnings and errors: on stderr, and in `logs/player.log` in Zeux's folder (the last
+/// file played). Warnings and up unless ZEUX_MPV_LOG asks for more.
+static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+fn log_open() {
+    let f = crate::prefs::config_dir().map(|d| d.join("logs")).and_then(|d| {
+        std::fs::create_dir_all(&d).ok()?;
+        std::fs::File::create(d.join("player.log")).ok()
+    });
+    if let Ok(mut l) = LOG.lock() {
+        *l = f;
+    }
+}
+
+fn log_line(line: &str) {
+    use std::io::Write;
+    eprintln!("zeux player: {line}");
+    if let Ok(mut l) = LOG.lock() {
+        if let Some(f) = l.as_mut() {
+            let _ = writeln!(f, "{line}");
+        }
     }
 }
 
@@ -449,10 +487,21 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
                 s.error.clear();
                 s.dirty |= D_LOADED | D_ERR;
             }
+            EVENT_LOG_MESSAGE if !ev.data.is_null() => {
+                let m = unsafe { &*(ev.data as *const MpvEventLogMessage) };
+                let txt = |p: *const c_char| if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() };
+                let line = format!("[{}] {}: {}", txt(m.prefix), txt(m.level), txt(m.text).trim_end());
+                drop(s);
+                log_line(&line);
+                continue;
+            }
             EVENT_END_FILE if !ev.data.is_null() => {
                 let e = unsafe { &*(ev.data as *const MpvEventEndFile) };
                 if e.reason == END_FILE_REASON_ERROR {
-                    s.error = "This file can't be played".into();
+                    let why = unsafe { (a.error_string)(e.error) };
+                    let why = if why.is_null() { String::new() } else { unsafe { CStr::from_ptr(why) }.to_string_lossy().into_owned() };
+                    log_line(&format!("can't play it: {why}"));
+                    s.error = if why.is_empty() { "This file can't be played".into() } else { format!("This file can't be played ({why})") };
                     s.loaded = true;
                     s.dirty |= D_ERR | D_LOADED;
                 }
@@ -593,13 +642,48 @@ pub fn config_dirs() -> Vec<(String, PathBuf)> {
 /// Fills Settings' list of the user's mpv config folders.
 pub fn list_config_dirs(ui: &AppWindow) {
     let st = ui.global::<AppState>();
-    // first "": mpv's own pick
-    let dirs = config_dirs();
+    // first "": mpv's own pick; a folder picked by hand last
+    let mut dirs = config_dirs();
+    let picked = st.get_mpv_config_dir().to_string();
+    if !picked.is_empty() && !dirs.iter().any(|(_, p)| p.to_string_lossy() == picked) {
+        dirs.push(("Your folder".into(), PathBuf::from(picked)));
+    }
     let labels = std::iter::once("mpv's pick".to_string()).chain(dirs.iter().map(|(l, _)| l.clone()));
     let paths = std::iter::once(String::new()).chain(dirs.iter().map(|(_, p)| p.to_string_lossy().into_owned()));
     st.set_mpv_config_labels(crate::mock::model(labels.map(Into::into).collect()));
     st.set_mpv_config_dirs(crate::mock::model(paths.map(Into::into).collect()));
     st.set_tachytome_version(tachytome::VERSION.into());
+}
+
+/// Settings' "Pick a folder…": any folder as the mpv config (it becomes the one in use).
+pub fn pick_config_dir(ui: &AppWindow) {
+    let st = ui.global::<AppState>();
+    let mut d = rfd::FileDialog::new().set_title("Your mpv config folder");
+    if let Some((_, p)) = config_dirs().into_iter().next() {
+        d = d.set_directory(p);
+    }
+    let Some(p) = d.pick_folder() else { return };
+    st.set_mpv_config_dir(p.to_string_lossy().into_owned().into());
+    st.set_mpv_config(true);
+    list_config_dirs(ui);
+    crate::features::save_soon(ui);
+}
+
+/// A chat opened (`key`: which): a video playing in another one's timeline stops with it.
+pub fn chat_changed(ui: &AppWindow, key: &str) {
+    thread_local! {
+        static OPEN: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+    let changed = OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        let c = *o != key;
+        *o = key.to_string();
+        c
+    });
+    let st = ui.global::<AppState>();
+    if changed && st.get_show_player() && st.get_player_inline() && !st.get_player_fullscreen() {
+        close(ui);
+    }
 }
 
 /// The user's config folder mpv will read: the picked one, else mpv's own default.
@@ -641,18 +725,29 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
         // scripts keep their files here, not in the user's own mpv folder
         h.opt(a, "config-dir", &d.to_string_lossy());
     }
+    // Tachytome: the user's own copy when their config has one, else the bundled one, when on
     let own_tachytome = own_config && user_dir(&picked).is_some_and(|d| has_own_tachytome(&d));
-    if st.get_mpv_tachytome() && !own_tachytome {
-        if let Some(t) = tachytome_dir() {
-            h.opt(a, "scripts-append", &t.to_string_lossy());
-        }
-    }
+    // (loaded once mpv runs: an option set through the client API doesn't take `-append`)
+    let bundled = if st.get_mpv_tachytome() && !own_tachytome { tachytome_dir() } else { None };
+    let tachytome = own_tachytome || bundled.is_some();
+    log_open();
+    log_line(&format!("playing {title}"));
+    // ZEUX_MPV_LOG: more of it for a bug report ("info", "v"; those can show a stream's login
+    // header, so warnings only unless asked); asked before it starts, so loading scripts and
+    // the user's config is in it
+    let level = std::env::var("ZEUX_MPV_LOG").unwrap_or_else(|_| "warn".into());
+    unsafe { (a.request_log_messages)(h.0, cs(&level).as_ptr()) };
     h.opt(a, "vo", "libmpv");
     h.opt(a, "terminal", "no");
     h.opt(a, "input-default-bindings", "yes");
     if unsafe { (a.initialize)(h.0) } < 0 {
         unsafe { (a.terminate_destroy)(h.0) };
         return false;
+    }
+    if let Some(t) = &bundled {
+        if !h.cmd(a, &["load-script", &t.to_string_lossy()]) {
+            log_line("couldn't load the bundled Tachytome");
+        }
     }
     // after the user's config, which mustn't undo these: Zeux draws the picture, plays one
     // file (not the folder it's in), keeps the last frame, and doesn't hand links to yt-dlp
@@ -706,6 +801,14 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
     st.set_player_message(message);
+    // a video of a message with a picture of it plays in the picture's place
+    let audio = is_audio(title) || is_audio(what);
+    let row = (message >= 0).then(|| st.get_messages().row_data(message as usize)).flatten();
+    let can_inline = !audio && row.as_ref().is_some_and(|m| m.has_image && m.media_kind == "video");
+    st.set_player_msg_id(row.map(|m| m.id).unwrap_or_default());
+    st.set_player_can_inline(can_inline);
+    st.set_player_inline(can_inline && st.get_player_in_chat());
+    st.set_player_tachytome(tachytome);
     st.set_player_has_frame(false);
     st.set_player_frame(Image::default());
     st.set_player_pos(0.0);
@@ -716,7 +819,7 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
     st.set_player_loading(true);
     st.set_player_buffering(false);
     st.set_player_cached(0.0);
-    st.set_player_audio_only(is_audio(title) || is_audio(what));
+    st.set_player_audio_only(audio);
     st.set_show_player(true);
     PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads }));
     true
@@ -799,6 +902,13 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
             close(ui);
             return;
         }
+        "inline" => {
+            if st.get_player_fullscreen() {
+                command(ui, "fullscreen", 0.0);
+            }
+            st.set_player_inline(v > 0.5 && st.get_player_can_inline());
+            return;
+        }
         "escape" => {
             if st.get_player_fullscreen() {
                 command(ui, "fullscreen", 0.0);
@@ -831,6 +941,7 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
             "mute" => h.set(a, "mute", if st.get_player_mute() { "yes" } else { "no" }),
             "speed" => h.set(a, "speed", &format!("{v}")),
             "fullscreen" => h.cmd(a, &["cycle", "fullscreen"]),
+            "tachytome" => h.cmd(a, &["script-binding", "tachytome/menu"]),
             _ => false,
         };
     });

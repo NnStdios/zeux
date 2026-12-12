@@ -198,6 +198,8 @@ pub struct Prefs {
     pub mpv_config_dir: String,
     /// The player loads the bundled Tachytome (clip cutting).
     pub mpv_tachytome: bool,
+    /// Videos play in the chat, in the attachment's place.
+    pub player_in_chat: bool,
     pub theme: ThemePrefs,
 }
 
@@ -235,6 +237,7 @@ impl Default for Prefs {
             mpv_config: false,
             mpv_config_dir: String::new(),
             mpv_tachytome: true,
+            player_in_chat: true,
             theme: ThemePrefs::default(),
         }
     }
@@ -362,6 +365,7 @@ impl Prefs {
             put("mpv_config", self.mpv_config.to_string());
             put("mpv_config_dir", self.mpv_config_dir.clone());
             put("mpv_tachytome", self.mpv_tachytome.to_string());
+            put("player_in_chat", self.player_in_chat.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -577,6 +581,7 @@ impl Prefs {
                 "mpv_config" => self.mpv_config = b,
                 "mpv_config_dir" => self.mpv_config_dir = v.clone(),
                 "mpv_tachytome" => self.mpv_tachytome = b,
+                "player_in_chat" => self.player_in_chat = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),
