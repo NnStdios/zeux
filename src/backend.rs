@@ -762,6 +762,26 @@ fn hash(s: &str) -> usize {
     s.bytes().fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize)
 }
 
+/// Who reacted (`who`: user ids, one a line), as the open chat's member list knows them; one
+/// it doesn't know goes by their address's name.
+pub fn reactors(who: &str) -> Vec<crate::Reactor> {
+    NET.with(|n| {
+        // read only, and never while the backend has it (this runs as the UI draws)
+        let n = n.try_borrow().ok();
+        let members = n.as_ref().and_then(|n| n.as_ref()).and_then(|n| n.members.get(n.open.as_ref()?));
+        who.lines()
+            .filter(|id| !id.is_empty())
+            .map(|id| match members.and_then(|v| v.iter().find(|m| m.id == id)) {
+                Some(m) => crate::Reactor { name: m.name.clone(), avatar: m.avatar.clone(), initials: m.initials.clone(), color: m.color },
+                None => {
+                    let name = id.trim_start_matches('@').split(':').next().unwrap_or(id).to_string();
+                    crate::Reactor { initials: initials(&name), name: name.into(), avatar: "".into(), color: person_color(id) }
+                }
+            })
+            .collect()
+    })
+}
+
 fn person_color(id: &str) -> Color {
     c(PEOPLE_COLORS[hash(id) % PEOPLE_COLORS.len()])
 }
@@ -1617,7 +1637,12 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             reply_text: m.reply_text.clone().into(),
             file_name: m.file_name.clone().into(),
             file_size: m.file_size.clone().into(),
-            reactions: model(m.reactions.iter().map(|r| Reaction { emoji: r.key.clone().into(), count: r.count as i32, mine: r.mine }).collect()),
+            reactions: model(
+                m.reactions
+                    .iter()
+                    .map(|r| Reaction { emoji: r.key.clone().into(), count: r.count as i32, mine: r.mine, who: r.senders.join("\n").into() })
+                    .collect(),
+            ),
             ..Default::default()
         };
         if let Some(md) = &m.media {
@@ -2465,7 +2490,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.has_embed_image == b.has_embed_image
         && a.has_image == b.has_image
         && a.reactions.row_count() == b.reactions.row_count()
-        && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine)
+        && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine && x.who == y.who)
 }
 
 /// Admins first, then who's online (or away), then those the server says nothing about,
@@ -2518,6 +2543,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
         })
         .collect();
     with_net(|n| n.members.insert((account.to_string(), room.to_string()), v.clone()));
+    st(ui).set_members_rev(st(ui).get_members_rev() + 1);
     if open_key(app).as_ref().map(|k| (k.0.as_str(), k.1.as_str())) != Some((account, room)) {
         return;
     }

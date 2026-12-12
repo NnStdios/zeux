@@ -1709,7 +1709,7 @@ fn wire_callbacks(win: &AppWindow) {
                     r.count += 1;
                 }
             } else {
-                rs.push(Reaction { emoji, count: 1, mine: true });
+                rs.push(Reaction { emoji, count: 1, mine: true, who: "".into() });
             }
             m.reactions = model(rs);
             store_message(app, mi as usize, m);
@@ -1971,6 +1971,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_avatar_of(|key, _rev| backend::avatar_of(&key));
     s.on_avatar_anim(|key, _rev| backend::avatar_anim(&key));
+    s.on_reactors(|who, _rev| model(backend::reactors(&who)));
     s.on_avatar_tone(|key, _rev, or| if key.is_empty() { or } else { backend::avatar_tone(&key, or) });
     s.on_cloud_load(|mi| with_app(|app, _| backend::cloud_load(app, mi.max(0) as usize)));
     s.on_cloud_play(|mi| with_app(|app, ui| backend::cloud_play(app, ui, mi.max(0) as usize)));

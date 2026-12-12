@@ -122,7 +122,7 @@ pub fn divider(mut m: Message, label: &str) -> Message {
 }
 
 pub fn with_reactions(mut m: Message, r: &[(&str, i32, bool)]) -> Message {
-    m.reactions = model(r.iter().map(|(e, n, mine)| Reaction { emoji: emoji(e), count: *n, mine: *mine }).collect());
+    m.reactions = model(r.iter().map(|(e, n, mine)| Reaction { emoji: emoji(e), count: *n, mine: *mine, who: "".into() }).collect());
     m
 }
 

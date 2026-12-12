@@ -2,13 +2,20 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, Reaction, Member, GifItem, VimMark, PendingFile } from "state.slint";
+import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button } from "components.slint";
 import { InlinePlayer } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
     callback clicked();
+    // who reacted (the first three by their pictures), and on hover, by name
+    property <[Reactor]> who: r.who == "" ? [] : AppState.reactors(r.who, AppState.members-rev);
+    property <string> names: who.length == 0 ? ""
+        : who.length == 1 ? who[0].name
+        : who.length == 2 ? who[0].name + " and " + who[1].name
+        : who.length == 3 ? who[0].name + ", " + who[1].name + " and " + who[2].name
+        : who[0].name + ", " + who[1].name + ", " + who[2].name + " and \{who.length - 3} more";
     height: 26px;
     width: rl.preferred-width;
     border-radius: 13px;
@@ -26,6 +33,19 @@ component ReactionChip inherits Rectangle {
             font-size: 14px;
             vertical-alignment: center;
         }
+        if who.length > 0: Rectangle {
+            width: 16px + (min(3, who.length) - 1) * 10px;
+            for p[pi] in who: Avatar {
+                visible: pi < 3;
+                x: pi * 10px;
+                y: (parent.height - self.height) / 2;
+                size: 16px;
+                initials: p.initials;
+                tone: p.color;
+                url: p.avatar;
+                ring: Theme.glass-strong;
+            }
+        }
         Text {
             text: "\{r.count}";
             font-size: 12px;
@@ -37,6 +57,26 @@ component ReactionChip inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+    // who reacted, above the chip while the pointer is on it
+    if ta.has-hover && root.names != "": Rectangle {
+        x: 0;
+        y: -self.height - 6px;
+        width: min(tip.preferred-width + 20px, 320px);
+        height: tip.preferred-height + 12px;
+        border-radius: Theme.r-sm;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        tip := Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: root.names + " reacted with " + root.r.emoji;
+            color: Theme.text;
+            font-size: Theme.fs-xs;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
     }
 }
 

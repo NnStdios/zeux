@@ -1344,7 +1344,14 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                 }
             }
             for (key, senders) in e.reactions().iter() {
-                m.reactions.push(ReactionInfo { key: key.clone(), count: senders.len() as u32, mine: senders.contains_key(me) });
+                let mut who: Vec<_> = senders.iter().map(|(id, r)| (r.timestamp, id.to_string())).collect();
+                who.sort();
+                m.reactions.push(ReactionInfo {
+                    key: key.clone(),
+                    count: senders.len() as u32,
+                    mine: senders.contains_key(me),
+                    senders: who.into_iter().map(|w| w.1).collect(),
+                });
             }
         }
         TimelineItemContent::MembershipChange(c) => {

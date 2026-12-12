@@ -150,6 +150,8 @@ pub struct ReactionInfo {
     pub key: String,
     pub count: u32,
     pub mine: bool,
+    /// Who reacted (user ids), first to react first.
+    pub senders: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

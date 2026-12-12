@@ -95,6 +95,15 @@ export struct Reaction {
     emoji: string,
     count: int,
     mine: bool,
+    who: string,          // who reacted: user ids, one a line, first first (AppState.reactors)
+}
+
+// someone who reacted, as the open chat's member list knows them
+export struct Reactor {
+    name: string,
+    avatar: string,
+    initials: string,
+    color: color,
 }
 
 /// A piece of a formatted message: "md" (StyledText), "quote", or "code" (text as typed).
@@ -970,6 +979,9 @@ export global AppState {
     pure callback avatar-anim(string, int) -> AvatarAnim;
     // the colour a picture reads as (the profile card's banner); the colour given until it's here
     pure callback avatar-tone(string, int, color) -> color;
+    // who reacted (Reaction.who) by name and picture; `rev` goes up as the member list comes
+    pure callback reactors(string, int) -> [Reactor];
+    in-out property <int> members-rev;
     // the same picture cut to a rail icon's shape: key, rev, radius / size, rounding power
     pure callback icon-shape(string, int, float, float) -> image;
     in-out property <int> avatar-rev;
