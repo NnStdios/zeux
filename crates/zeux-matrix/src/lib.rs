@@ -228,6 +228,8 @@ struct Account {
     status: Status,
     open: Option<Open>,
     last_servers: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
+    /// The order last told (Cinny's or Element's): told again only when it changes.
+    last_order: Option<Vec<zeux_core::OrderItem>>,
     /// Rooms already checked by `repair_dms`.
     dm_checked: HashSet<OwnedRoomId>,
     last_invites: Option<Vec<InviteInfo>>,
@@ -246,7 +248,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None }
     }
 
     fn announce(&self) {
@@ -1014,7 +1016,55 @@ impl Account {
         }
         self.last_servers = Some((servers.clone(), dms.clone()));
         self.ctx.send(Event::Servers { account: self.ctx.id.clone(), servers, dms });
+        let items = space_order(&self.client).await;
+        if self.last_order.as_ref() != Some(&items) {
+            self.last_order = Some(items.clone());
+            if !items.is_empty() {
+                self.ctx.send(Event::ServerOrder { account: self.ctx.id.clone(), items });
+            }
+        }
     }
+}
+
+/// How the user's other clients order their spaces: Cinny's sidebar (`in.cinny.spaces`:
+/// space ids and folders `{id, name, content}`, or the older `shortcut` list), else Element's
+/// `space_order` (MSC3230: a string per space, sorted; spaces without one go after, by id).
+async fn space_order(client: &Client) -> Vec<zeux_core::OrderItem> {
+    use matrix_sdk::ruma::events::{GlobalAccountDataEventType, RoomAccountDataEventType};
+    use zeux_core::OrderItem;
+    let cinny = client.account().account_data_raw(GlobalAccountDataEventType::from("in.cinny.spaces")).await.ok().flatten();
+    if let Some(v) = cinny.and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok()) {
+        let list = v.get("sidebar").and_then(|s| s.as_array()).or_else(|| v.get("shortcut").and_then(|s| s.as_array()));
+        let items: Vec<OrderItem> = list
+            .into_iter()
+            .flatten()
+            .filter_map(|e| match e {
+                serde_json::Value::String(id) => Some(OrderItem::Server(id.clone())),
+                serde_json::Value::Object(f) => {
+                    let servers: Vec<String> = f.get("content")?.as_array()?.iter().filter_map(|s| s.as_str().map(str::to_string)).collect();
+                    Some(OrderItem::Folder { name: f.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string(), servers })
+                }
+                _ => None,
+            })
+            .collect();
+        if !items.is_empty() {
+            return items;
+        }
+    }
+    let mut ordered: Vec<(String, String)> = Vec::new();
+    for room in client.joined_rooms().into_iter().filter(|r| r.is_space()) {
+        for t in ["m.space_order", "org.matrix.msc3230.space_order"] {
+            let Some(raw) = room.account_data(RoomAccountDataEventType::from(t)).await.ok().flatten() else { continue };
+            let Ok(v) = raw.deserialize_as::<serde_json::Value>() else { continue };
+            // MSC3230: at most 50 characters, printable ASCII
+            if let Some(o) = v.get("content").and_then(|c| c.get("order")).and_then(|o| o.as_str()).filter(|o| o.len() <= 50 && o.chars().all(|c| (' '..='~').contains(&c))) {
+                ordered.push((o.to_string(), room.room_id().to_string()));
+                break;
+            }
+        }
+    }
+    ordered.sort();
+    ordered.into_iter().map(|(_, id)| OrderItem::Server(id)).collect()
 }
 
 /// A DM with a user (the existing one, else a new one), or a room joined by alias or id.

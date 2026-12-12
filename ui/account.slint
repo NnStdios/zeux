@@ -412,3 +412,45 @@ export component NewChatDialog inherits Glass {
         }
     }
 }
+
+// One line of text: a folder's name. AppState.prompt-done gets what was typed.
+export component PromptDialog inherits Glass {
+    popup: true;
+    hole-key: "prompt";
+    covers-app: true;
+    width: 400px;
+    height: pl.preferred-height;
+    init => { f.focus(); }
+    pl := VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            Text {
+                text: AppState.prompt-title;
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 750;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.show-prompt = false; }
+            }
+        }
+        f := SecretField {
+            secret: false;
+            placeholder: AppState.prompt-placeholder;
+            text <=> AppState.prompt-text;
+            accepted => { AppState.prompt-done(AppState.prompt-text); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-prompt = false; } }
+            Button {
+                text: AppState.prompt-action;
+                clicked => { AppState.prompt-done(AppState.prompt-text); }
+            }
+        }
+    }
+}

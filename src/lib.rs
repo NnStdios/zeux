@@ -19,6 +19,7 @@ mod mock;
 mod player;
 mod prefs;
 mod ptt;
+mod rail;
 mod recent;
 mod rich;
 mod splash;
@@ -1506,10 +1507,17 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_select_workspace(|i| with_app(|app, ui| select_workspace(app, ui, i as usize)));
+    s.on_rail_drop(|from, at| with_app(|app, ui| features::rail_drop(app, ui, from.max(0) as usize, at)));
+    s.on_prompt_done(|text| with_app(|app, ui| features::prompt_done(app, ui, &text)));
     // the rail lists servers of every protocol: open the one clicked, wherever it lives
     s.on_select_server(|i| {
         with_app(|app, ui| {
             let Some(&(ws, sv)) = app.x.rail.get(i as usize) else { return };
+            // a folder opens or closes
+            if ws == features::FOLDER {
+                features::rail_edit(app, ui, i as usize, "toggle");
+                return;
+            }
             if app.ws != ws {
                 app.ws = ws;
                 let s = st(ui);

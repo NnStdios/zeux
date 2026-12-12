@@ -26,8 +26,13 @@ pub struct State {
     pub filters: Vec<String>,
     /// Accounts shown (handles; empty: all), on top of `filters`.
     pub accounts_shown: Vec<String>,
-    /// The rail's servers: (workspace, server).
+    /// The rail's rows: (workspace, server), or (`FOLDER`, the folder's id).
     pub rail: Vec<(usize, usize)>,
+    /// The rail's order and folders (rail.toml), the rows it gave, and the servers shown
+    /// (UI id, workspace, server) in the accounts' order.
+    pub order: crate::rail::Order,
+    pub rail_rows: Vec<crate::rail::Row>,
+    pub rail_shown: Vec<(String, usize, usize)>,
     pub prefs: Prefs,
     people: HashMap<String, PersonPrefs>,
     /// Messages that match the chat search, and which one is current.
@@ -55,6 +60,7 @@ impl State {
             accounts_shown: p.accounts_shown.clone(),
             prefs: p.clone(),
             startup_theme: p.theme.preset.clone(),
+            order: crate::rail::load(),
             font_chain: fontchain::parse(p.theme.font.as_deref(), theme::default_font(), theme::LEGACY_FONT),
             ..Default::default()
         }
@@ -63,11 +69,140 @@ impl State {
 
 // ------------------------------------------------------------------ rail and filters
 
+/// A folder's row in `State::rail`: (FOLDER, its id).
+pub const FOLDER: usize = usize::MAX;
+
 pub fn rail_pos(app: &App) -> Option<usize> {
     if app.ws == 0 || app.dm.is_some() {
         return None;
     }
-    app.x.rail.iter().position(|&r| r == (app.ws, app.server))
+    app.x.rail.iter().position(|&r| r == (app.ws, app.server)).or_else(|| {
+        // in a closed folder: the folder
+        let id = app.prof().workspaces.get(app.ws)?.servers.get(app.server)?.server.id.to_string();
+        let f = app.x.order.folder_of(&id)?;
+        app.x.rail.iter().position(|&r| r == (FOLDER, f as usize))
+    })
+}
+
+/// The servers (workspace, server) of the folder at rail row `i`.
+pub fn folder_members(app: &App, i: usize) -> Vec<(usize, usize)> {
+    let Some(crate::rail::Row::Folder { members, .. }) = app.x.rail_rows.get(i) else { return vec![] };
+    members.iter().filter_map(|m| app.x.rail_shown.iter().find(|(id, _, _)| id == m).map(|&(_, w, s)| (w, s))).collect()
+}
+
+fn shown_ids(app: &App) -> Vec<String> {
+    app.x.rail_shown.iter().map(|(id, _, _)| id.clone()).collect()
+}
+
+/// Rearranging the rail: `what` is "up", "down", "top", "new-folder", "into:{folder}",
+/// "out", "toggle", "ungroup" or "rename:{name}", on rail row `i`.
+pub fn rail_edit(app: &mut App, ui: &AppWindow, i: usize, what: &str) {
+    use crate::rail::{Row, Target};
+    let shown = shown_ids(app);
+    let target = match app.x.rail_rows.get(i) {
+        Some(Row::Server { id, .. }) => Target::Server(id.clone()),
+        Some(Row::Folder { id, .. }) => Target::Folder(*id),
+        None => return,
+    };
+    let o = &mut app.x.order;
+    match (what, &target) {
+        ("up", _) => {
+            o.step(&shown, &target, false);
+        }
+        ("down", _) => {
+            o.step(&shown, &target, true);
+        }
+        ("top", Target::Server(id)) => o.to_top(&shown, id),
+        ("new-folder", Target::Server(id)) => {
+            let f = o.new_folder(&shown, id, "");
+            // named right away (an empty name is fine: it shows as "Folder")
+            crate::rail::save(o);
+            refresh_rail(app, ui);
+            ask_folder_name(app, ui, f);
+            return;
+        }
+        ("out", Target::Server(id)) => o.out_of_folder(id),
+        ("toggle", Target::Folder(f)) => o.toggle(*f),
+        ("ungroup", Target::Folder(f)) => o.ungroup(*f),
+        (w, Target::Server(id)) if w.starts_with("into:") => {
+            let Ok(f) = w[5..].parse() else { return };
+            o.into_folder(&shown, id, f);
+        }
+        _ => return,
+    }
+    crate::rail::save(&app.x.order);
+    refresh_rail(app, ui);
+}
+
+thread_local! {
+    /// The folder the name dialog is for.
+    static NAMING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+pub fn ask_folder_name(app: &App, ui: &AppWindow, folder: u32) {
+    NAMING.with(|n| n.set(folder));
+    let s = st(ui);
+    let name = app.x.order.folder(folder).map(|f| f.name.clone()).unwrap_or_default();
+    s.set_prompt_title("Folder name".into());
+    s.set_prompt_placeholder("Games, Work, Friends…".into());
+    s.set_prompt_action("Save".into());
+    s.set_prompt_text(name.into());
+    s.set_show_prompt(true);
+}
+
+pub fn prompt_done(app: &mut App, ui: &AppWindow, text: &str) {
+    let f = NAMING.with(|n| n.get());
+    app.x.order.rename(f, text);
+    crate::rail::save(&app.x.order);
+    st(ui).set_show_prompt(false);
+    refresh_rail(app, ui);
+}
+
+/// A dragged rail row let go at `at` (the row under the pointer, and how far down it).
+pub fn rail_drop(app: &mut App, ui: &AppWindow, from: usize, at: f32) {
+    use crate::rail::{Row, Target};
+    let rows = app.x.rail_rows.clone();
+    let Some(src) = rows.get(from) else { return };
+    let what = match src {
+        Row::Server { id, .. } => Target::Server(id.clone()),
+        Row::Folder { id, .. } => Target::Folder(*id),
+    };
+    let row = at.floor().max(0.0) as usize;
+    let frac = at - at.floor();
+    let (before, onto) = if at < 0.0 {
+        (Some(0), None)
+    } else if row >= rows.len() {
+        (Some(rows.len()), None)
+    } else if frac < 0.3 {
+        (Some(row), None)
+    } else if frac > 0.7 {
+        (Some(row + 1), None)
+    } else {
+        (None, Some(row))
+    };
+    if onto == Some(from) || before == Some(from) || before == Some(from + 1) && !matches!(src, Row::Server { folder: Some(_), .. }) {
+        return;
+    }
+    let shown = shown_ids(app);
+    app.x.order.drop(&shown, &rows, &what, before, onto);
+    crate::rail::save(&app.x.order);
+    refresh_rail(app, ui);
+}
+
+/// An account's own order for its servers, taken while none of them are placed.
+pub fn suggest_order(app: &mut App, ui: &AppWindow, account: &str, items: &[zeux_core::OrderItem]) {
+    use crate::rail::Suggested;
+    let v: Vec<Suggested> = items
+        .iter()
+        .map(|i| match i {
+            zeux_core::OrderItem::Server(s) => Suggested::Server(s.clone()),
+            zeux_core::OrderItem::Folder { name, servers } => Suggested::Folder { name: name.clone(), servers: servers.clone() },
+        })
+        .collect();
+    if app.x.order.suggest(&format!("{account}{}", crate::backend::SEP), &v) {
+        crate::rail::save(&app.x.order);
+        refresh_rail(app, ui);
+    }
 }
 
 pub fn set_active_rail(app: &App, ui: &AppWindow) {
@@ -111,17 +246,52 @@ pub fn shown(app: &App, protocol: &str, account: &str) -> bool {
 /// The rail lists the servers of every protocol (each with its badge), or only of the protocols
 /// whose filter is on (and of the accounts picked). Opening a room elsewhere doesn't change it.
 pub fn refresh_rail(app: &mut App, ui: &AppWindow) {
-    let mut rail = Vec::new();
+    use crate::rail::Row;
+    let mut listed = Vec::new();
     for (wi, w) in app.prof().workspaces.iter().enumerate().skip(1) {
         for (si, sd) in w.servers.iter().enumerate() {
             if shown(app, &sd.server.protocol, &sd.server.account) {
-                rail.push((wi, si));
+                listed.push((sd.server.id.to_string(), wi, si));
             }
         }
     }
+    let ids: Vec<String> = listed.iter().map(|(id, _, _)| id.clone()).collect();
+    let rows = app.x.order.arrange(&ids);
     let p = &app.profiles[app.p];
-    let v: Vec<Server> = rail.iter().map(|&(w, s)| server_ui(&p.workspaces[w].servers[s])).collect();
+    let at = |id: &str| listed.iter().find(|(i, _, _)| i == id).map(|&(_, w, s)| (w, s));
+    let mut rail = Vec::new();
+    let mut v: Vec<Server> = Vec::new();
+    for r in &rows {
+        match r {
+            Row::Server { id, folder, last } => {
+                let Some((w, s)) = at(id) else { continue };
+                rail.push((w, s));
+                v.push(Server { in_folder: folder.is_some(), folder_end: *last, ..server_ui(&p.workspaces[w].servers[s]) });
+            }
+            Row::Folder { id, open, members } => {
+                rail.push((FOLDER, *id as usize));
+                let ms: Vec<Server> = members.iter().filter_map(|m| at(m)).map(|(w, s)| server_ui(&p.workspaces[w].servers[s])).collect();
+                let name = app.x.order.folder(*id).map(|f| f.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Folder".into());
+                let minis: Vec<MiniIcon> = ms.iter().take(4).map(|m| MiniIcon { avatar: m.avatar.clone(), initials: m.initials.clone(), color: m.color }).collect();
+                v.push(Server {
+                    id: format!("folder:{id}").into(),
+                    name: name.into(),
+                    folder: true,
+                    open: *open,
+                    minis: model(minis),
+                    unread: ms.iter().any(|m| m.unread),
+                    mentions: ms.iter().map(|m| m.mentions).sum(),
+                    live: ms.iter().any(|m| m.live),
+                    muted: !ms.is_empty() && ms.iter().all(|m| m.muted),
+                    ..Default::default()
+                });
+            }
+        }
+    }
     app.x.rail = rail;
+    app.x.rail_rows = rows;
+    app.x.rail_shown = listed;
+    let p = &app.profiles[app.p];
     app.servers.set_vec(v);
     let s = st(ui);
     s.set_servers(ModelRc::from(app.servers.clone()));

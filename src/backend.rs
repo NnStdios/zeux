@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, MediaKind, MsgKind};
 
 /// Separates the account id from the server id in `Server.id`.
-const SEP: char = '\u{1f}';
+pub const SEP: char = '\u{1f}';
 const ACCOUNT_COLORS: [u32; 6] = [0x56d8f5, 0xf472b6, 0xa78bfa, 0x34d399, 0xf5c542, 0xfb923c];
 const SERVER_COLORS: [(u32, u32); 8] = [
     (0xf97316, 0x7c2d12),
@@ -582,6 +582,13 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 });
                 show_invites(app, ui);
             }
+            Event::ServerOrder { account, items } => {
+                if rebuild_needed {
+                    rebuild(app, ui);
+                    rebuild_needed = false;
+                }
+                features::suggest_order(app, ui, &account, &items);
+            }
             Event::Timeline { account, room, messages, .. } => {
                 if rebuild_needed {
                     rebuild(app, ui);
@@ -836,6 +843,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
             mentions: channels.iter().map(|c| c.mentions).sum(),
             muted: channels.iter().any(|c| c.kind != "category") && channels.iter().all(|c| c.muted || c.kind == "category"),
             live: false,
+            ..Default::default()
         },
         meta: si.meta.clone(),
         topic: si.topic.clone(),
@@ -2685,7 +2693,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
     match k {
         // open a server of the rail by (part of) its name
         "server" => {
-            let pos = app.x.rail.iter().position(|&(w, sv)| app.prof().workspaces[w].servers[sv].server.name.to_lowercase().contains(&v.to_lowercase()));
+            let pos = app.x.rail.iter().position(|&(w, sv)| w != features::FOLDER && app.prof().workspaces[w].servers[sv].server.name.to_lowercase().contains(&v.to_lowercase()));
             if let Some(i) = pos {
                 let (ws, sv) = app.x.rail[i];
                 if app.ws != ws {

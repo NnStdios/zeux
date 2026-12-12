@@ -264,10 +264,15 @@ component ServerButton inherits Rectangle {
     in property <bool> show-protocol;
     in property <bool> show-account;
     in property <bool> kb;
+    in property <int> index: -1;
     callback clicked();
     callback menu(length, length);
     width: 46px;
     height: 46px;
+    // being dragged somewhere else in the rail
+    opacity: AppState.rail-drag == root.index && root.index >= 0 ? 0.35 : 1;
+    property <length> press-y;
+    property <bool> dragged;
     // the server's own icon, once fetched: it is the whole button (a see-through one has
     // nothing behind it, not the initials)
     property <image> pic: server.avatar == "" ? @image-url("") : AppState.avatar-of(server.avatar, AppState.avatar-rev);
@@ -291,9 +296,44 @@ component ServerButton inherits Rectangle {
     }
     IconShape {
         r: root.radius;
-        fill: root.has-pic ? transparent : @linear-gradient(140deg, server.color 0%, server.color2 100%);
+        fill: server.folder ? (ta.has-hover ? Theme.hover-strong : Theme.hover) : root.has-pic ? transparent : @linear-gradient(140deg, server.color 0%, server.color2 100%);
+        stroke: server.folder ? Theme.glass-border : transparent;
+        stroke-width: server.folder ? 1px : 0px;
     }
-    Rectangle {
+    // a folder: four of its servers small, or (open) a folder
+    if server.folder && server.open: Image {
+        source: Icons.folder;
+        width: 20px;
+        height: 20px;
+        colorize: Theme.accent;
+    }
+    if server.folder && !server.open: Rectangle {
+        for m[k] in server.minis: mr := Rectangle {
+            property <image> mp: m.avatar == "" ? @image-url("") : AppState.avatar-of(m.avatar, AppState.avatar-rev);
+            x: 6px + mod(k, 2) * 18px;
+            y: 6px + floor(k / 2) * 18px;
+            width: 16px;
+            height: 16px;
+            border-radius: Theme.icon-radius(16px);
+            clip: true;
+            background: self.mp.width > 0 ? transparent : m.color;
+            if mr.mp.width == 0: Text {
+                text: m.initials;
+                color: #ffffff;
+                font-size: 7px;
+                font-weight: 800;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if mr.mp.width > 0: Image {
+                width: parent.width;
+                height: parent.height;
+                source: parent.mp;
+                image-fit: cover;
+            }
+        }
+    }
+    if !server.folder: Rectangle {
         border-radius: root.round ? root.radius : 0px;
         clip: root.round;
         if !root.has-pic: Text {
@@ -311,7 +351,7 @@ component ServerButton inherits Rectangle {
             image-fit: cover;
         }
     }
-    if show-protocol: Rectangle {
+    if show-protocol && !server.folder: Rectangle {
         x: parent.width - self.width + 5px;
         y: parent.height - self.height + 5px;
         width: 22px;
@@ -362,17 +402,40 @@ component ServerButton inherits Rectangle {
         }
     }
     ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        mouse-cursor: AppState.rail-drag >= 0 ? MouseCursor.grabbing : MouseCursor.pointer;
+        clicked => {
+            if (root.dragged) {
+                root.dragged = false;
+            } else {
+                root.clicked();
+            }
+        }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.press-y = self.mouse-y;
+                root.dragged = false;
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up && AppState.rail-drag >= 0) {
+                AppState.rail-drop(root.index, AppState.rail-drag-at);
+                AppState.rail-drag = -1;
+            }
+        }
+        // rows are 46px apart from the next by 10px: which row the pointer is over, and where
+        moved => {
+            if (self.pressed && root.index >= 0 && (root.dragged || abs(self.mouse-y - root.press-y) > 8px)) {
+                root.dragged = true;
+                AppState.rail-tip = "";
+                AppState.rail-drag = root.index;
+                AppState.rail-drag-at = root.index + (self.mouse-y + 5px) / 56px;
+            }
         }
         changed has-hover => {
-            if (self.has-hover) {
+            if (self.has-hover && AppState.rail-drag < 0) {
                 AppState.rail-tip = server.name;
-                AppState.rail-tip-sub = Theme.proto-name(server.protocol) + " · " + server.account;
+                AppState.rail-tip-sub = server.folder ? (server.minis.length == 1 ? "1 server" : "Folder") : Theme.proto-name(server.protocol) + " · " + server.account;
                 AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
             } else if (AppState.rail-tip == server.name) {
                 AppState.rail-tip = "";
@@ -461,7 +524,56 @@ export component Rail inherits Glass {
                     alignment: start;
                     for s[i] in AppState.servers: HorizontalLayout {
                         alignment: center;
+                        // where a dragged server would land: a line between rows, or a ring
+                        // round the one it would go into (a folder, or a new one with it)
+                        property <int> drag-row: floor(AppState.rail-drag-at);
+                        property <float> frac: AppState.rail-drag-at - self.drag-row;
+                        property <bool> dragging: AppState.rail-drag >= 0 && AppState.rail-drag != i;
+                        property <bool> line-above: self.dragging && ((self.drag-row == i && self.frac < 0.3) || (self.drag-row == i - 1 && self.frac > 0.7));
+                        property <bool> line-below: self.dragging && i == AppState.servers.length - 1 && self.drag-row >= i && (self.drag-row > i || self.frac > 0.7);
+                        property <bool> onto: self.dragging && self.drag-row == i && self.frac >= 0.3 && self.frac <= 0.7 && !AppState.servers[AppState.rail-drag].folder;
+                        Rectangle {
+                            width: 46px;
+                            height: 46px;
+                            // an open folder's band, behind it and its servers
+                            if (s.folder && s.open) || s.in-folder: Rectangle {
+                                x: -6px;
+                                y: s.folder ? -6px : 0px;
+                                width: 58px;
+                                height: s.folder ? 62px : (s.folder-end ? 52px : 56px);
+                                background: Theme.hover;
+                                border-top-left-radius: s.folder ? Theme.icon-radius(58px) : 0px;
+                                border-top-right-radius: s.folder ? Theme.icon-radius(58px) : 0px;
+                                border-bottom-left-radius: s.folder-end ? Theme.icon-radius(58px) : 0px;
+                                border-bottom-right-radius: s.folder-end ? Theme.icon-radius(58px) : 0px;
+                            }
+                            if parent.line-above: Rectangle {
+                                x: -4px;
+                                y: -6.5px;
+                                width: 54px;
+                                height: 3px;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                            }
+                            if parent.line-below: Rectangle {
+                                x: -4px;
+                                y: 46px + 3.5px;
+                                width: 54px;
+                                height: 3px;
+                                border-radius: 1.5px;
+                                background: Theme.accent;
+                            }
+                            if parent.onto: Rectangle {
+                                x: -4px;
+                                y: -4px;
+                                width: 54px;
+                                height: 54px;
+                                border-radius: Theme.icon-radius(46px) + 4px;
+                                border-width: 2px;
+                                border-color: Theme.accent;
+                            }
                         ServerButton {
+                            index: i;
                             server: s;
                             selected: !root.home && i == AppState.active-server;
                             kb: AppState.pane == "rail" && AppState.rail-cursor == i + AppState.rail-ws.length;
@@ -469,6 +581,7 @@ export component Rail inherits Glass {
                             show-account: true;
                             clicked => { AppState.select-server(i); }
                             menu(x, y) => { AppState.open-ctx-menu("server", i, x, y); }
+                        }
                         }
                     }
                     HorizontalLayout {

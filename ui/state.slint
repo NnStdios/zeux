@@ -31,6 +31,13 @@ export struct Workspace {
     unread-chats: int,   // chats with something unread (Home: every chat and room)
 }
 
+// a server's small picture in a closed folder's tile
+export struct MiniIcon {
+    avatar: string,
+    initials: string,
+    color: color,
+}
+
 export struct Server {
     id: string,
     name: string,
@@ -45,6 +52,13 @@ export struct Server {
     mentions: int,
     muted: bool,          // every room in it is muted
     live: bool,           // someone is in voice / streaming
+    // a folder of servers in the rail (name: its name, minis: up to four of its servers)
+    folder: bool,
+    open: bool,
+    minis: [MiniIcon],
+    // a server shown inside an open folder; the folder's last one
+    in-folder: bool,
+    folder-end: bool,
 }
 
 export struct VoiceUser {
@@ -607,6 +621,18 @@ export global AppState {
     callback select-profile(int);
     callback select-workspace(int);
     callback select-server(int);
+    // dragging rail row `rail-drag` (-1: nothing); `rail-drag-at`: the row under the pointer
+    // and how far down it (3.5: halfway down row 3)
+    in-out property <int> rail-drag: -1;
+    in-out property <float> rail-drag-at;
+    callback rail-drop(int, float);
+    // a small dialog asking for one line of text (a folder's name)
+    in-out property <bool> show-prompt;
+    in-out property <string> prompt-title;
+    in-out property <string> prompt-text;
+    in-out property <string> prompt-placeholder;
+    in-out property <string> prompt-action;
+    callback prompt-done(string);
     callback select-channel(int);
     callback toggle-category(int);
     callback open-dm(int);

@@ -420,6 +420,7 @@ fn server(
             mentions,
             muted: false,
             live,
+            ..Default::default()
         },
         meta: meta.into(),
         topic: String::new(),

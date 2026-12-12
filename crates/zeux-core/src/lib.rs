@@ -255,6 +255,13 @@ pub struct MemberInfo {
     pub status: String,
 }
 
+/// A place in an account's own order of its servers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OrderItem {
+    Server(String),
+    Folder { name: String, servers: Vec<String> },
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     /// An account appeared or its status changed.
@@ -266,6 +273,9 @@ pub enum Event {
     Servers { account: String, servers: Vec<ServerInfo>, dms: Vec<DmInfo> },
     /// The account's unanswered invitations, replacing the ones before.
     Invites { account: String, invites: Vec<InviteInfo> },
+    /// How the account's own client orders its servers (Matrix: Cinny's sidebar with its
+    /// folders, else Element's space order). Server ids as in `ServerInfo::id`.
+    ServerOrder { account: String, items: Vec<OrderItem> },
     /// The newest messages of an open room, oldest first, replacing what was there.
     /// `at_start`: there is nothing older.
     Timeline { account: String, room: String, messages: Vec<MessageInfo>, at_start: bool },

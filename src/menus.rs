@@ -13,16 +13,48 @@ thread_local! {
     static OPEN: RefCell<(String, Vec<Chat>, String)> = const { RefCell::new((String::new(), Vec::new(), String::new())) };
     /// The server a server menu is about (workspace, server).
     static OPEN_SERVER: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
+    /// The rail row a server or folder menu is about.
+    static OPEN_ROW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A server menu's server: the rail's `i`th, or the open one.
 fn server_at(app: &App, what: &str, i: usize) -> Option<(usize, usize)> {
     let at = match what {
-        "server" => app.x.rail.get(i).copied(),
+        "server" => app.x.rail.get(i).copied().filter(|&(w, _)| w != features::FOLDER),
         "this-server" => Some((app.ws, app.server)),
         _ => None,
     }?;
     app.prof().workspaces.get(at.0).and_then(|w| w.servers.get(at.1)).map(|_| at)
+}
+
+/// Moving a rail row (a server or a folder) and putting servers in folders.
+fn order_items(app: &App, i: usize) -> Vec<MenuItem> {
+    use crate::rail::Row;
+    let Some(row) = app.x.rail_rows.get(i) else { return vec![] };
+    let mut v = vec![divider(), item("rail:up", "Move up"), item("rail:down", "Move down")];
+    match row {
+        Row::Folder { open, .. } => {
+            v.insert(0, item("rail:toggle", if *open { "Close folder" } else { "Open folder" }));
+            v.insert(1, item("rail:rename", "Rename folder…"));
+            v.push(divider());
+            v.push(item("rail:ungroup", "Ungroup"));
+        }
+        Row::Server { folder, .. } => {
+            v.push(item("rail:top", "Move to top"));
+            v.push(divider());
+            match folder {
+                Some(_) => v.push(item("rail:out", "Take out of folder")),
+                None => v.push(item("rail:new-folder", "New folder…")),
+            }
+            for (f, name) in app.x.order.folders() {
+                if Some(f) != *folder && app.x.rail_rows.iter().any(|r| matches!(r, Row::Folder { id, .. } if *id == f)) {
+                    let name = if name.is_empty() { "Folder".to_string() } else { name };
+                    v.push(item(&format!("rail:into:{f}"), &format!("Move to {name}")));
+                }
+            }
+        }
+    }
+    v
 }
 
 /// Connect / Disconnect and Remove for a Mumble server (on the real accounts).
@@ -78,6 +110,11 @@ fn chats_of(app: &App, what: &str, i: usize) -> (Vec<Chat>, String) {
         }
         "server" => {
             let Some(&(ws, server)) = app.x.rail.get(i) else { return (vec![], String::new()) };
+            if ws == features::FOLDER {
+                let chats = features::folder_members(app, i).into_iter().flat_map(|(w, s)| server_chats(app, w, s)).collect();
+                let name = app.x.order.folder(server as u32).map(|f| f.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "Folder".into());
+                return (chats, name);
+            }
             (server_chats(app, ws, server), p.workspaces[ws].servers[server].server.name.to_string())
         }
         "workspace" => {
@@ -208,15 +245,21 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             let (c, t) = chats_of(app, what, i.max(0) as usize);
             let at = server_at(app, what, i.max(0) as usize);
             OPEN_SERVER.with(|o| o.set(at));
+            OPEN_ROW.with(|o| o.set(i.max(0) as usize));
             let link = link_items(app, at);
+            let order = if what == "server" { order_items(app, i.max(0) as usize) } else { vec![] };
             // a server that isn't connected has no rooms, only Connect / Remove
             if c.is_empty() {
-                if link.is_empty() {
+                if link.is_empty() && order.is_empty() {
                     return;
                 }
-                let (ws, sv) = at.unwrap_or_default();
-                title = app.prof().workspaces[ws].servers[sv].server.name.to_string();
+                title = match at {
+                    Some((ws, sv)) => app.prof().workspaces[ws].servers[sv].server.name.to_string(),
+                    None => t,
+                };
                 items = link;
+                let lead = items.is_empty();
+                items.extend(order.into_iter().skip_while(|m| lead && m.id.is_empty()));
                 OPEN.with(|o| *o.borrow_mut() = (what.to_string(), Vec::new(), title.clone()));
                 s.set_ctx_menu_title(title.into());
                 s.set_ctx_menu_items(model(items));
@@ -247,6 +290,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 items.push(divider());
                 items.extend(link);
             }
+            items.extend(order);
             chats = c;
         }
     }
@@ -330,6 +374,12 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         "voice-settings" => open_settings(ui, 2),
+        "rail:rename" => {
+            if let Some(&(features::FOLDER, f)) = app.x.rail.get(OPEN_ROW.with(|o| o.get())) {
+                features::ask_folder_name(app, ui, f as u32);
+            }
+        }
+        _ if id.starts_with("rail:") => features::rail_edit(app, ui, OPEN_ROW.with(|o| o.get()), &id[5..]),
         "link-connect" | "link-disconnect" | "link-remove" => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::server_link(app, ui, ws, sv, &id[5..]);
