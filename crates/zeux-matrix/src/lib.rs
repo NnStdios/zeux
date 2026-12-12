@@ -495,6 +495,16 @@ impl Account {
                     let _ = t.toggle_reaction(&item, &key).await;
                 });
             }
+            AccountCommand::Redact { room, event } => {
+                let Some(t) = self.timeline_for(&room).await else { return };
+                let Some(item) = item_id(&event) else { return };
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = t.redact(&item, None).await {
+                        ev.send(Event::Notice { account: id, text: format!("Couldn't delete the message: {e}") });
+                    }
+                });
+            }
             AccountCommand::LoadOlder { room } => {
                 if let Some(t) = self.timeline_for(&room).await {
                     tokio::spawn(async move {
@@ -538,8 +548,8 @@ impl Account {
                 let (client, ev, id, sem) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
                 tokio::spawn(async move {
                     let _turn = sem.acquire().await;
-                    let picture = media::avatar(&client, &url).await;
-                    ev.send(Event::Avatar { account: id, url, picture });
+                    let (picture, animation) = media::avatar(&client, &url).await;
+                    ev.send(Event::Avatar { account: id, url, picture, animation });
                 });
             }
             AccountCommand::Media { room, event, full, max_side } => {

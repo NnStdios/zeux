@@ -434,6 +434,17 @@ pub fn default_font() -> &'static str {
 }
 
 /// The font for code and the message box when the theme names none.
+/// The colour emoji font for reactions and the pickers.
+pub fn emoji_font() -> &'static str {
+    if cfg!(windows) {
+        "Segoe UI Emoji"
+    } else if cfg!(target_os = "macos") {
+        "Apple Color Emoji"
+    } else {
+        "Noto Color Emoji"
+    }
+}
+
 pub fn default_mono() -> &'static str {
     crate::fonts::family().unwrap_or(if cfg!(windows) { "Cascadia Mono" } else { "JetBrains Mono" })
 }

@@ -164,6 +164,8 @@ pub struct Prefs {
     pub accounts_shown: Vec<String>,
     /// A preview card under messages with a link (the homeserver fetches the page).
     pub link_previews: bool,
+    /// Cloud share links: 0 plain, 1 looked up when clicked, 2 at once.
+    pub cloud_links: i32,
     /// The last message under each chat's name in the sidebar.
     pub chat_previews: bool,
     /// What others are told (zeux_core::Presence): "online" | "idle" | "invisible", a status
@@ -192,6 +194,10 @@ pub struct Prefs {
     pub player_mode: i32,
     /// The player reads the user's own mpv.conf, scripts and input.conf.
     pub mpv_config: bool,
+    /// Which of the user's mpv config folders ("": mpv's own choice).
+    pub mpv_config_dir: String,
+    /// The player loads the bundled Tachytome (clip cutting).
+    pub mpv_tachytome: bool,
     pub theme: ThemePrefs,
 }
 
@@ -207,6 +213,7 @@ impl Default for Prefs {
             filters: Vec::new(),
             accounts_shown: Vec::new(),
             link_previews: true,
+            cloud_links: 1,
             chat_previews: true,
             presence: "online".into(),
             status_msg: String::new(),
@@ -226,6 +233,8 @@ impl Default for Prefs {
             player_mute: false,
             player_mode: 0,
             mpv_config: false,
+            mpv_config_dir: String::new(),
+            mpv_tachytome: true,
             theme: ThemePrefs::default(),
         }
     }
@@ -329,6 +338,7 @@ impl Prefs {
             put("filters", self.filters.join(","));
             put("accounts_shown", self.accounts_shown.join(","));
             put("link_previews", self.link_previews.to_string());
+            put("cloud_links", self.cloud_links.to_string());
             put("chat_previews", self.chat_previews.to_string());
             if local {
                 put("presence", self.presence.clone());
@@ -350,6 +360,8 @@ impl Prefs {
             put("player_mute", self.player_mute.to_string());
             put("player_mode", self.player_mode.to_string());
             put("mpv_config", self.mpv_config.to_string());
+            put("mpv_config_dir", self.mpv_config_dir.clone());
+            put("mpv_tachytome", self.mpv_tachytome.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -531,6 +543,7 @@ impl Prefs {
                 "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "accounts_shown" => self.accounts_shown = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "link_previews" => self.link_previews = b,
+                "cloud_links" => self.cloud_links = v.parse::<i32>().unwrap_or(1).clamp(0, 2),
                 "chat_previews" => self.chat_previews = b,
                 "presence" if matches!(v.as_str(), "online" | "idle" | "invisible") => self.presence = v.clone(),
                 "status_msg" => self.status_msg = v.clone(),
@@ -562,6 +575,8 @@ impl Prefs {
                 "player_mute" => self.player_mute = b,
                 "player_mode" => self.player_mode = v.parse::<i32>().unwrap_or(0).clamp(0, 1),
                 "mpv_config" => self.mpv_config = b,
+                "mpv_config_dir" => self.mpv_config_dir = v.clone(),
+                "mpv_tachytome" => self.mpv_tachytome = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),

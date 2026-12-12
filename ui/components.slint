@@ -1,7 +1,7 @@
 // Zeux: basic building blocks. Every color, radius and font comes from Theme.
 import { Theme, Motion, Caret, CaretFx } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, VimMark } from "state.slint";
+import { AppState, VimMark, AvatarAnim } from "state.slint";
 
 // The window's own background ("aurora"): soft colored blobs that the glass sits on. On a
 // translucent window all of it fades with the window tint: at 0 only the system's blur is left.
@@ -213,6 +213,10 @@ export component Avatar inherits Rectangle {
     // the picture's address (AppState.avatar-of); initials until it's here
     in property <string> url: "";
     property <image> pic: url == "" ? @image-url("") : AppState.avatar-of(url, AppState.avatar-rev);
+    // a moving picture plays while the window is live
+    property <AvatarAnim> anim: AppState.avatar-anim(url, AppState.avatar-rev);
+    property <bool> moving: root.anim.frames.length > 1 && root.anim.ms > 0 && Theme.live;
+    property <int> frame: root.moving ? mod(floor(animation-tick() / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
     width: size;
     height: size;
 
@@ -239,7 +243,7 @@ export component Avatar inherits Rectangle {
         if root.pic.width > 0: Image {
             width: parent.width;
             height: parent.height;
-            source: root.pic;
+            source: root.moving ? root.anim.frames[root.frame] : root.pic;
             image-fit: cover;
         }
     }

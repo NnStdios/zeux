@@ -1,0 +1,368 @@
+local mp        = require 'mp'
+local utils     = require 'mp.utils'
+local common    = require 'src.common'
+local stats     = require 'src.stats'
+local queue     = require 'src.queue'
+local state     = require 'src.state'
+local notify    = require 'src.notify'
+local theme     = require 'src.theme'
+local process   = require 'src.process'
+local ui_choice = require 'src.ui_choice'
+local tracks    = require 'src.tracks'
+local lang      = require 'src.lang'
+
+local M = {}
+
+local current_req = nil
+
+local platform    = common.get_platform()
+local can_suspend = platform ~= "windows"
+
+local stats_ov = mp.create_osd_overlay("ass-events")
+
+function M.cancel_render()
+    mp.set_osd_ass(0, 0, "")
+    mp.osd_message("", 0)
+
+    if queue.is_rendering and queue.active and current_req then
+        queue.active.cancelled = true
+        mp.abort_async_command(current_req)
+    else
+        notify.show(lang.t("render_no_active"), true, "warn")
+    end
+end
+
+function M.is_paused()
+    return queue.render_paused or queue.queue_paused
+end
+
+local function read_active_pid()
+    if not queue.active or not queue.active.pid_file then return nil end
+    local f = io.open(queue.active.pid_file, "r")
+    if not f then return nil end
+    local pid = tonumber(f:read("*l"))
+    f:close()
+    return pid
+end
+
+function M.toggle_pause()
+    if not queue.is_rendering or not queue.active then
+        queue.queue_paused = not queue.queue_paused
+        if queue.queue_paused then
+            notify.show(lang.t("queue_paused"), true)
+        else
+            notify.show(lang.t("queue_resumed"), true)
+            M.process_queue()
+        end
+        return
+    end
+
+    if not can_suspend then
+        queue.queue_paused = not queue.queue_paused
+        if queue.queue_paused then
+            notify.show(lang.t("queue_pausing"), true)
+        else
+            notify.show(lang.t("queue_resumed"), true)
+            M.process_queue()
+        end
+        return
+    end
+
+    if queue.render_paused then
+        if queue.active.paused_pid then
+            process.signal_pid(queue.active.paused_pid, "CONT")
+            queue.render_paused = false
+            queue.queue_paused  = false
+            queue.save()
+            notify.show(lang.t("render_resumed", { name = queue.active.final_name }), true)
+        else
+            notify.show(lang.t("render_cant_resume"), true, "error")
+        end
+        return
+    end
+
+    local pid = read_active_pid()
+    if not pid then
+        notify.show(lang.t("render_starting"), true, "warn")
+        return
+    end
+
+    process.signal_pid(pid, "STOP")
+    queue.active.paused_pid = pid
+    queue.render_paused     = true
+    queue.queue_paused      = true
+    queue.save()
+    notify.show(lang.t("render_paused", { name = queue.active.final_name }), true)
+end
+
+local function queue_job(job, on_complete)
+    table.insert(queue.jobs, job)
+    queue.total_jobs = queue.total_jobs + 1
+    common.save_history(state.path_history)
+    if queue.is_rendering then
+        notify.show(lang.t("queue_added", { name = job.final_name }), true)
+    elseif queue.queue_paused then
+        notify.show(lang.t("queue_added_paused", { name = job.final_name }), true)
+    end
+    M.process_queue()
+    queue.save()
+    if on_complete then on_complete() end
+end
+
+function M.process_queue()
+    if queue.is_rendering or queue.queue_paused or #queue.jobs == 0 then return end
+
+    queue.is_rendering    = true
+    queue.render_paused   = false
+    queue.current_job_num = queue.current_job_num + 1
+    queue.active          = table.remove(queue.jobs, 1)
+
+    local active_job = queue.active
+
+    local temp_dir      = os.getenv("TEMP") or os.getenv("TMP") or "/tmp"
+    local file_id       = tostring(math.floor(mp.get_time() * 1000))
+    local progress_file = utils.join_path(temp_dir, "tachytome_prog_" .. file_id .. ".log")
+    local pid_file      = utils.join_path(temp_dir, "tachytome_pid_" .. file_id .. ".log")
+    active_job.pid_file = pid_file
+
+    active_job.args[active_job.output_arg_index] = active_job.temp_file
+
+    table.insert(active_job.args, "-progress")
+    table.insert(active_job.args, progress_file)
+
+    local launch_args = active_job.args
+    if can_suspend then
+        launch_args = {"sh", "-c", 'echo $$ > "$1"; shift; exec "$@"', "tachytome", pid_file}
+        for _, v in ipairs(active_job.args) do table.insert(launch_args, v) end
+    end
+
+    local name_no_ext      = theme.escape(active_job.final_name:match("^(.*)%.[^%.]+$") or active_job.final_name)
+    local progress_overlay = mp.create_osd_overlay("ass-events")
+
+    local function get_queue_str()
+        return (queue.total_jobs > 1) and string.format("[%d/%d] ", queue.current_job_num, queue.total_jobs) or ""
+    end
+
+    progress_overlay.data = string.format("%s%s%s%s%s", theme.align(9), theme.f(true), theme.a("66"), get_queue_str(), lang.t("render_progress", { name = name_no_ext, percent = 0 }))
+    progress_overlay:update()
+
+    notify.show(lang.t("render_started", { name = active_job.final_name }), true)
+
+    local progress_timer = mp.add_periodic_timer(0.5, function()
+        local f = io.open(progress_file, "rb")
+        if f then
+            local size = f:seek("end")
+            if size and size > 0 then
+                local read_size = math.min(size, 2048)
+                f:seek("set", size - read_size)
+                local content = f:read("*all")
+
+                local percent = nil
+
+                -- out_time_us is the max dts over not-yet-finished muxer
+                -- streams: the stream-copied audio (source timestamps) races
+                -- ahead of the encoded video (zeroed timestamps), so it spikes
+                -- and then collapses once the audio finishes. frame= (muxed
+                -- video packets) is monotonic and time-base-independent, but
+                -- needs the output fps; out_time_us remains the fallback.
+                if active_job.total_frames then
+                    local frame = nil
+                    for fr in content:gmatch("frame=(%d+)") do frame = fr end
+                    if frame then percent = math.floor(tonumber(frame) / active_job.total_frames * 100) end
+                else
+                    local time_us = nil
+                    for t in content:gmatch("out_time_us=(%d+)") do time_us = t end
+                    if time_us then percent = math.floor((tonumber(time_us) / 1000000) / active_job.duration * 100) end
+                end
+
+                if percent then
+                    if percent > 99 then percent = 99 end
+                    if percent < 0 then percent = 0 end
+                    progress_overlay.data = string.format("%s%s%s%s%s", theme.align(9), theme.f(true), theme.a("66"), get_queue_str(), lang.t("render_progress", { name = name_no_ext, percent = percent }))
+                    progress_overlay:update()
+                end
+            end
+            f:close()
+        end
+    end)
+
+    local render_start_time = mp.get_time()
+
+    current_req = mp.command_native_async({
+        name = "subprocess",
+        args = launch_args,
+        playback_only = false,
+        capture_stdout = true,
+        capture_stderr = true
+    }, function(success, result, error)
+        local render_wall_time = mp.get_time() - render_start_time
+
+        if progress_timer then progress_timer:kill() end
+        if progress_overlay then progress_overlay:remove() end
+        os.remove(progress_file)
+        os.remove(pid_file)
+
+        local function reset_and_advance()
+            queue.is_rendering  = false
+            queue.render_paused = false
+            queue.active        = nil
+            current_req         = nil
+            if #queue.jobs == 0 then
+                queue.total_jobs      = 0
+                queue.current_job_num = 0
+            end
+            queue.save()
+            M.process_queue()
+        end
+
+        if active_job.cancelled then
+            queue.delete_temp_file(active_job.temp_file)
+            notify.show(lang.t("render_cancelled", { name = active_job.final_name }), true)
+            reset_and_advance()
+            return
+        end
+
+        local function finish_job()
+            local output_info = utils.file_info(active_job.output_file)
+            local output_size = output_info and output_info.size or 0
+
+            stats.update_stats(active_job.input_size, output_size, active_job.input_duration, active_job.duration, render_wall_time)
+            local msg_body, msg_osd_body, msg_width = stats.get_formatted_stats({
+                source_space    = active_job.input_size,
+                output_space    = output_size,
+                source_duration = active_job.input_duration,
+                output_duration = active_job.duration,
+                render_time     = render_wall_time
+            })
+
+            local msg_title = active_job.final_name
+            local pad_len   = math.max(0, msg_width - #msg_title)
+            local pad       = string.rep("\\h", pad_len)
+            local full_osd  = string.format("%s%s%s%s%s%s%s\\N\\N%s", theme.c("text_color"), theme.align(1), theme.f(false), theme.b(true), theme.escape(msg_title), pad, theme.b(false), msg_osd_body)
+
+            if active_job.show_stats_terminal then
+                notify.show("\n" .. msg_title .. "\n" .. msg_body .. "\n", false)
+            end
+            if active_job.show_stats_screen then
+                stats_ov.data = full_osd
+                stats_ov:update()
+                mp.add_timeout(active_job.stats_osd_time, function() stats_ov:remove() end)
+            end
+
+            reset_and_advance()
+        end
+
+        if result and result.status == 0 then
+            local renamed, rename_err = common.replace_file(active_job.temp_file, active_job.output_file)
+            if not renamed then
+                notify.show(lang.t("render_move_failed", { path = active_job.output_file }), true, "error")
+                mp.msg.error("Rename failed (" .. tostring(rename_err) .. "), rendered file kept at: " .. active_job.temp_file)
+                reset_and_advance()
+                return
+            end
+
+            if active_job.trash_source and active_job.trash_path and active_job.input_file ~= active_job.output_file then
+                common.trash_file(active_job.input_file, active_job.trash_path, function(t_success)
+                    if not t_success then notify.show(lang.t("trash_failed"), true, "warn") end
+                    finish_job()
+                end)
+            else
+                finish_job()
+            end
+        else
+            queue.delete_temp_file(active_job.temp_file)
+            local failed_rec     = queue.item_from_job(active_job, "failed")
+            failed_rec.temp_file = nil
+            failed_rec.pid_file  = nil
+            table.insert(queue.failed, failed_rec)
+            notify.show(lang.t("render_failed", { name = active_job.final_name }), true, "error")
+            print(result and result.stderr or error)
+            reset_and_advance()
+        end
+    end)
+
+    queue.save()
+end
+
+local function verify_and_queue(job, file_path, on_complete)
+    if not queue.is_path_in_use(file_path) then
+        queue_job(job, on_complete)
+        return
+    end
+
+    ui_choice.show_exists(job.final_name, function()
+        if job.rename_callback then
+            job.rename_callback(function()
+                local new_output = common.resolve_absolute_path(state.custom_output_name, state.opts, tracks.container())
+                local _, fname   = utils.split_path(new_output)
+
+                job.final_name                 = fname
+                job.output_file                = new_output
+                job.args[job.output_arg_index] = new_output
+                job.temp_file                  = queue.temp_path_for(new_output, job.temp_id)
+
+                verify_and_queue(job, new_output, on_complete)
+            end)
+        end
+    end, function()
+        queue_job(job, on_complete)
+    end, function()
+        if on_complete then on_complete() end
+    end)
+end
+
+function M.start(opts)
+    local input_file = mp.get_property("path")
+    if not input_file then
+        notify.show(lang.t("no_video"), true, "error")
+        if opts.on_complete then opts.on_complete() end
+        return
+    end
+    local seek_in = opts.lossless_cut and common.resolve_mark_in(opts.mark_in, true, input_file) or opts.mark_in
+    if opts.mark_out <= seek_in then
+        local msg = lang.t("render_invalid_marks", { mark_in = common.format_time(seek_in), mark_out = common.format_time(opts.mark_out) })
+        notify.show(msg, true, "warn")
+        if opts.on_complete then opts.on_complete() end
+        return
+    end
+
+    local output_file                 = opts.final_output_path
+    local target_dir, target_name_ext = utils.split_path(output_file)
+    local final_name                  = target_name_ext
+    common.ensure_dir(target_dir)
+
+    local job = queue.build_job({
+        input_file          = input_file,
+        output_file         = output_file,
+        final_name          = final_name,
+        start_time          = opts.mark_in,
+        end_time            = opts.mark_out,
+        input_duration      = opts.input_duration,
+        video_encoder       = opts.video_encoder,
+        quality             = opts.quality,
+        preset              = opts.preset,
+        fps_override        = opts.fps_override,
+        keyframe_interval   = opts.keyframe_interval,
+        effects             = opts.effects,
+        lossless_cut        = opts.lossless_cut,
+        accurate_cut        = opts.accurate_cut,
+        audio_encoder       = opts.audio_encoder,
+        audio_bitrate       = opts.audio_bitrate,
+        combine_audio       = opts.combine_audio,
+        combined_audio_name = opts.combined_audio_name,
+        combined_audio_only = opts.combined_audio_only,
+        audio_tracks        = opts.audio_tracks,
+        video_tracks        = opts.video_tracks,
+        trash_source        = opts.trash_source,
+        trash_path          = opts.trash_path,
+        space_replacement   = opts.space_replacement,
+        show_stats_screen   = opts.show_stats_screen,
+        show_stats_terminal = opts.show_stats_terminal,
+        stats_osd_time      = opts.stats_osd_time,
+        rename_callback     = opts.rename_callback
+    })
+
+    verify_and_queue(job, output_file, opts.on_complete)
+end
+
+return M

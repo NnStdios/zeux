@@ -188,6 +188,8 @@ export global Theme {
     // Typography
     in-out property <string> font-family: "Segoe UI";
     in-out property <string> mono-family: "Cascadia Mono";
+    // colour emoji, so reactions and pickers never fall back to a plain font's outline ones
+    in-out property <string> emoji-family: "Segoe UI Emoji";
     in-out property <length> font-size: 16px;
     out property <length> fs-xs: font-size * 0.78;
     out property <length> fs-sm: font-size * 0.88;

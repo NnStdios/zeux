@@ -32,6 +32,12 @@ export struct Workspace {
 }
 
 // a server's small picture in a closed folder's tile
+// a moving profile picture: its frames, each shown `ms`
+export struct AvatarAnim {
+    frames: [image],
+    ms: int,
+}
+
 export struct MiniIcon {
     avatar: string,
     initials: string,
@@ -163,6 +169,20 @@ export struct Message {
     file-size: string,
     zeux-cloud: bool,
     reactions: [Reaction],
+    // you sent it (Delete in its menu)
+    own: bool,
+    // a cloud share link's card: "" none | ask | loading | ready | failed
+    cloud-state: string,
+    cloud-name: string,
+    // "Video · 3.4 MB · OpenCloud on cloud.example.com", or why it couldn't be looked up
+    cloud-meta: string,
+    // video | audio | image | folder | file
+    cloud-kind: string,
+    cloud-image: image,
+    has-cloud-image: bool,
+    cloud-image-h: length,
+    // where the file streams from
+    cloud-file: string,
     hit: bool,            // matches the chat search
 }
 
@@ -268,6 +288,7 @@ export struct Account {
     status: string,       // connected | connecting | offline
     note: string,
     in-profile: bool,
+    avatar: string,       // its picture (AppState.avatar-of)
 }
 
 export struct Profile {
@@ -840,6 +861,11 @@ export global AppState {
     in-out property <bool> titlebar-drag: true;
     // a preview card under messages with a link (the homeserver fetches it)
     in-out property <bool> link-previews: true;
+    // cloud share links (Nextcloud, OpenCloud, ownCloud): 0 plain links, 1 looked up when
+    // clicked, 2 at once (the cloud server sees your address either way)
+    in-out property <int> cloud-links: 1;
+    callback cloud-load(int);
+    callback cloud-play(int);
     // the last message under each chat's name in the sidebar
     in-out property <bool> chat-previews: true;
     // what attachments become before they're sent (the defaults; each file can change it)
@@ -854,6 +880,14 @@ export global AppState {
     in-out property <int> player-volume: 100;
     in-out property <bool> player-mute;
     in-out property <bool> mpv-config;
+    // the user's mpv config folders that were found (paths, and what each one is), and the
+    // one in use ("": mpv's own pick)
+    in-out property <[string]> mpv-config-dirs;
+    in-out property <[string]> mpv-config-labels;
+    in-out property <string> mpv-config-dir;
+    // the bundled Tachytome (clip cutting) and its version
+    in-out property <bool> mpv-tachytome: true;
+    in-out property <string> tachytome-version;
     in-out property <bool> has-libmpv;
     // the player (src/player.rs): mpv's picture and what it's doing
     in-out property <bool> show-player;
@@ -880,6 +914,8 @@ export global AppState {
     // a profile picture or server icon by its address ("account\u{1f}mxc://…"); empty until
     // fetched. `rev` goes up as pictures arrive, so every avatar looks again.
     pure callback avatar-of(string, int) -> image;
+    // its frames, when it moves
+    pure callback avatar-anim(string, int) -> AvatarAnim;
     // the same picture cut to a rail icon's shape: key, rev, radius / size, rounding power
     pure callback icon-shape(string, int, float, float) -> image;
     in-out property <int> avatar-rev;
@@ -888,6 +924,8 @@ export global AppState {
     callback player-key(string, bool, bool, bool) -> bool;
     // the mouse over the picture (fractions), for the user's on-screen controller
     callback player-mouse(float, float, string);
+    // shows this cursor now, before the mouse moves (a press changes it without a move)
+    callback cursor-now(string);
     callback player-resized(float, float);
 
     // ---- cursor and settings sharing ----

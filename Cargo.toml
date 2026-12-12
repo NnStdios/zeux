@@ -35,6 +35,8 @@ regex = "1"
 zeux-core = { path = "crates/zeux-core" }
 zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
+# Cloud share links in messages (Nextcloud, OpenCloud, ownCloud).
+zeux-cloud = { path = "crates/zeux-cloud" }
 # The voice engine, for its device list, microphone level (settings) and nothing else.
 zeux-voice = { path = "crates/zeux-voice" }
 # Native open / save dialogs (room keys, recovery key, Mumble certificate).
@@ -95,3 +97,15 @@ inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
+
+# The workspace's own protocol crates build at a lower level in fastrel: most of their code is
+# matrix-sdk's generics, compiled again with every change to them, and none of it is the hot
+# path (that's the UI and the voice engine). Release keeps 3.
+[profile.fastrel.package.zeux-matrix]
+opt-level = 1
+[profile.fastrel.package.zeux-mumble]
+opt-level = 1
+[profile.fastrel.package.zeux-core]
+opt-level = 1
+[profile.fastrel.package.zeux-cloud]
+opt-level = 1

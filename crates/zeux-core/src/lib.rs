@@ -293,7 +293,8 @@ pub enum Event {
     /// the size the timeline shows). `None`: it couldn't be had (`error` says why).
     Media { account: String, event: String, full: bool, picture: Option<media::Picture>, animation: Option<media::Animation>, error: String },
     /// A picture asked for with `AccountCommand::Avatar` (`None`: there's none to be had).
-    Avatar { account: String, url: String, picture: Option<media::Picture> },
+    /// `animation`: its frames, when it moves (a GIF or animated WebP).
+    Avatar { account: String, url: String, picture: Option<media::Picture>, animation: Option<media::Animation> },
     /// An attachment was saved to a file or opened (or that failed).
     Saved { account: String, text: String, path: String, then: AfterSave },
     /// A link's preview (`None`: the page has none).
@@ -422,6 +423,8 @@ pub enum AccountCommand {
     /// You're typing in a room (true, again every few seconds while you are) or stopped.
     Typing { room: String, typing: bool },
     React { room: String, event: String, key: String },
+    /// Delete a message (yours, or anyone's where you moderate).
+    Redact { room: String, event: String },
     LoadOlder { room: String },
     /// Mumble: move into a channel.
     Join { channel: String },

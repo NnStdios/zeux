@@ -1467,7 +1467,7 @@ async fn session(
                             }
                         }
                     }
-                    AccountCommand::React { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
+                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Media { .. }
                     | AccountCommand::Avatar { .. }
                     | AccountCommand::SaveMedia { .. }

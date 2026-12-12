@@ -94,6 +94,7 @@ export component AccountDialog inherits Glass {
             Avatar {
                 size: 40px;
                 initials: a.initials;
+                url: a.avatar;
                 tone: a.color;
                 protocol: a.protocol;
                 ring: Theme.popup;
@@ -241,6 +242,7 @@ export component AccountDialog inherits Glass {
                         spacing: 4px;
                         Text {
                             text: e;
+                            font-family: Theme.emoji-family;
                             font-size: 30px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -254,6 +256,7 @@ export component AccountDialog inherits Glass {
                     for e in AppState.e2ee-emoji-names: Text {
                         width: 70px;
                         text: e;
+                        font-family: Theme.emoji-family;
                         color: Theme.text-muted;
                         font-size: Theme.fs-xs;
                         horizontal-alignment: center;

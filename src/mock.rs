@@ -775,6 +775,7 @@ fn acc(protocol: &str, handle: &str, server: &str, color: u32, status: &str, not
         status: s(status),
         note: s(note),
         in_profile: true,
+        ..Default::default()
     }
 }
 

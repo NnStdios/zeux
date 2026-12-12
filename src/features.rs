@@ -659,29 +659,36 @@ fn page_move(app: &App, ui: &AppWindow, d: i32) {
     s.set_page_cursor(items[next]);
 }
 
-fn page_open(app: &mut App, ui: &AppWindow) {
+fn page_open(_app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     let c = s.get_page_cursor();
     if c < 0 {
         return;
     }
-    if s.get_active_kind() == "home" {
+    // these handlers take the app themselves: run them once this one has let go of it
+    let open: Box<dyn FnOnce(&AppState)> = if s.get_active_kind() == "home" {
         if s.get_home_page() == "friends" {
-            if let Some(f) = s.get_friends().row_data(c as usize) {
-                s.invoke_open_dm(f.dm);
+            match s.get_friends().row_data(c as usize) {
+                Some(f) => Box::new(move |s| s.invoke_open_dm(f.dm)),
+                None => return,
             }
         } else if c >= 2000 {
-            s.invoke_join_live(c - 2000);
+            Box::new(move |s| s.invoke_join_live(c - 2000))
         } else if c >= 1000 {
-            s.invoke_open_favorite(c - 1000);
+            Box::new(move |s| s.invoke_open_favorite(c - 1000))
         } else {
-            s.invoke_open_inbox(c);
+            Box::new(move |s| s.invoke_open_inbox(c))
         }
     } else if let Some(r) = s.get_server_rooms().row_data(c as usize) {
-        s.invoke_open_room_card(r.index);
-    }
+        Box::new(move |s| s.invoke_open_room_card(r.index))
+    } else {
+        return;
+    };
     s.set_page_cursor(-1);
-    pane_move(app, ui, "composer");
+    later(move |s| {
+        open(s);
+        s.invoke_pane_move("composer".into());
+    });
 }
 
 fn side_move(app: &App, ui: &AppWindow, d: i32) {
@@ -1496,6 +1503,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.filters = app.x.filters.clone();
     p.accounts_shown = app.x.accounts_shown.clone();
     p.link_previews = s.get_link_previews();
+    p.cloud_links = s.get_cloud_links();
     p.chat_previews = s.get_chat_previews();
     p.presence = s.get_presence_state().to_string();
     p.status_msg = s.get_status_msg().to_string();
@@ -1515,6 +1523,8 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.player_mute = s.get_player_mute();
     p.player_mode = s.get_player_mode();
     p.mpv_config = s.get_mpv_config();
+    p.mpv_config_dir = s.get_mpv_config_dir().to_string();
+    p.mpv_tachytome = s.get_mpv_tachytome();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1624,6 +1634,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         material::set_custom_frame(ui.window(), !p.system_titlebar);
         s.set_titlebar_drag(p.titlebar_drag);
         s.set_link_previews(p.link_previews);
+        s.set_cloud_links(p.cloud_links);
         s.set_chat_previews(p.chat_previews);
         s.set_presence_state(p.presence.clone().into());
         s.set_status_msg(p.status_msg.clone().into());
@@ -1645,6 +1656,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_player_mute(p.player_mute);
         s.set_player_mode(p.player_mode);
         s.set_mpv_config(p.mpv_config);
+        s.set_mpv_config_dir(p.mpv_config_dir.clone().into());
+        s.set_mpv_tachytome(p.mpv_tachytome);
+        crate::player::list_config_dirs(ui);
         app.x.filters = p.filters.clone();
         app.x.accounts_shown = p.accounts_shown.clone();
         refresh_workspaces(app, ui);

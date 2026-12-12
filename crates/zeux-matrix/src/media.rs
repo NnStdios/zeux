@@ -282,20 +282,28 @@ pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) ->
 }
 
 /// A profile picture or room icon, small: the server's square thumbnail, else the file.
-pub async fn avatar(client: &Client, url: &str) -> Option<Picture> {
+/// A small picture, and its frames when it moves (servers that know animated thumbnails send
+/// a GIF or WebP for an animated one).
+pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::Animation>) {
     let uri = matrix_sdk::ruma::OwnedMxcUri::from(url);
     if !uri.is_valid() {
-        return None;
+        return (None, None);
     }
     let src = MediaSource::Plain(uri);
-    let thumb = MediaThumbnailSettings::with_method(matrix_sdk::ruma::media::Method::Crop, UInt::from(96u32), UInt::from(96u32));
+    let mut thumb = MediaThumbnailSettings::with_method(matrix_sdk::ruma::media::Method::Crop, UInt::from(96u32), UInt::from(96u32));
+    thumb.animated = true;
     for format in [MediaFormat::Thumbnail(thumb), MediaFormat::File] {
         let Ok(bytes) = client.media().get_media_content(&MediaRequestParameters { source: src.clone(), format }, true).await else { continue };
-        if let Ok(Ok(p)) = tokio::task::spawn_blocking(move || zm::decode(&bytes, 128)).await {
-            return Some(p);
+        let r = tokio::task::spawn_blocking(move || {
+            let anim = zm::decode_animation(&bytes, 128).filter(|a| a.frames.len() > 1);
+            (zm::decode(&bytes, 128), anim)
+        })
+        .await;
+        if let Ok((Ok(p), anim)) = r {
+            return (Some(p), anim);
         }
     }
-    None
+    (None, None)
 }
 
 /// Downloads the attachment (decrypted) to `path`.

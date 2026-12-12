@@ -379,6 +379,7 @@ component AccountsPage inherits VerticalLayout {
                         size: 38px;
                         y: (parent.height - self.height) / 2;
                         initials: a.initials;
+                        url: a.avatar;
                         tone: a.color;
                         protocol: a.protocol;
                         ring: Theme.popup;
@@ -450,6 +451,20 @@ component AccountsPage inherits VerticalLayout {
                     }
                 }
             }
+            Divider { }
+            SettingRow {
+                title: "Cloud share links";
+                desc: (AppState.cloud-links == 0 ? "Plain links." : AppState.cloud-links == 1 ? "A card under the link; it shows the file (name, size, picture, Play) when you click it."
+                    : "The file shows at once.") + " Nextcloud, OpenCloud and ownCloud. Zeux asks the cloud server itself, so it sees your IP address.";
+                off-default: AppState.cloud-links != 1;
+                reset => { AppState.cloud-links = 1; AppState.caret-changed(); }
+                Options {
+                    options: ["0", "1", "2"];
+                    labels: ["Off", "On click", "Always"];
+                    value: AppState.cloud-links == 0 ? "0" : AppState.cloud-links == 1 ? "1" : "2";
+                    picked(v) => { AppState.cloud-links = v.to-float(); AppState.caret-changed(); }
+                }
+            }
         }
     }
     Card {
@@ -483,6 +498,13 @@ component AccountsPage inherits VerticalLayout {
                     placeholder: "What are you up to?";
                     text: AppState.status-msg;
                     accepted(t) => { AppState.status-msg = t; AppState.privacy-changed(); }
+                    // leaving the field sets it too, like Enter
+                    changed focused => {
+                        if (!self.focused && self.text != AppState.status-msg) {
+                            AppState.status-msg = self.text;
+                            AppState.privacy-changed();
+                        }
+                    }
                 }
             }
             Divider { }
@@ -589,6 +611,34 @@ component AccountsPage inherits VerticalLayout {
                     checked: AppState.mpv-config;
                     toggled(on) => {
                         AppState.mpv-config = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+            // more than one of the user's mpv folders was found (system, Flatpak, mpv.net…)
+            if AppState.mpv-config && AppState.mpv-config-dirs.length > 2: SettingRow {
+                title: "Which mpv config";
+                desc: AppState.mpv-config-dir == "" ? "mpv picks the usual one (yours, else the system's)." : AppState.mpv-config-dir;
+                off-default: AppState.mpv-config-dir != "";
+                reset => { AppState.mpv-config-dir = ""; AppState.caret-changed(); }
+                Options {
+                    options: AppState.mpv-config-dirs;
+                    labels: AppState.mpv-config-labels;
+                    value: AppState.mpv-config-dir;
+                    picked(v) => { AppState.mpv-config-dir = v; AppState.caret-changed(); }
+                }
+            }
+            SettingRow {
+                title: "Tachytome";
+                desc: "Cut clips in the player (Tachytome " + AppState.tachytome-version + ", built in; needs ffmpeg). Your own config's copy wins when it has one.";
+                off-default: !AppState.mpv-tachytome;
+                reset => { AppState.mpv-tachytome = true; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: AppState.has-libmpv;
+                    checked: AppState.mpv-tachytome;
+                    toggled(on) => {
+                        AppState.mpv-tachytome = on;
                         AppState.caret-changed();
                     }
                 }
@@ -3124,6 +3174,10 @@ export component SettingsView inherits Glass {
     // a text field let go of the keyboard (Esc): the window's keys take it back
     callback leave-field();
     clip: true;
+    // a click on nothing in particular lets go of a text field (it keeps what was typed)
+    TouchArea {
+        clicked => { root.leave-field(); }
+    }
     HorizontalLayout {
         Rectangle {
             width: 250px;
@@ -3139,6 +3193,7 @@ export component SettingsView inherits Glass {
                     Avatar {
                         size: 40px;
                         initials: AppState.me-initials;
+                        url: AppState.me-avatar;
                         tone: AppState.me-color;
                         status: AppState.me-status;
                         ring: Theme.popup;

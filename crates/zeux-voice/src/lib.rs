@@ -9,7 +9,8 @@
 //!   late packets don't click); lost frames are concealed by Opus. The output callback mixes
 //!   whatever the buffers hold.
 //!
-//! Devices: WASAPI on Windows. Elsewhere [`Engine::start`] says voice isn't available yet.
+//! Devices: WASAPI on Windows; elsewhere PulseAudio's simple API, loaded at run time, which
+//! PipeWire also serves (pipewire-pulse).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -260,7 +261,6 @@ impl Engine {
 }
 
 /// Fills `out` (mono, at the device rate) from every speaker's buffer.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn mix(shared: &Shared, out: &mut [f32]) {
     out.iter_mut().for_each(|x| *x = 0.0);
     if shared.deafened.load(Ordering::Relaxed) {
@@ -481,11 +481,164 @@ mod devices {
 #[cfg(not(windows))]
 mod devices {
     use super::*;
-    pub fn names() -> (Vec<String>, Vec<String>) {
-        (Vec::new(), Vec::new())
+    use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+    #[repr(C)]
+    struct SampleSpec {
+        format: c_int,
+        rate: u32,
+        channels: u8,
     }
-    pub fn run(_: Arc<Shared>, _: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
-        let _ = ready.send(Err("voice isn't available on this system yet".into()));
+    #[repr(C)]
+    struct BufferAttr {
+        maxlength: u32,
+        tlength: u32,
+        prebuf: u32,
+        minreq: u32,
+        fragsize: u32,
+    }
+    const PLAYBACK: c_int = 1;
+    const RECORD: c_int = 2;
+    const FLOAT32LE: c_int = 5;
+    /// 10 ms of mono 48 kHz float samples.
+    const CHUNK: usize = 480;
+
+    type New = unsafe extern "C" fn(*const c_char, *const c_char, c_int, *const c_char, *const c_char, *const SampleSpec, *const c_void, *const BufferAttr, *mut c_int) -> *mut c_void;
+    type Io = unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_int) -> c_int;
+    type Free = unsafe extern "C" fn(*mut c_void);
+    type StrError = unsafe extern "C" fn(c_int) -> *const c_char;
+
+    struct Lib {
+        new: New,
+        read: Io,
+        write: Io,
+        free: Free,
+        strerror: Option<StrError>,
+        _simple: libloading::Library,
+        _pulse: Option<libloading::Library>,
+    }
+
+    fn load() -> Result<Lib, String> {
+        unsafe {
+            let simple = libloading::Library::new("libpulse-simple.so.0")
+                .or_else(|_| libloading::Library::new("libpulse-simple.so"))
+                .map_err(|_| "voice needs PulseAudio or PipeWire (libpulse-simple.so.0 wasn't found)".to_string())?;
+            let pulse = libloading::Library::new("libpulse.so.0").ok();
+            let new = *simple.get::<New>(b"pa_simple_new\0").map_err(|e| e.to_string())?;
+            let read = *simple.get::<Io>(b"pa_simple_read\0").map_err(|e| e.to_string())?;
+            let write = *simple.get::<Io>(b"pa_simple_write\0").map_err(|e| e.to_string())?;
+            let free = *simple.get::<Free>(b"pa_simple_free\0").map_err(|e| e.to_string())?;
+            let strerror = pulse.as_ref().and_then(|p| p.get::<StrError>(b"pa_strerror\0").ok().map(|f| *f));
+            Ok(Lib { new, read, write, free, strerror, _simple: simple, _pulse: pulse })
+        }
+    }
+
+    impl Lib {
+        fn error(&self, code: c_int) -> String {
+            match self.strerror {
+                Some(f) => unsafe {
+                    let p = f(code);
+                    if p.is_null() { format!("error {code}") } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+                },
+                None => format!("error {code}"),
+            }
+        }
+        fn open(&self, dir: c_int, dev: &Option<String>, what: &str) -> Result<Stream<'_>, String> {
+            let spec = SampleSpec { format: FLOAT32LE, rate: RATE, channels: 1 };
+            let bytes = (CHUNK * 4) as u32;
+            // short buffers: 20 ms to the server when recording, about 40 ms queued when playing
+            let attr = if dir == RECORD {
+                BufferAttr { maxlength: u32::MAX, tlength: u32::MAX, prebuf: u32::MAX, minreq: u32::MAX, fragsize: bytes * 2 }
+            } else {
+                BufferAttr { maxlength: u32::MAX, tlength: bytes * 4, prebuf: u32::MAX, minreq: bytes, fragsize: u32::MAX }
+            };
+            let app = CString::new("Zeux").unwrap();
+            let name = CString::new(if dir == RECORD { "Voice (microphone)" } else { "Voice" }).unwrap();
+            let dev = dev.as_ref().and_then(|d| CString::new(d.as_str()).ok());
+            let mut err: c_int = 0;
+            let p = unsafe {
+                (self.new)(std::ptr::null(), app.as_ptr(), dir, dev.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()), name.as_ptr(), &spec, std::ptr::null(), &attr, &mut err)
+            };
+            if p.is_null() { Err(format!("{what}: {}", self.error(err))) } else { Ok(Stream { lib: self, p }) }
+        }
+    }
+
+    struct Stream<'a> {
+        lib: &'a Lib,
+        p: *mut c_void,
+    }
+    impl Stream<'_> {
+        fn read(&self, buf: &mut [f32]) -> bool {
+            let mut err = 0;
+            unsafe { (self.lib.read)(self.p, buf.as_mut_ptr() as *mut c_void, buf.len() * 4, &mut err) >= 0 }
+        }
+        fn write(&self, buf: &[f32]) -> bool {
+            let mut err = 0;
+            unsafe { (self.lib.write)(self.p, buf.as_ptr() as *mut c_void, buf.len() * 4, &mut err) >= 0 }
+        }
+    }
+    impl Drop for Stream<'_> {
+        fn drop(&mut self) {
+            unsafe { (self.lib.free)(self.p) }
+        }
+    }
+    // each stream is used by one thread at a time
+    unsafe impl Send for Stream<'_> {}
+
+    /// Device names from `pactl`, when it's installed; otherwise only the default is offered.
+    fn pactl(kind: &str) -> Vec<String> {
+        let Ok(out) = std::process::Command::new("pactl").args(["list", "short", kind]).output() else { return Vec::new() };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.split('\t').nth(1).map(str::to_string))
+            .filter(|n| !n.ends_with(".monitor"))
+            .collect()
+    }
+
+    pub fn names() -> (Vec<String>, Vec<String>) {
+        (pactl("sources"), pactl("sinks"))
+    }
+
+    pub fn run(shared: Arc<Shared>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
+        let lib = match load() {
+            Ok(l) => l,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        let settings = shared.settings.lock().unwrap().clone();
+        let streams = lib.open(RECORD, &settings.input, "microphone").and_then(|i| lib.open(PLAYBACK, &settings.output, "speakers").map(|o| (i, o)));
+        let (mic, out) = match streams {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        // the server converts to and from the devices' own rate
+        shared.out_rate.store(RATE, Ordering::Relaxed);
+        let _ = ready.send(Ok(RATE));
+        std::thread::scope(|sc| {
+            let sh = shared.clone();
+            sc.spawn(move || {
+                let mut buf = vec![0f32; CHUNK];
+                while !sh.stop.load(Ordering::Relaxed) {
+                    mix(&sh, &mut buf);
+                    // blocks until the server has room, which paces this loop
+                    if !out.write(&buf) {
+                        break;
+                    }
+                }
+            });
+            let mut buf = vec![0f32; CHUNK];
+            while !shared.stop.load(Ordering::Relaxed) {
+                if !mic.read(&mut buf) || tx.send(buf.clone()).is_err() {
+                    break;
+                }
+            }
+        });
+        drop(tx);
     }
 }
 

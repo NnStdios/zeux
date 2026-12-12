@@ -264,7 +264,7 @@ fn refresh(ui: &AppWindow) {
     if kind == Kind::Xray && holes.len() > 1 {
         if let Ok(base) = &shot {
             let (w, h) = (t.get_win_w(), t.get_win_h());
-            t.set_shot_base(Image::from_rgba8(base.clone()));
+            t.set_shot_base(Image::from_rgba8_premultiplied(base.clone()));
             t.set_shot_width(base.width() as f32 / ui.window().scale_factor());
             t.set_shot_height(base.height() as f32 / ui.window().scale_factor());
             t.set_base_pieces(model(w, h, &holes[..holes.len() - 1], t.get_rounding_power()));
@@ -280,6 +280,17 @@ fn refresh(ui: &AppWindow) {
     }
     t.set_capture_shell(false);
     t.set_xray_layered(layered);
+    // testing: the raw snapshot as a PNG, to look at its pixels
+    if let (Ok(px), Some(path)) = (&shot, std::env::var_os("ZEUX_SHOTDUMP")) {
+        if let Ok(f) = std::fs::File::create(path) {
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(f), px.width(), px.height());
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            if let Ok(mut w) = enc.write_header() {
+                let _ = w.write_image_data(px.as_bytes());
+            }
+        }
+    }
     match shot {
         Ok(px) => {
             SHOT.with(|s| *s.borrow_mut() = Some(Shot { px, scale: ui.window().scale_factor(), kind }));
@@ -306,7 +317,8 @@ fn show(ui: &AppWindow) {
         match shot.kind {
             Kind::Xray => {
                 t.set_backdrop_on(false);
-                t.set_shot(Image::from_rgba8(shot.px.clone()));
+                // the snapshot is premultiplied: read as plain RGBA its faint white edges turn dark
+                t.set_shot(Image::from_rgba8_premultiplied(shot.px.clone()));
                 t.set_shot_width(w);
                 t.set_shot_height(h);
                 t.set_shot_on(true);
@@ -315,7 +327,7 @@ fn show(ui: &AppWindow) {
                 let radius = t.get_popup_blur();
                 let passes = t.get_popup_blur_passes().clamp(1, 12) as usize;
                 t.set_shot_on(false);
-                t.set_backdrop(Image::from_rgba8(blur(&shot.px, radius * shot.scale, passes)));
+                t.set_backdrop(Image::from_rgba8_premultiplied(blur(&shot.px, radius * shot.scale, passes)));
                 t.set_backdrop_width(w);
                 t.set_backdrop_height(h);
                 t.set_backdrop_on(true);

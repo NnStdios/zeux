@@ -147,6 +147,148 @@ struct Pics {
     asked_links: HashSet<String>,
     /// Settings → link previews
     links_on: bool,
+    /// cloud share links: what each one points at
+    clouds: HashMap<String, Cloud>,
+    /// Settings → cloud links: 0 off, 1 when clicked, 2 at once
+    cloud_mode: i32,
+}
+
+enum Cloud {
+    Loading,
+    Ready { name: SharedString, meta: SharedString, kind: &'static str, file: SharedString, image: Option<(Image, f32)> },
+    Failed(SharedString),
+}
+
+/// Fills in a message's cloud share card: one to load, loading, what the link points at.
+fn fill_cloud(x: &mut Message, pics: &Pics) {
+    x.cloud_state = "".into();
+    if pics.cloud_mode == 0 || x.embed_url.is_empty() || zeux_cloud::parse_link(&x.embed_url).is_none() {
+        return;
+    }
+    match pics.clouds.get(x.embed_url.as_str()) {
+        None => x.cloud_state = "ask".into(),
+        Some(Cloud::Loading) => x.cloud_state = "loading".into(),
+        Some(Cloud::Failed(e)) => {
+            x.cloud_state = "failed".into();
+            x.cloud_meta = e.clone();
+        }
+        Some(Cloud::Ready { name, meta, kind, file, image }) => {
+            x.cloud_state = "ready".into();
+            x.cloud_name = name.clone();
+            x.cloud_meta = meta.clone();
+            x.cloud_kind = (*kind).into();
+            x.cloud_file = file.clone();
+            x.has_cloud_image = image.is_some();
+            if let Some((img, h)) = image {
+                x.cloud_image = img.clone();
+                x.cloud_image_h = *h;
+            }
+        }
+    }
+}
+
+/// Looks a cloud share link up (the cloud server sees this computer's address).
+fn cloud_start(url: &str) {
+    let fresh = with_net(|n| !matches!(n.pics.clouds.get(url), Some(Cloud::Loading | Cloud::Ready { .. }))).unwrap_or(false);
+    if !fresh {
+        return;
+    }
+    with_net(|n| n.pics.clouds.insert(url.to_string(), Cloud::Loading));
+    let url = url.to_string();
+    zeux_cloud::spawn(url.clone(), move |r| {
+        let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r));
+    });
+}
+
+fn cloud_in(url: &str, r: Result<zeux_cloud::Share, String>) {
+    let c = match r {
+        Ok(s) => {
+            let kind = if s.folder {
+                "folder"
+            } else if s.mime.starts_with("video/") {
+                "video"
+            } else if s.mime.starts_with("audio/") {
+                "audio"
+            } else if s.mime.starts_with("image/") {
+                "image"
+            } else {
+                "file"
+            };
+            let what = match kind {
+                "folder" => format!("Folder · {} item{}", s.items, if s.items == 1 { "" } else { "s" }),
+                "video" => "Video".into(),
+                "audio" => "Audio".into(),
+                "image" => "Picture".into(),
+                _ => "File".into(),
+            };
+            let size = if s.size > 0 { format!(" · {}", size_text(s.size)) } else { String::new() };
+            Cloud::Ready {
+                name: s.name.into(),
+                meta: format!("{what}{size} · {} on {}", s.product, s.host).into(),
+                kind,
+                file: s.file_url.into(),
+                image: s.picture.as_ref().filter(|p| p.width >= 32 && p.height >= 32).map(|p| (to_image(p), (432.0 * p.height as f32 / p.width as f32).min(260.0))),
+            }
+        }
+        Err(e) => Cloud::Failed(format!("Couldn't look it up: {e}").into()),
+    };
+    with_net(|n| {
+        n.pics.clouds.insert(url.to_string(), c);
+        let fill = |m: &mut Message| {
+            if m.embed_url.as_str() == url {
+                fill_cloud(m, &n.pics);
+            }
+        };
+        for v in n.msgs.values_mut() {
+            v.iter_mut().for_each(fill);
+        }
+    });
+    APP.with(|a| {
+        let Ok(mut a) = a.try_borrow_mut() else { return };
+        let Some(app) = a.as_mut() else { return };
+        with_net(|n| {
+            for i in 0..app.messages.row_count() {
+                let Some(mut m) = app.messages.row_data(i) else { continue };
+                if m.embed_url.as_str() == url {
+                    fill_cloud(&mut m, &n.pics);
+                    app.messages.set_row_data(i, m);
+                }
+            }
+        });
+        for w in app.profiles[0].workspaces.iter_mut() {
+            for sd in w.servers.iter_mut() {
+                for ch in sd.channels.iter_mut() {
+                    with_net(|n| ch.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill_cloud(m, &n.pics)));
+                }
+            }
+        }
+        for d in app.profiles[0].dms.iter_mut() {
+            with_net(|n| d.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill_cloud(m, &n.pics)));
+        }
+    });
+}
+
+/// The card's "Show what it is": looks the link of message `mi` up.
+pub fn cloud_load(app: &mut App, mi: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    cloud_start(&m.embed_url);
+    with_net(|n| {
+        for i in 0..app.messages.row_count() {
+            let Some(mut r) = app.messages.row_data(i) else { continue };
+            if r.embed_url == m.embed_url {
+                fill_cloud(&mut r, &n.pics);
+                app.messages.set_row_data(i, r);
+            }
+        }
+    });
+}
+
+/// The card's Play: streams the shared file in the player.
+pub fn cloud_play(app: &mut App, ui: &AppWindow, mi: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    if m.cloud_file.is_empty() || !crate::player::play_url(ui, &m.cloud_file, "", &m.cloud_name, mi as i32) {
+        open_link(&m.embed_url);
+    }
 }
 
 struct Preview {
@@ -213,6 +355,8 @@ impl Pics {
 #[derive(Default)]
 struct Avatars {
     pics: HashMap<String, Image>,
+    /// The ones that move: their frames.
+    anims: HashMap<String, AvatarAnim>,
     asked: HashSet<String>,
     queue: Vec<String>,
     flushing: bool,
@@ -320,11 +464,20 @@ fn flush_avatars() {
     }
 }
 
-fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::media::Picture>) {
+/// An avatar's frames, when it moves (none: it doesn't, or isn't here yet).
+pub fn avatar_anim(key: &str) -> AvatarAnim {
+    AVATARS.with(|a| a.try_borrow().ok().and_then(|a| a.anims.get(key).cloned())).unwrap_or_default()
+}
+
+fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::media::Picture>, animation: Option<core::media::Animation>) {
     let Some(p) = picture else { return };
     let key = avatar_key(account, url).to_string();
     let bump = AVATARS.with(|a| {
         let mut a = a.borrow_mut();
+        if let Some(an) = animation {
+            let frames: Vec<Image> = an.frames.iter().map(to_image).collect();
+            a.anims.insert(key.clone(), AvatarAnim { frames: mock::model(frames), ms: an.frame_ms.max(20) as i32 });
+        }
         a.pics.insert(key, to_image(&p));
         !std::mem::replace(&mut a.bumping, true)
     });
@@ -616,7 +769,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_new_chat_error(error.into());
             }
             Event::Media { event, full, picture, animation, error, .. } => media_in(app, ui, &event, full, picture, animation, &error),
-            Event::Avatar { account, url, picture } => avatar_in(ui, &account, &url, picture),
+            Event::Avatar { account, url, picture, animation } => avatar_in(ui, &account, &url, picture, animation),
             Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
             Event::Saved { text, path, then, .. } => {
                 if !text.is_empty() {
@@ -784,6 +937,7 @@ fn ui_account(i: usize, a: &AccountInfo) -> Account {
         status: status_text(&a.status).into(),
         note: note.into(),
         in_profile: true,
+        avatar: avatar_key(&a.id, &a.avatar),
     }
 }
 
@@ -1154,6 +1308,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             system: m.kind == MsgKind::System,
             bot: m.kind == MsgKind::Notice,
             edited: m.edited,
+            own: m.own,
             mentions_me: m.mentions_me,
             pending: m.pending,
             reply_author: m.reply_author.clone().into(),
@@ -1169,6 +1324,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
         if !m.link.is_empty() {
             x.embed_url = m.link.clone().into();
             fill_preview(&mut x, pics);
+            fill_cloud(&mut x, pics);
         }
         if m.kind != MsgKind::System && m.media.is_none() {
             x.blocks = model(crate::rich::blocks(&x.text));
@@ -1825,8 +1981,10 @@ fn open_key(app: &App) -> Option<(String, String)> {
 
 fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
     let on = st(ui).get_link_previews();
+    let cloud = st(ui).get_cloud_links();
     let msgs = with_net(|n| {
         n.pics.links_on = on;
+        n.pics.cloud_mode = cloud;
         to_messages(account, infos, &mut n.pics)
     })
     .unwrap_or_default();
@@ -1863,6 +2021,13 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     show_messages(app, ui, msgs);
     ask_pictures(ui, account, room, infos);
     ask_previews(account, infos);
+    if cloud == 2 {
+        for m in infos.iter().rev().take(120) {
+            if !m.link.is_empty() && zeux_cloud::parse_link(&m.link).is_some() {
+                cloud_start(&m.link);
+            }
+        }
+    }
 }
 
 /// Puts new messages on screen: appends or updates rows when it can, so the view stays put.
@@ -2115,6 +2280,18 @@ pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     }
     show_pending(app, ui);
     true
+}
+
+/// Delete message `mi` (Matrix: a redaction).
+pub fn redact(app: &mut App, mi: usize) {
+    let Some((account, room)) = open_key(app) else { return };
+    let Some(m) = app.messages.row_data(mi) else { return };
+    account_cmd(&account, AccountCommand::Redact { room, event: m.id.to_string() });
+}
+
+/// Whether the open chat is a real one (not the demo's).
+pub fn real_chat(app: &App) -> bool {
+    open_key(app).is_some()
 }
 
 /// A reaction clicked (or picked) on message `mi`. `true`: handled.

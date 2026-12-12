@@ -9831,10 +9831,22 @@ dependencies = [
  "slint-build",
  "toml",
  "windows-sys 0.59.0",
+ "zeux-cloud",
  "zeux-core",
  "zeux-matrix",
  "zeux-mumble",
  "zeux-voice",
+]
+
+[[package]]
+name = "zeux-cloud"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "roxmltree",
+ "serde_json",
+ "tokio",
+ "zeux-core",
 ]
 
 [[package]]
@@ -9891,6 +9903,7 @@ name = "zeux-voice"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "libloading",
  "nnnoiseless",
  "unsafe-libopus",
 ]

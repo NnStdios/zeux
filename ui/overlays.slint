@@ -890,6 +890,7 @@ export component ImageViewer inherits Rectangle {
         pointer-event(e) => {
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                 root.dragging = true;
+                AppState.cursor-now("grabbing");
                 root.panned = false;
                 root.px = self.mouse-x;
                 root.py = self.mouse-y;
@@ -897,6 +898,7 @@ export component ImageViewer inherits Rectangle {
                 root.dy = self.mouse-y - root.oy;
             } else if (e.kind == PointerEventKind.up && root.dragging) {
                 root.dragging = false;
+                AppState.cursor-now("grab");
                 // a click beside the picture closes it, like everywhere else
                 if (!root.panned && e.button == PointerEventButton.left
                         && (abs(self.mouse-x - root.width / 2 - root.ox) > root.iw * root.zoom / 2

@@ -15,6 +15,8 @@ thread_local! {
     static OPEN_SERVER: std::cell::Cell<Option<(usize, usize)>> = const { std::cell::Cell::new(None) };
     /// The rail row a server or folder menu is about.
     static OPEN_ROW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The message a message menu is about.
+    static OPEN_MSG: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A server menu's server: the rail's `i`th, or the open one.
@@ -182,6 +184,40 @@ fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
     items
 }
 
+/// A message's menu: reply, react, copy, its file, delete.
+fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
+    let Some(m) = app.messages.row_data(mi) else { return vec![] };
+    let social = st(ui).get_server_protocol().as_str() != "mumble";
+    let mut v = Vec::new();
+    if social && !m.pending {
+        v.push(item("msg:reply", "Reply"));
+        v.push(item("msg:react", "Add reaction…"));
+        v.push(divider());
+    }
+    if !m.text.is_empty() {
+        v.push(item("msg:copy", "Copy text"));
+    }
+    if social && backend::real_chat(app) && !m.pending {
+        v.push(item("msg:link", "Copy message link"));
+    }
+    if !m.media_kind.is_empty() {
+        v.push(divider());
+        v.push(item("msg:open", if m.media_kind == "image" || m.media_kind == "sticker" { "Open" } else { "Play" }));
+        if m.media_kind == "image" || m.media_kind == "sticker" {
+            v.push(item("msg:copy-media", "Copy image"));
+        }
+        v.push(item("msg:save", "Save as…"));
+    }
+    if m.own && social && backend::real_chat(app) && !m.pending {
+        v.push(divider());
+        v.push(MenuItem { danger: true, ..item("msg:delete", "Delete message") });
+    }
+    while v.last().is_some_and(|m| m.id.is_empty()) {
+        v.pop();
+    }
+    v
+}
+
 /// Your name's menu: which accounts are shown (those on the platforms the rail shows).
 fn account_items(app: &App) -> Vec<MenuItem> {
     let listed = features::listed_accounts(app);
@@ -228,6 +264,14 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
         "accounts" => {
             title = "Show accounts".into();
             items = account_items(app);
+        }
+        "message" => {
+            let mi = i.max(0) as usize;
+            OPEN_MSG.with(|o| o.set(mi));
+            items = message_items(app, ui, mi);
+            if items.is_empty() {
+                return;
+            }
         }
         "mic" => {
             items.push(MenuItem { checked: s.get_mic_muted(), ..item("mute", "Mute microphone") });
@@ -374,6 +418,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         "voice-settings" => open_settings(ui, 2),
+        _ if id.starts_with("msg:") => message_pick(app, ui, &id[4..]),
         "rail:rename" => {
             if let Some(&(features::FOLDER, f)) = app.x.rail.get(OPEN_ROW.with(|o| o.get())) {
                 features::ask_folder_name(app, ui, f as u32);
@@ -419,6 +464,32 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
                 s.set_ctx_menu_items(model(account_items(app)));
             }
         }
+        _ => {}
+    }
+}
+
+fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
+    let s = st(ui);
+    let mi = OPEN_MSG.with(|o| o.get());
+    let Some(m) = app.messages.row_data(mi) else { return };
+    match what {
+        "reply" => crate::reply_to(app, ui, mi),
+        "react" => {
+            // the picker opens where the menu was
+            s.set_react_x(s.get_ctx_menu_x() + 340.0);
+            s.set_react_y(s.get_ctx_menu_y());
+            s.set_react_for(mi as i32);
+        }
+        "copy" => features::copy_text(ui, &m.text),
+        "link" => backend::copy_link(app, ui, mi),
+        "open" => backend::play_media(app, ui, mi),
+        "copy-media" => {
+            backend::save_media(app, ui, mi, zeux_core::AfterSave::Copy);
+        }
+        "save" => {
+            backend::save_media(app, ui, mi, zeux_core::AfterSave::Toast);
+        }
+        "delete" => backend::redact(app, mi),
         _ => {}
     }
 }

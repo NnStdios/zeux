@@ -134,6 +134,15 @@ fn show_reactions(app: &App, s: &AppState) {
     s.set_recent_reactions(model(all));
 }
 
+/// Reply to message `mi`: the composer shows what it answers.
+pub(crate) fn reply_to(app: &mut App, ui: &AppWindow, mi: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let text = if m.text.is_empty() { "attachment".to_string() } else { m.text.to_string() };
+    backend::set_reply(&m.id);
+    app.reply = Some((m.author.to_string(), text));
+    st(ui).set_reply_to(m.author);
+}
+
 /// A reaction was added: it goes first in the recent ones.
 fn reacted(app: &mut App, ui: &AppWindow, key: &str) {
     recent::used(&mut app.recent_reactions, key);
@@ -780,6 +789,7 @@ pub fn run(launch: Launch) {
     let t = ui.global::<Theme>();
     t.set_font_family(theme::default_font().into());
     t.set_mono_family(theme::default_mono().into());
+    t.set_emoji_family(theme::emoji_font().into());
 
     let s = st(&ui);
     s.set_presets(model(themes.iter().map(theme::preview).collect()));
@@ -1681,15 +1691,7 @@ fn wire_callbacks(win: &AppWindow) {
             store_message(app, mi as usize, m);
         })
     });
-    s.on_reply(|mi| {
-        with_app(|app, ui| {
-            let Some(m) = app.messages.row_data(mi as usize) else { return };
-            let text = if m.text.is_empty() { "attachment".to_string() } else { m.text.to_string() };
-            backend::set_reply(&m.id);
-            app.reply = Some((m.author.to_string(), text));
-            st(ui).set_reply_to(m.author);
-        })
-    });
+    s.on_reply(|mi| with_app(|app, ui| reply_to(app, ui, mi.max(0) as usize)));
 
     s.on_join_voice(|vi| {
         with_app(|app, ui| {
@@ -1943,6 +1945,9 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_avatar_of(|key, _rev| backend::avatar_of(&key));
+    s.on_avatar_anim(|key, _rev| backend::avatar_anim(&key));
+    s.on_cloud_load(|mi| with_app(|app, _| backend::cloud_load(app, mi.max(0) as usize)));
+    s.on_cloud_play(|mi| with_app(|app, ui| backend::cloud_play(app, ui, mi.max(0) as usize)));
     s.on_icon_shape(|key, _rev, frac, power| backend::icon_shape(&key, frac, power));
     s.on_player_cmd(|w, v| player::command(&ui(), &w, v));
     s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));
@@ -1977,6 +1982,7 @@ fn wire_callbacks(win: &AppWindow) {
                 status: "connecting".into(),
                 note: if protocol == "discord" { "low-risk mode".into() } else { "new".into() },
                 in_profile: true,
+                ..Default::default()
             };
             app.prof_mut().accounts.push(a.clone());
             app.accounts.push(a);
@@ -2025,6 +2031,15 @@ fn wire_callbacks(win: &AppWindow) {
         ui().window().with_winit_window(|w: &winit::window::Window| {
             let _ = w.drag_window();
         });
+    });
+    s.on_cursor_now(|c| {
+        use winit::window::{Cursor, CursorIcon};
+        let icon = match c.as_str() {
+            "grabbing" => CursorIcon::Grabbing,
+            "grab" => CursorIcon::Grab,
+            _ => CursorIcon::Default,
+        };
+        ui().window().with_winit_window(|w: &winit::window::Window| w.set_cursor(Cursor::Icon(icon)));
     });
     s.on_window_minimize(|| {
         ui().window().with_winit_window(|w: &winit::window::Window| w.set_minimized(true));

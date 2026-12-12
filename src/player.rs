@@ -8,6 +8,9 @@
 //!
 //! Keys go to mpv (`keypress`), so its own bindings work (space, arrows, [ ], 9 0, m, f, q…),
 //! and with "Use my mpv config" so do the user's input.conf, mpv.conf and scripts.
+//!
+//! Zeux's own config (when the user's isn't used) is its folder's `mpv/`, with Tachytome, the
+//! clip cutter, bundled (vendor/tachytome, written out once per version).
 
 use crate::{AppState, AppWindow};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
@@ -521,6 +524,102 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
     }
 }
 
+// ------------------------------------------------------------------ config
+
+mod tachytome {
+    include!(concat!(env!("OUT_DIR"), "/tachytome.rs"));
+}
+
+/// Zeux's own mpv folder (its `~~`), used when the user's config isn't.
+fn builtin_dir() -> Option<PathBuf> {
+    let d = crate::prefs::config_dir()?.join("mpv");
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d)
+}
+
+/// The bundled Tachytome, written out if this version isn't yet.
+fn tachytome_dir() -> Option<PathBuf> {
+    if tachytome::FILES.is_empty() {
+        return None;
+    }
+    let d = builtin_dir()?.join("bundled").join("tachytome");
+    let mark = d.join(".zeux-version");
+    if std::fs::read_to_string(&mark).ok().as_deref() != Some(tachytome::VERSION) {
+        let _ = std::fs::remove_dir_all(&d);
+        for (rel, bytes) in tachytome::FILES {
+            let p = d.join(rel);
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent).ok()?;
+            }
+            std::fs::write(&p, bytes).ok()?;
+        }
+        std::fs::write(&mark, tachytome::VERSION).ok()?;
+    }
+    Some(d)
+}
+
+/// The user's mpv config folders that exist, with what each one is: mpv's own places, the
+/// Flatpak's and Snap's, the system's, mpv.net's and Scoop's on Windows.
+pub fn config_dirs() -> Vec<(String, PathBuf)> {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut c: Vec<(&str, Option<PathBuf>)> = vec![("MPV_HOME", env("MPV_HOME"))];
+    if cfg!(windows) {
+        let home = env("USERPROFILE");
+        c.push(("Yours", env("APPDATA").map(|d| d.join("mpv"))));
+        c.push(("mpv.net", env("APPDATA").map(|d| d.join("mpv.net"))));
+        c.push(("Scoop", home.as_ref().map(|h| h.join("scoop/apps/mpv/current/portable_config"))));
+        c.push(("Scoop (kept)", home.as_ref().map(|h| h.join("scoop/persist/mpv/portable_config"))));
+        c.push(("Next to zeux.exe", std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("portable_config")))));
+    } else {
+        let home = env("HOME");
+        c.push(("Yours", env("XDG_CONFIG_HOME").or_else(|| home.as_ref().map(|h| h.join(".config"))).map(|d| d.join("mpv"))));
+        c.push(("Old place", home.as_ref().map(|h| h.join(".mpv"))));
+        c.push(("Flatpak", home.as_ref().map(|h| h.join(".var/app/io.mpv.Mpv/config/mpv"))));
+        c.push(("Snap", home.as_ref().map(|h| h.join("snap/mpv/current/.config/mpv"))));
+        c.push(("System", Some(PathBuf::from("/etc/mpv"))));
+        c.push(("System (local)", Some(PathBuf::from("/usr/local/etc/mpv"))));
+    }
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for (label, p) in c {
+        let Some(p) = p else { continue };
+        let has = ["mpv.conf", "input.conf", "scripts", "script-opts"].iter().any(|f| p.join(f).exists());
+        if has && !out.iter().any(|(_, q)| q == &p) {
+            out.push((label.to_string(), p));
+        }
+    }
+    out
+}
+
+/// Fills Settings' list of the user's mpv config folders.
+pub fn list_config_dirs(ui: &AppWindow) {
+    let st = ui.global::<AppState>();
+    // first "": mpv's own pick
+    let dirs = config_dirs();
+    let labels = std::iter::once("mpv's pick".to_string()).chain(dirs.iter().map(|(l, _)| l.clone()));
+    let paths = std::iter::once(String::new()).chain(dirs.iter().map(|(_, p)| p.to_string_lossy().into_owned()));
+    st.set_mpv_config_labels(crate::mock::model(labels.map(Into::into).collect()));
+    st.set_mpv_config_dirs(crate::mock::model(paths.map(Into::into).collect()));
+    st.set_tachytome_version(tachytome::VERSION.into());
+}
+
+/// The user's config folder mpv will read: the picked one, else mpv's own default.
+fn user_dir(picked: &str) -> Option<PathBuf> {
+    if !picked.is_empty() && std::path::Path::new(picked).is_dir() {
+        return Some(PathBuf::from(picked));
+    }
+    config_dirs().into_iter().find(|(l, _)| l == "MPV_HOME" || l == "Yours").map(|x| x.1)
+}
+
+/// Their config has its own Tachytome (then the bundled one stays out of the way).
+fn has_own_tachytome(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir.join("scripts")).is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("tachytome")))
+}
+
+/// A file in Zeux's own cache (an attachment fetched to play it).
+fn in_cache(what: &str) -> bool {
+    crate::prefs::config_dir().is_some_and(|d| std::path::Path::new(what).starts_with(d.join("cache")))
+}
+
 /// Starts mpv on `what` (a path or a URL). `header`: an HTTP header the URL needs.
 fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) -> bool {
     let Some(a) = api() else { return false };
@@ -531,8 +630,23 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
     }
     let st = ui.global::<AppState>();
     let own_config = st.get_mpv_config();
+    let picked = st.get_mpv_config_dir().to_string();
     h.opt(a, "config", if own_config { "yes" } else { "no" });
     h.opt(a, "load-scripts", if own_config { "yes" } else { "no" });
+    if own_config {
+        if !picked.is_empty() && std::path::Path::new(&picked).is_dir() {
+            h.opt(a, "config-dir", &picked);
+        }
+    } else if let Some(d) = builtin_dir() {
+        // scripts keep their files here, not in the user's own mpv folder
+        h.opt(a, "config-dir", &d.to_string_lossy());
+    }
+    let own_tachytome = own_config && user_dir(&picked).is_some_and(|d| has_own_tachytome(&d));
+    if st.get_mpv_tachytome() && !own_tachytome {
+        if let Some(t) = tachytome_dir() {
+            h.opt(a, "scripts-append", &t.to_string_lossy());
+        }
+    }
     h.opt(a, "vo", "libmpv");
     h.opt(a, "terminal", "no");
     h.opt(a, "input-default-bindings", "yes");
@@ -584,6 +698,11 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
     .into_iter()
     .flatten()
     .collect();
+    // a script that trashes the file after cutting a clip mustn't trash Zeux's cached copy
+    // (scripts ignore options they don't know)
+    if in_cache(what) {
+        h.cmd(a, &["change-list", "script-opts", "append", "tachytome-trash_source=no"]);
+    }
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
     st.set_player_message(message);
