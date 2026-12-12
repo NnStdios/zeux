@@ -817,7 +817,7 @@ export component EmojiPicker inherits Glass {
     property <int> cols: 9;
     changed query => {
         root.cur = 0;
-        efl.viewport-y = 0;
+        efl.content-y = 0;
     }
     function pick(e: string) {
         if (root.react-to >= 0) {
@@ -842,10 +842,10 @@ export component EmojiPicker inherits Glass {
         }
         root.cur = max(0, min(root.list.length - 1, root.cur + d));
         let top = floor(root.cur / root.cols) * 40px;
-        if (top < -efl.viewport-y) {
-            efl.viewport-y = -top;
-        } else if (top + 40px > efl.height - efl.viewport-y) {
-            efl.viewport-y = efl.height - top - 40px;
+        if (top < -efl.content-y) {
+            efl.content-y = -top;
+        } else if (top + 40px > efl.height - efl.content-y) {
+            efl.content-y = efl.height - top - 40px;
         }
     }
     // the next (`d` 1) or previous (-1) category, its first cell
@@ -854,7 +854,7 @@ export component EmojiPicker inherits Glass {
         if (root.query == "" && n > 0) {
             AppState.emoji-category = mod(AppState.emoji-category + d + n, n);
             root.cur = 0;
-            efl.viewport-y = 0;
+            efl.content-y = 0;
         }
     }
     init => { search.grab(); }
