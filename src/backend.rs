@@ -475,8 +475,8 @@ fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::med
     let bump = AVATARS.with(|a| {
         let mut a = a.borrow_mut();
         if let Some(an) = animation {
-            let frames: Vec<Image> = an.frames.iter().map(to_image).collect();
-            a.anims.insert(key.clone(), AvatarAnim { frames: mock::model(frames), ms: an.frame_ms.max(20) as i32 });
+            let (ms, frames) = anim_frames(&an);
+            a.anims.insert(key.clone(), AvatarAnim { frames: mock::model(frames), ms: ms as i32 });
         }
         a.pics.insert(key, to_image(&p));
         !std::mem::replace(&mut a.bumping, true)
@@ -492,6 +492,14 @@ fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::med
             }
         });
     }
+}
+
+/// An animation's frames on an even clock (a frame that shows longer is in it several times,
+/// the same picture): the tick's length and the pictures.
+fn anim_frames(a: &core::media::Animation) -> (u32, Vec<Image>) {
+    let pics: Vec<Image> = a.frames.iter().map(to_image).collect();
+    let (tick, order) = a.ticks();
+    (tick, order.into_iter().filter_map(|i| pics.get(i).cloned()).collect())
 }
 
 fn to_image(p: &core::media::Picture) -> Image {
@@ -1491,7 +1499,10 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         return;
     }
     let img = picture.as_ref().map(to_image);
-    let anim = animation.map(|a| (model(a.frames.iter().map(to_image).collect::<Vec<Image>>()), a.frame_ms as i32));
+    let anim = animation.map(|a| {
+        let (ms, frames) = anim_frames(&a);
+        (model(frames), ms as i32)
+    });
     with_net(|n| match &img {
         Some(i) => n.pics.keep(event, i.clone(), anim.clone()),
         _ if error == "not in the open room" => {

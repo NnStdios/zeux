@@ -136,8 +136,29 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Result<Picture, String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animation {
     pub frames: Vec<Picture>,
-    /// How long each frame shows (the average of the file's own delays).
-    pub frame_ms: u32,
+    /// How long each frame shows, in ms (the file's own delays, with browsers' rules).
+    pub delays: Vec<u32>,
+}
+
+impl Animation {
+    /// The frames on an even clock, for a player that shows one frame per tick: the tick's
+    /// length and which frame each tick shows (a frame that shows longer takes several ticks).
+    pub fn ticks(&self) -> (u32, Vec<usize>) {
+        let shortest = self.delays.iter().copied().min().unwrap_or(100).max(20);
+        let total: u64 = self.delays.iter().map(|&d| u64::from(d)).sum();
+        // at most 2000 ticks: a longer animation gets longer ticks
+        let tick = shortest.max(u32::try_from(total / 2000).unwrap_or(u32::MAX)).max(20);
+        let mut v = Vec::new();
+        let mut owed = 0u64;
+        for (i, &d) in self.delays.iter().enumerate() {
+            // whole ticks, carrying what's left over so the total stays right
+            owed += u64::from(d);
+            let n = (owed / u64::from(tick)).max(1);
+            owed = owed.saturating_sub(n * u64::from(tick));
+            v.extend(std::iter::repeat_n(i, n as usize));
+        }
+        (tick, v)
+    }
 }
 
 /// How much one animation's frames may take, decoded.
@@ -159,19 +180,24 @@ pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
         _ => return None,
     };
     let mut kept: Vec<Picture> = Vec::new();
-    let mut total_ms: u64 = 0;
+    let mut delays: Vec<u32> = Vec::new();
     let mut bytes_used = 0usize;
     // keep every `step`-th frame; doubled whenever the frames kept so far are over the budget
     let mut step = 1usize;
     for (i, f) in frames.take(1000).enumerate() {
         let f = f.ok()?;
         let (n, d) = f.delay().numer_denom_ms();
-        // browsers show "0" and tiny delays as 100 ms
-        let ms = if d == 0 { 100 } else { (n / d).max(20) };
-        total_ms += if ms <= 10 { 100 } else { ms as u64 };
+        // browsers show 0 and 10 ms delays as 100 ms, and nothing shorter than 20 ms
+        let raw = if d == 0 { 0 } else { n / d };
+        let ms = if raw <= 10 { 100 } else { raw.max(20) };
         if i % step != 0 {
+            // a frame left out: the one before it shows for its time too
+            if let Some(last) = delays.last_mut() {
+                *last += ms;
+            }
             continue;
         }
+        delays.push(ms);
         let p = Picture::from(fit(DynamicImage::ImageRgba8(f.into_buffer()), max_side));
         bytes_used += p.rgba.len();
         kept.push(p);
@@ -182,6 +208,7 @@ pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
                 j += 1;
                 j % 2 == 1
             });
+            delays = delays.chunks(2).map(|c| c.iter().sum()).collect();
             step *= 2;
             bytes_used = kept.iter().map(|p| p.rgba.len()).sum();
         }
@@ -189,8 +216,7 @@ pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
     if kept.len() < 2 {
         return None;
     }
-    let frame_ms = (total_ms / kept.len() as u64).clamp(20, 2000) as u32;
-    Some(Animation { frames: kept, frame_ms })
+    Some(Animation { frames: kept, delays })
 }
 
 /// A blurhash as a small picture with the given aspect, for while the real one loads.
@@ -280,7 +306,18 @@ mod tests {
         let a = decode_animation(&out, 20).unwrap();
         assert_eq!(a.frames.len(), 6);
         assert_eq!((a.frames[0].width, a.frames[0].height), (20, 10));
-        assert_eq!(a.frame_ms, 80);
+        assert_eq!(a.delays, vec![80; 6]);
+        assert_eq!(a.ticks(), (80, vec![0, 1, 2, 3, 4, 5]));
         assert!(decode_animation(&png(4, 4), 20).is_none());
+    }
+
+    #[test]
+    fn uneven_delays_keep_their_time() {
+        let pic = Picture { width: 1, height: 1, rgba: Arc::new(vec![0; 4]) };
+        let a = Animation { frames: vec![pic.clone(), pic], delays: vec![40, 1000] };
+        let (tick, order) = a.ticks();
+        assert_eq!(tick, 40);
+        assert_eq!(order.len(), 26);
+        assert_eq!(order.iter().filter(|&&i| i == 1).count(), 25);
     }
 }
