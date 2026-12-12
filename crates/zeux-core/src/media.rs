@@ -132,6 +132,60 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Result<Picture, String> {
     Ok(Picture::from(fit(load(bytes)?, max_side)))
 }
 
+/// A file size as people read it ("2.4 MB"); empty for 0.
+pub fn size_text(bytes: u64) -> String {
+    match bytes {
+        0 => String::new(),
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
+        b if b < 1024 * 1024 * 1024 => format!("{:.1} MB", b as f64 / 1048576.0),
+        b => format!("{:.2} GB", b as f64 / 1073741824.0),
+    }
+}
+
+/// A picture's size in pixels, read from its header.
+pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
+/// A picture made to fit in `max_len` bytes, for protocols that carry it inside the message
+/// (Mumble, whose servers cap a message's size): the file itself when it fits and every client
+/// shows its type, otherwise a JPEG, smaller until it fits. Returns the bytes and their type.
+pub fn shrink_to(bytes: &[u8], max_len: usize) -> Result<(Vec<u8>, &'static str), String> {
+    let mime = sniff(bytes);
+    if let Some(m @ ("image/png" | "image/jpeg" | "image/gif")) = mime {
+        if bytes.len() <= max_len {
+            return Ok((bytes.to_vec(), m));
+        }
+    }
+    let img = load(bytes)?;
+    let (w, h) = img.dimensions();
+    // transparent parts over white, as JPEG has none
+    let mut flat = image::RgbImage::new(w, h);
+    for (x, y, p) in img.to_rgba8().enumerate_pixels() {
+        let a = p[3] as u32;
+        let mix = |c: u8| ((c as u32 * a + 255 * (255 - a)) / 255) as u8;
+        flat.put_pixel(x, y, image::Rgb([mix(p[0]), mix(p[1]), mix(p[2])]));
+    }
+    let flat = DynamicImage::ImageRgb8(flat);
+    let mut side = w.max(h).min(1600);
+    let mut quality = 85;
+    while side >= 48 {
+        let t = fit(flat.clone(), side).into_rgb8();
+        let mut out = Vec::new();
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
+        t.write_with_encoder(enc).map_err(|e| e.to_string())?;
+        if out.len() <= max_len {
+            return Ok((out, "image/jpeg"));
+        }
+        // about how much smaller it has to get, by area
+        let ratio = (max_len as f64 / out.len() as f64).sqrt().clamp(0.4, 0.9);
+        side = (side as f64 * ratio) as u32;
+        quality = 72;
+    }
+    Err("it doesn't get small enough for this server".into())
+}
+
 /// An animation's frames, as the timeline shows them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animation {
@@ -289,6 +343,27 @@ mod tests {
         assert_eq!((tw, th), (800, 400));
         assert_eq!(sniff(&t), Some("image/jpeg"));
         assert!(blurhash(&f.blurhash, 1000, 500).is_some());
+    }
+
+    #[test]
+    fn shrinks_to_a_size() {
+        let small = png(20, 10);
+        let (b, m) = shrink_to(&small, 10_000).unwrap();
+        assert_eq!((b.as_slice(), m), (small.as_slice(), "image/png"));
+        // noise doesn't compress: it has to get smaller
+        let mut seed = 7u32;
+        let noisy = image::RgbaImage::from_fn(900, 600, |_, _| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            image::Rgba([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 200])
+        });
+        let mut big = Vec::new();
+        DynamicImage::ImageRgba8(noisy).write_to(&mut Cursor::new(&mut big), ImageFormat::Png).unwrap();
+        let (b, m) = shrink_to(&big, 60_000).unwrap();
+        assert_eq!(m, "image/jpeg");
+        assert!(b.len() <= 60_000, "{}", b.len());
+        let (w, h) = dimensions(&b).unwrap();
+        assert!(w < 900 && w as f32 / h as f32 > 1.4, "{w}x{h}");
+        assert!(shrink_to(&big, 300).is_err());
     }
 
     #[test]

@@ -2152,16 +2152,21 @@ fn pick_files() -> Vec<String> {
 }
 
 /// The chat on screen, if files can be sent to it (a Matrix room or DM); else says why.
-fn upload_target(app: &App, ui: &AppWindow) -> Option<(String, String)> {
+/// Where the composer's files go, and whether only pictures can (Mumble carries a picture
+/// inside the message, and nothing else).
+fn upload_target(app: &App, ui: &AppWindow) -> Option<((String, String), bool)> {
     let Some((account, room)) = open_key(app) else {
-        toast(ui, "Open a Matrix room or DM to send files");
+        toast(ui, "Open a chat to send files");
         return None;
     };
-    if with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten() != Some("matrix") {
-        toast(ui, "Files go to Matrix rooms (Mumble has no file sharing)");
-        return None;
+    match with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten() {
+        Some("matrix") => Some(((account, room), false)),
+        Some("mumble") => Some(((account, room), true)),
+        _ => {
+            toast(ui, "Files can't be sent here");
+            None
+        }
     }
-    Some((account, room))
 }
 
 fn size_text(b: u64) -> String {
@@ -2230,9 +2235,17 @@ pub fn show_pending(app: &App, ui: &AppWindow) {
 
 /// The composer's +: files to send with the next Enter.
 pub fn attach(app: &mut App, ui: &AppWindow) {
-    let Some(key) = upload_target(app, ui) else { return };
+    let Some((key, pictures_only)) = upload_target(app, ui) else { return };
+    let mut left_out = Vec::new();
     for path in pick_files() {
+        if pictures_only && kind_of(&path) != "image" {
+            left_out.push(std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+            continue;
+        }
         add_pending(ui, key.clone(), path);
+    }
+    if !left_out.is_empty() {
+        toast(ui, &format!("Mumble takes pictures only: {} left out", left_out.join(", ")));
     }
     show_pending(app, ui);
     // back to the box, so Enter sends
@@ -2356,7 +2369,7 @@ pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {
         return false;
     }
     let Ok(img) = cb.get_image() else { return false };
-    let Some(key) = upload_target(app, ui) else { return true };
+    let Some((key, _)) = upload_target(app, ui) else { return true };
     let Some(dir) = media_cache_dir() else { return true };
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let path = dir.join(format!("pasted-{secs}.png"));

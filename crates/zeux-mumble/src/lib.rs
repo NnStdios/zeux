@@ -257,6 +257,11 @@ impl rustls::client::danger::ServerCertVerifier for Pin {
 
 /// Mumble text is a small HTML subset: keep the words and line breaks.
 pub fn html_to_text(html: &str) -> String {
+    html_text(html, true)
+}
+
+/// The same; `img_marks`: a picture shows as "[image]" (off when they're shown as pictures).
+fn html_text(html: &str, img_marks: bool) -> String {
     let mut out = String::new();
     let mut tag = String::new();
     let mut in_tag = false;
@@ -273,7 +278,7 @@ pub fn html_to_text(html: &str) -> String {
                 if matches!(name, "br" | "p" | "div" | "li" | "tr") && !out.is_empty() && !out.ends_with('\n') {
                     out.push('\n');
                 }
-                if name == "img" {
+                if name == "img" && img_marks {
                     out.push_str("[image]");
                 }
             }
@@ -325,6 +330,41 @@ fn unescape(s: &str) -> String {
     out
 }
 
+/// The pictures a message carries inline (`<img src="data:image/…;base64,…">`, the way
+/// Mumble sends them), decoded; ones we can't show are left out.
+pub fn inline_images(html: &str) -> Vec<Vec<u8>> {
+    use base64::Engine;
+    let b64 = base64::engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::GeneralPurposeConfig::new().with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+    );
+    // ASCII lowercasing keeps every byte where it was
+    let lower = html.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(i) = lower[at..].find("<img") {
+        let start = at + i;
+        let end = lower[start..].find('>').map_or(lower.len(), |e| start + e);
+        at = end;
+        let Some(d) = lower[start..end].find("data:image/").map(|d| start + d) else { continue };
+        let Some(c) = lower[d..end].find("base64,").map(|c| d + c + 7) else { continue };
+        let stop = html[c..end].find(['"', '\'', '>']).map_or(end, |s| c + s);
+        let data: String = html[c..stop].replace("%2B", "+").replace("%2F", "/").replace("%3D", "=").split_whitespace().collect();
+        if let Ok(bytes) = b64.decode(data.as_bytes()) {
+            if media::sniff(&bytes).is_some_and(media::can_decode) {
+                out.push(bytes);
+            }
+        }
+    }
+    out
+}
+
+/// A picture as Mumble sends it.
+pub fn image_html(bytes: &[u8], mime: &str) -> String {
+    use base64::Engine;
+    format!("<img src=\"data:{mime};base64,{}\"/>", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 pub fn text_to_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -338,6 +378,17 @@ pub fn text_to_html(s: &str) -> String {
         }
     }
     out
+}
+
+/// Opens a file with the app the system has for it.
+fn open_file(path: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut c = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut c = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut c = std::process::Command::new("xdg-open");
+    c.arg(path).spawn().map(|_| ())
 }
 
 // ------------------------------------------------------------------ state
@@ -373,6 +424,11 @@ struct World {
     open: Option<u32>,
     welcome: String,
     seq: u64,
+    /// Starts every message id, so they're unique across accounts and servers (the UI keeps
+    /// pictures by message id).
+    prefix: String,
+    /// The pictures in the messages kept, by message id.
+    images: HashMap<String, Arc<Vec<u8>>>,
 }
 
 fn load_muted(dir: &Path, key: u32) -> HashSet<u32> {
@@ -468,13 +524,25 @@ impl World {
         h.push(m);
         if h.len() > HISTORY {
             let n = h.len() - HISTORY;
-            h.drain(..n);
+            for old in h.drain(..n) {
+                self.images.remove(&old.id);
+            }
         }
     }
 
     fn next_id(&mut self) -> String {
         self.seq += 1;
-        format!("mb{}", self.seq)
+        format!("{}{}", self.prefix, self.seq)
+    }
+
+    /// `m` shows this picture.
+    fn attach(&mut self, m: &mut MessageInfo, bytes: Vec<u8>) {
+        let mime = media::sniff(&bytes).unwrap_or("image/jpeg");
+        let (width, height) = media::dimensions(&bytes).unwrap_or((0, 0));
+        m.file_name = format!("image.{}", if mime == "image/jpeg" { "jpg" } else { mime.trim_start_matches("image/") });
+        m.file_size = media::size_text(bytes.len() as u64);
+        m.media = Some(MediaInfo { kind: MediaKind::Image, mime: mime.into(), width, height, has_picture: true, ..Default::default() });
+        self.images.insert(m.id.clone(), Arc::new(bytes));
     }
 }
 
@@ -502,12 +570,14 @@ struct Rt {
     talking: (Vec<String>, bool),
     ping_ms: u32,
     max_bandwidth: Option<u32>,
+    /// The longest message with a picture the server takes (0: no limit).
+    image_limit: u32,
     sent: VoiceStatus,
 }
 
 impl Rt {
     fn new() -> Rt {
-        Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, engine: None, seq: 0, talking: (Vec::new(), false), ping_ms: 0, max_bandwidth: None, sent: VoiceStatus::default() }
+        Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, engine: None, seq: 0, talking: (Vec::new(), false), ping_ms: 0, max_bandwidth: None, image_limit: 131_072, sent: VoiceStatus::default() }
     }
 
     fn udp_good(&self) -> bool {
@@ -753,6 +823,20 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                     forward(&sessions, k, AccountCommand::Send { room: ch, text, reply_to });
                 }
             }
+            AccountCommand::SendFile { room, path, reply_to } => {
+                if let Some((k, ch)) = split_id(&room) {
+                    forward(&sessions, k, AccountCommand::SendFile { room: ch, path, reply_to });
+                }
+            }
+            AccountCommand::Media { room, event, full, max_side } => match split_id(&room) {
+                Some((k, ch)) if sessions.contains_key(&k) => forward(&sessions, k, AccountCommand::Media { room: ch, event, full, max_side }),
+                _ => ctx.send(Event::Media { account: ctx.id.clone(), event, full, picture: None, animation: None, error: "not connected".into() }),
+            },
+            AccountCommand::SaveMedia { room, event, path, then } => {
+                if let Some((k, ch)) = split_id(&room) {
+                    forward(&sessions, k, AccountCommand::SaveMedia { room: ch, event, path, then });
+                }
+            }
             AccountCommand::Join { channel } => {
                 let Some((k, ch)) = split_id(&channel) else { continue };
                 if let Some(v) = voice.filter(|v| *v != k) {
@@ -885,7 +969,8 @@ fn start_server(ctx: &Ctx, acc: &AccRef, sessions: &mut HashMap<u32, mpsc::Unbou
 async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedReceiver<AccountCommand>, mut want: Want) {
     let mut failures = 0u32;
     let mut ever_connected = false;
-    let world = Arc::new(Mutex::new(World { muted: load_muted(&ctx.dir, key), ..Default::default() }));
+    let prefix = format!("mb-{}-{key}-", ctx.id);
+    let world = Arc::new(Mutex::new(World { muted: load_muted(&ctx.dir, key), prefix, ..Default::default() }));
     loop {
         let conn = {
             let a = acc.lock().unwrap();
@@ -1081,7 +1166,8 @@ async fn session(
     {
         let mut w = world.lock().unwrap();
         let (history, open, seq, muted) = (std::mem::take(&mut w.history), w.open, w.seq, std::mem::take(&mut w.muted));
-        *w = World { history, open, seq, muted, ..Default::default() };
+        let (prefix, images) = (std::mem::take(&mut w.prefix), std::mem::take(&mut w.images));
+        *w = World { history, open, seq, muted, prefix, images, ..Default::default() };
     }
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     ping.tick().await;
@@ -1089,6 +1175,8 @@ async fn session(
     // the engine's packets to send; UDP datagrams as they come
     let (vtx, mut vrx) = mpsc::unbounded_channel::<(Vec<u8>, bool)>();
     let (utx, mut urx) = mpsc::unbounded_channel::<Vec<u8>>();
+    // pictures to send, made small enough off this loop: (channel, picture or why not)
+    let (ptx, mut prx) = mpsc::unbounded_channel::<(u32, Result<(Vec<u8>, &'static str), String>)>();
     let mut _udp_reader: Option<AbortOnDrop> = None;
     let mut vtick = tokio::time::interval(Duration::from_millis(100));
     vtick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1172,8 +1260,13 @@ async fn session(
                         continue;
                     }
                     kind::SERVER_CONFIG => {
-                        if let Some(b) = proto::ServerConfig::decode(body.as_slice()).ok().and_then(|c| c.max_bandwidth) {
-                            rt.max_bandwidth = Some(b);
+                        if let Ok(c) = proto::ServerConfig::decode(body.as_slice()) {
+                            if let Some(b) = c.max_bandwidth {
+                                rt.max_bandwidth = Some(b);
+                            }
+                            if let Some(l) = c.image_message_length {
+                                rt.image_limit = l;
+                            }
                         }
                         continue;
                     }
@@ -1264,7 +1357,9 @@ async fn session(
                     }
                     kind::TEXT_MESSAGE => {
                         let Ok(t) = proto::TextMessage::decode(body.as_slice()) else { continue };
-                        let text = html_to_text(t.message.as_deref().unwrap_or(""));
+                        let html = t.message.as_deref().unwrap_or("");
+                        let pictures = inline_images(html);
+                        let text = html_text(html, pictures.is_empty());
                         let actor = t.actor.and_then(|a| w.users.get(&a)).map(|u| u.name.clone()).unwrap_or_else(|| "Server".into());
                         let private = t.channel_id.is_empty() && t.tree_id.is_empty();
                         let ch = t.channel_id.first().or(t.tree_id.first()).copied().unwrap_or_else(|| w.my_channel());
@@ -1280,7 +1375,23 @@ async fn session(
                             ..Default::default()
                         };
                         let mention = m.mentions_me;
+                        let mut pictures = pictures.into_iter();
+                        let mut m = m;
+                        if let Some(p) = pictures.next() {
+                            w.attach(&mut m, p);
+                        }
+                        // more than one: each after it on its own
+                        let more: Vec<MessageInfo> = pictures
+                            .map(|p| {
+                                let mut x = MessageInfo { id: w.next_id(), sender_id: m.sender_id.clone(), sender: m.sender.clone(), ts_ms: m.ts_ms, ..Default::default() };
+                                w.attach(&mut x, p);
+                                x
+                            })
+                            .collect();
                         w.push(ch, m);
+                        for x in more {
+                            w.push(ch, x);
+                        }
                         if w.open != Some(ch) {
                             let e = w.unread.entry(ch).or_insert((false, 0));
                             e.0 = true;
@@ -1333,6 +1444,26 @@ async fn session(
                 if was != rt.udp_good() {
                     rt.report(ctx, String::new());
                 }
+            }
+            p = prx.recv() => {
+                let Some((ch, picture)) = p else { continue };
+                let (bytes, mime) = match picture {
+                    Ok(x) => x,
+                    Err(e) => {
+                        ctx.notice(format!("Not sent: {e}"));
+                        continue;
+                    }
+                };
+                let msg = proto::TextMessage { channel_id: vec![ch], message: Some(image_html(&bytes, mime)), ..Default::default() };
+                if let Err(e) = wr.write_all(&proto::frame(kind::TEXT_MESSAGE, &msg)).await {
+                    return End::Retry(format!("send: {e}"));
+                }
+                let mut w = world.lock().unwrap();
+                let (me, sid) = (w.my_name(), w.me.map(|s| format!("{key}/{s}")).unwrap_or_default());
+                let mut m = MessageInfo { id: w.next_id(), sender_id: sid, sender: me, ts_ms: time::now_ms(), own: true, ..Default::default() };
+                w.attach(&mut m, bytes);
+                w.push(ch, m);
+                send_timeline(ctx, key, &w, ch);
             }
             p = vrx.recv() => {
                 let Some((opus, last)) = p else { continue };
@@ -1417,6 +1548,57 @@ async fn session(
                         w.push(ch, MessageInfo { id, sender_id: sid, sender: me, ts_ms: time::now_ms(), text, own: true, ..Default::default() });
                         send_timeline(ctx, key, &w, ch);
                     }
+                    AccountCommand::SendFile { room, path, .. } => {
+                        let Ok(ch) = room.parse::<u32>() else { continue };
+                        // the whole message has to fit, base64 and the tag around it too
+                        let max = if rt.image_limit == 0 { 4 << 20 } else { (rt.image_limit as usize).saturating_sub(64) / 4 * 3 };
+                        let ptx = ptx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            let r = match std::fs::read(&path) {
+                                Ok(b) if media::sniff(&b).is_some_and(media::can_decode) => media::shrink_to(&b, max).map_err(|e| format!("{name}: {e}")),
+                                Ok(_) => Err(format!("{name}: Mumble only takes pictures")),
+                                Err(e) => Err(format!("{name}: {e}")),
+                            };
+                            let _ = ptx.send((ch, r));
+                        });
+                    }
+                    AccountCommand::Media { event, full, max_side, .. } => {
+                        let bytes = world.lock().unwrap().images.get(&event).cloned();
+                        let (ev, id) = (ctx.events.clone(), ctx.id.clone());
+                        let Some(bytes) = bytes else {
+                            ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error: "it's gone".into() });
+                            continue;
+                        };
+                        tokio::task::spawn_blocking(move || {
+                            let side = if full { 4096 } else { max_side };
+                            let anim = if full { None } else { media::decode_animation(&bytes, side) };
+                            let (picture, animation, error) = match anim {
+                                Some(a) => (Some(a.frames[0].clone()), Some(a), String::new()),
+                                None => match media::decode(&bytes, side) {
+                                    Ok(p) => (Some(p), None, String::new()),
+                                    Err(e) => (None, None, e),
+                                },
+                            };
+                            ev.send(Event::Media { account: id, event, full, picture, animation, error });
+                        });
+                    }
+                    AccountCommand::SaveMedia { event, path, then, .. } => {
+                        let bytes = world.lock().unwrap().images.get(&event).cloned();
+                        let (text, then) = match bytes.map(|b| std::fs::write(&path, b.as_slice())) {
+                            Some(Ok(())) => match then {
+                                AfterSave::Open => match open_file(&path) {
+                                    Ok(()) => (String::new(), then),
+                                    Err(e) => (format!("Saved to {path}, but couldn't open it: {e}"), AfterSave::Toast),
+                                },
+                                AfterSave::Toast => (format!("Saved to {path}"), then),
+                                _ => (String::new(), then),
+                            },
+                            Some(Err(e)) => (format!("Couldn't save it: {e}"), AfterSave::Toast),
+                            None => ("That picture is gone".into(), AfterSave::Toast),
+                        };
+                        ctx.send(Event::Saved { account: ctx.id.clone(), text, path, then });
+                    }
                     AccountCommand::Join { channel } => {
                         let Ok(ch) = channel.parse::<u32>() else { continue };
                         let me = world.lock().unwrap().me;
@@ -1494,11 +1676,8 @@ async fn session(
                         }
                     }
                     AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
-                    | AccountCommand::Media { .. }
                     | AccountCommand::Avatar { .. }
-                    | AccountCommand::SaveMedia { .. }
                     | AccountCommand::SaveAvatar { .. }
-                    | AccountCommand::SendFile { .. }
                     | AccountCommand::Preview { .. }
                     | AccountCommand::StreamUrl { .. }
                     | AccountCommand::Logout
@@ -1530,6 +1709,14 @@ mod tests {
         assert_eq!(html_to_text("x &#128512; &#x41; &bogus; &"), "x 😀 A &bogus; &");
         assert_eq!(text_to_html("a<b>&\"\nc"), "a&lt;b&gt;&amp;&quot;<br>c");
         assert_eq!(html_to_text(&text_to_html("<tag> & \"quote\"\nline")), "<tag> & \"quote\"\nline");
+        // a picture, the way Mumble sends one, and back
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        let html = format!("look {}", image_html(&png, "image/png"));
+        assert_eq!(inline_images(&html), vec![png.clone()]);
+        assert_eq!(html_text(&html, false), "look");
+        assert_eq!(html_to_text(&html), "look [image]");
+        assert_eq!(inline_images("<IMG SRC='data:image/png;base64,iVBORw0KGgoAAAANSUhEUg' >").len(), 1);
+        assert!(inline_images("<img src=\"https://example.com/a.png\">").is_empty());
     }
 
     #[test]

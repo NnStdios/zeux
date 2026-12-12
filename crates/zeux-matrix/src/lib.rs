@@ -1247,15 +1247,7 @@ fn name_of(profile: &TimelineDetails<matrix_sdk_ui::timeline::Profile>, user: &U
     }
 }
 
-fn size_text(bytes: u64) -> String {
-    match bytes {
-        0 => String::new(),
-        b if b < 1024 => format!("{b} B"),
-        b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
-        b if b < 1024 * 1024 * 1024 => format!("{:.1} MB", b as f64 / 1048576.0),
-        b => format!("{:.2} GB", b as f64 / 1073741824.0),
-    }
-}
+use zeux_core::media::size_text;
 
 /// What the UI shows for one timeline event (`None`: nothing, e.g. most state events).
 fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
