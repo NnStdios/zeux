@@ -1,14 +1,56 @@
 fn main() {
     let config = slint_build::CompilerConfiguration::new().with_style("fluent-dark".into());
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI compile failed");
-    // the default font (Maple Mono) is built by a script, not kept in git: say so, or Zeux
-    // quietly draws with the system font
-    if !std::path::Path::new("fonts/bundled/family.txt").is_file() {
-        println!(
-            "cargo:warning=The bundled font isn't built, Zeux will use the system font. Run scripts/build-font.sh (Linux) or scripts\\build-font.ps1 (Windows) once."
-        );
-    }
+    font();
     tachytome();
+}
+
+/// The default font (Maple Mono) isn't kept in git: the first build makes it with
+/// scripts/build-font.sh (build-font.ps1 on Windows), which needs git and Python 3.10+ and
+/// takes a few minutes. If that fails, Zeux draws with the system font; the error is kept in
+/// fonts/build-font.log and the build doesn't try again until that file is deleted (or the
+/// script is run by hand). ZEUX_NO_FONT_BUILD=1 skips it.
+fn font() {
+    use std::path::Path;
+    let family = Path::new("fonts/bundled/family.txt");
+    let log = Path::new("fonts/build-font.log");
+    println!("cargo:rerun-if-changed=fonts/bundled/family.txt");
+    println!("cargo:rerun-if-changed=fonts/build-font.log");
+    println!("cargo:rerun-if-env-changed=ZEUX_NO_FONT_BUILD");
+    if family.is_file() {
+        return;
+    }
+    let fallback = "Zeux will use the system font. Run scripts/build-font.sh (Linux) or scripts\\build-font.ps1 (Windows) once.";
+    if std::env::var_os("ZEUX_NO_FONT_BUILD").is_some() {
+        println!("cargo:warning=The bundled font isn't built (ZEUX_NO_FONT_BUILD is set), {fallback}");
+        return;
+    }
+    if log.is_file() {
+        println!("cargo:warning=The bundled font couldn't be built (see fonts/build-font.log; delete it to try again), {fallback}");
+        return;
+    }
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\build-font.ps1"]);
+        c
+    } else {
+        let mut c = std::process::Command::new("bash");
+        c.arg("scripts/build-font.sh");
+        c
+    };
+    // its output goes to the log, not to Cargo (which would read lines starting with "cargo:")
+    let out = cmd.stdin(std::process::Stdio::null()).output();
+    let ok = matches!(&out, Ok(o) if o.status.success()) && family.is_file();
+    if ok {
+        println!("cargo:warning=Built the bundled font (Maple Mono) into fonts/bundled.");
+        return;
+    }
+    let text = match out {
+        Ok(o) => format!("{}\n{}\n{}", o.status, String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+        Err(e) => format!("couldn't start the font script: {e}"),
+    };
+    let _ = std::fs::write(log, text);
+    println!("cargo:warning=The bundled font couldn't be built (see fonts/build-font.log), {fallback}");
 }
 
 /// Tachytome (vendor/tachytome, see scripts/update-tachytome.sh), the mpv clip cutter the
