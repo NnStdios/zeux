@@ -809,12 +809,52 @@ export component EmojiPicker inherits Glass {
     property <string> query;
     property <[string]> found: root.query == "" ? [] : AppState.emoji-search(root.query);
     property <[string]> recent: root.react-to >= 0 ? AppState.recent-reactions : AppState.recent-emoji;
+    // what the grid shows: the search's results, else the category's emoji
+    property <[string]> list: root.query != "" ? root.found
+        : AppState.emoji-categories.length > 0 ? AppState.emoji-categories[AppState.emoji-category].emojis : [];
+    // the keyboard's cell in the grid: Enter picks it (from the search too)
+    property <int> cur: 0;
+    property <int> cols: 9;
+    changed query => {
+        root.cur = 0;
+        efl.viewport-y = 0;
+    }
     function pick(e: string) {
         if (root.react-to >= 0) {
             AppState.quick-react(root.react-to, e);
             AppState.react-for = -1;
         } else {
             AppState.emoji-picked(e);
+        }
+    }
+    function close() {
+        if (root.react-to >= 0) {
+            AppState.react-for = -1;
+        } else {
+            AppState.show-emoji = false;
+            AppState.focus-composer += 1;
+        }
+    }
+    // the cell `d` cells on (a row is `cols`), kept in view
+    function move(d: int) {
+        if (root.list.length == 0) {
+            return;
+        }
+        root.cur = max(0, min(root.list.length - 1, root.cur + d));
+        let top = floor(root.cur / root.cols) * 40px;
+        if (top < -efl.viewport-y) {
+            efl.viewport-y = -top;
+        } else if (top + 40px > efl.height - efl.viewport-y) {
+            efl.viewport-y = efl.height - top - 40px;
+        }
+    }
+    // the next (`d` 1) or previous (-1) category, its first cell
+    function category(d: int) {
+        let n = AppState.emoji-categories.length;
+        if (root.query == "" && n > 0) {
+            AppState.emoji-category = mod(AppState.emoji-category + d + n, n);
+            root.cur = 0;
+            efl.viewport-y = 0;
         }
     }
     init => { search.grab(); }
@@ -824,16 +864,25 @@ export component EmojiPicker inherits Glass {
         search := SearchField {
             placeholder: root.react-to >= 0 ? "React with…" : "Find the perfect emoji";
             text <=> root.query;
+            arrows-out: true;
             accepted(t) => {
-                if (root.found.length > 0) {
-                    root.pick(root.found[0]);
+                if (root.list.length > 0 && (root.query != "" || grid.has-focus || root.cur > 0)) {
+                    root.pick(root.list[min(root.cur, root.list.length - 1)]);
                 }
             }
-            escape => {
-                if (root.react-to >= 0) {
-                    AppState.react-for = -1;
-                } else {
-                    AppState.show-emoji = false;
+            escape => { root.close(); }
+            // Down (and Tab) go into the grid, Shift+Tab / Up change the category
+            arrow(k) => {
+                if (k == "down") {
+                    grid.focus();
+                } else if (k == "tab") {
+                    if (root.query == "") {
+                        root.category(1);
+                    } else {
+                        grid.focus();
+                    }
+                } else if (k == "backtab") {
+                    root.category(-1);
                 }
             }
         }
@@ -881,27 +930,81 @@ export component EmojiPicker inherits Glass {
             text: root.query != "" ? (root.found.length > 0 ? "RESULTS" : "NO EMOJI CALLED \"" + root.query.to-uppercase() + "\"")
                 : AppState.emoji-categories.length > 0 ? AppState.emoji-categories[AppState.emoji-category].name : "";
         }
-        efl := Flickable {
-            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-            mouse-drag-pan-enabled: false;
+        // the grid: arrows move (h j k l too with vim on), Enter or Space picks, Tab / Shift+Tab
+        // change the category, Up from the top row (or / and i with vim) goes back to the search;
+        // a letter typed (vim off) goes to the search
+        grid := FocusScope {
             vertical-stretch: 1;
-            property <[string]> list: root.query != "" ? root.found : AppState.emoji-categories.length > 0 ? AppState.emoji-categories[AppState.emoji-category].emojis : [];
-            content-height: ceil(self.list.length / 9) * 40px;
-            for e[i] in efl.list: Rectangle {
-                x: mod(i, 9) * 40px;
-                y: floor(i / 9) * 40px;
-                width: 38px;
-                height: 38px;
-                border-radius: Theme.r-sm;
-                background: eta.has-hover ? Theme.hover-strong : transparent;
-                Text {
-                    text: e;
-                    font-family: Theme.emoji-family;
-                    font-size: 23px;
+            key-pressed(e) => {
+                if (e.modifiers.control || e.modifiers.alt) {
+                    return reject;
                 }
-                eta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.pick(e); }
+                let vim = AppState.vim-enabled;
+                if (e.text == Key.Escape) {
+                    root.close();
+                } else if (e.text == Key.LeftArrow || (vim && e.text == "h")) {
+                    root.move(-1);
+                } else if (e.text == Key.RightArrow || (vim && e.text == "l")) {
+                    root.move(1);
+                } else if (e.text == Key.DownArrow || (vim && e.text == "j")) {
+                    root.move(root.cols);
+                } else if (e.text == Key.UpArrow || (vim && e.text == "k")) {
+                    if (root.cur < root.cols) {
+                        search.grab();
+                    } else {
+                        root.move(-root.cols);
+                    }
+                } else if (e.text == Key.Return || e.text == " ") {
+                    if (root.list.length > 0) {
+                        root.pick(root.list[min(root.cur, root.list.length - 1)]);
+                    }
+                } else if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+                    root.category(-1);
+                } else if (e.text == Key.Tab) {
+                    root.category(1);
+                } else if (vim && e.text == "g") {
+                    root.move(-root.cur);
+                } else if (vim && e.text == "G") {
+                    root.move(root.list.length);
+                } else if (vim && (e.text == "/" || e.text == "i")) {
+                    search.grab();
+                } else if (!vim && e.text == Key.Backspace) {
+                    root.query = "";
+                    search.grab();
+                } else if (!vim && AppState.typed-char(e.text)) {
+                    root.query += e.text;
+                    search.grab();
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
+            efl := Flickable {
+                width: parent.width;
+                height: parent.height;
+                // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
+                mouse-drag-pan-enabled: false;
+                content-height: ceil(root.list.length / root.cols) * 40px;
+                for e[i] in root.list: Rectangle {
+                    x: mod(i, root.cols) * 40px;
+                    y: floor(i / root.cols) * 40px;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: Theme.r-sm;
+                    // the keyboard's cell: outlined in the grid, faint while typing a search
+                    property <bool> at: i == root.cur && (grid.has-focus || root.query != "");
+                    background: eta.has-hover ? Theme.hover-strong : self.at ? Theme.accent.with-alpha(grid.has-focus ? 0.22 : 0.12) : transparent;
+                    border-width: self.at && grid.has-focus ? 1px : 0px;
+                    border-color: Theme.accent.with-alpha(0.7);
+                    Text {
+                        text: e;
+                        font-family: Theme.emoji-family;
+                        font-size: 23px;
+                    }
+                    eta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.pick(e); }
+                    }
                 }
             }
         }
@@ -1787,6 +1890,11 @@ export component ChatPanel inherits Glass {
                                     root.vim-marks = [];
                                 }
                                 key-pressed(e) => {
+                                    // the emoji picker (before vim, which has its own Ctrl+E)
+                                    if (e.modifiers.control && !e.modifiers.alt && (e.text == "e" || e.text == "E")) {
+                                        AppState.toggle-emoji();
+                                        return accept;
+                                    }
                                     // a picture on the clipboard waits to be sent instead of pasting
                                     if (e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") && AppState.paste-image()) {
                                         return accept;

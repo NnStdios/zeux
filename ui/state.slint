@@ -628,6 +628,10 @@ export global AppState {
     // the `:name` popup over the composer: what a `:name` before the caret (byte offset) finds,
     // outside code; which row Enter picks
     in-out property <[EmojiHit]> emoji-hits;
+    // a key that types a character (not Enter, an arrow, Backspace…)
+    pure callback typed-char(string) -> bool;
+    // Ctrl+E: the emoji picker opens, or closes (the composer gets the keys back)
+    callback toggle-emoji();
     in-out property <int> emoji-hit;
     callback emoji-complete(string, int);
     // the draft with the `:name` before the caret replaced by row `i`'s emoji

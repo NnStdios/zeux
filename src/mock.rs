@@ -888,6 +888,7 @@ pub fn keybinds() -> Vec<Keybind> {
         ("Filter the sidebar / member list (in that pane)", "/"),
         ("Search the message text (vim normal mode)", "/ ? n N * #"),
         ("Chat pane: reply, copy, open image / profile", "r · y · o"),
+        ("Emoji picker: open / close (arrows, h j k l with vim, Enter)", "Ctrl E"),
     ]
     .iter()
     .map(|(a, k)| Keybind { action: s(a), keys: s(k) })

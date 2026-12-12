@@ -2052,6 +2052,23 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_emoji_hits(model(hits));
         }
     });
+    s.on_typed_char(|t| {
+        let mut c = t.chars();
+        matches!((c.next(), c.next()), (Some(ch), None) if !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&ch))
+    });
+    s.on_toggle_emoji(|| {
+        let ui = ui();
+        let s = st(&ui);
+        if s.get_react_for() >= 0 {
+            s.set_react_for(-1);
+        } else if s.get_show_emoji() {
+            s.set_show_emoji(false);
+            s.set_focus_composer(s.get_focus_composer() + 1);
+        } else {
+            s.set_show_gif(false);
+            s.set_show_emoji(true);
+        }
+    });
     s.on_emoji_style(|text, cursor| {
         let cursor = cursor.max(0) as usize;
         match zeux_core::emoji::emoji_style(&text) {

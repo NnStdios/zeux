@@ -1463,6 +1463,10 @@ export component SearchField inherits Rectangle {
     callback accepted(string);
     // Esc pressed in it
     callback escape();
+    // Up, Down, Tab and Shift+Tab ("up", "down", "tab", "backtab") go to `arrow` instead of the
+    // field (a list under it takes them)
+    in property <bool> arrows-out: false;
+    callback arrow(string);
     out property <bool> focused: input.has-focus;
     forward-focus: input;
     // puts the keyboard focus in it
@@ -1506,6 +1510,12 @@ export component SearchField inherits Rectangle {
                     if (e.text == Key.Escape) {
                         root.escape();
                         return accept;
+                    }
+                    if (root.arrows-out && !e.modifiers.control && !e.modifiers.alt) {
+                        if (e.text == Key.DownArrow) { root.arrow("down"); return accept; }
+                        if (e.text == Key.UpArrow) { root.arrow("up"); return accept; }
+                        if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) { root.arrow("backtab"); return accept; }
+                        if (e.text == Key.Tab) { root.arrow("tab"); return accept; }
                     }
                     return reject;
                 }
