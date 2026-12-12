@@ -207,6 +207,8 @@ pub fn suggest_order(app: &mut App, ui: &AppWindow, account: &str, items: &[zeux
 
 pub fn set_active_rail(app: &App, ui: &AppWindow) {
     st(ui).set_active_server(rail_pos(app).map_or(-1, |i| i as i32));
+    // where you are decides whose bar the sidebar's foot shows
+    crate::backend::show_me(app, ui);
 }
 
 // What's shown: the rail's platform filters (only platforms you have an account on count), and

@@ -1488,18 +1488,9 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     }
     app.accounts.set_vec(app.profiles[0].accounts.clone());
     s.set_accounts(ModelRc::from(app.accounts.clone()));
-    // you: the first account with a profile (a Mumble identity is only a name)
-    if let Some(a) = with_net(|n| n.accounts.iter().find(|a| a.protocol != "mumble").or(n.accounts.first()).cloned()).flatten() {
-        s.set_me_handle(a.handle.clone().into());
-        let name = if a.display_name.is_empty() { a.handle.trim_start_matches('@').split(':').next().unwrap_or("").to_string() } else { a.display_name.clone() };
-        if !name.is_empty() {
-            s.set_me_initials(initials(&name));
-            s.set_me_name(name.into());
-        }
-        s.set_me_avatar(avatar_key(&a.id, &a.avatar));
-    }
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
+    show_me(app, ui);
     refresh_workspaces(app, ui);
     if app.ws > 0 {
         let ws = app.ws;
@@ -2532,6 +2523,37 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
     unverified_banner(ui);
     true
+}
+
+/// Your bar at the foot of the sidebar: the account of the chat or server you're in (on Home
+/// without one open: the account picked, if just one, else your first account with a profile;
+/// a Mumble identity is only a name).
+pub fn show_me(app: &App, ui: &AppWindow) {
+    if !is_real(app) {
+        return;
+    }
+    let here = if app.ws == 0 {
+        app.dm.and_then(|d| with_net(|n| n.dm_keys.get(d).map(|k| k.0.clone())).flatten())
+    } else {
+        app.profiles[0].workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|s| s.server.id.split(SEP).next().map(str::to_string))
+    };
+    let picked: Vec<String> = app.x.accounts_shown.clone();
+    let Some(a) = with_net(|n| {
+        let by_id = here.as_ref().and_then(|id| n.accounts.iter().find(|a| a.id == *id));
+        let one_picked = (picked.len() == 1).then(|| n.accounts.iter().find(|a| a.handle == picked[0])).flatten();
+        by_id.or(one_picked).or_else(|| n.accounts.iter().find(|a| a.protocol != "mumble")).or(n.accounts.first()).cloned()
+    })
+    .flatten() else {
+        return;
+    };
+    let s = st(ui);
+    s.set_me_handle(a.handle.clone().into());
+    let name = if a.display_name.is_empty() { a.handle.trim_start_matches('@').split([':', '@']).next().unwrap_or("").to_string() } else { a.display_name.clone() };
+    if !name.is_empty() {
+        s.set_me_initials(initials(&name));
+        s.set_me_name(name.into());
+    }
+    s.set_me_avatar(avatar_key(&a.id, &a.avatar));
 }
 
 /// A DM of the real profile was opened.
