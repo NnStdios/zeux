@@ -330,6 +330,18 @@ export struct ThemePreset {
     dark: bool,
 }
 
+// a row of the `:name` popup over the composer
+export struct EmojiHit {
+    emoji: string,
+    code: string,
+}
+
+// the draft once a `:name` was turned into its emoji: the caret after it (a byte offset)
+export struct EmojiApplied {
+    text: string,
+    cursor: int,
+}
+
 export struct EmojiCategory {
     name: string,
     icon: string,
@@ -604,6 +616,13 @@ export global AppState {
     in-out property <length> react-y;
     // the emoji picker's search: matching emoji (names and :shortcodes:)
     pure callback emoji-search(string) -> [string];
+    // the `:name` popup over the composer: what a `:name` before the caret (byte offset) finds,
+    // outside code; which row Enter picks
+    in-out property <[EmojiHit]> emoji-hits;
+    in-out property <int> emoji-hit;
+    callback emoji-complete(string, int);
+    // the draft with the `:name` before the caret replaced by row `i`'s emoji
+    callback emoji-complete-apply(string, int, int) -> EmojiApplied;
     in-out property <bool> show-gif;
     in-out property <bool> show-switcher;
     in-out property <bool> show-profile-menu;

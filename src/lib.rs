@@ -2033,20 +2033,38 @@ fn wire_callbacks(win: &AppWindow) {
         with_app(|app, ui| {
             let s = st(ui);
             s.set_draft(format!("{}{}", s.get_draft(), e).into());
-            app.recent_emoji.retain(|x| x != &e);
-            app.recent_emoji.insert(0, e);
-            let mut rec = app.recent_emoji.clone();
-            for d in ["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"] {
-                let d = mock::emoji(d);
-                if rec.len() >= 9 {
-                    break;
+            remember_emoji(app, ui, e);
+        })
+    });
+    s.on_emoji_complete(|text, cursor| {
+        let ui = ui();
+        let s = st(&ui);
+        let hits: Vec<EmojiHit> = emoji::completing(&text, cursor.max(0) as usize)
+            .map(|(_, name)| emoji::completions(&name))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(emoji, code)| EmojiHit { emoji, code })
+            .collect();
+        let old = s.get_emoji_hits();
+        if old.row_count() != hits.len() || old.iter().zip(&hits).any(|(a, b)| a.emoji != b.emoji) {
+            s.set_emoji_hit(0);
+            s.set_emoji_hits(model(hits));
+        }
+    });
+    s.on_emoji_complete_apply(|text, cursor, i| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            let hit = s.get_emoji_hits().row_data(i.max(0) as usize);
+            s.set_emoji_hits(model(vec![]));
+            let cursor = cursor.max(0) as usize;
+            match (emoji::completing(&text, cursor), hit) {
+                (Some((colon, _)), Some(h)) => {
+                    let out = format!("{}{}{}", &text[..colon], h.emoji, &text[cursor..]);
+                    remember_emoji(app, ui, h.emoji.clone());
+                    EmojiApplied { text: out.into(), cursor: (colon + h.emoji.len()) as i32 }
                 }
-                if !rec.contains(&d) {
-                    rec.push(d);
-                }
+                _ => EmojiApplied { text, cursor: cursor as i32 },
             }
-            rec.truncate(9);
-            s.set_recent_emoji(model(rec));
         })
     });
     s.on_open_settings(|page| open_settings(&ui(), page));
@@ -2173,4 +2191,22 @@ fn store_message(app: &mut App, idx: usize, m: Message) {
             }
         }
     }
+}
+
+/// An emoji just used goes first in the picker's recent row (nine, filled with the defaults).
+fn remember_emoji(app: &mut App, ui: &AppWindow, e: SharedString) {
+    app.recent_emoji.retain(|x| x != &e);
+    app.recent_emoji.insert(0, e);
+    let mut rec = app.recent_emoji.clone();
+    for d in ["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"] {
+        let d = mock::emoji(d);
+        if rec.len() >= 9 {
+            break;
+        }
+        if !rec.contains(&d) {
+            rec.push(d);
+        }
+    }
+    rec.truncate(9);
+    st(ui).set_recent_emoji(model(rec));
 }

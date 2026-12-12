@@ -79,9 +79,62 @@ pub fn search(q: &str) -> Vec<SharedString> {
     hits.into_iter().map(|(_, e)| e.as_str().into()).collect()
 }
 
+/// The `:name` being typed before the caret (at least two letters after the colon, the colon at
+/// the start or after a space or bracket), outside code: where its colon is (a byte offset) and
+/// the name. `cursor` is a byte offset into `text`.
+pub fn completing(text: &str, cursor: usize) -> Option<(usize, String)> {
+    let before = text.get(..cursor)?;
+    let colon = before.rfind(':')?;
+    let name = &before[colon + 1..];
+    if name.chars().count() < 2 || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '+' | '-')) {
+        return None;
+    }
+    if before[..colon].chars().next_back().is_some_and(|c| !(c.is_whitespace() || matches!(c, '(' | '[' | '{' | '"' | '\''))) {
+        return None;
+    }
+    // inside a ``` block, or `code` on this line
+    if before.matches("```").count() % 2 == 1 {
+        return None;
+    }
+    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    if line.replace("```", "").matches('`').count() % 2 == 1 {
+        return None;
+    }
+    Some((colon, name.to_string()))
+}
+
+/// What the `:name` popup lists: the emoji and the shortcode each is typed as.
+pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
+    search(name)
+        .into_iter()
+        .take(8)
+        .map(|e| {
+            let code = emojis::get(&e).and_then(|x| x.shortcode()).map(|c| format!(":{c}:")).unwrap_or_default();
+            (e, code.into())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completes_a_name_after_a_colon_outside_code() {
+        let at = |t: &str| completing(t, t.len()).map(|x| x.1);
+        assert_eq!(at(":sk"), Some("sk".into()));
+        assert_eq!(at("hi :skull"), Some("skull".into()));
+        assert_eq!(at("(:sob"), Some("sob".into()));
+        assert_eq!(at(":s"), None);
+        assert_eq!(at("12:30"), None);
+        assert_eq!(at("http://x"), None);
+        assert_eq!(at("`a :skull"), None);
+        assert_eq!(at("```\n:skull"), None);
+        assert_eq!(at("```\ncode\n```\n:skull"), Some("skull".into()));
+        assert_eq!(at("`a` :skull"), Some("skull".into()));
+        assert_eq!(at(":skull "), None);
+        assert_eq!(completing("hi :sk tail", 6).map(|x| x.0), Some(3));
+    }
 
     #[test]
     fn finds_by_name_and_shortcode() {

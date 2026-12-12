@@ -1102,6 +1102,18 @@ export component ChatPanel inherits Glass {
     }
     property <length> caret-x;
     property <length> caret-y;
+    // the `:name` popup: shown while the composer is typed in (vim: in insert mode)
+    property <bool> completing: AppState.emoji-hits.length > 0 && input.has-focus
+        && (!AppState.vim-enabled || AppState.vim-mode == "insert");
+    function apply-emoji(i: int) {
+        let r = AppState.emoji-complete-apply(input.text, input.cursor-position-byte-offset, i);
+        if (r.text != input.text) {
+            input.text = r.text;
+            input.set-selection-offsets(r.cursor, r.cursor);
+            AppState.draft-edited();
+            caret.wake();
+        }
+    }
     // vim's visual block / the `:s` preview (VimMarks)
     property <[VimMark]> vim-marks;
     // Space above a chat shorter than the view. Set from a changed handler: a direct binding
@@ -1488,7 +1500,7 @@ export component ChatPanel inherits Glass {
                     vertical-alignment: center;
                 }
             }
-            Rectangle {
+            composer := Rectangle {
                 height: cl.preferred-height;
                 border-radius: Theme.r-lg;
                 background: Theme.glass-strong;
@@ -1700,7 +1712,10 @@ export component ChatPanel inherits Glass {
                                 // the lines below off and lost the caret)
                                 height: self.preferred-height;
                                 text <=> AppState.draft;
-                                edited => { AppState.draft-edited(); }
+                                edited => {
+                                    AppState.draft-edited();
+                                    AppState.emoji-complete(self.text, self.cursor-position-byte-offset);
+                                }
                                 single-line: false;
                                 wrap: word-wrap;
                                 color: Theme.text;
@@ -1709,6 +1724,7 @@ export component ChatPanel inherits Glass {
                                 text-cursor-width: 0px; // drawn by SmoothCaret
                                 selection-background-color: Theme.selection(root.pc);
                                 cursor-position-changed(pos) => {
+                                    AppState.emoji-complete(self.text, self.cursor-position-byte-offset);
                                     root.caret-x = pos.x;
                                     root.caret-y = pos.y;
                                     box.keep();
@@ -1729,6 +1745,29 @@ export component ChatPanel inherits Glass {
                                     // a picture on the clipboard waits to be sent instead of pasting
                                     if (e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") && AppState.paste-image()) {
                                         return accept;
+                                    }
+                                    // the `:name` popup: arrows (Tab, Ctrl+N/P) pick, Enter puts
+                                    // the emoji in, Escape closes it (and goes on to vim)
+                                    if (root.completing && !e.modifiers.alt) {
+                                        let n = AppState.emoji-hits.length;
+                                        if (e.text == Key.UpArrow || (e.modifiers.control && e.text == "p") || (e.text == Key.Backtab)) {
+                                            AppState.emoji-hit = Math.mod(AppState.emoji-hit + n - 1, n);
+                                            return accept;
+                                        }
+                                        if (e.text == Key.DownArrow || (e.modifiers.control && e.text == "n") || (e.text == Key.Tab && !e.modifiers.shift)) {
+                                            AppState.emoji-hit = Math.mod(AppState.emoji-hit + 1, n);
+                                            return accept;
+                                        }
+                                        if (e.text == Key.Return && !e.modifiers.shift && !e.modifiers.control) {
+                                            root.apply-emoji(AppState.emoji-hit);
+                                            return accept;
+                                        }
+                                        if (e.text == Key.Escape) {
+                                            AppState.emoji-hits = [];
+                                            if (!AppState.vim-enabled) {
+                                                return accept;
+                                            }
+                                        }
                                     }
                                     if (!AppState.vim-enabled) {
                                         // Enter sends, Shift+Enter is a new line
@@ -1971,6 +2010,59 @@ export component ChatPanel inherits Glass {
                     color: Theme.text-faint;
                     font-size: 11px;
                     vertical-alignment: center;
+                }
+            }
+        }
+    }
+    // the `:name` popup, over the composer's top edge
+    if root.completing: Glass {
+        x: composer.absolute-position.x - root.absolute-position.x;
+        y: composer.absolute-position.y - root.absolute-position.y - self.height - 6px;
+        width: min(composer.width, 340px);
+        height: hl.preferred-height;
+        popup: true;
+        hl := VerticalLayout {
+            padding: 6px;
+            spacing: 1px;
+            for h[i] in AppState.emoji-hits: Rectangle {
+                height: 32px;
+                border-radius: Theme.r-sm;
+                background: i == AppState.emoji-hit ? root.pc.with-alpha(0.2) : (hta.has-hover ? Theme.hover : transparent);
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Text {
+                        text: h.emoji;
+                        font-family: Theme.emoji-family;
+                        font-size: 18px;
+                        vertical-alignment: center;
+                        width: 24px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: h.code;
+                        color: i == AppState.emoji-hit ? Theme.text : Theme.text-muted;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if i == AppState.emoji-hit: Text {
+                        text: "Enter";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+                hta := TouchArea {
+                    mouse-cursor: pointer;
+                    // the composer keeps the focus: a click doesn't take it
+                    clicked => {
+                        root.apply-emoji(i);
+                        input.focus();
+                    }
+                    moved => { AppState.emoji-hit = i; }
                 }
             }
         }
