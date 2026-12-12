@@ -93,7 +93,38 @@ fn ui() -> AppWindow {
 
 fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
     let ui = ui();
-    APP.with(|a| f(a.borrow_mut().as_mut().expect("app"), &ui))
+    APP.with(|a| {
+        let mut a = a.borrow_mut();
+        let app = a.as_mut().expect("app");
+        let r = f(app, &ui);
+        pip_after(app, &ui);
+        r
+    })
+}
+
+/// Whatever a change did (where you are, the call), the call window follows, just after it.
+fn pip_after(app: &App, ui: &AppWindow) {
+    if voice_pip(app, ui).is_none() || PIP_SOON.with(|p| p.replace(true)) {
+        return;
+    }
+    Timer::single_shot(Duration::ZERO, || {
+        PIP_SOON.with(|p| p.set(false));
+        let ui = crate::ui();
+        APP.with(|a| {
+            let a = a.borrow();
+            let Some(app) = a.as_ref() else { return };
+            if let Some((show, users)) = voice_pip(app, &ui) {
+                let s = st(&ui);
+                s.set_voice_pip(show);
+                s.set_voice_pip_users(model(users));
+            }
+        });
+    });
+}
+
+thread_local! {
+    /// The call window's update is on its way.
+    static PIP_SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl App {
@@ -589,6 +620,76 @@ fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
 }
 
 // ------------------------------------------------------------------ voice
+/// Where your call is: (profile, workspace, server, channel).
+fn voice_spot(app: &App, ui: &AppWindow) -> Option<(usize, usize, usize, usize)> {
+    if !st(ui).get_in_voice() {
+        return None;
+    }
+    if app.voice.is_some() {
+        return app.voice;
+    }
+    // a real one: the channel you're in on its server (people can move you)
+    let sid = backend::voice_server()?;
+    let p = app.profiles.iter().position(|pd| pd.workspaces.iter().any(|w| w.servers.iter().any(|sd| sd.server.id == sid)))?;
+    for (wi, w) in app.profiles[p].workspaces.iter().enumerate() {
+        for (si, sd) in w.servers.iter().enumerate() {
+            if sd.server.id == sid {
+                let ci = sd.channels.iter().position(|c| c.users.iter().any(|u| u.is_me))?;
+                return Some((p, wi, si, ci));
+            }
+        }
+    }
+    None
+}
+
+/// The call window as it should be (shown, who's in the call), when that isn't how it is.
+/// It shows while you're in voice and looking at something else than the call.
+fn voice_pip(app: &App, ui: &AppWindow) -> Option<(bool, Vec<VoiceUser>)> {
+    let s = st(ui);
+    if !s.get_in_voice() && !s.get_voice_pip() {
+        return None;
+    }
+    let spot = voice_spot(app, ui).filter(|&(p, ..)| p == app.p);
+    let here = spot.is_some_and(|(_, ws, sv, ch)| {
+        let mumble = app.prof().workspaces[ws].kind == "mumble";
+        ws == app.ws && sv == app.server && (!mumble || (app.channel == ch && !s.get_server_home()))
+    });
+    let show = spot.is_some() && !here;
+    let users: Vec<VoiceUser> = match spot {
+        Some((p, ws, sv, ch)) if show => app.profiles[p].workspaces[ws].servers[sv].channels[ch].users.clone(),
+        _ => Vec::new(),
+    };
+    let now = s.get_voice_pip_users();
+    let same = s.get_voice_pip() == show && now.row_count() == users.len() && users.iter().enumerate().all(|(i, u)| now.row_data(i).as_ref() == Some(u));
+    (!same).then_some((show, users))
+}
+
+fn go_to_voice(app: &mut App, ui: &AppWindow) {
+    let Some((p, ws, server, channel)) = voice_spot(app, ui) else { return };
+    if p != app.p {
+        return;
+    }
+    if app.prof().workspaces[ws].kind == "mumble" {
+        // every channel is text too: open the call's
+        open_target(app, ui, Target::Channel { ws, server, channel });
+        if app.channel != channel || st(ui).get_server_home() {
+            select_channel(app, ui, channel);
+        }
+        return;
+    }
+    // a voice channel has no chat of its own: its server, where the call shows in the list
+    let s = st(ui);
+    let moved = app.ws != ws;
+    if moved {
+        app.ws = ws;
+        s.set_active_workspace(ws as i32);
+        s.set_active_kind(app.prof().workspaces[ws].kind.into());
+    }
+    if moved || app.server != server || app.dm.is_some() {
+        select_server(app, ui, server);
+    }
+}
+
 fn remove_me_from_voice(app: &mut App) {
     if let Some((p, ws, sv, ch)) = app.voice.take() {
         app.profiles[p].workspaces[ws].servers[sv].channels[ch].users.retain(|u| !u.is_me);
@@ -954,6 +1055,7 @@ pub fn run(launch: Launch) {
 
     // ---- timers (voice "talking" and stream stats) ----
     let voice_timer = Timer::default();
+    // (with_app also brings the call window up to date: who joined, who talks)
     voice_timer.start(TimerMode::Repeated, Duration::from_millis(380), || {
         with_app(|app, _| tick_voice(app));
     });
@@ -1742,6 +1844,7 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_open_server_home(|| with_app(open_server_home));
+    s.on_go_to_voice(|| with_app(go_to_voice));
     s.on_open_room_card(|i| {
         with_app(|app, ui| {
             let i = i.max(0) as usize;

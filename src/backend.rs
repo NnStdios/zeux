@@ -64,6 +64,8 @@ struct Net {
     viewer_avatar: Option<(String, String)>,
     /// The account whose voice is on (one at a time).
     voice: Option<String>,
+    /// The server the call is on (its id in the profile).
+    voice_server: Option<String>,
     /// Who talks, by account: their user ids, and whether we do.
     talking: HashMap<String, (HashSet<String>, bool)>,
     ptt_down: bool,
@@ -853,6 +855,7 @@ pub fn start(app: &mut App) {
             avatar_after: HashMap::new(),
             viewer_avatar: None,
             voice: None,
+            voice_server: None,
             talking: HashMap::new(),
             ptt_down: false,
             binder: None,
@@ -2824,6 +2827,7 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     account_cmd(&account, AccountCommand::Join { channel: ch });
     // in a Mumble channel is in its voice: turn it on (and off on another account)
     let prev = with_net(|n| n.voice.replace(account.clone())).flatten();
+    with_net(|n| n.voice_server = Some(sd.server.id.to_string()));
     if prev.as_deref() != Some(account.as_str()) {
         if let Some(p) = prev {
             account_cmd(&p, AccountCommand::Voice { on: false });
@@ -2862,11 +2866,17 @@ fn voice_config(ui: &AppWindow) -> core::VoiceConfig {
 /// The voice card's Leave: back to text only. False when no real voice is on.
 pub fn leave_voice(ui: &AppWindow) -> bool {
     let Some(acc) = with_net(|n| n.voice.take()).flatten() else { return false };
+    with_net(|n| n.voice_server = None);
     account_cmd(&acc, AccountCommand::Voice { on: false });
     let s = st(ui);
     s.set_in_voice(false);
     s.set_streaming(false);
     true
+}
+
+/// The server a real call is on (its id in the profile).
+pub fn voice_server() -> Option<String> {
+    with_net(|n| n.voice_server.clone()).flatten()
 }
 
 /// Mute / deafen changed in the UI.
