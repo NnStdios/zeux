@@ -353,7 +353,10 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - **Opening an image** started very zoomed in and then zoomed out instantly, right at the start.
 - **Animated profile pictures don't play in the full-screen preview**: the user's own animated GIF avatar, and their brother's, stay still when opened, though they animate in Commet.
 - **OpenCloud video preview** now works, but it has no play button on it, and it doesn't open in the small inline player; it opens maximised, the way all media used to open.
-- ~~**Attachment order**~~: done (the text is sent first, then its files). It was: adding a file attachment, writing a message and sending them put the attachment above the message.
+- ~~**Attachment order**~~: done (the text is sent first, then its files; each send now waits for the one before it to be queued, since the first fix still let a file overtake its text). It was: adding a file attachment, writing a message and sending them put the attachment above the message.
+- **Only a little history loads**: opening a Matrix room loads about 60 events when fewer than 40 are cached, and nothing asks for more: the backend has `LoadOlder` (50 at a time), but no part of the UI sends it when you scroll up. What's needed: ask for older messages when the list nears the top, and put the rows in above without moving the view. Today any change that isn't an append replaces the whole list and scrolls to the bottom (`set_messages` → `bump_scroll`), so a message deleted in the middle also jumps the chat to the bottom.
+- ~~**A new message pulls the chat down**~~: done in code, not yet tried with a real account (the chat follows new messages only within about a message or two, 240 px, of the bottom; a scroll by hand always decides whether it stays pinned).
+- **"Slint: long callback/instantiation chain detected"**, many times: Slint prints it when filling in the UI tree and running change handlers keep setting each other off for more than 10 rounds (`ensure_tree_instantiated` in i-slint-core's window.rs). It doesn't show in the demo (short chats). Likely cause: the chat list's `fit-list` on a long real timeline (the content height changes, `fit-list` moves `list-gap` and `content-y`, the list builds the rows near the new position, their measured height changes the content height again). To check: see whether it stops when `fit-list` doesn't move `content-y`.
 - **Shift+Tab in the emoji picker**: Tab moves to the next item, but Shift+Tab doesn't move back to the previous one.
 - ~~**Reaction hover popup**~~: done in code, not yet tried in the running app. It was: hovering a reaction shows who reacted in a popup that uses plain text (the emoji isn't in the emoji font) and doesn't follow the style of the other popovers.
 
@@ -362,6 +365,7 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - **Mention colour is customisable**: a mention shows in yellow, which is a good default, but it should be a theme setting (Frost, for example, would suit a light blue).
 
 ### Chat and messages
+- ~~**Emoji-only messages larger**~~: done in code (up to 27 emoji alone are drawn about twice the text size, as on Discord); not yet tried in the running app.
 - **Messages**: a right-click / "…" menu (Reply, React, Copy text and link, Open/Save file, Delete your own). Still to do: editing a message, threads and a confirmation before deleting.
 - Sent messages (and their embeds) are only in memory and disappear on close; with the backend they go into `zeux-store` (the SQLite cache) per chat. Per-chat drafts are already saved (`drafts.toml`).
 - Chat search works over the loaded messages; with the backend it becomes server-side search (Matrix `/search`).
@@ -374,6 +378,7 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - **Server picture**: opening a server's picture full size, the way a user's picture can be opened.
 - **Chats appear gradually on login**: right now the whole list appears at once when the first sync arrives. It should show what is in the cache right away, then add rooms as they arrive (sliding sync / `RoomListService` delivers the list in parts), without rows jumping under the cursor.
 - **Room order by last message**: rooms from bridges (Discord, Telegram…) should be ordered by last message, like DMs; servers (spaces) still in their own order. A bridge is recognised by its bot / the room's `m.bridge` state. A choice per server: alphabetical, by activity, or manual.
+- ~~**Open folder on the rail**~~: done in code, not yet tried in the running app (the band is as wide as the other icons, the folder icon has no surface of its own, the servers in it are a little smaller).
 - **Order and folders of servers on the rail**: done (dragging, right-click, `rail.toml` next to the settings; the first time, the order is taken from Cinny (`in.cinny.spaces`, with folders) or Element (`space_order`)). Still to do: writing the order back to Cinny/Element (right now we only read), importing favourites from the official Mumble client, and auto-scrolling the rail while dragging.
 - **Accounts shared between profiles**: right now each profile has its own accounts (mock `ProfileData.accounts`). What's needed: accounts are added (logged in) once, at the app level; a profile is only a list of what shows where (which accounts, servers, rooms) and their order, separately for each profile. The same account can be in several profiles, with a different order.
 - ~~**Your own status in the profile picture menu**~~: done (online / away / invisible and a status message; sync sends the chosen state, invisible is `offline`). Along with it private read receipts and turning off sending "typing…". Still to do: "do not disturb" (Matrix has no such state; locally it would mute notifications).
@@ -385,12 +390,14 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - **Mumble identity and several servers**: an account is a name + certificate, and servers are added to it (each its own connection, connect and disconnect by right-click). Still to do: importing favourite servers from the official client (`mumble.sqlite`), and Zeux's own chat type that combines protocols.
 
 ### Media and the player
-- **Player controls, new layout**: done in code (loop button, volume next to play that opens on hover, speed after the time, small gaps between the right-hand groups, cut first, title 1.5×); not yet tried in the running app. What was asked:
+- **Player controls, new layout**: done in code (loop button right after play, then the volume that opens on hover, speed after the time, small gaps between the right-hand groups, cut first, title 1.5×); not yet tried in the running app. What was asked:
   - Add a loop button (mpv already supports looping).
   - Put the volume slider next to the play button, as on YouTube. The slider expands only while the pointer is over the volume button and then over the slider, and collapses otherwise.
   - Put the speed to the right of the time.
   - Save, copy, link, cut and the window controls stay on the right, with a very small gap between groups: between save and cut, and between cut and the window controls. Cut may look cleaner all the way to the left of that group, before the download button, since it stands alone.
   - Make the video title larger; it is quite small. Try 1.5× first (about 24 px), up to double.
+- **Minimal player for small and vertical videos**: just play, a vertical volume bar, the progress bar and fullscreen, for vertical videos and tiny inline previews, where the full row of controls doesn't fit.
+- **Larger previews**: inline picture and video previews feel small in general; make them larger.
 - **Inline player in a message**: done for video with a thumbnail (it plays in place of the image, ⤢ moves it to the player window, switching chats stops it). Still to do: audio files in their own card, video from a cloud card, and scrolling out of view pausing it or moving it into a small floating window.
 - **Video player, what's missing**: encrypted video is decrypted into the cache as it arrives and plays from the first megabyte, but seeking forward waits for that part to arrive (there are no range requests as for unencrypted video). The real version would be a local HTTP server with range requests that decrypts AES-CTR from any position (the hash is checked only at the end).
 - **mpv config in settings** (ideas, to be thought through carefully later): a built-in `mpv.conf` and `input.conf` edited in Settings → Media; importing the user's config (a copy in Zeux's folder); a git repo with an mpv config as a base (clone, update, your own changes on top).
