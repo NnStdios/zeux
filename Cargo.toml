@@ -96,7 +96,9 @@ opt-level = 2
 # Fast build for iteration (no LTO). `cargo build --profile fastrel`
 [profile.fastrel]
 inherits = "release"
-lto = false
+# "off", not false: false still runs ThinLTO across the crate's own codegen units, which
+# was most of a rebuild after a .slint change (the UI is ~38 MB of generated Rust)
+lto = "off"
 codegen-units = 16
 incremental = true
 
