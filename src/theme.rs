@@ -101,7 +101,7 @@ pub fn builtin() -> Vec<ThemeSpec> {
             aurora = ["#3b4b6e", "#4a4470", "#2d5a66"]
             aurora_strength = 0.16
             window_alpha = 0.2
-            panel = "#ffffff0f"
+            panel = "#00000019"
             glass_border = "#ffffff1c"
             sheen = "#ffffff0a"
             popup = "#1b1e25"
