@@ -335,6 +335,19 @@ pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::
     (None, None)
 }
 
+/// Downloads a profile picture or room icon, the original file, to `path`.
+pub async fn save_avatar(client: &Client, url: &str, path: &str) -> Result<(), String> {
+    let uri = matrix_sdk::ruma::OwnedMxcUri::from(url);
+    if !uri.is_valid() {
+        return Err("not a picture address".into());
+    }
+    let req = MediaRequestParameters { source: MediaSource::Plain(uri), format: MediaFormat::File };
+    let bytes = client.media().get_media_content(&req, true).await.map_err(|e| e.to_string())?;
+    let tmp = format!("{path}.tmp");
+    tokio::fs::write(&tmp, bytes).await.map_err(|e| e.to_string())?;
+    tokio::fs::rename(&tmp, path).await.map_err(|e| e.to_string())
+}
+
 /// Downloads the attachment (decrypted) to `path`.
 pub async fn save(client: &Client, c: &Content, path: &str) -> Result<(), String> {
     let src = source(c).ok_or("nothing to save")?;

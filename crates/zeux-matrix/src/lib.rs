@@ -622,6 +622,24 @@ impl Account {
                     ev.send(Event::Avatar { account: id, url, picture, animation });
                 });
             }
+            AccountCommand::SaveAvatar { url, path, then } => {
+                let (client, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let (text, ok) = match media::save_avatar(&client, &url, &path).await {
+                        Ok(()) => match then {
+                            AfterSave::Open => match open_file(&path) {
+                                Ok(()) => (String::new(), true),
+                                Err(e) => (format!("Saved to {path}, but couldn't open it: {e}"), true),
+                            },
+                            AfterSave::Toast => (format!("Saved to {path}"), true),
+                            AfterSave::Copy | AfterSave::Play | AfterSave::View => (String::new(), true),
+                        },
+                        Err(e) => (format!("Couldn't download the picture: {e}"), false),
+                    };
+                    let then = if ok { then } else { AfterSave::Toast };
+                    ev.send(Event::Saved { account: id, text, path, then });
+                });
+            }
             AccountCommand::Media { room, event, full, max_side } => {
                 let Some(c) = self.content_of(&room, &event) else {
                     self.ctx.send(Event::Media { account: self.ctx.id.clone(), event, full, picture: None, animation: None, error: "not in the open room".into() });
@@ -653,7 +671,7 @@ impl Account {
                                 Err(e) => (format!("Saved to {path}, but couldn't open it: {e}"), true),
                             },
                             AfterSave::Toast => (format!("Saved to {path}"), true),
-                            AfterSave::Copy | AfterSave::Play => (String::new(), true),
+                            AfterSave::Copy | AfterSave::Play | AfterSave::View => (String::new(), true),
                         },
                         Err(e) => (format!("Couldn't download it: {}", short_err(&e)), false),
                     };

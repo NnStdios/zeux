@@ -1497,6 +1497,7 @@ async fn session(
                     | AccountCommand::Media { .. }
                     | AccountCommand::Avatar { .. }
                     | AccountCommand::SaveMedia { .. }
+                    | AccountCommand::SaveAvatar { .. }
                     | AccountCommand::SendFile { .. }
                     | AccountCommand::Preview { .. }
                     | AccountCommand::StreamUrl { .. }

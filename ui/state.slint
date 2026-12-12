@@ -810,6 +810,8 @@ export global AppState {
     callback open-user-menu(string, length, length);
     callback user-profile();
     callback user-message();
+    // the profile card's picture: "view" (whole, in the viewer), "copy", "save"
+    callback user-avatar(string);
     callback user-mention();
     callback user-copy-name();
     callback set-user-volume(float);

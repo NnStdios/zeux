@@ -466,6 +466,20 @@ export component UserProfileCard inherits Glass {
                             protocol: root.u.protocol;
                             ring: Theme.popup;
                         }
+                        // a picture: click shows it whole, right-click copies or saves it
+                        if root.u.avatar != "": TouchArea {
+                            x: 5px;
+                            y: 5px;
+                            width: 74px;
+                            height: 74px;
+                            mouse-cursor: pointer;
+                            clicked => { AppState.user-avatar("view"); }
+                            pointer-event(e) => {
+                                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                    AppState.open-ctx-menu("user-avatar", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }

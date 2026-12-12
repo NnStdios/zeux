@@ -265,6 +265,12 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             title = "Show accounts".into();
             items = account_items(app);
         }
+        // the profile card's picture
+        "user-avatar" => {
+            items.push(item("av:view", "Open picture"));
+            items.push(item("av:copy", "Copy picture"));
+            items.push(item("av:save", "Save picture as…"));
+        }
         "message" => {
             let mi = i.max(0) as usize;
             OPEN_MSG.with(|o| o.set(mi));
@@ -449,6 +455,15 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             crate::backdrop::request(ui);
         }
         "settings" => open_settings(ui, 1),
+        "av:view" | "av:copy" | "av:save" => {
+            let u = s.get_user();
+            let what = match id {
+                "av:view" => "view",
+                "av:copy" => "copy",
+                _ => "save",
+            };
+            crate::backend::avatar_action(ui, &u.avatar, &u.name, what);
+        }
         "acc-all" => {
             features::toggle_account(app, ui, "");
             s.set_ctx_menu_items(model(account_items(app)));

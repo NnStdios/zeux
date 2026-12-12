@@ -1920,6 +1920,17 @@ pub fn wire(win: &AppWindow) {
         let ui = ui();
         st(&ui).set_show_user(true);
     });
+    s.on_user_avatar(|what| {
+        let what = match what.as_str() {
+            "copy" => "copy",
+            "save" => "save",
+            _ => "view",
+        };
+        with_app(|_, ui| {
+            let u = st(ui).get_user();
+            crate::backend::avatar_action(ui, &u.avatar, &u.name, what);
+        });
+    });
     s.on_user_message(|| {
         with_app(|app, ui| {
             let s = st(ui);

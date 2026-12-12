@@ -364,6 +364,8 @@ pub enum AfterSave {
     Copy,
     /// Zeux's own player plays it.
     Play,
+    /// Zeux's picture viewer shows it.
+    View,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -444,6 +446,8 @@ pub enum AccountCommand {
     Avatar { url: String },
     /// Download an event's attachment to `path` (`open`: then open it with the system's app).
     SaveMedia { room: String, event: String, path: String, then: AfterSave },
+    /// Download a profile picture or room icon (an mxc:// address), the original file, to `path`.
+    SaveAvatar { url: String, path: String, then: AfterSave },
     /// Upload a file to a room (as an image, video, audio or file, by what it is).
     SendFile { room: String, path: String, reply_to: Option<String> },
     /// A link's preview, fetched by the server (Matrix: the homeserver's URL previews).

@@ -57,6 +57,9 @@ struct Net {
     pending: HashMap<(String, String), Vec<PendingUpload>>,
     /// the attachment the player waits for (event id, message index)
     to_play: Option<(String, i32)>,
+    /// profile pictures being fetched whole: by cache path, what then ("view", "copy",
+    /// "save") and the name to save it under
+    avatar_after: HashMap<String, (&'static str, String)>,
     /// The account whose voice is on (one at a time).
     voice: Option<String>,
     /// Who talks, by account: their user ids, and whether we do.
@@ -817,6 +820,7 @@ pub fn start(app: &mut App) {
             pics: Pics::default(),
             pending: HashMap::new(),
             to_play: None,
+            avatar_after: HashMap::new(),
             voice: None,
             talking: HashMap::new(),
             ptt_down: false,
@@ -1015,6 +1019,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
                 match then {
                     AfterSave::Copy => copy_file(ui, &path),
+                    AfterSave::View => avatar_fetched(ui, &path),
                     AfterSave::Play => {
                         let mi = with_net(|n| n.to_play.take().map(|x| x.1)).flatten().unwrap_or(-1);
                         crate::player::play_message_file(ui, &path, mi);
@@ -1917,7 +1922,7 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
     match then {
         AfterSave::Open | AfterSave::Play => toast(ui, "Opening…"),
         AfterSave::Copy => toast(ui, "Copying…"),
-        AfterSave::Toast => {}
+        AfterSave::Toast | AfterSave::View => {}
     }
     account_cmd(&account, AccountCommand::SaveMedia { room, event: m.id.to_string(), path, then });
     true
@@ -1963,6 +1968,67 @@ fn copy_file(ui: &AppWindow, path: &str) {
     match r {
         Ok(t) => toast(ui, t),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
+    }
+}
+
+/// Someone's profile picture (or a server's icon), whole: shown in the viewer, copied, or
+/// saved where the user picks. `key` is the picture's `avatar_key`, `name` whose it is.
+pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) {
+    let Some((account, url)) = key.split_once(AVATAR_SEP) else { return };
+    let Some(dir) = media_cache_dir() else { return };
+    let path = dir.join(format!("avatar-{:08x}", hash(url) as u32)).to_string_lossy().into_owned();
+    if what == "view" {
+        // the small one at once, the whole one when it's here
+        let s = st(ui);
+        s.set_viewer_image(avatar_of(key));
+        s.set_viewer_title(format!("{name}'s picture").into());
+        s.set_show_image(true);
+    }
+    with_net(|n| n.avatar_after.insert(path.clone(), (what, name.to_string())));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+        return avatar_fetched(ui, &path);
+    }
+    if what == "copy" {
+        toast(ui, "Copying…");
+    }
+    account_cmd(account, AccountCommand::SaveAvatar { url: url.to_string(), path, then: AfterSave::View });
+}
+
+/// A profile picture fetched whole into the cache: what was asked for it.
+fn avatar_fetched(ui: &AppWindow, path: &str) {
+    let Some((what, name)) = with_net(|n| n.avatar_after.remove(path)).flatten() else { return };
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let mime = core::media::sniff(&bytes);
+    match what {
+        "view" => {
+            let s = st(ui);
+            if !s.get_show_image() {
+                return;
+            }
+            match core::media::decode(&bytes, 4096) {
+                Ok(p) => s.set_viewer_image(to_image(&p)),
+                Err(e) => toast(ui, &format!("Couldn't show the picture: {e}")),
+            }
+        }
+        "copy" => copy_file(ui, path),
+        _ => {
+            let ext = match mime {
+                Some("image/png") => "png",
+                Some("image/jpeg") => "jpg",
+                Some("image/gif") => "gif",
+                Some("image/webp") => "webp",
+                Some("image/jxl") => "jxl",
+                _ => "img",
+            };
+            let to = pick_file(true, &format!("{}.{ext}", safe_name(&name)));
+            if to.is_empty() {
+                return;
+            }
+            match std::fs::copy(path, &to) {
+                Ok(_) => toast(ui, &format!("Saved to {to}")),
+                Err(e) => toast(ui, &format!("Couldn't save it: {e}")),
+            }
+        }
     }
 }
 
