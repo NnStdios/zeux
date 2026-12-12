@@ -546,8 +546,8 @@ impl Account {
                 let id = self.ctx.id.clone();
                 let order = self.uploads.clone();
                 tokio::spawn(async move {
-                    // after the files sent with it (they're queued in turn; the send queue
-                    // keeps that order)
+                    // in turn with the files sent with it (the text goes first, and the send
+                    // queue keeps that order)
                     let _turn = order.lock().await;
                     let r = match reply_to.and_then(|e| OwnedEventId::try_from(e).ok()) {
                         Some(ev) => t.send_reply(RoomMessageEventContentWithoutRelation::text_markdown(&text), ev).await.map(|_| ()),

@@ -2712,7 +2712,7 @@ pub fn typing(app: &mut App, ui: &AppWindow) {
     }
 }
 
-/// Sends a message in a real chat, after the files waiting in its composer. `true`: handled
+/// Sends a message in a real chat, then the files waiting in its composer. `true`: handled
 /// (nothing to show locally: the echo comes back).
 pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     let Some((account, room)) = open_key(app) else { return false };
@@ -2725,13 +2725,15 @@ pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     with_net(|n| n.reply_event = None);
     let files = with_net(|n| n.pending.remove(&(account.clone(), room.clone()))).flatten().unwrap_or_default();
     let text = text.to_string();
+    // the text first, then its files under it, in the order it reads in the composer; a reply
+    // goes with whichever is sent first
     let send_all = move |paths: Vec<String>, account: String, room: String, text: String| {
         let mut reply_once = reply;
+        if !text.trim().is_empty() {
+            account_cmd(&account, AccountCommand::Send { room: room.clone(), text, reply_to: reply_once.take() });
+        }
         for path in paths {
             account_cmd(&account, AccountCommand::SendFile { room: room.clone(), path, reply_to: reply_once.take() });
-        }
-        if !text.trim().is_empty() {
-            account_cmd(&account, AccountCommand::Send { room, text, reply_to: reply_once });
         }
     };
     if files.iter().all(|f| f.opts == crate::convert::Options::default()) {
