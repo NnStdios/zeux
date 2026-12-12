@@ -1998,6 +1998,9 @@ pub fn wire(win: &AppWindow) {
     v.borrow_mut().clipboard = Some(Box::new(|| clipboard(|c| c.get_text()).ok()));
     let vk = v.clone();
     s.on_vim_key(move |text, key, cursor, anchor, ctrl, shift, alt| {
+        // Enter sends files waiting in the composer even when no text goes with them
+        let waiting = with_app(|app, _| crate::backend::has_pending(app));
+        vk.borrow_mut().files_waiting = waiting;
         // the engine is done before the effects run (they may call back into it)
         let o = vk.borrow_mut().key(&text, &key, cursor.max(0) as usize, anchor.max(0) as usize, ctrl, shift, alt);
         let mut message = o.message.clone();

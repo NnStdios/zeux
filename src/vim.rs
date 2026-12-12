@@ -667,6 +667,9 @@ pub struct Vim {
     /// a plain text box, not the message box: Enter is a new line (insert mode) or the next
     /// line (normal mode), never "send"
     pub editor: bool,
+    /// files wait in the composer: Enter sends even with the box empty (the caller sets it
+    /// before each key)
+    pub files_waiting: bool,
     mode: Mode,
     b: Vec<char>,
     cur: usize,
@@ -732,6 +735,7 @@ impl Default for Vim {
     fn default() -> Self {
         Vim {
             editor: false,
+            files_waiting: false,
             mode: Mode::Insert,
             b: Vec::new(),
             cur: 0,
@@ -1222,7 +1226,7 @@ impl Vim {
 
     fn send(&mut self) {
         let text: String = self.b.iter().collect();
-        if text.trim().is_empty() {
+        if text.trim().is_empty() && !self.files_waiting {
             return;
         }
         self.effects.push(Effect::Send(text));
@@ -4296,6 +4300,22 @@ mod tests {
         assert_eq!(run(t, 0, &["$"]).1, 2);
         assert_eq!(run(t, 0, &["d", "G"]).0, "");
         assert_eq!(run("a\n\nb\nc\n\nd", 3, &["d", "i", "p"]).0, "a\n\n\nd");
+    }
+
+    #[test]
+    fn enter_sends_waiting_files_with_an_empty_box() {
+        let mut v = Vim::default();
+        let (mut t, mut c, mut a) = (String::new(), 0, 0);
+        // nothing typed and nothing waiting: Enter sends nothing
+        let o = key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert!(o.effects.is_empty());
+        // a file waits: Enter sends it (in insert and in normal mode)
+        v.files_waiting = true;
+        let o = key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert_eq!(o.effects, vec![Effect::Send(String::new())]);
+        key(&mut v, &mut t, &mut c, &mut a, "Esc");
+        let o = key(&mut v, &mut t, &mut c, &mut a, "CR");
+        assert_eq!(o.effects, vec![Effect::Send(String::new())]);
     }
 
     #[test]
