@@ -4,7 +4,7 @@ import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider } from "components.slint";
-import { InlinePlayer, SpeedButton } from "overlays.slint";
+import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -485,7 +485,8 @@ component MessageRow inherits Rectangle {
                     if m.file-name != "": fc := HorizontalLayout {
                         alignment: start;
                         padding-top: 4px;
-                        // a sound plays right here: play turns to pause, the size to a seek bar
+                        // a sound plays right here, in one layout whether it plays or not: play
+                        // (pause while it plays), the track, the speed and the volume
                         property <bool> audio: m.media-kind == "audio";
                         property <bool> playing: self.audio && AppState.show-player && AppState.player-inline && AppState.player-msg-id == m.id;
                         pure function clock(s: float) -> string {
@@ -494,7 +495,7 @@ component MessageRow inherits Rectangle {
                             return floor(t / 60) + ":" + (sec < 10 ? "0" : "") + sec;
                         }
                         Rectangle {
-                            width: min(fc.playing ? 560px : 400px, max(280px, root.width - 110px));
+                            width: min(fc.audio ? 560px : 400px, max(280px, root.width - 110px));
                             height: 64px;
                             border-radius: Theme.r-md;
                             background: Theme.glass-strong;
@@ -537,23 +538,30 @@ component MessageRow inherits Rectangle {
                                         font-weight: 650;
                                         overflow: elide;
                                     }
-                                    if !fc.playing: Text {
+                                    if !fc.audio: Text {
                                         text: m.file-size + (m.zeux-cloud ? " · Zeux Cloud · no size limit" : "");
                                         color: Theme.text-faint;
                                         font-size: Theme.fs-xs;
                                     }
-                                    if fc.playing: HorizontalLayout {
+                                    if fc.audio: HorizontalLayout {
                                         spacing: 8px;
+                                        // before it plays, a click on the track starts it
                                         FSlider {
                                             horizontal-stretch: 1;
                                             controlled: true;
-                                            value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
-                                            enabled: AppState.player-dur > 0;
-                                            changed(v) => { AppState.player-cmd("seek", v); }
+                                            value: fc.playing && AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
+                                            changed(v) => {
+                                                if (fc.playing) {
+                                                    AppState.player-cmd("seek", v);
+                                                } else {
+                                                    AppState.open-media(root.index);
+                                                }
+                                            }
                                         }
                                         Text {
                                             vertical-alignment: center;
-                                            text: fc.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + fc.clock(AppState.player-dur) : "");
+                                            text: fc.playing ? fc.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + fc.clock(AppState.player-dur) : "")
+                                                : m.file-size;
                                             color: Theme.text-faint;
                                             font-size: Theme.fs-xs;
                                         }
@@ -561,23 +569,19 @@ component MessageRow inherits Rectangle {
                                 }
                                 HorizontalLayout {
                                     spacing: 2px;
-                                    if fc.playing: SpeedButton {
+                                    if fc.audio: SpeedButton {
                                         small: true;
                                         fg: Theme.text-muted;
                                         y: (parent.height - self.height) / 2;
                                     }
-                                    // mute; the wheel over it sets the volume
-                                    if fc.playing: TouchArea {
-                                        width: 32px;
-                                        scroll-event(e) => {
-                                            AppState.player-cmd("volume", max(0, min(150, AppState.player-volume + (e.delta-y > 0 ? 5 : -5))));
-                                            return accept;
-                                        }
-                                        IconButton {
-                                            y: (parent.height - self.height) / 2;
-                                            icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
-                                            clicked => { AppState.player-cmd("mute", 0); }
-                                        }
+                                    // the volume, a slider above the button on hover
+                                    if fc.audio: VolumePop {
+                                        size: 32px;
+                                        icon-size: 18px;
+                                        tint: Theme.text-muted;
+                                        pop-bg: Theme.popup;
+                                        pop-border: Theme.popup-border;
+                                        y: (parent.height - self.height) / 2;
                                     }
                                     IconButton {
                                         icon: Icons.download;
@@ -595,10 +599,17 @@ component MessageRow inherits Rectangle {
                                         clicked => { AppState.copy-media(root.index); }
                                     }
                                     // the big player (Tachytome, the keys)
-                                    if fc.playing: IconButton {
+                                    if fc.audio: IconButton {
                                         icon: Icons.maximize-2;
                                         y: (parent.height - self.height) / 2;
-                                        clicked => { AppState.player-cmd("inline", 0); }
+                                        clicked => {
+                                            if (fc.playing) {
+                                                AppState.player-cmd("inline", 0);
+                                            } else {
+                                                AppState.player-start-big = true;
+                                                AppState.open-media(root.index);
+                                            }
+                                        }
                                     }
                                 }
                             }

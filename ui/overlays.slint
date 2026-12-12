@@ -1216,6 +1216,81 @@ export component UploadPreview inherits Glass {
 
 // The video and audio player: mpv's picture, Zeux's controls over it (they fade out while it
 // plays and the mouse rests). Keys go to mpv: its bindings (or the user's input.conf) work.
+// The volume: the button mutes, the wheel over it sets it, and while the pointer is on it a
+// slider stands above it (filled from the bottom, 150 % at the top, as in the big player).
+export component VolumePop inherits Rectangle {
+    in property <length> size: 28px;
+    in property <length> icon-size: 14px;
+    in property <color> tint: #ffffffe0;
+    in property <color> pop-bg: #000000c8;
+    in property <color> pop-border: #ffffff1f;
+    width: root.size;
+    height: root.size;
+    property <bool> open: ta.has-hover || pta.has-hover || pta.pressed;
+    function wheel(d: length) {
+        AppState.player-cmd("volume", max(0, min(150, AppState.player-volume + (d > 0 ? 5 : -5))));
+    }
+    ta := TouchArea {
+        scroll-event(e) => {
+            root.wheel(e.delta-y);
+            return accept;
+        }
+        IconButton {
+            size: root.size;
+            icon-size: root.icon-size;
+            icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
+            tint: root.tint;
+            clicked => { AppState.player-cmd("mute", 0); }
+        }
+    }
+    pop := Rectangle {
+        visible: root.open;
+        width: 28px;
+        height: 124px;
+        x: (root.width - self.width) / 2;
+        // a little over the button, so the pointer goes from one to the other without a gap
+        y: -self.height + 4px;
+        border-radius: 14px;
+        background: root.pop-bg;
+        border-width: 1px;
+        border-color: root.pop-border;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 10px;
+            width: 4px;
+            height: parent.height - 28px;
+            border-radius: 2px;
+            background: root.tint.with-alpha(0.25);
+            Rectangle {
+                y: parent.height - self.height;
+                height: AppState.player-mute ? 0px : parent.height * min(1, AppState.player-volume / 150);
+                border-radius: 2px;
+                background: Theme.accent;
+            }
+        }
+        pta := TouchArea {
+            mouse-cursor: pointer;
+            function set(y: length) {
+                AppState.player-cmd("volume", max(0, min(1, 1 - (y - 10px) / max(1px, pop.height - 28px))) * 150);
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    self.set(self.mouse-y);
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    self.set(self.mouse-y);
+                }
+            }
+            scroll-event(e) => {
+                root.wheel(e.delta-y);
+                return accept;
+            }
+        }
+    }
+}
+
 // The player's speed: a click steps up, a right click down (0.5× to 3×, round).
 export component SpeedButton inherits Rectangle {
     in property <bool> small;
@@ -1329,16 +1404,15 @@ export component PlayerView inherits Rectangle {
             source: AppState.player-frame;
             visible: AppState.player-has-frame;
         }
-        // a sound without a cover: the accent's glow and a wave that breathes while it plays
+        // a sound without a cover: a quiet glow of the accent behind a wave (something that
+        // follows the sound itself is on the TODO list)
         if AppState.player-audio-only && !AppState.player-has-frame: Rectangle {
-            background: @radial-gradient(circle, Theme.accent.with-alpha(0.28) 0%, Theme.accent-2.with-alpha(0.10) 45%, #00000000 80%);
+            background: @radial-gradient(circle, Theme.accent.with-alpha(0.16) 0%, #00000000 70%);
             Image {
                 source: Icons.sound-wave;
-                property <float> beat: AppState.player-paused ? 0 : (1 + sin(animation-tick() / 900ms * 1rad)) / 2;
-                width: 96px + 12px * self.beat;
-                height: self.width;
-                colorize: Theme.accent;
-                opacity: 0.75 + 0.25 * self.beat;
+                width: 88px;
+                height: 88px;
+                colorize: Theme.accent.with-alpha(0.8);
             }
         }
         if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Text {
@@ -1706,39 +1780,8 @@ export component InlinePlayer inherits Rectangle {
                         active: AppState.player-loop;
                         clicked => { AppState.player-cmd("loop", 0); keys.focus(); }
                     }
-                    // the volume opens while the pointer is on it, as in the big player
-                    ivol := Rectangle {
-                        property <bool> dragging;
-                        property <bool> open: ivol-ta.has-hover || self.dragging;
-                        width: self.open ? 104px : 28px;
-                        height: 28px;
-                        y: (parent.height - self.height) / 2;
-                        clip: true;
-                        animate width { duration: Theme.anim; easing: Motion.ease; }
-                        ivol-ta := TouchArea {
-                            IconButton {
-                                x: 0;
-                                y: 0;
-                                size: 28px;
-                                icon-size: 14px;
-                                icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
-                                tint: #ffffffe0;
-                                clicked => { AppState.player-cmd("mute", 0); }
-                            }
-                            FSlider {
-                                x: 32px;
-                                width: 68px;
-                                y: (parent.height - self.height) / 2;
-                                opacity: ivol.open ? 1 : 0;
-                                animate opacity { duration: Theme.anim; }
-                                controlled: true;
-                                value: AppState.player-volume / 150;
-                                changed(v) => { AppState.player-cmd("volume", v * 150); }
-                                grabbed => { ivol.dragging = true; }
-                                released => { ivol.dragging = false; }
-                            }
-                        }
-                    }
+                    // the volume: a slider stands above the button while the pointer is on it
+                    VolumePop { y: (parent.height - self.height) / 2; }
                     Rectangle { width: 4px; }
                     Text {
                         vertical-alignment: center;

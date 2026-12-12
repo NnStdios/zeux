@@ -981,6 +981,8 @@ export global AppState {
     in-out property <string> player-msg-id;
     // it plays in the chat, in place of the attachment's picture (it can when it has one)
     in-out property <bool> player-inline;
+    // the next file opens in the big player, even one that would play in the chat
+    in-out property <bool> player-start-big;
     in-out property <bool> player-can-inline;
     // Tachytome is loaded (the bundled one or the user's): its button and the t key
     in-out property <bool> player-tachytome;
