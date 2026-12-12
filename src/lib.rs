@@ -175,8 +175,10 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
                 let unread_chats = (dms().filter(|d| d.item.unread > 0).count() + rooms) as i32;
                 Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32, unread_chats }
             } else {
-                let mentions: i32 = w.servers.iter().map(|s| s.channels.iter().map(|c| c.mentions).sum::<i32>()).sum();
-                let unread_chats = w.servers.iter().flat_map(|s| &s.channels).filter(|c| c.unread).count() as i32;
+                // an account the account filter hides counts for nothing
+                let servers = || w.servers.iter().filter(|s| features::shown(app, &s.server.protocol, &s.server.account));
+                let mentions: i32 = servers().map(|s| s.channels.iter().map(|c| c.mentions).sum::<i32>()).sum();
+                let unread_chats = servers().flat_map(|s| &s.channels).filter(|c| c.unread).count() as i32;
                 let unread = unread_chats > 0;
                 let accounts = p.accounts.iter().filter(|a| a.protocol == w.kind).count() as i32;
                 let filtered = app.x.filters.iter().any(|f| f == w.kind);

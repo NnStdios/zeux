@@ -372,6 +372,7 @@ Prototip prikazuje oba vremena u Podešavanja → O aplikaciji.
 - **Cloud linkovi**: urađeno za Nextcloud, OpenCloud (i ownCloud Infinite Scale) i stari ownCloud: kartica sa imenom, veličinom, slikom i Play (mpv strimuje fajl). Po difoltu tek na klik, jer server oblaka vidi IP adresu. Ostaje: Seafile (`/f/<token>`), deljenja sa lozinkom (polje za lozinku), sadržaj foldera (lista fajlova), i preuzimanje u Downloads iz kartice. Urađeno: spisak oblaka kojima se veruje (njihovi linkovi se učitaju odmah) i sličica videa iz mpv-a kad server nema pregled.
 - **Poruke**: desni klik / „…“ meni (Odgovori, Reakcija, Kopiraj tekst i link, Otvori/Sačuvaj fajl, Obriši svoju). Ostaje: izmena poruke, niti (thread) i potvrda pre brisanja.
 - **Glas na Linuxu**: PulseAudio „simple“ API, učitan pri pokretanju (radi i na PipeWire-u preko pipewire-pulse). Spisak uređaja je iz `pactl`; bez njega samo podrazumevani.
+- **Obaveštenja (sistemska i zvuk)**: još ne postoje. Kad se dodaju: nalog sakriven u biraču naloga (ili isključen u Podešavanjima) ne javlja ništa, ni obaveštenje ni zvuk, ni tačku/broj nepročitanih; isto i za utišane sobe.
 - Fontovi sa Google Fonts: u pretrazi su za sada samo popularni, i ne mogu da se preuzmu (u listi fontova se preskaču dok nisu instalirani). Treba preuzimanje i keš u folderu aplikacije.
 
 ## 12. Otvorena pitanja
