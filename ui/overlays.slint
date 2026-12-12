@@ -1570,6 +1570,8 @@ export component InlinePlayer inherits Rectangle {
     property <length> fw: AppState.player-frame.width * 1phx;
     property <length> fh: AppState.player-frame.height * 1phx;
     property <float> fit: min(root.width / max(1px, root.fw), root.height / max(1px, root.fh));
+    // small, or an upright video: the minimal controls
+    property <bool> minimal: root.width < 300px || root.fh > root.fw * 1.05;
     pure function clock(s: float) -> string {
         let t = max(0, floor(s));
         let m = floor(t / 60);
@@ -1630,7 +1632,7 @@ export component InlinePlayer inherits Rectangle {
         scroll-event(e) => { return reject; }
         // the bottom, in the big player's order: the seek bar over play, loop, volume and the
         // time, then cut, bigger and close on the right
-        Rectangle {
+        if !root.minimal: Rectangle {
             y: parent.height - self.height;
             height: 66px;
             opacity: root.show-ui ? 1 : 0;
@@ -1733,6 +1735,92 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("close", 0); }
                     }
+                }
+            }
+        }
+        // small or upright videos: only play, the seek bar and fullscreen at the bottom, and the
+        // volume as a bar standing on the right
+        if root.minimal: Rectangle {
+            y: parent.height - self.height;
+            height: 40px;
+            opacity: root.show-ui ? 1 : 0;
+            animate opacity { duration: Theme.anim; }
+            background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 4px;
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: AppState.player-paused ? Icons.play : Icons.pause;
+                    tint: #ffffffe0;
+                    clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
+                }
+                FSlider {
+                    horizontal-stretch: 1;
+                    y: (parent.height - self.height) / 2;
+                    controlled: true;
+                    value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
+                    enabled: AppState.player-dur > 0;
+                    changed(v) => { AppState.player-cmd("seek", v); }
+                }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.fullscreen;
+                    tint: #ffffffe0;
+                    clicked => {
+                        AppState.player-cmd("inline", 0);
+                        AppState.player-cmd("fullscreen", 0);
+                    }
+                }
+            }
+        }
+        if root.minimal: Rectangle {
+            x: parent.width - self.width - 6px;
+            y: 10px;
+            width: 24px;
+            height: max(40px, min(120px, parent.height - 40px - 20px));
+            border-radius: 12px;
+            background: #00000080;
+            opacity: root.show-ui ? 1 : 0;
+            animate opacity { duration: Theme.anim; }
+            // the track, filled from the bottom (150 % at the top, as in the big player)
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 8px;
+                width: 4px;
+                height: parent.height - 16px;
+                border-radius: 2px;
+                background: #ffffff40;
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: AppState.player-mute ? 0px : parent.height * min(1, AppState.player-volume / 150);
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+            vbar := TouchArea {
+                mouse-cursor: pointer;
+                function set(y: length) {
+                    AppState.player-cmd("volume", max(0, min(1, 1 - (y - 8px) / max(1px, self.height - 16px))) * 150);
+                }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        self.set(self.mouse-y);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        self.set(self.mouse-y);
+                    }
+                }
+                scroll-event(e) => {
+                    AppState.player-cmd("volume", max(0, min(150, AppState.player-volume + (e.delta-y > 0 ? 5 : -5))));
+                    return accept;
                 }
             }
         }
