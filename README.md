@@ -1,4 +1,8 @@
-# Zeux (working name)
+# Zeux
+
+zeux (ζευξ) - Greek stem meaning joining, seen in:
+- zeuxis (ζεῦξις) - a yoking, a joining, a bridging
+- zeukterios (ζευκτήριος) - fit for yoking or joining
 
 A fast, native client for **Matrix**, **Mumble** and **Discord** with a real multi-account model, a glassmorphism design that themes can change completely, and native screenshare without WebRTC.
 
