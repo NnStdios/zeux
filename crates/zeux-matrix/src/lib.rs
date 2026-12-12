@@ -277,8 +277,10 @@ struct Account {
     incoming: Option<matrix_sdk::encryption::verification::VerificationRequest>,
     /// Pictures fetched at once (the rest wait their turn).
     fetches: Arc<tokio::sync::Semaphore>,
-    /// Uploads are prepared one by one, so they arrive in the order they were picked.
-    uploads: Arc<tokio::sync::Mutex<()>>,
+    /// The last message or file handed to the send queue: the next one waits for it, so they
+    /// go out in the order they were sent (text, then its files), not in whichever order their
+    /// tasks happen to run.
+    sends: Option<tokio::sync::oneshot::Receiver<()>>,
     notif: Option<NotificationSettings>,
     /// Turned off in Settings: no syncing (a file in its folder keeps it so).
     off: bool,
@@ -293,7 +295,14 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None, off: false }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false }
+    }
+
+    /// A place in the send order: wait on the first until the one before is queued, drop the
+    /// second once this one is.
+    fn send_turn(&mut self) -> (Option<tokio::sync::oneshot::Receiver<()>>, tokio::sync::oneshot::Sender<()>) {
+        let (done, next) = tokio::sync::oneshot::channel();
+        (self.sends.replace(next), done)
     }
 
     fn announce(&self) {
@@ -544,11 +553,14 @@ impl Account {
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let ctx_events = self.ctx.events.clone();
                 let id = self.ctx.id.clone();
-                let order = self.uploads.clone();
+                let (before, done) = self.send_turn();
                 tokio::spawn(async move {
                     // in turn with the files sent with it (the text goes first, and the send
                     // queue keeps that order)
-                    let _turn = order.lock().await;
+                    if let Some(b) = before {
+                        let _ = b.await;
+                    }
+                    let _done = done;
                     let r = match reply_to.and_then(|e| OwnedEventId::try_from(e).ok()) {
                         Some(ev) => t.send_reply(RoomMessageEventContentWithoutRelation::text_markdown(&text), ev).await.map(|_| ()),
                         None => t.send(RoomMessageEventContent::text_markdown(&text).into()).await.map(|_| ()),
@@ -681,9 +693,14 @@ impl Account {
             }
             AccountCommand::SendFile { room, path, reply_to } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
-                let (ev, id, order) = (self.ctx.events.clone(), self.ctx.id.clone(), self.uploads.clone());
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                let (before, done) = self.send_turn();
                 tokio::spawn(async move {
-                    let _turn = order.lock().await;
+                    // after the text and the files before it are queued
+                    if let Some(b) = before {
+                        let _ = b.await;
+                    }
+                    let _done = done;
                     let reply = reply_to.and_then(|e| OwnedEventId::try_from(e).ok());
                     if let Err(e) = media::send_file(&t, &path, reply).await {
                         ev.send(Event::Notice { account: id, text: format!("Not sent: {}", short_err(&e)) });
