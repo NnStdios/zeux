@@ -967,6 +967,10 @@ export global AppState {
     callback pick-mpv-config();
     // videos play in the chat, in the attachment's own place (else in a box over the app)
     in-out property <bool> player-in-chat: true;
+    // how far the chat on screen is scrolled up from its bottom (px, kept up to date by the
+    // chat), and where a chat being opened should be put back to (0: its bottom)
+    in-out property <float> chat-from-bottom;
+    in-out property <float> restore-from-bottom;
     // a wheel step in the chat, times Slint's own (1: Slint scrolls it)
     in-out property <float> scroll-speed: 2;
     // the bundled Tachytome (clip cutting) and its version

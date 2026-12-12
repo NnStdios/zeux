@@ -543,12 +543,34 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     features::refresh_members(app, ui);
 }
 
-/// Keeps what was typed in the chat being left and puts back what was typed in `key` before.
+thread_local! {
+    /// Where each chat was left, as a distance from its bottom (only chats scrolled up far).
+    static PLACES: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+}
+
+/// Scrolled up at least this far (logical px from the bottom), a chat is found where it was left.
+const KEEP_PLACE: f32 = 600.0;
+
+/// Keeps what was typed in the chat being left and puts back what was typed in `key` before,
+/// and keeps where the chat was scrolled to.
 fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     if app.chat_key.as_deref() == Some(key.as_str()) {
         return;
     }
     let s = st(ui);
+    // the place in the chat being left, and the one in the chat coming (0: its bottom)
+    let left = s.get_chat_from_bottom();
+    PLACES.with(|p| {
+        let mut p = p.borrow_mut();
+        if let Some(old) = app.chat_key.as_ref() {
+            if left >= KEEP_PLACE {
+                p.insert(old.clone(), left);
+            } else {
+                p.remove(old);
+            }
+        }
+        s.set_restore_from_bottom(p.get(&key).copied().unwrap_or(0.0));
+    });
     if let Some(old) = app.chat_key.take() {
         let d = current_draft(app, ui);
         // a `:` line being typed ends with the chat (as if Esc)

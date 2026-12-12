@@ -1349,7 +1349,18 @@ export component ChatPanel inherits Glass {
     property <color> pc: Theme.proto(AppState.server-protocol);
     property <int> tick: AppState.scroll-tick;
     changed tick => {
-        list.content-y = min(0px, list.visible-height - list.content-height);
+        if (AppState.restore-from-bottom > 0) {
+            // a chat left scrolled up: back where it was, held there while its rows get
+            // measured (the anchor's timer lets go)
+            root.pinned = false;
+            root.anchored = true;
+            root.from-bottom = AppState.restore-from-bottom * 1px;
+            anchor-timer.running = false;
+            anchor-timer.running = true;
+            root.keep-place();
+        } else {
+            list.content-y = min(0px, list.visible-height - list.content-height);
+        }
     }
     // new messages: followed only when the view was at most a message or two above the bottom
     // (the distance is measured with the new ones already in the list), so reading further up
@@ -1399,6 +1410,7 @@ export component ChatPanel inherits Glass {
         if (!root.anchored) {
             root.from-bottom = list.content-height - list.visible-height + list.content-y;
         }
+        AppState.chat-from-bottom = (list.content-height - list.visible-height + list.content-y) / 1px;
         root.want-older();
     }
     // a scroll by hand (wheel, drag, the scroll bar) always says whether the list stays at the
@@ -1409,6 +1421,7 @@ export component ChatPanel inherits Glass {
         root.pinned = list.content-y <= list.visible-height - list.content-height + 2px;
         root.anchored = false;
         root.from-bottom = list.content-height - list.visible-height + list.content-y;
+        AppState.restore-from-bottom = 0;
         root.want-older();
     }
     // the wheel, faster than Slint's own (AppState.scroll-speed times it)
@@ -1457,6 +1470,7 @@ export component ChatPanel inherits Glass {
         triggered => {
             self.running = false;
             root.anchored = false;
+            AppState.restore-from-bottom = 0;
             root.from-bottom = list.content-height - list.visible-height + list.content-y;
             // still near the top (a short page of history): ask for more
             root.want-older();
