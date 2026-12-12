@@ -445,11 +445,14 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             s.set_presence_state(id[5..].into());
             features::privacy_changed(ui);
             s.set_ctx_menu_items(model(me_items(app, ui)));
+            // the menu stays: the app behind it (a snapshot in xray style) shows the change now
+            crate::backdrop::request(ui);
         }
         "settings" => open_settings(ui, 1),
         "acc-all" => {
             features::toggle_account(app, ui, "");
             s.set_ctx_menu_items(model(account_items(app)));
+            crate::backdrop::request(ui);
         }
         _ if id.starts_with("copy:") => {
             if let Some(a) = id[5..].parse::<usize>().ok().and_then(|i| app.prof().accounts.get(i)) {
@@ -462,6 +465,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
                 let h = a.handle.to_string();
                 features::toggle_account(app, ui, &h);
                 s.set_ctx_menu_items(model(account_items(app)));
+                crate::backdrop::request(ui);
             }
         }
         _ => {}
