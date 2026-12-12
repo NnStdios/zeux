@@ -1448,9 +1448,12 @@ struct RoomRow {
     children: Vec<(OwnedRoomId, Option<String>)>,
 }
 
-async fn space_children(room: &Room) -> Vec<(OwnedRoomId, Option<String>)> {
-    let Ok(events) = room.get_state_events_static::<SpaceChildEventContent>().await else { return vec![] };
+/// A space's rooms (m.space.child with `via`), and the rooms it took out (an m.space.child
+/// left without `via`).
+async fn space_children(room: &Room) -> (Vec<(OwnedRoomId, Option<String>)>, HashSet<OwnedRoomId>) {
+    let Ok(events) = room.get_state_events_static::<SpaceChildEventContent>().await else { return (vec![], HashSet::new()) };
     let mut v = Vec::new();
+    let mut removed = HashSet::new();
     for e in events {
         let json = match &e {
             matrix_sdk::deserialized_responses::RawSyncOrStrippedState::Sync(raw) => raw.json().get().to_string(),
@@ -1459,21 +1462,21 @@ async fn space_children(room: &Room) -> Vec<(OwnedRoomId, Option<String>)> {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) else { continue };
         let Some(key) = val.get("state_key").and_then(|k| k.as_str()) else { continue };
         let content = val.get("content");
+        let Ok(id) = OwnedRoomId::try_from(key) else { continue };
         // an m.space.child without `via` means the child was removed
         let via = content.and_then(|c| c.get("via")).and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
         if !via {
+            removed.insert(id);
             continue;
         }
         let order = content.and_then(|c| c.get("order")).and_then(|o| o.as_str()).map(str::to_string);
-        if let Ok(id) = OwnedRoomId::try_from(key) {
-            v.push((id, order));
-        }
+        v.push((id, order));
     }
-    v
+    (v, removed)
 }
 
-/// The spaces a room names as its parents (m.space.parent with `via`).
-async fn space_parents(room: &Room) -> Vec<OwnedRoomId> {
+/// The spaces a room names as its parents (m.space.parent with `via`), each with who said so.
+async fn space_parents(room: &Room) -> Vec<(OwnedRoomId, Option<OwnedUserId>)> {
     let Ok(events) = room.get_state_events_static::<SpaceParentEventContent>().await else { return vec![] };
     let mut v = Vec::new();
     for e in events {
@@ -1484,7 +1487,8 @@ async fn space_parents(room: &Room) -> Vec<OwnedRoomId> {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) else { continue };
         let via = val.get("content").and_then(|c| c.get("via")).and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
         if let (true, Some(id)) = (via, val.get("state_key").and_then(|k| k.as_str()).and_then(|k| OwnedRoomId::try_from(k).ok())) {
-            v.push(id);
+            let sender = val.get("sender").and_then(|s| s.as_str()).and_then(|s| OwnedUserId::try_from(s).ok());
+            v.push((id, sender));
         }
     }
     v
@@ -1548,15 +1552,32 @@ async fn mark_read(r: &Room) {
 async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<ServerInfo>, Vec<DmInfo>) {
     let mut rows: HashMap<OwnedRoomId, RoomRow> = HashMap::new();
     let mut dms = Vec::new();
-    let joined = client.joined_rooms();
+    let mut joined = client.joined_rooms();
+    // a room that was upgraded, once you are in the room that replaced it: other clients
+    // show only the new one
+    let ids: HashSet<OwnedRoomId> = joined.iter().map(|r| r.room_id().to_owned()).collect();
+    joined.retain(|r| !r.successor_room().is_some_and(|s| ids.contains(&s.room_id)));
     // what each space holds: its m.space.child, and the rooms naming it as their parent
     let mut kids: HashMap<OwnedRoomId, Vec<(OwnedRoomId, Option<String>)>> = HashMap::new();
+    let mut taken_out: HashMap<OwnedRoomId, HashSet<OwnedRoomId>> = HashMap::new();
     for s in joined.iter().filter(|r| r.is_space()) {
-        kids.insert(s.room_id().to_owned(), space_children(s).await);
+        let (c, removed) = space_children(s).await;
+        kids.insert(s.room_id().to_owned(), c);
+        taken_out.insert(s.room_id().to_owned(), removed);
     }
     for r in joined.iter().filter(|r| !r.is_space()) {
-        for p in space_parents(r).await {
-            if let Some(c) = kids.get_mut(&p).filter(|c| !c.iter().any(|x| x.0 == r.room_id())) {
+        for (p, sender) in space_parents(r).await {
+            // a parent claim counts only when the space didn't take the room out, and when
+            // whoever made it may add rooms to that space (the spec's check)
+            if taken_out.get(&p).is_some_and(|t| t.contains(r.room_id())) || kids.get(&p).is_some_and(|c| c.iter().any(|x| x.0 == r.room_id())) {
+                continue;
+            }
+            let Some(space) = joined.iter().find(|s| s.room_id() == p) else { continue };
+            let allowed = match &sender {
+                Some(u) => space.power_levels_or_default().await.user_can_send_state(u, StateEventType::SpaceChild),
+                None => false,
+            };
+            if let (true, Some(c)) = (allowed, kids.get_mut(&p)) {
                 c.push((r.room_id().to_owned(), None));
             }
         }
