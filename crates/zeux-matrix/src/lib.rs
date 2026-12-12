@@ -19,6 +19,7 @@ use matrix_sdk::config::SyncSettings;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation};
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
+use matrix_sdk::ruma::events::space::parent::SpaceParentEventContent;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode};
@@ -1437,6 +1438,24 @@ async fn space_children(room: &Room) -> Vec<(OwnedRoomId, Option<String>)> {
     v
 }
 
+/// The spaces a room names as its parents (m.space.parent with `via`).
+async fn space_parents(room: &Room) -> Vec<OwnedRoomId> {
+    let Ok(events) = room.get_state_events_static::<SpaceParentEventContent>().await else { return vec![] };
+    let mut v = Vec::new();
+    for e in events {
+        let json = match &e {
+            matrix_sdk::deserialized_responses::RawSyncOrStrippedState::Sync(raw) => raw.json().get().to_string(),
+            matrix_sdk::deserialized_responses::RawSyncOrStrippedState::Stripped(raw) => raw.json().get().to_string(),
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) else { continue };
+        let via = val.get("content").and_then(|c| c.get("via")).and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
+        if let (true, Some(id)) = (via, val.get("state_key").and_then(|k| k.as_str()).and_then(|k| OwnedRoomId::try_from(k).ok())) {
+            v.push(id);
+        }
+    }
+    v
+}
+
 /// A public read receipt, or one only your own sessions see (Settings → Privacy).
 fn receipt_type() -> ReceiptType {
     if zeux_core::presence().private_receipts { ReceiptType::ReadPrivate } else { ReceiptType::Read }
@@ -1490,17 +1509,32 @@ async fn mark_read(r: &Room) {
 }
 
 /// The sidebar for one account: top-level spaces become servers (sub-spaces become
-/// categories), rooms in no space go to "Other rooms", DMs go to Home.
+/// categories), rooms in no space go to "Other rooms", DMs go to Home. A DM that a space
+/// holds (a bridge's portal, like a Telegram chat in the bridge's space) goes to that space.
 async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<ServerInfo>, Vec<DmInfo>) {
     let mut rows: HashMap<OwnedRoomId, RoomRow> = HashMap::new();
     let mut dms = Vec::new();
-    for room in client.joined_rooms() {
+    let joined = client.joined_rooms();
+    // what each space holds: its m.space.child, and the rooms naming it as their parent
+    let mut kids: HashMap<OwnedRoomId, Vec<(OwnedRoomId, Option<String>)>> = HashMap::new();
+    for s in joined.iter().filter(|r| r.is_space()) {
+        kids.insert(s.room_id().to_owned(), space_children(s).await);
+    }
+    for r in joined.iter().filter(|r| !r.is_space()) {
+        for p in space_parents(r).await {
+            if let Some(c) = kids.get_mut(&p).filter(|c| !c.iter().any(|x| x.0 == r.room_id())) {
+                c.push((r.room_id().to_owned(), None));
+            }
+        }
+    }
+    let spaced: HashSet<OwnedRoomId> = kids.values().flatten().map(|c| c.0.clone()).collect();
+    for room in joined {
         let name = room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| room.room_id().to_string());
         let counts = room.unread_notification_counts();
         let muted = notif.get_user_defined_room_notification_mode(room.room_id()).await == Some(RoomNotificationMode::Mute);
         let unread = !muted && (counts.notification_count > 0 || room.num_unread_messages() > 0 || room.is_marked_unread());
         let mentions = counts.highlight_count as u32;
-        if room.is_direct().await.unwrap_or(false) && !room.is_space() {
+        if room.is_direct().await.unwrap_or(false) && !room.is_space() && !spaced.contains(room.room_id()) {
             let target = room.direct_targets().into_iter().next();
             let user = target.as_ref().map(|u| u.to_string()).unwrap_or_default();
             // the room's own picture, else the other person's
@@ -1528,7 +1562,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
             continue;
         }
         let is_space = room.is_space();
-        let children = if is_space { space_children(&room).await } else { vec![] };
+        let children = kids.remove(room.room_id()).unwrap_or_default();
         rows.insert(
             room.room_id().to_owned(),
             RoomRow {
