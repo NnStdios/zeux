@@ -1625,13 +1625,23 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         kids.insert(s.room_id().to_owned(), c);
         taken_out.insert(s.room_id().to_owned(), removed);
     }
+    // a space that keeps its own list of rooms (m.space.child) is the one that says what's
+    // in it, as in Commet and Cinny; a room's own claim (m.space.parent) only counts for a space
+    // with no list at all (a bridge's, filled from the rooms' side)
+    let listing: HashSet<OwnedRoomId> =
+        kids.iter().filter(|(id, c)| !c.is_empty() || taken_out.get(*id).is_some_and(|t| !t.is_empty())).map(|(id, _)| id.clone()).collect();
+    // rooms only claiming such a space: shown nowhere (other clients don't show them either;
+    // typically empty leftovers of a room made in the space that never got into its list)
+    let mut disowned: HashSet<OwnedRoomId> = HashSet::new();
     for r in joined.iter().filter(|r| !r.is_space()) {
         for (p, sender) in space_parents(r).await {
-            // a parent claim counts only when the space didn't take the room out, and when
-            // whoever made it may add rooms to that space (the spec's check)
-            if taken_out.get(&p).is_some_and(|t| t.contains(r.room_id())) || kids.get(&p).is_some_and(|c| c.iter().any(|x| x.0 == r.room_id())) {
+            if listing.contains(&p) {
+                if !kids.get(&p).is_some_and(|c| c.iter().any(|x| x.0 == r.room_id())) {
+                    disowned.insert(r.room_id().to_owned());
+                }
                 continue;
             }
+            // and only when whoever made it may add rooms to that space (the spec's check)
             let Some(space) = joined.iter().find(|s| s.room_id() == p) else { continue };
             let allowed = match &sender {
                 Some(u) => space.power_levels_or_default().await.user_can_send_state(u, StateEventType::SpaceChild),
@@ -1643,6 +1653,9 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         }
     }
     let spaced: HashSet<OwnedRoomId> = kids.values().flatten().map(|c| c.0.clone()).collect();
+    // a room another space did take in isn't disowned
+    disowned.retain(|r| !spaced.contains(r));
+    joined.retain(|r| !disowned.contains(r.room_id()));
     for room in joined {
         let name = room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| room.room_id().to_string());
         let counts = room.unread_notification_counts();
