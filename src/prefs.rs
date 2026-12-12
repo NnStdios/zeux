@@ -166,6 +166,8 @@ pub struct Prefs {
     pub link_previews: bool,
     /// Cloud share links: 0 plain, 1 looked up when clicked, 2 at once.
     pub cloud_links: i32,
+    /// Clouds whose links load at once even when links load when clicked (space separated).
+    pub cloud_hosts: String,
     /// The last message under each chat's name in the sidebar.
     pub chat_previews: bool,
     /// What others are told (zeux_core::Presence): "online" | "idle" | "invisible", a status
@@ -216,6 +218,7 @@ impl Default for Prefs {
             accounts_shown: Vec::new(),
             link_previews: true,
             cloud_links: 1,
+            cloud_hosts: String::new(),
             chat_previews: true,
             presence: "online".into(),
             status_msg: String::new(),
@@ -342,6 +345,7 @@ impl Prefs {
             put("accounts_shown", self.accounts_shown.join(","));
             put("link_previews", self.link_previews.to_string());
             put("cloud_links", self.cloud_links.to_string());
+            put("cloud_hosts", self.cloud_hosts.clone());
             put("chat_previews", self.chat_previews.to_string());
             if local {
                 put("presence", self.presence.clone());
@@ -548,6 +552,7 @@ impl Prefs {
                 "accounts_shown" => self.accounts_shown = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
                 "link_previews" => self.link_previews = b,
                 "cloud_links" => self.cloud_links = v.parse::<i32>().unwrap_or(1).clamp(0, 2),
+                "cloud_hosts" => self.cloud_hosts = v.clone(),
                 "chat_previews" => self.chat_previews = b,
                 "presence" if matches!(v.as_str(), "online" | "idle" | "invisible") => self.presence = v.clone(),
                 "status_msg" => self.status_msg = v.clone(),

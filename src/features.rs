@@ -1504,6 +1504,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.accounts_shown = app.x.accounts_shown.clone();
     p.link_previews = s.get_link_previews();
     p.cloud_links = s.get_cloud_links();
+    p.cloud_hosts = s.get_cloud_hosts().to_string();
     p.chat_previews = s.get_chat_previews();
     p.presence = s.get_presence_state().to_string();
     p.status_msg = s.get_status_msg().to_string();
@@ -1636,6 +1637,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_titlebar_drag(p.titlebar_drag);
         s.set_link_previews(p.link_previews);
         s.set_cloud_links(p.cloud_links);
+        s.set_cloud_hosts(p.cloud_hosts.clone().into());
         s.set_chat_previews(p.chat_previews);
         s.set_presence_state(p.presence.clone().into());
         s.set_status_msg(p.status_msg.clone().into());

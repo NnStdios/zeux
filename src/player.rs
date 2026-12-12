@@ -1050,6 +1050,55 @@ pub fn mouse(x: f32, y: f32, what: &str) {
     });
 }
 
+/// One frame of a video, a tenth of the way in, as a PNG: for a cloud card whose server has no
+/// picture of the file. Blocks (mpv fetches only what it needs to show that frame); at most
+/// about 20 s.
+pub fn video_frame(url: &str) -> Option<Vec<u8>> {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let a = api()?;
+    let dir = std::env::temp_dir().join(format!("zeux-frame-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).ok()?;
+    let h = H(unsafe { (a.create)() });
+    if h.0.is_null() {
+        return None;
+    }
+    let out = dir.to_string_lossy().into_owned();
+    for (k, v) in [
+        ("config", "no"),
+        ("load-scripts", "no"),
+        ("terminal", "no"),
+        ("ytdl", "no"),
+        ("vo", "image"),
+        ("vo-image-format", "png"),
+        ("vo-image-outdir", out.as_str()),
+        ("ao", "null"),
+        ("aid", "no"),
+        ("sid", "no"),
+        ("frames", "1"),
+        ("start", "10%"),
+        ("hr-seek", "yes"),
+        ("network-timeout", "10"),
+        ("idle", "no"),
+    ] {
+        h.opt(a, k, v);
+    }
+    if unsafe { (a.initialize)(h.0) } >= 0 {
+        h.cmd(a, &["loadfile", url]);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < until {
+            let ev = unsafe { &*(a.wait_event)(h.0, 0.5) };
+            if ev.event_id == EVENT_END_FILE || ev.event_id == EVENT_SHUTDOWN {
+                break;
+            }
+        }
+    }
+    unsafe { (a.terminate_destroy)(h.0) };
+    let png = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "png"));
+    let bytes = png.and_then(|p| std::fs::read(p).ok());
+    let _ = std::fs::remove_dir_all(&dir);
+    bytes
+}
+
 pub fn open_with_system(path: &str) {
     #[cfg(windows)]
     let mut c = std::process::Command::new("explorer");

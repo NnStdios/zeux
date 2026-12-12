@@ -195,8 +195,19 @@ fn cloud_start(url: &str) {
     }
     with_net(|n| n.pics.clouds.insert(url.to_string(), Cloud::Loading));
     let url = url.to_string();
-    zeux_cloud::spawn(url.clone(), move |r| {
-        let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r));
+    zeux_cloud::spawn(url.clone(), move |mut r| {
+        // a video the server has no picture of: one of its frames, from mpv
+        let needs_frame = r.as_ref().is_ok_and(|s| s.picture.is_none() && s.mime.starts_with("video/") && !s.file_url.is_empty()) && crate::player::available();
+        if !needs_frame {
+            let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r));
+            return;
+        }
+        std::thread::spawn(move || {
+            if let Ok(s) = r.as_mut() {
+                s.picture = crate::player::video_frame(&s.file_url).and_then(|png| core::media::decode(&png, 640).ok());
+            }
+            let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r));
+        });
     });
 }
 
@@ -2033,13 +2044,25 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     show_messages(app, ui, msgs);
     ask_pictures(ui, account, room, infos);
     ask_previews(account, infos);
-    if cloud == 2 {
+    // at once: every link, or (when clicked) those from the clouds the user trusts
+    let hosts = st(ui).get_cloud_hosts().to_string();
+    if cloud == 2 || (cloud == 1 && !hosts.trim().is_empty()) {
         for m in infos.iter().rev().take(120) {
-            if !m.link.is_empty() && zeux_cloud::parse_link(&m.link).is_some() {
+            if !m.link.is_empty() && zeux_cloud::parse_link(&m.link).is_some() && (cloud == 2 || host_listed(&m.link, &hosts)) {
                 cloud_start(&m.link);
             }
         }
     }
+}
+
+/// The link's host is in `hosts` (space or comma separated; a host counts for its subdomains).
+fn host_listed(url: &str, hosts: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit_once('@').map_or(host, |x| x.1);
+    let host = host.split(':').next().unwrap_or("").to_ascii_lowercase();
+    !host.is_empty()
+        && hosts.split([' ', ',', '\n']).map(|h| h.trim().trim_start_matches("https://").trim_end_matches('/').to_ascii_lowercase()).filter(|h| !h.is_empty()).any(|h| host == h || host.ends_with(&format!(".{h}")))
 }
 
 /// Puts new messages on screen: appends or updates rows when it can, so the view stays put.
@@ -2975,6 +2998,16 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trusted_cloud_hosts() {
+        let hosts = "cloud.example.com, other.org";
+        assert!(host_listed("https://cloud.example.com/s/abc", hosts));
+        assert!(host_listed("https://a.other.org:8443/s/abc", hosts));
+        assert!(!host_listed("https://evilcloud.example.com.attacker.net/s/abc", hosts));
+        assert!(!host_listed("https://notother.org/s/x", hosts));
+        assert!(!host_listed("https://cloud.example.com/s/abc", ""));
+    }
 
     #[test]
     fn icon_corners_cut() {

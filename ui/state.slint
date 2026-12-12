@@ -865,6 +865,8 @@ export global AppState {
     // cloud share links (Nextcloud, OpenCloud, ownCloud): 0 plain links, 1 looked up when
     // clicked, 2 at once (the cloud server sees your address either way)
     in-out property <int> cloud-links: 1;
+    // clouds whose links load at once anyway (space separated hosts)
+    in-out property <string> cloud-hosts;
     callback cloud-load(int);
     callback cloud-play(int);
     // the last message under each chat's name in the sidebar
