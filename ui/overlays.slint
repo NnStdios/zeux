@@ -1013,8 +1013,10 @@ export component ImageViewer inherits Rectangle {
                 }
             }
             Rectangle { width: 1px; height: 22px; y: (parent.height - self.height) / 2; background: #ffffff22; }
-            IconButton { icon: Icons.copy; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-image(); } }
+            // the file, in the same order as everywhere: save, link, copy
             IconButton { icon: Icons.download; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.save-image(); } }
+            if AppState.viewer-has-link: IconButton { icon: Icons.link; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-viewer-link(); } }
+            IconButton { icon: Icons.copy; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-image(); } }
         }
     }
 }
@@ -1214,6 +1216,33 @@ export component UploadPreview inherits Glass {
 
 // The video and audio player: mpv's picture, Zeux's controls over it (they fade out while it
 // plays and the mouse rests). Keys go to mpv: its bindings (or the user's input.conf) work.
+// The player's speed: a click steps up, a right click down (0.5× to 3×, round).
+component SpeedButton inherits Rectangle {
+    in property <bool> small;
+    width: root.small ? 40px : 54px;
+    height: root.small ? 26px : 30px;
+    border-radius: Theme.r-sm;
+    background: sp.has-hover ? #ffffff22 : #ffffff10;
+    Text {
+        text: (round(AppState.player-speed * 100) / 100) + "×";
+        color: #ffffffdd;
+        font-size: root.small ? Theme.fs-xs : Theme.fs-sm;
+        font-weight: 650;
+    }
+    sp := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                let s = AppState.player-speed;
+                let up = e.button == PointerEventButton.left;
+                let next = up ? (s < 0.5 ? 0.5 : s < 0.75 ? 0.75 : s < 1 ? 1 : s < 1.25 ? 1.25 : s < 1.5 ? 1.5 : s < 2 ? 2 : s < 3 ? 3 : 0.5)
+                    : (s > 3 ? 3 : s > 2 ? 2 : s > 1.5 ? 1.5 : s > 1.25 ? 1.25 : s > 1 ? 1 : s > 0.75 ? 0.75 : s > 0.5 ? 0.5 : 3);
+                AppState.player-cmd("speed", next);
+            }
+        }
+    }
+}
+
 export component PlayerView inherits Rectangle {
     forward-focus: keys;
     property <bool> show-ui: true;
@@ -1348,8 +1377,19 @@ export component PlayerView inherits Rectangle {
             height: 64px;
             opacity: root.ui-on ? 1 : 0;
             animate opacity { duration: Theme.anim-slow; }
-            background: @linear-gradient(180deg, #000000a0 0%, #00000000 100%);
+            background: @linear-gradient(180deg, #000000b8 0%, #00000000 100%);
             top-ta := TouchArea {
+                // a soft shadow under the title, so it reads on a light picture too
+                for o in [{ x: 0px, y: 1px }, { x: 1px, y: 2px }, { x: -1px, y: 2px }, { x: 0px, y: 3px }]: Text {
+                    x: 22px + o.x;
+                    y: 28px - self.height / 2 + o.y;
+                    width: parent.width - 100px;
+                    text: AppState.player-title;
+                    color: #00000059;
+                    font-size: Theme.fs-md * 1.5;
+                    font-weight: 600;
+                    overflow: elide;
+                }
                 Text {
                     x: 22px;
                     // level with the close button
@@ -1491,35 +1531,11 @@ export component PlayerView inherits Rectangle {
                             font-size: Theme.fs-sm;
                         }
                         Rectangle { width: 6px; }
-                        // speed, right of the time: a click steps up, right click down
-                        Rectangle {
-                            width: 54px;
-                            height: 30px;
-                            y: (parent.height - self.height) / 2;
-                            border-radius: Theme.r-sm;
-                            background: sp.has-hover ? #ffffff22 : #ffffff10;
-                            Text {
-                                text: (round(AppState.player-speed * 100) / 100) + "×";
-                                color: #ffffffdd;
-                                font-size: Theme.fs-sm;
-                                font-weight: 650;
-                            }
-                            sp := TouchArea {
-                                mouse-cursor: pointer;
-                                pointer-event(e) => {
-                                    if (e.kind == PointerEventKind.down) {
-                                        let s = AppState.player-speed;
-                                        let up = e.button == PointerEventButton.left;
-                                        let next = up ? (s < 0.5 ? 0.5 : s < 0.75 ? 0.75 : s < 1 ? 1 : s < 1.25 ? 1.25 : s < 1.5 ? 1.5 : s < 2 ? 2 : s < 3 ? 3 : 0.5)
-                                            : (s > 3 ? 3 : s > 2 ? 2 : s > 1.5 ? 1.5 : s > 1.25 ? 1.25 : s > 1 ? 1 : s > 0.75 ? 0.75 : s > 0.5 ? 0.5 : 3);
-                                        AppState.player-cmd("speed", next);
-                                    }
-                                }
-                            }
-                        }
+                        // speed, right of the time
+                        SpeedButton { y: (parent.height - self.height) / 2; }
                         Rectangle { horizontal-stretch: 1; }
                         // on the right, in groups with a small gap between them: cut, then the
-                        // file (save, copy, link), then the window
+                        // file (save, link, copy), then the window
                         if AppState.player-tachytome: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.scissors;
@@ -1535,15 +1551,15 @@ export component PlayerView inherits Rectangle {
                         }
                         if AppState.player-message >= 0: IconButton {
                             y: (parent.height - self.height) / 2;
-                            icon: Icons.copy;
-                            tint: #ffffffdd;
-                            clicked => { AppState.copy-media(AppState.player-message); }
-                        }
-                        if AppState.player-message >= 0: IconButton {
-                            y: (parent.height - self.height) / 2;
                             icon: Icons.link;
                             tint: #ffffffdd;
                             clicked => { AppState.copy-link(AppState.player-message); }
+                        }
+                        if AppState.player-message >= 0: IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.copy;
+                            tint: #ffffffdd;
+                            clicked => { AppState.copy-media(AppState.player-message); }
                         }
                         if AppState.player-tachytome || AppState.player-message >= 0: Rectangle { width: 8px; }
                         if AppState.player-can-inline && !AppState.player-fullscreen: IconButton {
@@ -1581,6 +1597,12 @@ export component InlinePlayer inherits Rectangle {
     property <float> fit: min(root.width / max(1px, root.fw), root.height / max(1px, root.fh));
     // small, or an upright video: the minimal controls
     property <bool> minimal: root.width < 300px || root.fh > root.fw * 1.05;
+    // what the full bar always has (play, volume, the time, save, link, bigger, fullscreen);
+    // as the player narrows, copy goes first, then the speed, then loop
+    property <length> spare: root.width - 300px;
+    property <bool> with-loop: root.spare >= 30px;
+    property <bool> with-speed: root.spare >= 30px + 46px;
+    property <bool> with-copy: root.spare >= 30px + 46px + 30px;
     pure function clock(s: float) -> string {
         let t = max(0, floor(s));
         let m = floor(t / 60);
@@ -1639,8 +1661,8 @@ export component InlinePlayer inherits Rectangle {
         double-clicked => { AppState.player-cmd("inline", 0); }
         // the timeline scrolls as usual
         scroll-event(e) => { return reject; }
-        // the bottom, in the big player's order: the seek bar over play, loop, volume and the
-        // time, then cut, bigger and close on the right
+        // the bottom, in the big player's order: the seek bar over play, loop, volume, the time
+        // and the speed, then the file (save, link, copy), bigger and fullscreen on the right
         if !root.minimal: Rectangle {
             y: parent.height - self.height;
             height: 66px;
@@ -1668,7 +1690,7 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
                     }
-                    IconButton {
+                    if root.with-loop: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -1718,16 +1740,37 @@ export component InlinePlayer inherits Rectangle {
                         font-size: Theme.fs-xs;
                         overflow: elide;
                     }
+                    if root.with-speed: Rectangle { width: 4px; }
+                    if root.with-speed: SpeedButton {
+                        small: true;
+                        y: (parent.height - self.height) / 2;
+                    }
                     Rectangle { horizontal-stretch: 1; }
-                    if AppState.player-tachytome: IconButton {
+                    if AppState.player-message >= 0: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
-                        icon: Icons.scissors;
+                        icon: Icons.download;
                         tint: #ffffffe0;
-                        clicked => { AppState.player-cmd("tachytome", 0); keys.focus(); }
+                        clicked => { AppState.save-media(AppState.player-message); }
                     }
-                    if AppState.player-tachytome: Rectangle { width: 6px; }
+                    if AppState.player-message >= 0: IconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 28px;
+                        icon-size: 14px;
+                        icon: Icons.link;
+                        tint: #ffffffe0;
+                        clicked => { AppState.copy-link(AppState.player-message); }
+                    }
+                    if root.with-copy && AppState.player-message >= 0: IconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 28px;
+                        icon-size: 14px;
+                        icon: Icons.copy;
+                        tint: #ffffffe0;
+                        clicked => { AppState.copy-media(AppState.player-message); }
+                    }
+                    if AppState.player-message >= 0: Rectangle { width: 6px; }
                     IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
@@ -1740,15 +1783,18 @@ export component InlinePlayer inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
-                        icon: Icons.x;
+                        icon: Icons.fullscreen;
                         tint: #ffffffe0;
-                        clicked => { AppState.player-cmd("close", 0); }
+                        clicked => {
+                            AppState.player-cmd("inline", 0);
+                            AppState.player-cmd("fullscreen", 0);
+                        }
                     }
                 }
             }
         }
-        // small or upright videos: only play, the seek bar and fullscreen at the bottom, and the
-        // volume as a bar standing on the right
+        // small or upright videos: play, the seek bar, save and link (if there's room) and
+        // fullscreen at the bottom, and the volume as a bar standing on the right
         if root.minimal: Rectangle {
             y: parent.height - self.height;
             height: 40px;
@@ -1774,6 +1820,22 @@ export component InlinePlayer inherits Rectangle {
                     value: AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
                     enabled: AppState.player-dur > 0;
                     changed(v) => { AppState.player-cmd("seek", v); }
+                }
+                if root.width >= 200px && AppState.player-message >= 0: IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.download;
+                    tint: #ffffffe0;
+                    clicked => { AppState.save-media(AppState.player-message); }
+                }
+                if root.width >= 200px && AppState.player-message >= 0: IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.link;
+                    tint: #ffffffe0;
+                    clicked => { AppState.copy-link(AppState.player-message); }
                 }
                 IconButton {
                     y: (parent.height - self.height) / 2;

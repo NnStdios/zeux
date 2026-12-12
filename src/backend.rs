@@ -2066,6 +2066,7 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
         let s = st(ui);
         s.set_viewer_image(avatar_of(key));
         s.set_viewer_title(format!("{name}'s picture").into());
+        s.set_viewer_has_link(false);
         s.set_show_image(true);
         with_net(|n| {
             n.pics.viewer = None;
@@ -2133,6 +2134,14 @@ pub fn copy_link(app: &mut App, ui: &AppWindow, mi: usize) {
     match crate::features::clipboard(|c| c.set_text(link)) {
         Ok(()) => toast(ui, "Link copied"),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
+    }
+}
+
+/// The viewer's link: to the message whose picture is on screen.
+pub fn copy_viewer_link(app: &mut App, ui: &AppWindow) {
+    let Some(id) = with_net(|n| n.pics.viewer.clone()).flatten() else { return };
+    if let Some(i) = (0..app.messages.row_count()).find(|&i| app.messages.row_data(i).is_some_and(|m| m.id.as_str() == id)) {
+        copy_link(app, ui, i);
     }
 }
 

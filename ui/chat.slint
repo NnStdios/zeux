@@ -465,7 +465,7 @@ component MessageRow inherits Rectangle {
                                 border-radius: Theme.r-md;
                                 clip: true;
                             }
-                            // save, copy, copy a link: over the picture while the row is hovered
+                            // save, copy a link, copy: over the picture while the row is hovered
                             if ta.has-hover && m.image-w >= 110px && m.media-kind != "" && !(AppState.show-player && AppState.player-inline && AppState.player-msg-id == m.id): Rectangle {
                                 x: parent.width - self.width - 6px;
                                 y: 6px;
@@ -476,8 +476,8 @@ component MessageRow inherits Rectangle {
                                 mal := HorizontalLayout {
                                     padding: 1px;
                                     IconButton { icon: Icons.download; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.save-media(root.index); } }
-                                    IconButton { icon: Icons.copy; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.copy-media(root.index); } }
                                     IconButton { icon: Icons.link; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.copy-link(root.index); } }
+                                    IconButton { icon: Icons.copy; size: 28px; icon-size: 15px; tint: #ffffffd8; clicked => { AppState.copy-media(root.index); } }
                                 }
                             }
                         }
@@ -533,14 +533,14 @@ component MessageRow inherits Rectangle {
                                     clicked => { AppState.save-media(root.index); }
                                 }
                                 if m.media-kind != "": IconButton {
-                                    icon: Icons.copy;
-                                    y: (parent.height - self.height) / 2;
-                                    clicked => { AppState.copy-media(root.index); }
-                                }
-                                if m.media-kind != "": IconButton {
                                     icon: Icons.link;
                                     y: (parent.height - self.height) / 2;
                                     clicked => { AppState.copy-link(root.index); }
+                                }
+                                if m.media-kind != "": IconButton {
+                                    icon: Icons.copy;
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { AppState.copy-media(root.index); }
                                 }
                             }
                         }

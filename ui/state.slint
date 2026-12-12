@@ -910,6 +910,9 @@ export global AppState {
     in-out property <int> anim-ms;
     callback save-image();
     callback copy-image();
+    // the viewer's picture: a link to its message (an attachment has one, a profile picture not)
+    in-out property <bool> viewer-has-link;
+    callback copy-viewer-link();
     // a short note at the bottom of the window
     in-out property <string> toast;
     in-out property <int> toast-tick;

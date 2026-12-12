@@ -1978,6 +1978,7 @@ pub fn wire(win: &AppWindow) {
             s.set_viewer_image(m.image.clone());
             let what = if m.is_gif { "GIF" } else { "Image" };
             s.set_viewer_title(format!("{what} from {} · {}", m.author, m.time).into());
+            s.set_viewer_has_link(!m.media_kind.is_empty());
             s.set_show_image(true);
             // a real one: the whole picture replaces the timeline's when it comes
             crate::backend::open_image(app, ui, i.max(0) as usize);
@@ -1990,6 +1991,7 @@ pub fn wire(win: &AppWindow) {
         }
     });
     s.on_copy_image(|| copy_image(&ui()));
+    s.on_copy_viewer_link(|| with_app(crate::backend::copy_viewer_link));
     s.on_copy_text(|t| copy_text(&ui(), &t));
     s.on_paste_text(|| paste_text().into());
 
