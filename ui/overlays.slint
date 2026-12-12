@@ -1325,7 +1325,16 @@ export component PlayerView inherits Rectangle {
             }
             changed mouse-x => { if (self.has-hover) { self.hovered(); } }
             changed mouse-y => { if (self.has-hover) { self.hovered(); } }
-            clicked => { AppState.player-cmd("pause", 0); }
+            // on the picture: pause; beside it (the bars around an upright video), a maximized
+            // or fullscreen player goes back to its box
+            clicked => {
+                let beside = AppState.player-has-frame && (self.mouse-x < vid.x || self.mouse-x > vid.x + vid.width || self.mouse-y < vid.y || self.mouse-y > vid.y + vid.height);
+                if (beside && !root.boxed) {
+                    AppState.player-cmd("mode", 0);
+                } else {
+                    AppState.player-cmd("pause", 0);
+                }
+            }
             double-clicked => { AppState.player-cmd("fullscreen", 0); }
             scroll-event(e) => {
                 root.poke();
