@@ -197,7 +197,16 @@ export component AppWindow inherits Window {
                         }
                         return accept;
                     }
-                    Rail { }
+                    Rail {
+                        empty-clicked => { rail.focus(); }
+                    }
+                    // the whole island shows it's the pane (as the sidebar does), the cursor
+                    // shows on the button inside
+                    if rail.has-focus: Rectangle {
+                        border-radius: Theme.r-lg;
+                        border-width: 1px;
+                        border-color: Theme.accent.with-alpha(0.45);
+                    }
                 }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {

@@ -447,8 +447,11 @@ component ServerButton inherits Rectangle {
 export component Rail inherits Glass {
     width: 74px;
     property <bool> home: AppState.active-kind == "home";
+    // a click on the rail's empty space (not on a button): the rail is the pane now
+    callback empty-clicked();
     // leaving the rail takes its hover label away (a button that went away mid-hover can't)
     rta := TouchArea {
+        clicked => { root.empty-clicked(); }
         changed has-hover => {
             if (!self.has-hover) {
                 AppState.rail-tip = "";
