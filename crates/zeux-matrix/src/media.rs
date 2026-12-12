@@ -103,6 +103,32 @@ pub async fn stream_url(client: &Client, c: &Content) -> Option<(String, String)
 /// can read the growing `<path>.part` (its name goes to `ready` once there's 1 MB, or all of
 /// it). The file only becomes `path` when it's whole and its hash matches.
 pub async fn fetch_progressive(client: &Client, c: &Content, path: &str, ready: tokio::sync::oneshot::Sender<String>) -> Result<(), String> {
+    /// The files on their way (a second play of one mustn't start a second download into the
+    /// same `.part`: the two would write over each other).
+    static COMING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    if COMING.lock().unwrap().iter().any(|p| p == path) {
+        // already coming: what's there, once there's enough of it
+        let part = format!("{path}.part");
+        for _ in 0..1200 {
+            if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+                let _ = ready.send(path.to_string());
+                return Ok(());
+            }
+            if std::fs::metadata(&part).is_ok_and(|m| m.len() >= 1 << 20) {
+                let _ = ready.send(part);
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        return Err("it's still on its way".into());
+    }
+    COMING.lock().unwrap().push(path.to_string());
+    let r = fetch_progressive_now(client, c, path, ready).await;
+    COMING.lock().unwrap().retain(|p| p != path);
+    r
+}
+
+async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: tokio::sync::oneshot::Sender<String>) -> Result<(), String> {
     use std::io::{Read, Write};
     let Some(MediaSource::Encrypted(file)) = source(c) else { return Err("not an encrypted file".into()) };
     let (server, id) = file.url.parts().map_err(|e| e.to_string())?;
@@ -172,8 +198,11 @@ pub async fn fetch_progressive(client: &Client, c: &Content, path: &str, ready: 
             }
         }
         drop(out);
-        // whole and checked: the cache keeps it (copied: the player may still have the part open)
-        std::fs::copy(&part, &path).map_err(|e| e.to_string())?;
+        // whole and checked: the cache keeps it (copied: the player may still have the part
+        // open), under its own name only once it's all there
+        let tmp = format!("{path}.tmp");
+        std::fs::copy(&part, &tmp).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&part);
         if let Some(r) = ready.take() {
             let _ = r.send(path.clone());
@@ -310,7 +339,11 @@ pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::
 pub async fn save(client: &Client, c: &Content, path: &str) -> Result<(), String> {
     let src = source(c).ok_or("nothing to save")?;
     let bytes = client.media().get_media_content(&MediaRequestParameters { source: src, format: MediaFormat::File }, false).await.map_err(|e| e.to_string())?;
-    tokio::fs::write(path, bytes).await.map_err(|e| e.to_string())
+    // under its own name only once it's whole (a half-written file in the cache would be
+    // taken for the whole one)
+    let tmp = format!("{path}.tmp");
+    tokio::fs::write(&tmp, bytes).await.map_err(|e| e.to_string())?;
+    tokio::fs::rename(&tmp, path).await.map_err(|e| e.to_string())
 }
 
 /// Video facts from an MP4 / MOV's header: (width, height, duration).
