@@ -122,6 +122,62 @@ fn pending_row(f: &PendingUpload) -> PendingFile {
 
 /// How much the timeline's pictures may take (decoded, in RAM) before the oldest go.
 const PIC_BUDGET: usize = 96 << 20;
+/// Link previews and cloud cards kept (each may hold a picture); the oldest go first.
+const LINKS_KEPT: usize = 160;
+/// Blurhash stand-ins kept (32 px each, quick to make again).
+const BLURS_KEPT: usize = 3000;
+/// Profile pictures and server icons (moving ones with all their frames) before the least
+/// recently shown go.
+const AVATAR_BUDGET: usize = 64 << 20;
+
+/// A copy of messages to keep off screen (a chat's cache): without their pictures, which the
+/// bounded caches hold and `refill` puts back. Kept with them, a picture stays in memory for
+/// as long as the chat is remembered, whatever the caches let go of.
+fn light(v: &[Message]) -> Vec<Message> {
+    v.iter()
+        .map(|m| {
+            let mut m = m.clone();
+            if m.image_ready || m.has_blur {
+                m.image = Image::default();
+                m.image_ready = false;
+                m.frames = ModelRc::default();
+                m.blur = Image::default();
+                m.has_blur = false;
+            }
+            if m.has_embed_image {
+                m.embed_image = Image::default();
+                m.has_embed_image = false;
+            }
+            if m.has_cloud_image {
+                m.cloud_image = Image::default();
+                m.has_cloud_image = false;
+            }
+            m
+        })
+        .collect()
+}
+
+/// Puts back what `light` took out, from the caches (what they let go of is asked for again
+/// when the chat's timeline comes).
+fn refill(v: &mut [Message], pics: &Pics) {
+    for m in v.iter_mut() {
+        if m.has_image && !m.image_ready {
+            if let Some(img) = pics.thumbs.get(m.id.as_str()) {
+                m.image = img.clone();
+                m.image_ready = true;
+                if let Some((f, ms)) = pics.anims.get(m.id.as_str()) {
+                    m.frames = f.clone();
+                    m.frame_ms = *ms;
+                }
+            } else if let Some(b) = pics.blurs.get(m.id.as_str()) {
+                m.blur = b.clone();
+                m.has_blur = true;
+            }
+        }
+        fill_preview(m, pics);
+        fill_cloud(m, pics);
+    }
+}
 
 /// The pictures of attachments, by event id.
 #[derive(Default)]
@@ -149,6 +205,8 @@ struct Pics {
     links_on: bool,
     /// cloud share links: what each one points at
     clouds: HashMap<String, Cloud>,
+    /// links looked up (previews and clouds), oldest first: past LINKS_KEPT the oldest go
+    link_order: VecDeque<String>,
     /// Settings → cloud links: 0 off, 1 when clicked, 2 at once
     cloud_mode: i32,
 }
@@ -245,9 +303,13 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, String>) {
     };
     with_net(|n| {
         n.pics.clouds.insert(url.to_string(), c);
+        n.pics.link_seen(url);
+        // the chats' caches: the card's text (its picture comes back with `refill`)
         let fill = |m: &mut Message| {
             if m.embed_url.as_str() == url {
                 fill_cloud(m, &n.pics);
+                m.cloud_image = Image::default();
+                m.has_cloud_image = false;
             }
         };
         for v in n.msgs.values_mut() {
@@ -266,15 +328,20 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, String>) {
                 }
             }
         });
+        let fill = |m: &mut Message, n: &Net| {
+            fill_cloud(m, &n.pics);
+            m.cloud_image = Image::default();
+            m.has_cloud_image = false;
+        };
         for w in app.profiles[0].workspaces.iter_mut() {
             for sd in w.servers.iter_mut() {
                 for ch in sd.channels.iter_mut() {
-                    with_net(|n| ch.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill_cloud(m, &n.pics)));
+                    with_net(|n| ch.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill(m, n)));
                 }
             }
         }
         for d in app.profiles[0].dms.iter_mut() {
-            with_net(|n| d.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill_cloud(m, &n.pics)));
+            with_net(|n| d.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill(m, n)));
         }
     });
 }
@@ -328,6 +395,23 @@ fn fill_preview(x: &mut Message, pics: &Pics) {
 }
 
 impl Pics {
+    /// A link was looked up: past LINKS_KEPT the oldest one's preview and card go (asked for
+    /// again if it shows up again).
+    fn link_seen(&mut self, url: &str) {
+        if let Some(at) = self.link_order.iter().position(|u| u == url) {
+            self.link_order.remove(at);
+        }
+        self.link_order.push_back(url.to_string());
+        while self.link_order.len() > LINKS_KEPT {
+            let Some(old) = self.link_order.pop_front() else { break };
+            self.previews.remove(&old);
+            self.asked_links.remove(&old);
+            if matches!(self.clouds.get(&old), Some(Cloud::Ready { .. } | Cloud::Failed(_))) {
+                self.clouds.remove(&old);
+            }
+        }
+    }
+
     fn keep(&mut self, id: &str, img: Image, anim: Option<(ModelRc<Image>, i32)>) {
         let px = |i: &Image| {
             let s = i.size();
@@ -372,6 +456,41 @@ struct Avatars {
     queue: Vec<String>,
     flushing: bool,
     bumping: bool,
+    /// when each was last asked for (a counter), and what each takes (bytes, frames too)
+    used: HashMap<String, u64>,
+    sizes: HashMap<String, usize>,
+    tick: u64,
+    bytes: usize,
+}
+
+impl Avatars {
+    fn touch(&mut self, key: &str) {
+        self.tick += 1;
+        if let Some(t) = self.used.get_mut(key) {
+            *t = self.tick;
+        }
+    }
+
+    /// Over AVATAR_BUDGET: the least recently shown go (all but `keep`) until a quarter is
+    /// free. A row still showing one keeps its own copy; it's asked for again when needed.
+    fn trim(&mut self, keep: &str) {
+        if self.bytes <= AVATAR_BUDGET {
+            return;
+        }
+        let mut by_age: Vec<(u64, String)> = self.used.iter().filter(|(k, _)| k.as_str() != keep).map(|(k, t)| (*t, k.clone())).collect();
+        by_age.sort_unstable();
+        for (_, k) in by_age {
+            if self.bytes <= AVATAR_BUDGET / 4 * 3 {
+                break;
+            }
+            self.pics.remove(&k);
+            self.anims.remove(&k);
+            self.used.remove(&k);
+            self.asked.remove(&k);
+            self.bytes = self.bytes.saturating_sub(self.sizes.remove(&k).unwrap_or(0));
+            SHAPED.with(|s| s.borrow_mut().retain(|x, _| x.0 != k));
+        }
+    }
 }
 
 thread_local! {
@@ -404,7 +523,14 @@ pub fn icon_shape(key: &str, frac: f32, power: f32) -> Image {
     }
     let Some(px) = base.to_rgba8() else { return base };
     let out = Image::from_rgba8(cut_corners(&px, frac, power));
-    SHAPED.with(|s| s.borrow_mut().insert(k, out.clone()));
+    SHAPED.with(|s| {
+        let mut s = s.borrow_mut();
+        // the shape changes as a theme slider moves: not a copy for every step of it
+        if s.len() >= 512 {
+            s.clear();
+        }
+        s.insert(k, out.clone())
+    });
     out
 }
 
@@ -447,8 +573,9 @@ pub fn avatar_of(key: &str) -> Image {
     }
     AVATARS.with(|a| {
         let Ok(mut a) = a.try_borrow_mut() else { return Image::default() };
-        if let Some(i) = a.pics.get(key) {
-            return i.clone();
+        if let Some(i) = a.pics.get(key).cloned() {
+            a.touch(key);
+            return i;
         }
         if a.asked.insert(key.to_string()) {
             a.queue.push(key.to_string());
@@ -477,7 +604,14 @@ fn flush_avatars() {
 
 /// An avatar's frames, when it moves (none: it doesn't, or isn't here yet).
 pub fn avatar_anim(key: &str) -> AvatarAnim {
-    AVATARS.with(|a| a.try_borrow().ok().and_then(|a| a.anims.get(key).cloned())).unwrap_or_default()
+    AVATARS
+        .with(|a| {
+            let mut a = a.try_borrow_mut().ok()?;
+            let an = a.anims.get(key).cloned()?;
+            a.touch(key);
+            Some(an)
+        })
+        .unwrap_or_default()
 }
 
 fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::media::Picture>, animation: Option<core::media::Animation>) {
@@ -485,11 +619,20 @@ fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::med
     let key = avatar_key(account, url).to_string();
     let bump = AVATARS.with(|a| {
         let mut a = a.borrow_mut();
+        let mut bytes = p.rgba.len();
         if let Some(an) = animation {
+            // the distinct frames (the even clock repeats some)
+            bytes += an.frames.iter().map(|f| f.rgba.len()).sum::<usize>();
             let (ms, frames) = anim_frames(&an);
             a.anims.insert(key.clone(), AvatarAnim { frames: mock::model(frames), ms: ms as i32 });
         }
-        a.pics.insert(key, to_image(&p));
+        a.pics.insert(key.clone(), to_image(&p));
+        let old = a.sizes.insert(key.clone(), bytes).unwrap_or(0);
+        a.bytes = a.bytes.saturating_sub(old) + bytes;
+        a.tick += 1;
+        let t = a.tick;
+        a.used.insert(key.clone(), t);
+        a.trim(&key);
         !std::mem::replace(&mut a.bumping, true)
     });
     if bump {
@@ -1445,6 +1588,9 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
     } else if !md.blurhash.is_empty() {
         if !pics.blurs.contains_key(&m.id) {
             if let Some(p) = core::media::blurhash(&md.blurhash, md.width, md.height) {
+                if pics.blurs.len() >= BLURS_KEPT {
+                    pics.blurs.clear();
+                }
                 pics.blurs.insert(m.id.clone(), to_image(&p));
             }
         }
@@ -1507,6 +1653,7 @@ fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
     });
     with_net(|n| {
         n.pics.previews.insert(url.to_string(), pv);
+        n.pics.link_seen(url);
         for i in 0..app.messages.row_count() {
             let Some(mut m) = app.messages.row_data(i) else { continue };
             if m.embed_url.as_str() == url {
@@ -2047,7 +2194,8 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     })
     .unwrap_or_default();
     let key = (account.to_string(), room.to_string());
-    with_net(|n| n.msgs.insert(key.clone(), msgs.clone()));
+    let kept = light(&msgs);
+    with_net(|n| n.msgs.insert(key.clone(), kept.clone()));
     let real = with_net(|n| n.real).unwrap_or(false);
     if !real {
         return;
@@ -2059,14 +2207,14 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
                 continue;
             }
             for ch in sd.channels.iter_mut().filter(|c| c.id == room) {
-                ch.messages = msgs.clone();
+                ch.messages = kept.clone();
                 ch.loaded = true;
             }
         }
     }
     if let Some(i) = with_net(|n| n.dm_keys.iter().position(|k| *k == key)).flatten() {
         if let Some(d) = app.profiles[0].dms.get_mut(i) {
-            d.messages = msgs.clone();
+            d.messages = kept.clone();
             if let Some(m) = msgs.last() {
                 d.item.preview = m.text.clone();
             }
@@ -2229,7 +2377,13 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
         s.set_member_count(sd.member_count);
         crate::features::refresh_members(app, ui);
     }
-    let cached = with_net(|n| n.msgs.get(&key).cloned()).flatten();
+    let cached = with_net(|n| {
+        n.msgs.get(&key).cloned().map(|mut v| {
+            refill(&mut v, &n.pics);
+            v
+        })
+    })
+    .flatten();
     let _ = ch;
     match cached {
         Some(m) => {
@@ -2259,8 +2413,17 @@ pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
     if with_net(|n| n.open.as_ref() != Some(&key)).unwrap_or(false) {
         st(ui).set_typing("".into());
     }
-    if with_net(|n| !n.msgs.contains_key(&key)).unwrap_or(false) {
-        st(ui).set_loading(true);
+    // what was kept of it, with its pictures from the caches
+    let cached = with_net(|n| {
+        n.msgs.get(&key).cloned().map(|mut v| {
+            refill(&mut v, &n.pics);
+            v
+        })
+    })
+    .flatten();
+    match cached {
+        Some(m) => set_messages(app, ui, m),
+        None => st(ui).set_loading(true),
     }
     with_net(|n| n.open = Some(key.clone()));
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
