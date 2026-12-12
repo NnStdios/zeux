@@ -434,43 +434,6 @@ component AccountsPage inherits VerticalLayout {
         }
     }
     Card {
-        height: lpl.preferred-height;
-        lpl := VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 4px;
-            padding-bottom: 4px;
-            SettingRow {
-                title: "Link previews";
-                desc: "A card with the page's title, text and picture under messages with a link. Your homeserver fetches the page for you, so it sees the links, also from encrypted chats.";
-                off-default: !AppState.link-previews;
-                reset => { AppState.link-previews = true; AppState.caret-changed(); }
-                Toggle {
-                    controlled: true;
-                    checked: AppState.link-previews;
-                    toggled(on) => {
-                        AppState.link-previews = on;
-                        AppState.caret-changed();
-                    }
-                }
-            }
-            Divider { }
-            SettingRow {
-                title: "Cloud share links";
-                desc: (AppState.cloud-links == 0 ? "Plain links." : AppState.cloud-links == 1 ? "A card under the link; it shows the file (name, size, picture, Play) when you click it."
-                    : "The file shows at once.") + " Nextcloud, OpenCloud and ownCloud. Zeux asks the cloud server itself, so it sees your IP address.";
-                off-default: AppState.cloud-links != 1;
-                reset => { AppState.cloud-links = 1; AppState.caret-changed(); }
-                Options {
-                    options: ["0", "1", "2"];
-                    labels: ["Off", "On click", "Always"];
-                    value: AppState.cloud-links == 0 ? "0" : AppState.cloud-links == 1 ? "1" : "2";
-                    picked(v) => { AppState.cloud-links = v.to-float(); AppState.caret-changed(); }
-                }
-            }
-        }
-    }
-    Card {
         height: pvl.preferred-height;
         pvl := VerticalLayout {
             padding-left: 16px;
@@ -536,6 +499,92 @@ component AccountsPage inherits VerticalLayout {
             }
         }
     }
+}
+
+// ---------------- Media ----------------
+component MediaPage inherits VerticalLayout {
+    spacing: 18px;
+    PageTitle { title: "Media"; subtitle: "The player, what attachments become, and link and cloud previews."; }
+    SectionLabel { text: "PLAYER"; }
+    Card {
+        height: mpl.preferred-height;
+        mpl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            SettingRow {
+                title: "Play videos in the chat";
+                desc: AppState.player-in-chat ? "A video plays in its message, where its picture was; its enlarge button (or a double click) makes it bigger." : "A video plays in a box over the app.";
+                off-default: !AppState.player-in-chat;
+                reset => { AppState.player-in-chat = true; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.player-in-chat;
+                    toggled(on) => {
+                        AppState.player-in-chat = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Use my mpv config";
+                desc: "The video player reads your mpv.conf, scripts and key bindings." + (AppState.has-libmpv ? "" : " The built-in player needs libmpv (libmpv-2.dll next to zeux.exe, or mpv.net installed); until then videos open in your system's player.");
+                off-default: AppState.mpv-config;
+                reset => { AppState.mpv-config = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: AppState.has-libmpv;
+                    checked: AppState.mpv-config;
+                    toggled(on) => {
+                        AppState.mpv-config = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+            // the user's mpv folders that were found (system, Flatpak, mpv.net…), or any other
+            if AppState.mpv-config: Divider { }
+            if AppState.mpv-config: SettingRow {
+                title: "Which mpv config";
+                desc: AppState.mpv-config-dir == "" ? "mpv picks the usual one (yours, else the system's)." : AppState.mpv-config-dir;
+                off-default: AppState.mpv-config-dir != "";
+                reset => { AppState.mpv-config-dir = ""; AppState.caret-changed(); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    if AppState.mpv-config-dirs.length > 1: Options {
+                        options: AppState.mpv-config-dirs;
+                        labels: AppState.mpv-config-labels;
+                        value: AppState.mpv-config-dir;
+                        picked(v) => { AppState.mpv-config-dir = v; AppState.caret-changed(); }
+                    }
+                    Button {
+                        text: "Pick a folder…";
+                        kind: "secondary";
+                        height: 30px;
+                        clicked => { AppState.pick-mpv-config(); }
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "Tachytome";
+                desc: "Cut clips in the player: T, or the scissors in its controls (Tachytome " + AppState.tachytome-version + ", built in; needs ffmpeg). With your own config, its copy of Tachytome is used when it has one.";
+                off-default: !AppState.mpv-tachytome;
+                reset => { AppState.mpv-tachytome = true; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    enabled: AppState.has-libmpv;
+                    checked: AppState.mpv-tachytome;
+                    toggled(on) => {
+                        AppState.mpv-tachytome = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+        }
+    }
+    SectionLabel { text: "SENDING"; }
     Card {
         height: upl.preferred-height;
         upl := VerticalLayout {
@@ -603,46 +652,61 @@ component AccountsPage inherits VerticalLayout {
                     }
                 }
             }
+        }
+    }
+    SectionLabel { text: "PREVIEWS"; }
+    Card {
+        height: lpl.preferred-height;
+        lpl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
             SettingRow {
-                title: "Use my mpv config";
-                desc: "The video player reads your mpv.conf, scripts and key bindings." + (AppState.has-libmpv ? "" : " The built-in player needs libmpv (libmpv-2.dll next to zeux.exe, or mpv.net installed); until then videos open in your system's player.");
-                off-default: AppState.mpv-config;
-                reset => { AppState.mpv-config = false; AppState.caret-changed(); }
+                title: "Link previews";
+                desc: "A card with the page's title, text and picture under messages with a link. Your homeserver fetches the page for you, so it sees the links, also from encrypted chats.";
+                off-default: !AppState.link-previews;
+                reset => { AppState.link-previews = true; AppState.caret-changed(); }
                 Toggle {
                     controlled: true;
-                    enabled: AppState.has-libmpv;
-                    checked: AppState.mpv-config;
+                    checked: AppState.link-previews;
                     toggled(on) => {
-                        AppState.mpv-config = on;
+                        AppState.link-previews = on;
                         AppState.caret-changed();
                     }
                 }
             }
-            // more than one of the user's mpv folders was found (system, Flatpak, mpv.net…)
-            if AppState.mpv-config && AppState.mpv-config-dirs.length > 2: SettingRow {
-                title: "Which mpv config";
-                desc: AppState.mpv-config-dir == "" ? "mpv picks the usual one (yours, else the system's)." : AppState.mpv-config-dir;
-                off-default: AppState.mpv-config-dir != "";
-                reset => { AppState.mpv-config-dir = ""; AppState.caret-changed(); }
+            Divider { }
+            SettingRow {
+                title: "Cloud share links";
+                desc: (AppState.cloud-links == 0 ? "Plain links." : AppState.cloud-links == 1 ? "A card under the link; it shows the file (name, size, picture, Play) when you click it."
+                    : "The file shows at once.") + " Nextcloud, OpenCloud and ownCloud. Zeux asks the cloud server itself, so it sees your IP address.";
+                off-default: AppState.cloud-links != 1;
+                reset => { AppState.cloud-links = 1; AppState.caret-changed(); }
                 Options {
-                    options: AppState.mpv-config-dirs;
-                    labels: AppState.mpv-config-labels;
-                    value: AppState.mpv-config-dir;
-                    picked(v) => { AppState.mpv-config-dir = v; AppState.caret-changed(); }
+                    options: ["0", "1", "2"];
+                    labels: ["Off", "On click", "Always"];
+                    value: AppState.cloud-links == 0 ? "0" : AppState.cloud-links == 1 ? "1" : "2";
+                    picked(v) => { AppState.cloud-links = v.to-float(); AppState.caret-changed(); }
                 }
             }
-            SettingRow {
-                title: "Tachytome";
-                desc: "Cut clips in the player (Tachytome " + AppState.tachytome-version + ", built in; needs ffmpeg). Your own config's copy wins when it has one.";
-                off-default: !AppState.mpv-tachytome;
-                reset => { AppState.mpv-tachytome = true; AppState.caret-changed(); }
-                Toggle {
-                    controlled: true;
-                    enabled: AppState.has-libmpv;
-                    checked: AppState.mpv-tachytome;
-                    toggled(on) => {
-                        AppState.mpv-tachytome = on;
-                        AppState.caret-changed();
+            if AppState.cloud-links == 1: Divider { }
+            if AppState.cloud-links == 1: SettingRow {
+                title: "Clouds you trust";
+                desc: AppState.cloud-hosts == "" ? "Their links show the file at once. Type hosts, like cloud.example.com, and press Enter." : "Links to these show the file at once (and their subdomains). Clear it and press Enter for none.";
+                off-default: AppState.cloud-hosts != "";
+                reset => { AppState.cloud-hosts = ""; AppState.caret-changed(); }
+                SearchField {
+                    width: 240px;
+                    show-icon: false;
+                    placeholder: "cloud.example.com";
+                    text: AppState.cloud-hosts;
+                    accepted(t) => { AppState.cloud-hosts = t; AppState.caret-changed(); }
+                    changed focused => {
+                        if (!self.focused && self.text != AppState.cloud-hosts) {
+                            AppState.cloud-hosts = self.text;
+                            AppState.caret-changed();
+                        }
                     }
                 }
             }
@@ -3213,6 +3277,7 @@ export component SettingsView inherits Glass {
                 SectionLabel { text: "APP"; }
                 NavItem { text: "Appearance"; icon: Icons.palette; selected: AppState.settings-page == 1; clicked => { AppState.settings-page = 1; } }
                 NavItem { text: "Voice & video"; icon: Icons.mic; selected: AppState.settings-page == 2; clicked => { AppState.settings-page = 2; } }
+                NavItem { text: "Media"; icon: Icons.video; selected: AppState.settings-page == 9; clicked => { AppState.settings-page = 9; } }
                 NavItem { text: "Notifications"; icon: Icons.bell; selected: AppState.settings-page == 3; clicked => { AppState.settings-page = 3; } }
                 NavItem { text: "Keybinds & vim"; icon: Icons.keyboard; selected: AppState.settings-page == 4; clicked => { AppState.settings-page = 4; } }
                 NavItem { text: "Cursor"; icon: Icons.cursor; selected: AppState.settings-page == 7; clicked => { AppState.settings-page = 7; } }
@@ -3246,6 +3311,7 @@ export component SettingsView inherits Glass {
                     // room for the pinned test box
                     if AppState.settings-page == 7: Rectangle { height: 170px; }
                     if AppState.settings-page == 8: SharePage { }
+                    if AppState.settings-page == 9: MediaPage { }
                 }
             }
             if AppState.settings-page == 7: CursorTestBar {
