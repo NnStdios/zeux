@@ -60,6 +60,8 @@ struct Net {
     /// profile pictures being fetched whole: by cache path, what then ("view", "copy",
     /// "save") and the name to save it under
     avatar_after: HashMap<String, (&'static str, String)>,
+    /// the profile picture the viewer shows (its key and whose it is), for its Save button
+    viewer_avatar: Option<(String, String)>,
     /// The account whose voice is on (one at a time).
     voice: Option<String>,
     /// Who talks, by account: their user ids, and whether we do.
@@ -821,6 +823,7 @@ pub fn start(app: &mut App) {
             pending: HashMap::new(),
             to_play: None,
             avatar_after: HashMap::new(),
+            viewer_avatar: None,
             voice: None,
             talking: HashMap::new(),
             ptt_down: false,
@@ -1855,7 +1858,10 @@ pub fn open_image(app: &mut App, ui: &AppWindow, mi: usize) {
         return;
     }
     let _ = ui;
-    with_net(|n| n.pics.viewer = Some(m.id.to_string()));
+    with_net(|n| {
+        n.pics.viewer = Some(m.id.to_string());
+        n.viewer_avatar = None;
+    });
     account_cmd(&account, AccountCommand::Media { room, event: m.id.to_string(), full: true, max_side: 4096 });
 }
 
@@ -1974,6 +1980,10 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
         s.set_viewer_image(avatar_of(key));
         s.set_viewer_title(format!("{name}'s picture").into());
         s.set_show_image(true);
+        with_net(|n| {
+            n.pics.viewer = None;
+            n.viewer_avatar = Some((key.to_string(), name.to_string()));
+        });
     }
     with_net(|n| n.avatar_after.insert(path.clone(), (what, name.to_string())));
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
@@ -2041,6 +2051,11 @@ pub fn copy_link(app: &mut App, ui: &AppWindow, mi: usize) {
 
 /// The viewer's Save: the original file of the picture on screen. `true`: handled.
 pub fn save_viewer_original(app: &mut App, ui: &AppWindow) -> bool {
+    // a profile picture: its original file
+    if let Some((key, name)) = with_net(|n| n.viewer_avatar.clone()).flatten() {
+        avatar_action(ui, &key, &name, "save");
+        return true;
+    }
     let Some(id) = with_net(|n| n.pics.viewer.clone()).flatten() else { return false };
     let Some(i) = (0..app.messages.row_count()).find(|&i| app.messages.row_data(i).is_some_and(|m| m.id.as_str() == id)) else { return false };
     save_media(app, ui, i, AfterSave::Toast)
