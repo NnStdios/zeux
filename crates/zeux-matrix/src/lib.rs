@@ -199,6 +199,41 @@ struct Open {
     shown: Vec<MessageInfo>,
     /// Megolm sessions of unreadable messages we already asked about (key backup, retry).
     retried: HashSet<String>,
+    /// who is typing here, as it changes (stops with the room)
+    _typing: Option<Typing>,
+}
+
+/// The open room's typing notices, passed on as names; stops when dropped.
+struct Typing {
+    task: tokio::task::AbortHandle,
+    _guard: matrix_sdk::event_handler::EventHandlerDropGuard,
+}
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn watch_typing(ctx: &Ctx, r: &Room) -> Typing {
+    let (guard, mut rx) = r.subscribe_to_typing_notifications();
+    let (ev, id, room) = (ctx.events.clone(), ctx.id.clone(), r.clone());
+    let me = r.own_user_id().to_owned();
+    let task = tokio::spawn(async move {
+        while let Ok(users) = rx.recv().await {
+            let mut names = Vec::new();
+            for u in users.iter().filter(|u| **u != me) {
+                let name = match room.get_member_no_sync(u).await {
+                    Ok(Some(m)) => m.display_name().map(str::to_string).unwrap_or_else(|| u.localpart().to_string()),
+                    _ => u.localpart().to_string(),
+                };
+                names.push(name);
+            }
+            ev.send(Event::Typing { account: id.clone(), room: room.room_id().to_string(), names });
+        }
+    })
+    .abort_handle();
+    Typing { task, _guard: guard }
 }
 
 /// The megolm sessions of the timeline's unreadable messages.
@@ -899,7 +934,8 @@ impl Account {
             }
         };
         let (items, stream) = timeline.subscribe().await;
-        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], retried: HashSet::new() };
+        let typing = Some(watch_typing(&self.ctx, &r));
+        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], retried: HashSet::new(), _typing: typing };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);

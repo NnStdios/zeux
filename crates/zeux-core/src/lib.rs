@@ -306,6 +306,8 @@ pub enum Event {
     StreamUrl { account: String, event: String, url: String, header: String },
     /// Who is talking on an account right now (user ids, as in `VoiceUserInfo`; `me`: we are).
     Talking { account: String, users: Vec<String>, me: bool },
+    /// Who is typing in the open room (their names; not us). Empty: nobody now.
+    Typing { account: String, room: String, names: Vec<String> },
     /// The account's voice connection changed.
     Voice { account: String, status: VoiceStatus },
 }
@@ -528,6 +530,7 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
             Event::Invites { account, .. } => Some((3, account.clone(), String::new())),
             Event::Talking { account, .. } => Some((4, account.clone(), String::new())),
             Event::Voice { account, .. } => Some((5, account.clone(), String::new())),
+            Event::Typing { account, room, .. } => Some((6, account.clone(), room.clone())),
             _ => None,
         };
         if let Some(k) = key {

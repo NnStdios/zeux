@@ -803,6 +803,12 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     _ => {}
                 }
             }
+            Event::Typing { account, room, names } => {
+                let open = with_net(|n| n.open.as_ref().is_some_and(|(a, r)| *a == account && *r == room)).unwrap_or(false);
+                if open {
+                    st(ui).set_typing(typing_text(&names).into());
+                }
+            }
             Event::Talking { account, users, me } => {
                 with_net(|n| n.talking.insert(account.clone(), (users.into_iter().collect(), me)));
                 talking_in(app, &account);
@@ -825,6 +831,17 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
         rebuild(app, ui);
         show_invites(app, ui);
         open_pending(app, ui);
+    }
+}
+
+/// "ana is typing…", "ana and luka are typing…", "Several people are typing…".
+fn typing_text(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [a] => format!("{a} is typing…"),
+        [a, b] => format!("{a} and {b} are typing…"),
+        [a, b, c] => format!("{a}, {b} and {c} are typing…"),
+        _ => "Several people are typing…".into(),
     }
 }
 
@@ -2179,6 +2196,11 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
 pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     show_pending(app, ui);
     let Some(key) = open_key(app) else { return false };
+    crate::player::chat_changed(ui, &format!("{}\u{1f}{}", key.0, key.1));
+    // whoever was typing in the last one isn't here (the new room's news follows)
+    if with_net(|n| n.open.as_ref() != Some(&key)).unwrap_or(false) {
+        st(ui).set_typing("".into());
+    }
     let s = st(ui);
     let (ws, sv, ch) = (app.ws, app.server, app.channel);
     let sd = &mut app.profiles[0].workspaces[ws].servers[sv];
@@ -2214,6 +2236,11 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
 pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
     show_pending(app, ui);
     let Some(key) = open_key(app) else { return false };
+    crate::player::chat_changed(ui, &format!("{}\u{1f}{}", key.0, key.1));
+    // whoever was typing in the last one isn't here (the new room's news follows)
+    if with_net(|n| n.open.as_ref() != Some(&key)).unwrap_or(false) {
+        st(ui).set_typing("".into());
+    }
     if with_net(|n| !n.msgs.contains_key(&key)).unwrap_or(false) {
         st(ui).set_loading(true);
     }
