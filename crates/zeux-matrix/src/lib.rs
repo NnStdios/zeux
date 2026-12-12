@@ -198,6 +198,9 @@ struct Open {
     /// in a mutex only to make `Account` Sync; never locked (`get_mut`)
     stream: std::sync::Mutex<DiffStream>,
     shown: Vec<MessageInfo>,
+    /// How many of the newest items go to the UI: [`SHOWN`], and more each time older ones
+    /// are asked for (scrolled up).
+    limit: usize,
     /// Megolm sessions of unreadable messages we already asked about (key backup, retry).
     retried: HashSet<String>,
     /// who is typing here, as it changes (stops with the room)
@@ -588,6 +591,21 @@ impl Account {
                 });
             }
             AccountCommand::LoadOlder { room } => {
+                // the open room scrolled up: show more of what is loaded, and fetch more when
+                // all of it is shown already
+                if let Some(mut o) = self.open.take() {
+                    let mut fetch = true;
+                    if o.room.as_str() == room {
+                        o.limit += 60;
+                        fetch = o.items.len() <= o.limit;
+                        o.shown.clear(); // sent again even if nothing new came
+                        self.publish_timeline(&mut o);
+                    }
+                    self.open = Some(o);
+                    if !fetch {
+                        return;
+                    }
+                }
                 if let Some(t) = self.timeline_for(&room).await {
                     tokio::spawn(async move {
                         let _ = t.paginate_backwards(50).await;
@@ -976,7 +994,7 @@ impl Account {
         };
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
-        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], retried: HashSet::new(), _typing: typing };
+        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -1007,7 +1025,7 @@ impl Account {
 
     fn publish_timeline(&self, o: &mut Open) {
         let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
-        let skip = o.items.len().saturating_sub(SHOWN);
+        let skip = o.items.len().saturating_sub(o.limit);
         let messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter_map(|e| message(e, &self.me)).collect();
         if messages == o.shown && !messages.is_empty() {
             return;

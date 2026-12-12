@@ -43,6 +43,8 @@ struct Net {
     e2ee: HashMap<String, core::E2eeStatus>,
     /// The chat on screen, if it is a real one.
     open: Option<(String, String)>,
+    /// Older messages asked for in the open chat, not here yet (one request at a time).
+    older_asked: Option<std::time::Instant>,
     reply_event: Option<String>,
     /// The account shown in the account dialog.
     dialog: Option<String>,
@@ -844,6 +846,7 @@ pub fn start(app: &mut App) {
             members: HashMap::new(),
             e2ee: HashMap::new(),
             open: None,
+            older_asked: None,
             reply_event: None,
             dialog: None,
             real: false,
@@ -1059,12 +1062,16 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
                 features::suggest_order(app, ui, &account, &items);
             }
-            Event::Timeline { account, room, messages, .. } => {
+            Event::Timeline { account, room, messages, at_start } => {
                 if rebuild_needed {
                     rebuild(app, ui);
                     rebuild_needed = false;
                 }
                 timeline(app, ui, &account, &room, &messages);
+                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                    st(ui).set_history_start(at_start);
+                    with_net(|n| n.older_asked = None);
+                }
             }
             Event::Members { account, room, members } => members_in(app, ui, &account, &room, members),
             Event::Notice { text, .. } => {
@@ -2364,6 +2371,21 @@ pub fn has_pending(app: &App) -> bool {
     open_key(app).is_some_and(|k| with_net(|n| n.pending.get(&k).is_some_and(|v| !v.is_empty())).unwrap_or(false))
 }
 
+/// The chat was scrolled near its top: ask for older messages (ChatPanel asks; one request at
+/// a time, and none once the start of the room is there).
+pub fn load_older(app: &mut App, ui: &AppWindow) {
+    let Some((account, room)) = open_key(app) else { return };
+    if st(ui).get_history_start() {
+        return;
+    }
+    let busy = with_net(|n| n.older_asked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3))).unwrap_or(true);
+    if busy {
+        return;
+    }
+    with_net(|n| n.older_asked = Some(std::time::Instant::now()));
+    account_cmd(&account, AccountCommand::LoadOlder { room });
+}
+
 /// Ctrl+V in the composer: files copied in a file manager, or a picture (a screenshot, a
 /// browser's Copy Image), wait to be sent. `false`: nothing for us, paste text as usual.
 pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {
@@ -2507,14 +2529,36 @@ fn host_listed(url: &str, hosts: &str) -> bool {
         && hosts.split([' ', ',', '\n']).map(|h| h.trim().trim_start_matches("https://").trim_end_matches('/').to_ascii_lowercase()).filter(|h| !h.is_empty()).any(|h| host == h || host.ends_with(&format!(".{h}")))
 }
 
-/// Puts new messages on screen: appends or updates rows when it can, so the view stays put.
+/// Puts new messages on screen: appends, puts older ones in above, removes or updates rows
+/// when it can, so the view stays put (replacing the whole list scrolls to the bottom).
 fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
     let old: Vec<SharedString> = app.messages.iter().map(|m| m.id).collect();
-    let same_prefix = !old.is_empty() && old.len() <= msgs.len() && old.iter().zip(msgs.iter()).all(|(a, b)| *a == b.id);
-    if same_prefix {
-        let added = old.len() < msgs.len();
-        for (i, m) in msgs.iter().enumerate() {
-            if i < old.len() {
+    // where the rows on screen now start in the new list: 0 when only newer ones came, more when
+    // older ones came in above them (scrolled up, or the history loading on its own)
+    let at = old.first().and_then(|first| msgs.iter().position(|m| m.id == *first));
+    let kept = at.filter(|&k| k + old.len() <= msgs.len() && old.iter().zip(&msgs[k..]).all(|(a, b)| *a == b.id));
+    if let Some(k) = kept {
+        let added = k + old.len() < msgs.len();
+        let mut above: Vec<Message> = msgs[..k].to_vec();
+        if !above.is_empty() {
+            app.fill_images(&mut above);
+            fill_pictures(&mut above);
+            for (i, m) in above.into_iter().enumerate() {
+                app.messages.insert(i, m);
+            }
+            let s = st(ui);
+            // the rows that were there moved down by k: what points at them moves with them
+            if s.get_cursor_msg() >= 0 {
+                s.set_cursor_msg(s.get_cursor_msg() + k as i32);
+            }
+            if s.get_player_message() >= 0 {
+                s.set_player_message(s.get_player_message() + k as i32);
+            }
+            // ChatPanel keeps what was on screen where it was
+            s.set_prepend_tick(s.get_prepend_tick() + 1);
+        }
+        for (i, m) in msgs.iter().enumerate().skip(k) {
+            if i < k + old.len() {
                 let cur = app.messages.row_data(i);
                 if cur.as_ref().is_none_or(|c| !same_message(c, m)) {
                     app.messages.set_row_data(i, m.clone());
@@ -2531,12 +2575,51 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
         animate(app, ui);
         return;
     }
+    // some rows gone (a message deleted, an echo replaced), the rest in the same order and
+    // nothing new: take those rows out instead of rebuilding the list
+    let mut next = 0;
+    let mut gone: Vec<usize> = Vec::new();
+    for (i, id) in old.iter().enumerate() {
+        if msgs.get(next).is_some_and(|m| m.id == *id) {
+            next += 1;
+        } else {
+            gone.push(i);
+        }
+    }
+    if !msgs.is_empty() && next == msgs.len() && !gone.is_empty() {
+        let s = st(ui);
+        for &i in gone.iter().rev() {
+            app.messages.remove(i);
+            let i = i as i32;
+            // the selection moves to the row after a removed one (or the last); the player's
+            // message is let go
+            let c = s.get_cursor_msg();
+            if c > i || (c == i && c >= msgs.len() as i32) {
+                s.set_cursor_msg(c - 1);
+            }
+            let p = s.get_player_message();
+            if p > i {
+                s.set_player_message(p - 1);
+            } else if p == i {
+                s.set_player_message(-1);
+            }
+        }
+        for (i, m) in msgs.iter().enumerate() {
+            let cur = app.messages.row_data(i);
+            if cur.as_ref().is_none_or(|c| !same_message(c, m)) {
+                app.messages.set_row_data(i, m.clone());
+            }
+        }
+        animate(app, ui);
+        return;
+    }
     set_messages(app, ui, msgs);
 }
 
 fn same_message(a: &Message, b: &Message) -> bool {
     a.id == b.id
         && a.text == b.text
+        && a.day_divider == b.day_divider
         && a.pending == b.pending
         && a.time == b.time
         && a.edited == b.edited
@@ -2659,7 +2742,9 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     with_net(|n| {
         n.open = Some(key.clone());
         n.reply_event = None;
+        n.older_asked = None;
     });
+    s.set_history_start(false);
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
     unverified_banner(ui);
     true
@@ -2717,7 +2802,11 @@ pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
         Some(m) => set_messages(app, ui, m),
         None => st(ui).set_loading(true),
     }
-    with_net(|n| n.open = Some(key.clone()));
+    with_net(|n| {
+        n.open = Some(key.clone());
+        n.older_asked = None;
+    });
+    st(ui).set_history_start(false);
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
     unverified_banner(ui);
     true

@@ -1317,12 +1317,51 @@ export component ChatPanel inherits Glass {
         if (list.content-height == root.fitted) {
             root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
         }
+        if (!root.anchored) {
+            root.from-bottom = list.content-height - list.visible-height + list.content-y;
+        }
+        root.want-older();
     }
     function fit-list() {
         root.list-gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
         root.fitted = list.content-height;
         if (root.pinned) {
             list.content-y = min(0px, list.visible-height - list.content-height);
+        } else if (root.anchored) {
+            root.keep-place();
+        }
+    }
+    // Older messages: asked for when the view comes near the top, and put in above without
+    // moving what's on screen. The list keeps its distance from the bottom while they come in
+    // and their rows get measured (until a scroll by hand, or a moment after the last ones).
+    property <length> from-bottom;
+    property <bool> anchored;
+    function want-older() {
+        if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -600px) {
+            AppState.load-older();
+        }
+    }
+    function keep-place() {
+        list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height - list.content-height + root.from-bottom));
+    }
+    property <int> prepended: AppState.prepend-tick;
+    changed prepended => {
+        root.anchored = true;
+        anchor-timer.running = false;
+        anchor-timer.running = true;
+        if (!root.pinned) {
+            root.keep-place();
+        }
+    }
+    anchor-timer := Timer {
+        interval: 800ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.anchored = false;
+            root.from-bottom = list.content-height - list.visible-height + list.content-y;
+            // still near the top (a short page of history): ask for more
+            root.want-older();
         }
     }
     property <int> focus-tick: AppState.focus-composer;
@@ -1595,6 +1634,9 @@ export component ChatPanel inherits Glass {
                     // its content changes or a message comes in
                     scrolled => {
                         root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
+                        root.anchored = false;
+                        root.from-bottom = list.content-height - list.visible-height + list.content-y;
+                        root.want-older();
                     }
                     // A short chat sits at the bottom, next to the box, like a long one does:
                     // the first row carries the empty space above it.

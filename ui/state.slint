@@ -551,6 +551,12 @@ export global AppState {
     in-out property <int> scroll-tick;
     // bumped when new messages come in: the chat follows them only if it's near the bottom
     in-out property <int> follow-tick;
+    // older messages were put in above the ones on screen: the chat keeps its place
+    in-out property <int> prepend-tick;
+    // the open chat's first message is loaded: nothing older to ask for
+    in-out property <bool> history-start;
+    // the chat was scrolled near its top: load older messages
+    callback load-older();
     in-out property <[Member]> members;
     in-out property <int> member-count;
     in-out property <[InboxItem]> inbox;
