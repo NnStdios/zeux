@@ -243,11 +243,16 @@ export struct Friend {
     status: string,
     activity: string,
     section: string,      // non-empty = starts a new section
-    dm: int,              // index into AppState.dms
+    dm: int,              // index into AppState.dms (-1: an invite)
+    pending: string,      // "in": they asked (invite below), "out": you asked, they haven't joined
+    invite: int,          // index into AppState.invites
 }
 
 /// An invitation the user hasn't answered (Home → Invites).
 export struct InviteItem {
+    direct: bool,         // a DM: someone wants to chat
+    handle: string,       // who sent it
+    account: string,      // the account it came to
     name: string,
     initials: string,
     color: color,
@@ -533,6 +538,9 @@ export global AppState {
     in-out property <[Friend]> friends;
     in-out property <string> friend-filter;
     callback friend-filter-changed(string);
+    in-out property <string> friends-tab: "all";   // all | online | pending
+    in-out property <int> friends-pending;          // requests both ways, for the tab's count
+    callback friends-tab-changed();
     callback open-friends();
     in-out property <[FavItem]> favorites;
     in-out property <[Account]> accounts;

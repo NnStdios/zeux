@@ -1537,13 +1537,15 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         if room.is_direct().await.unwrap_or(false) && !room.is_space() && !spaced.contains(room.room_id()) {
             let target = room.direct_targets().into_iter().next();
             let user = target.as_ref().map(|u| u.to_string()).unwrap_or_default();
-            // the room's own picture, else the other person's
+            // the room's own picture, else the other person's; and whether they joined yet
             let mut avatar = room.avatar_url().map(|u| u.to_string()).unwrap_or_default();
-            if avatar.is_empty() {
-                if let Some(uid) = target.as_ref().and_then(|t| t.as_user_id()) {
-                    if let Ok(Some(m)) = room.get_member_no_sync(uid).await {
+            let mut pending = false;
+            if let Some(uid) = target.as_ref().and_then(|t| t.as_user_id()) {
+                if let Ok(Some(m)) = room.get_member_no_sync(uid).await {
+                    if avatar.is_empty() {
                         avatar = m.avatar_url().map(|u| u.to_string()).unwrap_or_default();
                     }
+                    pending = *m.membership() == matrix_sdk::ruma::events::room::member::MembershipState::Invite;
                 }
             }
             dms.push(DmInfo {
@@ -1558,6 +1560,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
                 muted,
                 presence: String::new(),
                 status: String::new(),
+                pending,
             });
             continue;
         }

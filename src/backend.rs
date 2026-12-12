@@ -875,6 +875,9 @@ fn show_invites(app: &App, ui: &AppWindow) {
                         (_, true) => "invited you".to_string(),
                     };
                     items.push(InviteItem {
+                        direct: inv.is_direct,
+                        handle: inv.inviter.clone().into(),
+                        account: acc.handle.clone().into(),
                         name: inv.name.clone().into(),
                         initials: initials(&inv.name),
                         color: person_color(if inv.is_direct { &inv.inviter } else { &inv.room }),
@@ -892,6 +895,8 @@ fn show_invites(app: &App, ui: &AppWindow) {
     })
     .unwrap_or_default();
     st(ui).set_invites(model(items));
+    // Friends → Pending lists the DM invites
+    crate::features::refresh_friends(app, ui);
 }
 
 /// Accept or decline invite `i` of Home's list.
@@ -1146,6 +1151,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                 account: acc.handle.clone(),
                 account_color: ac,
                 mentions: d.mentions as i32,
+                pending: d.pending,
             });
             if d.unread > 0 || d.mentions > 0 {
                 let it = &p.dms.last().unwrap().item;

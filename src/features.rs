@@ -367,10 +367,35 @@ pub fn refresh_home(app: &mut App, ui: &AppWindow) {
     s.set_favorites(model(p.favorites.iter().map(|(f, _)| f.clone()).collect()));
 }
 
-/// Home → Friends: the people of the DMs shown, by presence, then by name.
+/// A bridge's stand-in for someone on another network (mautrix and most bridges name them
+/// `@<network>_<id>:server`): the network's name.
+fn bridged_network(user: &str) -> Option<&'static str> {
+    let local = user.strip_prefix('@')?.split(':').next()?;
+    let nets = [
+        ("telegram_", "Telegram"),
+        ("discord_", "Discord"),
+        ("whatsapp_", "WhatsApp"),
+        ("signal_", "Signal"),
+        ("instagram_", "Instagram"),
+        ("facebook_", "Messenger"),
+        ("meta_", "Meta"),
+        ("slack_", "Slack"),
+        ("gmessages_", "Google Messages"),
+        ("twitter_", "X"),
+        ("linkedin_", "LinkedIn"),
+        ("bluesky_", "Bluesky"),
+    ];
+    nets.iter().find(|(p, _)| local.starts_with(p)).map(|x| x.1)
+}
+
+/// Home → Friends: the people of the DMs shown, a group per account (a bridged network's
+/// people in their own group under it), online first, then by name. The Online tab keeps who
+/// is around; Pending lists the DM invites (theirs, to answer) and the DMs whose other person
+/// hasn't joined yet (yours).
 pub fn refresh_friends(app: &App, ui: &AppWindow) {
     let s = st(ui);
     let q = s.get_friend_filter().to_lowercase();
+    let tab = s.get_friends_tab().to_string();
     let p = app.prof();
     let rank = |st: &str| match st {
         "online" | "dnd" => 0,
@@ -378,17 +403,71 @@ pub fn refresh_friends(app: &App, ui: &AppWindow) {
         "offline" => 3,
         _ => 2,
     };
+    let hit = |name: &str, handle: &str| q.is_empty() || name.to_lowercase().contains(&q) || handle.to_lowercase().contains(&q);
+    let acc_at = |h: &str| p.accounts.iter().position(|a| a.handle.as_str() == h).unwrap_or(usize::MAX);
+    // (group order, group name, rank, friend)
+    let mut v: Vec<((usize, u8, String), String, usize, Friend)> = Vec::new();
+    let mut pending = 0;
+    for (i, inv) in s.get_invites().iter().enumerate().filter(|(_, x)| x.direct) {
+        if !shown(app, &inv.protocol, &inv.account) {
+            continue;
+        }
+        pending += 1;
+        if tab != "pending" || !hit(&inv.name, &inv.handle) {
+            continue;
+        }
+        v.push((
+            (0, 0, String::new()),
+            "WANT TO CHAT".into(),
+            0,
+            Friend {
+                name: inv.name.clone(),
+                handle: inv.handle.clone(),
+                avatar: "".into(),
+                initials: inv.initials.clone(),
+                color: inv.color,
+                protocol: inv.protocol.clone(),
+                account: inv.account.clone(),
+                account_color: inv.account_color,
+                status: "".into(),
+                activity: inv.detail.clone(),
+                section: "".into(),
+                dm: -1,
+                pending: "in".into(),
+                invite: i as i32,
+            },
+        ));
+    }
     let mut seen = std::collections::HashSet::new();
-    let mut v: Vec<(usize, Friend)> = Vec::new();
     for (row, &di) in app.x.dm_rows.iter().enumerate() {
         let d = &p.dms[di];
         if !seen.insert((d.account.clone(), d.user.clone())) {
             continue;
         }
-        if !q.is_empty() && !d.item.name.to_lowercase().contains(&q) && !d.user.to_lowercase().contains(&q) {
+        if d.pending {
+            pending += 1;
+        }
+        let keep = match tab.as_str() {
+            "pending" => d.pending,
+            "online" => !d.pending && rank(&d.item.status) < 2,
+            _ => !d.pending,
+        };
+        if !keep || !hit(&d.item.name, &d.user) {
             continue;
         }
+        let net = bridged_network(&d.user);
+        let (key, group) = if tab == "pending" {
+            ((1, 0, String::new()), "SENT".to_string())
+        } else {
+            let at = acc_at(&d.account);
+            match net {
+                Some(n) => ((at, 1, n.to_string()), format!("{n} · via {}", d.account)),
+                None => ((at, 0, String::new()), d.account.clone()),
+            }
+        };
         v.push((
+            key,
+            group,
             rank(&d.item.status),
             Friend {
                 name: d.item.name.clone(),
@@ -400,29 +479,23 @@ pub fn refresh_friends(app: &App, ui: &AppWindow) {
                 account: d.account.clone().into(),
                 account_color: d.account_color,
                 status: d.item.status.clone(),
-                activity: d.item.activity.clone(),
+                activity: if d.pending { "Invited, hasn't joined yet".into() } else { d.item.activity.clone() },
                 section: "".into(),
                 dm: row as i32,
+                pending: if d.pending { "out".into() } else { "".into() },
+                invite: -1,
             },
         ));
     }
-    v.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
-    // nobody's presence known (the server sends none): one list
-    let unknown_only = v.iter().all(|x| x.0 == 2);
+    v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)).then_with(|| a.3.name.to_lowercase().cmp(&b.3.name.to_lowercase())));
     for i in 0..v.len() {
         if i == 0 || v[i].0 != v[i - 1].0 {
             let n = v.iter().filter(|x| x.0 == v[i].0).count();
-            let label = match v[i].0 {
-                0 => "ONLINE",
-                1 => "AWAY",
-                3 => "OFFLINE",
-                _ if unknown_only => "EVERYONE",
-                _ => "UNKNOWN",
-            };
-            v[i].1.section = format!("{label} — {n}").into();
+            v[i].3.section = format!("{} — {n}", v[i].1).into();
         }
     }
-    s.set_friends(model(v.into_iter().map(|x| x.1).collect()));
+    s.set_friends_pending(pending);
+    s.set_friends(model(v.into_iter().map(|x| x.3).collect()));
 }
 
 fn open_friends(app: &mut App, ui: &AppWindow) {
@@ -667,6 +740,8 @@ fn page_open(_app: &mut App, ui: &AppWindow) {
     let open: Box<dyn FnOnce(&AppState)> = if s.get_active_kind() == "home" {
         if s.get_home_page() == "friends" {
             match s.get_friends().row_data(c as usize) {
+                // a request to chat: Enter takes it
+                Some(f) if f.dm < 0 => Box::new(move |s| s.invoke_answer_invite(f.invite, true)),
                 Some(f) => Box::new(move |s| s.invoke_open_dm(f.dm)),
                 None => return,
             }
@@ -1790,6 +1865,7 @@ pub fn wire(win: &AppWindow) {
     });
     s.on_open_friends(|| with_app(open_friends));
     s.on_friend_filter_changed(|_| with_app(|app, ui| refresh_friends(app, ui)));
+    s.on_friends_tab_changed(|| with_app(|app, ui| refresh_friends(app, ui)));
     s.on_home_filter_changed(|| with_app(refresh_home));
     s.on_me_menu(|x, y| with_app(|app, ui| crate::menus::open_up(app, ui, "me", x, y)));
     s.on_account_menu(|x, y| with_app(|app, ui| crate::menus::open_up(app, ui, "accounts", x, y)));

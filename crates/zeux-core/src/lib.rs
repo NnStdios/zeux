@@ -128,6 +128,8 @@ pub struct DmInfo {
     /// status message.
     pub presence: String,
     pub status: String,
+    /// The other person was invited and hasn't joined yet (a request you sent).
+    pub pending: bool,
 }
 
 /// An invitation to a room or a DM the account hasn't answered yet.

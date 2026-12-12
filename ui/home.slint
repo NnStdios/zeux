@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, InboxItem, LiveItem, FavItem, Friend } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented } from "components.slint";
 
 // one count on Home's stats row: "3 unread", "Matrix 1 account · 2 @"
 component Stat inherits Rectangle {
@@ -548,10 +548,14 @@ component FriendRow inherits Rectangle {
     border-color: Theme.accent.with-alpha(0.6);
     animate background { duration: Theme.anim; easing: Motion.ease; }
     ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { AppState.open-dm(f.dm); }
+        mouse-cursor: f.dm >= 0 ? pointer : default;
+        clicked => {
+            if (f.dm >= 0) {
+                AppState.open-dm(f.dm);
+            }
+        }
         pointer-event(e) => {
-            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+            if (f.dm >= 0 && e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                 AppState.open-ctx-menu("dm", f.dm, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
@@ -612,7 +616,18 @@ component FriendRow inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        IconButton {
+        // a request to chat: take it or turn it down
+        if f.pending == "in": IconButton {
+            icon: Icons.check;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.answer-invite(f.invite, true); }
+        }
+        if f.pending == "in": IconButton {
+            icon: Icons.x;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.answer-invite(f.invite, false); }
+        }
+        if f.dm >= 0: IconButton {
             icon: Icons.message;
             y: (parent.height - self.height) / 2;
             clicked => { AppState.open-dm(f.dm); }
@@ -620,7 +635,8 @@ component FriendRow inherits Rectangle {
     }
 }
 
-// Home → Friends: everyone you have a DM with, on every account the rail shows, by who's online.
+// Home → Friends: everyone you have a DM with, on every account the rail shows, a group per
+// account; the Online tab, and Pending (requests to chat, both ways).
 export component FriendsPage inherits Glass {
     clip: true;
     VerticalLayout {
@@ -636,13 +652,17 @@ export component FriendsPage inherits Glass {
                 font-weight: 750;
                 vertical-alignment: center;
             }
-            Text {
-                text: AppState.friends.length == 1 ? "1 person" : "\{AppState.friends.length} people";
-                color: Theme.text-faint;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
+            Segmented {
+                width: 300px;
+                y: (parent.height - self.height) / 2;
+                options: ["All", "Online", AppState.friends-pending > 0 ? "Pending (\{AppState.friends-pending})" : "Pending"];
+                selected: AppState.friends-tab == "online" ? 1 : AppState.friends-tab == "pending" ? 2 : 0;
+                picked(i) => {
+                    AppState.friends-tab = i == 1 ? "online" : i == 2 ? "pending" : "all";
+                    AppState.friends-tab-changed();
+                }
             }
+            Rectangle { horizontal-stretch: 1; }
             SearchField {
                 width: 260px;
                 placeholder: "Search friends";
@@ -677,7 +697,7 @@ export component FriendsPage inherits Glass {
                     }
                 }
                 if AppState.friends.length == 0: Text {
-                    text: AppState.friend-filter != "" ? "Nobody by that name." : "No one yet. Start a chat with someone and they show up here.";
+                    text: AppState.friend-filter != "" ? "Nobody by that name." : AppState.friends-tab == "pending" ? "No requests either way." : AppState.friends-tab == "online" ? "Nobody's around right now." : "No one yet. Start a chat with someone and they show up here.";
                     color: Theme.text-faint;
                     font-size: Theme.fs-sm;
                     horizontal-alignment: center;

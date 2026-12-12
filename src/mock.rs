@@ -289,6 +289,8 @@ pub struct DmData {
     pub account: String,
     pub account_color: Color,
     pub mentions: i32,
+    /// They were invited and haven't joined yet (a request you sent).
+    pub pending: bool,
 }
 
 pub struct ProfileData {
@@ -656,6 +658,7 @@ pub fn personal_profile() -> ProfileData {
             account: account.into(),
             account_color: c(ac),
             mentions: 0,
+            pending: false,
         }
     };
 
@@ -752,6 +755,7 @@ pub fn work_profile() -> ProfileData {
         account: "@trowe:acme.example".into(),
         account_color: c(0x2dd4bf),
         mentions: 0,
+        pending: false,
     }];
     ProfileData {
         profile: Profile { name: s("Work"), description: s("Company Matrix + team Mumble"), initials: s("W"), color: c(0x2dd4bf), accounts: accounts.len() as i32 },
