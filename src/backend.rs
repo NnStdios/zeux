@@ -2444,20 +2444,38 @@ pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {
     let Some(dir) = media_cache_dir() else { return true };
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
     let path = dir.join(format!("pasted-{secs}.png"));
-    let res = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let f = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        let mut enc = png::Encoder::new(f, img.width as u32, img.height as u32);
-        enc.set_color(png::ColorType::Rgba);
-        enc.set_depth(png::BitDepth::Eight);
-        enc.write_header()?.write_image_data(&img.bytes)?;
-        Ok(())
-    })();
-    if let Err(e) = res {
-        toast(ui, &format!("Couldn't paste the picture: {e}"));
-        return true;
-    }
-    add_pending(ui, key, path.to_string_lossy().into_owned());
-    show_pending(app, ui);
+    let _ = app;
+    // written off the UI thread (a big screenshot takes a moment to compress); it waits to be
+    // sent once it's on disk
+    let (w, h, bytes) = (img.width as u32, img.height as u32, img.bytes.into_owned());
+    std::thread::spawn(move || {
+        let res = (|| -> Result<(), Box<dyn std::error::Error>> {
+            let f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+            let mut enc = png::Encoder::new(f, w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_compression(png::Compression::Fast);
+            enc.write_header()?.write_image_data(&bytes)?;
+            Ok(())
+        })()
+        .map_err(|e| e.to_string());
+        let path = path.to_string_lossy().into_owned();
+        let _ = slint::invoke_from_event_loop(move || {
+            let ui = crate::ui();
+            if let Err(e) = res {
+                toast(&ui, &format!("Couldn't paste the picture: {e}"));
+                return;
+            }
+            add_pending(&ui, key, path);
+            APP.with(|a| {
+                if let Ok(mut a) = a.try_borrow_mut() {
+                    if let Some(app) = a.as_mut() {
+                        show_pending(app, &ui);
+                    }
+                }
+            });
+        });
+    });
     true
 }
 
