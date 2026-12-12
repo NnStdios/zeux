@@ -946,6 +946,7 @@ fn ui_account(i: usize, a: &AccountInfo) -> Account {
         note: note.into(),
         in_profile: true,
         avatar: avatar_key(&a.id, &a.avatar),
+        off: a.off,
     }
 }
 
@@ -2703,6 +2704,21 @@ pub fn account_open(app: &mut App, ui: &AppWindow, i: usize) {
     if acc.protocol == "matrix" {
         account_cmd(&acc.id, AccountCommand::E2ee(E2eeAction::Status));
     }
+}
+
+/// Settings → Accounts: an account's switch. Off: it stops connecting (Matrix stops syncing,
+/// Mumble leaves its servers), also at the next start.
+pub fn account_power(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
+    if !is_real(app) {
+        toast(ui, "That's a demo account: add a real one with + Matrix / + Mumble.");
+        return;
+    }
+    let Some(acc) = with_net(|n| n.accounts.get(i).cloned()).flatten() else { return };
+    if !on && with_net(|n| n.voice.as_deref() == Some(acc.id.as_str())).unwrap_or(false) {
+        leave_voice(ui);
+    }
+    account_cmd(&acc.id, AccountCommand::Connect { server: "*".into(), on });
+    toast(ui, &format!("{} {}", acc.handle, if on { "is connecting" } else { "is off" }));
 }
 
 /// Shows the "not verified" bar over the open chat when its account can't read its history.

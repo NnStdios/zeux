@@ -33,7 +33,7 @@ use matrix_sdk_ui::timeline::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -130,6 +130,7 @@ fn info(ctx: &Ctx, client: &Client, status: Status, display_name: &str, note: &s
         server: client.homeserver().host_str().unwrap_or_default().to_string(),
         status,
         note: note.to_string(),
+        off: false,
     }
 }
 
@@ -167,6 +168,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                     server: String::new(),
                     status: Status::Offline(e),
                     note: String::new(),
+                    off: false,
                 }));
                 while let Some(cmd) = rx.recv().await {
                     if let AccountCommand::Logout = cmd {
@@ -242,18 +244,26 @@ struct Account {
     /// Uploads are prepared one by one, so they arrive in the order they were picked.
     uploads: Arc<tokio::sync::Mutex<()>>,
     notif: Option<NotificationSettings>,
+    /// Turned off in Settings: no syncing (a file in its folder keeps it so).
+    off: bool,
+}
+
+/// Where "turned off" is kept.
+fn off_path(dir: &Path) -> PathBuf {
+    dir.join("off")
 }
 
 impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), uploads: Arc::new(tokio::sync::Mutex::new(())), notif: None, off: false }
     }
 
     fn announce(&self) {
         let mut i = info(&self.ctx, &self.client, self.status.clone(), &self.name, &self.note);
         i.avatar = self.avatar.clone();
+        i.off = self.off;
         self.ctx.send(Event::Account(i));
     }
 
@@ -265,6 +275,10 @@ impl Account {
     }
 
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<AccountCommand>, recovery_key: String) {
+        self.off = off_path(&self.ctx.dir).exists();
+        if self.off {
+            self.status = Status::Offline("turned off".into());
+        }
         self.announce();
         // what the store has, before the network answers
         self.publish_rooms().await;
@@ -334,7 +348,7 @@ impl Account {
                         }
                     }
                 }
-                r = sync.next() => {
+                r = sync.next(), if !self.off => {
                     match r {
                         Some(Ok(resp)) => {
                             failures = 0;
@@ -424,6 +438,26 @@ impl Account {
                     if let AccountCommand::Logout = cmd {
                         self.logout().await;
                         return;
+                    }
+                    if let AccountCommand::Connect { on, .. } = cmd {
+                        if on == self.off {
+                            self.off = !on;
+                            if on {
+                                let _ = std::fs::remove_file(off_path(&self.ctx.dir));
+                                sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
+                                failures = 0;
+                                self.set_status(Status::Connecting);
+                            } else {
+                                let _ = std::fs::write(off_path(&self.ctx.dir), b"");
+                                self.set_status(Status::Offline("turned off".into()));
+                            }
+                            self.announce();
+                        }
+                        continue;
+                    }
+                    // turned off: nothing goes out
+                    if self.off {
+                        continue;
                     }
                     self.command(cmd).await;
                 }

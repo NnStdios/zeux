@@ -683,6 +683,23 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                     start_server(&ctx, &acc, &mut sessions, k, &want);
                 }
             }
+            AccountCommand::Connect { server, on } if server == "*" => {
+                // the whole account: every server
+                let keys: Vec<u32> = acc.lock().unwrap().saved.servers.iter().map(|s| s.key).collect();
+                for k in keys {
+                    set_auto(&ctx, &acc, k, on);
+                    if on {
+                        if !sessions.get(&k).is_some_and(|t| !t.is_closed()) {
+                            start_server(&ctx, &acc, &mut sessions, k, &want);
+                        }
+                    } else {
+                        sessions.remove(&k);
+                    }
+                }
+                if !on {
+                    voice = None;
+                }
+            }
             AccountCommand::Connect { server, on } => {
                 let Some(k) = key_of(&acc, &server) else { continue };
                 set_auto(&ctx, &acc, k, on);
@@ -941,6 +958,7 @@ fn account_info(ctx: &Ctx, s: &Saved) -> AccountInfo {
         // the identity itself is always there; each server says how it's doing
         status: Status::Connected,
         note: "certificate".into(),
+        off: n > 0 && s.servers.iter().all(|x| !x.auto),
     }
 }
 

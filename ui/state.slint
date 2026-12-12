@@ -289,6 +289,7 @@ export struct Account {
     note: string,
     in-profile: bool,
     avatar: string,       // its picture (AppState.avatar-of)
+    off: bool,            // turned off: not connecting (Settings → Accounts)
 }
 
 export struct Profile {
@@ -1004,6 +1005,8 @@ export global AppState {
     callback add-mumble-server(string, string);
     // Settings → Accounts: a row's "⋯" opens the account dialog
     callback account-open(int);
+    // Settings → Accounts: an account on (connecting) or off
+    callback account-power(int, bool);
     in-out property <bool> show-account;
     in-out property <Account> account-shown;
     // the account dialog's encryption part (Matrix):

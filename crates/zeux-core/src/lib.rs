@@ -44,6 +44,8 @@ pub struct AccountInfo {
     pub status: Status,
     /// A short line for Settings → Accounts ("E2EE · device ABCDEF").
     pub note: String,
+    /// Turned off by the user (Settings → Accounts): it doesn't connect, also at the next start.
+    pub off: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -454,7 +456,8 @@ pub enum AccountCommand {
     /// Mumble: save a server for this identity and connect to it.
     AddServer { host: String, port: u16, password: String },
     /// Mumble: connect to a saved server (`server`: its `ServerInfo::id`) or leave it. It is
-    /// remembered: a server left stays unconnected at the next start.
+    /// remembered: a server left stays unconnected at the next start. `server` "*": the whole
+    /// account, on every protocol (Matrix stops and starts syncing).
     Connect { server: String, on: bool },
     /// Mumble: forget a saved server.
     RemoveServer { server: String },
