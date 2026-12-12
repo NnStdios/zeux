@@ -778,6 +778,14 @@ pub fn run(launch: Launch) {
             ui.global::<AppState>().set_maximized(true);
         }
     }
+    // scripted tests: the window where no monitor is (Windows parks windows at -32000), so
+    // nothing shows on anyone's screen; `ZEUX_OFFSCREEN=1440,900` sets its size
+    if let Ok(v) = std::env::var("ZEUX_OFFSCREEN") {
+        let mut it = v.split(',').filter_map(|x| x.trim().parse::<u32>().ok());
+        let (w, h) = (it.next().unwrap_or(1440), it.next().unwrap_or(900));
+        ui.window().set_position(slint::PhysicalPosition::new(-32000, -32000));
+        ui.window().set_size(slint::PhysicalSize::new(w, h));
+    }
 
     // Theme first (default), the rest of the presets in the background.
     let themes = theme::builtin();
