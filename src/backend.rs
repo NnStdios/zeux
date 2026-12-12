@@ -2364,14 +2364,44 @@ pub fn has_pending(app: &App) -> bool {
     open_key(app).is_some_and(|k| with_net(|n| n.pending.get(&k).is_some_and(|v| !v.is_empty())).unwrap_or(false))
 }
 
-/// Ctrl+V in the composer with a picture (and no text) on the clipboard: the picture waits
-/// to be sent. `false`: nothing for us, paste text as usual.
+/// Ctrl+V in the composer: files copied in a file manager, or a picture (a screenshot, a
+/// browser's Copy Image), wait to be sent. `false`: nothing for us, paste text as usual.
 pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {
-    let Ok(mut cb) = arboard::Clipboard::new() else { return false };
-    if cb.get_text().is_ok_and(|t| !t.is_empty()) {
+    use crate::features::clipboard;
+    // files (text/uri-list): each one waits, as from the + button
+    let files: Vec<String> = clipboard(|c| c.get().file_list())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    if !files.is_empty() {
+        let Some((key, pictures_only)) = upload_target(app, ui) else { return true };
+        let mut left_out = Vec::new();
+        for path in files {
+            if pictures_only && kind_of(&path) != "image" {
+                left_out.push(std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                continue;
+            }
+            add_pending(ui, key.clone(), path);
+        }
+        if !left_out.is_empty() {
+            toast(ui, &format!("Mumble takes pictures only: {} left out", left_out.join(", ")));
+        }
+        show_pending(app, ui);
+        return true;
+    }
+    let Ok(img) = clipboard(|c| c.get_image()) else { return false };
+    // a picture with text beside it: the picture, unless the text is what was copied (a
+    // spreadsheet's cells come with a picture of them too); a browser's Copy Image gives its
+    // address, or an <img>, as the text
+    let text = clipboard(|c| c.get_text()).unwrap_or_default();
+    let text = text.trim();
+    let just_address = !text.contains(char::is_whitespace) && (text.starts_with("http://") || text.starts_with("https://") || text.starts_with("data:"));
+    let img_html = || clipboard(|c| c.get().html()).is_ok_and(|h| h.contains("<img"));
+    if !text.is_empty() && !just_address && !img_html() {
         return false;
     }
-    let Ok(img) = cb.get_image() else { return false };
     let Some((key, _)) = upload_target(app, ui) else { return true };
     let Some(dir) = media_cache_dir() else { return true };
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
