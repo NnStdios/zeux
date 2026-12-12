@@ -253,6 +253,10 @@ fn proto_name(p: &str) -> &'static str {
 pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
     let s = st(ui);
     s.set_ctx_menu_up(false);
+    // your bar's menus come with its width; the rest have the usual one
+    if !matches!(what, "me" | "accounts") {
+        s.set_ctx_menu_w(0.0);
+    }
     let mut items = Vec::new();
     let mut title = String::new();
     let mut chats = Vec::new();

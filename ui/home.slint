@@ -475,7 +475,7 @@ export component HomeDashboard inherits Glass {
                 spacing: 22px;
                 // inbox
                 VerticalLayout {
-                    horizontal-stretch: 3;
+                    horizontal-stretch: 5;
                     spacing: 8px;
                     HorizontalLayout {
                         spacing: 8px;
@@ -524,14 +524,17 @@ export component HomeDashboard inherits Glass {
                 VerticalLayout {
                     horizontal-stretch: 2;
                     min-width: 260px;
+                    max-width: 380px;
                     spacing: 22px;
                     alignment: start;
                     FavoritesSection { }
                     if !root.wide: ActivitySection { }
                 }
+                // who's in a call: a narrow column, the inbox gets the room
                 if root.wide: ActivitySection {
-                    horizontal-stretch: 2;
-                    min-width: 280px;
+                    horizontal-stretch: 1;
+                    min-width: 240px;
+                    max-width: 300px;
                 }
             }
         }

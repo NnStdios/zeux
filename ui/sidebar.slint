@@ -308,7 +308,11 @@ export component UserPanel inherits Rectangle {
             }
             mea := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { AppState.me-menu(self.absolute-position.x, self.absolute-position.y - 8px); }
+                clicked => {
+                    // as wide as this bar, over it
+                    AppState.ctx-menu-w = root.width;
+                    AppState.me-menu(root.absolute-position.x, self.absolute-position.y - 8px);
+                }
             }
         }
         // your name: which accounts are shown (on the platforms the rail shows)
@@ -349,7 +353,10 @@ export component UserPanel inherits Rectangle {
             }
             aca := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { AppState.account-menu(self.absolute-position.x, self.absolute-position.y - 8px); }
+                clicked => {
+                    AppState.ctx-menu-w = root.width;
+                    AppState.account-menu(root.absolute-position.x, self.absolute-position.y - 8px);
+                }
             }
         }
         IconButton {
@@ -394,7 +401,7 @@ component SidebarFooter inherits VerticalLayout {
 }
 
 export component ChannelSidebar inherits Glass {
-    width: 264px;
+    width: Theme.sidebar-w;
     clip: true;
     property <color> pc: Theme.proto(AppState.server-protocol);
     VerticalLayout {
@@ -661,7 +668,7 @@ component InviteRow inherits Rectangle {
 }
 
 export component HomeSidebar inherits Glass {
-    width: 264px;
+    width: Theme.sidebar-w;
     clip: true;
     VerticalLayout {
         VerticalLayout {

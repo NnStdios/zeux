@@ -795,6 +795,8 @@ export global AppState {
     in-out property <string> ctx-menu-title;
     in-out property <[MenuItem]> ctx-menu-items;
     in-out property <length> ctx-menu-x;
+    // its width (0: the usual); your bar's menus set it to the bar's
+    in-out property <length> ctx-menu-w;
     in-out property <length> ctx-menu-y;
     // the menu sits above (x, y), not below it (it opened from the bottom of the window)
     in-out property <bool> ctx-menu-up;

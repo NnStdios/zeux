@@ -744,7 +744,8 @@ export component ContextMenu inherits Glass {
     popup: true;
     hole-key: "ctx-menu";
     covers-app: true;
-    width: 236px;
+    // your bar's menus are as wide as the bar
+    width: AppState.ctx-menu-w > 0 ? AppState.ctx-menu-w : 236px;
     height: cl.preferred-height;
     radius: Theme.r-md;
     TouchArea { }

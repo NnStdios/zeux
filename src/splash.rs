@@ -492,7 +492,7 @@ mod imp {
             let (pad, gap, top, rad) = (10.0 * s, 10.0 * s, 46.0 * s, look.radius * s);
             let ph = fh - top - pad;
             let rail = RRect::new(pad, top, 74.0 * s, ph, rad);
-            let side = RRect::new(rail.x + rail.w + gap, top, 264.0 * s, ph, rad);
+            let side = RRect::new(rail.x + rail.w + gap, top, 300.0 * s, ph, rad);
             let members_w = if look.members { 248.0 * s } else { 0.0 };
             let cx = side.x + side.w + gap;
             let cw = fw - pad - cx - if look.members { members_w + gap } else { 0.0 };

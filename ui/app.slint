@@ -201,7 +201,7 @@ export component AppWindow inherits Window {
                 }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {
-                    width: 264px;
+                    width: Theme.sidebar-w;
                     property <int> tick: AppState.pane-tick;
                     property <bool> w-pending;
                     changed tick => {
