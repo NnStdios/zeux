@@ -36,6 +36,8 @@ pub fn install() {
         let used: Vec<PathBuf> = std::fs::read_dir(&dir)
             .map(|d| d.flatten().map(|e| e.path()).filter(|p| used_weight(p)).collect())
             .unwrap_or_default();
+        // emoji drawn in colour: the font's own black-and-white ones taken out (see emoji_free)
+        let used: Vec<PathBuf> = used.into_iter().map(|p| emoji_free(&p).unwrap_or(p)).collect();
         let mut paths = if used.is_empty() { vec![dir] } else { used };
         if let Some(old) = std::env::var_os("SLINT_FONT_PATH") {
             paths.extend(std::env::split_paths(&old));
@@ -46,6 +48,43 @@ pub fn install() {
         unsafe { std::env::set_var("SLINT_FONT_PATH", joined) };
         Some(family)
     });
+}
+
+/// Raised when the pictographs left out change: older copies aren't used.
+const EMOJI_FREE_REV: u32 = 1;
+
+/// A copy of the font file without its glyphs for pictographs, kept in the cache folder (made
+/// once per file). Text shaping takes a character from the first font that has it, before the
+/// emoji font, so a ☠ Maple Mono draws itself would stay black and white even with U+FE0F after
+/// it. `None`: the file has none of them (or can't be read): use it as it is.
+fn emoji_free(src: &std::path::Path) -> Option<PathBuf> {
+    use write_fonts::read::{FontRef, TableProvider};
+    let meta = std::fs::metadata(src).ok()?;
+    let secs = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let stem = src.file_stem()?.to_str()?;
+    let out = crate::prefs::config_dir()?.join("cache").join("fonts").join(format!("{stem}-{:x}-{secs:x}-e{EMOJI_FREE_REV}.ttf", meta.len()));
+    if out.is_file() {
+        return Some(out);
+    }
+    let bytes = std::fs::read(src).ok()?;
+    let font = FontRef::new(&bytes).ok()?;
+    let (_, _, sub) = font.cmap().ok()?.best_subtable()?;
+    let all: Vec<(char, write_fonts::types::GlyphId)> = sub.iter().filter_map(|(cp, g)| Some((char::from_u32(cp)?, g))).collect();
+    let kept: Vec<_> = all.iter().copied().filter(|(c, _)| !zeux_core::emoji::is_pictograph(*c)).collect();
+    if kept.len() == all.len() || kept.is_empty() {
+        return None;
+    }
+    let cmap = write_fonts::tables::cmap::Cmap::from_mappings(kept).ok()?;
+    let mut b = write_fonts::FontBuilder::new();
+    b.add_table(&cmap).ok()?;
+    b.copy_missing_tables(font);
+    let data = b.build();
+    std::fs::create_dir_all(out.parent()?).ok()?;
+    // under its name only once it's whole
+    let tmp = out.with_extension("tmp");
+    std::fs::write(&tmp, data).ok()?;
+    std::fs::rename(&tmp, &out).ok()?;
+    Some(out)
 }
 
 /// A bundled file the UI draws with: Regular (400), SemiBold (600), Bold (700) or ExtraBold
@@ -80,5 +119,19 @@ mod tests {
         assert!(ok("MapleMono-NFP-Regular.ttf") && ok("MapleMono-NFP-SemiBold.ttf") && ok("MapleMono-NFP-ExtraBold.ttf"));
         assert!(!ok("MapleMono-NFP-BoldItalic.ttf") && !ok("MapleMono-NFP-Light.ttf") && !ok("MapleMono-NFP-Medium.ttf"));
         assert!(!ok("OFL.txt") && !ok("family.txt"));
+    }
+
+    /// `ZEUX_FONT_SAMPLE=<a .ttf with ☠ in it> cargo test -- --ignored`: the copy loses ☠, keeps
+    /// the rest (LOCALAPPDATA decides where the copy goes).
+    #[test]
+    #[ignore]
+    fn a_real_font_loses_its_pictographs() {
+        use write_fonts::read::{FontRef, TableProvider};
+        let src = std::path::PathBuf::from(std::env::var("ZEUX_FONT_SAMPLE").expect("ZEUX_FONT_SAMPLE"));
+        let out = super::emoji_free(&src).expect("a copy");
+        let bytes = std::fs::read(out).unwrap();
+        let cmap = FontRef::new(&bytes).unwrap().cmap().unwrap();
+        assert!(cmap.map_codepoint('☠').is_none());
+        assert!(cmap.map_codepoint('A').is_some() && cmap.map_codepoint('→').is_some());
     }
 }
