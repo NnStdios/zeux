@@ -623,6 +623,9 @@ export global AppState {
     callback emoji-complete(string, int);
     // the draft with the `:name` before the caret replaced by row `i`'s emoji
     callback emoji-complete-apply(string, int, int) -> EmojiApplied;
+    // the draft with U+FE0F after the emoji that would look like text (the UI font has none of
+    // them: they would be missing), the caret moved along
+    pure callback emoji-style(string, int) -> EmojiApplied;
     in-out property <bool> show-gif;
     in-out property <bool> show-switcher;
     in-out property <bool> show-profile-menu;

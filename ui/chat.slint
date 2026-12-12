@@ -1713,6 +1713,11 @@ export component ChatPanel inherits Glass {
                                 height: self.preferred-height;
                                 text <=> AppState.draft;
                                 edited => {
+                                    let r = AppState.emoji-style(self.text, self.cursor-position-byte-offset);
+                                    if (r.text != self.text) {
+                                        self.text = r.text;
+                                        self.set-selection-offsets(r.cursor, r.cursor);
+                                    }
                                     AppState.draft-edited();
                                     AppState.emoji-complete(self.text, self.cursor-position-byte-offset);
                                 }
