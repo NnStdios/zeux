@@ -1115,11 +1115,18 @@ export component ChatPanel inherits Glass {
     // loading) or the view gets shorter
     property <bool> pinned: true;
     property <length> list-y: list.content-y;
+    // the content height the list was last fitted to: a move seen after the content grew (rows
+    // measured as they come into view, a picture loading) is from before the refit, and would
+    // unpin a list that is really at the bottom, leaving the last message cut off
+    property <length> fitted: 0px;
     changed list-y => {
-        root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
+        if (list.content-height == root.fitted) {
+            root.pinned = list.content-y <= list.visible-height - list.content-height + 24px;
+        }
     }
     function fit-list() {
         root.list-gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
+        root.fitted = list.content-height;
         if (root.pinned) {
             list.content-y = min(0px, list.visible-height - list.content-height);
         }
@@ -1393,6 +1400,8 @@ export component ChatPanel inherits Glass {
                     // the first row carries the empty space above it.
                     for m[i] in AppState.messages: row := VerticalLayout {
                         padding-top: i == 0 ? root.list-gap : 0px;
+                        // the last message keeps a little room under it, off the box
+                        padding-bottom: i == AppState.messages.length - 1 ? 8px : 0px;
                         MessageRow {
                             m: m;
                             index: i;
