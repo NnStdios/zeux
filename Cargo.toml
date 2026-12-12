@@ -31,6 +31,8 @@ miniz_oxide = "0.9"
 # the clipboard itself, not through XWayland, which a Wayland window often never sees updated.
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 png = "0.18"
+# desktop notifications (4.11: on the zbus 5 the file dialogs already use)
+notify-rust = "=4.11.7"
 # the bundled font without its emoji glyphs (src/fonts.rs)
 write-fonts = { version = "0.50", features = ["read"] }
 # Vim search patterns (src/vimre.rs); already in the tree.

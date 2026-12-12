@@ -16,6 +16,7 @@ mod material;
 mod menus;
 mod convert;
 mod mock;
+mod notify;
 mod player;
 mod prefs;
 mod ptt;

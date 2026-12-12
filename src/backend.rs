@@ -1029,6 +1029,26 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
             }
             Event::Servers { account, mut servers, mut dms } => {
+                // what's new since its last list: a notification (not for the chat on screen
+                // while Zeux has the focus, nor from an account whose kind is turned off)
+                let focused = ui.global::<crate::Theme>().get_focused();
+                let on = |p: &str| match p {
+                    "matrix" => st(ui).get_notify_matrix(),
+                    "mumble" => st(ui).get_notify_mumble(),
+                    "discord" => st(ui).get_notify_discord(),
+                    _ => true,
+                };
+                let notes = with_net(|n| {
+                    let protocol = n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol).unwrap_or("");
+                    if !on(protocol) {
+                        return vec![];
+                    }
+                    let old = n.servers.get(&account).zip(n.dms.get(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
+                    let open = n.open.as_ref().filter(|(a, _)| *a == account).map(|x| x.1.clone());
+                    crate::notify::changes(old, &servers, &dms).into_iter().filter(|x| !(focused && open.as_deref() == Some(x.room.as_str()))).collect()
+                })
+                .unwrap_or_default();
+                crate::notify::show(notes);
                 with_net(|n| {
                     // the chat on screen is read, whatever the server's count says (its receipt
                     // may still be on the way)

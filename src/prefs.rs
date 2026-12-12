@@ -204,6 +204,11 @@ pub struct Prefs {
     pub player_in_chat: bool,
     /// How far a wheel step scrolls the chat, times Slint's own (1: Slint's).
     pub scroll_speed: f32,
+    /// Desktop notifications, per kind of account, and sounds.
+    pub notify_matrix: bool,
+    pub notify_mumble: bool,
+    pub notify_discord: bool,
+    pub notify_sounds: bool,
     pub theme: ThemePrefs,
 }
 
@@ -244,6 +249,10 @@ impl Default for Prefs {
             mpv_tachytome: true,
             player_in_chat: true,
             scroll_speed: 2.0,
+            notify_matrix: true,
+            notify_mumble: true,
+            notify_discord: false,
+            notify_sounds: true,
             theme: ThemePrefs::default(),
         }
     }
@@ -374,6 +383,10 @@ impl Prefs {
             put("mpv_tachytome", self.mpv_tachytome.to_string());
             put("player_in_chat", self.player_in_chat.to_string());
             put("scroll_speed", self.scroll_speed.to_string());
+            put("notify_matrix", self.notify_matrix.to_string());
+            put("notify_mumble", self.notify_mumble.to_string());
+            put("notify_discord", self.notify_discord.to_string());
+            put("notify_sounds", self.notify_sounds.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -591,6 +604,10 @@ impl Prefs {
                 "mpv_config_dir" => self.mpv_config_dir = v.clone(),
                 "mpv_tachytome" => self.mpv_tachytome = b,
                 "player_in_chat" => self.player_in_chat = b,
+                "notify_matrix" => self.notify_matrix = b,
+                "notify_mumble" => self.notify_mumble = b,
+                "notify_discord" => self.notify_discord = b,
+                "notify_sounds" => self.notify_sounds = b,
                 "scroll_speed" => {
                     if let Some(x) = f {
                         self.scroll_speed = x.clamp(0.5, 6.0);

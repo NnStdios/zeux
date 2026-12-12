@@ -49,9 +49,10 @@ pub struct AccountInfo {
     pub off: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChannelKind {
     Category,
+    #[default]
     Text,
     Voice,
 }
@@ -75,7 +76,7 @@ pub struct VoiceUserInfo {
     pub is_me: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelInfo {
     /// Room id on Matrix, channel id on Mumble. Categories get a made-up one.
     pub id: String,
@@ -93,7 +94,7 @@ pub struct ChannelInfo {
 }
 
 /// A Matrix space, a room group ("Other rooms") or a Mumble server.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ServerInfo {
     pub id: String,
     pub name: String,
@@ -112,7 +113,7 @@ pub struct ServerInfo {
     pub connecting: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DmInfo {
     /// The room (Matrix) the conversation lives in.
     pub room: String,

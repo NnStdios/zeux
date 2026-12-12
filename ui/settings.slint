@@ -1664,6 +1664,7 @@ component NotificationsPage inherits VerticalLayout {
     spacing: 18px;
     PageTitle {
         title: "Notifications";
+        subtitle: "A desktop notification for a new direct message or a mention, from the accounts turned on here. Muted rooms stay quiet, and so does the chat you're looking at.";
     }
     Card {
         height: nl.preferred-height;
@@ -1671,13 +1672,13 @@ component NotificationsPage inherits VerticalLayout {
             padding: 16px;
             padding-top: 6px;
             padding-bottom: 6px;
-            SettingRow { title: "Matrix"; desc: "Mentions, DMs, keywords"; Toggle { checked <=> AppState.notify-matrix; } }
+            SettingRow { title: "Matrix"; desc: "Direct messages, and mentions in rooms (your push rules decide what counts)"; Toggle { checked <=> AppState.notify-matrix; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Mumble"; desc: "Text messages and when people join your channel"; Toggle { checked <=> AppState.notify-mumble; } }
+            SettingRow { title: "Mumble"; desc: "Direct messages and mentions"; Toggle { checked <=> AppState.notify-mumble; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Discord"; desc: "Mentions and DMs only"; Toggle { checked <=> AppState.notify-discord; } }
+            SettingRow { title: "Discord"; desc: "Mentions and DMs only"; Toggle { checked <=> AppState.notify-discord; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Sounds"; desc: "Message, join/leave, mute"; Toggle { checked <=> AppState.notify-sounds; } }
+            SettingRow { title: "Sounds"; desc: "Not yet: a sound for a message, someone joining or leaving, muting"; Toggle { checked <=> AppState.notify-sounds; toggled => { AppState.caret-changed(); } } }
         }
     }
 }
