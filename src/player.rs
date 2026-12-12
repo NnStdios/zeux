@@ -739,14 +739,17 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     let st = ui.global::<AppState>();
     let own_config = st.get_mpv_config();
     let picked = st.get_mpv_config_dir().to_string();
-    h.opt(a, "config", if own_config { "yes" } else { "no" });
+    // not the user's config: Zeux's own folder stands in for it (nothing in it loads on its
+    // own, but scripts keep their files there: with no config folder at all mpv's `~~` is empty,
+    // and Tachytome wrote its settings into whatever folder Zeux was started from)
+    let ours = if own_config { None } else { builtin_dir() };
+    h.opt(a, "config", if own_config || ours.is_some() { "yes" } else { "no" });
     h.opt(a, "load-scripts", if own_config { "yes" } else { "no" });
     if own_config {
         if !picked.is_empty() && std::path::Path::new(&picked).is_dir() {
             h.opt(a, "config-dir", &picked);
         }
-    } else if let Some(d) = builtin_dir() {
-        // scripts keep their files here, not in the user's own mpv folder
+    } else if let Some(d) = &ours {
         h.opt(a, "config-dir", &d.to_string_lossy());
     }
     // Tachytome: the user's own copy when their config has one, else the bundled one, when on
