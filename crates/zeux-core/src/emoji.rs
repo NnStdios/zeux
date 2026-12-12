@@ -57,6 +57,43 @@ pub fn emoji_style(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// How many emoji `s` is, when it is nothing but emoji (and spaces): a message of a few is
+/// drawn large, as in other chat apps. A sequence joined with U+200D, a flag, a skin tone or a
+/// keycap counts as one. `None` for anything else, or for nothing.
+pub fn emoji_only(s: &str) -> Option<usize> {
+    let mut count = 0;
+    let mut joined = false;
+    let mut flag_half = false;
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c as u32 {
+            0x200D => {
+                joined = true;
+                continue;
+            }
+            // selectors, skin tones, keycaps, tag letters (the subdivision flags)
+            0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F => continue,
+            0x1F1E6..=0x1F1FF => {
+                if !flag_half {
+                    count += 1;
+                }
+                flag_half = !flag_half;
+            }
+            _ if c.is_whitespace() => {}
+            // 1️⃣ #️⃣ *️⃣
+            _ if matches!(c, '0'..='9' | '#' | '*') && it.peek() == Some(&'\u{FE0F}') => count += 1,
+            _ if is_pictograph(c) => {
+                if !joined {
+                    count += 1;
+                }
+            }
+            _ => return None,
+        }
+        joined = false;
+    }
+    (count > 0).then_some(count)
+}
+
 /// [`emoji_style`] in place.
 pub fn restyle(s: &mut String) {
     if let Cow::Owned(o) = emoji_style(s) {
@@ -88,5 +125,20 @@ mod tests {
         assert_eq!(emoji_style("❤\u{200D}🔥"), "❤\u{FE0F}\u{200D}🔥");
         assert_eq!(emoji_style("✅ → ©"), "✅ → ©");
         assert!(matches!(emoji_style("plain"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn counts_emoji_only_messages() {
+        assert_eq!(emoji_only("😀"), Some(1));
+        assert_eq!(emoji_only(" 😀 🎉 "), Some(2));
+        assert_eq!(emoji_only("❤\u{FE0F}\u{200D}🔥"), Some(1));
+        assert_eq!(emoji_only("👍🏽"), Some(1));
+        assert_eq!(emoji_only("🇷🇸🇬🇧"), Some(2));
+        assert_eq!(emoji_only("1\u{FE0F}\u{20E3}"), Some(1));
+        assert_eq!(emoji_only("👨\u{200D}👩\u{200D}👧"), Some(1));
+        assert_eq!(emoji_only("ok 👍"), None);
+        assert_eq!(emoji_only("1"), None);
+        assert_eq!(emoji_only("  "), None);
+        assert_eq!(emoji_only(""), None);
     }
 }

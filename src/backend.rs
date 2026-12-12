@@ -1662,7 +1662,10 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             fill_cloud(&mut x, pics);
         }
         if m.kind != MsgKind::System && m.media.is_none() {
-            x.blocks = model(crate::rich::blocks(&x.text));
+            let blocks = crate::rich::blocks(&x.text);
+            // a few emoji alone are drawn large (Discord draws up to 27 so)
+            x.jumbo = blocks.is_empty() && core::emoji::emoji_only(&x.text).is_some_and(|n| n <= 27);
+            x.blocks = model(blocks);
         }
         if last_day != Some(day) {
             x.day_divider = core::time::day_label(m.ts_ms).into();

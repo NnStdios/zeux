@@ -291,11 +291,29 @@ component MessageRow inherits Rectangle {
                             vertical-alignment: center;
                         }
                     }
-                    if m.text != "" && m.blocks.length == 0: Text {
+                    if m.text != "" && m.blocks.length == 0 && !m.jumbo: Text {
                         text: m.text + (m.edited ? "  (edited)" : "");
                         wrap: word-wrap;
                         color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
                         font-size: Theme.fs-md;
+                    }
+                    // only emoji: large, with "(edited)" in the usual size after them
+                    if m.text != "" && m.blocks.length == 0 && m.jumbo: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: m.text;
+                            wrap: word-wrap;
+                            font-family: Theme.emoji-family;
+                            font-size: Theme.fs-md * 2.25;
+                            opacity: m.pending ? 0.6 : 1;
+                        }
+                        if m.edited: Text {
+                            text: "(edited)";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-md;
+                            vertical-alignment: bottom;
+                        }
                     }
                     for b[bi] in m.blocks: VerticalLayout {
                         if b.kind == "md": StyledText {
