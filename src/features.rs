@@ -1612,6 +1612,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.scroll_speed = s.get_scroll_speed();
     p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
+    p.soft_ends = s.get_soft_ends().round().clamp(0.0, 200.0) as u32;
     p.quick_reactions = s.get_quick_reactions().clamp(1, 16) as u32;
     p.player_links = s.get_player_links();
     p.notify_matrix = s.get_notify_matrix();
@@ -1757,6 +1758,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_scroll_speed(p.scroll_speed);
         s.set_scroll_time(p.scroll_ms as f32);
         s.set_scroll_curve(p.scroll_curve.clone().into());
+        s.set_soft_ends(p.soft_ends as f32);
         s.set_quick_reactions(p.quick_reactions as i32);
         s.set_wheel_lines(crate::wheel::lines());
         s.set_player_links(p.player_links);

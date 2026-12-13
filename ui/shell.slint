@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Workspace, Server } from "state.slint";
-import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape } from "components.slint";
+import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll } from "components.slint";
 
 component WindowButton inherits Rectangle {
     in property <image> icon;
@@ -520,11 +520,11 @@ export component Rail inherits Glass {
                     }
                 }
             }
-            Flickable {
-                // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-                mouse-drag-pan-enabled: false;
+            SoftScroll {
                 vertical-stretch: 1;
-                VerticalLayout {
+                content-height: rcol.preferred-height;
+                empty-clicked => { AppState.focus-pane("rail"); }
+                rcol := VerticalLayout {
                     padding-top: 6px;
                     padding-bottom: 6px;
                     spacing: 10px;

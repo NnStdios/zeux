@@ -985,6 +985,9 @@ export global AppState {
     // the chat's smooth scroll: how long a glide takes (ms, 0: no glide) and its curve
     in-out property <float> scroll-time: 400;
     in-out property <string> scroll-curve: "out-expo";
+    // soft ends: how far (px) a glide may run on past the top or the bottom before it springs
+    // back (0: the ends stop it). The chat and the other lists that glide.
+    in-out property <float> soft-ends: 48;
     // a clock in ms for animations timed by hand (it wraps at 1000 s)
     callback now-ms() -> float;
     // the curves from easings.net (src/easing.rs), for the pickers: their names and labels

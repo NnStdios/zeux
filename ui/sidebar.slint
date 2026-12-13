@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Channel, VoiceUser, DmItem, InviteItem } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, SoftScroll } from "components.slint";
 
 component VoiceUserRow inherits Rectangle {
     in property <VoiceUser> u;
@@ -503,11 +503,11 @@ export component ChannelSidebar inherits Glass {
                 }
             }
         }
-        Flickable {
-            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-            mouse-drag-pan-enabled: false;
+        SoftScroll {
             vertical-stretch: 1;
-            VerticalLayout {
+            content-height: chcol.preferred-height;
+            empty-clicked => { AppState.focus-pane("sidebar"); }
+            chcol := VerticalLayout {
                 padding: 8px;
                 padding-top: 6px;
                 spacing: 1px;
@@ -746,11 +746,11 @@ export component HomeSidebar inherits Glass {
                 }
             }
         }
-        Flickable {
-            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-            mouse-drag-pan-enabled: false;
+        SoftScroll {
             vertical-stretch: 1;
-            VerticalLayout {
+            content-height: dmcol.preferred-height;
+            empty-clicked => { AppState.focus-pane("sidebar"); }
+            dmcol := VerticalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
                 spacing: 2px;

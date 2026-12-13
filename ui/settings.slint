@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark, FontEntry } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, SoftScroll } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -1634,6 +1634,19 @@ component AppearancePage inherits VerticalLayout {
                         text: AppState.curve-label(AppState.scroll-curve);
                         index: AppState.curve-index(AppState.scroll-curve);
                         picked(v) => { AppState.scroll-curve = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Soft ends";
+                    desc: AppState.soft-ends <= 0 ? "Off: the top and the bottom stop a scroll where they are."
+                        : "How far a scroll may run on past the top or the bottom before it springs back.";
+                    off-default: abs(AppState.soft-ends - 48) > 0.5;
+                    reset => { AppState.soft-ends = 48; AppState.caret-changed(); }
+                    NumSlider {
+                        value: AppState.soft-ends;
+                        soft-min: 0; soft-max: 120; hard-min: 0; hard-max: 200; step: 4; unit: "px";
+                        changed(v) => { AppState.soft-ends = v; AppState.caret-changed(); }
                     }
                 }
                 Divider { }
@@ -3410,10 +3423,9 @@ export component SettingsView inherits Glass {
         }
         Rectangle {
             width: root.width - 250px;
-            sfl := Flickable {
-                // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-                mouse-drag-pan-enabled: false;
-                VerticalLayout {
+            sfl := SoftScroll {
+                content-height: pcol.preferred-height;
+                pcol := VerticalLayout {
                     width: sfl.width;
                     padding: 36px;
                     padding-right: 70px;

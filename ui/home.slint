@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, InboxItem, LiveItem, FavItem, Friend } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented, SoftScroll } from "components.slint";
 
 // one count on Home's stats row: "3 unread", "Matrix 1 account · 2 @"
 component Stat inherits Rectangle {
@@ -378,10 +378,10 @@ export component HomeDashboard inherits Glass {
     property <bool> wide: self.width >= 1250px;
     property <string> filter: AppState.home-filter;
     changed filter => { AppState.home-filter-changed(); }
-    hfl := Flickable {
-        // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-        mouse-drag-pan-enabled: false;
-        VerticalLayout {
+    hfl := SoftScroll {
+        content-height: hcol.preferred-height;
+        empty-clicked => { AppState.focus-pane("page"); }
+        hcol := VerticalLayout {
             width: hfl.width;
             padding: 28px;
             padding-top: 24px;
@@ -680,11 +680,11 @@ export component FriendsPage inherits Glass {
                 clicked => { AppState.show-new-chat = true; }
             }
         }
-        fl := Flickable {
-            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-            mouse-drag-pan-enabled: false;
+        fl := SoftScroll {
             vertical-stretch: 1;
-            VerticalLayout {
+            content-height: frcol.preferred-height;
+            empty-clicked => { AppState.focus-pane("page"); }
+            frcol := VerticalLayout {
                 width: fl.width;
                 spacing: 2px;
                 alignment: start;

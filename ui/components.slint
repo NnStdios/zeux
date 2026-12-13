@@ -1754,3 +1754,98 @@ export component Kbd inherits Rectangle {
         vertical-alignment: center;
     }
 }
+
+// A scrolling area with the chat's smooth wheel and soft ends, in place of a Flickable: the
+// wheel glides along the Scroll curve over the Scroll glide time (Settings) and may run on
+// past the top or the bottom by the Soft ends room, then springs back. Its content is laid out
+// in one child: set content-height to that child's preferred height. A click on its empty
+// space (on none of the rows) comes out as `empty-clicked`, since the wheel's area under the
+// rows takes it.
+export component SoftScroll inherits Rectangle {
+    in property <length> content-height;
+    in-out property <length> content-y: 0px;
+    callback empty-clicked();
+    clip: true;
+    // as a Flickable: as small as its place, the content scrolls
+    min-height: 0px;
+    max-height: 100000px;
+    min-width: 0px;
+    property <length> lowest: min(0px, root.height - root.content-height);
+    // a list that got shorter (or a window taller) isn't left scrolled past its end
+    changed lowest => {
+        if (!root.gliding) {
+            root.content-y = max(root.lowest, min(0px, root.content-y));
+        }
+    }
+    // the glide: what is left of it, all of it, how much is done, when it began (AppState.now-ms)
+    property <length> left: 0px;
+    property <length> all: 0px;
+    property <length> done: 0px;
+    property <float> t0: 0;
+    property <bool> gliding: false;
+    // went past an end on purpose (soft ends): a second glide takes it back when this one is done
+    property <bool> spring: false;
+    public function glide(d: length) {
+        if (AppState.scroll-time <= 0) {
+            root.left = 0px;
+            root.gliding = false;
+            root.content-y = max(root.lowest, min(0px, root.content-y + d));
+            return;
+        }
+        let raw = root.content-y + root.left + d;
+        let target = max(root.lowest, min(0px, raw));
+        let past = raw - target;
+        let room = AppState.soft-ends * 1px;
+        let soft = room <= 0px || abs(past) < 0.5px ? 0px : past > 0px ? min(room, past / 4) : max(-room, past / 4);
+        root.spring = soft != 0px;
+        root.all = target + soft - root.content-y;
+        root.done = 0px;
+        root.t0 = AppState.now-ms();
+        root.left = root.all;
+        root.gliding = root.all != 0px;
+    }
+    TouchArea {
+        clicked => { root.empty-clicked(); }
+        scroll-event(e) => {
+            if (e.delta-y == 0 || root.content-height <= root.height) {
+                return reject;
+            }
+            // a mouse's notch is 60 px (a line): the desktop's lines per notch; a touchpad's
+            // pixels twice their distance; both times the Scroll speed (as in the chat)
+            let notch = abs(Math.mod(e.delta-y / 1px, 60)) < 0.01;
+            root.glide(e.delta-y * AppState.scroll-speed * (notch ? AppState.wheel-lines : 2));
+            return accept;
+        }
+    }
+    Rectangle {
+        y: root.content-y;
+        height: root.content-height;
+        @children
+    }
+    Timer {
+        interval: 2ms;
+        running: root.gliding;
+        triggered => {
+            let gone = AppState.now-ms() - root.t0;
+            let p = min(1, max(0, gone < 0 ? gone + 1000000 : gone) / AppState.scroll-time);
+            let want = p >= 1 ? root.all : root.all * AppState.ease(AppState.scroll-curve, p);
+            let raw = root.content-y + want - root.done;
+            root.done = want;
+            if (p >= 1 && root.spring) {
+                root.content-y = raw;
+                root.spring = false;
+                root.all = max(root.lowest, min(0px, raw)) - raw;
+                root.done = 0px;
+                root.t0 = AppState.now-ms();
+                root.left = root.all;
+                root.gliding = root.all != 0px;
+                return;
+            }
+            // an overshooting curve (elastic, back) swings past an end and back on the way:
+            // the ends hold it only once the time is up
+            root.content-y = p < 1 ? raw : max(root.lowest, min(0px, raw));
+            root.gliding = p < 1;
+            root.left = p < 1 ? root.all - want : 0px;
+        }
+    }
+}

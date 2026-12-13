@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
@@ -1124,11 +1124,9 @@ export component EmojiPicker inherits Glass {
                 }
                 return accept;
             }
-            efl := Flickable {
+            efl := SoftScroll {
                 width: parent.width;
                 height: parent.height;
-                // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-                mouse-drag-pan-enabled: false;
                 content-height: ceil(root.list.length / root.cols) * 40px;
                 for e[i] in root.list: Rectangle {
                     x: mod(i, root.cols) * 40px;
@@ -1180,9 +1178,7 @@ export component GifPicker inherits Glass {
             Chip { text: "Reactions"; tone: Theme.text-muted; }
             Chip { text: "Stickers"; tone: Theme.text-muted; }
         }
-        Flickable {
-            // a mouse drag is for what is under it (sliders, pickers), the wheel scrolls
-            mouse-drag-pan-enabled: false;
+        SoftScroll {
             vertical-stretch: 1;
             content-height: ceil(AppState.gifs.length / 3) * 104px;
             for g[i] in AppState.gifs: Rectangle {
@@ -1479,20 +1475,50 @@ export component ChatPanel inherits Glass {
     // on its way: kept apart from what is left, which a curve that swings past its end and
     // back (elastic, back) crosses on the way and would stop it there
     property <bool> gliding: false;
+    // How far the list is drawn past its top (+) or bottom (-) end. The ListView keeps its
+    // own place inside the ends (its layout puts it back at once), so a glide past an end
+    // (soft ends, or a curve that swings past it) moves the whole list instead.
+    property <length> over: 0px;
+    // Where the list is drawn, past an end included. Past an end it is at that end, whatever
+    // the list says: its height is partly a guess until the last rows are measured, and it
+    // moves itself as the guess changes.
+    function at() -> length {
+        let lowest = min(0px, list.visible-height - list.content-height);
+        return root.over > 0px ? root.over : root.over < 0px ? lowest + root.over : list.content-y;
+    }
+    function place(v: length) {
+        let lowest = min(0px, list.visible-height - list.content-height);
+        let inside = max(lowest, min(0px, v));
+        // never far past an end, though a glide aimed by an old guess of the height wants more
+        let most = max(32px, AppState.soft-ends * 1px);
+        list.content-y = inside;
+        root.over = max(-most, min(most, v - inside));
+    }
     function glide(d: length) {
         if (AppState.scroll-time <= 0) {
-            let lowest = min(0px, list.visible-height - list.content-height);
             root.glide-left = 0px;
             root.gliding = false;
-            list.content-y = max(lowest, min(0px, list.content-y + d));
+            root.place(list.content-y + d);
+            root.over = 0px;
             root.by-hand();
             return;
         }
         // aimed at most at an end, so the curve eases into the top or the bottom too, instead
-        // of running into it at speed and stopping dead
+        // of running into it at speed and stopping dead. Soft ends (Settings): a scroll that
+        // would go further runs on past the end by a little (a quarter of what was left, at
+        // most the setting's room), and springs back after.
         let lowest = min(0px, list.visible-height - list.content-height);
-        let target = max(lowest, min(0px, list.content-y + root.glide-left + d));
-        root.glide-all = target - list.content-y;
+        let now = root.at();
+        let raw = now + root.glide-left + d;
+        let target = max(lowest, min(0px, raw));
+        let past = raw - target;
+        let room = AppState.soft-ends * 1px;
+        let soft = room <= 0px || abs(past) < 0.5px ? 0px : past > 0px ? min(room, past / 4) : max(-room, past / 4);
+        root.glide-all = target + soft - now;
+        // already as far past the end as it may go: straight back instead
+        if (abs(root.glide-all) < 0.5px && root.over != 0px) {
+            root.glide-all = target - now;
+        }
         root.glide-done = 0px;
         root.glide-t0 = AppState.now-ms();
         root.glide-left = root.glide-all;
@@ -1513,11 +1539,21 @@ export component ChatPanel inherits Glass {
             // A curve that overshoots (elastic, back) may carry the list past the top or the
             // bottom on the way and swing it back: the ends hold it only once the time is up,
             // so such a curve bounces off an end instead of stopping dead there.
-            let raw = list.content-y + step;
-            let to = p < 1 ? raw : max(lowest, min(0px, raw));
+            let raw = root.at() + step;
+            root.place(raw);
+            if (p >= 1 && root.over != 0px) {
+                // past an end (soft ends, or the end moved under the glide): now back to it,
+                // along the same curve
+                    root.glide-all = -root.over;
+                root.glide-done = 0px;
+                root.glide-t0 = AppState.now-ms();
+                root.glide-left = root.glide-all;
+                root.gliding = root.glide-all != 0px;
+                root.by-hand();
+                return;
+            }
             root.gliding = p < 1;
             root.glide-left = p < 1 ? root.glide-all - want : 0px;
-            list.content-y = to;
             root.by-hand();
         }
     }
@@ -1755,6 +1791,8 @@ export component ChatPanel inherits Glass {
         // timeline: also a keyboard pane (Ctrl+W k from the box, or click a message)
         Rectangle {
             vertical-stretch: 1;
+            // the list may be drawn a little past its ends (soft ends): not over the header or the box
+            clip: true;
             timeline := FocusScope {
                 focus-changed-event => {
                     if (self.has-focus) {
@@ -1838,6 +1876,7 @@ export component ChatPanel inherits Glass {
                     return accept;
                 }
                 list := ListView {
+                    y: root.over;
                     visible: !AppState.loading;
                     // a scroll by hand (wheel, drag, the scroll bar) always says whether the
                     // list stays at the bottom: a moved-away list isn't pulled back down when

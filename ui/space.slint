@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, RoomCard } from "state.slint";
-import { Glass, Badge, Chip, SectionLabel, Button } from "components.slint";
+import { Glass, Badge, Chip, SectionLabel, Button, SoftScroll } from "components.slint";
 
 component RoomRow inherits Rectangle {
     in property <RoomCard> room;
@@ -100,9 +100,10 @@ component RoomRow inherits Rectangle {
 export component ServerHome inherits Glass {
     clip: true;
     property <color> pc: Theme.proto(AppState.server-protocol);
-    sfl := Flickable {
-        mouse-drag-pan-enabled: false;
-        VerticalLayout {
+    sfl := SoftScroll {
+        content-height: scol.preferred-height;
+        empty-clicked => { AppState.focus-pane("page"); }
+        scol := VerticalLayout {
             width: sfl.width;
             alignment: start;
             // banner

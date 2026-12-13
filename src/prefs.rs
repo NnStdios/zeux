@@ -211,6 +211,7 @@ pub struct Prefs {
     /// the chat's smooth scroll: a glide's length (0: none) and its curve (src/easing.rs)
     pub scroll_ms: u32,
     pub scroll_curve: String,
+    pub soft_ends: u32,
     /// how many recent reactions the hover toolbar offers
     pub quick_reactions: u32,
     /// Desktop notifications, per kind of account, and sounds.
@@ -260,6 +261,7 @@ impl Default for Prefs {
             scroll_speed: 1.0,
             scroll_ms: 400,
             scroll_curve: "out-expo".into(),
+            soft_ends: 48,
             quick_reactions: 8,
             player_links: false,
             notify_matrix: true,
@@ -398,6 +400,7 @@ impl Prefs {
             put("wheel_speed", self.scroll_speed.to_string());
             put("scroll_ms", self.scroll_ms.to_string());
             put("scroll_curve", self.scroll_curve.clone());
+            put("soft_ends", self.soft_ends.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
             put("player_links", self.player_links.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
@@ -638,6 +641,7 @@ impl Prefs {
                 }
                 "scroll_ms" => self.scroll_ms = u.unwrap_or(self.scroll_ms).min(2000),
                 "scroll_curve" => self.scroll_curve = crate::easing::normalize(&v),
+                "soft_ends" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
                 "quick_reactions" => self.quick_reactions = u.unwrap_or(self.quick_reactions).clamp(1, 16),
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
