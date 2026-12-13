@@ -660,13 +660,35 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let s = st(ui);
     let home = s.get_active_kind() == "home";
     let chat = !home || s.get_home_page() == "dm";
-    let members = s.get_show_members() && !home;
+    // the member list is up: a server's chat, or a group chat at Home (as app.slint shows it)
+    let members = s.get_show_members() && if home { s.get_home_page() == "dm" && s.get_members().row_count() > 0 } else { !s.get_server_home() };
     // Home's overview or a server's page instead of a chat
     let page = (home && matches!(s.get_home_page().as_str(), "overview" | "friends")) || (!home && s.get_server_home());
     let cur = s.get_pane().to_string();
+    // where the title bar was entered from: j takes you back there
+    thread_local! {
+        static BACK: RefCell<String> = const { RefCell::new(String::new()) };
+    }
+    let back = BACK.with(|b| b.borrow().clone());
     let next = match (cur.as_str(), dir) {
         // an overlay closed: the keyboard back where it was (the message box at first)
-        ("rail" | "sidebar" | "timeline" | "members" | "page", "refocus") => cur.as_str(),
+        ("rail" | "sidebar" | "timeline" | "members" | "page" | "top" | "header", "refocus") => cur.as_str(),
+        // the title bar: h / l along it (as its own keys do), j back down
+        ("top", "h" | "l") => {
+            let c = s.get_top_cursor() + if dir == "h" { -1 } else { 1 };
+            s.set_top_cursor(c.clamp(0, 3));
+            return;
+        }
+        ("top", "j") => if back.is_empty() { "sidebar" } else { back.as_str() },
+        ("top", "next") => "rail",
+        // the chat's header: over the timeline, under the title bar
+        ("header", "k") => "top",
+        ("header", "j" | "next") => "timeline",
+        ("header", "h") => "sidebar",
+        ("header", "l") if members => "members",
+        ("header", "l") => return,
+        ("timeline", "k") => "header",
+        ("rail" | "sidebar" | "members" | "page", "k") => "top",
         ("page", "h") => "sidebar",
         ("page", "next") => "rail",
         (_, "refocus") => "composer",
@@ -686,11 +708,14 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     };
     let next = if !members && next == "members" { "timeline" } else { next };
     let next = match next {
-        "timeline" | "composer" if page => "page",
+        "timeline" | "composer" | "header" if page => "page",
         "page" if !page => "composer",
         n => n,
     };
-    let next = if !chat && !page && matches!(next, "timeline" | "composer") { "sidebar" } else { next };
+    let next = if !chat && !page && matches!(next, "timeline" | "composer" | "header") { "sidebar" } else { next };
+    if next == "top" && cur != "top" {
+        BACK.with(|b| *b.borrow_mut() = cur.clone());
+    }
     let _ = app;
     s.set_pane(next.into());
     s.set_pane_tick(s.get_pane_tick() + 1);
@@ -1614,6 +1639,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
     p.soft_ends = s.get_soft_ends().round().clamp(0.0, 200.0) as u32;
     p.quick_reactions = s.get_quick_reactions().clamp(1, 16) as u32;
+    p.composer_island = s.get_composer_island();
     p.player_links = s.get_player_links();
     p.notify_matrix = s.get_notify_matrix();
     p.notify_mumble = s.get_notify_mumble();
@@ -1760,6 +1786,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_scroll_curve(p.scroll_curve.clone().into());
         s.set_soft_ends(p.soft_ends as f32);
         s.set_quick_reactions(p.quick_reactions as i32);
+        s.set_composer_island(p.composer_island);
         s.set_wheel_lines(crate::wheel::lines());
         s.set_player_links(p.player_links);
         s.set_notify_matrix(p.notify_matrix);

@@ -2,7 +2,7 @@
 import { Theme, Caret, CaretFx, CaretParticle } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState } from "state.slint";
-import { Aurora, XrayFrame, Scrim, SearchField } from "components.slint";
+import { Aurora, XrayFrame, Scrim, SearchField, IslandRing } from "components.slint";
 import { TitleBar, Rail, ProfileMenu } from "shell.slint";
 import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
 import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
@@ -88,6 +88,9 @@ export component AppWindow inherits Window {
     }
 
     keys := FocusScope {
+        // a click on empty space (between the islands, a gap in one) leaves the keyboard on
+        // the pane it was on: there is always one
+        focus-on-click: false;
         // Ctrl+h/j/k/l move between panes from anywhere, before vim or a text box sees the key.
         capture-key-pressed(e) => {
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal
@@ -151,7 +154,54 @@ export component AppWindow inherits Window {
         Aurora { visible: !Theme.capture-shell; }
 
         VerticalLayout {
-            TitleBar { visible: !Theme.capture-shell; }
+            // the title bar is a keyboard pane too (Ctrl+k from a pane under it): h / l along the
+            // profile, the search, Home's inbox and Settings, Enter opens, j goes back down.
+            // A click on it leaves the keyboard where it was (it's mostly for dragging).
+            top := FocusScope {
+                height: 46px;
+                visible: !Theme.capture-shell;
+                focus-on-click: false;
+                property <int> tick: AppState.pane-tick;
+                changed tick => {
+                    if (AppState.pane == "top") {
+                        self.focus();
+                    }
+                }
+                focus-changed-event => {
+                    if (self.has-focus) {
+                        AppState.pane = "top";
+                    }
+                }
+                key-pressed(e) => {
+                    if (e.modifiers.control || e.modifiers.alt) {
+                        return reject;
+                    }
+                    if (e.text == "h" || e.text == Key.LeftArrow) {
+                        AppState.top-cursor = max(0, AppState.top-cursor - 1);
+                    } else if (e.text == "l" || e.text == Key.RightArrow) {
+                        AppState.top-cursor = min(3, AppState.top-cursor + 1);
+                    } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
+                        if (AppState.top-cursor == 0) {
+                            AppState.show-profile-menu = !AppState.show-profile-menu;
+                        } else if (AppState.top-cursor == 1) {
+                            AppState.show-switcher = true;
+                            AppState.switcher-query("");
+                        } else if (AppState.top-cursor == 2) {
+                            AppState.select-workspace(0);
+                            AppState.go-home-overview();
+                            AppState.focus-pane("page");
+                        } else {
+                            AppState.open-settings(1);
+                        }
+                    } else if (e.text == "j" || e.text == Key.DownArrow || e.text == Key.Escape) {
+                        AppState.pane-move("j");
+                    } else {
+                        return reject;
+                    }
+                    return accept;
+                }
+                TitleBar { }
+            }
             Rectangle {
             visible: !root.hole;
             HorizontalLayout {
@@ -212,11 +262,7 @@ export component AppWindow inherits Window {
                     }
                     // the whole island shows it's the pane (as the sidebar does), the cursor
                     // shows on the button inside
-                    if rail.has-focus: Rectangle {
-                        border-radius: Theme.r-lg;
-                        border-width: 1px;
-                        border-color: Theme.accent.with-alpha(0.45);
-                    }
+                    if rail.has-focus: IslandRing { }
                 }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {
@@ -276,11 +322,7 @@ export component AppWindow inherits Window {
                     }
                     if root.home: HomeSidebar { }
                     if !root.home: ChannelSidebar { }
-                    if side.has-focus: Rectangle {
-                        border-radius: Theme.r-lg;
-                        border-width: 1px;
-                        border-color: Theme.accent.with-alpha(0.45);
-                    }
+                    if side.has-focus: IslandRing { }
                     if AppState.side-filter-open: Rectangle {
                         x: 8px;
                         y: 8px;
@@ -365,11 +407,7 @@ export component AppWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                     }
-                    if page.has-focus: Rectangle {
-                        border-radius: Theme.r-lg;
-                        border-width: 1px;
-                        border-color: Theme.accent.with-alpha(0.45);
-                    }
+                    if page.has-focus: IslandRing { }
                 }
                 if !root.home-overview && !root.home-friends && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
                 if AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home): MembersPanel { }

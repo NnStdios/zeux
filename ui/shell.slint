@@ -20,7 +20,18 @@ component WindowButton inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+// The keyboard's ring (rail pane): just outside the button, the same shape, never on a neighbour
+// (the rail's buttons are 10px apart).
+component KbRing inherits Rectangle {
+    border-width: 2px;
+    border-color: Theme.accent;
+    animate border-radius { duration: Theme.anim; easing: Motion.ease; }
+}
+
+// The title bar, a keyboard pane too ("top"): its cursor (AppState.top-cursor) walks the
+// profile, the search, Home's inbox and Settings.
 export component TitleBar inherits Rectangle {
+    property <bool> kb: AppState.pane == "top";
     height: 46px;
     // drag + double-click maximize (underneath everything); with the system's title bar the
     // OS does that, and this bar is just a toolbar
@@ -91,6 +102,7 @@ export component TitleBar inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { AppState.show-profile-menu = !AppState.show-profile-menu; }
             }
+            if root.kb && AppState.top-cursor == 0: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 18px; }
         }
         Rectangle { horizontal-stretch: 1; }
         // global search / quick switcher
@@ -129,17 +141,20 @@ export component TitleBar inherits Rectangle {
                 mouse-cursor: pointer;
                 clicked => { AppState.show-switcher = true; AppState.switcher-query(""); }
             }
+            if root.kb && AppState.top-cursor == 1: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 12px; }
         }
         Rectangle { horizontal-stretch: 1; }
         HorizontalLayout {
             spacing: 2px;
             IconButton {
                 icon: Icons.inbox;
+                kb: root.kb && AppState.top-cursor == 2;
                 y: (parent.height - self.height) / 2;
                 clicked => { AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
             }
             IconButton {
                 icon: Icons.settings;
+                kb: root.kb && AppState.top-cursor == 3;
                 y: (parent.height - self.height) / 2;
                 clicked => { AppState.open-settings(1); }
             }
@@ -153,13 +168,6 @@ export component TitleBar inherits Rectangle {
     }
 }
 
-// The keyboard's ring (rail pane): just outside the button, the same shape, never on a neighbour
-// (the rail's buttons are 10px apart).
-component KbRing inherits Rectangle {
-    border-width: 2px;
-    border-color: Theme.accent;
-    animate border-radius { duration: Theme.anim; easing: Motion.ease; }
-}
 
 // Home or a platform: a square like the servers. Home opens Home; a platform toggles its filter.
 component WorkspaceButton inherits Rectangle {

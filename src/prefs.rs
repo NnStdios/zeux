@@ -214,6 +214,7 @@ pub struct Prefs {
     pub soft_ends: u32,
     /// how many recent reactions the hover toolbar offers
     pub quick_reactions: u32,
+    pub composer_island: bool,
     /// Desktop notifications, per kind of account, and sounds.
     pub notify_matrix: bool,
     pub notify_mumble: bool,
@@ -263,6 +264,7 @@ impl Default for Prefs {
             scroll_curve: "out-expo".into(),
             soft_ends: 48,
             quick_reactions: 8,
+            composer_island: false,
             player_links: false,
             notify_matrix: true,
             notify_mumble: true,
@@ -402,6 +404,7 @@ impl Prefs {
             put("scroll_curve", self.scroll_curve.clone());
             put("soft_ends", self.soft_ends.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
+            put("composer_island", self.composer_island.to_string());
             put("player_links", self.player_links.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
@@ -643,6 +646,7 @@ impl Prefs {
                 "scroll_curve" => self.scroll_curve = crate::easing::normalize(&v),
                 "soft_ends" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
                 "quick_reactions" => self.quick_reactions = u.unwrap_or(self.quick_reactions).clamp(1, 16),
+                "composer_island" => self.composer_island = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),

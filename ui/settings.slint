@@ -1267,6 +1267,18 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Message box as its own island";
+                    desc: AppState.composer-island ? "The box sits in its own island under the chat's." : "The box sits inside the chat's island, at its bottom.";
+                    off-default: AppState.composer-island;
+                    reset => { AppState.composer-island = false; AppState.caret-changed(); }
+                    Toggle {
+                        controlled: true;
+                        checked: AppState.composer-island;
+                        toggled(on) => { AppState.composer-island = on; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Icons follow the window";
                     theme-key: "icon_shape";
                     desc: Theme.icon-follow ? "Servers and platforms in the rail have the window's corners." : "Servers and platforms in the rail have their own corners (below).";

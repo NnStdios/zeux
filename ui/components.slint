@@ -149,6 +149,31 @@ export component Glass inherits Rectangle {
     }
 }
 
+// The keyboard's outline round an island (the pane it's on), in the island's own shape: its
+// corners as round as the theme draws the islands (Theme.rounding-power), so the outline lies
+// on the island's edge, not inside it.
+export component IslandRing inherits Rectangle {
+    in property <length> radius: Theme.r-lg;
+    in property <color> tone: Theme.accent.with-alpha(0.55);
+    property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
+    border-radius: root.round ? Theme.corner-eq(root.radius) : 0px;
+    border-width: root.round ? 1px : 0px;
+    border-color: root.tone;
+    if !root.round: Path {
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        fit: preserve;
+        fill: transparent;
+        stroke: root.tone;
+        stroke-width: 1px;
+        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, 0.5);
+    }
+}
+
 // A rail icon's shape (Theme.icon-*): a rounded rectangle, or a drawn one when the icons'
 // rounding power isn't a circle's.
 export component IconShape inherits Rectangle {
@@ -285,6 +310,8 @@ export component IconButton inherits Rectangle {
     in property <color> tint: Theme.text-muted;
     in property <color> active-tint: Theme.accent;
     in property <bool> filled: false;
+    // the keyboard is on it (a pane's cursor: the title bar, a chat's header)
+    in property <bool> kb: false;
     out property <bool> hovered: ta.has-hover;
     // Ctrl was held when the click began (read it in `clicked`)
     out property <bool> ctrl;
@@ -299,6 +326,15 @@ export component IconButton inherits Rectangle {
         : ta.has-hover ? Theme.hover
         : active ? (danger ? Theme.danger.with-alpha(0.16) : Theme.accent.with-alpha(0.14)) : transparent;
     animate background { duration: Theme.anim; easing: Motion.ease; }
+    if root.kb: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.height + 6px;
+        border-radius: root.border-radius + 3px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
     Image {
         source: root.icon;
         width: root.icon-size;

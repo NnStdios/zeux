@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, IslandRing } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
@@ -1375,15 +1375,32 @@ export component MembersPanel inherits Glass {
             }
         }
     }
-    if scope.has-focus: Rectangle {
-        border-radius: Theme.r-lg;
-        border-width: 1px;
-        border-color: Theme.accent.with-alpha(0.45);
-    }
+    if scope.has-focus: IslandRing { }
 }
 
-export component ChatPanel inherits Glass {
+export component ChatPanel inherits Rectangle {
     property <color> pc: Theme.proto(AppState.server-protocol);
+    // the message box as its own island under the chat's (Settings: Message box), or in it
+    property <bool> split: AppState.composer-island;
+    // where the message box begins (the chat's island ends a gap above it, split)
+    property <length> box-top: cbox.y + composer.y;
+    chat-bg := Glass {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.split ? root.box-top - 10px : root.height;
+    }
+    if root.split: Glass {
+        x: 0;
+        y: root.box-top;
+        width: root.width;
+        height: root.height - root.box-top;
+    }
+    // a click on the chat's empty space (under everything: beside the box, in a gap) puts the
+    // keyboard in the message box: the island stays selected
+    TouchArea {
+        clicked => { input.focus(); }
+    }
     property <int> tick: AppState.scroll-tick;
     changed tick => {
         if (AppState.restore-from-bottom > 0) {
@@ -1702,90 +1719,139 @@ export component ChatPanel inherits Glass {
     // a key in the vim command line (no text field in the way): same as in the box
     clip: true;
     VerticalLayout {
-        // header
-        Rectangle {
+        // header: a keyboard pane too (Ctrl+k from the timeline): h / l along its buttons and
+        // the search, Enter presses, / searches, j back to the timeline
+        head := FocusScope {
             height: 54px;
-            HorizontalLayout {
-                padding-left: 18px;
-                padding-right: 12px;
-                spacing: 10px;
-                Image {
-                    source: AppState.channel-kind == "dm" ? Icons.message : AppState.channel-kind == "voice" ? Icons.volume : AppState.channel-kind == "announce" ? Icons.megaphone : Icons.hash;
-                    width: 20px;
-                    height: 20px;
-                    y: (parent.height - self.height) / 2;
-                    colorize: Theme.text-muted;
-                }
-                Text {
-                    text: AppState.channel-name;
-                    color: Theme.text;
-                    font-weight: 700;
-                    font-size: Theme.fs-lg;
-                    vertical-alignment: center;
-                }
-                if AppState.channel-topic != "": Rectangle {
-                    width: 1px;
-                    height: 20px;
-                    y: (parent.height - self.height) / 2;
-                    background: Theme.divider;
-                }
-                Text {
-                    text: AppState.channel-topic;
-                    horizontal-stretch: 1;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-sm;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if AppState.server-protocol == "matrix": Chip {
-                    text: "E2EE";
-                    tone: Theme.success;
-                    icon: Icons.lock;
-                    has-icon: true;
-                    y: (parent.height - self.height) / 2;
-                }
-                IconButton { icon: Icons.thread; y: (parent.height - self.height) / 2; }
-                IconButton { icon: Icons.pin; y: (parent.height - self.height) / 2; }
-                IconButton { icon: Icons.bell; y: (parent.height - self.height) / 2; }
-                IconButton {
-                    icon: Icons.users;
-                    active: AppState.show-members;
-                    y: (parent.height - self.height) / 2;
-                    clicked => { AppState.show-members = !AppState.show-members; }
-                }
-                if AppState.chat-search-info != "": Text {
-                    text: AppState.chat-search-info;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-xs;
-                    vertical-alignment: center;
-                }
-                search := SearchField {
-                    width: search.focused || AppState.chat-search != "" ? 220px : 170px;
-                    height: 30px;
-                    y: (parent.height - self.height) / 2;
-                    placeholder: "Search this chat";
-                    text <=> AppState.chat-search;
-                    animate width { duration: Theme.anim; easing: Motion.ease; }
-                    edited(t) => { AppState.chat-search-changed(t); }
-                    // Enter: to the next match, and back to the chat (n / N for more)
-                    accepted => {
-                        AppState.chat-search-step(1);
-                        AppState.pane = "timeline";
-                        timeline.focus();
-                    }
-                    escape => {
-                        if (AppState.chat-search == "") {
-                            AppState.chat-search-open = false;
-                        }
-                        AppState.pane = "timeline";
-                        timeline.focus();
-                    }
+            property <int> tick: AppState.pane-tick;
+            changed tick => {
+                if (AppState.pane == "header") {
+                    self.focus();
                 }
             }
+            focus-changed-event => {
+                if (self.has-focus) {
+                    AppState.pane = "header";
+                }
+            }
+            key-pressed(e) => {
+                if (e.modifiers.control || e.modifiers.alt) {
+                    return reject;
+                }
+                if (e.text == "h" || e.text == Key.LeftArrow) {
+                    AppState.head-cursor = max(0, AppState.head-cursor - 1);
+                } else if (e.text == "l" || e.text == Key.RightArrow) {
+                    AppState.head-cursor = min(4, AppState.head-cursor + 1);
+                } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
+                    if (AppState.head-cursor == 3) {
+                        AppState.show-members = !AppState.show-members;
+                    } else if (AppState.head-cursor == 4) {
+                        root.open-search();
+                    }
+                } else if (e.text == "/") {
+                    root.open-search();
+                } else if (e.text == "j" || e.text == Key.DownArrow || e.text == Key.Escape) {
+                    AppState.pane-move("j");
+                } else if (e.text == "i") {
+                    AppState.pane-move("composer");
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
             Rectangle {
-                y: parent.height - 1px;
-                height: 1px;
-                background: Theme.divider;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    Image {
+                        source: AppState.channel-kind == "dm" ? Icons.message : AppState.channel-kind == "voice" ? Icons.volume : AppState.channel-kind == "announce" ? Icons.megaphone : Icons.hash;
+                        width: 20px;
+                        height: 20px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.text-muted;
+                    }
+                    Text {
+                        text: AppState.channel-name;
+                        color: Theme.text;
+                        font-weight: 700;
+                        font-size: Theme.fs-lg;
+                        vertical-alignment: center;
+                    }
+                    if AppState.channel-topic != "": Rectangle {
+                        width: 1px;
+                        height: 20px;
+                        y: (parent.height - self.height) / 2;
+                        background: Theme.divider;
+                    }
+                    Text {
+                        text: AppState.channel-topic;
+                        horizontal-stretch: 1;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if AppState.server-protocol == "matrix": Chip {
+                        text: "E2EE";
+                        tone: Theme.success;
+                        icon: Icons.lock;
+                        has-icon: true;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    IconButton { icon: Icons.thread; kb: head.has-focus && AppState.head-cursor == 0; y: (parent.height - self.height) / 2; }
+                    IconButton { icon: Icons.pin; kb: head.has-focus && AppState.head-cursor == 1; y: (parent.height - self.height) / 2; }
+                    IconButton { icon: Icons.bell; kb: head.has-focus && AppState.head-cursor == 2; y: (parent.height - self.height) / 2; }
+                    IconButton {
+                        icon: Icons.users;
+                        active: AppState.show-members;
+                        kb: head.has-focus && AppState.head-cursor == 3;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.show-members = !AppState.show-members; }
+                    }
+                    if AppState.chat-search-info != "": Text {
+                        text: AppState.chat-search-info;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+                    search := SearchField {
+                        width: search.focused || AppState.chat-search != "" ? 220px : 170px;
+                        height: 30px;
+                        y: (parent.height - self.height) / 2;
+                        placeholder: "Search this chat";
+                        text <=> AppState.chat-search;
+                        animate width { duration: Theme.anim; easing: Motion.ease; }
+                        edited(t) => { AppState.chat-search-changed(t); }
+                        if head.has-focus && AppState.head-cursor == 4: Rectangle {
+                            x: -3px;
+                            y: -3px;
+                            width: parent.width + 6px;
+                            height: parent.height + 6px;
+                            border-radius: Theme.r-sm + 6px;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+                        }
+                        // Enter: to the next match, and back to the chat (n / N for more)
+                        accepted => {
+                            AppState.chat-search-step(1);
+                            AppState.pane = "timeline";
+                            timeline.focus();
+                        }
+                        escape => {
+                            if (AppState.chat-search == "") {
+                                AppState.chat-search-open = false;
+                            }
+                            AppState.pane = "timeline";
+                            timeline.focus();
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.divider;
+                }
             }
         }
         // timeline: also a keyboard pane (Ctrl+W k from the box, or click a message)
@@ -1901,13 +1967,6 @@ export component ChatPanel inherits Glass {
                     }
                 }
             }
-            if timeline.has-focus: Rectangle {
-                x: 4px;
-                width: parent.width - 8px;
-                border-radius: Theme.r-md;
-                border-width: 1px;
-                border-color: Theme.accent.with-alpha(0.35);
-            }
             if AppState.loading: VerticalLayout {
                 alignment: end;
                 padding-bottom: 12px;
@@ -1947,15 +2006,16 @@ export component ChatPanel inherits Glass {
                 }
             }
         }
-        // typing + composer
-        VerticalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-bottom: 8px;
-            spacing: 5px;
+        // typing + composer (split: the box fills its own island, the typing line stays in the
+        // chat's)
+        cbox := VerticalLayout {
+            padding-left: root.split ? 0px : 16px;
+            padding-right: root.split ? 0px : 16px;
+            padding-bottom: root.split ? 0px : 8px;
+            spacing: root.split ? 14px : 5px;
             HorizontalLayout {
                 height: 16px;
-                padding-left: 6px;
+                padding-left: root.split ? 22px : 6px;
                 spacing: 6px;
                 if AppState.typing != "": HorizontalLayout {
                     spacing: 3px;
@@ -1977,8 +2037,9 @@ export component ChatPanel inherits Glass {
             composer := Rectangle {
                 height: cl.preferred-height;
                 border-radius: Theme.r-lg;
-                background: Theme.glass-strong;
-                border-width: 1px;
+                // split: the island is the box
+                background: root.split ? transparent : Theme.glass-strong;
+                border-width: root.split ? 0px : 1px;
                 border-color: input.has-focus ? root.pc.with-alpha(0.55) : Theme.glass-border;
                 animate border-color { duration: Theme.anim; easing: Motion.ease; }
                 // a click anywhere in the box, not only on the text's own lines, goes to the text
@@ -2567,6 +2628,21 @@ export component ChatPanel inherits Glass {
                 }
             }
         }
+    }
+    // the keyboard on the timeline: the chat's island outlined, in its own shape; split, the
+    // message box's island lights up while you type in it
+    if timeline.has-focus: IslandRing {
+        x: 0;
+        y: 0;
+        width: chat-bg.width;
+        height: chat-bg.height;
+    }
+    if root.split && input.has-focus: IslandRing {
+        x: 0;
+        y: root.box-top;
+        width: root.width;
+        height: root.height - root.box-top;
+        tone: root.pc.with-alpha(0.55);
     }
     if AppState.show-emoji: EmojiPicker {
         x: parent.width - self.width - 20px;

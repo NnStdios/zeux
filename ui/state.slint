@@ -631,6 +631,8 @@ export global AppState {
 
     // ---- overlays / UI ----
     in-out property <bool> show-members: true;
+    // the message box as its own island under the chat's, not inside it (Settings, Appearance)
+    in-out property <bool> composer-island: false;
     in-out property <bool> show-settings;
     in-out property <int> settings-page: 1;
     in-out property <bool> show-emoji;
@@ -837,6 +839,10 @@ export global AppState {
     // "h" "j" "k" "l" "next": move the keyboard focus to the pane in that direction
     callback pane-move(string);
     // select this pane (island) and give it the keyboard, as a click inside it does
+    // the cursor of the title bar's pane (0 profile, 1 search, 2 inbox, 3 Settings) and of a
+    // chat header's (0 threads, 1 pins, 2 notifications, 3 members, 4 search)
+    in-out property <int> top-cursor: 1;
+    in-out property <int> head-cursor: 4;
     public function focus-pane(p: string) {
         self.pane = p;
         self.pane-tick += 1;
