@@ -381,6 +381,74 @@ fn panel(spec: &ThemeSpec, dark: bool, dark_alpha: f32) -> (Color, f32) {
     (tint.with_alpha(1.0), spec.glass_alpha.unwrap_or(if dark { dark_alpha } else { 0.5 }).clamp(0.0, 1.0))
 }
 
+fn key_color(c: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), c.alpha())
+}
+
+fn key_num(v: f32) -> String {
+    format!("{:.3}", v)
+}
+
+/// What a theme gives each setting that can be set over it (Settings' override keys), as
+/// text to compare: the same values `apply` sets. A setting the user picked that matches its
+/// theme's own value isn't an override.
+pub fn key_values(spec: &ThemeSpec) -> std::collections::BTreeMap<&'static str, String> {
+    let mut spec = spec.clone();
+    crate::palette::fill(&mut spec);
+    let spec = &spec;
+    let dark = spec.dark.unwrap_or(true);
+    let pick = |v: &Option<String>, d_dark: &str, d_light: &str| h(v.as_deref().unwrap_or(if dark { d_dark } else { d_light }));
+    let (tint, alpha) = panel(spec, dark, 0.055);
+    let style = match spec.popup_style.as_deref() {
+        Some(s @ ("xray" | "blur" | "solid")) => s,
+        _ if spec.popup_blur.is_some_and(|b| b > 0.0) => "blur",
+        _ => "xray",
+    };
+    let warning = pick(&spec.warning, "#f5a524", "#d97706");
+    let mut m = std::collections::BTreeMap::new();
+    m.insert("accent", key_color(pick(&spec.accent, "#56d8f5", "#0e8fb0")));
+    m.insert("radius", key_num(spec.radius.unwrap_or(14.0)));
+    m.insert("panel", format!("{} {}", key_color(tint.with_alpha(1.0)), key_num(alpha)));
+    m.insert("window_alpha", key_num(spec.window_alpha.unwrap_or(if dark { 0.62 } else { 0.5 })));
+    m.insert("popup_alpha", key_num(spec.popup_alpha.unwrap_or(0.94).clamp(0.0, 1.0)));
+    m.insert("popup_blur", key_num(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 400.0)));
+    m.insert("popup_style", style.to_string());
+    m.insert("popup_blur_passes", spec.popup_blur_passes.unwrap_or(3).clamp(1, 12).to_string());
+    m.insert("rounding_power", key_num(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0)));
+    m.insert(
+        "icon_shape",
+        format!(
+            "{} {} {}",
+            spec.icon_follow.unwrap_or(true),
+            key_num(spec.icon_round.unwrap_or(0.5).clamp(0.0, 0.5)),
+            key_num(spec.icon_power.unwrap_or(2.0).clamp(1.0, 50.0))
+        ),
+    );
+    m.insert("selection", spec.selection.as_deref().and_then(hex).map(key_color).unwrap_or_else(|| "theme".into()));
+    m.insert("mention", key_color(spec.mention.as_deref().and_then(hex).unwrap_or(warning)));
+    m
+}
+
+/// The same settings as they are now (`key_values`' form).
+pub fn key_value_now(ui: &AppWindow, key: &str) -> Option<String> {
+    let t = ui.global::<Theme>();
+    Some(match key {
+        "accent" => key_color(t.get_accent()),
+        "radius" => key_num(t.get_radius()),
+        "panel" => format!("{} {}", key_color(t.get_glass_tint().with_alpha(1.0)), key_num(t.get_glass_alpha())),
+        "window_alpha" => key_num(t.get_window_alpha()),
+        "popup_alpha" => key_num(t.get_popup_alpha()),
+        "popup_blur" => key_num(t.get_popup_blur()),
+        "popup_style" => t.get_popup_style().to_string(),
+        "popup_blur_passes" => t.get_popup_blur_passes().to_string(),
+        "rounding_power" => key_num(t.get_rounding_power()),
+        "icon_shape" => format!("{} {} {}", t.get_icon_follow(), key_num(t.get_icon_round()), key_num(t.get_icon_power())),
+        "selection" => if t.get_selection_custom() { key_color(t.get_selection_color()) } else { "theme".into() },
+        "mention" => key_color(t.get_mention()),
+        _ => return None,
+    })
+}
+
 /// Applies a theme to the global Theme. Missing fields fall back to the dark/light defaults.
 pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     let mut spec = spec.clone();

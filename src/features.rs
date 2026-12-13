@@ -2229,7 +2229,15 @@ pub fn wire(win: &AppWindow) {
     });
     s.on_theme_touched(|k| {
         with_app(|app, ui| {
-            app.x.overrides.insert(k.to_string());
+            // set back to what the theme itself gives: not an override (no reset button), and
+            // the theme's own value again if the theme changes
+            let spec = app.themes.get(st(ui).get_active_preset().max(0) as usize).or(app.themes.first());
+            let same = spec.is_some_and(|sp| theme::key_value_now(ui, &k).is_some_and(|now| theme::key_values(sp).get(k.as_str()) == Some(&now)));
+            if same {
+                app.x.overrides.remove(k.as_str());
+            } else {
+                app.x.overrides.insert(k.to_string());
+            }
             bump_rev(ui);
             // the tint is drawn live; only the blur itself needs work
             match k.as_str() {
