@@ -8,6 +8,9 @@ Notes for anyone (people and coding agents) changing this repository.
   session's work, and not a commit per file or per tiny step either.
 - A commit builds on its own: `cargo build --profile fastrel` passes at every commit.
 - The message says what changed and why, in a short subject line and, when it helps, a body.
+- Before starting, pull the latest `master`. Bring your work up to date by rebasing onto it
+  (`git pull --rebase`, `git rebase origin/master`), not by merging: the history stays a
+  straight line. Merge only when a rebase would rewrite commits others already have.
 
 ## Building and testing
 
