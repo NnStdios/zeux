@@ -921,6 +921,246 @@ export component ContextMenu inherits Glass {
     }
 }
 
+// Forward a message: pick chats (of the same account), add a message if you like, Send.
+export component ForwardDialog inherits Glass {
+    popup: true;
+    hole-key: "forward";
+    covers-app: true;
+    width: 520px;
+    height: fl.preferred-height;
+    property <string> query;
+    property <string> note;
+    property <length> list-max: max(132px, min(352px, Theme.win-h - 420px));
+    init => { field.grab(); }
+    TouchArea { }
+    function send() {
+        if (AppState.forward-picked > 0) {
+            AppState.forward-send(root.note);
+        }
+    }
+    fl := VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Text {
+                    text: "Forward to";
+                    color: Theme.text;
+                    font-size: Theme.fs-lg;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "Pick one or more chats to send this message to.";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                }
+            }
+            IconButton {
+                icon: Icons.x;
+                size: 30px;
+                icon-size: 15px;
+                clicked => { AppState.show-forward = false; }
+            }
+        }
+        field := SearchField {
+            height: 38px;
+            placeholder: "Search chats";
+            text <=> root.query;
+            arrows-out: true;
+            edited(t) => { AppState.forward-search(t); }
+            accepted => {
+                if (AppState.forward-index >= 0 && AppState.forward-index < AppState.forward-targets.length) {
+                    AppState.forward-toggle(AppState.forward-index);
+                }
+            }
+            escape => { AppState.show-forward = false; }
+            arrow(a) => {
+                if (a == "down" || a == "tab") {
+                    AppState.forward-index = min(AppState.forward-targets.length - 1, AppState.forward-index + 1);
+                } else if (a == "up" || a == "backtab") {
+                    AppState.forward-index = max(0, AppState.forward-index - 1);
+                }
+            }
+        }
+        if AppState.forward-targets.length == 0: Text {
+            height: 60px;
+            text: root.query == "" ? "No chats to forward to" : "No chats match";
+            color: Theme.text-faint;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if AppState.forward-targets.length > 0: SoftScroll {
+            height: min(tcol.preferred-height, root.list-max);
+            content-height: tcol.preferred-height;
+            tcol := VerticalLayout {
+                for t[i] in AppState.forward-targets: Rectangle {
+                    height: 46px;
+                    border-radius: Theme.r-sm + 2px;
+                    background: i == AppState.forward-index ? Theme.accent.with-alpha(0.14) : (ta.has-hover ? Theme.hover : transparent);
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            AppState.forward-index = i;
+                            AppState.forward-toggle(i);
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 10px;
+                        spacing: 12px;
+                        if t.kind == "dm": Avatar {
+                            size: 32px;
+                            y: (parent.height - self.height) / 2;
+                            url: t.avatar;
+                            initials: t.initials;
+                            tone: t.color;
+                        }
+                        if t.kind != "dm": Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: Theme.r-sm;
+                            background: Theme.hover-strong;
+                            Image {
+                                source: t.kind == "announce" ? Icons.megaphone : Icons.hash;
+                                width: 15px;
+                                height: 15px;
+                                colorize: Theme.text-muted;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: t.name;
+                                color: Theme.text;
+                                font-weight: 600;
+                                font-size: Theme.fs-sm;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: t.context;
+                                color: Theme.text-faint;
+                                font-size: Theme.fs-xs;
+                                overflow: elide;
+                            }
+                        }
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 6px;
+                            background: t.picked ? Theme.accent : transparent;
+                            border-width: t.picked ? 0px : 1.5px;
+                            border-color: Theme.text-faint;
+                            if t.picked: Image {
+                                source: Icons.check;
+                                width: 13px;
+                                height: 13px;
+                                colorize: #ffffff;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // what goes
+        Rectangle {
+            border-radius: Theme.r-sm + 2px;
+            background: Theme.hover;
+            height: pv.preferred-height;
+            Rectangle {
+                x: 0;
+                width: 3px;
+                border-radius: 1.5px;
+                background: Theme.text-faint;
+            }
+            pv := HorizontalLayout {
+                padding: 10px;
+                padding-left: 14px;
+                spacing: 10px;
+                Avatar {
+                    size: 22px;
+                    url: AppState.forward-msg.avatar;
+                    initials: AppState.forward-msg.initials;
+                    tone: AppState.forward-msg.color;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: AppState.forward-msg.author;
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        font-weight: 650;
+                    }
+                    if AppState.forward-msg.text != "": Text {
+                        max-height: Theme.fs-sm * 1.45 * 3;
+                        text: AppState.forward-msg.text;
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                        overflow: elide;
+                    }
+                    if AppState.forward-msg.media-kind != "": HorizontalLayout {
+                        spacing: 6px;
+                        Image {
+                            source: Icons.paperclip;
+                            width: 13px;
+                            height: 13px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.text-muted;
+                        }
+                        Text {
+                            text: AppState.forward-msg.file-name != "" ? AppState.forward-msg.file-name
+                                : AppState.forward-msg.media-kind == "image" ? "Picture"
+                                : AppState.forward-msg.media-kind == "sticker" ? "Sticker"
+                                : AppState.forward-msg.media-kind == "video" ? "Video" : "File";
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+        }
+        note-field := SearchField {
+            height: 38px;
+            show-icon: false;
+            placeholder: "Add a message (optional)";
+            text <=> root.note;
+            accepted => { root.send(); }
+            escape => { AppState.show-forward = false; }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: AppState.forward-picked == 0 ? "" : AppState.forward-picked == 1 ? "1 chat picked" : AppState.forward-picked + " chats picked";
+                color: Theme.text-faint;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "Cancel";
+                kind: "ghost";
+                clicked => { AppState.show-forward = false; }
+            }
+            Button {
+                text: "Send";
+                has-icon: true;
+                icon: Icons.forward;
+                enabled: AppState.forward-picked > 0;
+                clicked => { root.send(); }
+            }
+        }
+    }
+}
+
 // The open chat's pinned messages, by the pin button: the latest first. A click goes to the
 // message in the chat; the x on a hovered one unpins it.
 export component PinsPanel inherits Glass {

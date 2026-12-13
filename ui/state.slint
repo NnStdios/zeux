@@ -396,6 +396,18 @@ export struct SwitcherItem {
     unread: bool,
 }
 
+// a chat a message can be forwarded to (the Forward dialog)
+export struct ForwardTarget {
+    name: string,
+    context: string,      // its server, or "Direct message"
+    kind: string,         // text | dm | announce …
+    protocol: string,
+    avatar: string,       // see AppState.avatar-of
+    initials: string,
+    color: color,
+    picked: bool,
+}
+
 export struct StreamSource {
     name: string,
     kind: string,         // screen | window
@@ -876,7 +888,17 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins;
+        || show-settings || show-emoji || show-gif || show-pins || show-forward;
+    // Forward: message forward-msg to the chats picked in forward-targets (the ones the search
+    // shows; forward-picked counts all picked), with an optional message
+    in-out property <bool> show-forward;
+    in-out property <Message> forward-msg;
+    in-out property <[ForwardTarget]> forward-targets;
+    in-out property <int> forward-picked;
+    in-out property <int> forward-index;
+    callback forward-search(string);
+    callback forward-toggle(int);
+    callback forward-send(string);
     // the open chat's pinned messages, in a panel by the pin button (its right edge at pins-x)
     in-out property <bool> show-pins;
     in-out property <[Message]> pins;

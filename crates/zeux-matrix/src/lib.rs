@@ -626,6 +626,34 @@ impl Account {
                     }
                 });
             }
+            AccountCommand::Forward { room, event, to, comment } => {
+                let Some(content) = self.content_of(&room, &event) else {
+                    self.ctx.send(Event::Notice { account: self.ctx.id.clone(), text: "Couldn't forward: the message isn't loaded".into() });
+                    return;
+                };
+                let rooms: Vec<Room> =
+                    to.iter().filter_map(|r| OwnedRoomId::try_from(r.as_str()).ok()).filter_map(|id| self.client.get_room(&id)).collect();
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let mut failed = Vec::new();
+                    for r in rooms {
+                        let sent = match &content {
+                            media::Content::Msg(m) => r.send(RoomMessageEventContent::new(m.clone())).await.map(|_| ()),
+                            media::Content::Sticker(s) => r.send(s.clone()).await.map(|_| ()),
+                        };
+                        match sent {
+                            Ok(()) if !comment.is_empty() => {
+                                let _ = r.send(RoomMessageEventContent::text_markdown(&comment)).await;
+                            }
+                            Ok(()) => {}
+                            Err(e) => failed.push(format!("{}: {}", r.name().unwrap_or_else(|| r.room_id().to_string()), short_err(&e.to_string()))),
+                        }
+                    }
+                    if !failed.is_empty() {
+                        ev.send(Event::Notice { account: id, text: format!("Couldn't forward to {}", failed.join(", ")) });
+                    }
+                });
+            }
             AccountCommand::Pins { room } => {
                 let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else {
                     self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room, messages: vec![], loading: false });

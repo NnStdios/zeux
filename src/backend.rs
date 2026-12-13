@@ -3023,6 +3023,43 @@ pub fn chat_protocol(app: &App) -> &'static str {
     with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten().unwrap_or("")
 }
 
+/// A chat of the profile → (account, room) of a real one.
+fn target_key(app: &App, t: Target) -> Option<(String, String)> {
+    match t {
+        Target::Dm(di) => with_net(|n| n.dm_keys.get(di).cloned()).flatten(),
+        Target::Channel { ws, server, channel } => {
+            let sd = app.prof().workspaces.get(ws)?.servers.get(server)?;
+            let account = sd.server.id.split(SEP).next()?.to_string();
+            Some((account, sd.channels.get(channel)?.id.clone()))
+        }
+    }
+}
+
+/// Forwards message `mi` of the open chat to chats `to` of its account, each with `note` after
+/// it. `false`: nothing went.
+pub fn forward(app: &mut App, ui: &AppWindow, mi: usize, to: &[Target], note: &str) -> bool {
+    let Some(m) = app.messages.row_data(mi) else { return false };
+    // the demo's chats: nothing to send it with
+    let Some((account, room)) = open_key(app) else { return true };
+    let rooms: Vec<String> = to.iter().filter_map(|&t| target_key(app, t)).filter(|(a, _)| *a == account).map(|(_, r)| r).collect();
+    if rooms.is_empty() {
+        toast(ui, "Those chats are on another account");
+        return false;
+    }
+    if chat_protocol(app) == "mumble" {
+        // text only: the text, then the note
+        for r in rooms {
+            account_cmd(&account, AccountCommand::Send { room: r.clone(), text: m.text.to_string(), reply_to: None });
+            if !note.is_empty() {
+                account_cmd(&account, AccountCommand::Send { room: r, text: note.to_string(), reply_to: None });
+            }
+        }
+        return true;
+    }
+    account_cmd(&account, AccountCommand::Forward { room, event: m.id.to_string(), to: rooms, comment: note.to_string() });
+    true
+}
+
 /// Pins message `mi` of the open chat, or unpins it (the demo's chats: only here).
 pub fn pin(app: &mut App, mi: usize, pin: bool) {
     let Some(mut m) = app.messages.row_data(mi) else { return };

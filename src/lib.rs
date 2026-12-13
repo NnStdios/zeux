@@ -10,6 +10,7 @@ mod easing;
 mod emoji;
 mod features;
 mod fontchain;
+mod forward;
 mod fonts;
 mod images;
 pub mod launch;
@@ -1940,6 +1941,9 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_reply(|mi| with_app(|app, ui| reply_to(app, ui, mi.max(0) as usize)));
     s.on_edit_message(|mi| with_app(|app, ui| start_edit(app, ui, mi.max(0) as usize)));
     s.on_open_pins(|x, y| with_app(|app, ui| backend::open_pins(app, ui, x, y)));
+    s.on_forward_search(|q| with_app(|_, ui| forward::search(ui, &q)));
+    s.on_forward_toggle(|i| with_app(|_, ui| forward::toggle(ui, i.max(0) as usize)));
+    s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
     s.on_pin_jump(|i| with_app(|app, ui| backend::pin_jump(app, ui, i.max(0) as usize)));
     s.on_pin_remove(|i| with_app(|app, ui| backend::pin_remove(app, ui, i.max(0) as usize)));
     s.on_edit_last(|| with_app(edit_last));

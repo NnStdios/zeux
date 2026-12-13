@@ -452,6 +452,9 @@ pub enum AccountCommand {
     Pin { room: String, event: String, pin: bool },
     /// The room's pinned messages (answered with `Event::Pins`).
     Pins { room: String },
+    /// Send a copy of a message (its text, picture or file) to other rooms of the account, each
+    /// followed by `comment` if there is one.
+    Forward { room: String, event: String, to: Vec<String>, comment: String },
     LoadOlder { room: String },
     /// Mumble: move into a channel.
     Join { channel: String },

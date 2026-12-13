@@ -11,7 +11,7 @@ import { ServerHome } from "space.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
 import { VoicePip } from "pip.slint";
 import { SettingsView } from "settings.slint";
-import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, UploadPreview, PlayerView, PinsPanel } from "overlays.slint";
+import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, UploadPreview, PlayerView, PinsPanel, ForwardDialog } from "overlays.slint";
 import { AccountDialog, NewChatDialog, PromptDialog } from "account.slint";
 
 export { Theme, Caret, CaretFx, CaretParticle }
@@ -45,7 +45,8 @@ export component AppWindow inherits Window {
     property <bool> player-over: AppState.show-player && (!AppState.player-inline || AppState.player-fullscreen);
     // an overlay that owns the keyboard is open
     property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account || AppState.show-account || AppState.show-new-chat
-        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || root.player-over || AppState.show-prompt || AppState.show-pins;
+        || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || root.player-over || AppState.show-prompt || AppState.show-pins
+        || AppState.show-forward;
     property <bool> home-overview: home && AppState.home-page == "overview";
     property <bool> home-friends: home && AppState.home-page == "friends";
     // a right-click menu covers the app as the other menus do, but not over the picture viewer:
@@ -58,7 +59,7 @@ export component AppWindow inherits Window {
             || AppState.show-profile-menu || AppState.show-user-menu || root.ctx-covers || AppState.show-user
             || AppState.show-switcher || AppState.show-stream-picker
             || AppState.show-account || AppState.show-new-chat || AppState.show-upload || AppState.show-prompt
-            || AppState.show-pins)
+            || AppState.show-pins || AppState.show-forward)
         && Theme.popup-style == "xray" && Theme.translucent;
     property <bool> hole: root.xray-dialog && ((Theme.shot-on && !Theme.capturing) || Theme.capturing-lower);
     // the covering popovers that are open (their Glass `hole-key`s): each has a hole
@@ -68,7 +69,7 @@ export component AppWindow inherits Window {
         + (AppState.show-switcher ? "switcher," : "") + (AppState.show-stream-picker ? "stream-picker," : "")
         + (AppState.show-account ? "account," : "") + (AppState.show-new-chat ? "new-chat," : "")
         + (AppState.show-upload ? "upload," : "") + (AppState.show-prompt ? "prompt," : "")
-        + (AppState.show-pins ? "pins," : "");
+        + (AppState.show-pins ? "pins," : "") + (AppState.show-forward ? "forward," : "");
     changed open-holes => { Theme.holes-open(self.open-holes); }
     changed xray-dialog => {
         Theme.xray-dialog = self.xray-dialog;
@@ -148,6 +149,7 @@ export component AppWindow inherits Window {
                 if (AppState.show-ctx-menu) { AppState.show-ctx-menu = false; return accept; }
                 if (AppState.show-user) { AppState.show-user = false; return accept; }
                 if (AppState.show-pins) { AppState.show-pins = false; return accept; }
+                if (AppState.show-forward) { AppState.show-forward = false; return accept; }
                 if (AppState.show-switcher) { AppState.show-switcher = false; return accept; }
                 if (AppState.show-account) { AppState.show-account = false; return accept; }
                 if (AppState.show-prompt) { AppState.show-prompt = false; return accept; }
@@ -538,6 +540,14 @@ export component AppWindow inherits Window {
         }
         if AppState.show-switcher: Scrim {
             dismiss => { AppState.show-switcher = false; }
+        }
+        if AppState.show-forward: Scrim {
+            dismiss => { AppState.show-forward = false; }
+        }
+        // its top stays put while the search makes the list shorter
+        if AppState.show-forward: ForwardDialog {
+            x: (parent.width - self.width) / 2;
+            y: max(24px, (parent.height - 760px) / 2);
         }
         if AppState.show-switcher: QuickSwitcher {
             x: (parent.width - self.width) / 2;

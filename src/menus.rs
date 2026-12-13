@@ -204,6 +204,11 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
             v.push(MenuItem { hint: "E".into(), ..item("msg:edit", "Edit message") });
         }
         v.push(MenuItem { hint: "R".into(), ..item("msg:reply", "Reply") });
+    }
+    if !m.pending && !m.system {
+        v.push(item("msg:forward", "Forward"));
+    }
+    if !v.is_empty() {
         v.push(divider());
     }
     if social && (backend::chat_protocol(app) == "matrix" || !backend::real_chat(app)) && !m.pending && !m.system {
@@ -214,6 +219,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     }
     if social && backend::real_chat(app) && !m.pending {
         v.push(item("msg:link", "Copy message link"));
+    }
+    if !m.pending && !m.system {
+        v.push(item("msg:copy-id", "Copy message ID"));
     }
     if !m.media_kind.is_empty() {
         v.push(divider());
@@ -590,6 +598,8 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
         }
         "delete" => backend::redact(app, mi),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
+        "forward" => crate::forward::open(app, ui, mi),
+        "copy-id" => features::copy_text(ui, &m.id),
         _ => {}
     }
 }
