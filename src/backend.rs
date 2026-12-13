@@ -1462,57 +1462,61 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
             }
             p.workspaces[ws].servers.push(sd);
         }
-        for d in n.dms.get(&acc.id).into_iter().flatten() {
-            let key = (acc.id.clone(), d.room.clone());
-            let msgs = n.msgs.get(&key).cloned().unwrap_or_default();
-            let ac = c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]);
-            p.dms.push(mock::DmData {
-                item: DmItem {
-                    name: d.name.clone().into(),
-                    avatar: avatar_key(&acc.id, &d.avatar),
-                    initials: initials(&d.name),
-                    color: person_color(&d.user),
-                    protocol: acc.protocol.into(),
-                    preview: msgs.last().map(|m| m.text.clone()).unwrap_or_else(|| d.preview.clone().into()),
-                    time: core::time::short(d.ts_ms).into(),
-                    unread: d.unread as i32,
-                    status: d.presence.clone().into(),
-                    account_color: ac,
-                    muted: d.muted,
-                    activity: d.status.clone().into(),
-                    account: acc.handle.clone().into(),
-                },
-                user: d.user.clone(),
-                messages: msgs,
-                account: acc.handle.clone(),
+    }
+    // the DMs of every account in one list, the latest message first
+    let mut all_dms: Vec<(usize, &core::DmInfo)> = n.accounts.iter().enumerate().flat_map(|(i, acc)| n.dms.get(&acc.id).into_iter().flatten().map(move |d| (i, d))).collect();
+    all_dms.sort_by(|(_, a), (_, b)| b.ts_ms.cmp(&a.ts_ms).then_with(|| a.name.cmp(&b.name)));
+    for (i, d) in all_dms {
+        let acc = &n.accounts[i];
+        let key = (acc.id.clone(), d.room.clone());
+        let msgs = n.msgs.get(&key).cloned().unwrap_or_default();
+        let ac = c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]);
+        p.dms.push(mock::DmData {
+            item: DmItem {
+                name: d.name.clone().into(),
+                avatar: avatar_key(&acc.id, &d.avatar),
+                initials: initials(&d.name),
+                color: person_color(&d.user),
+                protocol: acc.protocol.into(),
+                preview: msgs.last().map(|m| m.text.clone()).unwrap_or_else(|| d.preview.clone().into()),
+                time: core::time::short(d.ts_ms).into(),
+                unread: d.unread as i32,
+                status: d.presence.clone().into(),
                 account_color: ac,
-                mentions: d.mentions as i32,
-                mentions_only: d.mentions_only,
-                pending: d.pending,
-            });
-            if d.unread > 0 || d.mentions > 0 {
-                let it = &p.dms.last().unwrap().item;
-                inbox.push((
-                    d.ts_ms,
-                    InboxItem {
-                        protocol: acc.protocol.into(),
-                        kind: if d.mentions > 0 { "mention" } else { "dm" }.into(),
-                        title: it.name.clone(),
-                        context: "Direct message".into(),
-                        preview: if it.preview.is_empty() { unread_text(d.mentions).into() } else { it.preview.clone() },
-                        time: it.time.clone(),
-                        initials: it.initials.clone(),
-                        color: it.color,
-                        unread: true,
-                        account: acc.handle.clone().into(),
-                        account_color: ac,
-                        hidden: false,
-                    },
-                    Target::Dm(p.dms.len() - 1),
-                ));
-            }
-            dm_keys.push(key);
+                muted: d.muted,
+                activity: d.status.clone().into(),
+                account: acc.handle.clone().into(),
+            },
+            user: d.user.clone(),
+            messages: msgs,
+            account: acc.handle.clone(),
+            account_color: ac,
+            mentions: d.mentions as i32,
+            mentions_only: d.mentions_only,
+            pending: d.pending,
+        });
+        if d.unread > 0 || d.mentions > 0 {
+            let it = &p.dms.last().unwrap().item;
+            inbox.push((
+                d.ts_ms,
+                InboxItem {
+                    protocol: acc.protocol.into(),
+                    kind: if d.mentions > 0 { "mention" } else { "dm" }.into(),
+                    title: it.name.clone(),
+                    context: "Direct message".into(),
+                    preview: if it.preview.is_empty() { unread_text(d.mentions).into() } else { it.preview.clone() },
+                    time: it.time.clone(),
+                    initials: it.initials.clone(),
+                    color: it.color,
+                    unread: true,
+                    account: acc.handle.clone().into(),
+                    account_color: ac,
+                    hidden: false,
+                },
+                Target::Dm(p.dms.len() - 1),
+            ));
         }
+        dm_keys.push(key);
     }
     n.dm_keys = dm_keys;
     inbox.sort_by(|a, b| b.0.cmp(&a.0));

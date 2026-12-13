@@ -295,6 +295,12 @@ struct Account {
     notif: Option<NotificationSettings>,
     /// Turned off in Settings: no syncing (a file in its folder keeps it so).
     off: bool,
+    /// Rooms whose latest event matrix-sdk keeps up to date (it computes it only for rooms
+    /// it is asked to follow; the rest never get a time, and the chat list can't order them).
+    followed: HashSet<OwnedRoomId>,
+    /// When each room last got a message, from the syncs this run: the chat list moves a
+    /// room up the moment its message arrives, not once matrix-sdk has worked it out.
+    last_msg: HashMap<OwnedRoomId, u64>,
 }
 
 /// Where "turned off" is kept.
@@ -306,7 +312,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -409,6 +415,7 @@ impl Account {
                         Some(Ok(resp)) => {
                             failures = 0;
                             self.set_status(Status::Connected);
+                            self.note_messages(&resp);
                             self.publish_rooms().await;
                             // someone came online, went away or set a status: the open room's list
                             if !resp.presence.is_empty() {
@@ -1258,11 +1265,33 @@ impl Account {
         self.notif.clone().unwrap()
     }
 
+    /// Asks matrix-sdk to keep the latest event of every joined room, so each has a time to
+    /// order the chat list by (kept in its store, so known at the next start too).
+    async fn follow_rooms(&mut self) {
+        let Some(latest) = self.client.latest_events().await else { return };
+        for r in self.client.joined_rooms() {
+            if !self.followed.contains(r.room_id()) && latest.listen_to_room(r.room_id()).await.unwrap_or(false) {
+                self.followed.insert(r.room_id().to_owned());
+            }
+        }
+    }
+
+    /// Notes when each room in a sync got its last message.
+    fn note_messages(&mut self, resp: &matrix_sdk::sync::SyncResponse) {
+        for (id, up) in &resp.rooms.joined {
+            if let Some(ts) = up.timeline.events.iter().filter(|e| counts_as_message(e)).filter_map(|e| e.timestamp()).map(|t| u64::from(t.0)).max() {
+                let t = self.last_msg.entry(id.clone()).or_default();
+                *t = (*t).max(ts);
+            }
+        }
+    }
+
     async fn publish_rooms(&mut self) {
         self.repair_dms().await;
         self.publish_invites().await;
         let notif = self.notifications().await;
-        let (servers, dms) = rooms_snapshot(&self.client, &notif).await;
+        self.follow_rooms().await;
+        let (servers, dms) = rooms_snapshot(&self.client, &notif, &self.last_msg).await;
         if self.last_servers.is_none() && std::env::var_os("ZEUX_DEBUG_ROOMS").is_some() {
             debug_rooms(&self.client, &self.ctx.dir.join("rooms.log")).await;
         }
@@ -1862,7 +1891,21 @@ async fn mark_read(r: &Room) {
 /// The sidebar for one account: top-level spaces become servers (sub-spaces become
 /// categories), rooms in no space go to "Other rooms", DMs go to Home. A DM that a space
 /// holds (a bridge's portal, like a Telegram chat in the bridge's space) goes to that space.
-async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<ServerInfo>, Vec<DmInfo>) {
+/// Whether an event moves its room up the chat list: something said, not a reaction, an edit,
+/// a receipt or a change to the room.
+fn counts_as_message(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> bool {
+    let kind = e.raw().get_field::<String>("type").ok().flatten().unwrap_or_default();
+    let edit = e.raw().get_field::<serde_json::Value>("content").ok().flatten().is_some_and(|c| c.pointer("/m.relates_to/rel_type").and_then(|v| v.as_str()) == Some("m.replace"));
+    matches!(kind.as_str(), "m.room.message" | "m.room.encrypted" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start") && !edit
+}
+
+/// A room's time in the chat list: its latest event, or a later message seen in a sync.
+fn room_ts(room: &Room, seen: &HashMap<OwnedRoomId, u64>) -> u64 {
+    let latest = room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0);
+    latest.max(seen.get(room.room_id()).copied().unwrap_or(0))
+}
+
+async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &HashMap<OwnedRoomId, u64>) -> (Vec<ServerInfo>, Vec<DmInfo>) {
     let mut rows: HashMap<OwnedRoomId, RoomRow> = HashMap::new();
     let mut dms = Vec::new();
     let mut joined = client.joined_rooms();
@@ -1937,7 +1980,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
                 avatar,
                 user,
                 preview: String::new(),
-                ts_ms: room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0),
+                ts_ms: room_ts(&room, seen),
                 unread: if muted { 0 } else { (counts.notification_count as u32).max(u32::from(unread)) },
                 mentions,
                 muted,
@@ -1960,7 +2003,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
                 topic: room.topic().unwrap_or_default(),
                 unread,
                 mentions,
-                ts_ms: room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0),
+                ts_ms: room_ts(&room, seen),
                 muted,
                 mentions_only,
                 is_space,
