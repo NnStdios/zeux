@@ -656,7 +656,7 @@ fn vim_marks(m: &[(i32, i32, i32, u8)]) -> slint::ModelRc<crate::VimMark> {
     slint::ModelRc::new(slint::VecModel::from(v))
 }
 
-fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
+pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let s = st(ui);
     let home = s.get_active_kind() == "home";
     let chat = !home || s.get_home_page() == "dm";

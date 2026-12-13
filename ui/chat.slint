@@ -1857,7 +1857,6 @@ export component ChatPanel inherits Glass {
                         AppState.chat-search-step(-1);
                     } else if (e.text == "r") {
                         AppState.reply(AppState.cursor-msg);
-                        AppState.pane-move("composer");
                     } else if (e.text == "y") {
                         AppState.message-copy(AppState.cursor-msg);
                     } else if (e.text == "o") {

@@ -176,6 +176,9 @@ pub(crate) fn reply_to(app: &mut App, ui: &AppWindow, mi: usize) {
     backend::set_reply(&m.id);
     app.reply = Some((m.author.to_string(), text));
     st(ui).set_reply_to(m.author);
+    // straight to typing the answer, however the reply was picked (the message's menu, its
+    // hover button, r on the timeline)
+    features::pane_move(app, ui, "composer");
 }
 
 /// A reaction was added: it goes first in the recent ones.
