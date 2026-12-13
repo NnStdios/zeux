@@ -1222,6 +1222,14 @@ pub fn run(launch: Launch) {
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
                 material::refresh_frame(win);
             }
+            if let WindowEvent::MouseInput {
+                state: slint::winit_030::winit::event::ElementState::Pressed,
+                button: slint::winit_030::winit::event::MouseButton::Right,
+                ..
+            } = ev
+            {
+                right_press_after(weak.clone());
+            }
             if let WindowEvent::Focused(f) = ev {
                 // the caret: an outline that doesn't blink while another window has the focus
                 // and looping animations stop (if set so)
@@ -1491,6 +1499,17 @@ fn memtest(file: String) {
     std::mem::forget(timer);
 }
 
+/// A right press: counted in AppState.right-press once Slint has handled it, so what is under
+/// the pointer and opened a menu of its own has done so (a message then leaves it be).
+fn right_press_after(weak: slint::Weak<AppWindow>) {
+    Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            let s = st(&ui);
+            s.set_right_press(s.get_right_press().wrapping_add(1));
+        }
+    });
+}
+
 /// A ZEUX_MEMSTEPS input step: `click:x,y` `rclick:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
 /// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `snap:file.png`, `active` (as if the window
 /// had the focus).
@@ -1526,6 +1545,10 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             let position = at();
             let button = if k == "rclick" { PointerEventButton::Right } else { PointerEventButton::Left };
             w.dispatch_event(WindowEvent::PointerMoved { position });
+            if k == "rclick" {
+                // (as the window's own right press does)
+                right_press_after(ui.as_weak());
+            }
             w.dispatch_event(WindowEvent::PointerPressed { position, button });
             w.dispatch_event(WindowEvent::PointerReleased { position, button });
         }

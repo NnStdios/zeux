@@ -951,6 +951,10 @@ export global AppState {
     in-out property <bool> ctx-menu-up;
     // what was right-clicked: "channel" "dm" "server" "workspace" "inbox" "mic" "deafen", its index
     callback open-ctx-menu(string, int, length, length);
+    // a right press anywhere in the window, counted once Slint is done with it (src/lib.rs):
+    // a message opens its menu from here when nothing under the pointer opened one, since its
+    // text takes every press, the right one too, before the row sees it
+    in-out property <int> right-press;
     callback ctx-menu-pick(string);
     in-out property <UserProfile> user;
     in-out property <length> user-menu-x;

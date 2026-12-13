@@ -132,8 +132,11 @@ component MessageRow inherits Rectangle {
             }
             return reject;
         }
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down && !m.system) {
+        // a right press anywhere on the message, its text too (which takes the press itself):
+        // its menu, unless what is under the pointer (the avatar, the name) opened its own
+        property <int> right-press: AppState.right-press;
+        changed right-press => {
+            if (self.has-hover && !m.system && !AppState.show-ctx-menu && !AppState.show-user-menu) {
                 AppState.open-ctx-menu("message", root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
