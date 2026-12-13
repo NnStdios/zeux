@@ -33,6 +33,7 @@ use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, RoomPinnedEventsChange, Timeline,
     TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, VirtualTimelineItem,
 };
+use matrix_sdk_ui::timeline::thread_list_service::{ThreadListItem, ThreadListPaginationState, ThreadListService};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -193,6 +194,9 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
 type DiffStream = Pin<Box<dyn futures_util::Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>> + Send>>;
 
 struct Open {
+    /// what the UI calls it: the room's id, or for a thread the room's and its root's
+    /// ([`THREAD`])
+    key: String,
     room: OwnedRoomId,
     timeline: Arc<Timeline>,
     items: Vector<Arc<TimelineItem>>,
@@ -554,7 +558,7 @@ impl Account {
             AccountCommand::Typing { room, typing } => {
                 // off in Settings → Privacy: nobody hears about it (it runs out by itself)
                 if zeux_core::presence().typing {
-                    if let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) {
+                    if let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) {
                         tokio::spawn(async move {
                             let _ = r.typing_notice(typing).await;
                         });
@@ -611,7 +615,7 @@ impl Account {
                 });
             }
             AccountCommand::Pin { room, event, pin } => {
-                let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
                 let Ok(ev_id) = OwnedEventId::try_from(event) else { return };
                 let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
                 tokio::spawn(async move {
@@ -655,19 +659,27 @@ impl Account {
                 });
             }
             AccountCommand::Pins { room } => {
-                let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else {
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else {
                     self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room, messages: vec![], loading: false });
                     return;
                 };
                 let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
                 tokio::spawn(pinned(r, room, ev, id, me));
             }
+            AccountCommand::Threads { room } => {
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else {
+                    self.ctx.send(Event::Threads { account: self.ctx.id.clone(), room, messages: vec![], loading: false });
+                    return;
+                };
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(threads(r, room, ev, id));
+            }
             AccountCommand::LoadOlder { room } => {
                 // the open room scrolled up: show more of what is loaded, and fetch more when
                 // all of it is shown already
                 if let Some(mut o) = self.open.take() {
                     let mut fetch = true;
-                    if o.room.as_str() == room {
+                    if o.key == room {
                         o.limit += 60;
                         fetch = o.items.len() <= o.limit;
                         o.shown.clear(); // sent again even if nothing new came
@@ -1034,7 +1046,7 @@ impl Account {
 
     /// An attachment of the open room's timeline.
     fn content_of(&self, room: &str, event: &str) -> Option<media::Content> {
-        let o = self.open.as_ref().filter(|o| o.room.as_str() == room)?;
+        let o = self.open.as_ref().filter(|o| o.key == room)?;
         let want = item_id(event)?;
         let e = o.items.iter().filter_map(|i| i.as_event()).find(|e| e.identifier() == want)?;
         match e.content() {
@@ -1049,15 +1061,16 @@ impl Account {
 
     /// The open room's timeline, or a new one for a room that isn't open.
     async fn timeline_for(&self, room: &str) -> Option<Arc<Timeline>> {
-        if let Some(o) = self.open.as_ref().filter(|o| o.room.as_str() == room) {
+        if let Some(o) = self.open.as_ref().filter(|o| o.key == room) {
             return Some(o.timeline.clone());
         }
-        let r = self.client.get_room(&OwnedRoomId::try_from(room).ok()?)?;
-        r.timeline().await.ok().map(Arc::new)
+        let (id, thread) = split_thread(room);
+        let r = self.client.get_room(&OwnedRoomId::try_from(id).ok()?)?;
+        build_timeline(&r, thread).await.ok().map(Arc::new)
     }
 
     async fn open_room(&mut self, room: &str) {
-        if self.open.as_ref().is_some_and(|o| o.room.as_str() == room) {
+        if self.open.as_ref().is_some_and(|o| o.key == room) {
             // shown again: send what we have (the UI may have dropped it)
             if let Some(o) = self.open.as_mut() {
                 o.seen = true;
@@ -1074,18 +1087,19 @@ impl Account {
             return;
         }
         self.open = None;
-        let Ok(room_id) = OwnedRoomId::try_from(room) else { return };
+        let (id, thread) = split_thread(room);
+        let Ok(room_id) = OwnedRoomId::try_from(id) else { return };
         let Some(r) = self.client.get_room(&room_id) else { return };
-        let timeline = match r.timeline().await {
+        let timeline = match build_timeline(&r, thread).await {
             Ok(t) => Arc::new(t),
             Err(e) => {
-                self.ctx.notice(format!("Can't open the room: {e}"));
+                self.ctx.notice(format!("Can't open the {}: {}", if thread.is_some() { "thread" } else { "room" }, short_err(&e)));
                 return;
             }
         };
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
-        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing, seen: true };
+        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing, seen: true };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -1130,7 +1144,7 @@ impl Account {
             return;
         }
         o.shown = messages.clone();
-        self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: o.room.to_string(), messages, at_start });
+        self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: o.key.clone(), messages, at_start });
         // unreadable messages: try again, which also asks the key backup for their keys
         // (a key that arrives later is used by the SDK on its own)
         let fresh: Vec<String> = utd_sessions(&o.items).into_iter().filter(|s| !o.retried.contains(s)).collect();
@@ -1369,6 +1383,75 @@ fn name_of(profile: &TimelineDetails<matrix_sdk_ui::timeline::Profile>, user: &U
 
 use zeux_core::media::size_text;
 
+/// A message's text, for a quote or a line in a list.
+fn body_of(c: &TimelineItemContent) -> String {
+    match c {
+        TimelineItemContent::MsgLike(x) => match &x.kind {
+            MsgLikeKind::Message(msg) => msg.body().to_string(),
+            MsgLikeKind::Sticker(_) => "Sticker".into(),
+            MsgLikeKind::UnableToDecrypt(_) => "🔒 encrypted".into(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+/// A room's timeline (thread replies are left out: they show in their threads), or a
+/// thread's: its first message and its replies.
+async fn build_timeline(r: &Room, thread: Option<&str>) -> Result<Timeline, String> {
+    let focus = match thread {
+        Some(t) => TimelineFocus::Thread { thread_id: OwnedEventId::try_from(t).map_err(|e| e.to_string())? },
+        None => TimelineFocus::Live { hide_threaded_events: true },
+    };
+    r.timeline_builder().with_focus(focus).build().await.map_err(|e| e.to_string())
+}
+
+/// A thread in the room's list: its first message, with the count and the latest reply.
+fn thread_row(t: &ThreadListItem) -> MessageInfo {
+    let e = &t.root_event;
+    let mut m = MessageInfo {
+        id: e.event_id.to_string(),
+        sender_id: e.sender.to_string(),
+        sender: name_of(&e.sender_profile, &e.sender),
+        sender_avatar: match &e.sender_profile {
+            TimelineDetails::Ready(p) => p.avatar_url.as_ref().map(|u| u.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        },
+        ts_ms: u64::from(e.timestamp.0),
+        own: e.is_own,
+        text: e.content.as_ref().map(body_of).unwrap_or_default(),
+        thread_count: t.num_replies,
+        ..Default::default()
+    };
+    if let Some(l) = &t.latest_event {
+        m.thread_latest = format!("{}: {}", name_of(&l.sender_profile, &l.sender), l.content.as_ref().map(body_of).unwrap_or_default());
+        m.thread_ts_ms = u64::from(l.timestamp.0);
+    }
+    m
+}
+
+/// The room's threads, the latest active first: a page, then up to two more as they come.
+async fn threads(r: Room, room: String, ev: Events, account: String) {
+    let list = ThreadListService::new(r);
+    let rows = |list: &ThreadListService| {
+        let mut v: Vec<MessageInfo> = list.items().iter().map(thread_row).collect();
+        v.sort_by_key(|m| std::cmp::Reverse(m.thread_ts_ms.max(m.ts_ms)));
+        v
+    };
+    for page in 0..3 {
+        if let Err(e) = list.paginate().await {
+            ev.send(Event::Threads { account: account.clone(), room: room.clone(), messages: rows(&list), loading: false });
+            ev.send(Event::Notice { account, text: format!("Couldn't load the threads: {}", short_err(&e.to_string())) });
+            return;
+        }
+        let end = page == 2 || matches!(list.pagination_state(), ThreadListPaginationState::Idle { end_reached: true });
+        ev.send(Event::Threads { account: account.clone(), room: room.clone(), messages: rows(&list), loading: !end });
+        if end {
+            return;
+        }
+    }
+}
+
 /// What the UI shows for one timeline event (`None`: nothing, e.g. most state events).
 fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
     let sender = name_of(e.sender_profile(), e.sender());
@@ -1468,18 +1551,19 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                             m.mentions_me = true;
                         }
                         m.reply_author = name_of(&ev.sender_profile, &ev.sender);
-                        m.reply_text = match &ev.content {
-                            TimelineItemContent::MsgLike(x) => match &x.kind {
-                                MsgLikeKind::Message(msg) => msg.body().to_string(),
-                                MsgLikeKind::UnableToDecrypt(_) => "🔒 encrypted".into(),
-                                _ => String::new(),
-                            },
-                            _ => String::new(),
-                        };
+                        m.reply_text = body_of(&ev.content);
                     }
                     _ => {
                         m.reply_author = "…".into();
                     }
+                }
+            }
+            // the start of a thread: its replies, under it
+            if let Some(t) = &ml.thread_summary {
+                m.thread_count = t.num_replies;
+                if let TimelineDetails::Ready(l) = &t.latest_event {
+                    m.thread_latest = format!("{}: {}", name_of(&l.sender_profile, &l.sender), body_of(&l.content));
+                    m.thread_ts_ms = u64::from(l.timestamp.0);
                 }
             }
             // yours never stands out as mentioning you

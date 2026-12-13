@@ -1347,6 +1347,175 @@ export component PinsPanel inherits Glass {
     }
 }
 
+// The chat's threads, the latest active first: each one's first message, how many replies it
+// has and the latest. A click opens the thread in the chat's place.
+export component ThreadsPanel inherits Glass {
+    popup: true;
+    hole-key: "threads";
+    covers-app: true;
+    width: 440px;
+    height: tl.preferred-height;
+    radius: Theme.r-md;
+    property <length> list-max: max(160px, Theme.win-h - 220px);
+    TouchArea { }
+    tl := VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            padding-left: 8px;
+            spacing: 8px;
+            height: 34px;
+            Image {
+                source: Icons.thread;
+                width: 16px;
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-muted;
+            }
+            Text {
+                text: "Threads";
+                color: Theme.text;
+                font-weight: 700;
+                font-size: Theme.fs-md;
+                vertical-alignment: center;
+            }
+            if AppState.threads.length > 0: Text {
+                text: AppState.threads.length;
+                color: Theme.text-faint;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            IconButton {
+                icon: Icons.x;
+                size: 28px;
+                icon-size: 15px;
+                y: (parent.height - self.height) / 2;
+                clicked => { AppState.show-threads = false; }
+            }
+        }
+        Divider { }
+        if AppState.threads.length == 0: VerticalLayout {
+            padding-top: 26px;
+            padding-bottom: 26px;
+            padding-left: 30px;
+            padding-right: 30px;
+            spacing: 8px;
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    source: Icons.thread;
+                    width: 30px;
+                    height: 30px;
+                    colorize: Theme.text-faint;
+                }
+            }
+            Text {
+                text: AppState.threads-loading ? "Loading the threads…" : "There are no threads here yet";
+                color: Theme.text;
+                font-weight: 650;
+                horizontal-alignment: center;
+            }
+            if !AppState.threads-loading: Text {
+                text: "Hover over a message and click the thread button, or right-click it and pick Create thread, to talk about it on the side.";
+                color: Theme.text-faint;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+        }
+        if AppState.threads.length > 0: SoftScroll {
+            height: min(tcol.preferred-height, root.list-max);
+            content-height: tcol.preferred-height;
+            tcol := VerticalLayout {
+                spacing: 6px;
+                for t[i] in AppState.threads: Rectangle {
+                    border-radius: Theme.r-sm + 2px;
+                    background: ca.has-hover ? Theme.hover-strong : Theme.hover;
+                    height: cl.preferred-height;
+                    ca := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.thread-pick(i); }
+                    }
+                    cl := HorizontalLayout {
+                        padding: 10px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: start;
+                            Avatar {
+                                size: 32px;
+                                url: t.avatar;
+                                initials: t.initials;
+                                tone: t.color;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: t.author;
+                                    color: t.role-color.alpha > 0 ? t.role-color : Theme.text;
+                                    font-weight: 650;
+                                    font-size: Theme.fs-sm;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: t.time;
+                                    color: Theme.text-faint;
+                                    font-size: Theme.fs-xs;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                            }
+                            Text {
+                                max-height: Theme.fs-sm * 1.45 * 3;
+                                text: t.text != "" ? t.text : t.file-name != "" ? t.file-name : t.media-kind;
+                                color: Theme.text;
+                                font-size: Theme.fs-sm;
+                                wrap: word-wrap;
+                                overflow: elide;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: t.thread-count == 1 ? "1 reply" : t.thread-count + " replies";
+                                    color: Theme.accent;
+                                    font-weight: 650;
+                                    font-size: Theme.fs-xs;
+                                    vertical-alignment: center;
+                                }
+                                if t.thread-latest != "": Text {
+                                    text: t.thread-latest;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.fs-xs;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if t.thread-time != "": Text {
+                                    text: t.thread-time;
+                                    color: Theme.text-faint;
+                                    font-size: Theme.fs-xs;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if AppState.threads.length > 0 && AppState.threads-loading: Text {
+            text: "Loading more…";
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            horizontal-alignment: center;
+        }
+    }
+}
+
 // Full-size image: wheel or +/- to zoom (around the pointer), drag to pan, double-click for 1:1
 // and back, 0 to fit. Save puts it in Pictures/Zeux, Copy on the clipboard.
 export component ImageViewer inherits Rectangle {

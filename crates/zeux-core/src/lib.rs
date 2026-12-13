@@ -22,6 +22,17 @@ pub mod time;
 
 // ------------------------------------------------------------------ model
 
+/// A thread is opened, and its messages come, as a room of its own: "{room}{THREAD}{root event}".
+pub const THREAD: char = '\u{1e}';
+
+/// A room key's room and, for a thread, the event its thread hangs from.
+pub fn split_thread(key: &str) -> (&str, Option<&str>) {
+    match key.split_once(THREAD) {
+        Some((room, root)) => (room, Some(root)),
+        None => (key, None),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     Connecting,
@@ -222,6 +233,10 @@ pub struct MessageInfo {
     pub link: String,
     /// Pinned in its room (Matrix).
     pub pinned: bool,
+    /// The start of a thread: how many replies it has, the latest one ("name: text") and when.
+    pub thread_count: u32,
+    pub thread_latest: String,
+    pub thread_ts_ms: u64,
 }
 
 /// What a web page says about itself (Open Graph), for the card under a message with a link.
@@ -297,6 +312,9 @@ pub enum Event {
     /// A room's pinned messages, the latest first (`AccountCommand::Pins`); sent again as more
     /// of them load (`loading`: some are still on the way).
     Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
+    /// A room's threads, each as its first message, the latest active first
+    /// (`AccountCommand::Threads`); `loading`: more are on the way.
+    Threads { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
     /// Where an account's encryption stands, or a step of setting it up / verifying.
@@ -456,6 +474,9 @@ pub enum AccountCommand {
     Pin { room: String, event: String, pin: bool },
     /// The room's pinned messages (answered with `Event::Pins`).
     Pins { room: String },
+    /// The room's threads (answered with `Event::Threads`). A thread itself opens as a room:
+    /// `Open` with its key (see [`THREAD`]), and what is sent there goes into the thread.
+    Threads { room: String },
     /// Send a copy of a message (its text, picture or file) to other rooms of the account, each
     /// followed by `comment` if there is one.
     Forward { room: String, event: String, to: Vec<String>, comment: String },

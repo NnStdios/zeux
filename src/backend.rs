@@ -778,6 +778,8 @@ pub fn reactors(who: &str) -> Vec<crate::Reactor> {
         let n = n.try_borrow().ok();
         let net = n.as_ref().and_then(|n| n.as_ref());
         let open = net.and_then(|n| n.open.as_ref());
+        let open = open.map(|o| (o.0.clone(), core::split_thread(&o.1).0.to_string()));
+        let open = open.as_ref();
         let members = net.zip(open).and_then(|(n, o)| n.members.get(o));
         let me = net.zip(open).and_then(|(n, o)| n.accounts.iter().find(|a| a.id == o.0)).map(|a| a.handle.as_str());
         who.lines()
@@ -1075,6 +1077,19 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     s.set_pins_loading(loading);
                 }
             }
+            Event::Threads { account, room, messages, loading } => {
+                if room_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                    let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
+                    for (r, m) in rows.iter_mut().zip(&messages) {
+                        r.time = format!("{} at {}", core::time::day_label(m.ts_ms), core::time::clock(m.ts_ms)).into();
+                        r.grouped = false;
+                        r.day_divider = "".into();
+                    }
+                    app.fill_images(&mut rows);
+                    fill_pictures(&mut rows);
+                    crate::threads::list_in(ui, rows, loading);
+                }
+            }
             Event::Notice { text, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
@@ -1118,7 +1133,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
             }
             Event::Typing { account, room, names } => {
-                let open = with_net(|n| n.open.as_ref().is_some_and(|(a, r)| *a == account && *r == room)).unwrap_or(false);
+                let open = with_net(|n| n.open.as_ref().is_some_and(|(a, r)| *a == account && core::split_thread(r).0 == room)).unwrap_or(false);
                 if open {
                     st(ui).set_typing(typing_text(&names).into());
                 }
@@ -1662,6 +1677,9 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             edited: m.edited,
             own: m.own,
             pinned: m.pinned,
+            thread_count: m.thread_count as i32,
+            thread_latest: m.thread_latest.clone().into(),
+            thread_time: if m.thread_ts_ms > 0 { core::time::short(m.thread_ts_ms).into() } else { "".into() },
             mentions_me: m.mentions_me,
             pending: m.pending,
             reply_author: m.reply_author.clone().into(),
@@ -2505,7 +2523,7 @@ pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {
 /// The chat on screen: (account, room).
 /// The open chat's members, as the account last listed them.
 pub fn open_members(app: &App) -> Option<Vec<Member>> {
-    let key = open_key(app)?;
+    let key = room_key(app)?;
     with_net(|n| n.members.get(&key).cloned()).flatten()
 }
 
@@ -2549,7 +2567,18 @@ pub fn focus_changed(focused: bool) {
     }
 }
 
+/// The chat on screen: (account, room); a thread open in it is a room of its own (its key
+/// names the room and the thread, see `zeux_core::THREAD`).
 fn open_key(app: &App) -> Option<(String, String)> {
+    let (account, room) = room_key(app)?;
+    Some(match crate::threads::current(app) {
+        Some(root) => (account, format!("{room}{}{root}", core::THREAD)),
+        None => (account, room),
+    })
+}
+
+/// The room on screen: (account, room), without the thread open in it.
+fn room_key(app: &App) -> Option<(String, String)> {
     if !is_real(app) {
         return None;
     }
@@ -2721,6 +2750,9 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.time == b.time
         && a.edited == b.edited
         && a.pinned == b.pinned
+        && a.thread_count == b.thread_count
+        && a.thread_latest == b.thread_latest
+        && a.thread_time == b.thread_time
         && a.grouped == b.grouped
         && a.reply_author == b.reply_author
         && a.reply_text == b.reply_text
@@ -2783,7 +2815,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
         .collect();
     with_net(|n| n.members.insert((account.to_string(), room.to_string()), v.clone()));
     st(ui).set_members_rev(st(ui).get_members_rev() + 1);
-    if open_key(app).as_ref().map(|k| (k.0.as_str(), k.1.as_str())) != Some((account, room)) {
+    if room_key(app).as_ref().map(|k| (k.0.as_str(), k.1.as_str())) != Some((account, room)) {
         return;
     }
     if app.ws == 0 {
@@ -2811,9 +2843,10 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     }
     let s = st(ui);
     let (ws, sv, ch) = (app.ws, app.server, app.channel);
+    let room = room_key(app).unwrap_or_default();
     let sd = &mut app.profiles[0].workspaces[ws].servers[sv];
     // members: the room's own (Matrix), else what the server had
-    if let Some(m) = with_net(|n| n.members.get(&key).cloned()).flatten() {
+    if let Some(m) = with_net(|n| n.members.get(&room).cloned()).flatten() {
         sd.member_count = m.len() as i32;
         sd.members = m;
         s.set_member_count(sd.member_count);
@@ -3099,6 +3132,13 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     s.set_pins_loading(true);
     s.set_show_pins(true);
     account_cmd(&account, AccountCommand::Pins { room });
+}
+
+/// Ask the open room's account for its threads (`false`: no room is open).
+pub fn ask_threads(app: &App) -> bool {
+    let Some((account, room)) = room_key(app) else { return false };
+    account_cmd(&account, AccountCommand::Threads { room });
+    true
 }
 
 /// A pinned message clicked in the panel: the chat goes to it, loading older history until it

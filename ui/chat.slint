@@ -828,6 +828,63 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
+                    // the start of a thread: how many replies, the latest, a click away
+                    if m.thread-count > 0 && AppState.thread-root == "": HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        Rectangle {
+                            width: chl.preferred-width;
+                            height: 34px;
+                            border-radius: Theme.r-sm + 2px;
+                            background: tca.has-hover ? Theme.hover-strong : Theme.hover;
+                            border-width: 1px;
+                            border-color: Theme.glass-border;
+                            chl := HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                Image {
+                                    source: Icons.thread;
+                                    width: 15px;
+                                    height: 15px;
+                                    y: (parent.height - self.height) / 2;
+                                    colorize: Theme.accent;
+                                }
+                                Text {
+                                    text: m.thread-count == 1 ? "1 reply" : m.thread-count + " replies";
+                                    color: Theme.accent;
+                                    font-weight: 650;
+                                    font-size: Theme.fs-sm;
+                                    vertical-alignment: center;
+                                }
+                                if m.thread-latest != "": Text {
+                                    text: m.thread-latest;
+                                    max-width: 340px;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.fs-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if m.thread-time != "": Text {
+                                    text: m.thread-time;
+                                    color: Theme.text-faint;
+                                    font-size: Theme.fs-xs;
+                                    vertical-alignment: center;
+                                }
+                                Image {
+                                    source: Icons.chevron-right;
+                                    width: 13px;
+                                    height: 13px;
+                                    y: (parent.height - self.height) / 2;
+                                    colorize: Theme.text-faint;
+                                }
+                            }
+                            tca := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.open-thread(root.index); }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -884,6 +941,13 @@ component MessageRow inherits Rectangle {
                     size: 30px;
                     icon-size: 16px;
                     clicked => { AppState.reply(root.index); }
+                }
+                // its thread (Matrix threads don't nest: none inside one)
+                if root.social && AppState.thread-root == "" && !m.pending: IconButton {
+                    icon: Icons.thread;
+                    size: 30px;
+                    icon-size: 16px;
+                    clicked => { AppState.open-thread(root.index); }
                 }
                 if root.social && m.own && !m.pending && m.media-kind == "": IconButton {
                     icon: Icons.edit;
@@ -1765,6 +1829,10 @@ export component ChatPanel inherits Rectangle {
     function open-pins() {
         AppState.open-pins(pinb.absolute-position.x + pinb.width, pinb.absolute-position.y + pinb.height + 6px);
     }
+    // the chat's threads, in a panel under the thread button
+    function open-threads() {
+        AppState.open-threads(thb.absolute-position.x + thb.width, thb.absolute-position.y + thb.height + 6px);
+    }
     // a key in the vim command line (no text field in the way): same as in the box
     clip: true;
     VerticalLayout {
@@ -1796,7 +1864,9 @@ export component ChatPanel inherits Rectangle {
                 } else if (e.text == "l" || e.text == Key.RightArrow) {
                     AppState.head-cursor = min(4, AppState.head-cursor + 1);
                 } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
-                    if (AppState.head-cursor == 1) {
+                    if (AppState.head-cursor == 0) {
+                        root.open-threads();
+                    } else if (AppState.head-cursor == 1) {
                         root.open-pins();
                     } else if (AppState.head-cursor == 2) {
                         root.open-notify();
@@ -1821,6 +1891,14 @@ export component ChatPanel inherits Rectangle {
                     padding-left: 18px;
                     padding-right: 12px;
                     spacing: 10px;
+                    // in a thread: back to the chat it is in
+                    if AppState.thread-root != "": IconButton {
+                        icon: Icons.chevron-left;
+                        size: 30px;
+                        icon-size: 17px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.close-thread(); }
+                    }
                     Image {
                         source: AppState.channel-kind == "dm" ? Icons.message : AppState.channel-kind == "voice" ? Icons.volume : AppState.channel-kind == "announce" ? Icons.megaphone : Icons.hash;
                         width: 20px;
@@ -1835,13 +1913,36 @@ export component ChatPanel inherits Rectangle {
                         font-size: Theme.fs-lg;
                         vertical-alignment: center;
                     }
-                    if AppState.channel-topic != "": Rectangle {
+                    if AppState.thread-root != "": Image {
+                        source: Icons.chevron-right;
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.text-faint;
+                    }
+                    if AppState.thread-root != "": Image {
+                        source: Icons.thread;
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.text-muted;
+                    }
+                    if AppState.thread-root != "": Text {
+                        text: AppState.thread-title;
+                        horizontal-stretch: 1;
+                        color: Theme.text;
+                        font-weight: 650;
+                        font-size: Theme.fs-md;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if AppState.channel-topic != "" && AppState.thread-root == "": Rectangle {
                         width: 1px;
                         height: 20px;
                         y: (parent.height - self.height) / 2;
                         background: Theme.divider;
                     }
-                    Text {
+                    if AppState.thread-root == "": Text {
                         text: AppState.channel-topic;
                         horizontal-stretch: 1;
                         color: Theme.text-faint;
@@ -1849,14 +1950,20 @@ export component ChatPanel inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if AppState.server-protocol == "matrix": Chip {
+                    if AppState.server-protocol == "matrix" && AppState.thread-root == "": Chip {
                         text: "E2EE";
                         tone: Theme.success;
                         icon: Icons.lock;
                         has-icon: true;
                         y: (parent.height - self.height) / 2;
                     }
-                    IconButton { icon: Icons.thread; kb: head.has-focus && AppState.head-cursor == 0; y: (parent.height - self.height) / 2; }
+                    thb := IconButton {
+                        icon: Icons.thread;
+                        active: AppState.show-threads || AppState.thread-root != "";
+                        kb: head.has-focus && AppState.head-cursor == 0;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.open-threads(); }
+                    }
                     pinb := IconButton {
                         icon: Icons.pin;
                         active: AppState.show-pins;
@@ -2550,7 +2657,7 @@ export component ChatPanel inherits Rectangle {
                             if AppState.draft == "": Text {
                                 x: 6px;
                                 y: 8px;
-                                text: AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
+                                text: AppState.thread-root != "" ? "Reply in the thread" : AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
                                 color: Theme.text-faint;
                                 font-size: Theme.fs-md;
                             }

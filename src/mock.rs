@@ -453,7 +453,7 @@ fn rust_general() -> Vec<Message> {
         with_reply(msg("lifetimes_lena", "21:07", "how big is the binary?"), "async_andy", "cold start went from ~900 ms (Electron) to ~40 ms"),
         msg("async_andy", "21:08", "9.8 MB stripped, fonts included"),
         system("borrowck joined the room", "21:30"),
-        divider(with_embed(msg("borrowck", "09:14", "posting the benchmark here so it doesn't get lost"), "blog.example.dev", "Measuring cold start: native toolkits vs. webviews", "We measured time-to-first-frame for 6 desktop UI stacks on the same machine. Compiled declarative UIs land under 50 ms; webview stacks need 400–1200 ms before anything is painted.", 0xf74c00), "Today"),
+        divider(with_thread(with_embed(msg("borrowck", "09:14", "posting the benchmark here so it doesn't get lost"), "blog.example.dev", "Measuring cold start: native toolkits vs. webviews", "We measured time-to-first-frame for 6 desktop UI stacks on the same machine. Compiled declarative UIs land under 50 ms; webview stacks need 400–1200 ms before anything is painted.", 0xf74c00)), "Today"),
         with_reactions(with_image(msg("cargo_cult", "09:31", "my desktop after switching everything to native apps"), "aurora", 420.0, 262.0, 0x0f1c3a, 0x3df5b0), &[("😍", 7, false), ("🔥", 4, true)]),
         mention(with_reactions(msg("ferris_fan", "10:02", "@trowe you asked about matrix-rust-sdk: sliding sync is native now, the room list comes from cache instantly and syncs in the background"), &[("👀", 2, false)])),
         bot(with_embed(msg("GitHub", "10:15", ""), "github.com · rust-lang/rust", "PR #142857 merged: Stabilize async closures in trait methods", "+1,204 −389 · 23 files changed · approved by 4 reviewers", 0x8b5cf6)),
@@ -462,6 +462,27 @@ fn rust_general() -> Vec<Message> {
         with_reply(msg("lifetimes_lena", "10:44", "yep, the client just plays it like a normal video"), "unsafe_ulla", "it streams with range requests?"),
         msg("cargo_cult", "10:52", "ok I'm convinced, moving our team over this weekend"),
     ])
+}
+
+/// The demo's one thread (under the benchmark in Rust Lang's general): how many replies, the
+/// latest.
+fn with_thread(mut m: Message) -> Message {
+    let r = thread_seed();
+    m.thread_count = r.len() as i32;
+    if let Some(l) = r.last() {
+        m.thread_latest = format!("{}: {}", l.author, l.text).into();
+        m.thread_time = l.time.clone();
+    }
+    m
+}
+
+/// The replies in the demo's thread.
+pub fn thread_seed() -> Vec<Message> {
+    vec![
+        msg("lifetimes_lena", "09:20", "nice, which machine was this on?"),
+        msg("borrowck", "09:22", "a Ryzen 7 laptop, on battery, power saving on"),
+        with_reply(msg("async_andy", "09:25", "the 40 ms number matches what we saw"), "borrowck", "a Ryzen 7 laptop, on battery"),
+    ]
 }
 
 fn kafeterija() -> Vec<Message> {

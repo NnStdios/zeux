@@ -1683,7 +1683,7 @@ async fn session(
                             }
                         }
                     }
-                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
+                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Threads { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Avatar { .. }
                     | AccountCommand::SaveAvatar { .. }
                     | AccountCommand::Preview { .. }

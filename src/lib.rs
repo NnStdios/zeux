@@ -29,6 +29,7 @@ mod splash;
 mod sysfont;
 mod palette;
 mod theme;
+mod threads;
 mod vim;
 mod vimre;
 mod wheel;
@@ -80,6 +81,8 @@ struct App {
     /// unsent text per chat (src/drafts.rs); the open chat's is in AppState.draft
     drafts: std::collections::BTreeMap<String, drafts::Draft>,
     chat_key: Option<String>,
+    /// the thread open in the chat's place: its first message's id (src/threads.rs)
+    thread: Option<String>,
     drafts_written: String,
     drafts_timer: Timer,
     gifs: Vec<GifItem>,
@@ -501,6 +504,7 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
         return;
     }
     let s = st(ui);
+    threads::leave(app, ui);
     app.dm = None;
     s.set_home_page("overview".into());
     s.set_server_home(false);
@@ -567,6 +571,7 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
 
 fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     let s = st(ui);
+    threads::leave(app, ui);
     if app.ws != 0 {
         app.ws = 0;
         s.set_active_workspace(0);
@@ -1058,6 +1063,7 @@ pub fn run(launch: Launch) {
         editing: None,
         drafts: drafts::load(),
         chat_key: None,
+        thread: None,
         drafts_written: String::new(),
         drafts_timer: Timer::default(),
         gifs,
@@ -1943,6 +1949,10 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_reply(|mi| with_app(|app, ui| reply_to(app, ui, mi.max(0) as usize)));
     s.on_edit_message(|mi| with_app(|app, ui| start_edit(app, ui, mi.max(0) as usize)));
     s.on_open_pins(|x, y| with_app(|app, ui| backend::open_pins(app, ui, x, y)));
+    s.on_open_threads(|x, y| with_app(|app, ui| threads::open_list(app, ui, x, y)));
+    s.on_thread_pick(|i| with_app(|app, ui| threads::pick(app, ui, i.max(0) as usize)));
+    s.on_open_thread(|i| with_app(|app, ui| threads::open(app, ui, i.max(0) as usize)));
+    s.on_close_thread(|| with_app(threads::close));
     s.on_open_notify(|x, y| with_app(|app, ui| menus::open_notify(app, ui, x, y)));
     s.on_forward_search(|q| with_app(|_, ui| forward::search(ui, &q)));
     s.on_forward_toggle(|i| with_app(|_, ui| forward::toggle(ui, i.max(0) as usize)));
@@ -2417,6 +2427,11 @@ fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {
     app.fill_images(&mut one);
     let m = one[0].clone();
     app.messages.push(m.clone());
+    // in a thread: it goes there
+    if threads::demo_push(app, &m) {
+        bump_scroll();
+        return;
+    }
     match app.dm {
         Some(i) => {
             let d = &mut app.profiles[app.p].dms[i];
@@ -2437,6 +2452,9 @@ fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {
 
 fn store_message(app: &mut App, idx: usize, m: Message) {
     app.messages.set_row_data(idx, m.clone());
+    if threads::demo_store(app, &m) {
+        return;
+    }
     match app.dm {
         Some(i) => {
             if let Some(x) = app.profiles[app.p].dms[i].messages.get_mut(idx) {

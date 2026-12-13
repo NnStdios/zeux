@@ -189,6 +189,10 @@ export struct Message {
     own: bool,
     // pinned in its room (its menu says Unpin)
     pinned: bool,
+    // the start of a thread: its replies (shown under it), the latest ("name: text") and when
+    thread-count: int,
+    thread-latest: string,
+    thread-time: string,
     // a cloud share link's card: "" none | ask | loading | ready | failed
     cloud-state: string,
     cloud-name: string,
@@ -888,7 +892,7 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins || show-forward;
+        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward;
     // Forward: message forward-msg to the chats picked in forward-targets (the ones the search
     // shows; forward-picked counts all picked), with an optional message
     in-out property <bool> show-forward;
@@ -903,6 +907,21 @@ export global AppState {
     // a menu to change it at (x, y)
     in-out property <string> chat-notify: "all";
     callback open-notify(length, length);
+    // a thread opened in the chat's place: its first message's id ("": none) and its first
+    // words, for the header; open the thread of message i (a new one if it has none), leave it
+    in-out property <string> thread-root;
+    in-out property <string> thread-title;
+    callback open-thread(int);
+    callback close-thread();
+    // the open chat's threads, in a panel by the thread button (its right edge at threads-x);
+    // open thread i of the list
+    in-out property <bool> show-threads;
+    in-out property <[Message]> threads;
+    in-out property <bool> threads-loading;
+    in-out property <length> threads-x;
+    in-out property <length> threads-y;
+    callback open-threads(length, length);
+    callback thread-pick(int);
     // the open chat's pinned messages, in a panel by the pin button (its right edge at pins-x)
     in-out property <bool> show-pins;
     in-out property <[Message]> pins;

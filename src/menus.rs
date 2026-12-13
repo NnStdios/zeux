@@ -287,6 +287,11 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if !m.pending && !m.system {
         v.push(item("msg:forward", "Forward"));
     }
+    // its thread (Matrix threads don't nest: none inside one)
+    let threads = backend::chat_protocol(app) == "matrix" || !backend::real_chat(app);
+    if social && threads && !m.pending && !m.system && crate::threads::current(app).is_none() {
+        v.push(item("msg:thread", if m.thread_count > 0 { "Open thread" } else { "Create thread" }));
+    }
     if !v.is_empty() {
         v.push(divider());
     }
@@ -680,6 +685,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
         "delete" => backend::redact(app, mi),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
         "forward" => crate::forward::open(app, ui, mi),
+        "thread" => crate::threads::open(app, ui, mi),
         "copy-id" => features::copy_text(ui, &m.id),
         _ => {}
     }
