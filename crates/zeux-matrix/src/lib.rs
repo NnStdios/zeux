@@ -1969,6 +1969,44 @@ fn counts_as_message(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> b
     matches!(kind.as_str(), "m.room.message" | "m.room.encrypted" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start") && !edit
 }
 
+/// A chat's preview before it's opened: what its latest message says (a file's caption or
+/// name), from what matrix-sdk keeps of it. Empty for anything else, or one not decrypted.
+fn latest_text(room: &Room) -> String {
+    use matrix_sdk::latest_events::LatestEventValue;
+    // the base room's (matrix-sdk-ui's RoomExt has an async one of the same name)
+    let LatestEventValue::Remote(e) = std::ops::Deref::deref(room).latest_event() else { return String::new() };
+    let Ok(Some(content)) = e.raw().get_field::<serde_json::Value>("content") else { return String::new() };
+    if content.pointer("/m.relates_to/rel_type").and_then(|v| v.as_str()) == Some("m.replace") {
+        return String::new();
+    }
+    let Ok(c) = serde_json::from_value::<RoomMessageEventContent>(content) else { return String::new() };
+    preview_of(&c.msgtype)
+}
+
+fn preview_of(t: &MessageType) -> String {
+    let media = |caption: Option<&str>, name: &Option<String>, body: &str| caption.map(str::to_string).unwrap_or_else(|| name.clone().unwrap_or_else(|| body.to_string()));
+    let text = match t {
+        MessageType::Image(i) => media(i.caption(), &i.filename, &i.body),
+        MessageType::File(f) => media(f.caption(), &f.filename, &f.body),
+        MessageType::Video(f) => media(f.caption(), &f.filename, &f.body),
+        MessageType::Audio(f) => media(f.caption(), &f.filename, &f.body),
+        other => other.body().to_string(),
+    };
+    strip_reply_fallback(&text).to_string()
+}
+
+/// A reply's body as older clients send it: the quoted message ("> <@who> …" lines and a
+/// blank one) before the reply itself.
+fn strip_reply_fallback(body: &str) -> &str {
+    if !body.starts_with("> ") {
+        return body;
+    }
+    match body.find("\n\n") {
+        Some(i) if body[..i].lines().all(|l| l.starts_with('>')) => &body[i + 2..],
+        _ => body,
+    }
+}
+
 /// A room's time in the chat list: its latest event, or a later message seen in a sync.
 fn room_ts(room: &Room, seen: &HashMap<OwnedRoomId, u64>) -> u64 {
     let latest = room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0);
@@ -2049,7 +2087,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 name,
                 avatar,
                 user,
-                preview: String::new(),
+                preview: latest_text(&room),
                 ts_ms: room_ts(&room, seen),
                 unread: if muted { 0 } else { (counts.notification_count as u32).max(u32::from(unread)) },
                 mentions,
@@ -2202,6 +2240,16 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn previews_before_opening() {
+        let text = |b: &str| preview_of(&MessageType::text_plain(b));
+        assert_eq!(text("hi there"), "hi there");
+        assert_eq!(text("> <@a:x.org> old\n> more\n\nmy answer"), "my answer");
+        assert_eq!(text("> just a quote"), "> just a quote");
+        let file = MessageType::File(matrix_sdk::ruma::events::room::message::FileMessageEventContent::plain("notes.pdf".into(), "mxc://x/y".into()));
+        assert_eq!(preview_of(&file), "notes.pdf");
+    }
+
     #[test]
     fn what_names_you() {
         use super::{has_word, Me};
