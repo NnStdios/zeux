@@ -857,7 +857,13 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     if in_cache(what) {
         h.cmd(a, &["change-list", "script-opts", "append", "tachytome-trash_source=no"]);
     }
+    // the big player asked for before it plays (a sound's ⤢): open, but wait for Play
+    let big = st.get_player_start_big();
+    st.set_player_start_big(false);
     st.set_media_fetching("".into());
+    if big {
+        h.cmd(a, &["set", "pause", "yes"]);
+    }
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
     st.set_player_message(message);
@@ -869,15 +875,13 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     let can_inline = sound || (!audio && row.as_ref().is_some_and(|m| m.has_image && m.media_kind == "video"));
     st.set_player_msg_id(row.map(|m| m.id).unwrap_or_default());
     st.set_player_can_inline(can_inline);
-    let big = st.get_player_start_big();
-    st.set_player_start_big(false);
     st.set_player_inline(can_inline && !big && (sound || st.get_player_in_chat()));
     st.set_player_tachytome(tachytome);
     st.set_player_has_frame(false);
     st.set_player_frame(Image::default());
     st.set_player_pos(0.0);
     st.set_player_dur(0.0);
-    st.set_player_paused(false);
+    st.set_player_paused(big);
     st.set_player_speed(1.0);
     st.set_player_error("".into());
     st.set_player_loading(true);
