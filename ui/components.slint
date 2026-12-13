@@ -1856,18 +1856,21 @@ export component SoftScroll inherits Rectangle {
             }
             return;
         }
-        // with soft ends a glide is aimed where the scroll would take it, past an end too: it
-        // runs into the end at speed and the band takes that. Without, at most an end, so the
-        // curve eases into it.
+        // A glide is aimed at most at an end, so the curve eases into it (aimed past it, it ran
+        // into the end at speed and stopped dead). With soft ends the band takes a scroll on
+        // at an end, and a curve that overshoots (elastic, back) swinging past it.
         let raw = root.content-y + root.left + d;
-        let target = soft ? raw : max(root.lowest, min(0px, raw));
-        root.past = soft && (raw > 0px || raw < root.lowest);
+        let target = max(root.lowest, min(0px, raw));
+        root.past = soft && raw != target;
         root.all = target - root.content-y;
         root.done = 0px;
         root.t0 = AppState.now-ms();
         root.last = root.t0;
         root.left = root.all;
         root.gliding = root.all != 0px;
+        if (soft && !root.gliding && raw != target) {
+            root.push((raw - target) / 1px / 100);
+        }
     }
     TouchArea {
         clicked => { root.empty-clicked(); }
