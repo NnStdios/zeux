@@ -1821,6 +1821,8 @@ export component SoftScroll inherits Rectangle {
     property <float> t0: 0;
     property <float> last: 0;
     property <bool> gliding: false;
+    // aimed past an end: only such a glide gives way to the band there
+    property <bool> past: false;
     // soft ends: the rubber band past an end (AppState.band), drawn on top of content-y
     property <length> over: 0px;
     property <length> band-o: 0px;
@@ -1859,6 +1861,7 @@ export component SoftScroll inherits Rectangle {
         // curve eases into it.
         let raw = root.content-y + root.left + d;
         let target = soft ? raw : max(root.lowest, min(0px, raw));
+        root.past = soft && (raw > 0px || raw < root.lowest);
         root.all = target - root.content-y;
         root.done = 0px;
         root.t0 = AppState.now-ms();
@@ -1897,7 +1900,7 @@ export component SoftScroll inherits Rectangle {
                 root.last = AppState.now-ms();
                 let raw = root.content-y + step;
                 let inside = max(root.lowest, min(0px, raw));
-                if (AppState.soft-ends > 0 && raw != inside) {
+                if (root.past && raw != inside) {
                     // ran into an end: the rest of the glide goes into the band
                     root.content-y = inside;
                     root.gliding = false;

@@ -125,6 +125,8 @@ pub fn builtin() -> Vec<ThemeSpec> {
         // kosm's Krystallos: the sea of glass, its palette with the blue as the accent
         t(r##"name = "Krystallos"
             window_alpha = 0.5
+            # messages that mention or answer you: its blue, not the palette's yellow-green
+            mention = "#2e8799"
             [palette]
             black = "#041c26"
             white = "#a3c5cc"

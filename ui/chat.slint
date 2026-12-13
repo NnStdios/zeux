@@ -1500,8 +1500,11 @@ export component ChatPanel inherits Rectangle {
     // on its way: kept apart from what is left, which a curve that swings past its end and
     // back (elastic, back) crosses on the way and would stop it there
     property <bool> gliding: false;
-    // when it last moved (for its speed where it runs into an end)
+    // when it last moved (for its speed where it runs into an end), and whether it was aimed
+    // past an end (only such a glide gives way to the band there: the list's height is partly
+    // a guess, and a glide inside the ends that meets a wrong guess goes on)
     property <float> glide-last: 0;
+    property <bool> glide-past: false;
     // Soft ends: how far the list is drawn past its top (+) or bottom (-) end, a rubber band
     // (AppState.band) that a scroll running into an end stretches and that springs back at
     // once. The ListView keeps its own place inside the ends (its layout puts it back), so
@@ -1545,6 +1548,7 @@ export component ChatPanel inherits Rectangle {
         // back). Without, at most an end, so the curve eases into the top or the bottom.
         let raw = list.content-y + root.glide-left + d;
         let target = soft ? raw : max(lowest, min(0px, raw));
+        root.glide-past = soft && (raw > 0px || raw < lowest);
         root.glide-all = target - list.content-y;
         root.glide-done = 0px;
         root.glide-t0 = AppState.now-ms();
@@ -1568,12 +1572,14 @@ export component ChatPanel inherits Rectangle {
                 let raw = list.content-y + step;
                 let inside = max(lowest, min(0px, raw));
                 list.content-y = inside;
-                if (raw != inside && (AppState.soft-ends > 0 || p >= 1)) {
+                // (toward the end it was aimed past: the top, or the bottom)
+                let hit = raw != inside && root.glide-past && (raw > 0px ? step > 0px : step < 0px);
+                if (hit || (raw != inside && p >= 1)) {
                     // ran into an end: the rest of the glide goes into the band (none without
                     // soft ends)
                     root.gliding = false;
                     root.glide-left = 0px;
-                    if (AppState.soft-ends > 0) {
+                    if (hit) {
                         root.push((raw - inside) / 1px / dt);
                     }
                 } else {
