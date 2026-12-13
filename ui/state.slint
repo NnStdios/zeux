@@ -835,6 +835,11 @@ export global AppState {
     callback member-move(int);
     // "h" "j" "k" "l" "next": move the keyboard focus to the pane in that direction
     callback pane-move(string);
+    // select this pane (island) and give it the keyboard, as a click inside it does
+    public function focus-pane(p: string) {
+        self.pane = p;
+        self.pane-tick += 1;
+    }
     callback member-open();
     callback message-copy(int);
 

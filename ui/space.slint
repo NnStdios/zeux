@@ -85,7 +85,10 @@ component RoomRow inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { AppState.open-room-card(room.index); }
+        clicked => {
+            AppState.open-room-card(room.index);
+            AppState.pane-move("composer");
+        }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                 AppState.open-ctx-menu("room", room.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);

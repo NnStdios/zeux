@@ -136,7 +136,7 @@ export component TitleBar inherits Rectangle {
             IconButton {
                 icon: Icons.inbox;
                 y: (parent.height - self.height) / 2;
-                clicked => { AppState.select-workspace(0); AppState.go-home-overview(); }
+                clicked => { AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
             }
             IconButton {
                 icon: Icons.settings;
@@ -475,10 +475,13 @@ export component Rail inherits Glass {
                         kb: AppState.pane == "rail" && AppState.rail-cursor == i;
                         here: !root.home && AppState.workspaces[wi].kind == AppState.active-kind;
                         clicked => {
+                            AppState.rail-cursor = i;
                             if (wi == 0) {
                                 AppState.select-workspace(0);
+                                AppState.focus-pane("page");
                             } else {
                                 AppState.toggle-filter(wi);
+                                AppState.focus-pane("rail");
                             }
                         }
                         menu(x, y) => { AppState.open-ctx-menu("workspace", wi, x, y); }
@@ -585,7 +588,12 @@ export component Rail inherits Glass {
                             kb: AppState.pane == "rail" && AppState.rail-cursor == i + AppState.rail-ws.length;
                             show-protocol: true;
                             show-account: true;
-                            clicked => { AppState.select-server(i); }
+                            clicked => {
+                                AppState.rail-cursor = i + AppState.rail-ws.length;
+                                AppState.select-server(i);
+                                // opened: its chat's text box (or its page)
+                                AppState.pane-move("composer");
+                            }
                             menu(x, y) => { AppState.open-ctx-menu("server", i, x, y); }
                         }
                         }

@@ -1316,6 +1316,10 @@ export component MembersPanel inherits Glass {
                 AppState.pane = "members";
             }
         }
+        // a click on the island's empty space selects it
+        TouchArea {
+            clicked => { scope.focus(); }
+        }
         VerticalLayout {
             HorizontalLayout {
                 padding: 14px;
@@ -1556,7 +1560,7 @@ export component ChatPanel inherits Glass {
         }
     }
     init => {
-        if (AppState.focus-composer > 0) {
+        if (AppState.focus-composer > 0 || AppState.pane == "composer") {
             input.focus();
         }
     }

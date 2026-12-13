@@ -363,7 +363,7 @@ component FavoritesSection inherits VerticalLayout {
     for f[i] in AppState.favorites: FavCard {
         fav: f;
         cursor: AppState.pane == "page" && AppState.page-cursor == 1000 + i;
-        clicked => { AppState.open-favorite(i); }
+        clicked => { AppState.open-favorite(i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
     }
     if AppState.favorites.length == 0: Text {
         text: "Star a room or a DM to keep it here.";
@@ -504,7 +504,7 @@ export component HomeDashboard inherits Glass {
                                 if !it.hidden: InboxRow {
                                     item: it;
                                     cursor: AppState.pane == "page" && AppState.page-cursor == i;
-                                    clicked => { AppState.open-inbox(i); }
+                                    clicked => { AppState.open-inbox(i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
                                     menu(x, y) => { AppState.inbox-menu(i, x, y); }
                                 }
                             }
@@ -555,6 +555,7 @@ component FriendRow inherits Rectangle {
         clicked => {
             if (f.dm >= 0) {
                 AppState.open-dm(f.dm);
+                AppState.focus-pane("composer"); AppState.focus-composer += 1;
             }
         }
         pointer-event(e) => {
@@ -633,7 +634,7 @@ component FriendRow inherits Rectangle {
         if f.dm >= 0: IconButton {
             icon: Icons.message;
             y: (parent.height - self.height) / 2;
-            clicked => { AppState.open-dm(f.dm); }
+            clicked => { AppState.open-dm(f.dm); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
         }
     }
 }

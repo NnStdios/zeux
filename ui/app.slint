@@ -265,6 +265,10 @@ export component AppWindow inherits Window {
                         }
                         return accept;
                     }
+                    // a click on the island's empty space selects it (rows and buttons do too)
+                    TouchArea {
+                        clicked => { side.focus(); }
+                    }
                     if root.home: HomeSidebar { }
                     if !root.home: ChannelSidebar { }
                     if side.has-focus: Rectangle {
@@ -340,6 +344,9 @@ export component AppWindow inherits Window {
                             return reject;
                         }
                         return accept;
+                    }
+                    TouchArea {
+                        clicked => { page.focus(); }
                     }
                     if root.home-overview: HomeDashboard {
                         width: parent.width;
