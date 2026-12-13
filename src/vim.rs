@@ -727,7 +727,7 @@ pub struct Vim {
     cmd_vis: Option<Mode>,
     /// the next yank is a visual block
     yank_block: bool,
-    /// insert mode, after Ctrl+V: the next key is typed as it is
+    /// insert mode, after Ctrl+Q: the next key is typed as it is
     literal: bool,
 }
 
@@ -1329,7 +1329,13 @@ impl Vim {
             }
             return;
         }
+        // Ctrl+V pastes, as everywhere else in the app (a chat box, not a terminal); Vim's
+        // literal next key is Ctrl+Q, its other name for it
         if t == Ctrl('v') {
+            self.paste_clipboard();
+            return;
+        }
+        if t == Ctrl('q') {
             self.literal = true;
             return;
         }
@@ -4222,13 +4228,15 @@ mod tests {
         let o = v.key(&o.text, "\u{1b}", o.cursor, o.anchor, false, false, false);
         let o = v.key(&o.text, "v", o.cursor, o.anchor, true, false, false);
         assert_eq!(o.mode, Mode::VisualBlock);
-        // insert: Ctrl+V types the next key as it is, Ctrl+Shift+V pastes
+        // insert: Ctrl+V and Ctrl+Shift+V paste, Ctrl+Q types the next key as it is
         let mut v = Vim::default();
         let c3 = clip.clone();
         v.clipboard = Some(Box::new(move || Some(c3.borrow().clone())));
         let o = v.key("ab", "v", 1, 1, true, true, false);
         assert_eq!((o.text.as_str(), o.cursor), ("aXYb", 3));
         let o = v.key("ab", "v", 1, 1, true, false, false);
+        assert_eq!((o.text.as_str(), o.cursor), ("aXYb", 3));
+        let o = v.key("ab", "q", 1, 1, true, false, false);
         assert!(o.handled);
         let o = v.key(&o.text, "\t", 1, 1, false, false, false);
         assert_eq!(o.text, "a\tb");
