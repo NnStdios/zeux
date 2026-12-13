@@ -1453,7 +1453,7 @@ export component ChatPanel inherits Glass {
     }
     // Smooth scrolling: the wheel and the keys (PgUp/PgDn, j/k …) add to what is left to go,
     // and the list glides it off along the Scroll curve over the Scroll glide time (settings;
-    // out-expo over 250 ms unless set). A turn on the way starts the curve again, over what
+    // out-expo over 400 ms unless set). A turn on the way starts the curve again, over what
     // was left plus the turn. The list is moved by the curve's steps, not set to a target:
     // rows put in above (older messages) or measured as they come into view move the list
     // under a glide, and a target from before that would jump.

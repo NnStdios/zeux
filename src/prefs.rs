@@ -254,7 +254,7 @@ impl Default for Prefs {
             mpv_tachytome: true,
             player_in_chat: true,
             scroll_speed: 1.0,
-            scroll_ms: 250,
+            scroll_ms: 400,
             scroll_curve: "out-expo".into(),
             player_links: false,
             notify_matrix: true,

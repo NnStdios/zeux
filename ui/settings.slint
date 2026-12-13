@@ -1565,8 +1565,8 @@ component AppearancePage inherits VerticalLayout {
                     title: "Scroll glide";
                     desc: AppState.scroll-time <= 0 ? "Off: the wheel moves the chat at once."
                         : "How long the chat takes to glide a notch of the wheel (or a key's scroll), along the curve below.";
-                    off-default: abs(AppState.scroll-time - 250) > 0.5;
-                    reset => { AppState.scroll-time = 250; AppState.caret-changed(); }
+                    off-default: abs(AppState.scroll-time - 400) > 0.5;
+                    reset => { AppState.scroll-time = 400; AppState.caret-changed(); }
                     NumSlider {
                         value: AppState.scroll-time;
                         soft-min: 0; soft-max: 600; hard-min: 0; hard-max: 2000; step: 10; unit: "ms";
