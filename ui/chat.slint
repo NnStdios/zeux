@@ -1757,6 +1757,10 @@ export component ChatPanel inherits Rectangle {
         AppState.chat-search-open = true;
         search.grab();
     }
+    // when the chat notifies you: a menu under the bell
+    function open-notify() {
+        AppState.open-notify(bellb.absolute-position.x, bellb.absolute-position.y + bellb.height + 6px);
+    }
     // the pinned messages, in a panel under the pin button
     function open-pins() {
         AppState.open-pins(pinb.absolute-position.x + pinb.width, pinb.absolute-position.y + pinb.height + 6px);
@@ -1794,6 +1798,8 @@ export component ChatPanel inherits Rectangle {
                 } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
                     if (AppState.head-cursor == 1) {
                         root.open-pins();
+                    } else if (AppState.head-cursor == 2) {
+                        root.open-notify();
                     } else if (AppState.head-cursor == 3) {
                         AppState.show-members = !AppState.show-members;
                     } else if (AppState.head-cursor == 4) {
@@ -1858,7 +1864,12 @@ export component ChatPanel inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         clicked => { root.open-pins(); }
                     }
-                    IconButton { icon: Icons.bell; kb: head.has-focus && AppState.head-cursor == 2; y: (parent.height - self.height) / 2; }
+                    bellb := IconButton {
+                        icon: AppState.chat-notify == "mute" ? Icons.bell-off : AppState.chat-notify == "mentions" ? Icons.at : Icons.bell;
+                        kb: head.has-focus && AppState.head-cursor == 2;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.open-notify(); }
+                    }
                     IconButton {
                         icon: Icons.users;
                         active: AppState.show-members;

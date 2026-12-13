@@ -230,6 +230,8 @@ pub struct ChannelData {
     pub unread: bool,
     pub mentions: i32,
     pub muted: bool,
+    /// Notifications only for mentions (the bell's "Only @mentions").
+    pub mentions_only: bool,
     /// When its last message came (0: unknown).
     pub ts_ms: u64,
     pub depth: i32,
@@ -289,6 +291,8 @@ pub struct DmData {
     pub account: String,
     pub account_color: Color,
     pub mentions: i32,
+    /// Notifications only for mentions.
+    pub mentions_only: bool,
     /// They were invited and haven't joined yet (a request you sent).
     pub pending: bool,
 }
@@ -322,6 +326,7 @@ fn ch(name: &str, kind: &'static str, topic: &str) -> ChannelData {
         unread: false,
         mentions: 0,
         muted: false,
+        mentions_only: false,
         ts_ms: 0,
         depth: 0,
         collapsed: false,
@@ -658,6 +663,7 @@ pub fn personal_profile() -> ProfileData {
             account: account.into(),
             account_color: c(ac),
             mentions: 0,
+            mentions_only: false,
             pending: false,
         }
     };
@@ -755,6 +761,7 @@ pub fn work_profile() -> ProfileData {
         account: "@trowe:acme.example".into(),
         account_color: c(0x2dd4bf),
         mentions: 0,
+        mentions_only: false,
         pending: false,
     }];
     ProfileData {

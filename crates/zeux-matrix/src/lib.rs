@@ -880,6 +880,22 @@ impl Account {
                     }
                 });
             }
+            AccountCommand::Notify { rooms, mentions_only } => {
+                let s = self.notifications().await;
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let mode = if mentions_only { RoomNotificationMode::MentionsAndKeywordsOnly } else { RoomNotificationMode::AllMessages };
+                    let mut failed = 0;
+                    for r in rooms.iter().filter_map(|r| OwnedRoomId::try_from(r.as_str()).ok()) {
+                        if s.set_room_notification_mode(&r, mode.clone()).await.is_err() {
+                            failed += 1;
+                        }
+                    }
+                    if failed > 0 {
+                        ev.send(Event::Notice { account: id, text: "Couldn't change the notification setting".into() });
+                    }
+                });
+            }
         }
     }
 
@@ -1616,6 +1632,7 @@ struct RoomRow {
     mentions: u32,
     ts_ms: u64,
     muted: bool,
+    mentions_only: bool,
     is_space: bool,
     /// (child, order)
     children: Vec<(OwnedRoomId, Option<String>)>,
@@ -1811,7 +1828,9 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
     for room in joined {
         let name = room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| room.room_id().to_string());
         let counts = room.unread_notification_counts();
-        let muted = notif.get_user_defined_room_notification_mode(room.room_id()).await == Some(RoomNotificationMode::Mute);
+        let mode = notif.get_user_defined_room_notification_mode(room.room_id()).await;
+        let muted = mode == Some(RoomNotificationMode::Mute);
+        let mentions_only = mode == Some(RoomNotificationMode::MentionsAndKeywordsOnly);
         let unread = !muted && (counts.notification_count > 0 || room.num_unread_messages() > 0 || room.is_marked_unread());
         let mentions = counts.highlight_count as u32;
         if room.is_direct().await.unwrap_or(false) && !room.is_space() && !spaced.contains(room.room_id()) {
@@ -1838,6 +1857,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
                 unread: if muted { 0 } else { (counts.notification_count as u32).max(u32::from(unread)) },
                 mentions,
                 muted,
+                mentions_only,
                 presence: String::new(),
                 status: String::new(),
                 pending,
@@ -1858,6 +1878,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
                 mentions,
                 ts_ms: room.latest_event_timestamp().map(|t| u64::from(t.0)).unwrap_or(0),
                 muted,
+                mentions_only,
                 is_space,
                 children,
             },
@@ -1887,6 +1908,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
         mentions: r.mentions,
         ts_ms: r.ts_ms,
         muted: r.muted,
+        mentions_only: r.mentions_only,
         depth,
         // a call going on in it
         users: r.call.clone(),
@@ -1941,6 +1963,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings) -> (Vec<S
                     mentions: 0,
                     ts_ms: 0,
                     muted: false,
+                    mentions_only: false,
                     depth: 0,
                     users: vec![],
                 });

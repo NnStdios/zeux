@@ -168,6 +168,85 @@ fn is_muted(app: &App, c: Chat) -> bool {
     }
 }
 
+/// The open chat, as a menu's chat.
+fn open_chat(app: &App) -> Option<Chat> {
+    if app.ws == 0 {
+        return app.dm.map(Chat::Dm);
+    }
+    let sd = app.prof().workspaces.get(app.ws)?.servers.get(app.server)?;
+    sd.channels.get(app.channel).filter(|c| c.kind != "category").map(|_| Chat::Channel { ws: app.ws, server: app.server, channel: app.channel })
+}
+
+/// How the open chat notifies you: "all", "mentions" or "mute".
+fn notify_level(app: &App) -> &'static str {
+    let p = app.prof();
+    let (muted, mentions) = match open_chat(app) {
+        Some(Chat::Channel { ws, server, channel }) => p.workspaces[ws].servers[server].channels.get(channel).map_or((false, false), |c| (c.muted, c.mentions_only)),
+        Some(Chat::Dm(i)) => p.dms.get(i).map_or((false, false), |d| (d.item.muted, d.mentions_only)),
+        None => (false, false),
+    };
+    if muted {
+        "mute"
+    } else if mentions {
+        "mentions"
+    } else {
+        "all"
+    }
+}
+
+/// The header's bell shows how the open chat notifies you.
+pub fn show_notify(app: &App, ui: &AppWindow) {
+    st(ui).set_chat_notify(notify_level(app).into());
+}
+
+/// The bell in a chat's header: when the chat notifies you (Mumble has no mentions).
+pub fn open_notify(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
+    let Some(c) = open_chat(app) else { return };
+    let s = st(ui);
+    let level = notify_level(app);
+    let mut items = vec![MenuItem { checked: level == "all", ..item("notify:all", "All messages") }];
+    if s.get_server_protocol().as_str() != "mumble" {
+        items.push(MenuItem { checked: level == "mentions", ..item("notify:mentions", "Only @mentions") });
+    }
+    items.push(MenuItem { checked: level == "mute", hint: "Muted".into(), ..item("notify:mute", "Nothing") });
+    let title = "Notifications".to_string();
+    OPEN.with(|o| *o.borrow_mut() = ("notify".into(), vec![c], title.clone()));
+    s.set_ctx_menu_title(title.into());
+    s.set_ctx_menu_items(model(items));
+    s.set_ctx_menu_x(x);
+    s.set_ctx_menu_y(y);
+    s.set_ctx_menu_up(false);
+    s.set_show_ctx_menu(true);
+}
+
+/// A chat notifies for everything or only for mentions (and is not muted any more).
+fn set_notify(app: &mut App, ui: &AppWindow, chats: &[Chat], mentions: bool) {
+    let mut rooms = Vec::new();
+    {
+        let p = app.prof_mut();
+        for &c in chats {
+            match c {
+                Chat::Channel { ws, server, channel } => {
+                    let sd = &mut p.workspaces[ws].servers[server];
+                    let id = sd.server.id.to_string();
+                    let Some(ch) = sd.channels.get_mut(channel) else { continue };
+                    ch.muted = false;
+                    ch.mentions_only = mentions;
+                    rooms.push((id, ch.id.clone(), None));
+                }
+                Chat::Dm(i) => {
+                    let Some(d) = p.dms.get_mut(i) else { continue };
+                    d.item.muted = false;
+                    d.mentions_only = mentions;
+                    rooms.push((String::new(), String::new(), Some(i)));
+                }
+            }
+        }
+    }
+    backend::set_notify(app, &rooms, mentions);
+    refresh_after(app, ui);
+}
+
 /// A menu that opens upward from (x, y): the user panel's (your picture, your name).
 pub fn open_up(app: &mut App, ui: &AppWindow, what: &str, x: f32, y: f32) {
     open(app, ui, what, 0, x, y);
@@ -504,6 +583,8 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         }
         "read" => mark_read(app, ui, &chats),
         "mute" | "unmute" => set_muted(app, ui, &chats, id == "mute"),
+        "notify:mute" => set_muted(app, ui, &chats, true),
+        "notify:all" | "notify:mentions" => set_notify(app, ui, &chats, id == "notify:mentions"),
         "profile" => {
             let (x, y) = (s.get_ctx_menu_x(), s.get_ctx_menu_y());
             features::show_user(app, ui, &title, x, y, false);
@@ -671,6 +752,7 @@ fn set_muted(app: &mut App, ui: &AppWindow, chats: &[Chat], muted: bool) {
 }
 
 fn refresh_after(app: &mut App, ui: &AppWindow) {
+    show_notify(app, ui);
     refresh_workspaces(app, ui);
     refresh_servers(app, ui);
     if app.ws > 0 {

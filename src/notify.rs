@@ -23,7 +23,8 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
     for d in dms.iter().filter(|d| !d.muted) {
         let before = old_dms.iter().find(|o| o.room == d.room);
         let (unread, mentions) = before.map(|o| (o.unread, o.mentions)).unwrap_or((0, 0));
-        if d.unread > unread || d.mentions > mentions {
+        // "Only @mentions": the rest wait in the list without a notification
+        if d.mentions > mentions || (d.unread > unread && !d.mentions_only) {
             let n = d.unread.max(1);
             v.push(Note {
                 title: d.name.clone(),

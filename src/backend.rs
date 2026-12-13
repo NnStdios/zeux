@@ -1314,6 +1314,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                 unread: ch.unread,
                 mentions: ch.mentions as i32,
                 muted: ch.muted,
+                mentions_only: ch.mentions_only,
                 ts_ms: ch.ts_ms,
                 depth: ch.depth,
                 collapsed,
@@ -1453,6 +1454,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                 account: acc.handle.clone(),
                 account_color: ac,
                 mentions: d.mentions as i32,
+                mentions_only: d.mentions_only,
                 pending: d.pending,
             });
             if d.unread > 0 || d.mentions > 0 {
@@ -1619,6 +1621,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     crate::features::refresh_dms(app, ui);
     // the inbox, the activity and the friends follow what the accounts said
     crate::features::refresh_home(app, ui);
+    crate::menus::show_notify(app, ui);
 }
 
 /// Shows a profile; one with nothing to open yet starts at Home.
@@ -3267,6 +3270,17 @@ pub fn mark_read(app: &App, rooms: &[(String, String, Option<usize>)]) {
     }
     for (acc, rooms) in rooms_by_account(rooms) {
         account_cmd(&acc, AccountCommand::MarkRead { rooms });
+    }
+}
+
+/// Rooms notify for everything, or only for mentions (Mumble: unmuted, it has no mentions).
+pub fn set_notify(app: &App, rooms: &[(String, String, Option<usize>)], mentions_only: bool) {
+    if !is_real(app) {
+        return;
+    }
+    for (acc, rooms) in rooms_by_account(rooms) {
+        let mumble = with_net(|n| n.accounts.iter().any(|a| a.id == acc && a.protocol == "mumble")).unwrap_or(false);
+        account_cmd(&acc, if mumble { AccountCommand::Mute { rooms, muted: false } } else { AccountCommand::Notify { rooms, mentions_only } });
     }
 }
 

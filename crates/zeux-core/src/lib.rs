@@ -89,6 +89,8 @@ pub struct ChannelInfo {
     pub ts_ms: u64,
     /// No unread marks or notifications (Matrix: the account's push rules).
     pub muted: bool,
+    /// Notifications only for mentions (Matrix: the room's push rule).
+    pub mentions_only: bool,
     pub depth: i32,
     pub users: Vec<VoiceUserInfo>,
 }
@@ -126,6 +128,8 @@ pub struct DmInfo {
     pub unread: u32,
     pub mentions: u32,
     pub muted: bool,
+    /// Notifications only for mentions.
+    pub mentions_only: bool,
     /// The other person's presence ("online", "idle", "offline"; "" when unknown) and their
     /// status message.
     pub presence: String,
@@ -503,6 +507,9 @@ pub enum AccountCommand {
     MarkRead { rooms: Vec<String> },
     /// Mute or unmute rooms (Matrix: a push rule, so every client sees it).
     Mute { rooms: Vec<String>, muted: bool },
+    /// Notify for every message in these rooms, or only for mentions (Matrix: the room's push
+    /// rule; either one replaces a mute).
+    Notify { rooms: Vec<String>, mentions_only: bool },
     Logout,
 }
 

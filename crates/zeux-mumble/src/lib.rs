@@ -489,6 +489,7 @@ impl World {
                 mentions,
                 ts_ms: self.history.get(&id).and_then(|h| h.last()).map(|m| m.ts_ms).unwrap_or(0),
                 muted: self.muted.contains(&id),
+                mentions_only: false,
                 depth,
                 users,
             });
@@ -1682,7 +1683,7 @@ async fn session(
                             }
                         }
                     }
-                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Forward { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
+                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Avatar { .. }
                     | AccountCommand::SaveAvatar { .. }
                     | AccountCommand::Preview { .. }

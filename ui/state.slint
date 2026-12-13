@@ -899,6 +899,10 @@ export global AppState {
     callback forward-search(string);
     callback forward-toggle(int);
     callback forward-send(string);
+    // how the open chat notifies you ("all", "mentions", "mute"): the header's bell, which opens
+    // a menu to change it at (x, y)
+    in-out property <string> chat-notify: "all";
+    callback open-notify(length, length);
     // the open chat's pinned messages, in a panel by the pin button (its right edge at pins-x)
     in-out property <bool> show-pins;
     in-out property <[Message]> pins;

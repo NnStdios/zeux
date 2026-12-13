@@ -518,6 +518,7 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     let Some(ch) = sd.channels.get_mut(real) else { return };
     s.set_channel_name(ch.name.clone().into());
     s.set_channel_kind(ch.kind.into());
+    s.set_chat_notify(if ch.muted { "mute" } else if ch.mentions_only { "mentions" } else { "all" }.into());
     s.set_channel_topic(ch.topic.clone().into());
     s.set_typing(typing_for(&server_id, &ch.name).into());
     // mark as read
@@ -583,6 +584,7 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     d.mentions = 0;
     s.set_channel_name(d.item.name.clone());
     s.set_channel_kind("dm".into());
+    s.set_chat_notify(if d.item.muted { "mute" } else if d.mentions_only { "mentions" } else { "all" }.into());
     s.set_channel_topic(format!("Direct message · {}", d.account).into());
     s.set_server_protocol(d.item.protocol.clone());
     s.set_server_account(d.account.clone().into());
@@ -1941,6 +1943,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_reply(|mi| with_app(|app, ui| reply_to(app, ui, mi.max(0) as usize)));
     s.on_edit_message(|mi| with_app(|app, ui| start_edit(app, ui, mi.max(0) as usize)));
     s.on_open_pins(|x, y| with_app(|app, ui| backend::open_pins(app, ui, x, y)));
+    s.on_open_notify(|x, y| with_app(|app, ui| menus::open_notify(app, ui, x, y)));
     s.on_forward_search(|q| with_app(|_, ui| forward::search(ui, &q)));
     s.on_forward_toggle(|i| with_app(|_, ui| forward::toggle(ui, i.max(0) as usize)));
     s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
