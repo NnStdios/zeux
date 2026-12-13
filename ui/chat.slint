@@ -1470,7 +1470,11 @@ export component ChatPanel inherits Glass {
             root.by-hand();
             return;
         }
-        root.glide-all = root.glide-left + d;
+        // aimed at most at an end, so the curve eases into the top or the bottom too, instead
+        // of running into it at speed and stopping dead
+        let lowest = min(0px, list.visible-height - list.content-height);
+        let target = max(lowest, min(0px, list.content-y + root.glide-left + d));
+        root.glide-all = target - list.content-y;
         root.glide-done = 0px;
         root.glide-t0 = AppState.now-ms();
         root.glide-left = root.glide-all;
