@@ -747,6 +747,47 @@ export component UserProfileCard inherits Glass {
 
 // The menu a click on a name opens (Settings → Appearance → "Clicking a name"), and a
 // right-click on a person anywhere: profile, message, mention, copy, and their voice volume.
+// A person's voice volume, for you only (0–200 %), and their mute: AppState.user's. In
+// their menu and in a DM's.
+component PersonVolume inherits VerticalLayout {
+    padding-left: 8px;
+    padding-right: 6px;
+    padding-top: 4px;
+    padding-bottom: 2px;
+    spacing: 2px;
+    HorizontalLayout {
+        Text {
+            text: "Volume";
+            color: Theme.text-muted;
+            font-size: Theme.fs-xs;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: AppState.user.muted ? "muted" : round(AppState.user.volume * 100) + " %";
+            color: AppState.user.muted ? Theme.danger : Theme.text-faint;
+            font-size: Theme.fs-xs;
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        IconButton {
+            icon: AppState.user.muted ? Icons.volume-x : Icons.volume;
+            size: 26px;
+            icon-size: 15px;
+            active: AppState.user.muted;
+            active-tint: Theme.danger;
+            clicked => { AppState.toggle-user-mute(); }
+        }
+        FSlider {
+            horizontal-stretch: 1;
+            y: (parent.height - self.height) / 2;
+            value: AppState.user.volume / 2;
+            enabled: !AppState.user.muted;
+            changed(v) => { AppState.set-user-volume(v * 2); }
+        }
+    }
+}
+
 export component UserMenu inherits Glass {
     popup: true;
     hole-key: "user-menu";
@@ -820,44 +861,7 @@ export component UserMenu inherits Glass {
         }
         // their voice volume, for you only (0–200 %)
         if !AppState.user.is-me: Divider { }
-        if !AppState.user.is-me: VerticalLayout {
-            padding-left: 8px;
-            padding-right: 6px;
-            padding-top: 4px;
-            padding-bottom: 2px;
-            spacing: 2px;
-            HorizontalLayout {
-                Text {
-                    text: "Volume";
-                    color: Theme.text-muted;
-                    font-size: Theme.fs-xs;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: AppState.user.muted ? "muted" : round(AppState.user.volume * 100) + " %";
-                    color: AppState.user.muted ? Theme.danger : Theme.text-faint;
-                    font-size: Theme.fs-xs;
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                IconButton {
-                    icon: AppState.user.muted ? Icons.volume-x : Icons.volume;
-                    size: 26px;
-                    icon-size: 15px;
-                    active: AppState.user.muted;
-                    active-tint: Theme.danger;
-                    clicked => { AppState.toggle-user-mute(); }
-                }
-                FSlider {
-                    horizontal-stretch: 1;
-                    y: (parent.height - self.height) / 2;
-                    value: AppState.user.volume / 2;
-                    enabled: !AppState.user.muted;
-                    changed(v) => { AppState.set-user-volume(v * 2); }
-                }
-            }
-        }
+        if !AppState.user.is-me: PersonVolume { }
     }
 }
 
@@ -888,7 +892,8 @@ export component ContextMenu inherits Glass {
         }
         for item in AppState.ctx-menu-items: VerticalLayout {
             if item.label == "": Divider { }
-            if item.label != "": Rectangle {
+            if item.id == "person-volume": PersonVolume { }
+            if item.label != "" && item.id != "person-volume": Rectangle {
                 height: 30px;
                 border-radius: Theme.r-sm;
                 background: cta.has-hover ? (item.danger ? Theme.danger.with-alpha(0.16) : Theme.hover-strong) : transparent;

@@ -43,7 +43,7 @@ pub struct State {
     /// The rail's unread DMs, under Home: index into the profile's DMs.
     pub rail_dms: Vec<usize>,
     /// Whose profile is open.
-    user: String,
+    pub user: String,
     pub vim: Rc<RefCell<vim::Vim>>,
     /// Theme values the user set in Settings ("accent", "radius"…): these win over the theme
     /// and are saved; the rest come from the theme (and its file, live).
@@ -923,7 +923,7 @@ fn hash(s: &str) -> usize {
     s.bytes().fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize)
 }
 
-fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
+pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
     let s = st(ui);
     let is_me = name == mock::ME || name == s.get_me_name().as_str();
     let protocol = s.get_server_protocol().to_string();

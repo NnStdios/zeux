@@ -464,6 +464,17 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             if what == "dm" {
                 items.push(divider());
                 items.push(item("profile", "Profile"));
+                // their volume, as in their own menu: the menu draws this line as its slider,
+                // which sets the person in AppState.user
+                if !title.is_empty() {
+                    let u = features::profile_for(app, ui, &title);
+                    if !u.is_me {
+                        app.x.user = title.clone();
+                        s.set_user(u);
+                        items.push(divider());
+                        items.push(item("person-volume", "Volume"));
+                    }
+                }
             }
             if !link.is_empty() {
                 items.push(divider());
