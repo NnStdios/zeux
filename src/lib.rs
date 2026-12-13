@@ -1218,7 +1218,7 @@ pub fn run(launch: Launch) {
         slint::CloseRequestResponse::HideWindow
     });
 
-    // Start view, for screenshots/demos: ZEUX_VIEW=home|mumble|discord|settings|accounts|plugins|stream|picker|emoji|gif|switcher|add|work|voice
+    // Start view, for screenshots/demos: ZEUX_VIEW=home|matrix,server=0,channel=1|mumble|discord|settings|accounts|plugins|stream|picker|emoji|gif|switcher|add|work|voice
     // the keyboard starts in the message box (once the panes exist and are drawn)
     {
         let weak = ui.as_weak();
@@ -1637,6 +1637,18 @@ fn apply_start_view(view: &str) {
                     theme::apply(ui, &spec);
                     s.set_active_preset(i as i32);
                     material::apply(ui.window(), ui.global::<Theme>().get_translucent(), false);
+                }
+                // server=N, channel=N: the server and channel at those places in the open
+                // workspace (for screenshots of a chat)
+                p if p.starts_with("server=") => {
+                    if let Ok(i) = p[7..].parse() {
+                        select_server(app, ui, i);
+                    }
+                }
+                p if p.starts_with("channel=") => {
+                    if let Ok(i) = p[8..].parse() {
+                        select_channel(app, ui, i);
+                    }
                 }
                 "opaque" => {
                     ui.global::<Theme>().set_translucent(false);
