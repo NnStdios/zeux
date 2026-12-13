@@ -1462,12 +1462,12 @@ component AppearancePage inherits VerticalLayout {
                 Divider { }
                 SettingRow {
                     title: "Scroll speed";
-                    desc: "How far a step of the wheel or touchpad moves the chat.";
-                    off-default: abs(AppState.scroll-speed - 2) > 0.01;
-                    reset => { AppState.scroll-speed = 2; AppState.caret-changed(); }
+                    desc: "How far a notch of the wheel moves the chat, times what the desktop is set to (\{AppState.wheel-lines} lines here).";
+                    off-default: abs(AppState.scroll-speed - 1) > 0.01;
+                    reset => { AppState.scroll-speed = 1; AppState.caret-changed(); }
                     NumSlider {
                         value: AppState.scroll-speed;
-                        soft-min: 0.5; soft-max: 4; hard-min: 0.5; hard-max: 6; step: 0.25; decimals: 2; unit: "×";
+                        soft-min: 0.25; soft-max: 3; hard-min: 0.25; hard-max: 4; step: 0.25; decimals: 2; unit: "×";
                         changed(v) => { AppState.scroll-speed = v; AppState.caret-changed(); }
                     }
                 }

@@ -972,8 +972,10 @@ export global AppState {
     in-out property <float> restore-from-bottom;
     // video and audio links (YouTube…) play in the player, not the browser
     in-out property <bool> player-links;
-    // a wheel step in the chat, times Slint's own (1: Slint scrolls it)
-    in-out property <float> scroll-speed: 2;
+    // a wheel notch in the chat: the desktop's lines per notch (wheel-lines, src/wheel.rs) of
+    // 60 px each, times this; a touchpad's pixels times this, twice
+    in-out property <float> scroll-speed: 1;
+    in-out property <float> wheel-lines: 3;
     // the bundled Tachytome (clip cutting) and its version
     in-out property <bool> mpv-tachytome: true;
     in-out property <string> tachytome-version;

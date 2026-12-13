@@ -1463,17 +1463,22 @@ export component ChatPanel inherits Glass {
         running: root.glide-left != 0px;
         triggered => {
             let lowest = min(0px, list.visible-height - list.content-height);
-            let step = abs(root.glide-left) < 1px ? root.glide-left : root.glide-left * 0.3;
+            // about a quarter of a second to settle, easing out
+            let step = abs(root.glide-left) < 1px ? root.glide-left : root.glide-left * 0.2;
             let to = max(lowest, min(0px, list.content-y + step));
-            // stopped by an end: nothing more to go
-            root.glide-left = to == list.content-y + step ? root.glide-left - step : 0px;
+            // stopped by an end: nothing more to go (not an exact comparison: the sums come
+            // out a hair apart, and an exact one stopped every glide after its first step)
+            root.glide-left = abs(to - (list.content-y + step)) < 0.5px ? root.glide-left - step : 0px;
             list.content-y = to;
             root.by-hand();
         }
     }
-    // the wheel, faster than Slint's own (AppState.scroll-speed times it), gliding
+    // The wheel, gliding. Slint gives a mouse's notch as 60 px (a line): the desktop's lines
+    // per notch of those (AppState.wheel-lines). A touchpad's or a smooth wheel's pixels (not
+    // whole lines) move it twice their distance. Both times the Scroll speed setting.
     function wheel(d: length) -> bool {
-        root.glide(d * AppState.scroll-speed);
+        let notch = abs(Math.mod(d / 1px, 60)) < 0.01;
+        root.glide(d * AppState.scroll-speed * (notch ? AppState.wheel-lines : 2));
         return true;
     }
     function fit-list() {
@@ -2156,6 +2161,12 @@ export component ChatPanel inherits Glass {
                                                 return accept;
                                             }
                                         }
+                                    }
+                                    // PgUp / PgDn scroll the chat, as in other chat apps (with Vim
+                                    // on, its keymap sends them there)
+                                    if (!AppState.vim-enabled && (e.text == Key.PageUp || e.text == Key.PageDown)) {
+                                        root.timeline-action(e.text == Key.PageUp ? "page-up" : "page-down");
+                                        return accept;
                                     }
                                     if (!AppState.vim-enabled) {
                                         // Enter sends, Shift+Enter is a new line

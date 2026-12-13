@@ -204,7 +204,7 @@ pub struct Prefs {
     pub player_in_chat: bool,
     /// Video and audio links (YouTube and the like) play in the player.
     pub player_links: bool,
-    /// How far a wheel step scrolls the chat, times Slint's own (1: Slint's).
+    /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
     pub scroll_speed: f32,
     /// Desktop notifications, per kind of account, and sounds.
     pub notify_matrix: bool,
@@ -250,7 +250,7 @@ impl Default for Prefs {
             mpv_config_dir: String::new(),
             mpv_tachytome: true,
             player_in_chat: true,
-            scroll_speed: 2.0,
+            scroll_speed: 1.0,
             player_links: false,
             notify_matrix: true,
             notify_mumble: true,
@@ -385,7 +385,7 @@ impl Prefs {
             put("mpv_config_dir", self.mpv_config_dir.clone());
             put("mpv_tachytome", self.mpv_tachytome.to_string());
             put("player_in_chat", self.player_in_chat.to_string());
-            put("scroll_speed", self.scroll_speed.to_string());
+            put("wheel_speed", self.scroll_speed.to_string());
             put("player_links", self.player_links.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
@@ -613,9 +613,11 @@ impl Prefs {
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_discord" => self.notify_discord = b,
                 "notify_sounds" => self.notify_sounds = b,
-                "scroll_speed" => {
+                // "scroll_speed" (times Slint's 60 px) is left behind: a notch is the desktop's
+                // lines now, and the old 2 would have been twice that
+                "wheel_speed" => {
                     if let Some(x) = f {
-                        self.scroll_speed = x.clamp(0.5, 6.0);
+                        self.scroll_speed = x.clamp(0.25, 4.0);
                     }
                 }
                 "caret.smooth" => c.smooth = b,

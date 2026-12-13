@@ -1744,6 +1744,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_mpv_tachytome(p.mpv_tachytome);
         s.set_player_in_chat(p.player_in_chat);
         s.set_scroll_speed(p.scroll_speed);
+        s.set_wheel_lines(crate::wheel::lines());
         s.set_player_links(p.player_links);
         s.set_notify_matrix(p.notify_matrix);
         s.set_notify_mumble(p.notify_mumble);

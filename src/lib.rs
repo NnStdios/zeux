@@ -29,6 +29,7 @@ mod palette;
 mod theme;
 mod vim;
 mod vimre;
+mod wheel;
 
 pub use launch::Launch;
 
