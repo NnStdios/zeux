@@ -80,6 +80,11 @@ pub fn tok_from_key(key: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Tok
             }
         }
         _ if (0xf700..=0xf8ff).contains(&(c as u32)) => return None,
+        // Shift, Control, Alt, AltGr, Caps Lock, the right-hand ones and Meta pressed on their
+        // own: Slint's codes for them are 0x10 … 0x18, which the line below took for Ctrl+P …
+        // Ctrl+X while Ctrl was held. Pressing Ctrl gave Ctrl+Q (insert the next key as it is),
+        // so the Backspace of Ctrl+Backspace and the V of Ctrl+V went in as nothing.
+        '\u{10}'..='\u{18}' => return None,
         _ if ctrl && (1..=26).contains(&(c as u32)) => Tok::Ctrl((b'a' + c as u8 - 1) as char),
         _ if c.is_control() => return None,
         _ if ctrl => Tok::Ctrl(c.to_ascii_lowercase()),
@@ -4240,6 +4245,29 @@ mod tests {
         assert!(o.handled);
         let o = v.key(&o.text, "\t", 1, 1, false, false, false);
         assert_eq!(o.text, "a\tb");
+    }
+
+    #[test]
+    fn pressing_ctrl_itself_does_nothing() {
+        // the text field hears Ctrl (and Shift, Alt…) go down on their own first, with the
+        // Ctrl modifier already set: that was Ctrl+Q, and ate the key after it
+        let clip = std::rc::Rc::new(std::cell::RefCell::new(String::from("XY")));
+        let mut v = Vim::default();
+        let c2 = clip.clone();
+        v.clipboard = Some(Box::new(move || Some(c2.borrow().clone())));
+        for m in ["\u{10}", "\u{11}", "\u{12}", "\u{16}", "\u{17}"] {
+            let o = v.key("ab", m, 1, 1, true, false, false);
+            assert!(!o.handled, "{m:?}");
+        }
+        let o = v.key("ab", "\u{11}", 1, 1, true, false, false);
+        assert!(!o.handled);
+        let o = v.key("ab", "v", 1, 1, true, false, false);
+        assert_eq!((o.text.as_str(), o.cursor), ("aXYb", 3));
+        // Ctrl+Backspace: the text field's own, a word back, the first time
+        let o = v.key("hello world", "\u{11}", 11, 11, true, false, false);
+        assert!(!o.handled);
+        let o = v.key("hello world", "\u{8}", 11, 11, true, false, false);
+        assert!(!o.handled && o.mode == Mode::Insert);
     }
 
     #[test]
