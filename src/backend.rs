@@ -9,7 +9,7 @@
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
-use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, MediaKind, MsgKind};
+use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind};
 
 /// Separates the account id from the server id in `Server.id`.
 pub const SEP: char = '\u{1f}';
@@ -982,13 +982,19 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 };
                 s.set_login_error(format!("{name}: {error}").into());
                 with_net(|n| n.switch_on_login = false);
+                if protocol == "discord" {
+                    discord_login_done(&s);
+                }
             }
-            // Discord's QR code steps: the add-account dialog shows them (not yet)
-            Event::LoginProgress { .. } => {}
+            // Discord's QR code steps, for the add-account dialog
+            Event::LoginProgress { account, step, .. } => discord_login_step(&st(ui), account, step),
             Event::LoggedIn { account } => {
                 let s = st(ui);
                 s.set_login_busy(false);
                 s.set_login_error("".into());
+                if account.starts_with("discord/") {
+                    discord_login_done(&s);
+                }
                 // a new Mumble identity: on to adding a server to it
                 let mumble = account
                     .starts_with("mumble/")
@@ -3478,10 +3484,20 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
             LoginRequest::Mumble { host, port, user: user.to_string(), password: password.to_string(), cert: extra.to_string(), cert_password: String::new() }
         }
         // a token pasted from the user's own signed-in client, else the QR code
-        "discord" => match password.trim() {
-            "" => LoginRequest::DiscordQr,
-            token => LoginRequest::DiscordToken { token: core::Secret(token.to_string()) },
-        },
+        "discord" => {
+            s.set_discord_step("waiting".into());
+            DISCORD_CANCEL.set(false);
+            match password.trim() {
+                "" => {
+                    s.set_discord_text("Connecting to Discord…".into());
+                    LoginRequest::DiscordQr
+                }
+                token => {
+                    s.set_discord_text("Checking the token…".into());
+                    LoginRequest::DiscordToken { token: core::Secret(token.to_string()) }
+                }
+            }
+        }
         _ => return,
     };
     if NET.with(|n| n.borrow().is_none()) {
@@ -3492,6 +3508,86 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
     s.set_login_busy(true);
     with_net(|n| n.switch_on_login = true);
     send(Command::Login(req));
+}
+
+thread_local! {
+    /// The add-account dialog closed before Discord's sign-in said which account it is: stop
+    /// it as soon as it does.
+    static DISCORD_CANCEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A step of Discord's QR sign-in: into the add-account dialog.
+fn discord_login_step(s: &AppState, account: String, step: LoginStep) {
+    if DISCORD_CANCEL.replace(false) {
+        send(Command::Account { account, cmd: AccountCommand::Logout });
+        return;
+    }
+    s.set_discord_login_account(account.into());
+    match step {
+        LoginStep::Waiting(text) => {
+            s.set_discord_step("waiting".into());
+            s.set_discord_text(text.into());
+        }
+        LoginStep::Qr(url) => {
+            s.set_discord_qr(qr_image(&url));
+            s.set_discord_step("qr".into());
+            s.set_discord_text("".into());
+        }
+        LoginStep::Scanned { name, .. } => {
+            s.set_discord_step("scanned".into());
+            s.set_discord_text(format!("Scanned as {name}. Confirm the sign-in in the Discord app on your phone.").into());
+        }
+    }
+}
+
+fn discord_login_done(s: &AppState) {
+    DISCORD_CANCEL.set(false);
+    s.set_discord_login_account("".into());
+    s.set_discord_step("".into());
+    s.set_discord_text("".into());
+    s.set_discord_qr(slint::Image::default());
+}
+
+/// The add-account dialog closed: a Discord sign-in in progress stops (its QR code is no
+/// good any more).
+pub fn cancel_login() {
+    let ui = ui();
+    let s = st(&ui);
+    if s.get_discord_step().is_empty() {
+        return;
+    }
+    let account = s.get_discord_login_account().to_string();
+    if account.is_empty() {
+        DISCORD_CANCEL.set(true);
+    } else {
+        send(Command::Account { account, cmd: AccountCommand::Logout });
+    }
+    s.set_login_busy(false);
+    with_net(|n| n.switch_on_login = false);
+    s.set_discord_login_account("".into());
+    s.set_discord_step("".into());
+    s.set_discord_text("".into());
+    s.set_discord_qr(slint::Image::default());
+}
+
+/// `text` as a QR code, black on white with a quiet zone, a few pixels a module (the dialog
+/// scales it without smoothing).
+fn qr_image(text: &str) -> slint::Image {
+    let Ok(qr) = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium) else { return slint::Image::default() };
+    const BORDER: i32 = 3;
+    const SCALE: u32 = 4;
+    let modules = (qr.size() + 2 * BORDER) as u32;
+    let side = modules * SCALE;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(side, side);
+    let px = buf.make_mut_slice();
+    for y in 0..side {
+        for x in 0..side {
+            let dark = qr.get_module((x / SCALE) as i32 - BORDER, (y / SCALE) as i32 - BORDER);
+            let v = if dark { 0 } else { 255 };
+            px[(y * side + x) as usize] = slint::Rgba8Pixel { r: v, g: v, b: v, a: 255 };
+        }
+    }
+    slint::Image::from_rgba8(buf)
 }
 
 /// `@name:server` or `name:server` → `server`; anything else → "".
@@ -3888,6 +3984,16 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
         "addaccount" => {
             s.set_add_account_protocol(if v.is_empty() { "matrix".into() } else { v.into() });
             s.set_show_add_account(true);
+        }
+        // Discord's sign-in dialog at a step, offline: `fake-discord:qr` or `fake-discord:scanned`
+        "fake-discord" => {
+            s.set_add_account_protocol("discord".into());
+            s.set_show_add_account(true);
+            let step = match v {
+                "scanned" => LoginStep::Scanned { name: "tester".into(), avatar: String::new() },
+                _ => LoginStep::Qr("https://discord.com/ra/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE".into()),
+            };
+            discord_login_step(&s, String::new(), step);
         }
         "action" => {
             let (a, t) = v.split_once('=').unwrap_or((v, ""));

@@ -2168,6 +2168,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_connect_account(|p, server, user, password, extra| backend::connect(&p, &server, &user, &password, &extra));
     s.on_login_protocol(|p| backend::login_protocol(&p));
+    s.on_cancel_login(|| backend::cancel_login());
     s.on_add_mumble_server(|server, password| backend::add_mumble_server(&server, &password));
     s.on_server_link(|what| {
         with_app(|app, ui| {

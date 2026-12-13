@@ -441,7 +441,7 @@ component AccountsPage inherits VerticalLayout {
         }
         HorizontalLayout {
             spacing: 8px;
-            for pr in AppState.demo ? ["matrix", "mumble", "discord"] : ["matrix", "mumble"]: Button {
+            for pr in ["matrix", "mumble", "discord"]: Button {
                 text: "+ " + Theme.proto-name(pr);
                 kind: "secondary";
                 height: 30px;
