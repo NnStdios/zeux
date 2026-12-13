@@ -678,6 +678,19 @@ pub fn watch_presence() -> tokio::sync::watch::Receiver<Presence> {
     presence_tx().subscribe()
 }
 
+/// How loud each person is for you (0..2, 1 = as sent; muted: 0), by the name voice shows
+/// them under. Set by the app whenever one changes; voice adapters read it as audio comes in.
+static VOLUMES: std::sync::RwLock<Option<std::collections::HashMap<String, f32>>> = std::sync::RwLock::new(None);
+
+pub fn set_person_volumes(v: std::collections::HashMap<String, f32>) {
+    *VOLUMES.write().unwrap_or_else(|e| e.into_inner()) = Some(v);
+}
+
+/// Someone's volume for you (1 unless it was changed).
+pub fn person_volume(name: &str) -> f32 {
+    VOLUMES.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(name).copied()).unwrap_or(1.0)
+}
+
 /// What an adapter gets to run one account.
 #[derive(Clone)]
 pub struct Ctx {

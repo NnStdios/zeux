@@ -1077,6 +1077,8 @@ fn update_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)
     let name = app.x.user.clone();
     f(app.x.people.entry(name.clone()).or_default());
     let pp = app.x.people[&name].clone();
+    // what voice plays them at (it reads these as their audio comes in)
+    zeux_core::set_person_volumes(app.x.people.iter().map(|(n, p)| (n.clone(), if p.muted { 0.0 } else { p.volume })).collect());
     let s = st(ui);
     let mut u = s.get_user();
     u.volume = pp.volume;

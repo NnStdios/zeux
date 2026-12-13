@@ -1496,6 +1496,11 @@ async fn session(
                     rt.report(ctx, String::new());
                 }
                 if let Some(e) = &rt.engine {
+                    // each person's volume for you (set in their menu), by the name they're
+                    // shown under
+                    for (session, u) in &world.lock().unwrap().users {
+                        e.set_gain(*session, zeux_core::person_volume(&u.name));
+                    }
                     let mut users: Vec<String> = e.speaking().iter().map(|s| format!("{key}/{s}")).collect();
                     users.sort();
                     let now = (users, e.talking());

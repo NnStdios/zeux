@@ -177,6 +177,8 @@ struct Shared {
     out_rate: AtomicU32,
     settings: Mutex<Settings>,
     speakers: Mutex<HashMap<u32, Speaker>>,
+    /// How loud each speaker is for you (missing: 1), applied as their audio comes in.
+    gains: Mutex<HashMap<u32, f32>>,
     stop: AtomicBool,
 }
 
@@ -210,6 +212,7 @@ impl Engine {
             out_rate: AtomicU32::new(RATE),
             settings: Mutex::new(settings),
             speakers: Mutex::new(HashMap::new()),
+            gains: Mutex::new(HashMap::new()),
             stop: AtomicBool::new(false),
         });
         let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
@@ -268,6 +271,7 @@ impl Engine {
             return;
         }
         let out_rate = self.shared.out_rate.load(Ordering::Relaxed);
+        let gain = self.shared.gains.lock().unwrap().get(&speaker).copied().unwrap_or(1.0);
         let mut sp = self.shared.speakers.lock().unwrap();
         let s = match sp.entry(speaker) {
             std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
@@ -294,7 +298,7 @@ impl Engine {
         s.next_seq = Some(seq + n);
         let mut out = Vec::with_capacity(pcm.len() * out_rate as usize / RATE as usize + 2);
         s.rs.run(&pcm, &mut out);
-        s.buf.extend(out);
+        s.buf.extend(out.into_iter().map(|x| x * gain));
         // no more than 300 ms behind
         let cap = out_rate as usize * 3 / 10;
         while s.buf.len() > cap {
@@ -317,6 +321,18 @@ impl Engine {
 
     pub fn forget(&self, speaker: u32) {
         self.shared.speakers.lock().unwrap().remove(&speaker);
+        self.shared.gains.lock().unwrap().remove(&speaker);
+    }
+
+    /// How loud `speaker` is for you from now on: 0 silences them, 1 is as sent, up to 2.
+    pub fn set_gain(&self, speaker: u32, gain: f32) {
+        let g = gain.clamp(0.0, 2.0);
+        let mut gains = self.shared.gains.lock().unwrap();
+        if (g - 1.0).abs() < f32::EPSILON {
+            gains.remove(&speaker);
+        } else {
+            gains.insert(speaker, g);
+        }
     }
 }
 
