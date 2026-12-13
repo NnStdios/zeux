@@ -85,6 +85,25 @@ pub enum Incoming {
     Nothing,
 }
 
+/// Why a connection couldn't be made.
+#[derive(Debug, PartialEq)]
+pub enum ConnectError {
+    /// Refused with an HTTP 4xx before the WebSocket opened (Cloudflare's block page, a rate
+    /// limit): trying again on our own would look like a bot, so the account stops.
+    Refused(u16),
+    /// No connection (network, timeout, a broken handshake): tried again later.
+    Failed(String),
+}
+
+impl std::fmt::Display for ConnectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConnectError::Refused(code) => write!(f, "refused (HTTP {code})"),
+            ConnectError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
 /// How a connection ended and what to do next.
 #[derive(Debug, PartialEq)]
 pub enum Ended {
@@ -141,7 +160,7 @@ impl Gateway {
 
     /// Opens the WebSocket (to `resume_gateway_url` when resuming), with the headers Chromium
     /// sends for a page's WebSocket.
-    pub async fn connect(&mut self, client: &wreq::Client, p: &Profile, resume: bool) -> Result<(), String> {
+    pub async fn connect(&mut self, client: &wreq::Client, p: &Profile, resume: bool) -> Result<(), ConnectError> {
         self.drop_connection();
         let url = match (&self.resume_url, resume) {
             (Some(u), true) => format!("{}/?v=9&encoding=json&compress=zlib-stream", u.trim_end_matches('/')),
@@ -149,7 +168,7 @@ impl Gateway {
         };
         // only Discord's gateways
         if !url.starts_with("wss://") || !host_of(&url).is_some_and(|h| h == "discord.gg" || h.ends_with(".discord.gg")) {
-            return Err("an unexpected gateway address".into());
+            return Err(ConnectError::Failed("an unexpected gateway address".into()));
         }
         let req = client
             .websocket(&url)
@@ -159,7 +178,12 @@ impl Gateway {
             .header("origin", ORIGIN)
             .header("accept-encoding", "gzip, deflate, br, zstd")
             .header("accept-language", p.host.locale.clone());
-        let ws = req.send().await.map_err(|e| crate::rest::short_error(&e))?.into_websocket().await.map_err(|e| crate::rest::short_error(&e))?;
+        let resp = req.send().await.map_err(|e| ConnectError::Failed(crate::rest::short_error(&e)))?;
+        let status = resp.status().as_u16();
+        if (400..500).contains(&status) {
+            return Err(ConnectError::Refused(status));
+        }
+        let ws = resp.into_websocket().await.map_err(|e| ConnectError::Failed(crate::rest::short_error(&e)))?;
         self.ws = Some(ws);
         self.inflate = Inflater::default();
         self.acked = true;

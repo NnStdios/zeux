@@ -8,7 +8,7 @@
 //! comes after Gate B.
 
 use crate::cdn;
-use crate::gateway::{Ended, Gateway, Incoming, after_close, subscribe};
+use crate::gateway::{ConnectError, Ended, Gateway, Incoming, after_close, subscribe};
 use crate::model::{self, READ_MESSAGE_HISTORY, State, Timeline, days_since_epoch};
 use crate::profile::ORIGIN;
 use crate::rest::{Rest, RestError, jitter_ms};
@@ -94,6 +94,14 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
         o.status(Status::Connecting);
         match o.gw.connect(o.rest.client(), o.rest.profile(), resume).await {
             Ok(()) => o.log.gateway(if resume { "connect (resume)" } else { "connect" }),
+            Err(ConnectError::Refused(code)) => {
+                o.log.gateway(&format!("connect refused: HTTP {code}; not trying again"));
+                o.status(Status::Offline(format!(
+                    "Discord's network refused the connection (HTTP {code}). Zeux stopped trying so it doesn't look like a bot; restart Zeux to try once more."
+                )));
+                o.stopped(&mut rx).await;
+                return;
+            }
             Err(e) => {
                 o.log.gateway(&format!("connect failed: {e}"));
                 failures += 1;
