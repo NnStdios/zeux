@@ -70,6 +70,12 @@ pub struct ThemeSpec {
     pub font: Option<String>,
     pub font_size: Option<f32>,
     pub mono_font: Option<String>,
+    /// kosm's way: black, white and the wheel's hues (`red` … `pink`); every key above that
+    /// is left out is worked out from them (src/palette.rs).
+    pub palette: Option<std::collections::HashMap<String, String>>,
+    /// What the palette's colors mean: `accent`, `secondary`, `tertiary`, `background`,
+    /// `foreground`, `error`, `warning`, `success`, `idle`, each a palette name or a color.
+    pub roles: Option<std::collections::HashMap<String, String>>,
 }
 
 pub fn hex(s: &str) -> Option<Color> {
@@ -114,6 +120,23 @@ pub fn builtin() -> Vec<ThemeSpec> {
             text_faint = "#959cab"
             accent = "#6cc4f0"
             accent_2 = "#9a8cff""##),
+        // kosm's Krystallos: the sea of glass, its palette with the blue as the accent
+        t(r##"name = "Krystallos"
+            window_alpha = 0.5
+            [palette]
+            black = "#041c26"
+            white = "#a3c5cc"
+            red = "#993d48"
+            orange = "#995b2e"
+            yellow = "#7a993d"
+            green = "#3d9960"
+            cyan = "#2e9990"
+            blue = "#2e8799"
+            purple = "#4d7399"
+            magenta = "#845c99"
+            [roles]
+            accent = "blue"
+            secondary = "cyan""##),
         t(r##"name = "Glacier Glass"
             bg = "#080a12"
             popup_alpha = 0.55
@@ -324,6 +347,9 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
 
 /// Preview card for the theme picker.
 pub fn preview(spec: &ThemeSpec) -> ThemePreset {
+    let mut spec = spec.clone();
+    crate::palette::fill(&mut spec);
+    let spec = &spec;
     let base = &builtin()[0];
     let get = |a: &Option<String>, b: &Option<String>, d: &str| h(a.as_deref().or(b.as_deref()).unwrap_or(d));
     let aurora = spec.aurora.clone().or(base.aurora.clone()).unwrap_or_default();
@@ -354,6 +380,9 @@ fn panel(spec: &ThemeSpec, dark: bool, dark_alpha: f32) -> (Color, f32) {
 
 /// Applies a theme to the global Theme. Missing fields fall back to the dark/light defaults.
 pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
+    let mut spec = spec.clone();
+    crate::palette::fill(&mut spec);
+    let spec = &spec;
     let t = ui.global::<Theme>();
     let dark = spec.dark.unwrap_or(true);
     let pick = |v: &Option<String>, d_dark: &str, d_light: &str| h(v.as_deref().unwrap_or(if dark { d_dark } else { d_light }));

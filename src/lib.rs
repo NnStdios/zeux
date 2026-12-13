@@ -25,6 +25,7 @@ mod recent;
 mod rich;
 mod splash;
 mod sysfont;
+mod palette;
 mod theme;
 mod vim;
 mod vimre;

@@ -55,6 +55,46 @@ Things you set in Settings (accent, font, size, radius, corner shape, panel colo
 style, tint and blur) override
 the theme. Picking a theme in the list clears those overrides.
 
+## From a palette (as kosm does it)
+
+Instead of every color, a theme can give a palette: `black`, `white` and any of the 12 hues
+of a color wheel, 30° apart: `red`, `orange`, `yellow`, `lime`, `green`, `teal`, `cyan`,
+`sky`, `blue`, `purple`, `magenta`, `pink`. Hues left out are mixed from their neighbours.
+`[roles]` says what the colors mean; each is a palette name or a color of its own:
+
+| Role | Default | Becomes |
+|---|---|---|
+| `background` | `black` (`white` in a light theme) | `bg`; `popup` and the panels are steps lighter (darker in light) |
+| `foreground` | `white` (`black`) | `text`; `text_muted`, `text_faint` are it, quieter |
+| `accent` | `cyan` | `accent`, and the first aurora color |
+| `secondary` | `blue` | `accent_2`, the third aurora color |
+| `tertiary` | `magenta` | the second aurora color |
+| `error`, `warning`, `success`, `idle` | `red`, `yellow`, `green`, `orange` | `danger`, `warning`, `success`, `idle` |
+
+Any key you set yourself wins over what the palette gives it. `dark` follows the background
+when left out. The built-in Krystallos is one:
+
+```toml
+name = "Krystallos"
+window_alpha = 0.5
+
+[palette]
+black = "#041c26"
+white = "#a3c5cc"
+red = "#993d48"
+yellow = "#7a993d"
+green = "#3d9960"
+cyan = "#2e9990"
+blue = "#2e8799"
+magenta = "#845c99"
+
+[roles]
+accent = "blue"
+secondary = "cyan"
+```
+
+The tables come last in the file: in TOML every key after `[palette]` belongs to it.
+
 ## Example
 
 ```toml
