@@ -199,8 +199,11 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     let social = st(ui).get_server_protocol().as_str() != "mumble";
     let mut v = Vec::new();
     if social && !m.pending {
-        v.push(item("msg:reply", "Reply"));
         v.push(item("msg:react", "Add reaction…"));
+        if m.own && backend::real_chat(app) && !m.system && m.media_kind.is_empty() {
+            v.push(MenuItem { hint: "E".into(), ..item("msg:edit", "Edit message") });
+        }
+        v.push(MenuItem { hint: "R".into(), ..item("msg:reply", "Reply") });
         v.push(divider());
     }
     if !m.text.is_empty() {
@@ -566,6 +569,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
     let Some(m) = app.messages.row_data(mi) else { return };
     match what {
         "reply" => crate::reply_to(app, ui, mi),
+        "edit" => crate::start_edit(app, ui, mi),
         "react" => {
             // the picker opens where the menu was
             s.set_react_x(s.get_ctx_menu_x() + 340.0);

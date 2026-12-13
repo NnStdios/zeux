@@ -885,6 +885,12 @@ component MessageRow inherits Rectangle {
                     icon-size: 16px;
                     clicked => { AppState.reply(root.index); }
                 }
+                if root.social && m.own && !m.pending && m.media-kind == "": IconButton {
+                    icon: Icons.edit;
+                    size: 30px;
+                    icon-size: 15px;
+                    clicked => { AppState.edit-message(root.index); }
+                }
                 IconButton {
                     icon: Icons.more;
                     size: 30px;
@@ -1959,6 +1965,8 @@ export component ChatPanel inherits Rectangle {
                         AppState.chat-search-step(-1);
                     } else if (e.text == "r") {
                         AppState.reply(AppState.cursor-msg);
+                    } else if (e.text == "e") {
+                        AppState.edit-message(AppState.cursor-msg);
                     } else if (e.text == "y") {
                         AppState.message-copy(AppState.cursor-msg);
                     } else if (e.text == "o") {
@@ -2218,7 +2226,40 @@ export component ChatPanel inherits Rectangle {
                             }
                         }
                     }
-                    if AppState.reply-to != "": HorizontalLayout {
+                    if AppState.editing: HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 8px;
+                        padding-top: 6px;
+                        spacing: 8px;
+                        height: 30px;
+                        Image {
+                            source: Icons.edit;
+                            width: 14px;
+                            height: 14px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.accent;
+                        }
+                        Text {
+                            text: "Editing message";
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: AppState.vim-enabled ? "Enter to save" : "Enter to save · Esc to cancel";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        IconButton {
+                            icon: Icons.x;
+                            size: 22px;
+                            icon-size: 14px;
+                            clicked => { AppState.cancel-edit(); }
+                        }
+                    }
+                    if AppState.reply-to != "" && !AppState.editing: HorizontalLayout {
                         padding-left: 14px;
                         padding-right: 8px;
                         padding-top: 6px;
@@ -2369,6 +2410,15 @@ export component ChatPanel inherits Rectangle {
                                     // a menu or dialog over the app: Esc closes it, not vim's mode
                                     if (e.text == Key.Escape && AppState.overlay) {
                                         return reject;
+                                    }
+                                    // editing a message: Esc stops (with vim, the × does)
+                                    if (!AppState.vim-enabled && AppState.editing && e.text == Key.Escape) {
+                                        AppState.cancel-edit();
+                                        return accept;
+                                    }
+                                    // ↑ in an empty box: edit your last message
+                                    if (!AppState.vim-enabled && e.text == Key.UpArrow && self.text == "" && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && AppState.edit-last()) {
+                                        return accept;
                                     }
                                     // PgUp / PgDn scroll the chat, as in other chat apps (with Vim
                                     // on, its keymap sends them there)

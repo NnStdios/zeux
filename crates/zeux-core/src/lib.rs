@@ -441,6 +441,8 @@ pub enum AccountCommand {
     React { room: String, event: String, key: String },
     /// Delete a message (yours, or anyone's where you moderate).
     Redact { room: String, event: String },
+    /// Change the text of one of your messages.
+    Edit { room: String, event: String, text: String },
     LoadOlder { room: String },
     /// Mumble: move into a channel.
     Join { channel: String },

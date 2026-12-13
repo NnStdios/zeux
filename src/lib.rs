@@ -74,6 +74,8 @@ struct App {
     /// Reactions used last, newest first (src/recent.rs).
     recent_reactions: Vec<String>,
     reply: Option<(String, String)>,
+    /// One of your messages being edited in the box: its id, and the draft it stands in for.
+    editing: Option<(String, drafts::Draft)>,
     /// unsent text per chat (src/drafts.rs); the open chat's is in AppState.draft
     drafts: std::collections::BTreeMap<String, drafts::Draft>,
     chat_key: Option<String>,
@@ -179,6 +181,53 @@ pub(crate) fn reply_to(app: &mut App, ui: &AppWindow, mi: usize) {
     // straight to typing the answer, however the reply was picked (the message's menu, its
     // hover button, r on the timeline)
     features::pane_move(app, ui, "composer");
+}
+
+/// Edit message `mi` (one of yours) in the message box: its text goes in, and what was typed
+/// there waits until the edit is saved or dropped.
+pub(crate) fn start_edit(app: &mut App, ui: &AppWindow, mi: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    if !m.own || m.pending || m.system || !m.media_kind.is_empty() || !backend::real_chat(app) {
+        return;
+    }
+    let s = st(ui);
+    let saved = match app.editing.take() {
+        Some((_, d)) => d,
+        None => current_draft(app, ui),
+    };
+    app.editing = Some((m.id.to_string(), saved));
+    app.reply = None;
+    s.set_reply_to("".into());
+    s.set_editing(true);
+    put_draft(ui, &m.text);
+    features::pane_move(app, ui, "composer");
+}
+
+/// The edit is saved or dropped: what was typed before comes back.
+pub(crate) fn end_edit(app: &mut App, ui: &AppWindow) {
+    let Some((_, d)) = app.editing.take() else { return };
+    let s = st(ui);
+    s.set_editing(false);
+    put_draft(ui, &d.text);
+    s.set_reply_to(d.reply.as_ref().map(|r| r.0.clone()).unwrap_or_default().into());
+    app.reply = d.reply;
+}
+
+/// ↑ in an empty box: your last message (of the newest 50), if there's one to edit.
+fn edit_last(app: &mut App, ui: &AppWindow) -> bool {
+    let n = app.messages.row_count();
+    let mine = |i: usize| app.messages.row_data(i).is_some_and(|m| m.own && !m.pending && !m.system && m.media_kind.is_empty());
+    let Some(mi) = (n.saturating_sub(50)..n).rev().find(|&i| mine(i)) else { return false };
+    start_edit(app, ui, mi);
+    app.editing.is_some()
+}
+
+/// Puts `text` in the message box, the caret after it.
+fn put_draft(ui: &AppWindow, text: &str) {
+    let s = st(ui);
+    s.set_draft_cursor(text.len() as i32);
+    s.set_draft(text.into());
+    s.set_draft_epoch(s.get_draft_epoch() + 1);
 }
 
 /// A reaction was added: it goes first in the recent ones.
@@ -566,6 +615,8 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     if app.chat_key.as_deref() == Some(key.as_str()) {
         return;
     }
+    // an edit doesn't follow you to another chat: the draft it stood in for is kept
+    end_edit(app, ui);
     let s = st(ui);
     // the place in the chat being left, and the one in the chat coming (0: its bottom)
     let left = s.get_chat_from_bottom();
@@ -619,8 +670,14 @@ fn live_reply(app: &App, ui: &AppWindow) -> Option<(String, String)> {
 fn store_drafts(app: &mut App, ui: &AppWindow) {
     let mut all = app.drafts.clone();
     if let Some(k) = &app.chat_key {
-        let text = app.x.vim.try_borrow().ok().and_then(|v| v.text_behind_preview());
-        let d = drafts::Draft { text: text.unwrap_or_else(|| st(ui).get_draft().to_string()), reply: live_reply(app, ui) };
+        let d = match &app.editing {
+            // the box holds a message being edited: the draft is what waits behind it
+            Some((_, d)) => d.clone(),
+            None => {
+                let text = app.x.vim.try_borrow().ok().and_then(|v| v.text_behind_preview());
+                drafts::Draft { text: text.unwrap_or_else(|| st(ui).get_draft().to_string()), reply: live_reply(app, ui) }
+            }
+        };
         all.insert(k.clone(), d);
     }
     let text = drafts::to_text(&all);
@@ -992,6 +1049,7 @@ pub fn run(launch: Launch) {
         recent_emoji: vec![],
         recent_reactions: recent::load(),
         reply: None,
+        editing: None,
         drafts: drafts::load(),
         chat_key: None,
         drafts_written: String::new(),
@@ -1776,6 +1834,18 @@ fn wire_callbacks(win: &AppWindow) {
 
     s.on_send_message(|text| {
         let text = text.trim().to_string();
+        // an edit: saved if its text changed (emptied: it stays as it was)
+        let edited = with_app(|app, ui| {
+            let Some((id, _)) = app.editing.clone() else { return false };
+            if !text.is_empty() {
+                backend::edit(app, &id, &text);
+            }
+            end_edit(app, ui);
+            true
+        });
+        if edited {
+            return;
+        }
         if text.is_empty() && !with_app(|app, _| backend::has_pending(app)) {
             return;
         }
@@ -1865,6 +1935,9 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_reply(|mi| with_app(|app, ui| reply_to(app, ui, mi.max(0) as usize)));
+    s.on_edit_message(|mi| with_app(|app, ui| start_edit(app, ui, mi.max(0) as usize)));
+    s.on_edit_last(|| with_app(edit_last));
+    s.on_cancel_edit(|| with_app(end_edit));
 
     s.on_join_voice(|vi| {
         with_app(|app, ui| {

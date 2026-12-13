@@ -611,6 +611,8 @@ export global AppState {
     in-out property <int> draft-epoch;
     in-out property <int> draft-cursor;
     in-out property <string> reply-to;
+    // one of your messages is being edited in the message box (Enter saves it, Esc stops)
+    in-out property <bool> editing;
 
     // ---- voice ----
     in-out property <bool> in-voice;
@@ -748,6 +750,11 @@ export global AppState {
     callback toggle-reaction(int, int);
     callback quick-react(int, string);
     callback reply(int);
+    // edit message `i` (yours) in the message box; the last of yours (↑ in an empty box: true if
+    // there was one); stop editing, what was typed before back in the box
+    callback edit-message(int);
+    callback edit-last() -> bool;
+    callback cancel-edit();
     callback join-voice(int);
     callback leave-voice();
     callback toggle-mute();

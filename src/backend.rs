@@ -2988,6 +2988,15 @@ pub fn redact(app: &mut App, mi: usize) {
     account_cmd(&account, AccountCommand::Redact { room, event: m.id.to_string() });
 }
 
+/// Saves an edit of message `id` (yours) in the open chat, if its text changed.
+pub fn edit(app: &mut App, id: &str, text: &str) {
+    let Some((account, room)) = open_key(app) else { return };
+    let same = (0..app.messages.row_count()).filter_map(|i| app.messages.row_data(i)).any(|m| m.id.as_str() == id && m.text.trim() == text);
+    if !same {
+        account_cmd(&account, AccountCommand::Edit { room, event: id.to_string(), text: text.to_string() });
+    }
+}
+
 /// Whether the open chat is a real one (not the demo's).
 pub fn real_chat(app: &App) -> bool {
     open_key(app).is_some()

@@ -26,6 +26,7 @@ use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSet
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::store::RoomLoadSettings;
 use matrix_sdk::encryption::recovery::RecoveryState;
+use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::timeline::{
@@ -595,6 +596,17 @@ impl Account {
                 tokio::spawn(async move {
                     if let Err(e) = t.redact(&item, None).await {
                         ev.send(Event::Notice { account: id, text: format!("Couldn't delete the message: {e}") });
+                    }
+                });
+            }
+            AccountCommand::Edit { room, event, text } => {
+                let Some(t) = self.timeline_for(&room).await else { return };
+                let Some(item) = item_id(&event) else { return };
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let content = EditedContent::RoomMessage(RoomMessageEventContentWithoutRelation::text_markdown(&text));
+                    if let Err(e) = t.edit(&item, content).await {
+                        ev.send(Event::Notice { account: id, text: format!("Couldn't edit the message: {}", short_err(&e.to_string())) });
                     }
                 });
             }
