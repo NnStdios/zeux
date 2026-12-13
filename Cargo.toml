@@ -37,10 +37,12 @@ notify-rust = "=4.11.7"
 write-fonts = { version = "0.50", features = ["read"] }
 # Vim search patterns (src/vimre.rs); already in the tree.
 regex = "1"
-# The backend (docs/PLAN.md §10): protocol-neutral core, Matrix and Mumble adapters.
+# The backend (docs/PLAN.md §10): protocol-neutral core, Matrix, Mumble and Discord adapters.
 zeux-core = { path = "crates/zeux-core" }
 zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
+# Discord in low-risk mode (docs/PLAN.md §7.3).
+zeux-discord = { path = "crates/zeux-discord" }
 # Cloud share links in messages (Nextcloud, OpenCloud, ownCloud).
 zeux-cloud = { path = "crates/zeux-cloud" }
 # The voice engine, for its device list, microphone level (settings) and nothing else.
@@ -123,4 +125,6 @@ opt-level = 1
 [profile.fastrel.package.zeux-core]
 opt-level = 1
 [profile.fastrel.package.zeux-cloud]
+opt-level = 1
+[profile.fastrel.package.zeux-discord]
 opt-level = 1

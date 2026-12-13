@@ -298,6 +298,8 @@ pub enum Event {
     /// Signed out or its login failed: forget it.
     AccountGone(String),
     LoginFailed { protocol: &'static str, error: String },
+    /// A login that takes steps moved on (`account`: where to send its cancel).
+    LoginProgress { account: String, protocol: &'static str, step: LoginStep },
     /// Everything an account shows in the sidebar, replacing what it showed before.
     Servers { account: String, servers: Vec<ServerInfo>, dms: Vec<DmInfo> },
     /// The account's unanswered invitations, replacing the ones before.
@@ -443,6 +445,13 @@ pub enum LoginRequest {
     /// `cert`: a certificate to use (.p12 / .pfx / .pem), "" to make a new one. `host` ""
     /// makes only the identity; servers are added to it later (`AccountCommand::AddServer`).
     Mumble { host: String, port: u16, user: String, password: String, cert: String, cert_password: String },
+    /// Discord, signed in with the Discord mobile app: Zeux shows a QR code, the user scans it
+    /// and confirms on the phone (remote auth; the password never reaches Zeux). The account
+    /// reports each step with `Event::LoginProgress`, then `LoggedIn` or `LoginFailed`; to
+    /// cancel, send `AccountCommand::Logout` to the account those steps name.
+    DiscordQr,
+    /// Discord with a token the user copied from their own signed-in client (the fallback).
+    DiscordToken { token: Secret },
 }
 
 impl LoginRequest {
@@ -450,8 +459,31 @@ impl LoginRequest {
         match self {
             LoginRequest::Matrix { .. } => "matrix",
             LoginRequest::Mumble { .. } => "mumble",
+            LoginRequest::DiscordQr | LoginRequest::DiscordToken { .. } => "discord",
         }
     }
+}
+
+/// A string that must never reach a log: its `Debug` shows only that it is there.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() { "Secret(\"\")" } else { "Secret(***)" })
+    }
+}
+
+/// A step of a login that takes several (Discord's QR code), for its dialog.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoginStep {
+    /// Waiting on the server (connecting, or a fresh code after the last one ran out).
+    Waiting(String),
+    /// Show this address as a QR code for the phone to scan.
+    Qr(String),
+    /// Scanned on a phone signed in as this user; waiting for them to confirm there.
+    /// `avatar`: their picture's address ("" for none).
+    Scanned { name: String, avatar: String },
 }
 
 #[derive(Clone, Debug)]
@@ -869,6 +901,14 @@ mod tests {
         assert_eq!(ev.drain().len(), 2);
         ev.send(Event::AccountGone("c".into()));
         assert_eq!(n.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn secrets_stay_out_of_debug() {
+        let req = LoginRequest::DiscordToken { token: Secret("mfa.abc123".into()) };
+        let shown = format!("{req:?}");
+        assert!(!shown.contains("abc123"), "{shown}");
+        assert_eq!(req.protocol(), "discord");
     }
 
     #[test]

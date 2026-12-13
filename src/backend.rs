@@ -834,8 +834,8 @@ pub fn start(app: &mut App) {
         return;
     }
     let data = crate::prefs::config_dir();
-    let saved = data.as_ref().map(|d| core::saved_accounts(d, "matrix").len() + core::saved_accounts(d, "mumble").len()).unwrap_or(0);
-    let hub = core::Hub::start(data, vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector)], || {
+    let saved = data.as_ref().map(|d| ["matrix", "mumble", "discord"].iter().map(|p| core::saved_accounts(d, p).len()).sum::<usize>()).unwrap_or(0);
+    let hub = core::Hub::start(data, vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector), Box::new(zeux_discord::DiscordConnector)], || {
         let _ = slint::invoke_from_event_loop(pump);
     });
     NET.with(|n| {
@@ -975,9 +975,16 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::LoginFailed { protocol, error } => {
                 let s = st(ui);
                 s.set_login_busy(false);
-                s.set_login_error(format!("{}: {error}", if protocol == "matrix" { "Matrix" } else { "Mumble" }).into());
+                let name = match protocol {
+                    "matrix" => "Matrix",
+                    "mumble" => "Mumble",
+                    _ => "Discord",
+                };
+                s.set_login_error(format!("{name}: {error}").into());
                 with_net(|n| n.switch_on_login = false);
             }
+            // Discord's QR code steps: the add-account dialog shows them (not yet)
+            Event::LoginProgress { .. } => {}
             Event::LoggedIn { account } => {
                 let s = st(ui);
                 s.set_login_busy(false);
@@ -3470,6 +3477,11 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
             let (host, port) = if server.trim().is_empty() { (String::new(), 0) } else { split_host(server.trim()) };
             LoginRequest::Mumble { host, port, user: user.to_string(), password: password.to_string(), cert: extra.to_string(), cert_password: String::new() }
         }
+        // a token pasted from the user's own signed-in client, else the QR code
+        "discord" => match password.trim() {
+            "" => LoginRequest::DiscordQr,
+            token => LoginRequest::DiscordToken { token: core::Secret(token.to_string()) },
+        },
         _ => return,
     };
     if NET.with(|n| n.borrow().is_none()) {

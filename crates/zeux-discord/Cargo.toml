@@ -1,0 +1,21 @@
+[package]
+name = "zeux-discord"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: Discord in low-risk mode (behaves on the wire like the official desktop client)."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+zeux-core = { path = "../zeux-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+# What the official client reports about the machine; all already in the tree.
+sys-locale = "0.3"
+iana-time-zone = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry"] }

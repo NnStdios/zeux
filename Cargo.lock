@@ -10052,6 +10052,7 @@ dependencies = [
  "write-fonts",
  "zeux-cloud",
  "zeux-core",
+ "zeux-discord",
  "zeux-matrix",
  "zeux-mumble",
  "zeux-voice",
@@ -10079,6 +10080,22 @@ dependencies = [
  "serde",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "zeux-discord"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "iana-time-zone",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tokio",
+ "uuid",
+ "windows-sys 0.59.0",
+ "zeux-core",
 ]
 
 [[package]]
