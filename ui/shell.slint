@@ -1,7 +1,7 @@
 // Zeux: window shell: title bar, workspace/server rail, profile menu.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Workspace, Server } from "state.slint";
+import { AppState, Workspace, Server, DmItem } from "state.slint";
 import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll, IslandRing } from "components.slint";
 
 component WindowButton inherits Rectangle {
@@ -273,6 +273,50 @@ component WorkspaceButton inherits Rectangle {
     }
 }
 
+// A DM with unread messages, under Home (as in other chat apps): who it is with, how many came.
+component RailDm inherits Rectangle {
+    in property <DmItem> dm;
+    callback clicked();
+    width: 46px;
+    height: 46px;
+    // a mark on the left, as the servers have
+    Rectangle {
+        x: -12px;
+        y: (parent.height - self.height) / 2;
+        width: 4px;
+        height: ta.has-hover ? 16px : 8px;
+        border-radius: 2px;
+        background: Theme.text;
+        animate height { duration: Theme.anim; easing: Motion.ease; }
+    }
+    Avatar {
+        size: 46px;
+        initials: dm.initials;
+        tone: dm.color;
+        url: dm.avatar;
+        ring: Theme.bg;
+    }
+    Badge {
+        x: parent.width - self.width + 4px;
+        y: parent.height - self.height + 4px;
+        count: dm.unread;
+        ring: Theme.bg;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        changed has-hover => {
+            if (self.has-hover) {
+                AppState.rail-tip = dm.name;
+                AppState.rail-tip-sub = dm.preview != "" ? dm.preview : "Direct message · " + dm.account;
+                AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
+            } else if (AppState.rail-tip == dm.name) {
+                AppState.rail-tip = "";
+            }
+        }
+    }
+}
+
 component ServerButton inherits Rectangle {
     in property <Server> server;
     in property <bool> selected;
@@ -482,24 +526,41 @@ export component Rail inherits Glass {
             // at once is fine), none on shows everything. Opening a room never changes them.
             VerticalLayout {
                 spacing: 10px;
-                for wi[i] in AppState.rail-ws: HorizontalLayout {
-                    alignment: center;
-                    WorkspaceButton {
-                        ws: AppState.workspaces[wi];
-                        selected: wi == 0 ? root.home : AppState.workspaces[wi].filtered;
-                        kb: AppState.pane == "rail" && AppState.rail-cursor == i;
-                        here: !root.home && AppState.workspaces[wi].kind == AppState.active-kind;
-                        clicked => {
-                            AppState.rail-cursor = i;
-                            if (wi == 0) {
-                                AppState.select-workspace(0);
-                                AppState.focus-pane("page");
-                            } else {
-                                AppState.toggle-filter(wi);
-                                AppState.focus-pane("rail");
+                for wi[i] in AppState.rail-ws: VerticalLayout {
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        WorkspaceButton {
+                            ws: AppState.workspaces[wi];
+                            selected: wi == 0 ? root.home : AppState.workspaces[wi].filtered;
+                            kb: AppState.pane == "rail" && AppState.rail-cursor == i;
+                            here: !root.home && AppState.workspaces[wi].kind == AppState.active-kind;
+                            clicked => {
+                                AppState.rail-cursor = i;
+                                if (wi == 0) {
+                                    AppState.select-workspace(0);
+                                    AppState.focus-pane("page");
+                                } else {
+                                    AppState.toggle-filter(wi);
+                                    AppState.focus-pane("rail");
+                                }
+                            }
+                            menu(x, y) => { AppState.open-ctx-menu("workspace", wi, x, y); }
+                        }
+                    }
+                    // under Home: the DMs with unread messages, the latest first
+                    if wi == 0 && AppState.rail-dms.length > 0: VerticalLayout {
+                        spacing: 10px;
+                        for d[di] in AppState.rail-dms: HorizontalLayout {
+                            alignment: center;
+                            RailDm {
+                                dm: d;
+                                clicked => {
+                                    AppState.rail-tip = "";
+                                    AppState.rail-dm-open(di);
+                                }
                             }
                         }
-                        menu(x, y) => { AppState.open-ctx-menu("workspace", wi, x, y); }
                     }
                 }
             }

@@ -549,6 +549,9 @@ export global AppState {
     // some platform filter is on
     in-out property <bool> filtering;
     // the rail's hover label: a server's or platform's name, by the button (window y)
+    // DMs with unread messages, under Home in the rail (at most a few); open the i-th
+    in-out property <[DmItem]> rail-dms;
+    callback rail-dm-open(int);
     in-out property <string> rail-tip;
     in-out property <string> rail-tip-sub;
     in-out property <length> rail-tip-y;

@@ -1953,6 +1953,13 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_thread_pick(|i| with_app(|app, ui| threads::pick(app, ui, i.max(0) as usize)));
     s.on_open_thread(|i| with_app(|app, ui| threads::open(app, ui, i.max(0) as usize)));
     s.on_close_thread(|| with_app(threads::close));
+    s.on_rail_dm_open(|i| {
+        with_app(|app, ui| {
+            if let Some(&d) = app.x.rail_dms.get(i.max(0) as usize) {
+                open_dm(app, ui, d);
+            }
+        })
+    });
     s.on_open_notify(|x, y| with_app(|app, ui| menus::open_notify(app, ui, x, y)));
     s.on_forward_search(|q| with_app(|_, ui| forward::search(ui, &q)));
     s.on_forward_toggle(|i| with_app(|_, ui| forward::toggle(ui, i.max(0) as usize)));

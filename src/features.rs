@@ -40,6 +40,8 @@ pub struct State {
     hit_pos: usize,
     /// The DM list as shown (filtered): index into the profile's DMs.
     pub dm_rows: Vec<usize>,
+    /// The rail's unread DMs, under Home: index into the profile's DMs.
+    pub rail_dms: Vec<usize>,
     /// Whose profile is open.
     user: String,
     pub vim: Rc<RefCell<vim::Vim>>,
@@ -864,6 +866,20 @@ pub fn refresh_dms(app: &mut App, ui: &AppWindow) {
     s.set_dms(model(rows.iter().map(|&i| dms[i].item.clone()).collect()));
     s.set_active_dm(app.dm.and_then(|d| rows.iter().position(|&r| r == d)).map_or(-1, |p| p as i32));
     app.x.dm_rows = rows;
+    // under Home in the rail: the DMs with something unread (not muted, nor the open one), in
+    // the list's order (the latest first), whatever the filters show
+    let dms = &app.profiles[app.p].dms;
+    let rail: Vec<usize> = (0..dms.len()).filter(|&i| (dms[i].item.unread > 0 || dms[i].mentions > 0) && !dms[i].item.muted && app.dm != Some(i)).take(5).collect();
+    s.set_rail_dms(model(
+        rail.iter()
+            .map(|&i| {
+                let mut d = dms[i].item.clone();
+                d.unread = d.unread.max(dms[i].mentions);
+                d
+            })
+            .collect(),
+    ));
+    app.x.rail_dms = rail;
     refresh_friends(app, ui);
 }
 
