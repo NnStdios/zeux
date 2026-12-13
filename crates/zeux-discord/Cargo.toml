@@ -24,6 +24,8 @@ wreq = { version = "=6.0.0-rc.31", features = ["json", "ws", "gzip", "brotli", "
 wreq-util = "=3.0.0-rc.14"
 # RSA-OAEP and SHA-256 for the QR sign-in (already in the tree through rustls).
 aws-lc-rs = "1.19"
+# The gateway's zlib-stream (already in the tree).
+flate2 = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_Security_Cryptography"] }

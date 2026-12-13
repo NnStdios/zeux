@@ -20,7 +20,10 @@ use tokio::sync::mpsc;
 use zeux_core::{AccountCommand, AccountInfo, BoxFuture, Connector, Ctx, Event, LoginRequest, Secret, Start, Status};
 
 pub mod build_number;
+pub mod cdn;
+pub mod gateway;
 pub mod http;
+pub mod model;
 pub mod profile;
 pub mod remote_auth;
 pub mod rest;

@@ -1,0 +1,57 @@
+{
+  "v": 9,
+  "session_id": "made-up-session",
+  "resume_gateway_url": "wss://gateway-test.discord.gg",
+  "user": {"id": "200", "username": "tester", "global_name": "Tester", "avatar": null, "discriminator": "0"},
+  "users": [
+    {"id": "201", "username": "friend1", "global_name": "Friend One", "avatar": "abc", "discriminator": "0"},
+    {"id": "202", "username": "two", "global_name": null, "avatar": null, "discriminator": "0"}
+  ],
+  "guilds": [
+    {
+      "id": "100",
+      "joined_at": "2024-01-01T00:00:00.000000+00:00",
+      "member_count": 3,
+      "data_mode": "full",
+      "properties": {"id": "100", "name": "Test Server", "icon": "iconhash", "owner_id": "999", "default_message_notifications": 0},
+      "roles": [
+        {"id": "100", "name": "@everyone", "permissions": "66560"},
+        {"id": "301", "name": "Mods", "permissions": "66560"}
+      ],
+      "channels": [
+        {"id": "120", "type": 4, "name": "Text", "position": 1},
+        {"id": "121", "type": 4, "name": "Voice", "position": 2},
+        {"id": "122", "type": 4, "name": "Empty", "position": 3},
+        {"id": "105", "type": 0, "name": "rules", "position": 0, "last_message_id": null},
+        {"id": "110", "type": 0, "name": "general", "parent_id": "120", "position": 0, "last_message_id": "1200000000000000000"},
+        {"id": "111", "type": 0, "name": "memes", "parent_id": "120", "position": 1, "last_message_id": "1100000000000000000"},
+        {"id": "112", "type": 0, "name": "secret", "parent_id": "120", "position": 2,
+         "permission_overwrites": [{"id": "100", "type": 0, "allow": "0", "deny": "1024"}, {"id": "301", "type": 0, "allow": "1024", "deny": "0"}]},
+        {"id": "130", "type": 2, "name": "Lounge", "parent_id": "121", "position": 0},
+        {"id": "123", "type": 0, "name": "hidden", "parent_id": "122", "position": 0,
+         "permission_overwrites": [{"id": "100", "type": 0, "allow": "0", "deny": "1024"}]}
+      ],
+      "voice_states": [{"user_id": "201", "channel_id": "130", "self_mute": true, "self_deaf": false}]
+    },
+    {"id": "101", "unavailable": true}
+  ],
+  "merged_members": [[{"user_id": "200", "roles": []}], []],
+  "private_channels": [
+    {"id": "400", "type": 1, "recipient_ids": ["201"], "last_message_id": "1250000000000000000"},
+    {"id": "401", "type": 3, "name": "Group Chat", "recipient_ids": ["201", "202"], "last_message_id": "1000000000000000000"}
+  ],
+  "relationships": [
+    {"id": "201", "user_id": "201", "type": 1, "nickname": null},
+    {"id": "202", "user_id": "202", "type": 3, "nickname": null}
+  ],
+  "read_state": {"version": 1, "partial": false, "entries": [
+    {"id": "110", "last_message_id": "1100000000000000000", "mention_count": 2},
+    {"id": "111", "last_message_id": "1100000000000000000", "mention_count": 0},
+    {"id": "400", "last_message_id": "1", "mention_count": 1},
+    {"id": "401", "last_message_id": "1000000000000000000", "mention_count": 0},
+    {"id": "999", "read_state_type": 1, "last_message_id": 5, "mention_count": 0}
+  ]},
+  "user_guild_settings": {"version": 1, "partial": false, "entries": [
+    {"guild_id": "100", "muted": false, "message_notifications": 3, "channel_overrides": [{"channel_id": "111", "muted": true, "message_notifications": 3}]}
+  ]}
+}

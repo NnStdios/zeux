@@ -1,0 +1,1415 @@
+//! What the gateway says, kept and turned into Zeux's model: READY and the events after it →
+//! servers with the channels you can see, DMs, friends, unread marks, mentions and mutes;
+//! messages → `MessageInfo`.
+//!
+//! Nothing here touches the network. READY's fields come in two shapes depending on the
+//! capabilities (docs.discord.food, Gateway Capabilities); both are read.
+
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use zeux_core::{ChannelInfo, ChannelKind, DmInfo, MediaInfo, MediaKind, MemberInfo, MessageInfo, MsgKind, OrderItem, ReactionInfo, ServerInfo, VoiceUserInfo};
+
+pub const CDN: &str = "https://cdn.discordapp.com";
+/// The Discord epoch (2015-01-01), in Unix milliseconds.
+const EPOCH_MS: u64 = 1_420_070_400_000;
+
+const ADMINISTRATOR: u64 = 1 << 3;
+pub const VIEW_CHANNEL: u64 = 1 << 10;
+pub const READ_MESSAGE_HISTORY: u64 = 1 << 16;
+
+// channel types
+pub const GUILD_TEXT: u8 = 0;
+pub const DM: u8 = 1;
+pub const GUILD_VOICE: u8 = 2;
+pub const GROUP_DM: u8 = 3;
+pub const GUILD_CATEGORY: u8 = 4;
+pub const GUILD_NEWS: u8 = 5;
+pub const GUILD_STAGE: u8 = 13;
+pub const GUILD_FORUM: u8 = 15;
+pub const GUILD_MEDIA: u8 = 16;
+
+/// A snowflake, from a string or a number.
+pub fn sf(v: Option<&Value>) -> u64 {
+    match v {
+        Some(Value::String(s)) => s.parse().unwrap_or(0),
+        Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// When a snowflake was made, in Unix milliseconds (0 for none).
+pub fn ts_of(id: u64) -> u64 {
+    if id == 0 { 0 } else { (id >> 22) + EPOCH_MS }
+}
+
+/// Days since the Discord epoch (a read state's `last_viewed`).
+pub fn days_since_epoch(now_ms: u64) -> u64 {
+    now_ms.saturating_sub(EPOCH_MS) / 86_400_000
+}
+
+fn s(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string)
+}
+
+fn id_of(v: &Value, k: &str) -> String {
+    match v.get(k) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
+    v.get(k).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// A versioned list (`{entries: [...], version, partial}`) or a plain one.
+fn entries(v: Option<&Value>) -> &[Value] {
+    match v {
+        Some(Value::Array(a)) => a,
+        Some(o) => o.get("entries").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]),
+        None => &[],
+    }
+}
+
+fn perms(v: Option<&Value>) -> u64 {
+    sf(v)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct User {
+    pub id: String,
+    pub username: String,
+    pub global_name: Option<String>,
+    pub avatar: Option<String>,
+    pub discriminator: Option<String>,
+}
+
+impl User {
+    pub fn from_json(v: &Value) -> Option<User> {
+        let id = id_of(v, "id");
+        if id.is_empty() {
+            return None;
+        }
+        Some(User { id, username: s(v, "username").unwrap_or_default(), global_name: s(v, "global_name"), avatar: s(v, "avatar"), discriminator: s(v, "discriminator").filter(|d| d != "0") })
+    }
+
+    pub fn name(&self) -> String {
+        self.global_name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| if self.username.is_empty() { "Unknown user".into() } else { self.username.clone() })
+    }
+
+    pub fn avatar_url(&self) -> String {
+        avatar_url(&self.id, self.avatar.as_deref(), self.discriminator.as_deref())
+    }
+}
+
+/// A user's picture on the CDN: their own, else the default one the client picks.
+pub fn avatar_url(id: &str, hash: Option<&str>, discriminator: Option<&str>) -> String {
+    match hash {
+        Some(h) if !h.is_empty() => format!("{CDN}/avatars/{id}/{h}.webp?size=80"),
+        _ => {
+            let index = match discriminator.and_then(|d| d.parse::<u64>().ok()).filter(|d| *d != 0) {
+                Some(d) => d % 5,
+                None => (id.parse::<u64>().unwrap_or(0) >> 22) % 6,
+            };
+            format!("{CDN}/embed/avatars/{index}.png")
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Overwrite {
+    pub id: String,
+    /// 0 a role, 1 a member.
+    pub kind: u8,
+    pub allow: u64,
+    pub deny: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Chan {
+    pub id: String,
+    pub kind: u8,
+    pub name: String,
+    pub topic: String,
+    pub position: i64,
+    pub parent: Option<String>,
+    pub overwrites: Vec<Overwrite>,
+    pub last: u64,
+}
+
+impl Chan {
+    pub fn from_json(v: &Value) -> Chan {
+        Chan {
+            id: id_of(v, "id"),
+            kind: v.get("type").and_then(Value::as_u64).unwrap_or(0) as u8,
+            name: s(v, "name").unwrap_or_default(),
+            topic: s(v, "topic").unwrap_or_default(),
+            position: v.get("position").and_then(Value::as_i64).unwrap_or(0),
+            parent: s(v, "parent_id"),
+            overwrites: arr(v, "permission_overwrites")
+                .iter()
+                .map(|o| Overwrite {
+                    id: id_of(o, "id"),
+                    kind: match o.get("type") {
+                        Some(Value::String(t)) => (t == "member") as u8,
+                        t => t.and_then(Value::as_u64).unwrap_or(0) as u8,
+                    },
+                    allow: perms(o.get("allow")),
+                    deny: perms(o.get("deny")),
+                })
+                .collect(),
+            last: sf(v.get("last_message_id")),
+        }
+    }
+
+    pub fn is_voice(&self) -> bool {
+        matches!(self.kind, GUILD_VOICE | GUILD_STAGE)
+    }
+
+    /// Shown in the channel list.
+    fn listed(&self) -> bool {
+        matches!(self.kind, GUILD_TEXT | GUILD_VOICE | GUILD_CATEGORY | GUILD_NEWS | GUILD_STAGE | GUILD_FORUM | GUILD_MEDIA)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Voice {
+    pub user: String,
+    pub channel: String,
+    pub muted: bool,
+    pub deafened: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Role {
+    pub name: String,
+    pub perms: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Guild {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub owner: String,
+    pub roles: HashMap<String, Role>,
+    pub my_roles: Vec<String>,
+    pub channels: Vec<Chan>,
+    pub joined_ms: u64,
+    pub member_count: u64,
+    /// The server's default: notify only for mentions.
+    pub default_mentions_only: bool,
+    pub voice: Vec<Voice>,
+    /// Nicknames seen on messages (user id → nick).
+    pub nicks: HashMap<String, String>,
+}
+
+impl Guild {
+    /// A guild from READY or GUILD_CREATE (`member`: our own member object, if known).
+    pub fn from_json(g: &Value, me: &str, member: Option<&Value>) -> Guild {
+        let p = g.get("properties").filter(|p| p.is_object()).unwrap_or(g);
+        let mut guild = Guild {
+            id: id_of(g, "id"),
+            name: s(p, "name").unwrap_or_default(),
+            icon: s(p, "icon"),
+            owner: id_of(p, "owner_id"),
+            joined_ms: s(g, "joined_at").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(|t| t.timestamp_millis().max(0) as u64).unwrap_or(0),
+            member_count: g.get("member_count").and_then(Value::as_u64).unwrap_or(0),
+            default_mentions_only: p.get("default_message_notifications").and_then(Value::as_u64) == Some(1),
+            ..Default::default()
+        };
+        guild.set_roles(arr(g, "roles"));
+        guild.channels = arr(g, "channels").iter().map(Chan::from_json).collect();
+        guild.voice = arr(g, "voice_states").iter().filter_map(voice_of).collect();
+        let member = member.or_else(|| arr(g, "members").iter().find(|m| member_user(m) == me));
+        if let Some(m) = member {
+            guild.my_roles = arr(m, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
+        }
+        guild
+    }
+
+    fn set_roles(&mut self, roles: &[Value]) {
+        self.roles = roles.iter().map(|r| (id_of(r, "id"), Role { name: s(r, "name").unwrap_or_default(), perms: perms(r.get("permissions")) })).collect();
+    }
+
+    /// What `me` may do in a channel (docs.discord.food, Permissions: base, then the
+    /// @everyone, role and member overwrites).
+    pub fn permissions(&self, me: &str, ch: &Chan) -> u64 {
+        if !self.owner.is_empty() && self.owner == me {
+            return u64::MAX;
+        }
+        let mut base = self.roles.get(&self.id).map(|r| r.perms).unwrap_or(0);
+        for r in &self.my_roles {
+            base |= self.roles.get(r).map(|r| r.perms).unwrap_or(0);
+        }
+        if base & ADMINISTRATOR != 0 {
+            return u64::MAX;
+        }
+        let mut p = base;
+        if let Some(o) = ch.overwrites.iter().find(|o| o.id == self.id) {
+            p &= !o.deny;
+            p |= o.allow;
+        }
+        let (mut allow, mut deny) = (0, 0);
+        for o in ch.overwrites.iter().filter(|o| o.kind == 0 && self.my_roles.contains(&o.id)) {
+            allow |= o.allow;
+            deny |= o.deny;
+        }
+        p &= !deny;
+        p |= allow;
+        if let Some(o) = ch.overwrites.iter().find(|o| o.kind == 1 && o.id == me) {
+            p &= !o.deny;
+            p |= o.allow;
+        }
+        p
+    }
+
+    pub fn can_view(&self, me: &str, ch: &Chan) -> bool {
+        self.permissions(me, ch) & VIEW_CHANNEL != 0
+    }
+
+    pub fn icon_url(&self) -> String {
+        self.icon.as_ref().map(|h| format!("{CDN}/icons/{}/{h}.webp?size=96", self.id)).unwrap_or_default()
+    }
+}
+
+fn member_user(m: &Value) -> String {
+    match m.get("user") {
+        Some(u) => id_of(u, "id"),
+        None => id_of(m, "user_id"),
+    }
+}
+
+fn voice_of(v: &Value) -> Option<Voice> {
+    let channel = id_of(v, "channel_id");
+    if channel.is_empty() {
+        return None;
+    }
+    Some(Voice {
+        user: id_of(v, "user_id"),
+        channel,
+        muted: v.get("self_mute").and_then(Value::as_bool).unwrap_or(false) || v.get("mute").and_then(Value::as_bool).unwrap_or(false),
+        deafened: v.get("self_deaf").and_then(Value::as_bool).unwrap_or(false) || v.get("deaf").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Dm {
+    pub id: String,
+    pub kind: u8,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub recipients: Vec<String>,
+    pub last: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReadState {
+    pub last_read: u64,
+    pub mentions: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Notify {
+    pub muted: bool,
+    /// 0 all messages, 1 only mentions, 2 nothing, 3 the server's default.
+    pub level: u8,
+}
+
+impl Default for Notify {
+    fn default() -> Self {
+        Notify { muted: false, level: 3 }
+    }
+}
+
+fn notify_of(v: &Value) -> Notify {
+    let mut muted = v.get("muted").and_then(Value::as_bool).unwrap_or(false);
+    // a timed mute that ran out
+    if let Some(end) = v.pointer("/mute_config/end_time").and_then(Value::as_str) {
+        if let Ok(t) = chrono::DateTime::parse_from_rfc3339(end) {
+            if t.timestamp_millis() < chrono::Utc::now().timestamp_millis() {
+                muted = false;
+            }
+        }
+    }
+    Notify { muted, level: v.get("message_notifications").and_then(Value::as_u64).unwrap_or(3) as u8 }
+}
+
+/// An attachment of a message, to fetch its picture when the timeline asks.
+#[derive(Clone, Debug, Default)]
+pub struct Attach {
+    pub url: String,
+    pub proxy_url: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Msg {
+    pub info: MessageInfo,
+    pub attach: Option<Attach>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Timeline {
+    pub msgs: Vec<Msg>,
+    /// Nothing older to load.
+    pub at_start: bool,
+}
+
+/// A member list row (GUILD_MEMBER_LIST_UPDATE): a group header or a member.
+#[derive(Clone, Debug)]
+pub enum ListItem {
+    Group,
+    Member(MemberInfo),
+}
+
+/// What an event changed, for the account to pass on.
+#[derive(Debug, Default, PartialEq)]
+pub struct Changed {
+    pub sidebar: bool,
+    /// A channel whose cached timeline changed.
+    pub timeline: Option<String>,
+    pub members: bool,
+    /// Someone started typing (channel, their name).
+    pub typing: Option<(String, String)>,
+    /// Our own account's name or picture changed.
+    pub me: bool,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub me: User,
+    pub users: HashMap<String, User>,
+    pub guilds: Vec<Guild>,
+    pub dms: Vec<Dm>,
+    pub read: HashMap<String, ReadState>,
+    /// Per server ("" for DMs).
+    pub guild_notify: HashMap<String, Notify>,
+    pub chan_notify: HashMap<String, Notify>,
+    pub friends: HashSet<String>,
+    /// User id → (status, custom status text).
+    pub presence: HashMap<String, (String, String)>,
+    pub order: Vec<OrderItem>,
+    pub timelines: HashMap<String, Timeline>,
+    /// The member list of the guild on screen.
+    pub member_list: (String, Vec<ListItem>),
+}
+
+impl State {
+    /// Everything from READY.
+    pub fn from_ready(d: &Value) -> State {
+        let mut st = State { me: d.get("user").and_then(User::from_json).unwrap_or_default(), ..Default::default() };
+        let me = st.me.id.clone();
+        for u in arr(d, "users") {
+            st.add_user(u);
+        }
+        let merged = arr(d, "merged_members");
+        for (i, g) in arr(d, "guilds").iter().enumerate() {
+            if g.get("unavailable").and_then(Value::as_bool) == Some(true) || g.get("data_mode").and_then(Value::as_str) == Some("unavailable") {
+                continue;
+            }
+            let member = merged.get(i).and_then(Value::as_array).and_then(|ms| ms.iter().find(|m| member_user(m) == me));
+            st.guilds.push(Guild::from_json(g, &me, member));
+        }
+        for c in arr(d, "private_channels") {
+            st.upsert_dm(c);
+        }
+        for r in arr(d, "relationships") {
+            st.relationship(r);
+        }
+        for e in entries(d.get("read_state")) {
+            st.read_entry(e);
+        }
+        for e in entries(d.get("user_guild_settings")) {
+            st.guild_settings(e);
+        }
+        if let Some(p) = d.get("user_settings_proto").and_then(Value::as_str) {
+            st.order = guild_order(p, &st.guilds);
+        }
+        st.dms.sort_by(|a, b| b.last.max(sf_str(&b.id)).cmp(&a.last.max(sf_str(&a.id))));
+        st
+    }
+
+    /// READY_SUPPLEMENTAL: the friends' presences and who is in voice.
+    pub fn supplemental(&mut self, d: &Value) {
+        if let Some(friends) = d.pointer("/merged_presences/friends").and_then(Value::as_array) {
+            for p in friends {
+                self.presence_of(p);
+            }
+        }
+        for g in arr(d, "guilds") {
+            let id = id_of(g, "id");
+            let voice: Vec<Voice> = arr(g, "voice_states").iter().filter_map(voice_of).collect();
+            if let Some(guild) = self.guilds.iter_mut().find(|x| x.id == id) {
+                if !voice.is_empty() {
+                    guild.voice = voice;
+                }
+            }
+        }
+    }
+
+    fn add_user(&mut self, u: &Value) {
+        if let Some(u) = User::from_json(u) {
+            self.users.insert(u.id.clone(), u);
+        }
+    }
+
+    pub fn user_name(&self, id: &str) -> String {
+        if id == self.me.id {
+            return self.me.name();
+        }
+        self.users.get(id).map(User::name).unwrap_or_else(|| "Unknown user".into())
+    }
+
+    fn presence_of(&mut self, p: &Value) {
+        let id = p.get("user").map(|u| id_of(u, "id")).filter(|i| !i.is_empty()).unwrap_or_else(|| id_of(p, "user_id"));
+        if id.is_empty() {
+            return;
+        }
+        let status = s(p, "status").unwrap_or_else(|| "offline".into());
+        let status = if status == "invisible" { "offline".into() } else { status };
+        let custom = arr(p, "activities").iter().find(|a| a.get("type").and_then(Value::as_u64) == Some(4)).and_then(|a| s(a, "state")).unwrap_or_default();
+        self.presence.insert(id, (status, custom));
+    }
+
+    fn relationship(&mut self, r: &Value) {
+        if let Some(u) = r.get("user") {
+            self.add_user(u);
+        }
+        let id = Some(id_of(r, "user_id")).filter(|i| !i.is_empty()).unwrap_or_else(|| id_of(r, "id"));
+        if r.get("type").and_then(Value::as_u64) == Some(1) {
+            self.friends.insert(id);
+        } else {
+            self.friends.remove(&id);
+        }
+    }
+
+    fn read_entry(&mut self, e: &Value) {
+        // channels only (not scheduled events or the notification center)
+        if e.get("read_state_type").and_then(Value::as_u64).is_some_and(|t| t != 0) {
+            return;
+        }
+        let id = id_of(e, "id");
+        if id.is_empty() {
+            return;
+        }
+        self.read.insert(id, ReadState { last_read: sf(e.get("last_message_id")), mentions: e.get("mention_count").and_then(Value::as_u64).unwrap_or(0) as u32 });
+    }
+
+    fn guild_settings(&mut self, e: &Value) {
+        let gid = id_of(e, "guild_id");
+        self.guild_notify.insert(gid, notify_of(e));
+        for o in arr(e, "channel_overrides") {
+            self.chan_notify.insert(id_of(o, "channel_id"), notify_of(o));
+        }
+    }
+
+    fn upsert_dm(&mut self, c: &Value) {
+        let mut recipients: Vec<String> = arr(c, "recipient_ids").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
+        for u in arr(c, "recipients") {
+            self.add_user(u);
+            recipients.push(id_of(u, "id"));
+        }
+        recipients.dedup();
+        let dm = Dm { id: id_of(c, "id"), kind: c.get("type").and_then(Value::as_u64).unwrap_or(1) as u8, name: s(c, "name"), icon: s(c, "icon"), recipients, last: sf(c.get("last_message_id")) };
+        if dm.id.is_empty() {
+            return;
+        }
+        match self.dms.iter_mut().find(|d| d.id == dm.id) {
+            Some(d) => *d = dm,
+            None => self.dms.insert(0, dm),
+        }
+    }
+
+    pub fn guild_of(&self, channel: &str) -> Option<&Guild> {
+        self.guilds.iter().find(|g| g.channels.iter().any(|c| c.id == channel))
+    }
+
+    pub fn chan(&self, channel: &str) -> Option<(&Guild, &Chan)> {
+        self.guilds.iter().find_map(|g| g.channels.iter().find(|c| c.id == channel).map(|c| (g, c)))
+    }
+
+    pub fn dm(&self, channel: &str) -> Option<&Dm> {
+        self.dms.iter().find(|d| d.id == channel)
+    }
+
+    fn chan_mut(&mut self, channel: &str) -> Option<&mut Chan> {
+        self.guilds.iter_mut().find_map(|g| g.channels.iter_mut().find(|c| c.id == channel))
+    }
+
+    fn set_last(&mut self, channel: &str, id: u64) {
+        if let Some(c) = self.chan_mut(channel) {
+            c.last = c.last.max(id);
+        } else if let Some(d) = self.dms.iter_mut().find(|d| d.id == channel) {
+            d.last = d.last.max(id);
+        }
+    }
+
+    /// The channel's mute and "only mentions", as the client works them out.
+    fn notify(&self, g: &Guild, ch: &Chan) -> (bool, bool) {
+        let gn = self.guild_notify.get(&g.id).copied().unwrap_or_default();
+        let cn = self.chan_notify.get(&ch.id).copied().unwrap_or_default();
+        let pn = ch.parent.as_ref().and_then(|p| self.chan_notify.get(p)).copied().unwrap_or_default();
+        let level = [cn.level, pn.level, gn.level].into_iter().find(|l| *l != 3).unwrap_or(if g.default_mentions_only { 1 } else { 0 });
+        (gn.muted || cn.muted || pn.muted || level == 2, level == 1)
+    }
+
+    fn unread(&self, ch: &Chan, joined_ms: u64) -> bool {
+        match self.read.get(&ch.id) {
+            Some(r) => ch.last > r.last_read,
+            None => ch.last != 0 && ts_of(ch.last) > joined_ms,
+        }
+    }
+
+    /// The servers for the sidebar, with the channels you can see in the client's order.
+    pub fn servers(&self) -> Vec<ServerInfo> {
+        let me = &self.me.id;
+        self.guilds
+            .iter()
+            .map(|g| {
+                let visible: Vec<&Chan> = g.channels.iter().filter(|c| c.listed() && (c.kind == GUILD_CATEGORY || g.can_view(me, c))).collect();
+                let key = |c: &&Chan| (c.is_voice(), c.position, sf_str(&c.id));
+                let mut top: Vec<&Chan> = visible.iter().copied().filter(|c| c.kind != GUILD_CATEGORY && c.parent.as_deref().is_none_or(|p| !visible.iter().any(|x| x.id == p))).collect();
+                top.sort_by_key(key);
+                let mut cats: Vec<&Chan> = visible.iter().copied().filter(|c| c.kind == GUILD_CATEGORY).collect();
+                cats.sort_by_key(|c| (c.position, sf_str(&c.id)));
+                let mut list: Vec<ChannelInfo> = top.iter().map(|c| self.channel_info(g, c)).collect();
+                for cat in cats {
+                    let mut kids: Vec<&Chan> = visible.iter().copied().filter(|c| c.kind != GUILD_CATEGORY && c.parent.as_deref() == Some(cat.id.as_str())).collect();
+                    if kids.is_empty() {
+                        continue;
+                    }
+                    kids.sort_by_key(key);
+                    list.push(ChannelInfo { id: cat.id.clone(), name: cat.name.to_uppercase(), kind: ChannelKind::Category, ..Default::default() });
+                    list.extend(kids.iter().map(|c| self.channel_info(g, c)));
+                }
+                let default_channel = list.iter().position(|c| c.kind == ChannelKind::Text).unwrap_or(0);
+                ServerInfo {
+                    id: g.id.clone(),
+                    name: g.name.clone(),
+                    avatar: g.icon_url(),
+                    meta: if g.member_count > 0 { format!("Discord server · {} members · low-risk mode", g.member_count) } else { "Discord server · low-risk mode".into() },
+                    topic: String::new(),
+                    channels: list,
+                    default_channel,
+                    offline: String::new(),
+                    connecting: false,
+                }
+            })
+            .collect()
+    }
+
+    fn channel_info(&self, g: &Guild, c: &Chan) -> ChannelInfo {
+        let (muted, mentions_only) = self.notify(g, c);
+        let voice = c.is_voice();
+        ChannelInfo {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            kind: if voice { ChannelKind::Voice } else { ChannelKind::Text },
+            topic: c.topic.clone(),
+            unread: !voice && self.unread(c, g.joined_ms),
+            mentions: self.read.get(&c.id).map(|r| r.mentions).unwrap_or(0),
+            ts_ms: ts_of(c.last),
+            muted,
+            mentions_only,
+            depth: 0,
+            users: g
+                .voice
+                .iter()
+                .filter(|v| v.channel == c.id)
+                .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), muted: v.muted, deafened: v.deafened, is_me: v.user == self.me.id })
+                .collect(),
+        }
+    }
+
+    /// DMs and group DMs, the latest first.
+    pub fn dm_list(&self) -> Vec<DmInfo> {
+        let mut v: Vec<(u64, DmInfo)> = self
+            .dms
+            .iter()
+            .filter(|d| matches!(d.kind, DM | GROUP_DM))
+            .map(|d| {
+                let other = d.recipients.iter().find(|r| **r != self.me.id).and_then(|r| self.users.get(r));
+                let name = match (d.kind, &d.name, other) {
+                    (GROUP_DM, Some(n), _) => n.clone(),
+                    (GROUP_DM, None, _) => d.recipients.iter().filter(|r| **r != self.me.id).map(|r| self.user_name(r)).collect::<Vec<_>>().join(", "),
+                    (_, _, Some(u)) => u.name(),
+                    _ => "Unknown user".into(),
+                };
+                let avatar = match (d.kind, other) {
+                    (GROUP_DM, _) => d.icon.as_ref().map(|h| format!("{CDN}/channel-icons/{}/{h}.webp?size=80", d.id)).unwrap_or_default(),
+                    (_, Some(u)) => u.avatar_url(),
+                    _ => String::new(),
+                };
+                let (presence, status) = other.and_then(|u| self.presence.get(&u.id)).cloned().unwrap_or_else(|| (if other.is_some_and(|u| self.friends.contains(&u.id)) { "offline".into() } else { String::new() }, String::new()));
+                let r = self.read.get(&d.id).copied();
+                let unread = match r {
+                    Some(r) if d.last > r.last_read => r.mentions.max(1),
+                    _ => 0,
+                };
+                let muted = self.chan_notify.get(&d.id).is_some_and(|n| n.muted);
+                let last = if d.last != 0 { d.last } else { sf_str(&d.id) };
+                (
+                    last,
+                    DmInfo {
+                        room: d.id.clone(),
+                        name,
+                        avatar,
+                        user: match (d.kind, other) {
+                            (DM, Some(u)) => u.username.clone(),
+                            _ => d.id.clone(),
+                        },
+                        preview: String::new(),
+                        ts_ms: ts_of(last),
+                        unread,
+                        mentions: 0,
+                        muted,
+                        mentions_only: false,
+                        presence,
+                        status,
+                        pending: false,
+                    },
+                )
+            })
+            .collect();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.into_iter().map(|(_, d)| d).collect()
+    }
+
+    /// A message from the API or the gateway.
+    pub fn message(&mut self, m: &Value) -> Msg {
+        let guild = s(m, "guild_id").or_else(|| self.guild_of(&id_of(m, "channel_id")).map(|g| g.id.clone()));
+        let author = m.get("author").and_then(User::from_json).unwrap_or_default();
+        if !author.id.is_empty() && author.id != self.me.id {
+            self.users.entry(author.id.clone()).or_insert_with(|| author.clone());
+        }
+        let nick = m.pointer("/member/nick").and_then(Value::as_str).map(str::to_string);
+        if let (Some(g), Some(n)) = (&guild, &nick) {
+            if let Some(g) = self.guilds.iter_mut().find(|x| x.id == *g) {
+                g.nicks.insert(author.id.clone(), n.clone());
+            }
+        }
+        // mentioned users' names, for the text
+        let mut names: HashMap<String, String> = HashMap::new();
+        for u in arr(m, "mentions") {
+            if let Some(user) = User::from_json(u) {
+                let n = u.pointer("/member/nick").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| user.name());
+                names.insert(user.id.clone(), n);
+            }
+        }
+        let g = guild.as_ref().and_then(|g| self.guilds.iter().find(|x| x.id == *g));
+        let sender = nick.or_else(|| g.and_then(|g| g.nicks.get(&author.id).cloned())).unwrap_or_else(|| author.name());
+        let id = id_of(m, "id");
+        let kind = m.get("type").and_then(Value::as_u64).unwrap_or(0);
+        let content = m.get("content").and_then(Value::as_str).unwrap_or("");
+        let mut text = self.render(content, g, &names);
+        if text.trim().is_empty() {
+            let embeds: Vec<String> = arr(m, "embeds").iter().map(|e| [s(e, "title"), s(e, "description")].into_iter().flatten().collect::<Vec<_>>().join("\n")).filter(|t| !t.is_empty()).collect();
+            text = embeds.join("\n\n");
+        }
+        for st in arr(m, "sticker_items") {
+            if let Some(n) = s(st, "name") {
+                text = if text.is_empty() { format!("[sticker: {n}]") } else { format!("{text}\n[sticker: {n}]") };
+            }
+        }
+        let (msg_kind, text) = match kind {
+            0 | 19 | 20 | 23 => (MsgKind::Text, text),
+            1 => (MsgKind::System, format!("{sender} added someone to the group.")),
+            2 => (MsgKind::System, format!("{sender} left or removed someone from the group.")),
+            3 => (MsgKind::System, format!("{sender} started a call.")),
+            4 => (MsgKind::System, format!("{sender} changed the channel name: {content}")),
+            6 => (MsgKind::System, format!("{sender} pinned a message.")),
+            7 => (MsgKind::System, format!("{sender} joined the server.")),
+            8..=11 => (MsgKind::System, format!("{sender} boosted the server.")),
+            18 => (MsgKind::System, format!("{sender} started a thread: {content}")),
+            _ if !text.is_empty() => (MsgKind::Text, text),
+            _ => (MsgKind::System, "Something Zeux doesn't show yet (open it in Discord).".into()),
+        };
+        let reply = m.get("referenced_message").filter(|r| r.is_object());
+        let (reply_author, reply_text) = match reply {
+            Some(r) => {
+                let a = r.get("author").and_then(User::from_json).unwrap_or_default();
+                let t: String = self.render(r.get("content").and_then(Value::as_str).unwrap_or(""), g, &HashMap::new()).chars().take(140).collect();
+                (g.and_then(|g| g.nicks.get(&a.id).cloned()).unwrap_or_else(|| a.name()), t)
+            }
+            None if kind == 19 => ("Unknown".into(), "Original message was deleted".into()),
+            None => (String::new(), String::new()),
+        };
+        let att = arr(m, "attachments").first();
+        let (file_name, file_size, media, attach) = match att {
+            Some(a) => {
+                let name = s(a, "filename").unwrap_or_else(|| "file".into());
+                let mime = s(a, "content_type").unwrap_or_default();
+                let kind = if mime.starts_with("image/") || is_image_name(&name) {
+                    MediaKind::Image
+                } else if mime.starts_with("video/") {
+                    MediaKind::Video
+                } else if mime.starts_with("audio/") {
+                    MediaKind::Audio
+                } else {
+                    MediaKind::File
+                };
+                let (w, h) = (a.get("width").and_then(Value::as_u64).unwrap_or(0) as u32, a.get("height").and_then(Value::as_u64).unwrap_or(0) as u32);
+                let media = MediaInfo { kind, mime, width: w, height: h, duration_ms: 0, blurhash: String::new(), has_picture: kind == MediaKind::Image };
+                let attach = Attach { url: s(a, "url").unwrap_or_default(), proxy_url: s(a, "proxy_url").unwrap_or_default(), width: w, height: h };
+                (name, human_size(a.get("size").and_then(Value::as_u64).unwrap_or(0)), Some(media), Some(attach))
+            }
+            None => (String::new(), String::new(), None, None),
+        };
+        let me = &self.me.id;
+        let info = MessageInfo {
+            sender_avatar: if author.id.is_empty() { String::new() } else { author.avatar_url() },
+            sender_id: author.id.clone(),
+            own: author.id == *me,
+            sender,
+            ts_ms: ts_of(sf_str(&id)),
+            link: zeux_core::first_link(&text).unwrap_or_default(),
+            text,
+            kind: msg_kind,
+            edited: m.get("edited_timestamp").is_some_and(|e| !e.is_null()),
+            pending: false,
+            failed: false,
+            mentions_me: m.get("mention_everyone").and_then(Value::as_bool).unwrap_or(false) || arr(m, "mentions").iter().any(|u| id_of(u, "id") == *me),
+            reply_author,
+            reply_text,
+            reactions: arr(m, "reactions")
+                .iter()
+                .map(|r| ReactionInfo {
+                    key: emoji_key(r.get("emoji").unwrap_or(&Value::Null)),
+                    count: r.get("count").and_then(Value::as_u64).unwrap_or(1) as u32,
+                    mine: r.get("me").and_then(Value::as_bool).unwrap_or(false),
+                    senders: Vec::new(),
+                })
+                .collect(),
+            file_name,
+            file_size,
+            media,
+            pinned: m.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+            thread_count: m.pointer("/thread/message_count").and_then(Value::as_u64).unwrap_or(0) as u32,
+            thread_latest: String::new(),
+            thread_ts_ms: 0,
+            id,
+        };
+        Msg { info, attach }
+    }
+
+    /// Message text as the client shows it: mentions, channels, custom emoji and timestamps
+    /// written out.
+    fn render(&self, content: &str, g: Option<&Guild>, names: &HashMap<String, String>) -> String {
+        let mut out = String::with_capacity(content.len());
+        let mut rest = content;
+        while let Some(start) = rest.find('<') {
+            out.push_str(&rest[..start]);
+            let after = &rest[start..];
+            let Some(end) = after.find('>') else {
+                out.push_str(after);
+                rest = "";
+                break;
+            };
+            let tag = &after[1..end];
+            let text = if let Some(id) = tag.strip_prefix("@&") {
+                g.and_then(|g| g.roles.get(id)).map(|r| format!("@{}", r.name))
+            } else if let Some(id) = tag.strip_prefix("@!").or_else(|| tag.strip_prefix('@')) {
+                id.parse::<u64>().ok().map(|_| format!("@{}", names.get(id).cloned().unwrap_or_else(|| self.user_name(id))))
+            } else if let Some(id) = tag.strip_prefix('#') {
+                self.chan(id).map(|(_, c)| format!("#{}", c.name))
+            } else if let Some(e) = tag.strip_prefix("a:").or_else(|| tag.strip_prefix(':')) {
+                e.split(':').next().filter(|n| !n.is_empty()).map(|n| format!(":{n}:"))
+            } else if let Some(t) = tag.strip_prefix("t:") {
+                t.split(':').next().and_then(|n| n.parse::<u64>().ok()).map(|secs| zeux_core::time::short(secs * 1000))
+            } else {
+                None
+            };
+            match text {
+                Some(t) => out.push_str(&t),
+                None => out.push_str(&after[..=end]),
+            }
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Applies a dispatch (other than READY and READY_SUPPLEMENTAL).
+    pub fn apply(&mut self, t: &str, d: &Value) -> Changed {
+        let mut ch = Changed::default();
+        let me = self.me.id.clone();
+        match t {
+            "MESSAGE_CREATE" => {
+                let channel = id_of(d, "channel_id");
+                let msg = self.message(d);
+                let id = sf_str(&msg.info.id);
+                self.set_last(&channel, id);
+                let is_dm = self.dm(&channel).is_some();
+                if msg.info.own {
+                    self.read.insert(channel.clone(), ReadState { last_read: id, mentions: 0 });
+                } else if msg.info.mentions_me || is_dm {
+                    self.read.entry(channel.clone()).or_default().mentions += 1;
+                }
+                if let Some(tl) = self.timelines.get_mut(&channel) {
+                    if !tl.msgs.iter().any(|m| m.info.id == msg.info.id) {
+                        tl.msgs.push(msg);
+                        ch.timeline = Some(channel);
+                    }
+                }
+                ch.sidebar = true;
+            }
+            "MESSAGE_UPDATE" => {
+                let channel = id_of(d, "channel_id");
+                let id = id_of(d, "id");
+                if d.get("author").is_some() && self.timelines.get(&channel).is_some_and(|tl| tl.msgs.iter().any(|m| m.info.id == id)) {
+                    let msg = self.message(d);
+                    if let Some(m) = self.timelines.get_mut(&channel).and_then(|tl| tl.msgs.iter_mut().find(|m| m.info.id == id)) {
+                        *m = msg;
+                        ch.timeline = Some(channel);
+                    }
+                }
+            }
+            "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => {
+                let channel = id_of(d, "channel_id");
+                let ids: Vec<String> = if t == "MESSAGE_DELETE" { vec![id_of(d, "id")] } else { arr(d, "ids").iter().filter_map(|i| i.as_str().map(str::to_string)).collect() };
+                if let Some(tl) = self.timelines.get_mut(&channel) {
+                    let before = tl.msgs.len();
+                    tl.msgs.retain(|m| !ids.contains(&m.info.id));
+                    if tl.msgs.len() != before {
+                        ch.timeline = Some(channel);
+                    }
+                }
+            }
+            "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" | "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" | "MESSAGE_REACTION_ADD_MANY" => {
+                let channel = id_of(d, "channel_id");
+                let id = id_of(d, "message_id");
+                let Some(m) = self.timelines.get_mut(&channel).and_then(|tl| tl.msgs.iter_mut().find(|m| m.info.id == id)) else { return ch };
+                let rs = &mut m.info.reactions;
+                match t {
+                    "MESSAGE_REACTION_REMOVE_ALL" => rs.clear(),
+                    "MESSAGE_REACTION_ADD_MANY" => {
+                        for r in arr(d, "reactions") {
+                            let key = emoji_key(r.get("emoji").unwrap_or(&Value::Null));
+                            let users = arr(r, "users");
+                            let mine = users.iter().any(|u| u.as_str() == Some(me.as_str()));
+                            match rs.iter_mut().find(|x| x.key == key) {
+                                Some(x) => {
+                                    x.count += users.len() as u32;
+                                    x.mine |= mine;
+                                }
+                                None => rs.push(ReactionInfo { key, count: users.len().max(1) as u32, mine, senders: Vec::new() }),
+                            }
+                        }
+                    }
+                    _ => {
+                        let key = emoji_key(d.get("emoji").unwrap_or(&Value::Null));
+                        let mine = id_of(d, "user_id") == me;
+                        match t {
+                            "MESSAGE_REACTION_ADD" => match rs.iter_mut().find(|x| x.key == key) {
+                                Some(x) => {
+                                    x.count += 1;
+                                    x.mine |= mine;
+                                }
+                                None => rs.push(ReactionInfo { key, count: 1, mine, senders: Vec::new() }),
+                            },
+                            "MESSAGE_REACTION_REMOVE" => {
+                                if let Some(x) = rs.iter_mut().find(|x| x.key == key) {
+                                    x.count = x.count.saturating_sub(1);
+                                    if mine {
+                                        x.mine = false;
+                                    }
+                                }
+                                rs.retain(|x| x.count > 0);
+                            }
+                            _ => rs.retain(|x| x.key != key),
+                        }
+                    }
+                }
+                ch.timeline = Some(channel);
+            }
+            "MESSAGE_ACK" => {
+                let channel = id_of(d, "channel_id");
+                let r = self.read.entry(channel).or_default();
+                r.last_read = r.last_read.max(sf(d.get("message_id")));
+                r.mentions = d.get("mention_count").and_then(Value::as_u64).unwrap_or(0) as u32;
+                ch.sidebar = true;
+            }
+            "CHANNEL_UNREAD_UPDATE" => {
+                for u in arr(d, "channel_unread_updates") {
+                    self.set_last(&id_of(u, "id"), sf(u.get("last_message_id")));
+                }
+                ch.sidebar = true;
+            }
+            "CHANNEL_CREATE" | "CHANNEL_UPDATE" => {
+                let gid = id_of(d, "guild_id");
+                if gid.is_empty() {
+                    self.upsert_dm(d);
+                } else if let Some(g) = self.guilds.iter_mut().find(|g| g.id == gid) {
+                    let c = Chan::from_json(d);
+                    match g.channels.iter_mut().find(|x| x.id == c.id) {
+                        Some(x) => {
+                            let last = x.last.max(c.last);
+                            *x = c;
+                            x.last = last;
+                        }
+                        None => g.channels.push(c),
+                    }
+                }
+                ch.sidebar = true;
+            }
+            "CHANNEL_DELETE" => {
+                let id = id_of(d, "id");
+                for g in self.guilds.iter_mut() {
+                    g.channels.retain(|c| c.id != id);
+                }
+                self.dms.retain(|x| x.id != id);
+                ch.sidebar = true;
+            }
+            "GUILD_CREATE" => {
+                if d.get("unavailable").and_then(Value::as_bool) != Some(true) {
+                    let g = Guild::from_json(d, &me, None);
+                    match self.guilds.iter_mut().find(|x| x.id == g.id) {
+                        Some(x) => *x = g,
+                        None => self.guilds.push(g),
+                    }
+                    ch.sidebar = true;
+                }
+            }
+            "GUILD_UPDATE" => {
+                let id = id_of(d, "id");
+                if let Some(g) = self.guilds.iter_mut().find(|x| x.id == id) {
+                    let p = d.get("properties").filter(|p| p.is_object()).unwrap_or(d);
+                    if let Some(n) = s(p, "name") {
+                        g.name = n;
+                    }
+                    g.icon = s(p, "icon");
+                    if !id_of(p, "owner_id").is_empty() {
+                        g.owner = id_of(p, "owner_id");
+                    }
+                    if d.get("roles").is_some() {
+                        g.set_roles(arr(d, "roles"));
+                    }
+                    ch.sidebar = true;
+                }
+            }
+            "GUILD_DELETE" => {
+                let id = id_of(d, "id");
+                // unavailable for a while (an outage) keeps it; leaving drops it
+                if d.get("unavailable").and_then(Value::as_bool) != Some(true) {
+                    self.guilds.retain(|g| g.id != id);
+                    ch.sidebar = true;
+                }
+            }
+            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
+                let gid = id_of(d, "guild_id");
+                if let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) {
+                    match d.get("role") {
+                        Some(r) => {
+                            g.roles.insert(id_of(r, "id"), Role { name: s(r, "name").unwrap_or_default(), perms: perms(r.get("permissions")) });
+                        }
+                        None => {
+                            g.roles.remove(&id_of(d, "role_id"));
+                        }
+                    }
+                    ch.sidebar = true;
+                }
+            }
+            "GUILD_MEMBER_UPDATE" => {
+                let gid = id_of(d, "guild_id");
+                if member_user(d) == me {
+                    if let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) {
+                        g.my_roles = arr(d, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
+                        ch.sidebar = true;
+                    }
+                }
+            }
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+                self.relationship(d);
+                ch.sidebar = true;
+            }
+            "RELATIONSHIP_REMOVE" => {
+                self.friends.remove(&id_of(d, "id"));
+                ch.sidebar = true;
+            }
+            "PRESENCE_UPDATE" => {
+                if d.get("guild_id").is_none_or(Value::is_null) {
+                    self.presence_of(d);
+                    ch.sidebar = true;
+                }
+            }
+            "USER_GUILD_SETTINGS_UPDATE" => {
+                self.guild_settings(d);
+                ch.sidebar = true;
+            }
+            "VOICE_STATE_UPDATE" => {
+                let gid = id_of(d, "guild_id");
+                let user = id_of(d, "user_id");
+                if let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) {
+                    if let Some(n) = d.pointer("/member/nick").and_then(Value::as_str) {
+                        g.nicks.insert(user.clone(), n.to_string());
+                    }
+                    if let Some(u) = d.pointer("/member/user") {
+                        if let Some(u) = User::from_json(u) {
+                            self.users.entry(u.id.clone()).or_insert(u);
+                        }
+                    }
+                    let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) else { return ch };
+                    g.voice.retain(|v| v.user != user);
+                    if let Some(v) = voice_of(d) {
+                        g.voice.push(v);
+                    }
+                    ch.sidebar = true;
+                }
+            }
+            "USER_UPDATE" => {
+                if let Some(u) = User::from_json(d).filter(|u| u.id == me) {
+                    self.me = u;
+                    ch.me = true;
+                }
+            }
+            "TYPING_START" => {
+                let user = id_of(d, "user_id");
+                if user != me {
+                    let name = d.pointer("/member/nick").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| {
+                        d.pointer("/member/user").and_then(User::from_json).map(|u| u.name()).unwrap_or_else(|| self.user_name(&user))
+                    });
+                    ch.typing = Some((id_of(d, "channel_id"), name));
+                }
+            }
+            "GUILD_MEMBER_LIST_UPDATE" => {
+                let gid = id_of(d, "guild_id");
+                if self.member_list.0 != gid {
+                    self.member_list = (gid, Vec::new());
+                }
+                for op in arr(d, "ops") {
+                    self.member_op(op);
+                }
+                ch.members = true;
+            }
+            _ => {}
+        }
+        ch
+    }
+
+    fn list_item(&mut self, v: &Value) -> ListItem {
+        match v.get("member") {
+            Some(m) => {
+                let u = m.get("user").and_then(User::from_json).unwrap_or_default();
+                let name = s(m, "nick").unwrap_or_else(|| u.name());
+                let presence = m.get("presence").map(|p| s(p, "status").unwrap_or_else(|| "offline".into())).unwrap_or_default();
+                let status = m.get("presence").map(|p| arr(p, "activities").iter().find(|a| a.get("type").and_then(Value::as_u64) == Some(4)).and_then(|a| s(a, "state")).unwrap_or_default()).unwrap_or_default();
+                let info = MemberInfo { id: u.id.clone(), name, avatar: u.avatar_url(), admin: false, presence, status };
+                if !u.id.is_empty() {
+                    self.users.entry(u.id.clone()).or_insert(u);
+                }
+                ListItem::Member(info)
+            }
+            None => ListItem::Group,
+        }
+    }
+
+    fn member_op(&mut self, op: &Value) {
+        let index = op.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        match op.get("op").and_then(Value::as_str).unwrap_or("") {
+            "SYNC" => {
+                let start = op.pointer("/range/0").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let items: Vec<ListItem> = arr(op, "items").iter().map(|i| self.list_item(i)).collect();
+                let list = &mut self.member_list.1;
+                list.truncate(start);
+                list.extend(items);
+            }
+            "INSERT" => {
+                let item = self.list_item(op.get("item").unwrap_or(&Value::Null));
+                let list = &mut self.member_list.1;
+                list.insert(index.min(list.len()), item);
+            }
+            "UPDATE" => {
+                let item = self.list_item(op.get("item").unwrap_or(&Value::Null));
+                if let Some(x) = self.member_list.1.get_mut(index) {
+                    *x = item;
+                }
+            }
+            "DELETE" => {
+                if index < self.member_list.1.len() {
+                    self.member_list.1.remove(index);
+                }
+            }
+            "INVALIDATE" => {
+                let start = op.pointer("/range/0").and_then(Value::as_u64).unwrap_or(0) as usize;
+                self.member_list.1.truncate(start);
+            }
+            _ => {}
+        }
+    }
+
+    /// The member list beside a guild channel; a DM's people.
+    pub fn members(&self, channel: &str) -> Vec<MemberInfo> {
+        if let Some(d) = self.dm(channel) {
+            let mut ids = d.recipients.clone();
+            ids.push(self.me.id.clone());
+            return ids
+                .iter()
+                .map(|id| {
+                    let u = if *id == self.me.id { Some(&self.me) } else { self.users.get(id) };
+                    let (presence, status) = self.presence.get(id).cloned().unwrap_or_default();
+                    MemberInfo { id: id.clone(), name: self.user_name(id), avatar: u.map(User::avatar_url).unwrap_or_default(), admin: false, presence, status }
+                })
+                .collect();
+        }
+        match self.guild_of(channel) {
+            Some(g) if g.id == self.member_list.0 => self.member_list.1.iter().filter_map(|i| if let ListItem::Member(m) = i { Some(m.clone()) } else { None }).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn sf_str(id: &str) -> u64 {
+    id.parse().unwrap_or(0)
+}
+
+fn emoji_key(e: &Value) -> String {
+    let name = s(e, "name").unwrap_or_else(|| "?".into());
+    if e.get("id").is_some_and(|i| !i.is_null()) { format!(":{name}:") } else { name }
+}
+
+fn is_image_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| n.ends_with(e))
+}
+
+pub fn human_size(bytes: u64) -> String {
+    match bytes {
+        0 => String::new(),
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1024 * 1024 => format!("{:.1} KB", b as f64 / 1024.0),
+        b if b < 1024 * 1024 * 1024 => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)),
+        b => format!("{:.1} GB", b as f64 / (1024.0 * 1024.0 * 1024.0)),
+    }
+}
+
+/// The user's server order and folders from `user_settings_proto` (base64 protobuf,
+/// PreloadedUserSettings.guild_folders = 14: folders = 1 { guild_ids = 1 packed fixed64,
+/// id = 2, name = 3 (StringValue) }). Anything that doesn't add up to the servers we know is
+/// dropped, so a wrong guess about the layout only loses the order.
+pub fn guild_order(b64: &str, guilds: &[Guild]) -> Vec<OrderItem> {
+    use base64::Engine;
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64.trim()) else { return Vec::new() };
+    let known: HashSet<&str> = guilds.iter().map(|g| g.id.as_str()).collect();
+    let Some(folders) = pb_fields(&bytes).into_iter().find(|(f, _)| *f == 14).and_then(|(_, v)| v) else { return Vec::new() };
+    let mut out = Vec::new();
+    for (field, value) in pb_fields(folders) {
+        let (1, Some(folder)) = (field, value) else { continue };
+        let mut ids: Vec<String> = Vec::new();
+        let mut name = String::new();
+        let mut has_id = false;
+        for (f, v) in pb_fields(folder) {
+            match (f, v) {
+                (1, Some(packed)) => ids.extend(packed.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap()).to_string())),
+                (2, _) => has_id = true,
+                (3, Some(sv)) => {
+                    if let Some((_, Some(t))) = pb_fields(sv).into_iter().find(|(f, _)| *f == 1) {
+                        name = String::from_utf8_lossy(t).into_owned();
+                    }
+                }
+                _ => {}
+            }
+        }
+        ids.retain(|i| known.contains(i.as_str()));
+        if ids.is_empty() {
+            continue;
+        }
+        if has_id || ids.len() > 1 {
+            out.push(OrderItem::Folder { name, servers: ids });
+        } else {
+            out.push(OrderItem::Server(ids.remove(0)));
+        }
+    }
+    out
+}
+
+/// A protobuf message's fields: (number, bytes for length-delimited ones). Stops at anything
+/// it can't read.
+fn pb_fields(mut b: &[u8]) -> Vec<(u64, Option<&[u8]>)> {
+    fn varint(b: &mut &[u8]) -> Option<u64> {
+        let mut v = 0u64;
+        for i in 0..10 {
+            let (&x, rest) = b.split_first()?;
+            *b = rest;
+            v |= ((x & 0x7f) as u64) << (7 * i);
+            if x & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        None
+    }
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let Some(key) = varint(&mut b) else { break };
+        let (field, wire) = (key >> 3, key & 7);
+        match wire {
+            0 => {
+                if varint(&mut b).is_none() {
+                    break;
+                }
+                out.push((field, None));
+            }
+            1 if b.len() >= 8 => {
+                b = &b[8..];
+                out.push((field, None));
+            }
+            2 => {
+                let Some(len) = varint(&mut b) else { break };
+                let len = len as usize;
+                if len > b.len() {
+                    break;
+                }
+                out.push((field, Some(&b[..len])));
+                b = &b[len..];
+            }
+            5 if b.len() >= 4 => {
+                b = &b[4..];
+                out.push((field, None));
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A made-up READY in the shape the capabilities give (no real account's data).
+    fn ready() -> Value {
+        serde_json::from_str(include_str!("../tests/ready.json")).unwrap()
+    }
+
+    #[test]
+    fn ready_to_servers_dms_and_friends() {
+        let st = State::from_ready(&ready());
+        assert_eq!(st.me.name(), "Tester");
+        let servers = st.servers();
+        assert_eq!(servers.len(), 1);
+        let s = &servers[0];
+        assert_eq!(s.name, "Test Server");
+        assert!(s.avatar.starts_with("https://cdn.discordapp.com/icons/100/"));
+        let names: Vec<&str> = s.channels.iter().map(|c| c.name.as_str()).collect();
+        // no category first, text before voice; the hidden channel and the empty category left out
+        assert_eq!(names, ["rules", "TEXT", "general", "memes", "VOICE", "Lounge"]);
+        assert_eq!(s.channels[s.default_channel].name, "rules");
+        let general = s.channels.iter().find(|c| c.name == "general").unwrap();
+        assert!(general.unread);
+        assert_eq!(general.mentions, 2);
+        let memes = s.channels.iter().find(|c| c.name == "memes").unwrap();
+        assert!(!memes.unread);
+        assert!(memes.muted);
+        let lounge = s.channels.iter().find(|c| c.name == "Lounge").unwrap();
+        assert_eq!(lounge.kind, ChannelKind::Voice);
+        assert_eq!(lounge.users.len(), 1);
+        assert_eq!(lounge.users[0].name, "Friend One");
+
+        let dms = st.dm_list();
+        assert_eq!(dms.len(), 2);
+        assert_eq!(dms[0].name, "Friend One");
+        assert_eq!(dms[0].unread, 1);
+        assert!(dms[0].avatar.contains("/avatars/201/"));
+        assert_eq!(dms[1].name, "Group Chat");
+        assert!(st.friends.contains("201"));
+    }
+
+    #[test]
+    fn presences_and_order() {
+        let mut st = State::from_ready(&ready());
+        st.supplemental(&json!({"merged_presences": {"friends": [{"user_id": "201", "status": "idle", "activities": [{"type": 4, "state": "brb"}]}]}}));
+        let dm = &st.dm_list()[0];
+        assert_eq!((dm.presence.as_str(), dm.status.as_str()), ("idle", "brb"));
+    }
+
+    #[test]
+    fn permissions_follow_overwrites() {
+        let st = State::from_ready(&ready());
+        let g = &st.guilds[0];
+        let secret = g.channels.iter().find(|c| c.name == "secret").unwrap();
+        assert!(!g.can_view("200", secret));
+        let mut owner = g.clone();
+        owner.owner = "200".into();
+        assert!(owner.can_view("200", secret));
+        let mut modded = g.clone();
+        modded.my_roles.push("301".into());
+        assert!(modded.can_view("200", secret));
+    }
+
+    #[test]
+    fn messages_and_events() {
+        let mut st = State::from_ready(&ready());
+        st.timelines.insert("110".into(), Timeline::default());
+        let m = json!({"id": "1300000000000000000", "channel_id": "110", "guild_id": "100", "type": 0,
+            "content": "hi <@200> see <#111> <:wave:55> <t:1700000000:R>",
+            "author": {"id": "201", "username": "friend1", "global_name": "Friend One", "avatar": null},
+            "member": {"nick": "F1"},
+            "mentions": [{"id": "200", "username": "tester", "global_name": "Tester"}],
+            "attachments": [{"id": "9", "filename": "cat.png", "size": 2_500_000, "content_type": "image/png", "width": 800, "height": 600,
+                "url": "https://cdn.discordapp.com/attachments/1/2/cat.png?ex=1", "proxy_url": "https://media.discordapp.net/attachments/1/2/cat.png?ex=1"}],
+            "reactions": [{"emoji": {"id": null, "name": "👍"}, "count": 2, "me": true}],
+            "edited_timestamp": null});
+        let c = st.apply("MESSAGE_CREATE", &m);
+        assert_eq!(c.timeline.as_deref(), Some("110"));
+        let info = &st.timelines["110"].msgs[0].info;
+        assert_eq!(info.sender, "F1");
+        assert!(info.text.starts_with("hi @Tester see #memes :wave: "), "{}", info.text);
+        assert!(info.mentions_me);
+        assert_eq!(info.file_size, "2.4 MB");
+        assert_eq!(info.media.as_ref().unwrap().kind, MediaKind::Image);
+        assert_eq!(info.reactions[0].count, 2);
+        assert_eq!(st.read["110"].mentions, 3);
+        st.apply("MESSAGE_REACTION_ADD", &json!({"channel_id": "110", "message_id": "1300000000000000000", "user_id": "202", "emoji": {"id": null, "name": "👍"}}));
+        assert_eq!(st.timelines["110"].msgs[0].info.reactions[0].count, 3);
+        st.apply("MESSAGE_ACK", &json!({"channel_id": "110", "message_id": "1300000000000000000", "mention_count": 0}));
+        assert!(!st.servers()[0].channels.iter().find(|c| c.id == "110").unwrap().unread);
+        st.apply("MESSAGE_DELETE", &json!({"channel_id": "110", "id": "1300000000000000000"}));
+        assert!(st.timelines["110"].msgs.is_empty());
+    }
+
+    #[test]
+    fn member_list_ops() {
+        let mut st = State::from_ready(&ready());
+        st.apply("GUILD_MEMBER_LIST_UPDATE", &json!({"guild_id": "100", "id": "everyone", "ops": [
+            {"op": "SYNC", "range": [0, 99], "items": [{"group": {"id": "online", "count": 1}}, {"member": {"user": {"id": "201", "username": "friend1"}, "nick": "F1", "presence": {"status": "online"}}}]},
+            {"op": "INSERT", "index": 2, "item": {"member": {"user": {"id": "202", "username": "two"}, "presence": {"status": "idle"}}}}
+        ]}));
+        let m = st.members("110");
+        assert_eq!(m.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["F1", "two"]);
+        assert_eq!(st.members("400").len(), 2);
+    }
+
+    #[test]
+    fn folders_from_proto() {
+        // guild_folders (14) { folders (1) { guild_ids (1) [100] }, folders { guild_ids [100], id (2) {1}, name (3) {"F"} } }
+        let ids = 100u64.to_le_bytes();
+        let mut f1 = vec![0x0a, 8];
+        f1.extend(ids);
+        let mut f2 = f1.clone();
+        f2.extend([0x12, 2, 0x08, 1, 0x1a, 3, 0x0a, 1, b'F']);
+        let mut folders = vec![0x0a, f1.len() as u8];
+        folders.extend(&f1);
+        folders.push(0x0a);
+        folders.push(f2.len() as u8);
+        folders.extend(&f2);
+        let mut top = vec![0x72, folders.len() as u8];
+        top.extend(&folders);
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&top);
+        let st = State::from_ready(&ready());
+        let order = guild_order(&b64, &st.guilds);
+        assert_eq!(order, vec![OrderItem::Server("100".into()), OrderItem::Folder { name: "F".into(), servers: vec!["100".into()] }]);
+        assert!(guild_order("bm90IGEgcHJvdG8=", &st.guilds).is_empty());
+    }
+
+    #[test]
+    fn small_things() {
+        assert_eq!(ts_of(175928847299117063), 1462015105796);
+        assert_eq!(avatar_url("80351110224678912", None, None), "https://cdn.discordapp.com/embed/avatars/5.png");
+        assert_eq!(days_since_epoch(1_420_070_400_000 + 3 * 86_400_000 + 5), 3);
+        assert_eq!(human_size(512), "512 B");
+    }
+}
