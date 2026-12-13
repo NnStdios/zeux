@@ -1935,8 +1935,8 @@ export component InlinePlayer inherits Rectangle {
                 }
             }
         }
-        // small or upright videos: play, the seek bar, save and link (if there's room) and
-        // fullscreen at the bottom, and the volume as a bar standing on the right
+        // small or upright videos: play, the volume (its slider standing above the button),
+        // the seek bar, save and link (if there's room) and fullscreen, all at the bottom
         if root.minimal: Rectangle {
             y: parent.height - self.height;
             height: 40px;
@@ -1951,9 +1951,12 @@ export component InlinePlayer inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     size: 28px;
                     icon-size: 14px;
-                    icon: AppState.player-paused ? Icons.play : Icons.pause;
+                    icon: AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
                     tint: #ffffffe0;
                     clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
+                }
+                VolumePop {
+                    y: (parent.height - self.height) / 2;
                 }
                 FSlider {
                     horizontal-stretch: 1;
@@ -1989,31 +1992,6 @@ export component InlinePlayer inherits Rectangle {
                         AppState.player-cmd("inline", 0);
                         AppState.player-cmd("fullscreen", 0);
                     }
-                }
-            }
-        }
-        if root.minimal: Rectangle {
-            x: parent.width - self.width - 6px;
-            y: 10px;
-            width: 26px;
-            height: max(40px, min(120px, parent.height - 40px - 20px));
-            border-radius: 13px;
-            background: #00000080;
-            opacity: root.show-ui ? 1 : 0;
-            animate opacity { duration: Theme.anim; }
-            // filled from the bottom (150 % at the top, as in the big player)
-            TouchArea {
-                scroll-event(e) => {
-                    AppState.player-cmd("volume", max(0, min(150, AppState.player-volume + (e.delta-y > 0 ? 5 : -5))));
-                    return accept;
-                }
-                VSlider {
-                    x: (parent.width - self.width) / 2;
-                    y: 4px;
-                    height: parent.height - 8px;
-                    min-height: 0px;
-                    value: AppState.player-mute ? 0 : AppState.player-volume / 150;
-                    changed(v) => { AppState.player-cmd("volume", v * 150); }
                 }
             }
         }

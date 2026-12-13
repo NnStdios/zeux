@@ -606,10 +606,8 @@ component MessageRow inherits Rectangle {
                                         fg: Theme.text-muted;
                                         y: (parent.height - self.height) / 2;
                                     }
-                                    // the volume: a slider beside the button on hover (the track
-                                    // gives it room), above the button in a narrow card
+                                    // the volume: a thin slider standing above the button on hover
                                     if fc.audio: VolumePop {
-                                        sideways: min(560px, max(280px, root.width - 110px)) >= 550px;
                                         changed standing => { root.volume-up = self.standing; }
                                         size: 32px;
                                         icon-size: 18px;
