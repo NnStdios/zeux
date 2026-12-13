@@ -1064,8 +1064,9 @@ pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu
     s.set_user(profile_for(app, ui, name));
     if menu {
         s.set_show_user(false);
-        s.set_user_menu_x(x + 6.0);
-        s.set_user_menu_y(y + 6.0);
+        // the menu keeps itself off the pointer
+        s.set_user_menu_x(x);
+        s.set_user_menu_y(y);
         s.set_show_user_menu(true);
     } else {
         s.set_show_user(true);

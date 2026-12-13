@@ -559,8 +559,10 @@ export component AppWindow inherits Window {
             dismiss => { AppState.show-user-menu = false; }
         }
         if AppState.show-user-menu: UserMenu {
-            x: max(8px, min(parent.width - self.width - 8px, AppState.user-menu-x));
-            y: max(8px, min(parent.height - self.height - 8px, AppState.user-menu-y));
+            // a little off the pointer, so a click where it opened lands beside the menu and
+            // closes it; it opens the other way when it doesn't fit
+            x: AppState.user-menu-x + 4px + self.width + 8px <= parent.width ? AppState.user-menu-x + 4px : max(8px, AppState.user-menu-x - self.width - 4px);
+            y: AppState.user-menu-y + 4px + self.height + 8px <= parent.height ? AppState.user-menu-y + 4px : max(8px, AppState.user-menu-y - self.height - 4px);
         }
         if AppState.show-user: Scrim {
             dismiss => { AppState.show-user = false; }
@@ -639,8 +641,12 @@ export component AppWindow inherits Window {
             dismiss => { AppState.show-ctx-menu = false; }
         }
         if AppState.show-ctx-menu: ContextMenu {
-            x: max(8px, min(parent.width - self.width - 8px, AppState.ctx-menu-x));
-            y: max(8px, min(parent.height - self.height - 8px, AppState.ctx-menu-up ? AppState.ctx-menu-y - self.height : AppState.ctx-menu-y));
+            // off the pointer like the user menu (your bar's menus, as wide as the bar, sit
+            // right on it)
+            x: AppState.ctx-menu-w > 0 ? max(8px, min(parent.width - self.width - 8px, AppState.ctx-menu-x))
+                : AppState.ctx-menu-x + 4px + self.width + 8px <= parent.width ? AppState.ctx-menu-x + 4px : max(8px, AppState.ctx-menu-x - self.width - 4px);
+            y: AppState.ctx-menu-up ? max(8px, AppState.ctx-menu-y - self.height)
+                : AppState.ctx-menu-y + 4px + self.height + 8px <= parent.height ? AppState.ctx-menu-y + 4px : max(8px, AppState.ctx-menu-y - self.height - 4px);
         }
         if root.player-over: PlayerView { }
         Toast {
