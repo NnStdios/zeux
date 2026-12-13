@@ -1099,6 +1099,10 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if !text.is_empty() {
                     toast(ui, &text);
                 }
+                // a fetch to play that failed: the card stops saying it's loading
+                if text.starts_with("Couldn't download") {
+                    st(ui).set_media_fetching("".into());
+                }
             }
             Event::E2ee { account, status, step } => e2ee_event(ui, &account, status, step),
             Event::ChatReady { account, room } => {
@@ -1119,6 +1123,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::Saved { text, path, then, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
+                }
+                if then == AfterSave::Play && path.is_empty() {
+                    st(ui).set_media_fetching("".into());
                 }
                 match then {
                     AfterSave::Copy => copy_file(ui, &path),
@@ -2060,7 +2067,12 @@ pub fn play_media(app: &mut App, ui: &AppWindow, mi: usize) {
         return;
     }
     with_net(|n| n.to_play = Some((m.id.to_string(), mi as i32)));
-    toast(ui, "Loading…");
+    // a sound's card says it's loading itself (the player clears it once it has the file)
+    if m.media_kind == "audio" {
+        st(ui).set_media_fetching(m.id.clone());
+    } else {
+        toast(ui, "Loading…");
+    }
     account_cmd(&account, AccountCommand::StreamUrl { room, event: m.id.to_string(), path });
 }
 

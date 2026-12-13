@@ -857,6 +857,7 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     if in_cache(what) {
         h.cmd(a, &["change-list", "script-opts", "append", "tachytome-trash_source=no"]);
     }
+    st.set_media_fetching("".into());
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
     st.set_player_message(message);

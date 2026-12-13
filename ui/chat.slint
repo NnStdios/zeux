@@ -498,6 +498,10 @@ component MessageRow inherits Rectangle {
                         // a sound plays right here, in one layout whether it plays or not: play
                         // (pause while it plays), the track, the speed and the volume
                         property <bool> audio: m.media-kind == "audio";
+                        // looked up or fetched (an encrypted one is decrypted as it comes), or
+                        // the player still filling up: a spinner on play, the state as the time
+                        property <bool> waiting: audio && (AppState.media-fetching == m.id
+                            || (playing && (AppState.player-loading || AppState.player-buffering)));
                         property <bool> playing: self.audio && AppState.show-player && AppState.player-inline && AppState.player-msg-id == m.id;
                         pure function clock(s: float) -> string {
                             let t = max(0, floor(s));
@@ -520,11 +524,25 @@ component MessageRow inherits Rectangle {
                                     background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-2 100%);
                                     opacity: pta.has-hover ? 0.85 : 1;
                                     Image {
+                                        visible: !fc.waiting;
                                         source: m.media-kind != "audio" ? (m.zeux-cloud ? Icons.cloud : Icons.file)
                                             : fc.playing && !AppState.player-paused ? Icons.pause : Icons.play;
                                         width: 20px;
                                         height: 20px;
                                         colorize: Theme.accent-fg;
+                                    }
+                                    // a quarter ring going round
+                                    if fc.waiting: Path {
+                                        width: 22px;
+                                        height: 22px;
+                                        viewbox-width: 22;
+                                        viewbox-height: 22;
+                                        commands: "M 11 2 A 9 9 0 0 1 20 11";
+                                        stroke: Theme.accent-fg;
+                                        stroke-width: 2.5px;
+                                        stroke-line-cap: round;
+                                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                                        transform-rotation: mod(animation-tick(), 900ms) / 900ms * 360deg;
                                     }
                                     pta := TouchArea {
                                         enabled: m.media-kind == "audio";
@@ -572,7 +590,8 @@ component MessageRow inherits Rectangle {
                                         }
                                         Text {
                                             vertical-alignment: center;
-                                            text: fc.playing ? fc.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + fc.clock(AppState.player-dur) : "")
+                                            text: fc.waiting ? (AppState.player-buffering && fc.playing ? "Buffering…" : "Loading…")
+                                                : fc.playing ? fc.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + fc.clock(AppState.player-dur) : "")
                                                 : m.file-size;
                                             color: Theme.text-faint;
                                             font-size: Theme.fs-xs;
