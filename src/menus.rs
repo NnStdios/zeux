@@ -76,6 +76,15 @@ fn link_items(app: &App, at: Option<(usize, usize)>) -> Vec<MenuItem> {
     v
 }
 
+/// A server's picture, as a person's in their profile card: open it whole, copy or save it.
+fn picture_items(app: &App, at: Option<(usize, usize)>) -> Vec<MenuItem> {
+    let Some((ws, sv)) = at else { return vec![] };
+    if app.prof().workspaces[ws].servers[sv].server.avatar.is_empty() {
+        return vec![];
+    }
+    vec![divider(), item("srv-av:view", "Open picture"), item("srv-av:copy", "Copy picture"), item("srv-av:save", "Save picture as…")]
+}
+
 fn item(id: &str, label: &str) -> MenuItem {
     MenuItem { id: id.into(), label: label.into(), ..Default::default() }
 }
@@ -301,10 +310,11 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             OPEN_SERVER.with(|o| o.set(at));
             OPEN_ROW.with(|o| o.set(i.max(0) as usize));
             let link = link_items(app, at);
+            let pics = picture_items(app, at);
             let order = if what == "server" { order_items(app, i.max(0) as usize) } else { vec![] };
             // a server that isn't connected has no rooms, only Connect / Remove
             if c.is_empty() {
-                if link.is_empty() && order.is_empty() {
+                if link.is_empty() && pics.is_empty() && order.is_empty() {
                     return;
                 }
                 title = match at {
@@ -312,6 +322,10 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     None => t,
                 };
                 items = link;
+                items.extend(pics);
+                if items.first().is_some_and(|m| m.id.is_empty() && m.label.is_empty()) {
+                    items.remove(0);
+                }
                 let lead = items.is_empty();
                 items.extend(order.into_iter().skip_while(|m| lead && m.id.is_empty()));
                 OPEN.with(|o| *o.borrow_mut() = (what.to_string(), Vec::new(), title.clone()));
@@ -344,6 +358,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 items.push(divider());
                 items.extend(link);
             }
+            items.extend(pics);
             items.extend(order);
             chats = c;
         }
@@ -487,6 +502,19 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
                 _ => "save",
             };
             crate::backend::avatar_action(ui, &u.avatar, &u.name, what);
+        }
+        "srv-av:view" | "srv-av:copy" | "srv-av:save" => {
+            if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
+                if let Some(sd) = app.prof().workspaces.get(ws).and_then(|w| w.servers.get(sv)) {
+                    let what = match id {
+                        "srv-av:view" => "view",
+                        "srv-av:copy" => "copy",
+                        _ => "save",
+                    };
+                    let (key, name) = (sd.server.avatar.to_string(), sd.server.name.to_string());
+                    crate::backend::avatar_action(ui, &key, &name, what);
+                }
+            }
         }
         "acc-all" => {
             features::toggle_account(app, ui, "");
