@@ -1424,13 +1424,30 @@ export component ChatPanel inherits Glass {
         AppState.restore-from-bottom = 0;
         root.want-older();
     }
-    // the wheel, faster than Slint's own (AppState.scroll-speed times it)
-    function wheel(d: length) -> bool {
-        if (AppState.scroll-speed <= 1.01) {
-            return false;
+    // Smooth scrolling: the wheel and the keys (PgUp/PgDn, j/k …) add to what is left to go,
+    // and the list glides it off a share at a time. What is left, not a target: rows put in
+    // above (older messages) or measured as they come into view move the list under a glide,
+    // and a target from before that would jump.
+    property <length> glide-left: 0px;
+    function glide(d: length) {
+        root.glide-left += d;
+    }
+    glide-timer := Timer {
+        interval: 16ms;
+        running: root.glide-left != 0px;
+        triggered => {
+            let lowest = min(0px, list.visible-height - list.content-height);
+            let step = abs(root.glide-left) < 1px ? root.glide-left : root.glide-left * 0.3;
+            let to = max(lowest, min(0px, list.content-y + step));
+            // stopped by an end: nothing more to go
+            root.glide-left = to == list.content-y + step ? root.glide-left - step : 0px;
+            list.content-y = to;
+            root.by-hand();
         }
-        list.content-y = max(min(0px, list.visible-height - list.content-height), min(0px, list.content-y + d * AppState.scroll-speed));
-        root.by-hand();
+    }
+    // the wheel, faster than Slint's own (AppState.scroll-speed times it), gliding
+    function wheel(d: length) -> bool {
+        root.glide(d * AppState.scroll-speed);
         return true;
     }
     function fit-list() {
@@ -1552,13 +1569,15 @@ export component ChatPanel inherits Glass {
             : a == "half-down" || a == "half-up" ? list.visible-height / 2
             : list.visible-height * 0.9;
         if (a == "top") {
-            list.content-y = 0px;
+            root.glide-left = 0px;
+            root.glide(-list.content-y);
         } else if (a == "bottom") {
-            list.content-y = lowest;
+            root.glide-left = 0px;
+            root.glide(lowest - list.content-y);
         } else if (a == "down" || a == "half-down" || a == "page-down") {
-            list.content-y = max(lowest, list.content-y - step);
+            root.glide(-step);
         } else {
-            list.content-y = min(0px, list.content-y + step);
+            root.glide(step);
         }
     }
     function open-search() {
