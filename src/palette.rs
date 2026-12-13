@@ -156,8 +156,10 @@ pub fn fill(spec: &mut ThemeSpec) {
     };
     set(&mut spec.bg, bg);
     set(&mut spec.text, fg);
-    set(&mut spec.text_muted, fg.step(-0.2 * away, -0.02));
-    set(&mut spec.text_faint, fg.step(-0.3 * away, -0.03));
+    // Zeux shows most of its text muted (names, times, lists): a small step, so it still reads
+    // as the foreground; faint is for what really is secondary
+    set(&mut spec.text_muted, fg.step(-0.08 * away, -0.01));
+    set(&mut spec.text_faint, fg.step(-0.18 * away, -0.02));
     set(&mut spec.accent, accent);
     set(&mut spec.accent_2, secondary);
     set(&mut spec.danger, role("error", "red"));
@@ -169,7 +171,15 @@ pub fn fill(spec: &mut ThemeSpec) {
     set(&mut spec.glass_border, fg.alpha(if dark { 0.11 } else { 0.14 }));
     set(&mut spec.shadow, bg.step(-0.15, 0.0).alpha(if dark { 0.55 } else { 0.2 }));
     if spec.panel.is_none() && spec.glass.is_none() {
-        spec.panel = Some(bg.step(0.04 * away, 0.0).alpha(0.35).hex());
+        spec.panel = Some(bg.step(0.04 * away, 0.0).alpha(0.2).hex());
+    }
+    // the background is the palette's, at the window's alpha, with nothing over it: menus
+    // take the same alpha, and there's no aurora unless the theme asks for one
+    if spec.popup_alpha.is_none() {
+        spec.popup_alpha = spec.window_alpha;
+    }
+    if spec.aurora.is_none() && spec.aurora_strength.is_none() {
+        spec.aurora_strength = Some(0.0);
     }
     if spec.aurora.is_none() {
         // the accent, the third highlight and the second, deep and quiet behind the glass
