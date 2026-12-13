@@ -11,14 +11,19 @@
 //! - [`remote_auth`]: signing in with a QR code.
 //! - [`store`]: the token and the account's names in its folder.
 //! - [`safety`]: the local safety log in the account folder.
+//! - [`gateway`]: the gateway connection (zlib stream, Identify/Resume, heartbeats).
+//! - [`model`]: READY and the events after it → servers, channels, DMs, messages.
+//! - [`cdn`]: avatars, server icons and attachments from Discord's CDN.
+//! - [`account`]: a signed-in account at work: the gateway and the user's commands.
 //!
-//! Phase 1: signing in (QR code, or a token the user pastes) and out. Nothing is read yet: no
-//! gateway, no messages.
+//! Signing in (QR code, or a token the user pastes) and out, and reading (phases 1–3). Writing
+//! comes after the read-only trial (Gate B).
 
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
 use zeux_core::{AccountCommand, AccountInfo, BoxFuture, Connector, Ctx, Event, LoginRequest, Secret, Start, Status};
 
+pub mod account;
 pub mod build_number;
 pub mod cdn;
 pub mod gateway;
@@ -34,9 +39,6 @@ use profile::{Build, Host, ORIGIN, Profile};
 use rest::{Rest, RestError};
 use safety::SafetyLog;
 use store::SavedUser;
-
-/// What an account says while Zeux can sign in but not read yet.
-const NOT_YET: &str = "Signed in. Reading Discord comes in a later Zeux build.";
 
 pub struct DiscordConnector;
 
@@ -60,13 +62,19 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
         }
         Start::Restore => {
             let user = store::load_user(&ctx.dir);
-            let has_token = store::load_token(&ctx.dir).is_some();
-            let status = match (&user, has_token) {
-                (Some(_), true) => Status::Offline(NOT_YET.into()),
-                _ => Status::Offline("This account's sign-in is missing. Remove it and add it again.".into()),
+            let (Some(me), Some(token)) = (user.clone(), store::load_token(&ctx.dir)) else {
+                let status = Status::Offline("This account's sign-in is missing. Remove it and add it again.".into());
+                ctx.send(Event::Account(account_info(&ctx, user.as_ref(), status)));
+                return idle(&ctx, None, &mut rx, &log).await;
             };
-            ctx.send(Event::Account(account_info(&ctx, user.as_ref(), status)));
-            idle(&ctx, None, &mut rx, &log).await;
+            ctx.send(Event::Account(account_info(&ctx, Some(&me), Status::Connecting)));
+            match connect_rest(&ctx, &log).await {
+                Ok(rest) => account::run(ctx, Arc::new(rest), token, me, rx, log).await,
+                Err(e) => {
+                    ctx.send(Event::Account(account_info(&ctx, Some(&me), Status::Offline(e))));
+                    idle(&ctx, None, &mut rx, &log).await;
+                }
+            }
         }
     }
 }
@@ -137,13 +145,13 @@ async fn login(ctx: Ctx, pasted: Option<Secret>, mut rx: mpsc::UnboundedReceiver
         return fail(&ctx, format!("couldn't save the sign-in ({e})"));
     }
     log.note(if from_qr { "signed in (QR)" } else { "signed in (token)" });
-    ctx.send(Event::Account(account_info(&ctx, Some(&me), Status::Offline(NOT_YET.into()))));
+    ctx.send(Event::Account(account_info(&ctx, Some(&me), Status::Connecting)));
     ctx.send(Event::LoggedIn { account: ctx.id.clone() });
-    idle(&ctx, Some(rest), &mut rx, &log).await;
+    account::run(ctx, Arc::new(rest), token, me, rx, log).await;
 }
 
-/// Waits for the user's commands. Phase 1 knows only signing out.
-async fn idle(ctx: &Ctx, mut rest: Option<Rest>, rx: &mut mpsc::UnboundedReceiver<AccountCommand>, log: &Arc<SafetyLog>) {
+/// Waits for the user's commands while the account can't connect: only signing out.
+async fn idle(ctx: &Ctx, mut rest: Option<Arc<Rest>>, rx: &mut mpsc::UnboundedReceiver<AccountCommand>, log: &Arc<SafetyLog>) {
     while let Some(cmd) = rx.recv().await {
         if let AccountCommand::Logout = cmd {
             logout(ctx, rest.take(), log).await;
@@ -154,11 +162,11 @@ async fn idle(ctx: &Ctx, mut rest: Option<Rest>, rx: &mut mpsc::UnboundedReceive
 
 /// Signs out as the official client does (`POST /auth/logout`, which ends the token on
 /// Discord's side too), then forgets the account. Without a saved token, only forgets.
-async fn logout(ctx: &Ctx, rest: Option<Rest>, log: &Arc<SafetyLog>) {
+pub(crate) async fn logout(ctx: &Ctx, rest: Option<Arc<Rest>>, log: &Arc<SafetyLog>) {
     if let Some(token) = store::load_token(&ctx.dir) {
         let rest = match rest {
             Some(r) => Some(r),
-            None => connect_rest(ctx, log).await.ok(),
+            None => connect_rest(ctx, log).await.ok().map(Arc::new),
         };
         if let Some(rest) = rest.filter(|r| r.stopped().is_none()) {
             rest.set_token(Some(token));
@@ -173,13 +181,13 @@ async fn logout(ctx: &Ctx, rest: Option<Rest>, log: &Arc<SafetyLog>) {
     ctx.forget();
 }
 
-fn account_info(ctx: &Ctx, user: Option<&SavedUser>, status: Status) -> AccountInfo {
+pub(crate) fn account_info(ctx: &Ctx, user: Option<&SavedUser>, status: Status) -> AccountInfo {
     AccountInfo {
         id: ctx.id.clone(),
         protocol: "discord",
         handle: user.map(|u| u.handle()).unwrap_or_default(),
         display_name: user.map(|u| u.display_name()).unwrap_or_else(|| "Discord".into()),
-        avatar: String::new(),
+        avatar: user.map(|u| model::avatar_url(&u.id, u.avatar.as_deref(), u.discriminator.as_deref())).unwrap_or_default(),
         server: "discord.com".into(),
         status,
         note: "low-risk mode".into(),

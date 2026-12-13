@@ -887,6 +887,7 @@ fn empty_profile() -> ProfileData {
             WorkspaceData { kind: "home", name: "Home", servers: vec![] },
             WorkspaceData { kind: "matrix", name: "Matrix", servers: vec![] },
             WorkspaceData { kind: "mumble", name: "Mumble", servers: vec![] },
+            WorkspaceData { kind: "discord", name: "Discord", servers: vec![] },
         ],
         dms: vec![],
         inbox: vec![],
@@ -1413,7 +1414,11 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
     let mut live: Vec<(LiveItem, Target)> = Vec::new();
     for (i, acc) in n.accounts.iter().enumerate() {
         p.accounts.push(ui_account(i, acc));
-        let ws = if acc.protocol == "matrix" { 1 } else { 2 };
+        let ws = match acc.protocol {
+            "matrix" => 1,
+            "discord" => 3,
+            _ => 2,
+        };
         for si in n.servers.get(&acc.id).into_iter().flatten() {
             let id = format!("{}{SEP}{}", acc.id, si.id);
             let sd = server_data(n, i, acc, si, old_server(&id));
@@ -1521,10 +1526,9 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
         p.profile.initials = initials(&name);
         p.profile.description = format!("{} account{}", n.accounts.len(), if n.accounts.len() == 1 { "" } else { "s" }).into();
     }
-    p.start = match (p.workspaces[1].servers.first(), p.workspaces[2].servers.first()) {
-        (Some(s), _) => Target::Channel { ws: 1, server: 0, channel: s.default_channel },
-        (None, Some(s)) => Target::Channel { ws: 2, server: 0, channel: s.default_channel },
-        _ => Target::Channel { ws: 1, server: 0, channel: 0 },
+    p.start = match (1..p.workspaces.len()).find_map(|ws| p.workspaces[ws].servers.first().map(|s| (ws, s.default_channel))) {
+        Some((ws, channel)) => Target::Channel { ws, server: 0, channel },
+        None => Target::Channel { ws: 1, server: 0, channel: 0 },
     };
     p
 }
@@ -3237,7 +3241,8 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     }
     let sd = &app.profiles[0].workspaces[app.ws].servers[app.server];
     if sd.server.protocol != "mumble" {
-        st(ui).set_toast("Matrix calls aren't in Zeux yet".into());
+        let text = if sd.server.protocol == "discord" { "Discord voice isn't in Zeux yet: join it in the Discord app" } else { "Matrix calls aren't in Zeux yet" };
+        st(ui).set_toast(text.into());
         let s = st(ui);
         s.set_toast_tick(s.get_toast_tick() + 1);
         return true;
