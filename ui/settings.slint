@@ -289,6 +289,7 @@ component Dropdown inherits Rectangle {
                 key-pressed(e) => {
                     if (e.text == Key.Escape) {
                         pop.close();
+                        AppState.keys-tick += 1;
                         return accept;
                     }
                     reject
@@ -303,12 +304,12 @@ component Dropdown inherits Rectangle {
                     if root.first != "": DeviceOption {
                         text: root.first-label;
                         on: root.value == root.first;
-                        clicked => { root.picked(root.first); pop.close(); }
+                        clicked => { root.picked(root.first); pop.close(); AppState.keys-tick += 1; }
                     }
                     for o[i] in root.options: DeviceOption {
                         text: root.labels.length > i ? root.labels[i] : o;
                         on: root.value == o;
-                        clicked => { root.picked(o); pop.close(); }
+                        clicked => { root.picked(o); pop.close(); AppState.keys-tick += 1; }
                     }
                 }
             }

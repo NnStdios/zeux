@@ -864,6 +864,10 @@ export global AppState {
     // ---- profiles and images ----
     in-out property <bool> show-user;
     in-out property <bool> show-user-menu;
+    // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
+    out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
+        || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
+        || show-settings || show-emoji || show-gif;
     // right-click menus (a chat, a server, a platform, Home, the mic): what's in them comes from Rust
     in-out property <bool> show-ctx-menu;
     in-out property <string> ctx-menu-title;
@@ -945,6 +949,9 @@ export global AppState {
     // the viewer's right-click menu asks it to "fit" or show "actual" size (bump the tick)
     in-out property <string> viewer-cmd;
     in-out property <int> viewer-cmd-tick;
+    // bumped when a popup inside a dialog closes: the window's keys take the keyboard back, so
+    // Esc still closes the dialog (a closed popup leaves nothing with the keyboard)
+    in-out property <int> keys-tick;
     // a short note at the bottom of the window
     in-out property <string> toast;
     in-out property <int> toast-tick;

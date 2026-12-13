@@ -1298,6 +1298,10 @@ export component MembersPanel inherits Glass {
     }
     scope := FocusScope {
         key-pressed(e) => {
+            // a dialog or menu over the app: Esc is for it (the window's keys close it)
+            if (e.text == Key.Escape && AppState.overlay) {
+                return reject;
+            }
             if (e.modifiers.control && e.text == "w") {
                 AppState.pane-move("h");
                 return accept;
@@ -1735,6 +1739,10 @@ export component ChatPanel inherits Rectangle {
                 }
             }
             key-pressed(e) => {
+                // a dialog or menu over the app: Esc is for it (the window's keys close it)
+                if (e.text == Key.Escape && AppState.overlay) {
+                    return reject;
+                }
                 if (e.modifiers.control || e.modifiers.alt) {
                     return reject;
                 }
@@ -1869,6 +1877,10 @@ export component ChatPanel inherits Rectangle {
                     }
                 }
                 key-pressed(e) => {
+                    // a dialog or menu over the app: Esc is for it (the window's keys close it)
+                    if (e.text == Key.Escape && AppState.overlay) {
+                        return reject;
+                    }
                     if (root.tl-w) {
                         root.tl-w = false;
                         AppState.pane-move(e.text == "h" || e.text == Key.LeftArrow ? "h" : e.text == "l" || e.text == Key.RightArrow ? "l" : e.text == "j" || e.text == Key.DownArrow ? "j" : e.text == "k" || e.text == Key.UpArrow ? "k" : "next");
@@ -2324,6 +2336,10 @@ export component ChatPanel inherits Rectangle {
                                                 return accept;
                                             }
                                         }
+                                    }
+                                    // a menu or dialog over the app: Esc closes it, not vim's mode
+                                    if (e.text == Key.Escape && AppState.overlay) {
+                                        return reject;
                                     }
                                     // PgUp / PgDn scroll the chat, as in other chat apps (with Vim
                                     // on, its keymap sends them there)
