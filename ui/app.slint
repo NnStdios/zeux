@@ -135,8 +135,13 @@ export component AppWindow inherits Window {
                 AppState.show-profile-menu = false;
                 return accept;
             }
-            // a key nothing took (no pane has the focus): the first one puts it back in one
-            if (!root.modal && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta) {
+            // a key nothing took (no pane has the focus): the first one puts it back in one. Not a
+            // modifier alone: Shift pressed for Shift+Tab in a search field took the focus away
+            // before the Tab came
+            if (!root.modal && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta
+                && e.text != Key.Shift && e.text != Key.ShiftR && e.text != Key.Control && e.text != Key.ControlR
+                && e.text != Key.Alt && e.text != Key.AltGr && e.text != Key.Meta && e.text != Key.MetaR
+                && e.text != Key.CapsLock) {
                 AppState.pane-move("refocus");
                 return accept;
             }

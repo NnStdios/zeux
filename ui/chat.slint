@@ -1092,9 +1092,21 @@ export component EmojiPicker inherits Glass {
                         root.pick(root.list[min(root.cur, root.list.length - 1)]);
                     }
                 } else if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
-                    root.category(-1);
+                    // in search results there are no categories: back one result, from the
+                    // first one back to the search
+                    if (root.query == "") {
+                        root.category(-1);
+                    } else if (root.cur == 0) {
+                        search.grab();
+                    } else {
+                        root.move(-1);
+                    }
                 } else if (e.text == Key.Tab) {
-                    root.category(1);
+                    if (root.query == "") {
+                        root.category(1);
+                    } else {
+                        root.move(1);
+                    }
                 } else if (vim && e.text == "g") {
                     root.move(-root.cur);
                 } else if (vim && e.text == "G") {
@@ -2186,7 +2198,9 @@ export component ChatPanel inherits Glass {
                                     // the emoji in, Escape closes it (and goes on to vim)
                                     if (root.completing && !e.modifiers.alt) {
                                         let n = AppState.emoji-hits.length;
-                                        if (e.text == Key.UpArrow || (e.modifiers.control && e.text == "p") || (e.text == Key.Backtab)) {
+                                        // (Shift+Tab comes as Tab with Shift held on most systems, as
+                                        // Backtab on some)
+                                        if (e.text == Key.UpArrow || (e.modifiers.control && e.text == "p") || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
                                             AppState.emoji-hit = Math.mod(AppState.emoji-hit + n - 1, n);
                                             return accept;
                                         }
