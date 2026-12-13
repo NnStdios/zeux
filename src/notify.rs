@@ -11,6 +11,8 @@ use zeux_core::{DmInfo, ServerInfo};
 pub struct Note {
     pub title: String,
     pub body: String,
+    /// for opening the chat from a click on the notification (not wired up yet)
+    #[allow(dead_code)]
     pub room: String,
 }
 

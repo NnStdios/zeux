@@ -1030,8 +1030,8 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
             }
             Event::Servers { account, mut servers, mut dms } => {
-                // what's new since its last list: a notification (not for the chat on screen
-                // while Zeux has the focus, nor from an account whose kind is turned off)
+                // what's new since its last list: a notification (none while Zeux has the
+                // focus: it's in front of you; nor from an account whose kind is turned off)
                 let focused = ui.global::<crate::Theme>().get_focused();
                 let on = |p: &str| match p {
                     "matrix" => st(ui).get_notify_matrix(),
@@ -1045,8 +1045,10 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                         return vec![];
                     }
                     let old = n.servers.get(&account).zip(n.dms.get(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
-                    let open = n.open.as_ref().filter(|(a, _)| *a == account).map(|x| x.1.clone());
-                    crate::notify::changes(old, &servers, &dms).into_iter().filter(|x| !(focused && open.as_deref() == Some(x.room.as_str()))).collect()
+                    if focused {
+                        return vec![];
+                    }
+                    crate::notify::changes(old, &servers, &dms)
                 })
                 .unwrap_or_default();
                 crate::notify::show(notes);
