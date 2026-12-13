@@ -21,7 +21,7 @@ use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventConte
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::events::space::parent::SpaceParentEventContent;
 use matrix_sdk::ruma::events::StateEventType;
-use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
+use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::store::RoomLoadSettings;
@@ -213,6 +213,36 @@ struct Open {
     /// on screen, in front of you: what comes in is read at once. Off after `Close` (left for
     /// another chat or page, or Zeux lost the focus), so it stays unread.
     seen: bool,
+    /// Messages replied to that weren't loaded, already asked for (who wrote them: a reply to
+    /// you mentions you).
+    asked_replies: HashSet<OwnedEventId>,
+}
+
+/// Who "you" are to a message: what a mention of you looks like.
+struct Me<'a> {
+    id: &'a UserId,
+    /// your display name: named as a word, as Element's push rule has it
+    name: &'a str,
+    /// your messages in the loaded timeline: a reply to one of them mentions you
+    own: HashSet<&'a EventId>,
+}
+
+impl Me<'_> {
+    /// Whether a message's text names you: your ID, a link to you (a pill), or your display
+    /// name as a word of its own.
+    fn named_in(&self, body: &str, formatted: Option<&str>) -> bool {
+        let id = self.id.as_str();
+        let link = format!("matrix.to/#/{}", id.replace('@', "%40").replace(':', "%3A"));
+        let in_html = |h: &str| h.contains(id) || h.contains(&link);
+        body.contains(id) || formatted.is_some_and(in_html) || (self.name.chars().count() >= 2 && has_word(body, self.name))
+    }
+}
+
+/// `word` in `text` as a word of its own (not part of a longer one), letter case ignored.
+fn has_word(text: &str, word: &str) -> bool {
+    let (text, word) = (text.to_lowercase(), word.to_lowercase());
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    text.match_indices(word.as_str()).any(|(i, _)| !part(text[..i].chars().next_back()) && !part(text[i + word.len()..].chars().next()))
 }
 
 /// The open room's typing notices, passed on as names; stops when dropped.
@@ -1106,7 +1136,7 @@ impl Account {
         };
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
-        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing, seen: true };
+        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing, seen: true, asked_replies: HashSet::new() };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -1141,11 +1171,37 @@ impl Account {
     fn publish_timeline(&self, o: &mut Open) {
         let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
         let skip = o.items.len().saturating_sub(o.limit);
-        let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter_map(|e| message(e, &self.me)).collect();
+        let me = Me {
+            id: &self.me,
+            name: &self.name,
+            own: o.items.iter().filter_map(|i| i.as_event()).filter(|e| e.is_own()).filter_map(|e| e.event_id()).collect(),
+        };
+        let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter_map(|e| message(e, &me)).collect();
         if let Some(pins) = self.client.get_room(&o.room).and_then(|r| r.pinned_event_ids()).filter(|p| !p.is_empty()) {
             for m in &mut messages {
                 m.pinned = pins.iter().any(|p| p.as_str() == m.id);
             }
+        }
+        // replies to messages that aren't loaded: fetched, so who they answer (you?) shows
+        let missing: Vec<OwnedEventId> = o
+            .items
+            .iter()
+            .skip(skip)
+            .filter_map(|i| i.as_event())
+            .filter_map(|e| e.content().in_reply_to())
+            .filter(|r| matches!(r.event, TimelineDetails::Unavailable | TimelineDetails::Error(_)) && !me.own.contains(&*r.event_id))
+            .map(|r| r.event_id)
+            .filter(|id| !o.asked_replies.contains(id))
+            .collect();
+        drop(me);
+        if !missing.is_empty() {
+            o.asked_replies.extend(missing.iter().cloned());
+            let t = o.timeline.clone();
+            tokio::spawn(async move {
+                for id in missing {
+                    let _ = t.fetch_details_for_event(&id).await;
+                }
+            });
         }
         if messages == o.shown && !messages.is_empty() {
             return;
@@ -1482,7 +1538,8 @@ async fn threads(r: Room, room: String, ev: Events, account: String) {
 }
 
 /// What the UI shows for one timeline event (`None`: nothing, e.g. most state events).
-fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
+fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
+    let me = who.id;
     let sender = name_of(e.sender_profile(), e.sender());
     let mut m = MessageInfo {
         id: match e.identifier() {
@@ -1553,7 +1610,13 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                     // the message names you (its mentions, or your ID in the text): the SDK's own
                     // highlight is lost on a message decrypted after it came in, so it is
                     // worked out here too
-                    if msg.mentions().is_some_and(|x| x.user_ids.contains(me)) || msg.body().contains(me.as_str()) {
+                    let formatted = match msg.msgtype() {
+                        MessageType::Text(t) => t.formatted.as_ref(),
+                        MessageType::Notice(t) => t.formatted.as_ref(),
+                        MessageType::Emote(t) => t.formatted.as_ref(),
+                        _ => None,
+                    };
+                    if msg.mentions().is_some_and(|x| x.user_ids.contains(me)) || who.named_in(msg.body(), formatted.map(|f| f.body.as_str())) {
                         m.mentions_me = true;
                     }
                 }
@@ -1573,6 +1636,11 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                 _ => return None,
             }
             if let Some(r) = &ml.in_reply_to {
+                // an answer to one of yours mentions you, a picture or a file too: known from the
+                // loaded timeline even before the reply's own details are
+                if who.own.contains(&*r.event_id) {
+                    m.mentions_me = true;
+                }
                 match &r.event {
                     TimelineDetails::Ready(ev) => {
                         // an answer to one of yours mentions you, a picture or a file too
@@ -1657,7 +1725,9 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
 async fn pinned(r: Room, room: String, ev: Events, account: String, me: OwnedUserId) {
     let want = r.pinned_event_ids().map_or(0, |v| v.len());
     let send = |items: &Vector<Arc<TimelineItem>>, loading: bool| {
-        let mut v: Vec<MessageInfo> = items.iter().filter_map(|i| i.as_event()).filter_map(|e| message(e, &me)).collect();
+        // (who they mention doesn't show in the pins panel: your ID only)
+        let who = Me { id: &me, name: "", own: HashSet::new() };
+        let mut v: Vec<MessageInfo> = items.iter().filter_map(|i| i.as_event()).filter_map(|e| message(e, &who)).collect();
         for m in &mut v {
             m.pinned = true;
         }
@@ -2132,6 +2202,23 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_names_you() {
+        use super::{has_word, Me};
+        assert!(has_word("hey NNRA, look", "nnra"));
+        assert!(!has_word("nnra6864 said", "nnra"));
+        assert!(!has_word("xnnra", "nnra"));
+        assert!(has_word("ćao Đorđe!", "đorđe"));
+        let id = matrix_sdk::ruma::user_id!("@nnra:nnstdios.com");
+        let me = Me { id, name: "nn", own: Default::default() };
+        assert!(me.named_in("ping @nnra:nnstdios.com", None));
+        assert!(me.named_in("nnra", Some("<a href=\"https://matrix.to/#/%40nnra%3Annstdios.com\">nnra</a>")));
+        assert!(me.named_in("nn: look", None));
+        assert!(!me.named_in("nnn", None));
+        let short = Me { id, name: "n", own: Default::default() };
+        assert!(!short.named_in("n", None));
+    }
+
     use super::*;
 
     #[test]
