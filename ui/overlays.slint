@@ -416,7 +416,7 @@ export component UserProfileCard inherits Glass {
     popup: true;
     hole-key: "user";
     covers-app: true;
-    width: 360px;
+    width: 480px;
     height: pl.preferred-height;
     radius: Theme.r-lg + 4px;
     clip: true;
@@ -429,7 +429,7 @@ export component UserProfileCard inherits Glass {
     pl := VerticalLayout {
         // banner
         Rectangle {
-            height: 86px;
+            height: 116px;
             background: @linear-gradient(180deg, root.tone 0%, root.tone.darker(0.18) 100%);
             IconButton {
                 x: parent.width - self.width - 8px;
@@ -442,23 +442,23 @@ export component UserProfileCard inherits Glass {
             }
         }
         VerticalLayout {
-            padding: 18px;
+            padding: 22px;
             padding-top: 0px;
-            spacing: 12px;
+            spacing: 14px;
             HorizontalLayout {
                 spacing: 12px;
-                height: 52px;
+                height: 62px;
                 Rectangle {
-                    width: 84px;
+                    width: 104px;
                     Rectangle {
-                        y: -38px;
-                        width: 84px;
-                        height: 84px;
-                        border-radius: 42px;
+                        y: -46px;
+                        width: 104px;
+                        height: 104px;
+                        border-radius: 52px;
                         // see-through to the desktop: no disc behind the avatar
                         background: Theme.xray-dialog ? transparent : Theme.popup;
                         Avatar {
-                            size: 74px;
+                            size: 92px;
                             initials: root.u.initials;
                             tone: root.u.color;
                             url: root.u.avatar;
@@ -468,10 +468,10 @@ export component UserProfileCard inherits Glass {
                         }
                         // a picture: click shows it whole, right-click copies or saves it
                         if root.u.avatar != "": TouchArea {
-                            x: 5px;
-                            y: 5px;
-                            width: 74px;
-                            height: 74px;
+                            x: 6px;
+                            y: 6px;
+                            width: 92px;
+                            height: 92px;
                             mouse-cursor: pointer;
                             clicked => { AppState.user-avatar("view"); }
                             pointer-event(e) => {
@@ -500,8 +500,9 @@ export component UserProfileCard inherits Glass {
                     Text {
                         text: root.u.name;
                         color: Theme.text;
-                        font-size: Theme.fs-xl;
+                        font-size: Theme.fs-xl * 1.15;
                         font-weight: 750;
+                        overflow: elide;
                     }
                     if root.u.role != "": Chip {
                         text: root.u.role;
@@ -522,13 +523,14 @@ export component UserProfileCard inherits Glass {
                     Text {
                         text: root.u.handle;
                         color: Theme.text-muted;
-                        font-size: Theme.fs-sm;
+                        font-size: Theme.fs-md;
                     }
                 }
                 if root.u.activity != "": Text {
                     text: root.u.activity;
                     color: Theme.text-faint;
-                    font-size: Theme.fs-sm;
+                    font-size: Theme.fs-md;
+                    wrap: word-wrap;
                 }
             }
             // what they wrote about themselves, since when, in common (a real account has none of
@@ -538,12 +540,12 @@ export component UserProfileCard inherits Glass {
                 border-radius: Theme.r-md;
                 background: Theme.hover;
                 about := VerticalLayout {
-                    padding: 12px;
-                    spacing: 8px;
+                    padding: 14px;
+                    spacing: 10px;
                     if root.u.about != "": Text {
                         text: root.u.about;
                         color: Theme.text.with-alpha(0.9);
-                        font-size: Theme.fs-sm;
+                        font-size: Theme.fs-md;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
