@@ -257,6 +257,13 @@ struct Shared {
     video: AtomicU64,
     /// the frame on screen, to map the mouse onto it
     drawn: AtomicU64,
+    /// a sound: with no video, mpv's window (its messages, scripts' menus) is drawn at the
+    /// view's size with black made see-through
+    canvas: AtomicBool,
+    /// mpv plays a video track (a sound's cover counts): its picture, not a see-through window
+    has_video: AtomicBool,
+    /// the frame handed over is such a see-through one
+    frame_canvas: AtomicBool,
     quit: AtomicBool,
 }
 
@@ -326,7 +333,9 @@ fn post(shared: &Arc<Shared>) {
         let st = ui.global::<AppState>();
         if let Some(buf) = s.frame.lock().ok().and_then(|mut f| f.take()) {
             st.set_player_frame(Image::from_rgba8(buf));
-            st.set_player_has_frame(true);
+            let canvas = s.frame_canvas.load(Ordering::Acquire);
+            st.set_player_canvas(canvas);
+            st.set_player_has_frame(!canvas);
         }
         let (status, dirty) = {
             let Ok(mut g) = s.status.lock() else { return };
@@ -403,6 +412,9 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         }
     }
     unsafe { (a.render_set_update)(ctx, Some(wake), Arc::as_ptr(&shared) as *mut c_void) };
+    if shared.canvas.load(Ordering::Acquire) {
+        h.set(a, "force-window", "yes");
+    }
     let fmt = cs("rgb0");
     let mut last_size = (0, 0);
     while !shared.quit.load(Ordering::Acquire) {
@@ -415,8 +427,13 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
             break;
         }
         let flags = unsafe { (a.render_update)(ctx) };
-        let (vw, vh) = unpack(shared.video.load(Ordering::Acquire));
+        let (mut vw, mut vh) = unpack(shared.video.load(Ordering::Acquire));
         let (aw, ah) = unpack(shared.area.load(Ordering::Acquire));
+        // no video (a sound without a cover): mpv's window at the view's size
+        let see_through = shared.canvas.load(Ordering::Acquire) && !shared.has_video.load(Ordering::Acquire);
+        if see_through {
+            (vw, vh) = (aw, ah);
+        }
         if vw == 0 || vh == 0 || aw == 0 || ah == 0 {
             continue;
         }
@@ -445,9 +462,24 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
             continue;
         }
         // "rgb0": the fourth byte is left as it was
-        for px in bytes.chunks_exact_mut(4) {
-            px[3] = 255;
+        if see_through {
+            // drawn over black: as much alpha as the brightest channel, the color divided
+            // back out of it, so text and menus keep their look over what is under them
+            for px in bytes.chunks_exact_mut(4) {
+                let al = px[0].max(px[1]).max(px[2]);
+                px[3] = al;
+                if al > 0 && al < 255 {
+                    for c in &mut px[..3] {
+                        *c = ((u16::from(*c) * 255 + u16::from(al) / 2) / u16::from(al)) as u8;
+                    }
+                }
+            }
+        } else {
+            for px in bytes.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
         }
+        shared.frame_canvas.store(see_through, Ordering::Release);
         shared.drawn.store(pack(tw, th), Ordering::Release);
         if let Ok(mut f) = shared.frame.lock() {
             *f = Some(buf);
@@ -469,6 +501,7 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         // a string: "no", "inf" or a count (mpv's own `L` changes it too)
         ("loop-file", FORMAT_STRING),
         ("dwidth", FORMAT_INT64),
+        ("video-codec", FORMAT_STRING),
         ("dheight", FORMAT_INT64),
         ("fullscreen", FORMAT_FLAG),
         ("paused-for-cache", FORMAT_FLAG),
@@ -555,6 +588,11 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
                         };
                         s.looping = !v.is_empty() && v != "no";
                         s.dirty |= D_LOOP;
+                    }
+                    // a video track (or a cover) is playing: a sound's window is drawn plain
+                    "video-codec" => {
+                        let some = p.format == FORMAT_STRING && !p.data.is_null() && !unsafe { *(p.data as *const *const c_char) }.is_null();
+                        shared.has_video.store(some, Ordering::Release);
                     }
                     "fullscreen" => {
                         s.fullscreen = flag();
@@ -836,7 +874,14 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
         }
         h.set(a, "http-header-fields", header);
     }
+    let audio = is_audio(title) || is_audio(what);
+    let row = (message >= 0).then(|| st.get_messages().row_data(message as usize)).flatten();
+    let sound = row.as_ref().is_some_and(|m| m.media_kind == "audio");
     let shared = Arc::new(Shared::default());
+    // a sound has no picture for mpv to draw its messages and Tachytome's menus on: it gets
+    // a window anyway, drawn see-through over Zeux's own (render_thread asks for it once its
+    // renderer exists: mpv can't open a window before)
+    shared.canvas.store(audio || sound, Ordering::Release);
     let (aw, ah) = (st.get_player_area_w().max(1) as u32, st.get_player_area_h().max(1) as u32);
     shared.area.store(pack(aw, ah), Ordering::Release);
     let threads = vec![
@@ -869,15 +914,13 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_message(message);
     // a video of a message with a picture of it plays in the picture's place (if the user
     // wants that), a sound in its file card, always (the big player is a click away)
-    let audio = is_audio(title) || is_audio(what);
-    let row = (message >= 0).then(|| st.get_messages().row_data(message as usize)).flatten();
-    let sound = row.as_ref().is_some_and(|m| m.media_kind == "audio");
     let can_inline = sound || (!audio && row.as_ref().is_some_and(|m| m.has_image && m.media_kind == "video"));
     st.set_player_msg_id(row.map(|m| m.id).unwrap_or_default());
     st.set_player_can_inline(can_inline);
     st.set_player_inline(can_inline && !big && (sound || st.get_player_in_chat()));
     st.set_player_tachytome(tachytome);
     st.set_player_has_frame(false);
+    st.set_player_canvas(false);
     st.set_player_frame(Image::default());
     st.set_player_pos(0.0);
     st.set_player_dur(0.0);

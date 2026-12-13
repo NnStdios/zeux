@@ -1422,6 +1422,12 @@ export component PlayerView inherits Rectangle {
                 colorize: Theme.accent.with-alpha(0.8);
             }
         }
+        // over it, what mpv draws for a sound: its messages, Tachytome's menus
+        if AppState.player-canvas: Image {
+            width: parent.width;
+            height: parent.height;
+            source: AppState.player-frame;
+        }
         if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Text {
             y: parent.height / 2 + 60px;
             text: AppState.player-loading ? "Loading…" : "Buffering…";
