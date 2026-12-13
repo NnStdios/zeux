@@ -2215,17 +2215,6 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_show_emoji(true);
         }
     });
-    s.on_emoji_style(|text, cursor| {
-        let cursor = cursor.max(0) as usize;
-        match zeux_core::emoji::emoji_style(&text) {
-            std::borrow::Cow::Borrowed(_) => EmojiApplied { text, cursor: cursor as i32 },
-            std::borrow::Cow::Owned(out) => {
-                // the selectors put in before the caret move it
-                let before = text.get(..cursor).map_or(0, |b| zeux_core::emoji::emoji_style(b).len() - b.len());
-                EmojiApplied { text: out.into(), cursor: (cursor + before) as i32 }
-            }
-        }
-    });
     s.on_emoji_complete_apply(|text, cursor, i| {
         with_app(|app, ui| {
             let s = st(ui);

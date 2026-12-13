@@ -932,51 +932,10 @@ pub fn pump() {
     with_app(|app, ui| apply_all(app, ui, events));
 }
 
-/// What the accounts say, with emoji that look like text by default made to look like emoji
-/// (see zeux_core::emoji): names and messages from the network.
-fn emoji_styled(mut e: Event) -> Event {
-    use core::emoji::restyle;
-    match &mut e {
-        Event::Timeline { messages, .. } => {
-            for m in messages {
-                restyle(&mut m.text);
-                restyle(&mut m.sender);
-                restyle(&mut m.reply_text);
-                restyle(&mut m.reply_author);
-            }
-        }
-        Event::Servers { servers, dms, .. } => {
-            for s in servers {
-                restyle(&mut s.name);
-                for ch in &mut s.channels {
-                    restyle(&mut ch.name);
-                }
-            }
-            for d in dms {
-                restyle(&mut d.name);
-                restyle(&mut d.preview);
-            }
-        }
-        Event::Members { members, .. } => {
-            for m in members {
-                restyle(&mut m.name);
-            }
-        }
-        Event::Invites { invites, .. } => {
-            for i in invites {
-                restyle(&mut i.name);
-                restyle(&mut i.inviter_name);
-            }
-        }
-        _ => {}
-    }
-    e
-}
-
 fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
     let mut rebuild_needed = false;
     for e in events {
-        match emoji_styled(e) {
+        match e {
             Event::Account(info) => {
                 with_net(|n| match n.accounts.iter_mut().find(|a| a.id == info.id) {
                     Some(a) => *a = info,

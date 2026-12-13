@@ -82,6 +82,13 @@ skia = ["slint/renderer-skia"]
 # accounts. For working on the UI without a network: `cargo run --features demo`.
 demo = []
 
+# Parley (Slint's text layout) with one line changed, in vendor/parley/src/shape/mod.rs: a
+# cluster that asks for emoji (☠️, ❤️, 😀) tries the emoji font before the text fonts, so it is in
+# colour whichever text font also has the character; a bare ☦ stays text. Same version as the
+# one Slint asks for: raise both together.
+[patch.crates-io]
+parley = { path = "vendor/parley" }
+
 [build-dependencies]
 slint-build = "1.19.1"
 

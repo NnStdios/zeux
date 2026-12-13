@@ -1,11 +1,7 @@
-//! Emoji drawn in colour. Text shaping takes a character from the first font that has it, before
-//! the emoji font, so the UI font's own black-and-white pictographs (Maple Mono has ☠ ❤ ✌ …)
-//! would win even with the emoji selector (U+FE0F) after them. The UI's copy of its font leaves
-//! the pictographs out ([`is_pictograph`]), and text from the network gets the selector after
-//! those whose default look is text ([`emoji_style`]), which sends them to the emoji font: a
-//! bare ❤ in a message is a red heart, as in other chat apps.
-
-use std::borrow::Cow;
+//! Emoji. A character is drawn as it was written: ☠️ (with the emoji selector, U+FE0F) or 😀
+//! (emoji by default) in colour, from the emoji font first (Zeux's patched parley, see
+//! Cargo.toml); a bare ☦ or ❤ (text by default) as text. Nothing adds selectors to anyone's
+//! text. The UI's copy of its font leaves the pictographs out ([`is_pictograph`]).
 
 /// A pictograph that is an emoji in a chat, whether it came with U+FE0F or not: ☠ ❤ ✌ ☀ ⚠ ✅
 /// ⭐ and the emoji blocks from U+1F300 up. Text symbols that happen to have an emoji form stay
@@ -38,23 +34,6 @@ fn text_default(c: char) -> bool {
         | 0x1F587 | 0x1F58A..=0x1F58D | 0x1F590 | 0x1F5A5 | 0x1F5A8 | 0x1F5B1 | 0x1F5B2 | 0x1F5BC | 0x1F5C2..=0x1F5C4
         | 0x1F5D1..=0x1F5D3 | 0x1F5DC..=0x1F5DE | 0x1F5E1 | 0x1F5E3 | 0x1F5E8 | 0x1F5EF | 0x1F5F3 | 0x1F5FA | 0x1F6CB
         | 0x1F6CD..=0x1F6CF | 0x1F6E0..=0x1F6E5 | 0x1F6E9 | 0x1F6F0 | 0x1F6F3)
-}
-
-/// `s` with U+FE0F after every text-default pictograph that has no selector of its own (one
-/// that asks for text, U+FE0E, is left alone).
-pub fn emoji_style(s: &str) -> Cow<'_, str> {
-    if !s.chars().any(text_default) {
-        return Cow::Borrowed(s);
-    }
-    let mut out = String::with_capacity(s.len() + 6);
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
-        out.push(c);
-        if text_default(c) && !matches!(it.peek(), Some('\u{FE0F}' | '\u{FE0E}')) {
-            out.push('\u{FE0F}');
-        }
-    }
-    Cow::Owned(out)
 }
 
 /// How many emoji `s` is, when it is nothing but emoji (and spaces): a message of a few is
@@ -94,13 +73,6 @@ pub fn emoji_only(s: &str) -> Option<usize> {
     (count > 0).then_some(count)
 }
 
-/// [`emoji_style`] in place.
-pub fn restyle(s: &mut String) {
-    if let Cow::Owned(o) = emoji_style(s) {
-        *s = o;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,18 +85,6 @@ mod tests {
         for c in ['a', '→', '↔', '©', '™', '✔', '✖', '▶', '♥', '♀', '⏸', '\u{e0b0}', '🀀'] {
             assert!(!is_pictograph(c), "{c}");
         }
-    }
-
-    #[test]
-    fn selector_after_text_default_ones_only() {
-        assert_eq!(emoji_style("hi"), "hi");
-        assert_eq!(emoji_style("I ❤ it"), "I ❤\u{FE0F} it");
-        assert_eq!(emoji_style("☠\u{FE0F}"), "☠\u{FE0F}");
-        assert_eq!(emoji_style("☠\u{FE0E}"), "☠\u{FE0E}");
-        // a ZWJ sequence gets its fully qualified form
-        assert_eq!(emoji_style("❤\u{200D}🔥"), "❤\u{FE0F}\u{200D}🔥");
-        assert_eq!(emoji_style("✅ → ©"), "✅ → ©");
-        assert!(matches!(emoji_style("plain"), Cow::Borrowed(_)));
     }
 
     #[test]
