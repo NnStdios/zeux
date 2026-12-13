@@ -1013,8 +1013,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 crate::notify::show(notes);
                 with_net(|n| {
                     // the chat on screen is read, whatever the server's count says (its receipt
-                    // may still be on the way)
-                    if let Some((_, room)) = n.open.as_ref().filter(|(a, _)| *a == account) {
+                    // may still be on the way); not with Zeux in the background, where it
+                    // isn't read
+                    if let Some((_, room)) = n.open.as_ref().filter(|(a, _)| *a == account && focused) {
                         for ch in servers.iter_mut().flat_map(|s| s.channels.iter_mut()).filter(|c| c.id == *room) {
                             ch.unread = false;
                             ch.mentions = 0;
@@ -2485,6 +2486,46 @@ pub fn open_members(app: &App) -> Option<Vec<Member>> {
     with_net(|n| n.members.get(&key).cloned()).flatten()
 }
 
+/// The chat `key` is on screen now: the account of the one before, if another, hears that
+/// its room isn't (its new messages stay unread). Same account: its `Open` replaces the room.
+fn set_open(key: &(String, String)) {
+    let old = with_net(|n| n.open.replace(key.clone())).flatten();
+    if let Some(old) = old.filter(|o| o.0 != key.0) {
+        account_cmd(&old.0, AccountCommand::Close);
+    }
+}
+
+/// The chat in front of you: a room or DM page, not Home's overview or friends, nor a
+/// server's own page (`open_key` still names a room there: the server's last or first).
+fn on_screen(app: &App, ui: &AppWindow) -> Option<(String, String)> {
+    let s = st(ui);
+    let chat = if app.ws == 0 { s.get_home_page() == "dm" } else { !s.get_server_home() };
+    if chat { open_key(app) } else { None }
+}
+
+/// After anything you did (lib.rs `with_app`): left the chat for a page that isn't one (Home,
+/// friends, a server's page), its account hears that it isn't on screen, so what comes into
+/// it stays unread and in the inbox. Before, the room stayed "open" to its account, and every
+/// new message was marked read as it came in.
+pub fn screen_changed(app: &App, ui: &AppWindow) {
+    let now = on_screen(app, ui);
+    let gone = with_net(|n| if n.open.is_some() && n.open != now { n.open.take() } else { None }).flatten();
+    if let Some((account, _)) = gone {
+        account_cmd(&account, AccountCommand::Close);
+    }
+}
+
+/// Zeux got or lost the focus: the chat on screen is read as messages come only while it has
+/// it; back in front, what came meanwhile is read (an `Open` of the same room).
+pub fn focus_changed(focused: bool) {
+    let Some(Some(key)) = with_net(|n| n.open.clone()) else { return };
+    if focused {
+        account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    } else {
+        account_cmd(&key.0, AccountCommand::Close);
+    }
+}
+
 fn open_key(app: &App) -> Option<(String, String)> {
     if !is_real(app) {
         return None;
@@ -2772,8 +2813,8 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
             app.messages.set_vec(vec![]);
         }
     }
+    set_open(&key);
     with_net(|n| {
-        n.open = Some(key.clone());
         n.reply_event = None;
         n.older_asked = None;
     });
@@ -2835,10 +2876,8 @@ pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
         Some(m) => set_messages(app, ui, m),
         None => st(ui).set_loading(true),
     }
-    with_net(|n| {
-        n.open = Some(key.clone());
-        n.older_asked = None;
-    });
+    set_open(&key);
+    with_net(|n| n.older_asked = None);
     st(ui).set_history_start(false);
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
     unverified_banner(ui);

@@ -102,6 +102,7 @@ fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
         let app = a.as_mut().expect("app");
         let r = f(app, &ui);
         pip_after(app, &ui);
+        backend::screen_changed(app, &ui);
         r
     })
 }
@@ -1154,6 +1155,9 @@ pub fn run(launch: Launch) {
                     ui.global::<CaretFx>().set_window_active(*f);
                     ui.global::<Theme>().set_focused(*f);
                 }
+                // the open chat is read as messages come only while Zeux is in front
+                let f = *f;
+                slint::Timer::single_shot(Duration::ZERO, move || backend::focus_changed(f));
             }
             if matches!(ev, WindowEvent::Resized(_)) {
                 if let Some(ui) = weak.upgrade() {

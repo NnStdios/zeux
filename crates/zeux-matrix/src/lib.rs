@@ -205,6 +205,9 @@ struct Open {
     retried: HashSet<String>,
     /// who is typing here, as it changes (stops with the room)
     _typing: Option<Typing>,
+    /// on screen, in front of you: what comes in is read at once. Off after `Close` (left for
+    /// another chat or page, or Zeux lost the focus), so it stays unread.
+    seen: bool,
 }
 
 /// The open room's typing notices, passed on as names; stops when dropped.
@@ -542,6 +545,11 @@ impl Account {
     async fn command(&mut self, cmd: AccountCommand) {
         match cmd {
             AccountCommand::Open { room } => self.open_room(&room).await,
+            AccountCommand::Close => {
+                if let Some(o) = self.open.as_mut() {
+                    o.seen = false;
+                }
+            }
             AccountCommand::Typing { room, typing } => {
                 // off in Settings → Privacy: nobody hears about it (it runs out by itself)
                 if zeux_core::presence().typing {
@@ -971,6 +979,9 @@ impl Account {
     async fn open_room(&mut self, room: &str) {
         if self.open.as_ref().is_some_and(|o| o.room.as_str() == room) {
             // shown again: send what we have (the UI may have dropped it)
+            if let Some(o) = self.open.as_mut() {
+                o.seen = true;
+            }
             if let Some(o) = &self.open {
                 let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
                 self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: room.to_string(), messages: o.shown.clone(), at_start });
@@ -994,7 +1005,7 @@ impl Account {
         };
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
-        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing };
+        let mut o = Open { room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing, seen: true };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -1014,7 +1025,10 @@ impl Account {
         }
         let before = o.shown.last().map(|m| m.id.clone());
         self.publish_timeline(&mut o);
-        if o.shown.last().map(|m| m.id.clone()) != before {
+        // read at once only while it's in front of you: a room left for another chat or page
+        // (or with Zeux in the background) stayed "open" here, and everything that came into it
+        // flashed in the inbox and was gone, marked read by nobody
+        if o.seen && o.shown.last().map(|m| m.id.clone()) != before {
             let t = o.timeline.clone();
             tokio::spawn(async move {
                 let _ = t.mark_as_read(receipt_type()).await;

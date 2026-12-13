@@ -818,6 +818,11 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                     forward(&sessions, k, AccountCommand::Open { room: ch });
                 }
             }
+            AccountCommand::Close => {
+                for tx in sessions.values() {
+                    let _ = tx.send(AccountCommand::Close);
+                }
+            }
             AccountCommand::Send { room, text, reply_to } => {
                 if let Some((k, ch)) = split_id(&room) {
                     forward(&sessions, k, AccountCommand::Send { room: ch, text, reply_to });
@@ -1517,6 +1522,8 @@ async fn session(
                         }
                         send_timeline(ctx, key, &w, ch);
                     }
+                    // what comes in now counts as unread (not in front of you)
+                    AccountCommand::Close => world.lock().unwrap().open = None,
                     AccountCommand::MarkRead { rooms } => {
                         let mut w = world.lock().unwrap();
                         let mut any = false;

@@ -431,6 +431,10 @@ impl LoginRequest {
 pub enum AccountCommand {
     /// The room is on screen: follow its timeline (and stop following the one before).
     Open { room: String },
+    /// The open room isn't in front of you any more (another account's chat, Home, a server's
+    /// page, or Zeux lost the focus): its new messages stay unread until it's opened again
+    /// (`Open`, the same room: read up to the end then).
+    Close,
     Send { room: String, text: String, reply_to: Option<String> },
     /// You're typing in a room (true, again every few seconds while you are) or stopped.
     Typing { room: String, typing: bool },
