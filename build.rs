@@ -15,8 +15,12 @@ fn font() {
     let family = Path::new("fonts/bundled/family.txt");
     let log = Path::new("fonts/build-font.log");
     println!("cargo:rerun-if-changed=fonts/bundled/family.txt");
-    println!("cargo:rerun-if-changed=fonts/build-font.log");
     println!("cargo:rerun-if-env-changed=ZEUX_NO_FONT_BUILD");
+    // Cargo counts a watched file that doesn't exist as changed, so every build would run
+    // this script again and rebuild Zeux: watch the log only once there is one
+    if log.is_file() {
+        println!("cargo:rerun-if-changed=fonts/build-font.log");
+    }
     if family.is_file() {
         return;
     }
@@ -50,6 +54,7 @@ fn font() {
         Err(e) => format!("couldn't start the font script: {e}"),
     };
     let _ = std::fs::write(log, text);
+    println!("cargo:rerun-if-changed=fonts/build-font.log");
     println!("cargo:warning=The bundled font couldn't be built (see fonts/build-font.log), {fallback}");
 }
 
