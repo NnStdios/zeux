@@ -114,6 +114,12 @@ export component AppWindow inherits Window {
                 AppState.pane-move(e.text);
                 return accept;
             }
+            // with vim on, Ctrl+arrows too (without it they move by word in a text box)
+            if (AppState.vim-enabled && e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal
+                && (e.text == Key.LeftArrow || e.text == Key.DownArrow || e.text == Key.UpArrow || e.text == Key.RightArrow)) {
+                AppState.pane-move(e.text == Key.LeftArrow ? "h" : e.text == Key.DownArrow ? "j" : e.text == Key.UpArrow ? "k" : "l");
+                return accept;
+            }
             // a right-click menu sits on top of everything: Esc closes it first, wherever the
             // keyboard is (the message box, the picture viewer)
             if (e.text == Key.Escape && AppState.show-ctx-menu) {
