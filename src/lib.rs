@@ -2444,7 +2444,7 @@ fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {
         Some(i) => {
             let d = &mut app.profiles[app.p].dms[i];
             d.messages.push(m.clone());
-            d.item.preview = if m.text.is_empty() { "GIF".into() } else { m.text.clone() };
+            d.item.preview = if m.text.is_empty() { "GIF".into() } else { backend::one_line(&m.text).into() };
             d.item.time = m.time.clone();
             features::refresh_dms(app, ui);
         }

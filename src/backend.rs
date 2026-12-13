@@ -1404,6 +1404,16 @@ fn unread_text(mentions: u32) -> String {
     }
 }
 
+/// A message as one line for a chat list or the inbox: a code block's fences dropped and its
+/// lines, like the message's own, joined with spaces (a preview has room for one line only).
+pub fn one_line(text: &str) -> String {
+    let fence = |l: &str| {
+        let l = l.trim_start();
+        l.starts_with("```") || l.starts_with("~~~")
+    };
+    text.lines().filter(|l| !fence(l)).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
+}
+
 /// What the real profile shows, from what the accounts reported.
 fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
     let mut p = empty_profile();
@@ -1432,7 +1442,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                         kind: if ch.mentions > 0 { "mention" } else { "unread" }.into(),
                         title: ch.name.clone().into(),
                         context: si.name.clone().into(),
-                        preview: last.as_ref().map(|m| format!("{}: {}", m.author, m.text)).unwrap_or_else(|| unread_text(ch.mentions)).into(),
+                        preview: last.as_ref().map(|m| format!("{}: {}", m.author, one_line(&m.text))).unwrap_or_else(|| unread_text(ch.mentions)).into(),
                         time: if ch.ts_ms > 0 { core::time::short(ch.ts_ms).into() } else { last.map(|m| m.time).unwrap_or_default() },
                         initials: sd.server.initials.clone(),
                         color: sd.server.color,
@@ -1478,7 +1488,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                 initials: initials(&d.name),
                 color: person_color(&d.user),
                 protocol: acc.protocol.into(),
-                preview: msgs.last().map(|m| m.text.clone()).unwrap_or_else(|| d.preview.clone().into()),
+                preview: msgs.last().map(|m| one_line(&m.text)).unwrap_or_else(|| one_line(&d.preview)).into(),
                 time: core::time::short(d.ts_ms).into(),
                 unread: d.unread as i32,
                 status: d.presence.clone().into(),
@@ -2644,7 +2654,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
         if let Some(d) = app.profiles[0].dms.get_mut(i) {
             d.messages = kept.clone();
             if let Some(m) = msgs.last() {
-                d.item.preview = m.text.clone();
+                d.item.preview = one_line(&m.text).into();
             }
         }
     }
@@ -4022,6 +4032,16 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn previews_are_one_line() {
+        use super::one_line;
+        assert_eq!(one_line("```\na\n```"), "a");
+        assert_eq!(one_line("~~~rust\nfn x() {}\n  y\n~~~"), "fn x() {} y");
+        assert_eq!(one_line("first\n\nsecond  line\r\n"), "first second line");
+        assert_eq!(one_line("```"), "");
+        assert_eq!(one_line("plain"), "plain");
+    }
+
     use super::*;
 
     #[test]
