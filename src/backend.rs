@@ -1595,6 +1595,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         refresh_servers(app, ui);
         if app.dm.is_none() && s.get_home_page() == "dm" {
             s.set_home_page("overview".into());
+            crate::player::left_chat(ui);
         }
     }
     crate::features::refresh_dms(app, ui);

@@ -341,6 +341,7 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
     if i == 0 {
         app.dm = None;
         s.set_home_page("overview".into());
+        player::left_chat(ui);
         features::set_active_rail(app, ui);
         features::refresh_dms(app, ui);
         return;
@@ -402,6 +403,7 @@ fn open_server_home(app: &mut App, ui: &AppWindow) {
     app.last_channel.remove(&(app.p, app.ws, app.server));
     s.set_home_page("overview".into());
     s.set_server_home(true);
+    player::left_chat(ui);
     s.set_show_emoji(false);
     s.set_show_gif(false);
     let sd = &app.prof().workspaces[app.ws].servers[app.server];
@@ -1765,6 +1767,7 @@ fn wire_callbacks(win: &AppWindow) {
         with_app(|app, ui| {
             app.dm = None;
             st(ui).set_home_page("overview".into());
+            player::left_chat(ui);
         })
     });
 

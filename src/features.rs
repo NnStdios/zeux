@@ -508,6 +508,7 @@ fn open_friends(app: &mut App, ui: &AppWindow) {
     app.dm = None;
     s.set_active_dm(-1);
     s.set_home_page("friends".into());
+    crate::player::left_chat(ui);
     refresh_friends(app, ui);
 }
 
@@ -798,6 +799,7 @@ fn side_open(app: &mut App, ui: &AppWindow) {
         if i == 0 {
             app.dm = None;
             s.set_home_page("overview".into());
+            crate::player::left_chat(ui);
             pane_move(app, ui, "l");
         } else if i == 1 {
             open_friends(app, ui);

@@ -785,6 +785,12 @@ pub fn chat_changed(ui: &AppWindow, key: &str) {
     }
 }
 
+/// No chat open any more (Home's overview, friends, a server's own page): a video playing in
+/// the chat left behind stops, as it does when another chat opens.
+pub fn left_chat(ui: &AppWindow) {
+    chat_changed(ui, "");
+}
+
 /// The user's config folder mpv will read: the picked one, else mpv's own default.
 fn user_dir(picked: &str) -> Option<PathBuf> {
     if !picked.is_empty() && std::path::Path::new(picked).is_dir() {
