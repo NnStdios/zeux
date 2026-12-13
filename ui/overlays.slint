@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, Toggle } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle } from "components.slint";
 import { SecretField } from "account.slint";
 
 export component QuickSwitcher inherits Glass {
@@ -1224,9 +1224,17 @@ export component VolumePop inherits Rectangle {
     in property <color> tint: #ffffffe0;
     in property <color> pop-bg: #000000c8;
     in property <color> pop-border: #ffffff1f;
-    width: root.size;
+    // the slider opens beside the button, taking room from the row (the owner says there is
+    // enough that nothing gets hidden); otherwise it stands above the button
+    in property <bool> sideways;
+    property <length> side: 82px;
+    property <bool> dragging;
+    property <bool> open: ta.has-hover || pta.has-hover || root.dragging;
+    // the slider is up, standing above the button
+    out property <bool> standing: !root.sideways && (root.open || vs.pressed);
+    width: root.size + (root.sideways && root.open ? root.side : 0px);
     height: root.size;
-    property <bool> open: ta.has-hover || pta.has-hover || pta.pressed;
+    animate width { duration: Theme.anim; easing: Motion.ease; }
     function wheel(d: length) {
         AppState.player-cmd("volume", max(0, min(150, AppState.player-volume + (d > 0 ? 5 : -5))));
     }
@@ -1236,56 +1244,54 @@ export component VolumePop inherits Rectangle {
             return accept;
         }
         IconButton {
+            x: 0;
             size: root.size;
             icon-size: root.icon-size;
             icon: AppState.player-mute || AppState.player-volume == 0 ? Icons.volume-x : Icons.volume;
             tint: root.tint;
             clicked => { AppState.player-cmd("mute", 0); }
         }
+        if root.sideways: Rectangle {
+            x: root.size + 4px;
+            width: root.side - 8px;
+            clip: true;
+            FSlider {
+                x: 0;
+                width: root.side - 8px;
+                min-width: 0px;
+                y: (parent.height - self.height) / 2;
+                opacity: root.open ? 1 : 0;
+                animate opacity { duration: Theme.anim; }
+                controlled: true;
+                value: AppState.player-mute ? 0 : AppState.player-volume / 150;
+                changed(v) => { AppState.player-cmd("volume", v * 150); }
+                grabbed => { root.dragging = true; }
+                released => { root.dragging = false; }
+            }
+        }
     }
     pop := Rectangle {
-        visible: root.open;
-        width: 28px;
-        height: 124px;
+        visible: root.standing;
+        width: 34px;
+        height: 132px;
         x: (root.width - self.width) / 2;
         // a little over the button, so the pointer goes from one to the other without a gap
         y: -self.height + 4px;
-        border-radius: 14px;
+        border-radius: 17px;
         background: root.pop-bg;
         border-width: 1px;
         border-color: root.pop-border;
-        Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: 10px;
-            width: 4px;
-            height: parent.height - 28px;
-            border-radius: 2px;
-            background: root.tint.with-alpha(0.25);
-            Rectangle {
-                y: parent.height - self.height;
-                height: AppState.player-mute ? 0px : parent.height * min(1, AppState.player-volume / 150);
-                border-radius: 2px;
-                background: Theme.accent;
-            }
-        }
         pta := TouchArea {
-            mouse-cursor: pointer;
-            function set(y: length) {
-                AppState.player-cmd("volume", max(0, min(1, 1 - (y - 10px) / max(1px, pop.height - 28px))) * 150);
-            }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                    self.set(self.mouse-y);
-                }
-            }
-            moved => {
-                if (self.pressed) {
-                    self.set(self.mouse-y);
-                }
-            }
             scroll-event(e) => {
                 root.wheel(e.delta-y);
                 return accept;
+            }
+            vs := VSlider {
+                x: (parent.width - self.width) / 2;
+                y: 10px;
+                height: parent.height - 20px;
+                value: AppState.player-mute ? 0 : AppState.player-volume / 150;
+                changed(v) => { AppState.player-cmd("volume", v * 150); }
             }
         }
     }
@@ -1781,8 +1787,12 @@ export component InlinePlayer inherits Rectangle {
                         active: AppState.player-loop;
                         clicked => { AppState.player-cmd("loop", 0); keys.focus(); }
                     }
-                    // the volume: a slider stands above the button while the pointer is on it
-                    VolumePop { y: (parent.height - self.height) / 2; }
+                    // the volume: a slider opens beside the button while the pointer is on it, when
+                    // every button has room even so; else it stands above the button
+                    VolumePop {
+                        y: (parent.height - self.height) / 2;
+                        sideways: root.spare >= 30px + 46px + 30px + 82px;
+                    }
                     Rectangle { width: 4px; }
                     Text {
                         vertical-alignment: center;
@@ -1904,45 +1914,25 @@ export component InlinePlayer inherits Rectangle {
         if root.minimal: Rectangle {
             x: parent.width - self.width - 6px;
             y: 10px;
-            width: 24px;
+            width: 26px;
             height: max(40px, min(120px, parent.height - 40px - 20px));
-            border-radius: 12px;
+            border-radius: 13px;
             background: #00000080;
             opacity: root.show-ui ? 1 : 0;
             animate opacity { duration: Theme.anim; }
-            // the track, filled from the bottom (150 % at the top, as in the big player)
-            Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: 8px;
-                width: 4px;
-                height: parent.height - 16px;
-                border-radius: 2px;
-                background: #ffffff40;
-                Rectangle {
-                    y: parent.height - self.height;
-                    height: AppState.player-mute ? 0px : parent.height * min(1, AppState.player-volume / 150);
-                    border-radius: 2px;
-                    background: Theme.accent;
-                }
-            }
-            vbar := TouchArea {
-                mouse-cursor: pointer;
-                function set(y: length) {
-                    AppState.player-cmd("volume", max(0, min(1, 1 - (y - 8px) / max(1px, self.height - 16px))) * 150);
-                }
-                pointer-event(e) => {
-                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                        self.set(self.mouse-y);
-                    }
-                }
-                moved => {
-                    if (self.pressed) {
-                        self.set(self.mouse-y);
-                    }
-                }
+            // filled from the bottom (150 % at the top, as in the big player)
+            TouchArea {
                 scroll-event(e) => {
                     AppState.player-cmd("volume", max(0, min(150, AppState.player-volume + (e.delta-y > 0 ? 5 : -5))));
                     return accept;
+                }
+                VSlider {
+                    x: (parent.width - self.width) / 2;
+                    y: 4px;
+                    height: parent.height - 8px;
+                    min-height: 0px;
+                    value: AppState.player-mute ? 0 : AppState.player-volume / 150;
+                    changed(v) => { AppState.player-cmd("volume", v * 150); }
                 }
             }
         }

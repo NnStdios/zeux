@@ -101,6 +101,8 @@ component MessageRow inherits Rectangle {
     callback picked();
     // the wheel over the row: the chat scrolls by it (false: leave it to the list)
     callback wheel(length) -> bool;
+    // the audio card's volume slider stands above its button: the hover toolbar keeps out of it
+    property <bool> volume-up;
     // reactions and replies (Mumble has neither)
     property <bool> social: AppState.server-protocol != "mumble";
     height: lay.preferred-height;
@@ -556,6 +558,8 @@ component MessageRow inherits Rectangle {
                                         // before it plays, a click on the track starts it
                                         FSlider {
                                             horizontal-stretch: 1;
+                                            // gives the volume room when it opens beside its button
+                                            min-width: 80px;
                                             controlled: true;
                                             value: fc.playing && AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
                                             changed(v) => {
@@ -582,8 +586,11 @@ component MessageRow inherits Rectangle {
                                         fg: Theme.text-muted;
                                         y: (parent.height - self.height) / 2;
                                     }
-                                    // the volume, a slider above the button on hover
+                                    // the volume: a slider beside the button on hover (the track
+                                    // gives it room), above the button in a narrow card
                                     if fc.audio: VolumePop {
+                                        sideways: min(560px, max(280px, root.width - 110px)) >= 550px;
+                                        changed standing => { root.volume-up = self.standing; }
                                         size: 32px;
                                         icon-size: 18px;
                                         tint: Theme.text-muted;
@@ -809,7 +816,7 @@ component MessageRow inherits Rectangle {
             }
         }
         // hover toolbar
-        if ta.has-hover && !m.system: Rectangle {
+        if ta.has-hover && !m.system && !root.volume-up: Rectangle {
             x: parent.width - self.width - 20px;
             y: m.day-divider != "" ? 34px : 2px;
             width: tl.preferred-width;

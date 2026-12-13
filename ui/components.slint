@@ -526,6 +526,60 @@ export component FSlider inherits Rectangle {
     }
 }
 
+// FSlider standing up: the same track, fill and knob, filled from the bottom (the volume over
+// a button, the bar beside an upright video). The owner keeps `value`; it hears `changed`.
+export component VSlider inherits Rectangle {
+    in property <float> value: 0.5;
+    callback changed(float);
+    out property <bool> pressed: ta.pressed;
+    property <length> knob: 16px;
+    property <length> travel: max(1px, root.height - root.knob);
+    width: 22px;
+    min-height: 60px;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.knob / 2;
+        width: 6px;
+        height: root.travel;
+        border-radius: 3px;
+        background: Theme.hover-strong;
+        Rectangle {
+            y: parent.height - self.height;
+            height: parent.height * max(0, min(1, root.value));
+            border-radius: 3px;
+            background: @linear-gradient(0deg, Theme.accent 0%, Theme.accent-2 100%);
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.travel * (1 - max(0, min(1, root.value)));
+        width: root.knob;
+        height: root.knob;
+        border-radius: root.knob / 2;
+        background: #ffffff;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000066;
+        border-width: ta.pressed ? 4px : 0px;
+        border-color: Theme.accent;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        function set(y: length) {
+            root.changed(max(0, min(1, 1 - (y - root.knob / 2) / root.travel)));
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                self.set(self.mouse-y);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                self.set(self.mouse-y);
+            }
+        }
+    }
+}
+
 // A slider with a value box, like Blender's: the slider covers a comfortable ("soft") range,
 // the box takes any number you type within the hard limits (Enter or leaving it applies, Esc
 // cancels, Up / Down nudge by a step). The value is in real units, shown with `decimals`.
