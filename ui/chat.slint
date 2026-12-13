@@ -1476,10 +1476,14 @@ export component ChatPanel inherits Glass {
     property <length> glide-all: 0px;
     property <length> glide-done: 0px;
     property <float> glide-t0: 0;
+    // on its way: kept apart from what is left, which a curve that swings past its end and
+    // back (elastic, back) crosses on the way and would stop it there
+    property <bool> gliding: false;
     function glide(d: length) {
         if (AppState.scroll-time <= 0) {
             let lowest = min(0px, list.visible-height - list.content-height);
             root.glide-left = 0px;
+            root.gliding = false;
             list.content-y = max(lowest, min(0px, list.content-y + d));
             root.by-hand();
             return;
@@ -1492,11 +1496,12 @@ export component ChatPanel inherits Glass {
         root.glide-done = 0px;
         root.glide-t0 = AppState.now-ms();
         root.glide-left = root.glide-all;
+        root.gliding = root.glide-all != 0px;
     }
     // every 2 ms, so a 240 Hz screen gets a new place each frame (16 ms stepped it at 60 Hz)
     glide-timer := Timer {
         interval: 2ms;
-        running: root.glide-left != 0px;
+        running: root.gliding;
         triggered => {
             let lowest = min(0px, list.visible-height - list.content-height);
             let gone = AppState.now-ms() - root.glide-t0;
@@ -1505,11 +1510,13 @@ export component ChatPanel inherits Glass {
             let want = p >= 1 ? root.glide-all : root.glide-all * AppState.ease(AppState.scroll-curve, p);
             let step = want - root.glide-done;
             root.glide-done = want;
-            let to = max(lowest, min(0px, list.content-y + step));
-            // stopped by an end, or the time is up: nothing more to go (not an exact
-            // comparison: the sums come out a hair apart, and an exact one stopped every glide
-            // after its first step)
-            root.glide-left = p < 1 && abs(to - (list.content-y + step)) < 0.5px ? root.glide-all - want : 0px;
+            // A curve that overshoots (elastic, back) may carry the list past the top or the
+            // bottom on the way and swing it back: the ends hold it only once the time is up,
+            // so such a curve bounces off an end instead of stopping dead there.
+            let raw = list.content-y + step;
+            let to = p < 1 ? raw : max(lowest, min(0px, raw));
+            root.gliding = p < 1;
+            root.glide-left = p < 1 ? root.glide-all - want : 0px;
             list.content-y = to;
             root.by-hand();
         }
