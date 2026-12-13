@@ -1353,6 +1353,12 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                         }
                         other => m.text = other.body().to_string(),
                     }
+                    // the message names you (its mentions, or your ID in the text): the SDK's own
+                    // highlight is lost on a message decrypted after it came in, so it is
+                    // worked out here too
+                    if msg.mentions().is_some_and(|x| x.user_ids.contains(me)) || msg.body().contains(me.as_str()) {
+                        m.mentions_me = true;
+                    }
                 }
                 MsgLikeKind::Sticker(s) => {
                     m.file_name = s.content().body.clone();
@@ -1372,6 +1378,10 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
             if let Some(r) = &ml.in_reply_to {
                 match &r.event {
                     TimelineDetails::Ready(ev) => {
+                        // an answer to one of yours mentions you, a picture or a file too
+                        if ev.sender == *me {
+                            m.mentions_me = true;
+                        }
                         m.reply_author = name_of(&ev.sender_profile, &ev.sender);
                         m.reply_text = match &ev.content {
                             TimelineItemContent::MsgLike(x) => match &x.kind {
@@ -1386,6 +1396,10 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                         m.reply_author = "…".into();
                     }
                 }
+            }
+            // yours never stands out as mentioning you
+            if e.is_own() {
+                m.mentions_me = false;
             }
             for (key, senders) in e.reactions().iter() {
                 let mut who: Vec<_> = senders.iter().map(|(id, r)| (r.timestamp, id.to_string())).collect();
