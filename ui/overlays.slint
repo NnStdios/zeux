@@ -1222,8 +1222,6 @@ export component VolumePop inherits Rectangle {
     in property <length> size: 28px;
     in property <length> icon-size: 14px;
     in property <color> tint: #ffffffe0;
-    in property <color> pop-bg: #000000c8;
-    in property <color> pop-border: #ffffff1f;
     // the slider opens beside the button, taking room from the row (the owner says there is
     // enough that nothing gets hidden); otherwise it stands above the button
     in property <bool> sideways;
@@ -1270,6 +1268,8 @@ export component VolumePop inherits Rectangle {
             }
         }
     }
+    // the slider on its own, as the other sliders are, with no panel around it; its strip
+    // still takes the pointer
     pop := Rectangle {
         visible: root.standing;
         width: 34px;
@@ -1277,10 +1277,6 @@ export component VolumePop inherits Rectangle {
         x: (root.width - self.width) / 2;
         // a little over the button, so the pointer goes from one to the other without a gap
         y: -self.height + 4px;
-        border-radius: 17px;
-        background: root.pop-bg;
-        border-width: 1px;
-        border-color: root.pop-border;
         pta := TouchArea {
             scroll-event(e) => {
                 root.wheel(e.delta-y);
