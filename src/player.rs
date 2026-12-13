@@ -279,6 +279,8 @@ struct Status {
     looping: bool,
     fullscreen: bool,
     buffering: bool,
+    /// at the end, on the last frame (keep-open): play starts over
+    ended: bool,
     cached: f64,
     error: String,
     loaded: bool,
@@ -298,6 +300,7 @@ const D_ERR: u32 = 128;
 const D_LOADED: u32 = 256;
 const D_CLOSED: u32 = 512;
 const D_LOOP: u32 = 1024;
+const D_END: u32 = 2048;
 
 fn pack(w: u32, h: u32) -> u64 {
     (u64::from(w) << 32) | u64::from(h)
@@ -365,6 +368,9 @@ fn post(shared: &Arc<Shared>) {
         if dirty & D_FS != 0 && status.fullscreen != st.get_player_fullscreen() {
             st.set_player_fullscreen(status.fullscreen);
             ui.window().set_fullscreen(status.fullscreen);
+        }
+        if dirty & D_END != 0 {
+            st.set_player_ended(status.ended);
         }
         if dirty & D_BUF != 0 {
             st.set_player_buffering(status.buffering);
@@ -506,6 +512,7 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         ("fullscreen", FORMAT_FLAG),
         ("paused-for-cache", FORMAT_FLAG),
         ("demuxer-cache-time", FORMAT_DOUBLE),
+        ("eof-reached", FORMAT_FLAG),
     ];
     for (i, (name, fmt)) in props.iter().enumerate() {
         unsafe { (a.observe_property)(h.0, i as u64, cs(name).as_ptr(), *fmt) };
@@ -605,6 +612,10 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
                     "demuxer-cache-time" => {
                         s.cached = f64v();
                         s.dirty |= D_BUF;
+                    }
+                    "eof-reached" => {
+                        s.ended = flag();
+                        s.dirty |= D_END;
                     }
                     "dwidth" | "dheight" => {
                         let (mut w, mut hh) = unpack(shared.video.load(Ordering::Acquire));
@@ -929,6 +940,7 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_error("".into());
     st.set_player_loading(true);
     st.set_player_buffering(false);
+    st.set_player_ended(false);
     st.set_player_cached(0.0);
     st.set_player_audio_only(audio || sound);
     st.set_show_player(true);
@@ -1089,6 +1101,8 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
     }
     with_player(|a, h, _| {
         match what {
+            // at the end: from the start again (unpausing there would do nothing)
+            "pause" if st.get_player_ended() => h.cmd(a, &["seek", "0", "absolute"]) && h.set(a, "pause", "no"),
             "pause" => h.cmd(a, &["cycle", "pause"]),
             "seek" => h.cmd(a, &["seek", &format!("{}", (v * 100.0).clamp(0.0, 100.0)), "absolute-percent+exact"]),
             "seek-by" => h.cmd(a, &["seek", &v.to_string(), "relative"]),

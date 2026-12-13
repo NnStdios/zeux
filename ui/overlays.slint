@@ -1325,10 +1325,37 @@ export component SpeedButton inherits Rectangle {
     }
 }
 
+// In the middle of a video that has played to its end: starts it over (as play, or a click on
+// the picture, does then).
+component Replay inherits Rectangle {
+    in property <length> size: 56px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: rta.has-hover ? #000000c0 : #00000088;
+    border-width: 1px;
+    border-color: #ffffff2a;
+    animate background { duration: Theme.anim; }
+    Image {
+        source: Icons.rotate-ccw;
+        width: root.size * 0.44;
+        height: self.width;
+        colorize: #ffffffeb;
+    }
+    rta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.player-cmd("pause", 0); }
+    }
+}
+
 export component PlayerView inherits Rectangle {
     forward-focus: keys;
     property <bool> show-ui: true;
-    property <bool> ui-on: root.show-ui || AppState.player-paused || AppState.player-error != "" || bar-ta.has-hover || top-ta.has-hover;
+    property <bool> ui-on: AppState.player-ui-mode == 1 ? true
+        : AppState.player-ui-mode == 2 ? false
+        : root.show-ui || AppState.player-paused || AppState.player-error != "" || bar-ta.has-hover || top-ta.has-hover;
+    // a word in the middle at the top for a moment: the bars' mode, after DEL
+    property <string> note;
     // a box over the app, or the whole window (fullscreen is the whole window too)
     property <bool> boxed: AppState.player-mode == 0 && !AppState.player-fullscreen;
     // "1:05", "1:02:03"
@@ -1459,6 +1486,10 @@ export component PlayerView inherits Rectangle {
                 }
             }
             double-clicked => { AppState.player-cmd("fullscreen", 0); }
+            if AppState.player-ended && !AppState.player-loop && AppState.player-error == "": Replay {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
             scroll-event(e) => {
                 root.poke();
                 AppState.player-cmd("volume", AppState.player-volume + (e.delta-y > 0 ? 5 : -5));
@@ -1753,6 +1784,11 @@ export component InlinePlayer inherits Rectangle {
             AppState.player-cmd("pause", 0);
         }
         double-clicked => { AppState.player-cmd("inline", 0); }
+        if AppState.player-ended && !AppState.player-loop && AppState.player-error == "": Replay {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            size: root.minimal ? 44px : 56px;
+        }
         // the timeline scrolls as usual
         scroll-event(e) => { return reject; }
         // the bottom, in the big player's order: the seek bar over play, loop, volume, the time
@@ -1780,7 +1816,7 @@ export component InlinePlayer inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
-                        icon: AppState.player-paused ? Icons.play : Icons.pause;
+                        icon: AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
                     }

@@ -1011,6 +1011,11 @@ export global AppState {
     in-out property <int> player-mode;
     in-out property <bool> player-loading;
     in-out property <bool> player-buffering;
+    // at the end of the file (it stays on its last frame, paused): play starts it over
+    in-out property <bool> player-ended;
+    // the player's bars, as mpv's DEL cycles its own controls: 0 while the pointer moves
+    // (and when paused), 1 always, 2 never
+    in-out property <int> player-ui-mode;
     in-out property <bool> player-audio-only;
     in-out property <string> player-error;
     in-out property <int> player-area-w;
