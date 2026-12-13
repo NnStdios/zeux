@@ -514,15 +514,6 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: max(40px, (parent.height - self.height) / 2 - 20px);
         }
-        // over the profile card: its picture's menu
-        if AppState.show-ctx-menu: Scrim {
-            background: transparent;
-            dismiss => { AppState.show-ctx-menu = false; }
-        }
-        if AppState.show-ctx-menu: ContextMenu {
-            x: max(8px, min(parent.width - self.width - 8px, AppState.ctx-menu-x));
-            y: max(8px, min(parent.height - self.height - 8px, AppState.ctx-menu-up ? AppState.ctx-menu-y - self.height : AppState.ctx-menu-y));
-        }
         // the reaction picker, by the button that opened it
         if AppState.react-for >= 0: Scrim {
             background: transparent;
@@ -565,6 +556,15 @@ export component AppWindow inherits Window {
             }
         }
         if AppState.show-image: ImageViewer { }
+        // over the profile card and the picture viewer: their menus
+        if AppState.show-ctx-menu: Scrim {
+            background: transparent;
+            dismiss => { AppState.show-ctx-menu = false; }
+        }
+        if AppState.show-ctx-menu: ContextMenu {
+            x: max(8px, min(parent.width - self.width - 8px, AppState.ctx-menu-x));
+            y: max(8px, min(parent.height - self.height - 8px, AppState.ctx-menu-up ? AppState.ctx-menu-y - self.height : AppState.ctx-menu-y));
+        }
         if root.player-over: PlayerView { }
         Toast {
             x: (parent.width - self.width) / 2;

@@ -942,6 +942,9 @@ export global AppState {
     // the viewer's picture: a link to its message (an attachment has one, a profile picture not)
     in-out property <bool> viewer-has-link;
     callback copy-viewer-link();
+    // the viewer's right-click menu asks it to "fit" or show "actual" size (bump the tick)
+    in-out property <string> viewer-cmd;
+    in-out property <int> viewer-cmd-tick;
     // a short note at the bottom of the window
     in-out property <string> toast;
     in-out property <int> toast-tick;

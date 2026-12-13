@@ -278,6 +278,19 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             title = "Show accounts".into();
             items = account_items(app);
         }
+        // the picture viewer
+        "viewer" => {
+            items.push(item("vw:copy", "Copy picture"));
+            items.push(item("vw:save", "Save picture as…"));
+            if s.get_viewer_has_link() {
+                items.push(item("vw:link", "Copy link to message"));
+            }
+            items.push(divider());
+            items.push(item("vw:fit", "Fit to window"));
+            items.push(item("vw:actual", "Actual size"));
+            items.push(divider());
+            items.push(item("vw:close", "Close"));
+        }
         // the profile card's picture
         "user-avatar" => {
             items.push(item("av:view", "Open picture"));
@@ -494,6 +507,14 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             crate::backdrop::request(ui);
         }
         "settings" => open_settings(ui, 1),
+        "vw:copy" => s.invoke_copy_image(),
+        "vw:save" => s.invoke_save_image(),
+        "vw:link" => s.invoke_copy_viewer_link(),
+        "vw:fit" | "vw:actual" => {
+            s.set_viewer_cmd(id[3..].into());
+            s.set_viewer_cmd_tick(s.get_viewer_cmd_tick() + 1);
+        }
+        "vw:close" => s.set_show_image(false),
         "av:view" | "av:copy" | "av:save" => {
             let u = s.get_user();
             let what = match id {

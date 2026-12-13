@@ -958,6 +958,15 @@ export component ImageViewer inherits Rectangle {
         root.ox = 0;
         root.oy = 0;
     }
+    // from its right-click menu
+    property <int> cmd-tick: AppState.viewer-cmd-tick;
+    changed cmd-tick => {
+        if (AppState.viewer-cmd == "fit") {
+            root.reset();
+        } else if (AppState.viewer-cmd == "actual") {
+            root.zoom-at(1, root.width / 2, root.height / 2);
+        }
+    }
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Escape || e.text == "q") {
@@ -996,6 +1005,11 @@ export component ImageViewer inherits Rectangle {
             return accept;
         }
         pointer-event(e) => {
+            // the right button: what you can do with the picture
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                AppState.open-ctx-menu("viewer", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                return;
+            }
             if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                 root.dragging = true;
                 AppState.cursor-now("grabbing");
