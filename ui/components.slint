@@ -1813,30 +1813,56 @@ export component SoftScroll inherits Rectangle {
             root.content-y = max(root.lowest, min(0px, root.content-y));
         }
     }
-    // the glide: what is left of it, all of it, how much is done, when it began (AppState.now-ms)
+    // the glide: what is left of it, all of it, how much is done, when it began and when it
+    // last moved (AppState.now-ms)
     property <length> left: 0px;
     property <length> all: 0px;
     property <length> done: 0px;
     property <float> t0: 0;
+    property <float> last: 0;
     property <bool> gliding: false;
-    // went past an end on purpose (soft ends): a second glide takes it back when this one is done
-    property <bool> spring: false;
+    // soft ends: the rubber band past an end (AppState.band), drawn on top of content-y
+    property <length> over: 0px;
+    property <length> band-o: 0px;
+    property <float> band-v: 0;
+    property <float> band-t0: 0;
+    property <bool> banding: false;
+    function since(t: float) -> float {
+        let gone = AppState.now-ms() - t;
+        // (the clock wraps at 1000 s)
+        return gone < 0 ? gone + 1000000 : gone;
+    }
+    // something ran into an end at `v` px/ms: the band takes it
+    function push(v: float) {
+        let t = root.since(root.band-t0);
+        let o = root.banding ? AppState.band(root.band-o, root.band-v, t) : 0px;
+        let cv = root.banding ? AppState.band-speed(root.band-o, root.band-v, t) : 0;
+        root.band-o = o;
+        root.band-v = AppState.band-push(o, cv, v);
+        root.band-t0 = AppState.now-ms();
+        root.banding = true;
+    }
     public function glide(d: length) {
+        let soft = AppState.soft-ends > 0;
         if (AppState.scroll-time <= 0) {
             root.left = 0px;
             root.gliding = false;
-            root.content-y = max(root.lowest, min(0px, root.content-y + d));
+            let raw = root.content-y + d;
+            root.content-y = max(root.lowest, min(0px, raw));
+            if (soft && raw != root.content-y) {
+                root.push((raw - root.content-y) / 1px / 100);
+            }
             return;
         }
+        // with soft ends a glide is aimed where the scroll would take it, past an end too: it
+        // runs into the end at speed and the band takes that. Without, at most an end, so the
+        // curve eases into it.
         let raw = root.content-y + root.left + d;
-        let target = max(root.lowest, min(0px, raw));
-        let past = raw - target;
-        let room = AppState.soft-ends * 1px;
-        let soft = room <= 0px || abs(past) < 0.5px ? 0px : past > 0px ? min(room, past / 4) : max(-room, past / 4);
-        root.spring = soft != 0px;
-        root.all = target + soft - root.content-y;
+        let target = soft ? raw : max(root.lowest, min(0px, raw));
+        root.all = target - root.content-y;
         root.done = 0px;
         root.t0 = AppState.now-ms();
+        root.last = root.t0;
         root.left = root.all;
         root.gliding = root.all != 0px;
     }
@@ -1854,34 +1880,47 @@ export component SoftScroll inherits Rectangle {
         }
     }
     Rectangle {
-        y: root.content-y;
+        y: root.content-y + root.over;
         height: root.content-height;
         @children
     }
     Timer {
         interval: 2ms;
-        running: root.gliding;
+        running: root.gliding || root.banding;
         triggered => {
-            let gone = AppState.now-ms() - root.t0;
-            let p = min(1, max(0, gone < 0 ? gone + 1000000 : gone) / AppState.scroll-time);
-            let want = p >= 1 ? root.all : root.all * AppState.ease(AppState.scroll-curve, p);
-            let raw = root.content-y + want - root.done;
-            root.done = want;
-            if (p >= 1 && root.spring) {
-                root.content-y = raw;
-                root.spring = false;
-                root.all = max(root.lowest, min(0px, raw)) - raw;
-                root.done = 0px;
-                root.t0 = AppState.now-ms();
-                root.left = root.all;
-                root.gliding = root.all != 0px;
-                return;
+            if (root.gliding) {
+                let p = min(1, root.since(root.t0) / AppState.scroll-time);
+                let want = p >= 1 ? root.all : root.all * AppState.ease(AppState.scroll-curve, p);
+                let step = want - root.done;
+                let dt = max(1, root.since(root.last));
+                root.done = want;
+                root.last = AppState.now-ms();
+                let raw = root.content-y + step;
+                let inside = max(root.lowest, min(0px, raw));
+                if (AppState.soft-ends > 0 && raw != inside) {
+                    // ran into an end: the rest of the glide goes into the band
+                    root.content-y = inside;
+                    root.gliding = false;
+                    root.left = 0px;
+                    root.push((raw - inside) / 1px / dt);
+                } else {
+                    // (no soft ends: a curve that overshoots, elastic or back, may swing past an
+                    // end on the way; the ends hold it once the time is up)
+                    root.content-y = p < 1 ? raw : inside;
+                    root.gliding = p < 1;
+                    root.left = p < 1 ? root.all - want : 0px;
+                }
             }
-            // an overshooting curve (elastic, back) swings past an end and back on the way:
-            // the ends hold it only once the time is up
-            root.content-y = p < 1 ? raw : max(root.lowest, min(0px, raw));
-            root.gliding = p < 1;
-            root.left = p < 1 ? root.all - want : 0px;
+            if (root.banding) {
+                let t = root.since(root.band-t0);
+                let o = AppState.band(root.band-o, root.band-v, t);
+                let room = max(1px, AppState.soft-ends * 1px);
+                root.over = max(-room, min(room, o));
+                if (t > 5 * AppState.band-ms && abs(o) < 0.5px) {
+                    root.banding = false;
+                    root.over = 0px;
+                }
+            }
         }
     }
 }

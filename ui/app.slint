@@ -48,11 +48,14 @@ export component AppWindow inherits Window {
         || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || root.player-over || AppState.show-prompt;
     property <bool> home-overview: home && AppState.home-page == "overview";
     property <bool> home-friends: home && AppState.home-page == "friends";
+    // a right-click menu covers the app as the other menus do, but not over the picture viewer:
+    // a snapshot taken then holds the viewer's dimming, and the viewer dims it again on top
+    property <bool> ctx-covers: AppState.show-ctx-menu && !AppState.show-image;
     // xray popovers on a see-through window: around a dialog or menu that covers the app, the
     // app becomes a still snapshot with a hole where it is, so it shows the real window
     // background (on an opaque window they draw that background themselves)
     property <bool> xray-dialog: (AppState.show-settings || AppState.show-add-account
-            || AppState.show-profile-menu || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-user
+            || AppState.show-profile-menu || AppState.show-user-menu || root.ctx-covers || AppState.show-user
             || AppState.show-switcher || AppState.show-stream-picker
             || AppState.show-account || AppState.show-new-chat || AppState.show-upload || AppState.show-prompt)
         && Theme.popup-style == "xray" && Theme.translucent;
@@ -60,7 +63,7 @@ export component AppWindow inherits Window {
     // the covering popovers that are open (their Glass `hole-key`s): each has a hole
     property <string> open-holes: (AppState.show-settings ? "settings," : "") + (AppState.show-add-account ? "add-account," : "")
         + (AppState.show-profile-menu ? "profile-menu," : "") + (AppState.show-user-menu ? "user-menu," : "")
-        + (AppState.show-ctx-menu ? "ctx-menu," : "") + (AppState.show-user ? "user," : "")
+        + (root.ctx-covers ? "ctx-menu," : "") + (AppState.show-user ? "user," : "")
         + (AppState.show-switcher ? "switcher," : "") + (AppState.show-stream-picker ? "stream-picker," : "")
         + (AppState.show-account ? "account," : "") + (AppState.show-new-chat ? "new-chat," : "")
         + (AppState.show-upload ? "upload," : "") + (AppState.show-prompt ? "prompt," : "");

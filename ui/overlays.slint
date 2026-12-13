@@ -834,7 +834,8 @@ export component UserMenu inherits Glass {
 export component ContextMenu inherits Glass {
     popup: true;
     hole-key: "ctx-menu";
-    covers-app: true;
+    // (over the picture viewer it is a plain popover: app.slint's ctx-covers)
+    covers-app: !AppState.show-image;
     // your bar's menus are as wide as the bar
     width: AppState.ctx-menu-w > 0 ? AppState.ctx-menu-w : 236px;
     height: cl.preferred-height;

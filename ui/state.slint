@@ -1012,9 +1012,30 @@ export global AppState {
     // the chat's smooth scroll: how long a glide takes (ms, 0: no glide) and its curve
     in-out property <float> scroll-time: 400;
     in-out property <string> scroll-curve: "out-expo";
-    // soft ends: how far (px) a glide may run on past the top or the bottom before it springs
+    // soft ends: how far (px) a list may be pulled past the top or the bottom before it springs
     // back (0: the ends stop it). The chat and the other lists that glide.
-    in-out property <float> soft-ends: 48;
+    in-out property <float> soft-ends: 20;
+    // The rubber band past an end (soft ends): how far it is stretched `t` ms after it was `o`
+    // past the end, moving at `v` px/ms. A critically damped spring: it gives, slows at once
+    // and is back by about five times band-ms, never swinging through the end.
+    out property <float> band-ms: 60;
+    public pure function band(o: length, v: float, t: float) -> length {
+        let b = v * 1px + o / root.band-ms;
+        return (o + b * t) * Math.exp(-t / root.band-ms);
+    }
+    // its speed then, in px/ms
+    public pure function band-speed(o: length, v: float, t: float) -> float {
+        let b = v * 1px + o / root.band-ms;
+        return (b - (o + b * t) / root.band-ms) * Math.exp(-t / root.band-ms) / 1px;
+    }
+    // a push (px/ms) on a band stretched `o` moving at `v`: the further it is stretched the
+    // less a push gives, and it never goes further than the room
+    public pure function band-push(o: length, v: float, push: float) -> float {
+        let room = max(1px, root.soft-ends * 1px);
+        let give = max(0, 1 - abs(o) / room);
+        let most = room / 1px * 2.718 / root.band-ms;
+        return max(-most, min(most, v + push * give * give));
+    }
     // a clock in ms for animations timed by hand (it wraps at 1000 s)
     callback now-ms() -> float;
     // the curves from easings.net (src/easing.rs), for the pickers: their names and labels

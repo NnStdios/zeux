@@ -699,7 +699,8 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
         ("composer" | "timeline", "l") if members => "members",
         ("composer", "k") => "timeline",
         ("timeline", "j") => "composer",
-        ("sidebar", "l") | ("members", "h") => "timeline",
+        // into the chat from the side: its message box (from above, the header, then down)
+        ("sidebar", "l") | ("members", "h") => "composer",
         ("sidebar", "next") => "timeline",
         ("timeline", "next") => "composer",
         ("composer", "next") if members => "members",

@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Workspace, Server } from "state.slint";
-import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll } from "components.slint";
+import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll, IslandRing } from "components.slint";
 
 component WindowButton inherits Rectangle {
     in property <image> icon;
@@ -165,6 +165,13 @@ export component TitleBar inherits Rectangle {
             WindowButton { icon: Icons.maximize; clicked => { AppState.window-maximize(); } }
             WindowButton { icon: Icons.close; close: true; clicked => { AppState.window-close(); } }
         }
+    }
+    // the keyboard on the title bar: it is outlined as the islands are
+    if root.kb: IslandRing {
+        x: 4px;
+        y: 4px;
+        width: root.width - 8px;
+        height: root.height - 6px;
     }
 }
 
@@ -530,6 +537,9 @@ export component Rail inherits Glass {
             }
             SoftScroll {
                 vertical-stretch: 1;
+                // the rail's column puts things at their own height (alignment: start): this
+                // one is as tall as its servers, at most what is left
+                preferred-height: rcol.preferred-height;
                 content-height: rcol.preferred-height;
                 empty-clicked => { AppState.focus-pane("rail"); }
                 rcol := VerticalLayout {

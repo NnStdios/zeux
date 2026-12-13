@@ -1653,12 +1653,12 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Soft ends";
                     desc: AppState.soft-ends <= 0 ? "Off: the top and the bottom stop a scroll where they are."
-                        : "How far a scroll may run on past the top or the bottom before it springs back.";
-                    off-default: abs(AppState.soft-ends - 48) > 0.5;
-                    reset => { AppState.soft-ends = 48; AppState.caret-changed(); }
+                        : "How far a list gives past the top or the bottom, like a rubber band, before it springs back.";
+                    off-default: abs(AppState.soft-ends - 20) > 0.5;
+                    reset => { AppState.soft-ends = 20; AppState.caret-changed(); }
                     NumSlider {
                         value: AppState.soft-ends;
-                        soft-min: 0; soft-max: 120; hard-min: 0; hard-max: 200; step: 4; unit: "px";
+                        soft-min: 0; soft-max: 60; hard-min: 0; hard-max: 200; step: 2; unit: "px";
                         changed(v) => { AppState.soft-ends = v; AppState.caret-changed(); }
                     }
                 }

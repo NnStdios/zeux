@@ -1273,7 +1273,11 @@ component MemberRow inherits Rectangle {
             }
             ta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { AppState.open-user(mem.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                // the member list keeps the keyboard: it's where you are when the card closes
+                clicked => {
+                    AppState.focus-pane("members");
+                    AppState.open-user(mem.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
                 pointer-event(e) => {
                     if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                         AppState.open-user-menu(mem.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -1496,86 +1500,100 @@ export component ChatPanel inherits Rectangle {
     // on its way: kept apart from what is left, which a curve that swings past its end and
     // back (elastic, back) crosses on the way and would stop it there
     property <bool> gliding: false;
-    // How far the list is drawn past its top (+) or bottom (-) end. The ListView keeps its
-    // own place inside the ends (its layout puts it back at once), so a glide past an end
-    // (soft ends, or a curve that swings past it) moves the whole list instead.
+    // when it last moved (for its speed where it runs into an end)
+    property <float> glide-last: 0;
+    // Soft ends: how far the list is drawn past its top (+) or bottom (-) end, a rubber band
+    // (AppState.band) that a scroll running into an end stretches and that springs back at
+    // once. The ListView keeps its own place inside the ends (its layout puts it back), so
+    // the band moves the whole list instead (clipped to its island).
     property <length> over: 0px;
-    // Where the list is drawn, past an end included. Past an end it is at that end, whatever
-    // the list says: its height is partly a guess until the last rows are measured, and it
-    // moves itself as the guess changes.
-    function at() -> length {
-        let lowest = min(0px, list.visible-height - list.content-height);
-        return root.over > 0px ? root.over : root.over < 0px ? lowest + root.over : list.content-y;
+    property <length> band-o: 0px;
+    property <float> band-v: 0;
+    property <float> band-t0: 0;
+    property <bool> banding: false;
+    function since(t: float) -> float {
+        let gone = AppState.now-ms() - t;
+        // (the clock wraps at 1000 s)
+        return gone < 0 ? gone + 1000000 : gone;
     }
-    function place(v: length) {
-        let lowest = min(0px, list.visible-height - list.content-height);
-        let inside = max(lowest, min(0px, v));
-        // never far past an end, though a glide aimed by an old guess of the height wants more
-        let most = max(32px, AppState.soft-ends * 1px);
-        list.content-y = inside;
-        root.over = max(-most, min(most, v - inside));
+    // the scroll ran into an end at `v` px/ms: the band takes it
+    function push(v: float) {
+        let t = root.since(root.band-t0);
+        let o = root.banding ? AppState.band(root.band-o, root.band-v, t) : 0px;
+        let cv = root.banding ? AppState.band-speed(root.band-o, root.band-v, t) : 0;
+        root.band-o = o;
+        root.band-v = AppState.band-push(o, cv, v);
+        root.band-t0 = AppState.now-ms();
+        root.banding = true;
     }
     function glide(d: length) {
+        let lowest = min(0px, list.visible-height - list.content-height);
+        let soft = AppState.soft-ends > 0;
         if (AppState.scroll-time <= 0) {
             root.glide-left = 0px;
             root.gliding = false;
-            root.place(list.content-y + d);
-            root.over = 0px;
+            let raw = list.content-y + d;
+            list.content-y = max(lowest, min(0px, raw));
+            if (soft && raw != list.content-y) {
+                root.push((raw - list.content-y) / 1px / 100);
+            }
             root.by-hand();
             return;
         }
-        // aimed at most at an end, so the curve eases into the top or the bottom too, instead
-        // of running into it at speed and stopping dead. Soft ends (Settings): a scroll that
-        // would go further runs on past the end by a little (a quarter of what was left, at
-        // most the setting's room), and springs back after.
-        let lowest = min(0px, list.visible-height - list.content-height);
-        let now = root.at();
-        let raw = now + root.glide-left + d;
-        let target = max(lowest, min(0px, raw));
-        let past = raw - target;
-        let room = AppState.soft-ends * 1px;
-        let soft = room <= 0px || abs(past) < 0.5px ? 0px : past > 0px ? min(room, past / 4) : max(-room, past / 4);
-        root.glide-all = target + soft - now;
-        // already as far past the end as it may go: straight back instead
-        if (abs(root.glide-all) < 0.5px && root.over != 0px) {
-            root.glide-all = target - now;
-        }
+        // With soft ends a glide is aimed where the scroll would take it, past an end too: it
+        // runs into the end at speed and the band takes that (a little give, then straight
+        // back). Without, at most an end, so the curve eases into the top or the bottom.
+        let raw = list.content-y + root.glide-left + d;
+        let target = soft ? raw : max(lowest, min(0px, raw));
+        root.glide-all = target - list.content-y;
         root.glide-done = 0px;
         root.glide-t0 = AppState.now-ms();
+        root.glide-last = root.glide-t0;
         root.glide-left = root.glide-all;
         root.gliding = root.glide-all != 0px;
     }
     // every 2 ms, so a 240 Hz screen gets a new place each frame (16 ms stepped it at 60 Hz)
     glide-timer := Timer {
         interval: 2ms;
-        running: root.gliding;
+        running: root.gliding || root.banding;
         triggered => {
-            let lowest = min(0px, list.visible-height - list.content-height);
-            let gone = AppState.now-ms() - root.glide-t0;
-            // (the clock wraps at 1000 s)
-            let p = min(1, max(0, gone < 0 ? gone + 1000000 : gone) / AppState.scroll-time);
-            let want = p >= 1 ? root.glide-all : root.glide-all * AppState.ease(AppState.scroll-curve, p);
-            let step = want - root.glide-done;
-            root.glide-done = want;
-            // A curve that overshoots (elastic, back) may carry the list past the top or the
-            // bottom on the way and swing it back: the ends hold it only once the time is up,
-            // so such a curve bounces off an end instead of stopping dead there.
-            let raw = root.at() + step;
-            root.place(raw);
-            if (p >= 1 && root.over != 0px) {
-                // past an end (soft ends, or the end moved under the glide): now back to it,
-                // along the same curve
-                    root.glide-all = -root.over;
-                root.glide-done = 0px;
-                root.glide-t0 = AppState.now-ms();
-                root.glide-left = root.glide-all;
-                root.gliding = root.glide-all != 0px;
+            if (root.gliding) {
+                let lowest = min(0px, list.visible-height - list.content-height);
+                let p = min(1, root.since(root.glide-t0) / AppState.scroll-time);
+                let want = p >= 1 ? root.glide-all : root.glide-all * AppState.ease(AppState.scroll-curve, p);
+                let step = want - root.glide-done;
+                let dt = max(1, root.since(root.glide-last));
+                root.glide-done = want;
+                root.glide-last = AppState.now-ms();
+                let raw = list.content-y + step;
+                let inside = max(lowest, min(0px, raw));
+                list.content-y = inside;
+                if (raw != inside && (AppState.soft-ends > 0 || p >= 1)) {
+                    // ran into an end: the rest of the glide goes into the band (none without
+                    // soft ends)
+                    root.gliding = false;
+                    root.glide-left = 0px;
+                    if (AppState.soft-ends > 0) {
+                        root.push((raw - inside) / 1px / dt);
+                    }
+                } else {
+                    // (no soft ends: a curve that overshoots, elastic or back, is held at the
+                    // end it swings past and goes on)
+                    root.gliding = p < 1;
+                    root.glide-left = p < 1 ? root.glide-all - want : 0px;
+                }
                 root.by-hand();
-                return;
             }
-            root.gliding = p < 1;
-            root.glide-left = p < 1 ? root.glide-all - want : 0px;
-            root.by-hand();
+            if (root.banding) {
+                let t = root.since(root.band-t0);
+                let o = AppState.band(root.band-o, root.band-v, t);
+                let room = max(1px, AppState.soft-ends * 1px);
+                root.over = max(-room, min(room, o));
+                if (t > 5 * AppState.band-ms && abs(o) < 0.5px) {
+                    root.banding = false;
+                    root.over = 0px;
+                }
+            }
         }
     }
     // The wheel, gliding. Slint gives a mouse's notch as 60 px (a line): the desktop's lines
@@ -2092,6 +2110,11 @@ export component ChatPanel inherits Rectangle {
                     radius: caret.radius;
                 }
                 cl := VerticalLayout {
+                    // split: the box's own island, with room round its edges
+                    padding-left: root.split ? 8px : 0px;
+                    padding-right: root.split ? 8px : 0px;
+                    padding-top: root.split ? 6px : 0px;
+                    padding-bottom: root.split ? 2px : 0px;
                     // files to send with the next Enter
                     if AppState.pending-files.length > 0: HorizontalLayout {
                         padding-left: 12px;
@@ -2503,10 +2526,12 @@ export component ChatPanel inherits Rectangle {
             // status line: vim's mode, command line and messages, out of the way under the box
             HorizontalLayout {
                 height: 18px;
-                padding-left: 6px;
-                padding-right: 6px;
+                padding-left: root.split ? 16px : 6px;
+                padding-right: root.split ? 16px : 6px;
+                padding-bottom: root.split ? 6px : 0px;
                 spacing: 8px;
-                if AppState.vim-enabled: Text {
+                // (not in command mode: the : line takes its place, with no gap before it)
+                if AppState.vim-enabled && AppState.vim-mode != "command": Text {
                     property <string> m: AppState.vim-mode;
                     text: self.m == "insert" ? "-- INSERT --" : self.m == "visual" ? "-- VISUAL --" : self.m == "visual-line" ? "-- VISUAL LINE --" : self.m == "visual-block" ? "-- VISUAL BLOCK --" : self.m == "replace" ? "-- REPLACE --" : self.m == "command" ? "" : "NORMAL";
                     color: self.m == "insert" ? Theme.text-faint : root.pc;
@@ -2526,6 +2551,8 @@ export component ChatPanel inherits Rectangle {
                 if AppState.vim-enabled && AppState.vim-cmdline != "": HorizontalLayout {
                     spacing: 0px;
                     alignment: start;
+                    // as wide as the line: the room left goes to the message after it
+                    horizontal-stretch: 0;
                     Text {
                         text: AppState.vim-cmdline;
                         color: Theme.text;
@@ -2645,9 +2672,9 @@ export component ChatPanel inherits Rectangle {
             }
         }
     }
-    // the keyboard on the timeline: the chat's island outlined, in its own shape; split, the
-    // message box's island lights up while you type in it
-    if timeline.has-focus: IslandRing {
+    // the keyboard on the timeline or the header: the chat's island outlined, in its own
+    // shape; split, the message box's island lights up while you type in it
+    if timeline.has-focus || head.has-focus: IslandRing {
         x: 0;
         y: 0;
         width: chat-bg.width;

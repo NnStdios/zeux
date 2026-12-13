@@ -262,7 +262,7 @@ impl Default for Prefs {
             scroll_speed: 1.0,
             scroll_ms: 400,
             scroll_curve: "out-expo".into(),
-            soft_ends: 48,
+            soft_ends: 20,
             quick_reactions: 8,
             composer_island: false,
             player_links: false,
@@ -402,7 +402,7 @@ impl Prefs {
             put("wheel_speed", self.scroll_speed.to_string());
             put("scroll_ms", self.scroll_ms.to_string());
             put("scroll_curve", self.scroll_curve.clone());
-            put("soft_ends", self.soft_ends.to_string());
+            put("soft_end_px", self.soft_ends.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
             put("composer_island", self.composer_island.to_string());
             put("player_links", self.player_links.to_string());
@@ -644,7 +644,8 @@ impl Prefs {
                 }
                 "scroll_ms" => self.scroll_ms = u.unwrap_or(self.scroll_ms).min(2000),
                 "scroll_curve" => self.scroll_curve = crate::easing::normalize(&v),
-                "soft_ends" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
+                // ("soft_ends" was zeux-7's, kept for everyone at its 48 px default: dropped)
+                "soft_end_px" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
                 "quick_reactions" => self.quick_reactions = u.unwrap_or(self.quick_reactions).clamp(1, 16),
                 "composer_island" => self.composer_island = b,
                 "caret.smooth" => c.smooth = b,
