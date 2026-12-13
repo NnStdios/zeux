@@ -47,6 +47,8 @@ pub struct ThemeSpec {
     pub icon_power: Option<f32>,
     /// Selected text, with alpha (`#56d8f559`); default: the accent at 38 %.
     pub selection: Option<String>,
+    /// Messages that mention you; default: `warning`.
+    pub mention: Option<String>,
     /// Edge of popovers (default: `glass_border`).
     pub popup_border: Option<String>,
     /// The dimming behind modal popovers, with alpha (`#00000073`).
@@ -334,6 +336,7 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("warning = {}", hx(t.get_warning())),
         format!("success = {}", hx(t.get_success())),
         format!("idle = {}", hx(t.get_idle())),
+        if t.get_mention_custom() { format!("mention = {}", hx(t.get_mention_color())) } else { "# mention = \"#rrggbb\"  (default: warning)".into() },
         format!("matrix = {}", hx(t.get_matrix())),
         format!("mumble = {}", hx(t.get_mumble())),
         format!("discord = {}", hx(t.get_discord())),
@@ -441,6 +444,13 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     t.set_warning(pick(&spec.warning, "#f5a524", "#d97706"));
     t.set_success(pick(&spec.success, "#3bd671", "#16a34a"));
     t.set_idle(pick(&spec.idle, "#f5c542", "#ca8a04"));
+    match spec.mention.as_deref().and_then(hex) {
+        Some(c) => {
+            t.set_mention_custom(true);
+            t.set_mention_color(c);
+        }
+        None => t.set_mention_custom(false),
+    }
     t.set_matrix(pick(&spec.matrix, "#0dbd8b", "#0a9a71"));
     t.set_mumble(pick(&spec.mumble, "#f59e0b", "#d97706"));
     t.set_discord(pick(&spec.discord, "#5865f2", "#4752c4"));

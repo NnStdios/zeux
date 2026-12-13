@@ -1412,6 +1412,7 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     let keep_panel = (t.get_glass_tint(),);
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
     let keep3 = (t.get_selection_custom(), t.get_selection_color());
+    let keep_mention = (t.get_mention_custom(), t.get_mention_color());
     let keep_icons = (t.get_icon_follow(), t.get_icon_round(), t.get_icon_power());
     let size = t.get_font_size();
     theme::apply(ui, spec);
@@ -1453,6 +1454,10 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     if o("selection") {
         t.set_selection_custom(keep3.0);
         t.set_selection_color(keep3.1);
+    }
+    if o("mention") {
+        t.set_mention_custom(keep_mention.0);
+        t.set_mention_color(keep_mention.1);
     }
     // a theme that names a font puts it first in the list
     if let Some(f) = spec.font.as_deref() {
@@ -1639,6 +1644,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
             "accent".into()
         }
     });
+    th.mention = o("mention").then(|| if t.get_mention_custom() { hex_of(t.get_mention_color()) } else { "warning".into() });
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.pause_unfocused = Some(t.get_pause_unfocused());
@@ -1784,6 +1790,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("rounding_power", th.rounding_power.is_some()),
             ("icon_shape", th.icon_follow.is_some()),
             ("selection", th.selection.is_some()),
+            ("mention", th.mention.is_some()),
         ] {
             if on {
                 app.x.overrides.insert(k.into());
@@ -1824,6 +1831,15 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
                     t.set_selection_color(c);
                 }
                 None => t.set_selection_custom(false),
+            }
+        }
+        if let Some(v) = &th.mention {
+            match theme::hex(v) {
+                Some(c) => {
+                    t.set_mention_custom(true);
+                    t.set_mention_color(c);
+                }
+                None => t.set_mention_custom(false),
             }
         }
         if let Some(f) = &th.font {
@@ -2216,7 +2232,7 @@ pub fn wire(win: &AppWindow) {
                 "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
                 "popup_style" => crate::backdrop::request(ui),
                 // the tint and the popovers' own look are live; the app behind them isn't
-                "popup_alpha" | "popup_tint" | "popup_border" | "selection" => {}
+                "popup_alpha" | "popup_tint" | "popup_border" | "selection" | "mention" => {}
                 _ => crate::backdrop::request_soon(ui),
             }
             save_soon(ui);

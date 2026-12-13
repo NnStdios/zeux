@@ -108,7 +108,7 @@ component MessageRow inherits Rectangle {
     height: lay.preferred-height;
     background: root.selected ? Theme.accent.with-alpha(0.10)
         : m.hit ? Theme.warning.with-alpha(0.10)
-        : m.mentions-me ? Theme.warning.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
+        : m.mentions-me ? Theme.mention.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
     changed selected => {
         if (self.selected) {
             self.reveal(self.y, self.height);
@@ -122,7 +122,7 @@ component MessageRow inherits Rectangle {
     if m.mentions-me || root.selected: Rectangle {
         x: 0;
         width: 3px;
-        background: root.selected ? Theme.accent : Theme.warning;
+        background: root.selected ? Theme.accent : Theme.mention;
     }
     ta := TouchArea {
         clicked => { root.picked(); }

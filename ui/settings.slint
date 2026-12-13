@@ -1335,6 +1335,42 @@ component AppearancePage inherits VerticalLayout {
                         }
                     }
                 }
+                Divider { }
+                SettingRow {
+                    title: "Mention color";
+                    theme-key: "mention";
+                    desc: Theme.mention-custom ? "Messages that mention you: " + AppState.color-hex(Theme.mention-color) + "." : "Messages that mention you: the theme's warning color.";
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+                        Rectangle {
+                            width: 24px;
+                            height: 24px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 12px;
+                            background: Theme.warning;
+                            border-width: !Theme.mention-custom ? 3px : 1px;
+                            border-color: !Theme.mention-custom ? Theme.text-muted : Theme.glass-border;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    Theme.mention-custom = false;
+                                    AppState.theme-touched("mention");
+                                }
+                            }
+                        }
+                        ColorSwatch {
+                            y: (parent.height - self.height) / 2;
+                            marked: Theme.mention-custom;
+                            value: Theme.mention;
+                            changed(c) => {
+                                Theme.mention-color = c;
+                                Theme.mention-custom = true;
+                                AppState.theme-touched("mention");
+                            }
+                        }
+                    }
+                }
             }
         }
     }

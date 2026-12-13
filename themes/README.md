@@ -39,11 +39,12 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `popup_blur_passes` | 1–6 | Box-blur passes for the blur. 3 is close to a Gaussian, more is smoother. |
 | `popup_border` | color | Popover edges (default: `glass_border`). |
 | `selection` | color | Selected text, with alpha (`"#56d8f559"`); default: the accent at 38 %. |
+| `mention` | color | Messages that mention you (their tint and the bar on their left); default: `warning`. |
 | `scrim` | color | The dimming behind modal popovers, with alpha. |
 | `text`, `text_muted`, `text_faint` | color | Text, secondary text, hints. |
 | `accent`, `accent_2` | color | Main accent (focus, buttons, links) and the second one. |
 | `shadow` | color | Popover shadows. |
-| `danger`, `warning`, `success`, `idle` | color | Errors, mentions, online, idle. |
+| `danger`, `warning`, `success`, `idle` | color | Errors, warnings (and mentions, unless `mention` is set), online, idle. |
 | `matrix`, `mumble`, `discord` | color | Protocol colors. |
 | `radius` | px | Corner radius (smaller elements use a share of it). |
 | `rounding_power` | 1–10 | Corner shape of panels and popovers, like Hyprland's `rounding_power`: 2 is a circle, higher is squarer (a squircle), lower cuts the corner. |

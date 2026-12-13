@@ -130,6 +130,11 @@ export global Theme {
     in-out property <color> warning: #f5a524;
     in-out property <color> success: #3bd671;
     in-out property <color> idle: #f5c542;
+    // messages that mention you (the tint and the bar on their left): the warning yellow, or its
+    // own color (`mention` in a theme, or Settings → Appearance)
+    in-out property <bool> mention-custom: false;
+    in-out property <color> mention-color: #f5a524;
+    out property <color> mention: mention-custom ? mention-color : warning;
     in-out property <color> shadow: #00000088;
 
     // Protocol colors

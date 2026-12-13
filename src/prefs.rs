@@ -139,6 +139,8 @@ pub struct ThemePrefs {
     pub icon_power: Option<f32>,
     /// "accent" or a hex color with alpha
     pub selection: Option<String>,
+    /// "warning" or a hex color
+    pub mention: Option<String>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
     /// Looping animations stop while another window has the focus
@@ -450,6 +452,9 @@ impl Prefs {
             if let Some(x) = &t.selection {
                 put("theme.selection", x.clone());
             }
+            if let Some(x) = &t.mention {
+                put("theme.mention", x.clone());
+            }
             if let Some(x) = t.window_alpha {
                 put("theme.window_alpha", x.to_string());
             }
@@ -701,6 +706,7 @@ impl Prefs {
                 "theme.icon_round" => t.icon_round = f,
                 "theme.icon_power" => t.icon_power = f,
                 "theme.selection" => t.selection = Some(v.clone()),
+                "theme.mention" => t.mention = Some(v.clone()),
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),
@@ -1166,6 +1172,7 @@ mod tests {
         p.theme.font = Some("1984".into());
         p.theme.font_size = Some(16.0);
         p.theme.selection = Some("#56d8f559".into());
+        p.theme.mention = Some("#7dd3fc".into());
         p.filters = vec!["matrix".into()];
         let text = p.to_toml();
         // typed values in [tables], text stays text
