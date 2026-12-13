@@ -16,30 +16,30 @@ component ReactionChip inherits Rectangle {
         : who.length == 2 ? who[0].name + " and " + who[1].name
         : who.length == 3 ? who[0].name + ", " + who[1].name + " and " + who[2].name
         : who[0].name + ", " + who[1].name + ", " + who[2].name + " and \{who.length - 3} more";
-    height: 36px;
+    height: 32px;
     width: rl.preferred-width;
-    border-radius: 18px;
+    border-radius: 16px;
     background: r.mine ? Theme.accent.with-alpha(0.18) : (ta.has-hover ? Theme.hover-strong : Theme.hover);
     border-width: 1px;
     border-color: r.mine ? Theme.accent.with-alpha(0.55) : Theme.glass-border;
     animate background { duration: Theme.anim; easing: Motion.ease; }
     rl := HorizontalLayout {
-        padding-left: 11px;
-        padding-right: 13px;
-        spacing: 7px;
+        padding-left: 10px;
+        padding-right: 11px;
+        spacing: 6px;
         Text {
             text: r.emoji;
             font-family: Theme.emoji-family;
-            font-size: 21px;
+            font-size: 18px;
             vertical-alignment: center;
         }
         if who.length > 0: Rectangle {
-            width: 22px + (min(3, who.length) - 1) * 14px;
+            width: 20px + (min(3, who.length) - 1) * 12px;
             for p[pi] in who: Avatar {
                 visible: pi < 3;
-                x: pi * 14px;
+                x: pi * 12px;
                 y: (parent.height - self.height) / 2;
-                size: 22px;
+                size: 20px;
                 initials: p.initials;
                 tone: p.color;
                 url: p.avatar;
@@ -48,7 +48,7 @@ component ReactionChip inherits Rectangle {
         }
         Text {
             text: "\{r.count}";
-            font-size: 15px;
+            font-size: 13px;
             font-weight: 650;
             color: r.mine ? Theme.accent : Theme.text-muted;
             vertical-alignment: center;
@@ -809,23 +809,23 @@ component MessageRow inherits Rectangle {
                             clicked => { AppState.toggle-reaction(root.index, ri); }
                         }
                         if root.social && (ta.has-hover || AppState.react-for == root.index): Rectangle {
-                            width: 44px;
-                            height: 36px;
-                            border-radius: 18px;
+                            width: 38px;
+                            height: 32px;
+                            border-radius: 16px;
                             background: sta.has-hover ? Theme.hover-strong : Theme.hover;
                             border-width: 1px;
                             border-color: Theme.glass-border;
                             Image {
                                 source: Icons.smile;
-                                width: 20px;
-                                height: 20px;
+                                width: 17px;
+                                height: 17px;
                                 colorize: Theme.text-muted;
                             }
                             sta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {
-                                    AppState.react-x = self.absolute-position.x + 44px + 330px;
-                                    AppState.react-y = self.absolute-position.y + 42px;
+                                    AppState.react-x = self.absolute-position.x + 38px + 330px;
+                                    AppState.react-y = self.absolute-position.y + 38px;
                                     AppState.react-for = root.index;
                                 }
                             }
@@ -857,7 +857,7 @@ component MessageRow inherits Rectangle {
                         Text {
                             text: e;
                             font-family: Theme.emoji-family;
-                            font-size: 19px;
+                            font-size: 17px;
                         }
                         qta := TouchArea {
                             mouse-cursor: pointer;
@@ -2096,11 +2096,6 @@ export component ChatPanel inherits Glass {
                                 height: self.preferred-height;
                                 text <=> AppState.draft;
                                 edited => {
-                                    let r = AppState.emoji-style(self.text, self.cursor-position-byte-offset);
-                                    if (r.text != self.text) {
-                                        self.text = r.text;
-                                        self.set-selection-offsets(r.cursor, r.cursor);
-                                    }
                                     AppState.draft-edited();
                                     AppState.emoji-complete(self.text, self.cursor-position-byte-offset);
                                 }
