@@ -179,6 +179,8 @@ export struct Message {
     embed-image: image,
     has-embed-image: bool,
     embed-image-h: length,
+    // a video site's (YouTube …): as large as media; other sites' cards are smaller
+    embed-wide: bool,
     file-name: string,
     file-size: string,
     zeux-cloud: bool,

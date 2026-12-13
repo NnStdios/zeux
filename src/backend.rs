@@ -395,6 +395,7 @@ fn fill_preview(x: &mut Message, pics: &Pics) {
         x.embed_title = p.title.clone();
         x.embed_desc = p.desc.clone();
         x.embed_color = c(0x56d8f5);
+        x.embed_wide = crate::player::is_media_link(&x.embed_url);
         if let Some((img, h)) = &p.image {
             x.embed_image = img.clone();
             x.has_embed_image = true;
@@ -1820,7 +1821,12 @@ fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
         site: p.site.into(),
         title: p.title.into(),
         desc: p.description.into(),
-        image: p.image.as_ref().filter(|i| i.width >= 64 && i.height >= 48).map(|i| (to_image(i), (532.0 * i.height as f32 / i.width as f32).min(320.0))),
+        // a video site's picture as large as media, another site's smaller (the card is
+        // 420px wide then, 392 inside)
+        image: p.image.as_ref().filter(|i| i.width >= 64 && i.height >= 48).map(|i| {
+            let (w, most) = if crate::player::is_media_link(url) { (532.0, 320.0) } else { (392.0, 190.0) };
+            (to_image(i), (w * i.height as f32 / i.width as f32).min(most))
+        }),
     });
     with_net(|n| {
         n.pics.previews.insert(url.to_string(), pv);

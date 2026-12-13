@@ -711,7 +711,7 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         padding-top: 4px;
                         Rectangle {
-                            width: min(560px, root.width - 110px);
+                            width: min(m.embed-wide ? 560px : 420px, root.width - 110px);
                             height: el.preferred-height;
                             border-radius: Theme.r-sm + 2px;
                             background: eta2.has-hover && m.embed-url != "" ? Theme.hover-strong : Theme.glass-strong;
