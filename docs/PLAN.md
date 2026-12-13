@@ -219,13 +219,39 @@ Options:
 | A) Bot bridge (our own bot or mautrix-discord in bot mode) | None (by the rules) | You appear as a bot, none of your DMs, the server has to add the bot |
 | B) User account, "behave like the official client" | Low to medium | Everything: DMs, servers, as if you were in Discord |
 
-**Plan for B (low-risk mode):**
-- A fingerprint identical to the official desktop client: HTTP headers, `X-Super-Properties`, gateway IDENTIFY properties, capabilities, compression. The build version updates automatically.
-- **Only actions the user starts by hand.** No automation, no mass fetching of members (lazy member subscriptions are used, as in the official client), no auto-join.
-- Respect rate limits with jitter, and never parallel sessions from several IP addresses.
-- Login with a QR code (remote auth) or the official login page in an embedded window. Captchas are **not solved automatically**: the official hCaptcha is shown and the user solves it themselves.
-- A clear warning in the UI when adding the account, and a "low-risk mode" mark on the workspace.
-- **Voice/video:** Discord is bringing in mandatory DAVE (E2EE) for voice and video, which is a lot of work. So voice goes into a separate, later phase.
+**Research (Dec 2026):**
+- **Discord's position:** its help center says automating a user account ("self-bot") is forbidden and can get the account terminated. A 2020 statement from Discord said third-party clients are against the ToS and can get accounts disabled.
+- **Enforcement in practice:** in Aug 2022 Discord's head of infrastructure, security and safety said on Hacker News that they don't intentionally block or disable third-party clients, but spam heuristics sometimes catch them. In Jul–Sep 2026 users of the TUI client discordo had accounts disabled for "suspicious activity" right after logging in or after sending a message; its maintainers say spoofing the TLS fingerprint "reduced this greatly".
+- **The official routes can't replace the client:** a bot account sees only servers that add the bot and none of your DMs (option A). The Discord Social SDK is made for games: a closed C++ SDK, communication features in limited access (100 DMs per 2 hours per app until approved), no server channels.
+- **Voice:** DAVE (E2EE, MLS RFC 9420) has been mandatory for voice and video since March 2026; clients without it can't join a call.
+- So zero risk is impossible for a full client. The user accepted low risk, with careful mimicry and testing on an alt account first. Not getting the account banned is the top priority, and every choice below serves it; when in doubt, the more conservative option.
+
+**Low-risk mode (B), decided:**
+
+| Area | Rule |
+|---|---|
+| Network fingerprint | All HTTP and the gateway WebSocket go through `wreq` (BoringSSL) with a Chrome profile from `wreq-util` (TLS JA3/JA4 and HTTP/2 like Chromium; Cloudflare checks both). Never rustls/reqwest for Discord. The profile's own headers are off; Zeux sends the Electron renderer's. |
+| Identity | One module (`crates/zeux-discord/src/profile.rs`) holds the client profile: the desktop client's `User-Agent` (Electron), the super properties (`os`, `browser: "Discord Client"`, `release_channel: "stable"`, `client_version`, `os_version`, `os_arch`, `app_arch`, `system_locale`, `browser_user_agent` = the `User-Agent`, `browser_version`, `client_build_number`, `native_build_number`, `client_event_source: null`, `has_client_mods: false`, per-launch ids), sent base64 as `X-Super-Properties` on every REST call and as `properties` in Identify, plus `X-Discord-Locale`, `X-Discord-Timezone`, and the renderer's `Origin`/`Referer`. The versions are those of a current official build (Dec 2026: 1.0.9273, Chromium 152, Electron 44). `client_build_number` is read at start from discord.com's web app assets, the way other clients do, and cached; a fallback only when that fails. |
+| Gateway | `wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream` (`zstd-stream` later). Identify with the official client's `capabilities`, presence `{status: "unknown", activities: [], since: 0, afk: false}`, `client_state`, `compress: false`. Resume through `resume_gateway_url`. Heartbeat exactly per `heartbeat_interval`, with jitter on the first beat. Never close with 1000/1001 unless the user logs out (those end the session). |
+| Login | QR remote auth (primary): `wss://remote-auth-gateway.discord.gg/?v=2` with `Origin: https://discord.com`, RSA-OAEP-2048/SHA-256; the user scans the QR with the Discord mobile app and Zeux exchanges the ticket (`POST /users/@me/remote-auth/login`). A pasted token as the fallback. Never email/password through the API; Zeux never sees the password. The token stays in the account folder (like Matrix's `session.json`), or the OS keychain, never in the repository. |
+| Only what the user does | No background history for channels that aren't open, no member scraping (no op 8), op 37 lazy subscriptions only for the channel on screen. No polling, no auto-reactions, no automation. Opening a channel fetches `GET /channels/{id}/messages?limit=50`, viewing it sends the official `ack`, a message goes with a `nonce`, an attachment the official way (`POST /channels/{id}/attachments`, a PUT to `upload_url`, then the message with `uploaded_filename`). |
+| Rate limits and errors | One request queue per account, buckets read from the `X-RateLimit-*` headers (never hard-coded), at most 1–2 requests at a time, a little jitter, 429 `retry_after` honoured strictly. Invalid requests (401/403/429) are counted; Cloudflare bans an IP for 24 h at 10 000 per 10 minutes, and Zeux stays orders of magnitude below. 401: the account stops and asks to sign in again. A captcha, a phone or email verification demand, 20013 (account disabled) or 70007 (phone needed): stop, tell the user plainly, never retry on its own, never solve or bypass a captcha (show the official hCaptcha to the user, or send them to the official client). Reconnects back off exponentially. |
+| Kept out of v1 | Joining a server by invite, opening a DM with someone you have never written to (`POST /users/@me/channels`), friend requests, account and settings changes: an "Open in Discord" link (`discord://`) instead. |
+| Safety log | `safety.log` in the account folder: method, route, status and time of every REST call, gateway connects and closes. For working out what happened if the account is ever flagged. Never a token. |
+| UI | A clear warning when adding a Discord account (third-party clients are against Discord's ToS; the risk is low, not zero), and a "low-risk mode" mark on the workspace. |
+
+**Phases and gates:**
+1. Phase 0 (no network to Discord): this plan, the `zeux-discord` crate scaffold (`LoginRequest::Discord*`), `wreq` building for Windows and for the Linux cross build.
+2. **Gate A:** before the first connection, the user has a secondary (alt) account, ideally older, with a verified phone and 2FA; their main account only after Gate C. They sign in themselves by scanning the QR in Zeux, run on a scratch profile (`LOCALAPPDATA` and `USERPROFILE` pointed at a scratch folder) so their own settings and accounts are untouched.
+3. Phase 1: QR login, the token fallback, token storage.
+4. Phase 2 (read-only gateway): Identify, READY, resume, heartbeats; guilds, categories, channels, DMs, read states and presence into the `zeux-core` types; a READY captured from the alt with personal data stripped as a test fixture (tests never reach Discord).
+5. Phase 3 (reading): history when a channel opens, live message create/update/delete, reactions, typing, embeds, attachments and avatars through the CDN/media proxy, custom emoji, `ack` when viewing, `Open`/`Close` as on Matrix and Mumble.
+6. **Gate B:** a few days of read-only use on the alt; the user reports any security email or flag before writing is turned on.
+7. Phase 4 (writing, user actions only): send (with a nonce), reply, edit, delete, react, typing, file upload, `MarkRead`, `Mute`.
+8. **Gate C:** the user decides when their main account comes.
+9. Later: the guarded high-risk actions (opt-in, the hCaptcha shown to the user when Discord asks), then voice: DAVE through `davey` (MIT, on OpenMLS) or Discord's `libdave` (C++, MIT), voice gateway v8, UDP with `aead_aes256_gcm_rtpsize`, Opus from `zeux-voice`.
+
+Reference: Discord Userdoccers, https://docs.discord.food (read the relevant page before writing each part).
 
 ---
 
