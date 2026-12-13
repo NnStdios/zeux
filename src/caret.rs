@@ -498,16 +498,10 @@ fn step(s: &mut State, st: &Settings, dt: f32) {
     }
 }
 
-/// An ease-out curve at `t` (0 … 1): how much of the way is done.
+/// A curve from easings.net at `t` (0 … 1): how much of the way is done (src/easing.rs; the
+/// short names saved before, "expo" and the like, are its ease-out curves).
 fn ease(name: &str, t: f32) -> f32 {
-    let u = 1.0 - t;
-    match name {
-        "expo" => if t >= 1.0 { 1.0 } else { 1.0 - 2f32.powf(-10.0 * t) },
-        "quart" => 1.0 - u * u * u * u,
-        "cubic" => 1.0 - u * u * u,
-        "sine" => (t * std::f32::consts::FRAC_PI_2).sin(),
-        _ => t,
-    }
+    crate::easing::ease(name, t)
 }
 
 /// The four corners, with the taper applied: the trailing pair narrows toward its middle the

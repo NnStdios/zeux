@@ -6,6 +6,7 @@ mod backdrop;
 mod backend;
 mod caret;
 mod drafts;
+mod easing;
 mod emoji;
 mod features;
 mod fontchain;

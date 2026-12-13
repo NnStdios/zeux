@@ -227,6 +227,95 @@ component DeviceSelect inherits VerticalLayout {
     }
 }
 
+// A picker that opens its list over the page, scrolling when long (the easing curves).
+// `text` is what it shows closed: the picked option's label.
+component Dropdown inherits Rectangle {
+    in property <[string]> options;
+    in property <[string]> labels;
+    // one more option put first (the cursor's "spring")
+    in property <string> first;
+    in property <string> first-label;
+    in property <string> value;
+    in property <string> text;
+    // where the picked option is in the list (counting `first`), to open the list there
+    in property <int> index;
+    callback picked(string);
+    property <int> rows: root.options.length + (root.first != "" ? 1 : 0);
+    width: 200px;
+    height: 32px;
+    border-radius: Theme.r-sm + 2px;
+    background: dta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Image {
+            source: Icons.chevron-down;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.text-muted;
+        }
+    }
+    dta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: min(320px, root.rows * 28px + 10px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: Theme.r-sm + 2px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.popup-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000066;
+            clip: true;
+            FocusScope {
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        pop.close();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            Flickable {
+                content-height: dcol.preferred-height;
+                // the picked option a few rows down from the top
+                content-y: -max(0px, min(root.index * 28px - 84px, root.rows * 28px + 10px - 320px));
+                dcol := VerticalLayout {
+                    padding: 5px;
+                    if root.first != "": DeviceOption {
+                        text: root.first-label;
+                        on: root.value == root.first;
+                        clicked => { root.picked(root.first); pop.close(); }
+                    }
+                    for o[i] in root.options: DeviceOption {
+                        text: root.labels.length > i ? root.labels[i] : o;
+                        on: root.value == o;
+                        clicked => { root.picked(o); pop.close(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---------------- Accounts and profiles ----------------
 component Options inherits HorizontalLayout {
     in property <[string]> options;
@@ -1473,6 +1562,34 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Scroll glide";
+                    desc: AppState.scroll-time <= 0 ? "Off: the wheel moves the chat at once."
+                        : "How long the chat takes to glide a notch of the wheel (or a key's scroll), along the curve below.";
+                    off-default: abs(AppState.scroll-time - 250) > 0.5;
+                    reset => { AppState.scroll-time = 250; AppState.caret-changed(); }
+                    NumSlider {
+                        value: AppState.scroll-time;
+                        soft-min: 0; soft-max: 600; hard-min: 0; hard-max: 2000; step: 10; unit: "ms";
+                        changed(v) => { AppState.scroll-time = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Scroll curve";
+                    desc: "The glide's easing, from easings.net. Out curves start fast and settle gently.";
+                    off-default: AppState.scroll-curve != "out-expo";
+                    reset => { AppState.scroll-curve = "out-expo"; AppState.caret-changed(); }
+                    Dropdown {
+                        options: AppState.curve-keys;
+                        labels: AppState.curve-labels;
+                        value: AppState.scroll-curve;
+                        text: AppState.curve-label(AppState.scroll-curve);
+                        index: AppState.curve-index(AppState.scroll-curve);
+                        picked(v) => { AppState.scroll-curve = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Animations";
                     off-default: !Theme.animations;
                     reset => { Theme.animations = true; AppState.theme-touched("animations"); }
@@ -2302,11 +2419,15 @@ component CursorPage inherits VerticalLayout {
                     caret-key: "caret.easing";
                     desc: Caret.easing == "spring" ? "Neovide's springs: soft landing, bounce and trail as set here."
                         : Caret.easing == "linear" ? "Constant speed over the move time."
-                        : "Fast start, gentle stop (ease-out), over exactly the move time. Bounce doesn't apply.";
-                    Options {
-                        options: ["spring", "expo", "quart", "cubic", "sine", "linear"];
-                        labels: ["Spring", "Expo", "Quart", "Cubic", "Sine", "Linear"];
+                        : "A curve from easings.net over exactly the move time (out: fast start, gentle stop). Bounce doesn't apply.";
+                    Dropdown {
+                        first: "spring";
+                        first-label: "Spring";
+                        options: AppState.curve-keys;
+                        labels: AppState.curve-labels;
                         value: Caret.easing;
+                        text: Caret.easing == "spring" ? "Spring" : AppState.curve-label(Caret.easing);
+                        index: Caret.easing == "spring" ? 0 : AppState.curve-index(Caret.easing) + 1;
                         picked(v) => { Caret.easing = v; AppState.caret-changed(); }
                     }
                 }

@@ -1603,6 +1603,8 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.mpv_tachytome = s.get_mpv_tachytome();
     p.player_in_chat = s.get_player_in_chat();
     p.scroll_speed = s.get_scroll_speed();
+    p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
+    p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
     p.player_links = s.get_player_links();
     p.notify_matrix = s.get_notify_matrix();
     p.notify_mumble = s.get_notify_mumble();
@@ -1744,6 +1746,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_mpv_tachytome(p.mpv_tachytome);
         s.set_player_in_chat(p.player_in_chat);
         s.set_scroll_speed(p.scroll_speed);
+        s.set_scroll_time(p.scroll_ms as f32);
+        s.set_scroll_curve(p.scroll_curve.clone().into());
         s.set_wheel_lines(crate::wheel::lines());
         s.set_player_links(p.player_links);
         s.set_notify_matrix(p.notify_matrix);
@@ -2107,6 +2111,16 @@ pub fn wire(win: &AppWindow) {
             t.insert_str(at, &ins);
         }
         t.into()
+    });
+    s.set_curve_keys(ModelRc::new(VecModel::from(crate::easing::ALL.iter().map(|(k, _)| SharedString::from(*k)).collect::<Vec<_>>())));
+    s.set_curve_labels(ModelRc::new(VecModel::from(crate::easing::ALL.iter().map(|(_, l)| SharedString::from(*l)).collect::<Vec<_>>())));
+    s.on_ease(|name, t| crate::easing::ease(&name, t));
+    let t0 = std::time::Instant::now();
+    s.on_now_ms(move || (t0.elapsed().as_secs_f64() * 1000.0 % 1_000_000.0) as f32);
+    s.on_curve_label(|name| crate::easing::label(&name).into());
+    s.on_curve_index(|name| {
+        let n = crate::easing::normalize(&name);
+        crate::easing::ALL.iter().position(|(k, _)| *k == n).unwrap_or(0) as i32
     });
     s.on_char_at(|text, at| {
         let at = at.max(0) as usize;

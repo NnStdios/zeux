@@ -206,6 +206,9 @@ pub struct Prefs {
     pub player_links: bool,
     /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
     pub scroll_speed: f32,
+    /// the chat's smooth scroll: a glide's length (0: none) and its curve (src/easing.rs)
+    pub scroll_ms: u32,
+    pub scroll_curve: String,
     /// Desktop notifications, per kind of account, and sounds.
     pub notify_matrix: bool,
     pub notify_mumble: bool,
@@ -251,6 +254,8 @@ impl Default for Prefs {
             mpv_tachytome: true,
             player_in_chat: true,
             scroll_speed: 1.0,
+            scroll_ms: 250,
+            scroll_curve: "out-expo".into(),
             player_links: false,
             notify_matrix: true,
             notify_mumble: true,
@@ -386,6 +391,8 @@ impl Prefs {
             put("mpv_tachytome", self.mpv_tachytome.to_string());
             put("player_in_chat", self.player_in_chat.to_string());
             put("wheel_speed", self.scroll_speed.to_string());
+            put("scroll_ms", self.scroll_ms.to_string());
+            put("scroll_curve", self.scroll_curve.clone());
             put("player_links", self.player_links.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
@@ -620,6 +627,8 @@ impl Prefs {
                         self.scroll_speed = x.clamp(0.25, 4.0);
                     }
                 }
+                "scroll_ms" => self.scroll_ms = u.unwrap_or(self.scroll_ms).min(2000),
+                "scroll_curve" => self.scroll_curve = crate::easing::normalize(&v),
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),
@@ -656,7 +665,7 @@ impl Prefs {
                 "caret.taper" => c.taper = f.unwrap_or(c.taper).clamp(0.0, 1.0),
                 "caret.smear_max" => c.smear_max = f.unwrap_or(c.smear_max).clamp(0.0, 10000.0),
                 "caret.short_override" => c.short_override = b,
-                "caret.easing" => c.easing = v.clone(),
+                "caret.easing" => c.easing = if v == "spring" { v.clone() } else { crate::easing::normalize(&v) },
                 "caret.vfx" => c.vfx = v.clone(),
                 "caret.vfx_opacity" => c.vfx_opacity = f.unwrap_or(c.vfx_opacity).clamp(0.0, 1.0),
                 "caret.vfx_lifetime_ms" => c.vfx_lifetime_ms = u.unwrap_or(c.vfx_lifetime_ms).clamp(20, 20000),

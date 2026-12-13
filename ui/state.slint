@@ -976,6 +976,18 @@ export global AppState {
     // 60 px each, times this; a touchpad's pixels times this, twice
     in-out property <float> scroll-speed: 1;
     in-out property <float> wheel-lines: 3;
+    // the chat's smooth scroll: how long a glide takes (ms, 0: no glide) and its curve
+    in-out property <float> scroll-time: 250;
+    in-out property <string> scroll-curve: "out-expo";
+    // a clock in ms for animations timed by hand (it wraps at 1000 s)
+    callback now-ms() -> float;
+    // the curves from easings.net (src/easing.rs), for the pickers: their names and labels
+    in property <[string]> curve-keys;
+    in property <[string]> curve-labels;
+    // how far along a curve is at a time from 0 to 1 (src/easing.rs)
+    pure callback ease(string, float) -> float;
+    pure callback curve-label(string) -> string;
+    pure callback curve-index(string) -> int;
     // the bundled Tachytome (clip cutting) and its version
     in-out property <bool> mpv-tachytome: true;
     in-out property <string> tachytome-version;

@@ -1450,24 +1450,46 @@ export component ChatPanel inherits Glass {
         root.want-older();
     }
     // Smooth scrolling: the wheel and the keys (PgUp/PgDn, j/k …) add to what is left to go,
-    // and the list glides it off a share at a time. What is left, not a target: rows put in
-    // above (older messages) or measured as they come into view move the list under a glide,
-    // and a target from before that would jump.
+    // and the list glides it off along the Scroll curve over the Scroll glide time (settings;
+    // out-expo over 250 ms unless set). A turn on the way starts the curve again, over what
+    // was left plus the turn. The list is moved by the curve's steps, not set to a target:
+    // rows put in above (older messages) or measured as they come into view move the list
+    // under a glide, and a target from before that would jump.
     property <length> glide-left: 0px;
+    // this glide: all of it, how much of it is done, when it began (AppState.now-ms)
+    property <length> glide-all: 0px;
+    property <length> glide-done: 0px;
+    property <float> glide-t0: 0;
     function glide(d: length) {
-        root.glide-left += d;
+        if (AppState.scroll-time <= 0) {
+            let lowest = min(0px, list.visible-height - list.content-height);
+            root.glide-left = 0px;
+            list.content-y = max(lowest, min(0px, list.content-y + d));
+            root.by-hand();
+            return;
+        }
+        root.glide-all = root.glide-left + d;
+        root.glide-done = 0px;
+        root.glide-t0 = AppState.now-ms();
+        root.glide-left = root.glide-all;
     }
+    // every 2 ms, so a 240 Hz screen gets a new place each frame (16 ms stepped it at 60 Hz)
     glide-timer := Timer {
-        interval: 16ms;
+        interval: 2ms;
         running: root.glide-left != 0px;
         triggered => {
             let lowest = min(0px, list.visible-height - list.content-height);
-            // about a quarter of a second to settle, easing out
-            let step = abs(root.glide-left) < 1px ? root.glide-left : root.glide-left * 0.2;
+            let gone = AppState.now-ms() - root.glide-t0;
+            // (the clock wraps at 1000 s)
+            let p = min(1, max(0, gone < 0 ? gone + 1000000 : gone) / AppState.scroll-time);
+            let want = p >= 1 ? root.glide-all : root.glide-all * AppState.ease(AppState.scroll-curve, p);
+            let step = want - root.glide-done;
+            root.glide-done = want;
             let to = max(lowest, min(0px, list.content-y + step));
-            // stopped by an end: nothing more to go (not an exact comparison: the sums come
-            // out a hair apart, and an exact one stopped every glide after its first step)
-            root.glide-left = abs(to - (list.content-y + step)) < 0.5px ? root.glide-left - step : 0px;
+            // stopped by an end, or the time is up: nothing more to go (not an exact
+            // comparison: the sums come out a hair apart, and an exact one stopped every glide
+            // after its first step)
+            root.glide-left = p < 1 && abs(to - (list.content-y + step)) < 0.5px ? root.glide-all - want : 0px;
             list.content-y = to;
             root.by-hand();
         }
