@@ -150,6 +150,14 @@ pub fn with_embed(mut m: Message, site: &str, title: &str, desc: &str, color: u3
     m
 }
 
+/// A video link's embed (no picture in the demo: the dark 16:9 box with its play button).
+pub fn with_video(mut m: Message, url: &str) -> Message {
+    m.embed_url = s(url);
+    m.embed_wide = true;
+    m.embed_video = true;
+    m
+}
+
 pub fn with_file(mut m: Message, name: &str, size: &str, cloud: bool) -> Message {
     m.file_name = s(name);
     m.file_size = s(size);
@@ -517,7 +525,10 @@ fn discord_general() -> Vec<Message> {
         msg("vuk", "18:40", "I'm streaming the raid in Lounge, come watch"),
         msg("vuk", "18:40", "AV1 at 1440p120 btw, zero smearing"),
         mention(with_reply(msg("filip", "18:45", "@trowe isn't that your new client? the stream looks crazy sharp"), "vuk", "AV1 at 1440p120 btw")),
-        with_embed(msg("tea", "19:02", ""), "youtube.com", "Top 10 raid wipes of the season", "Compilation · 12:41 · 1.2M views", 0xff0000),
+        with_video(
+            with_embed(msg("tea", "19:02", ""), "youtube.com", "Top 10 raid wipes of the season", "Compilation · 12:41 · 1.2M views", 0xff0033),
+            "https://www.youtube.com/watch?v=zeux-demo-0",
+        ),
     ])
 }
 

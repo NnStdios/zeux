@@ -778,15 +778,58 @@ component MessageRow inherits Rectangle {
                                     max-height: 4.6 * Theme.fs-sm * 1.3;
                                     overflow: elide;
                                 }
-                                if m.has-embed-image: Rectangle {
-                                    height: m.embed-image-h;
+                                // the picture; a video's (a dark 16:9 box without one) has a
+                                // play button, and the video plays right here, in its place
+                                if m.has-embed-image || m.embed-video: eimg := Rectangle {
+                                    property <bool> here: AppState.show-player && AppState.player-inline && !AppState.player-fullscreen && AppState.player-msg-id == m.id;
+                                    height: m.has-embed-image ? m.embed-image-h : 299px;
                                     border-radius: Theme.r-sm;
+                                    background: #000000;
                                     clip: true;
-                                    Image {
+                                    if m.has-embed-image: Image {
                                         width: parent.width;
                                         height: parent.height;
                                         source: m.embed-image;
                                         image-fit: cover;
+                                    }
+                                    if m.embed-wide && !eimg.here: TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { AppState.play-embed(root.index); }
+                                        Rectangle {
+                                            width: 60px;
+                                            height: 60px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 30px;
+                                            // the site's colour on hover; over a picture dark,
+                                            // over the dark box light
+                                            background: parent.has-hover ? m.embed-color : m.has-embed-image ? #000000b8 : #ffffff24;
+                                            animate background { duration: Theme.anim; }
+                                            Image {
+                                                x: (parent.width - self.width) / 2 + 2px;
+                                                y: (parent.height - self.height) / 2;
+                                                width: 24px;
+                                                height: 24px;
+                                                source: Icons.play;
+                                                colorize: #ffffff;
+                                            }
+                                        }
+                                    }
+                                    if eimg.here: InlinePlayer {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        border-radius: Theme.r-sm;
+                                        clip: true;
+                                    }
+                                }
+                                // a sound without a picture (SoundCloud …): a play button
+                                if m.embed-wide && !m.embed-video && !m.has-embed-image: HorizontalLayout {
+                                    alignment: start;
+                                    padding-top: 4px;
+                                    Button {
+                                        text: "Play";
+                                        height: 30px;
+                                        clicked => { AppState.play-embed(root.index); }
                                     }
                                 }
                             }

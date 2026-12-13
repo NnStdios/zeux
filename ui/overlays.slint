@@ -2456,7 +2456,7 @@ export component PlayerView inherits Rectangle {
                             clicked => { AppState.player-cmd("tachytome", 0); keys.focus(); }
                         }
                         if AppState.player-tachytome && AppState.player-message >= 0: Rectangle { width: 8px; }
-                        if AppState.player-message >= 0: IconButton {
+                        if AppState.player-message >= 0 && !AppState.player-link: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.download;
                             tint: #ffffffdd;
@@ -2468,7 +2468,7 @@ export component PlayerView inherits Rectangle {
                             tint: #ffffffdd;
                             clicked => { AppState.copy-link(AppState.player-message); }
                         }
-                        if AppState.player-message >= 0: IconButton {
+                        if AppState.player-message >= 0 && !AppState.player-link: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.copy;
                             tint: #ffffffdd;
@@ -2657,7 +2657,7 @@ export component InlinePlayer inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    if AppState.player-message >= 0: IconButton {
+                    if AppState.player-message >= 0 && !AppState.player-link: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -2673,7 +2673,7 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.copy-link(AppState.player-message); }
                     }
-                    if root.with-copy && AppState.player-message >= 0: IconButton {
+                    if root.with-copy && AppState.player-message >= 0 && !AppState.player-link: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -2735,7 +2735,7 @@ export component InlinePlayer inherits Rectangle {
                     enabled: AppState.player-dur > 0;
                     changed(v) => { AppState.player-cmd("seek", v); }
                 }
-                if root.width >= 200px && AppState.player-message >= 0: IconButton {
+                if root.width >= 200px && AppState.player-message >= 0 && !AppState.player-link: IconButton {
                     y: (parent.height - self.height) / 2;
                     size: 28px;
                     icon-size: 14px;

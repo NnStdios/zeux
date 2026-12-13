@@ -929,9 +929,13 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
     st.set_player_message(message);
+    st.set_player_link(false);
     // a video of a message with a picture of it plays in the picture's place (if the user
-    // wants that), a sound in its file card, always (the big player is a click away)
-    let can_inline = sound || (!audio && row.as_ref().is_some_and(|m| m.has_image && m.media_kind == "video"));
+    // wants that), a sound in its file card, always (the big player is a click away); a
+    // video link in its embed's picture
+    let can_inline = sound
+        || (!audio
+            && row.as_ref().is_some_and(|m| (m.has_image && m.media_kind == "video") || (m.embed_video && m.media_kind.is_empty())));
     st.set_player_msg_id(row.map(|m| m.id).unwrap_or_default());
     st.set_player_can_inline(can_inline);
     st.set_player_inline(can_inline && !big && (sound || st.get_player_in_chat()));
@@ -976,11 +980,8 @@ pub fn play_message_file(ui: &AppWindow, path: &str, message: i32) {
 /// A link that is video or audio: a page yt-dlp knows (YouTube, Vimeo, Twitch, SoundCloud…) or
 /// a media file on the web.
 pub fn is_media_link(url: &str) -> bool {
-    let rest = url.split_once("://").map_or(url, |x| x.1);
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let host = host.rsplit_once('@').map_or(host, |x| x.1).split(':').next().unwrap_or("").to_ascii_lowercase();
-    let host = host.trim_start_matches("www.").trim_start_matches("m.");
-    let path = path.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    let (host, path) = host_path(url);
+    let host = host.as_str();
     const SITES: [&str; 12] = [
         "youtube.com", "youtu.be", "music.youtube.com", "vimeo.com", "twitch.tv", "clips.twitch.tv", "soundcloud.com", "streamable.com",
         "dailymotion.com", "bandcamp.com", "v.redd.it", "odysee.com",
@@ -992,6 +993,50 @@ pub fn is_media_link(url: &str) -> bool {
     (site && page) || EXT.iter().any(|e| path.ends_with(e))
 }
 
+/// A link's host (lowercase, without "www." or "m.") and path (lowercase, no query).
+fn host_path(url: &str) -> (String, String) {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.rsplit_once('@').map_or(host, |x| x.1).split(':').next().unwrap_or("").to_ascii_lowercase();
+    let host = host.trim_start_matches("www.").trim_start_matches("m.").to_string();
+    (host, path.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase())
+}
+
+/// A media link that is a video (not SoundCloud, Bandcamp, YouTube Music or a sound file):
+/// its embed is a 16:9 picture it plays in.
+pub fn is_video_link(url: &str) -> bool {
+    let (host, path) = host_path(url);
+    let sound_site = ["soundcloud.com", "bandcamp.com", "music.youtube.com"].iter().any(|s| host == *s || host.ends_with(&format!(".{s}")));
+    let sound_file = [".mp3", ".ogg", ".opus", ".flac", ".m4a", ".wav", ".aac"].iter().any(|e| path.ends_with(e));
+    is_media_link(url) && !sound_site && !sound_file
+}
+
+/// A link's site, as its embed names it ("youtube.com").
+pub fn site_of(url: &str) -> String {
+    host_path(url).0
+}
+
+/// The colour a site's embeds are marked with (its own), if it's one Zeux knows.
+pub fn site_color(url: &str) -> Option<u32> {
+    let host = host_path(url).0;
+    let is = |s: &str| host == s || host.ends_with(&format!(".{s}"));
+    Some(if is("youtube.com") || is("youtu.be") {
+        0xff0033
+    } else if is("twitch.tv") {
+        0x9146ff
+    } else if is("vimeo.com") {
+        0x17d5ff
+    } else if is("soundcloud.com") {
+        0xff5500
+    } else if is("streamable.com") {
+        0x0f90fa
+    } else if is("bandcamp.com") {
+        0x1da0c3
+    } else {
+        return None;
+    })
+}
+
 /// yt-dlp is on the PATH (mpv needs it to play a web page).
 fn has_ytdlp() -> bool {
     let names: &[&str] = if cfg!(windows) { &["yt-dlp.exe", "youtube-dl.exe"] } else { &["yt-dlp", "youtube-dl"] };
@@ -1000,7 +1045,9 @@ fn has_ytdlp() -> bool {
 
 /// Plays a web link in the player. `false`: it can't (no libmpv, or no yt-dlp for a page);
 /// open it in the browser instead.
-pub fn play_link(ui: &AppWindow, url: &str) -> bool {
+///
+/// `message`: the message whose embed it is (it can play in the embed's picture then), or -1.
+pub fn play_link(ui: &AppWindow, url: &str, message: i32) -> bool {
     let file = {
         let p = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
         [".mp4", ".webm", ".mkv", ".mov", ".m4v", ".mp3", ".ogg", ".opus", ".flac", ".m4a", ".wav", ".aac"].iter().any(|e| p.ends_with(e))
@@ -1008,8 +1055,14 @@ pub fn play_link(ui: &AppWindow, url: &str) -> bool {
     if !available() || (!file && !has_ytdlp()) {
         return false;
     }
-    let title = url.split_once("://").map_or(url, |x| x.1).trim_start_matches("www.");
-    start_with(ui, url, "", title, -1, !file)
+    let st = ui.global::<AppState>();
+    let row = (message >= 0).then(|| st.get_messages().row_data(message as usize)).flatten();
+    let short = url.split_once("://").map_or(url, |x| x.1).trim_start_matches("www.");
+    // the embed's title, if it has a real one (without a preview it's the address)
+    let title = row.map(|m| m.embed_title.to_string()).filter(|t| !t.is_empty() && !short.starts_with(t.as_str())).unwrap_or_else(|| short.to_string());
+    let ok = start_with(ui, url, "", &title, message, !file);
+    st.set_player_link(ok);
+    ok
 }
 
 /// Streams an attachment (it plays while it downloads). `false`: not possible here, fetch it.

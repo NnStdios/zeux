@@ -2230,7 +2230,18 @@ fn wire_callbacks(win: &AppWindow) {
     // a video or audio link plays in the player when that's on (and it can), else the browser
     s.on_open_link(|url| {
         let ui = ui();
-        if !(st(&ui).get_player_links() && player::is_media_link(&url) && player::play_link(&ui, &url)) {
+        if !(st(&ui).get_player_links() && player::is_media_link(&url) && player::play_link(&ui, &url, -1)) {
+            backend::open_link(&url);
+        }
+    });
+    // an embed's play button: in the player whatever "Play links in the player" says (that's
+    // for clicking a link)
+    s.on_play_embed(|i| {
+        let ui = ui();
+        let Some(m) = st(&ui).get_messages().row_data(i.max(0) as usize) else { return };
+        let url = m.embed_url.to_string();
+        if !player::play_link(&ui, &url, i) {
+            features::toast(&ui, if player::available() { "Playing this needs yt-dlp: it opened in the browser" } else { "Playing this needs mpv: it opened in the browser" });
             backend::open_link(&url);
         }
     });

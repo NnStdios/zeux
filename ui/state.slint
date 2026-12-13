@@ -179,8 +179,11 @@ export struct Message {
     embed-image: image,
     has-embed-image: bool,
     embed-image-h: length,
-    // a video site's (YouTube …): as large as media; other sites' cards are smaller
+    // a video or audio link (YouTube, SoundCloud, a file on the web …): as large as media,
+    // with a play button; other sites' cards are smaller
     embed-wide: bool,
+    // of those, a video: a 16:9 picture (a dark one without a preview) that it plays in
+    embed-video: bool,
     file-name: string,
     file-size: string,
     zeux-cloud: bool,
@@ -1081,6 +1084,9 @@ export global AppState {
     in-out property <float> restore-from-bottom;
     // video and audio links (YouTube…) play in the player, not the browser
     in-out property <bool> player-links;
+    // an embed's play button: its link plays in the player (in the embed's picture, if videos
+    // play in the chat), whatever player-links says
+    callback play-embed(int);
     // a wheel notch in the chat: the desktop's lines per notch (wheel-lines, src/wheel.rs) of
     // 60 px each, times this; a touchpad's pixels times this, twice
     in-out property <float> scroll-speed: 1;
@@ -1142,6 +1148,8 @@ export global AppState {
     // the next file opens in the big player, even one that would play in the chat
     in-out property <bool> player-start-big;
     in-out property <bool> player-can-inline;
+    // what plays is a message's link (YouTube …), not its file: nothing to save or copy
+    in-out property <bool> player-link;
     // Tachytome is loaded (the bundled one or the user's): its button and the t key
     in-out property <bool> player-tachytome;
     in-out property <float> player-pos;

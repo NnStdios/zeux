@@ -393,17 +393,31 @@ fn fill_preview(x: &mut Message, pics: &Pics) {
     if !pics.links_on || x.embed_url.is_empty() {
         return;
     }
-    if let Some(Some(p)) = pics.previews.get(x.embed_url.as_str()) {
+    let url = x.embed_url.to_string();
+    let media = crate::player::is_media_link(&url);
+    x.embed_wide = media;
+    x.embed_video = crate::player::is_video_link(&url);
+    let color = c(crate::player::site_color(&url).unwrap_or(0x56d8f5));
+    let preview = pics.previews.get(url.as_str()).and_then(|p| p.as_ref());
+    if let Some(p) = preview {
         x.embed_site = p.site.clone();
         x.embed_title = p.title.clone();
         x.embed_desc = p.desc.clone();
-        x.embed_color = c(0x56d8f5);
-        x.embed_wide = crate::player::is_media_link(&x.embed_url);
+        x.embed_color = color;
         if let Some((img, h)) = &p.image {
             x.embed_image = img.clone();
             x.has_embed_image = true;
             x.embed_image_h = *h;
         }
+    }
+    // no preview (not yet, none from the server, or a network without them) or an empty one:
+    // a video or sound link still gets its card, with the site and the address, to play it
+    if media && x.embed_title.is_empty() && x.embed_desc.is_empty() {
+        if x.embed_site.is_empty() {
+            x.embed_site = crate::player::site_of(&url).into();
+        }
+        x.embed_title = url.split_once("://").map_or(url.as_str(), |x| x.1).trim_start_matches("www.").into();
+        x.embed_color = color;
     }
 }
 
@@ -1864,7 +1878,11 @@ fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
         desc: p.description.into(),
         // a video site's picture as large as media, another site's smaller (the card is
         // 420px wide then, 392 inside)
+        // a video's is 16:9, cut to it (YouTube's pictures are 4:3 with black bands)
         image: p.image.as_ref().filter(|i| i.width >= 64 && i.height >= 48).map(|i| {
+            if crate::player::is_video_link(url) {
+                return (to_image(i), 532.0 * 9.0 / 16.0);
+            }
             let (w, most) = if crate::player::is_media_link(url) { (532.0, 320.0) } else { (392.0, 190.0) };
             (to_image(i), (w * i.height as f32 / i.width as f32).min(most))
         }),
