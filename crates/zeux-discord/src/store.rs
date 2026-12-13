@@ -53,6 +53,12 @@ pub fn load_user(dir: &Path) -> Option<SavedUser> {
 }
 
 pub fn save_token(dir: &Path, token: &Secret) -> std::io::Result<()> {
+    // the folder too: only the user can list or open it
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     write_atomic(dir, "token.dat", &seal(token.0.as_bytes())?)
 }
 

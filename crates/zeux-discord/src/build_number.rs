@@ -52,10 +52,7 @@ async fn fetch(client: &wreq::Client, profile: &Profile, log: &SafetyLog) -> Res
         return Ok(n);
     }
     for src in script_sources(&html).into_iter().take(MAX_SCRIPTS) {
-        let url = if src.starts_with("https://") { src } else { format!("{ORIGIN}{src}") };
-        if !url.starts_with(ORIGIN) {
-            continue;
-        }
+        let Some(url) = script_url(&src) else { continue };
         let js = get(client, &url, &script_headers(profile, &page), log).await?;
         if let Some(n) = find_build_number(&js) {
             return Ok(n);
@@ -116,6 +113,12 @@ fn script_headers(p: &Profile, referer: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// A script's address, if it is discord.com's own ("https://discord.com.example/" is not).
+pub fn script_url(src: &str) -> Option<String> {
+    let url = if src.starts_with('/') && !src.starts_with("//") { format!("{ORIGIN}{src}") } else { src.to_string() };
+    url.starts_with(&format!("{ORIGIN}/")).then_some(url)
+}
+
 /// The page's own scripts (`/assets/….js`), in page order.
 pub fn script_sources(html: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -170,6 +173,15 @@ mod tests {
         assert_eq!(find_build_number(r#"["buildNumber",477000]"#), Some(477000));
         assert_eq!(find_build_number(r#"buildNumber:e.buildNumber,x"#), None);
         assert_eq!(find_build_number("nothing"), None);
+    }
+
+    #[test]
+    fn only_discords_own_scripts() {
+        let html = r#"<script src="https://discord.com.example.org/assets/x.js"></script><script src="//evil.example/assets/y.js"></script>"#;
+        for src in script_sources(html) {
+            assert_eq!(script_url(&src), None, "{src}");
+        }
+        assert_eq!(script_url("/assets/web.1.js").as_deref(), Some("https://discord.com/assets/web.1.js"));
     }
 
     #[test]
