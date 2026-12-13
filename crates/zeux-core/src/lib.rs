@@ -216,6 +216,8 @@ pub struct MessageInfo {
     pub media: Option<MediaInfo>,
     /// The first web link in the text, for its preview.
     pub link: String,
+    /// Pinned in its room (Matrix).
+    pub pinned: bool,
 }
 
 /// What a web page says about itself (Open Graph), for the card under a message with a link.
@@ -288,6 +290,9 @@ pub enum Event {
     /// `at_start`: there is nothing older.
     Timeline { account: String, room: String, messages: Vec<MessageInfo>, at_start: bool },
     Members { account: String, room: String, members: Vec<MemberInfo> },
+    /// A room's pinned messages, the latest first (`AccountCommand::Pins`); sent again as more
+    /// of them load (`loading`: some are still on the way).
+    Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
     /// Where an account's encryption stands, or a step of setting it up / verifying.
@@ -443,6 +448,10 @@ pub enum AccountCommand {
     Redact { room: String, event: String },
     /// Change the text of one of your messages.
     Edit { room: String, event: String, text: String },
+    /// Pin a message in its room, or unpin it (Matrix: the room's pinned events).
+    Pin { room: String, event: String, pin: bool },
+    /// The room's pinned messages (answered with `Event::Pins`).
+    Pins { room: String },
     LoadOlder { room: String },
     /// Mumble: move into a channel.
     Join { channel: String },

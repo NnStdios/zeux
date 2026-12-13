@@ -30,8 +30,8 @@ use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::timeline::{
-    EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, Timeline, TimelineDetails, TimelineEventItemId, TimelineItem,
-    TimelineItemContent, VirtualTimelineItem,
+    AnyOtherStateEventContentChange, EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, RoomPinnedEventsChange, Timeline,
+    TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, VirtualTimelineItem,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -610,6 +610,30 @@ impl Account {
                     }
                 });
             }
+            AccountCommand::Pin { room, event, pin } => {
+                let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let Ok(ev_id) = OwnedEventId::try_from(event) else { return };
+                let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
+                tokio::spawn(async move {
+                    let what = if pin { "pin" } else { "unpin" };
+                    if !r.power_levels_or_default().await.user_can_send_state(&me, StateEventType::RoomPinnedEvents) {
+                        ev.send(Event::Notice { account: id, text: format!("You can't {what} messages in this room") });
+                        return;
+                    }
+                    let res = if pin { r.pin_event(&ev_id).await } else { r.unpin_event(&ev_id).await };
+                    if let Err(e) = res {
+                        ev.send(Event::Notice { account: id, text: format!("Couldn't {what} the message: {}", short_err(&e.to_string())) });
+                    }
+                });
+            }
+            AccountCommand::Pins { room } => {
+                let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else {
+                    self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room, messages: vec![], loading: false });
+                    return;
+                };
+                let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
+                tokio::spawn(pinned(r, room, ev, id, me));
+            }
             AccountCommand::LoadOlder { room } => {
                 // the open room scrolled up: show more of what is loaded, and fetch more when
                 // all of it is shown already
@@ -1052,7 +1076,12 @@ impl Account {
     fn publish_timeline(&self, o: &mut Open) {
         let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
         let skip = o.items.len().saturating_sub(o.limit);
-        let messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter_map(|e| message(e, &self.me)).collect();
+        let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter_map(|e| message(e, &self.me)).collect();
+        if let Some(pins) = self.client.get_room(&o.room).and_then(|r| r.pinned_event_ids()).filter(|p| !p.is_empty()) {
+            for m in &mut messages {
+                m.pinned = pins.iter().any(|p| p.as_str() == m.id);
+            }
+        }
         if messages == o.shown && !messages.is_empty() {
             return;
         }
@@ -1450,9 +1479,64 @@ fn message(e: &EventTimelineItem, me: &UserId) -> Option<MessageInfo> {
                 _ => return None,
             };
         }
+        TimelineItemContent::OtherState(s) => match s.content() {
+            AnyOtherStateEventContentChange::RoomPinnedEvents(c) => {
+                m.kind = MsgKind::System;
+                m.text = match RoomPinnedEventsChange::from(c) {
+                    RoomPinnedEventsChange::Added => format!("{sender} pinned a message"),
+                    RoomPinnedEventsChange::Removed => format!("{sender} unpinned a message"),
+                    RoomPinnedEventsChange::Changed => format!("{sender} changed the pinned messages"),
+                };
+            }
+            _ => return None,
+        },
         _ => return None,
     }
     Some(m)
+}
+
+/// Sends a room's pinned messages, the latest first, as they load: those not in the store are
+/// fetched one by one, and the list stops waiting for the rest after a few quiet seconds.
+async fn pinned(r: Room, room: String, ev: Events, account: String, me: OwnedUserId) {
+    let want = r.pinned_event_ids().map_or(0, |v| v.len());
+    let send = |items: &Vector<Arc<TimelineItem>>, loading: bool| {
+        let mut v: Vec<MessageInfo> = items.iter().filter_map(|i| i.as_event()).filter_map(|e| message(e, &me)).collect();
+        for m in &mut v {
+            m.pinned = true;
+        }
+        v.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
+        ev.send(Event::Pins { account: account.clone(), room: room.clone(), messages: v, loading });
+    };
+    if want == 0 {
+        send(&Vector::new(), false);
+        return;
+    }
+    let t = match r.timeline_builder().with_focus(TimelineFocus::PinnedEvents).build().await {
+        Ok(t) => t,
+        Err(e) => {
+            ev.send(Event::Notice { account: account.clone(), text: format!("Couldn't load the pinned messages: {}", short_err(&e.to_string())) });
+            send(&Vector::new(), false);
+            return;
+        }
+    };
+    let (mut items, stream) = t.subscribe().await;
+    let mut stream = std::pin::pin!(stream);
+    let count = |items: &Vector<Arc<TimelineItem>>| items.iter().filter(|i| i.as_event().is_some()).count();
+    send(&items, count(&items) < want);
+    let end = tokio::time::Instant::now() + Duration::from_secs(20);
+    while count(&items) < want {
+        let quiet = (tokio::time::Instant::now() + Duration::from_secs(5)).min(end);
+        match tokio::time::timeout_at(quiet, stream.next()).await {
+            Ok(Some(diffs)) => {
+                for d in diffs {
+                    d.apply(&mut items);
+                }
+                send(&items, count(&items) < want);
+            }
+            _ => break,
+        }
+    }
+    send(&items, false);
 }
 
 // ------------------------------------------------------------------ room list

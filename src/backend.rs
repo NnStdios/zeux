@@ -45,6 +45,9 @@ struct Net {
     open: Option<(String, String)>,
     /// Older messages asked for in the open chat, not here yet (one request at a time).
     older_asked: Option<std::time::Instant>,
+    /// A message to go to once older history brings it in (a pinned one): its id and how many
+    /// pages were asked for.
+    jump: Option<(String, u32)>,
     reply_event: Option<String>,
     /// The account shown in the account dialog.
     dialog: Option<String>,
@@ -848,6 +851,7 @@ pub fn start(app: &mut App) {
             e2ee: HashMap::new(),
             open: None,
             older_asked: None,
+            jump: None,
             reply_event: None,
             dialog: None,
             real: false,
@@ -1054,9 +1058,23 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
                     st(ui).set_history_start(at_start);
                     with_net(|n| n.older_asked = None);
+                    jump_on(app, ui);
                 }
             }
             Event::Members { account, room, members } => members_in(app, ui, &account, &room, members),
+            Event::Pins { account, room, messages, loading } => {
+                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                    let s = st(ui);
+                    let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
+                    for (r, m) in rows.iter_mut().zip(&messages) {
+                        r.time = format!("{} at {}", core::time::day_label(m.ts_ms), core::time::clock(m.ts_ms)).into();
+                    }
+                    app.fill_images(&mut rows);
+                    fill_pictures(&mut rows);
+                    s.set_pins(model(rows));
+                    s.set_pins_loading(loading);
+                }
+            }
             Event::Notice { text, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
@@ -1640,6 +1658,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             bot: m.kind == MsgKind::Notice,
             edited: m.edited,
             own: m.own,
+            pinned: m.pinned,
             mentions_me: m.mentions_me,
             pending: m.pending,
             reply_author: m.reply_author.clone().into(),
@@ -2698,6 +2717,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.pending == b.pending
         && a.time == b.time
         && a.edited == b.edited
+        && a.pinned == b.pinned
         && a.grouped == b.grouped
         && a.reply_author == b.reply_author
         && a.reply_text == b.reply_text
@@ -2995,6 +3015,113 @@ pub fn edit(app: &mut App, id: &str, text: &str) {
     if !same {
         account_cmd(&account, AccountCommand::Edit { room, event: id.to_string(), text: text.to_string() });
     }
+}
+
+/// The protocol of the open chat's account ("matrix", "mumble"), or "" (the demo).
+pub fn chat_protocol(app: &App) -> &'static str {
+    let Some((account, _)) = open_key(app) else { return "" };
+    with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten().unwrap_or("")
+}
+
+/// Pins message `mi` of the open chat, or unpins it (the demo's chats: only here).
+pub fn pin(app: &mut App, mi: usize, pin: bool) {
+    let Some(mut m) = app.messages.row_data(mi) else { return };
+    let Some((account, room)) = open_key(app) else {
+        m.pinned = pin;
+        app.messages.set_row_data(mi, m);
+        return;
+    };
+    account_cmd(&account, AccountCommand::Pin { room, event: m.id.to_string(), pin });
+}
+
+/// The pin button: the open chat's pinned messages, in a panel whose right edge is at x.
+pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
+    let s = st(ui);
+    if s.get_show_pins() {
+        s.set_show_pins(false);
+        return;
+    }
+    s.set_pins_x(x);
+    s.set_pins_y(y);
+    let Some((account, room)) = open_key(app) else {
+        // the demo: the chat's own pinned rows, the latest first
+        let rows: Vec<Message> = app.messages.iter().filter(|m| m.pinned).collect();
+        s.set_pins(model(rows.into_iter().rev().collect()));
+        s.set_pins_loading(false);
+        s.set_show_pins(true);
+        return;
+    };
+    if chat_protocol(app) == "mumble" {
+        toast(ui, "Mumble has no pinned messages");
+        return;
+    }
+    s.set_pins(model(Vec::new()));
+    s.set_pins_loading(true);
+    s.set_show_pins(true);
+    account_cmd(&account, AccountCommand::Pins { room });
+}
+
+/// A pinned message clicked in the panel: the chat goes to it, loading older history until it
+/// is there.
+pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
+    let s = st(ui);
+    let Some(p) = s.get_pins().row_data(i) else { return };
+    s.set_show_pins(false);
+    if let Some(i) = app.messages.iter().position(|m| m.id == p.id) {
+        s.set_jump_msg(i as i32);
+        s.set_jump_tick(s.get_jump_tick() + 1);
+        return;
+    }
+    with_net(|n| n.jump = Some((p.id.to_string(), 0)));
+    jump_on(app, ui);
+}
+
+/// The x on a pinned message in the panel: unpin it (it leaves the list at once).
+pub fn pin_remove(app: &mut App, ui: &AppWindow, i: usize) {
+    let s = st(ui);
+    let pins = s.get_pins();
+    let Some(p) = pins.row_data(i) else { return };
+    match open_key(app) {
+        Some((account, room)) => account_cmd(&account, AccountCommand::Pin { room, event: p.id.to_string(), pin: false }),
+        None => {
+            if let Some(mi) = app.messages.iter().position(|m| m.id == p.id) {
+                pin(app, mi, false);
+            }
+        }
+    }
+    let rest: Vec<Message> = pins.iter().filter(|m| m.id != p.id).collect();
+    s.set_pins(model(rest));
+}
+
+/// Another chat opened: stop looking for a message in the last one.
+pub fn forget_jump() {
+    with_net(|n| n.jump = None);
+}
+
+/// A message to go to (`Net::jump`): select it if it's in the chat now, else ask for older
+/// history (this runs again when it comes) up to a point.
+fn jump_on(app: &mut App, ui: &AppWindow) {
+    let Some((id, tries)) = with_net(|n| n.jump.clone()).flatten() else { return };
+    let s = st(ui);
+    if let Some(i) = app.messages.iter().position(|m| m.id.as_str() == id) {
+        with_net(|n| n.jump = None);
+        s.set_jump_msg(i as i32);
+        s.set_jump_tick(s.get_jump_tick() + 1);
+        return;
+    }
+    if s.get_history_start() || tries >= 40 {
+        with_net(|n| n.jump = None);
+        toast(ui, "Couldn't find that message in the chat's history");
+        return;
+    }
+    with_net(|n| {
+        n.jump = Some((id, tries + 1));
+        n.older_asked = None;
+    });
+    if tries == 0 {
+        toast(ui, "Looking for the message in older history…");
+    }
+    load_older(app, ui);
 }
 
 /// Whether the open chat is a real one (not the demo's).

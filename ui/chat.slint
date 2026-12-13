@@ -1663,6 +1663,13 @@ export component ChatPanel inherits Rectangle {
     changed focus-tick => {
         input.focus();
     }
+    // go to a message Rust picked (a pinned one), most likely above what is on screen
+    property <int> jtick: AppState.jump-tick;
+    changed jtick => {
+        timeline.focus();
+        AppState.cursor-msg = AppState.messages.length;
+        root.select-msg(AppState.jump-msg);
+    }
     property <int> ptick: AppState.pane-tick;
     changed ptick => {
         if (AppState.pane == "composer") {
@@ -1750,6 +1757,10 @@ export component ChatPanel inherits Rectangle {
         AppState.chat-search-open = true;
         search.grab();
     }
+    // the pinned messages, in a panel under the pin button
+    function open-pins() {
+        AppState.open-pins(pinb.absolute-position.x + pinb.width, pinb.absolute-position.y + pinb.height + 6px);
+    }
     // a key in the vim command line (no text field in the way): same as in the box
     clip: true;
     VerticalLayout {
@@ -1781,7 +1792,9 @@ export component ChatPanel inherits Rectangle {
                 } else if (e.text == "l" || e.text == Key.RightArrow) {
                     AppState.head-cursor = min(4, AppState.head-cursor + 1);
                 } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
-                    if (AppState.head-cursor == 3) {
+                    if (AppState.head-cursor == 1) {
+                        root.open-pins();
+                    } else if (AppState.head-cursor == 3) {
                         AppState.show-members = !AppState.show-members;
                     } else if (AppState.head-cursor == 4) {
                         root.open-search();
@@ -1838,7 +1851,13 @@ export component ChatPanel inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                     }
                     IconButton { icon: Icons.thread; kb: head.has-focus && AppState.head-cursor == 0; y: (parent.height - self.height) / 2; }
-                    IconButton { icon: Icons.pin; kb: head.has-focus && AppState.head-cursor == 1; y: (parent.height - self.height) / 2; }
+                    pinb := IconButton {
+                        icon: Icons.pin;
+                        active: AppState.show-pins;
+                        kb: head.has-focus && AppState.head-cursor == 1;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.open-pins(); }
+                    }
                     IconButton { icon: Icons.bell; kb: head.has-focus && AppState.head-cursor == 2; y: (parent.height - self.height) / 2; }
                     IconButton {
                         icon: Icons.users;

@@ -187,6 +187,8 @@ export struct Message {
     reactions: [Reaction],
     // you sent it (Delete in its menu)
     own: bool,
+    // pinned in its room (its menu says Unpin)
+    pinned: bool,
     // a cloud share link's card: "" none | ask | loading | ready | failed
     cloud-state: string,
     cloud-name: string,
@@ -874,7 +876,21 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif;
+        || show-settings || show-emoji || show-gif || show-pins;
+    // the open chat's pinned messages, in a panel by the pin button (its right edge at pins-x)
+    in-out property <bool> show-pins;
+    in-out property <[Message]> pins;
+    in-out property <bool> pins-loading;
+    in-out property <length> pins-x;
+    in-out property <length> pins-y;
+    callback open-pins(length, length);
+    // go to pinned message `i` in the chat; unpin it
+    callback pin-jump(int);
+    callback pin-remove(int);
+    // Rust found a message to go to (a pinned one): ChatPanel selects row jump-msg and scrolls
+    // to it when jump-tick changes
+    in-out property <int> jump-msg: -1;
+    in-out property <int> jump-tick;
     // right-click menus (a chat, a server, a platform, Home, the mic): what's in them comes from Rust
     in-out property <bool> show-ctx-menu;
     in-out property <string> ctx-menu-title;

@@ -618,6 +618,9 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     // an edit doesn't follow you to another chat: the draft it stood in for is kept
     end_edit(app, ui);
     let s = st(ui);
+    // nor do the pinned messages, or a message being looked for
+    s.set_show_pins(false);
+    backend::forget_jump();
     // the place in the chat being left, and the one in the chat coming (0: its bottom)
     let left = s.get_chat_from_bottom();
     PLACES.with(|p| {
@@ -1936,6 +1939,9 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_reply(|mi| with_app(|app, ui| reply_to(app, ui, mi.max(0) as usize)));
     s.on_edit_message(|mi| with_app(|app, ui| start_edit(app, ui, mi.max(0) as usize)));
+    s.on_open_pins(|x, y| with_app(|app, ui| backend::open_pins(app, ui, x, y)));
+    s.on_pin_jump(|i| with_app(|app, ui| backend::pin_jump(app, ui, i.max(0) as usize)));
+    s.on_pin_remove(|i| with_app(|app, ui| backend::pin_remove(app, ui, i.max(0) as usize)));
     s.on_edit_last(|| with_app(edit_last));
     s.on_cancel_edit(|| with_app(end_edit));
 

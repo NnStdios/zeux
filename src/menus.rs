@@ -206,6 +206,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         v.push(MenuItem { hint: "R".into(), ..item("msg:reply", "Reply") });
         v.push(divider());
     }
+    if social && (backend::chat_protocol(app) == "matrix" || !backend::real_chat(app)) && !m.pending && !m.system {
+        v.push(if m.pinned { item("msg:unpin", "Unpin message") } else { item("msg:pin", "Pin message") });
+    }
     if !m.text.is_empty() {
         v.push(item("msg:copy", "Copy text"));
     }
@@ -586,6 +589,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             backend::save_media(app, ui, mi, zeux_core::AfterSave::Toast);
         }
         "delete" => backend::redact(app, mi),
+        "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
         _ => {}
     }
 }
