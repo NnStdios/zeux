@@ -1329,13 +1329,7 @@ pub fn video_frame(url: &str) -> Option<Vec<u8>> {
 }
 
 pub fn open_with_system(path: &str) {
-    #[cfg(windows)]
-    let mut c = std::process::Command::new("explorer");
-    #[cfg(target_os = "macos")]
-    let mut c = std::process::Command::new("open");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut c = std::process::Command::new("xdg-open");
-    let _ = c.arg(path).spawn();
+    crate::backend::shell_open(path);
 }
 
 #[cfg(test)]

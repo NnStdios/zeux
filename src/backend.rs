@@ -1905,13 +1905,33 @@ pub fn open_link(url: &str) {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }
+    shell_open(url);
+}
+
+/// Opens a web link or a file the way the system does (the default browser, the file's app).
+/// On Windows through ShellExecute: `explorer <link>` opened a File Explorer window instead
+/// of the browser for some links (it splits its argument at commas, among other things).
+pub fn shell_open(what: &str) {
     #[cfg(windows)]
-    let mut c = std::process::Command::new("explorer");
+    {
+        let what = what.to_string();
+        // off the UI thread: the shell may take a moment (and wants COM)
+        let _ = std::thread::Builder::new().name("shell-open".into()).spawn(move || {
+            use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+            use windows_sys::Win32::UI::Shell::ShellExecuteW;
+            use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+            let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+            let (verb, file) = (wide("open"), wide(&what));
+            unsafe {
+                CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
+                ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
+            }
+        });
+    }
     #[cfg(target_os = "macos")]
-    let mut c = std::process::Command::new("open");
+    let _ = std::process::Command::new("open").arg(what).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let mut c = std::process::Command::new("xdg-open");
-    let _ = c.arg(url).spawn();
+    let _ = std::process::Command::new("xdg-open").arg(what).spawn();
 }
 
 /// A picture came (or couldn't be had).
