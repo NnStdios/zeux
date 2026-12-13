@@ -1389,9 +1389,28 @@ export component PlayerView inherits Rectangle {
             root.show-ui = false;
         }
     }
+    note-timer := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.note = "";
+        }
+    }
+    // Keys go to mpv without bringing the bars up (Tachytome's i, o … would cover its own
+    // menus); only the pointer does. DEL cycles the bars, as it does mpv's controls.
     keys := FocusScope {
         key-pressed(e) => {
-            root.poke();
+            if (!self.has-focus) {
+                self.focus();
+            }
+            if (e.text == Key.Delete && !e.modifiers.control && !e.modifiers.alt) {
+                AppState.player-ui-mode = Math.mod(AppState.player-ui-mode + 1, 3);
+                root.note = AppState.player-ui-mode == 0 ? "Controls: auto" : AppState.player-ui-mode == 1 ? "Controls: always" : "Controls: never";
+                note-timer.running = false;
+                note-timer.running = true;
+                return accept;
+            }
             if (e.text == Key.Escape) {
                 AppState.player-cmd("escape", 0);
                 return accept;
@@ -1710,13 +1729,29 @@ export component PlayerView inherits Rectangle {
             }
         }
     }
+    if root.note != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 76px;
+        width: nt.preferred-width + 28px;
+        height: 34px;
+        border-radius: 17px;
+        background: #000000b0;
+        nt := Text {
+            text: root.note;
+            color: #ffffffe8;
+            font-size: Theme.fs-sm;
+        }
+    }
 }
 
 // A video playing in the chat, in its picture's place: the same player, with small controls
 // over it while the mouse is on it (or it's paused). Keys go to mpv once it's clicked.
 export component InlinePlayer inherits Rectangle {
     background: #000000;
-    property <bool> show-ui: ta.has-hover || AppState.player-paused || AppState.player-error != "";
+    // as in the big player: DEL cycles auto, always, never
+    property <bool> show-ui: AppState.player-ui-mode == 1 ? true
+        : AppState.player-ui-mode == 2 ? false
+        : ta.has-hover || AppState.player-paused || AppState.player-error != "";
     property <length> fw: AppState.player-frame.width * 1phx;
     property <length> fh: AppState.player-frame.height * 1phx;
     property <float> fit: min(root.width / max(1px, root.fw), root.height / max(1px, root.fh));
@@ -1744,6 +1779,10 @@ export component InlinePlayer inherits Rectangle {
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 AppState.player-cmd("close", 0);
+                return accept;
+            }
+            if (e.text == Key.Delete && !e.modifiers.control && !e.modifiers.alt) {
+                AppState.player-ui-mode = Math.mod(AppState.player-ui-mode + 1, 3);
                 return accept;
             }
             if (AppState.player-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
