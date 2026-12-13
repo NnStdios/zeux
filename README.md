@@ -22,11 +22,13 @@ To package into `dist\zeux-windows\` (`zeux.exe`, `zeux_ui.dll`, themes and font
 
 **Font**: the default font is Maple Mono, built from the `fonts/maple-font` submodule (a fork with the settings in its `config.json`). The first `cargo build` makes it by itself, by running the script below (it takes a few minutes; if it fails, the error is in `fonts/build-font.log`, the build carries on with the system font, and it tries again once that file is deleted; `ZEUX_NO_FONT_BUILD=1` skips it). By hand: `git submodule update --init --depth 1`, then `scripts\build-font.ps1` (or `scripts/build-font.sh` on Linux; `-Cjk` / `--cjk` adds Chinese glyphs, and the files are then much larger). It needs Python 3.10+ (or `uv`); the build packages go into `fonts/.venv`. The result is `fonts/bundled/` (the TTFs, the licence and `family.txt`), which the build scripts copy into `fonts/` next to the program. The fonts are not embedded in the binary: Zeux registers them with Slint at startup (`SLINT_FONT_PATH`, `src/fonts.rs`). Without that folder it runs with the system fonts as before. On Windows, `zeux.exe` and `zeux_ui.dll` must be in the same folder (see "Fast start").
 
-**Linux**, from Windows (to send to someone): you need `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) on the PATH, and python.
+**Discord adapter build tools.** The Discord adapter talks to Discord through BoringSSL (the `wreq` crate), so the build also needs [CMake](https://cmake.org), [Ninja](https://ninja-build.org) and [LLVM](https://llvm.org) (libclang, for bindgen); on Windows also [NASM](https://nasm.us). On Windows: `winget install Kitware.CMake Ninja-build.Ninja LLVM.LLVM NASM.NASM` (NASM installs into `%LOCALAPPDATA%\bin\NASM`, which must be on the PATH). On Linux: `cmake`, `ninja-build`, `clang` and `libclang-dev` (or your distribution's names for them).
+
+**Linux**, from Windows (to send to someone): you need `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) on the PATH, python, and the tools above.
 ```powershell
 scripts\build-linux.ps1         # makes dist\zeux-linux-x86_64.tar.gz
 ```
-The archive holds a single `zeux` binary, the themes and the README. It runs on glibc 2.31+ (Ubuntu 20.04, Debian 11, Fedora 32 and newer), on Wayland and on X11. It needs no `-dev` packages and no installation: it loads OpenGL/EGL, Wayland, X11, xkbcommon and fontconfig at startup. The linker is `zig cc` through `scripts/zig/zigcc.py`.
+The archive holds a single `zeux` binary, the themes and the README. It runs on glibc 2.31+ (Ubuntu 20.04, Debian 11, Fedora 32 and newer), on Wayland and on X11. It needs no `-dev` packages and no installation: it loads OpenGL/EGL, Wayland, X11, xkbcommon and fontconfig at startup. The linker is `zig cc` through `scripts/zig/zigcc.py`; BoringSSL is compiled with it too (`scripts/zig/linux-x86_64.cmake`).
 
 On Linux itself: `./scripts/build-linux.sh` (builds into `dist/zeux-linux/`).
 

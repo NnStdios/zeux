@@ -16,6 +16,12 @@ uuid = { version = "1", features = ["v4"] }
 sys-locale = "0.3"
 iana-time-zone = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Every HTTP request and the gateway WebSockets go through wreq (BoringSSL) with a Chrome
+# profile from wreq-util, so the TLS (JA3/JA4) and HTTP/2 fingerprints are Chromium's, as the
+# desktop client's are: Cloudflare checks both. Never rustls/reqwest for Discord. Pre-releases,
+# so pinned. Building needs CMake and libclang (LLVM); see docs/PLAN.md §7.3.
+wreq = { version = "=6.0.0-rc.31", features = ["json", "ws", "gzip", "brotli", "deflate", "zstd"] }
+wreq-util = "=3.0.0-rc.14"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry"] }

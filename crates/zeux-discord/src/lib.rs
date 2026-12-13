@@ -5,6 +5,7 @@
 //! doubt, the more conservative choice.
 //!
 //! - [`profile`]: who Zeux says it is (User-Agent, super properties, headers).
+//! - [`http`]: the HTTP/WebSocket client with Chrome's TLS and HTTP/2 fingerprint.
 //! - [`safety`]: the local safety log in the account folder.
 //!
 //! Phase 0: nothing here connects to Discord yet. The first connection waits for the user's
@@ -13,6 +14,7 @@
 use tokio::sync::mpsc;
 use zeux_core::{AccountCommand, BoxFuture, Connector, Ctx, Event, Start};
 
+pub mod http;
 pub mod profile;
 pub mod safety;
 
