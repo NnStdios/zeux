@@ -1563,10 +1563,8 @@ export component ImageViewer inherits Rectangle {
     property <length> dx;
     property <length> dy;
     property <bool> dragging;
-    // where the button went down, and whether it moved since (a click, not a pan)
-    property <length> px;
-    property <length> py;
-    property <bool> panned;
+    // the button went down beside the picture: no pan, its release closes the viewer
+    property <bool> beside;
     animate zoom, ox, oy { duration: root.dragging ? 0ms : Theme.anim; easing: Motion.ease; }
     init => {
         keys.focus();
@@ -1579,6 +1577,10 @@ export component ImageViewer inherits Rectangle {
         root.ox = cx - (cx - root.ox) * nz / root.zoom;
         root.oy = cy - (cy - root.oy) * nz / root.zoom;
         root.zoom = nz;
+    }
+    // whether (x, y) (in this element) is on the picture
+    pure function on-picture(x: length, y: length) -> bool {
+        abs(x - root.width / 2 - root.ox) <= root.iw * root.zoom / 2 && abs(y - root.height / 2 - root.oy) <= root.ih * root.zoom / 2
     }
     function reset() {
         root.zoom = root.fit;
@@ -1625,7 +1627,7 @@ export component ImageViewer inherits Rectangle {
         }
     }
     ta := TouchArea {
-        mouse-cursor: root.dragging ? grabbing : grab;
+        mouse-cursor: root.dragging ? grabbing : root.on-picture(self.mouse-x, self.mouse-y) ? grab : default;
         scroll-event(e) => {
             // a mouse wheel notch (about 120) zooms ~35 %; a touchpad's small steps zoom smoothly
             root.zoom-at(root.zoom * pow(1.0025, max(-400, min(400, e.delta-y / 1px))), self.mouse-x, self.mouse-y);
@@ -1637,29 +1639,26 @@ export component ImageViewer inherits Rectangle {
                 AppState.open-ctx-menu("viewer", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 return;
             }
-            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down && !root.on-picture(self.mouse-x, self.mouse-y)) {
+                root.beside = true;
+            } else if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
                 root.dragging = true;
                 AppState.cursor-now("grabbing");
-                root.panned = false;
-                root.px = self.mouse-x;
-                root.py = self.mouse-y;
                 root.dx = self.mouse-x - root.ox;
                 root.dy = self.mouse-y - root.oy;
             } else if (e.kind == PointerEventKind.up && root.dragging) {
                 root.dragging = false;
-                AppState.cursor-now("grab");
-                // a click beside the picture closes it, like everywhere else
-                if (!root.panned && e.button == PointerEventButton.left
-                        && (abs(self.mouse-x - root.width / 2 - root.ox) > root.iw * root.zoom / 2
-                            || abs(self.mouse-y - root.height / 2 - root.oy) > root.ih * root.zoom / 2)) {
+                AppState.cursor-now(root.on-picture(self.mouse-x, self.mouse-y) ? "grab" : "default");
+            } else if (e.kind == PointerEventKind.up && root.beside && e.button == PointerEventButton.left) {
+                root.beside = false;
+                // a click beside the picture closes it, like everywhere else (not when let go
+                // on the picture)
+                if (!root.on-picture(self.mouse-x, self.mouse-y)) {
                     AppState.show-image = false;
                 }
             }
         }
         moved => {
-            if (root.dragging && abs(self.mouse-x - root.px) + abs(self.mouse-y - root.py) > 4px) {
-                root.panned = true;
-            }
             if (root.dragging) {
                 root.ox = self.mouse-x - root.dx;
                 root.oy = self.mouse-y - root.dy;
