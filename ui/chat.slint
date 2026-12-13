@@ -1559,29 +1559,26 @@ export component ChatPanel inherits Rectangle {
         AppState.restore-from-bottom = 0;
         root.want-older();
     }
-    // Smooth scrolling: the wheel and the keys (PgUp/PgDn, j/k …) add to what is left to go,
-    // and the list glides it off along the Scroll curve over the Scroll glide time (settings;
-    // out-expo over 400 ms unless set). A turn on the way starts the curve again, over what
-    // was left plus the turn. The list is moved by the curve's steps, not set to a target:
-    // rows put in above (older messages) or measured as they come into view move the list
-    // under a glide, and a target from before that would jump.
+    // Smooth scrolling: the wheel and the keys (PgUp/PgDn, j/k …) glide along the Scroll curve
+    // over the Scroll glide time (settings; out-expo over 400 ms unless set). A turn on the way
+    // the same way adds to what is left and starts the curve again; a turn back starts from
+    // where the list is.
+    //
+    // Where the ends are is never decided ahead: the ListView knows only the rows near the
+    // view, guesses the rest from their average height, and rewrites content-y and the content
+    // height by that guess at every layout. So the glide works in what is left to go: at each
+    // step the curve says what share of it to cover now, and that share is taken of what is
+    // left as far as the end is now. A glide aimed past an end eases into it wherever it turns
+    // out to be, and goes on as rows measured on the way push the bottom further.
+    // what is left of the glide (past the ends too), all of it, when it began and when it last
+    // moved (AppState.now-ms)
     property <length> glide-left: 0px;
-    // this glide: all of it, how much of it is done, when it began (AppState.now-ms)
     property <length> glide-all: 0px;
-    property <length> glide-done: 0px;
     property <float> glide-t0: 0;
+    property <float> glide-last: 0;
     // on its way: kept apart from what is left, which a curve that swings past its end and
     // back (elastic, back) crosses on the way and would stop it there
     property <bool> gliding: false;
-    // when it last moved (for its speed where it runs into an end), and whether it was aimed
-    // past an end (only such a glide gives way to the band there: the list's height is partly
-    // a guess, and a glide inside the ends that meets a wrong guess goes on)
-    property <float> glide-last: 0;
-    property <bool> glide-past: false;
-    // the end it was aimed at (-1 the bottom, 1 the top, 0 neither), and the bottom then: rows
-    // measured as they come into view move the bottom under a glide aimed at it
-    property <int> glide-end: 0;
-    property <length> glide-lowest: 0px;
     // Soft ends: how far the list is drawn past its top (+) or bottom (-) end, a rubber band
     // (AppState.band) that a scroll running into an end stretches and that springs back at
     // once. The ListView keeps its own place inside the ends (its layout puts it back), so
@@ -1620,24 +1617,28 @@ export component ChatPanel inherits Rectangle {
             root.by-hand();
             return;
         }
-        // A glide is aimed at most at the top or the bottom, so the curve eases into it (aimed
-        // past it, it ran into the end at speed and stopped dead, short of where the curve
-        // was going). With soft ends the band takes a scroll on at an end (a little give, then
-        // straight back), and a curve that overshoots (elastic, back) swinging past it.
-        let raw = list.content-y + root.glide-left + d;
-        let target = max(lowest, min(0px, raw));
-        root.glide-past = soft && raw != target;
-        root.glide-end = raw < lowest ? -1 : raw > 0px ? 1 : 0;
-        root.glide-lowest = lowest;
-        root.glide-all = target - list.content-y;
-        root.glide-done = 0px;
+        let y = list.content-y;
+        // on the way the same way: on from what is left; turned back: from where the list is
+        // (what was left past the end it turned from is dropped)
+        let same = root.gliding && (root.glide-left < 0px) == (d < 0px);
+        let base = !root.gliding ? 0px
+            : same ? root.glide-left : max(lowest - y, min(-y, root.glide-left));
+        let all = base + d;
+        if (abs(max(lowest - y, min(-y, all))) < 0.5px) {
+            // at the end already: with soft ends the band takes it
+            root.gliding = false;
+            root.glide-left = 0px;
+            if (soft && all != 0px) {
+                // (as a few notches at most: End aims far past the bottom)
+                root.push(max(-4, min(4, all / 1px / 100)));
+            }
+            return;
+        }
+        root.glide-all = all;
+        root.glide-left = all;
         root.glide-t0 = AppState.now-ms();
         root.glide-last = root.glide-t0;
-        root.glide-left = root.glide-all;
-        root.gliding = root.glide-all != 0px;
-        if (soft && !root.gliding && raw != target) {
-            root.push((raw - target) / 1px / 100);
-        }
+        root.gliding = true;
     }
     // every 2 ms, so a 240 Hz screen gets a new place each frame (16 ms stepped it at 60 Hz)
     glide-timer := Timer {
@@ -1646,49 +1647,36 @@ export component ChatPanel inherits Rectangle {
         triggered => {
             if (root.gliding) {
                 let lowest = min(0px, list.visible-height - list.content-height);
-                // aimed at the bottom and it moved (rows measured on the way): the rest of the
-                // glide is stretched to the new bottom, from where it is, so it neither jumps
-                // nor stops short and eases on again from there
-                if (root.glide-end < 0 && lowest != root.glide-lowest && root.glide-all != 0px) {
-                    let e = root.glide-done / root.glide-all;
-                    if (e < 0.98) {
-                        root.glide-all = root.glide-all + (lowest - root.glide-lowest) / (1 - e);
-                        root.glide-done = root.glide-all * e;
-                    }
-                }
-                root.glide-lowest = lowest;
+                let y = list.content-y;
+                let left = root.glide-left;
                 let p = min(1, root.since(root.glide-t0) / AppState.scroll-time);
-                let want = p >= 1 ? root.glide-all : root.glide-all * AppState.ease(AppState.scroll-curve, p);
-                let step = want - root.glide-done;
+                // what the curve leaves to go after this step
+                let rest = p >= 1 ? 0px : root.glide-all * (1 - AppState.ease(AppState.scroll-curve, p));
+                // how far the end is, the way it goes, and whether what is left reaches past it
+                let room = left < 0px ? lowest - y : -y;
+                let past = left < 0px ? left < room : left > room;
+                let step = !past ? left - rest
+                    : p >= 1 || abs(left) < 0.01px ? room
+                    : room * ((left - rest) / left);
                 let dt = max(1, root.since(root.glide-last));
-                root.glide-done = want;
                 root.glide-last = AppState.now-ms();
-                let raw = list.content-y + step;
+                root.glide-left = rest;
+                let raw = y + step;
                 let inside = max(lowest, min(0px, raw));
                 list.content-y = inside;
-                // (toward the end it was aimed past: the top, or the bottom)
-                let hit = raw != inside && root.glide-past && (raw > 0px ? step > 0px : step < 0px);
-                if (hit || (raw != inside && p >= 1)) {
-                    // ran into an end: the rest of the glide goes into the band (none without
-                    // soft ends)
+                if (AppState.soft-ends > 0 && abs(raw - inside) > 0.5px) {
+                    // a curve that overshoots (elastic, back) swung past the end: the band
+                    // takes the rest (without soft ends the end holds it and it goes on)
                     root.gliding = false;
                     root.glide-left = 0px;
-                    if (hit) {
-                        root.push((raw - inside) / 1px / dt);
-                    }
+                    root.push((raw - inside) / 1px / dt);
                 } else {
-                    // (no soft ends: a curve that overshoots, elastic or back, is held at the
-                    // end it swings past and goes on)
                     root.gliding = p < 1;
-                    root.glide-left = p < 1 ? root.glide-all - want : 0px;
+                    if (p >= 1) {
+                        root.glide-left = 0px;
+                    }
                 }
                 root.by-hand();
-                // the bottom moved too late in a glide aimed at it to stretch it: the last bit
-                // in a short glide of its own
-                if (!root.gliding && root.glide-end < 0 && list.content-y > lowest + 0.5px) {
-                    root.glide-left = 0px;
-                    root.glide(lowest - list.content-y);
-                }
             }
             if (root.banding) {
                 let t = root.since(root.band-t0);
@@ -1839,8 +1827,9 @@ export component ChatPanel inherits Rectangle {
             root.glide-left = 0px;
             root.glide(-list.content-y);
         } else if (a == "bottom") {
+            // (past where the bottom is guessed to be: the glide eases into it wherever it is)
             root.glide-left = 0px;
-            root.glide(lowest - list.content-y);
+            root.glide(lowest - list.content-y - 100000px);
         } else if (a == "down" || a == "half-down" || a == "page-down") {
             root.glide(-step);
         } else {
