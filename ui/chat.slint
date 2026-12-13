@@ -847,8 +847,10 @@ component MessageRow inherits Rectangle {
                 padding: 2px;
                 spacing: 0px;
                 if root.social: HorizontalLayout {
-                    for e in AppState.toolbar-reactions: Rectangle {
-                        width: 30px;
+                    // the first few recent ones (Settings → Quick reactions); the rest take no room
+                    for e[qi] in AppState.recent-reactions: Rectangle {
+                        visible: qi < AppState.quick-reactions;
+                        width: self.visible ? 30px : 0px;
                         border-radius: Theme.r-sm;
                         background: qta.has-hover ? Theme.hover-strong : transparent;
                         Text {

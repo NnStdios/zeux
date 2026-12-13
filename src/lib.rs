@@ -163,10 +163,9 @@ fn st(ui: &AppWindow) -> AppState<'_> {
     ui.global::<AppState>()
 }
 
-/// The reaction picker's list and the hover toolbar's first few.
+/// The reaction picker's list; the hover toolbar shows the first `quick-reactions` of it.
 fn show_reactions(app: &App, s: &AppState) {
-    let all: Vec<SharedString> = app.recent_reactions.iter().map(|r| SharedString::from(r.as_str())).collect();
-    s.set_toolbar_reactions(model(all.iter().take(4).cloned().collect()));
+    let all: Vec<SharedString> = recent::with_defaults(&app.recent_reactions).iter().map(|r| SharedString::from(r.as_str())).collect();
     s.set_recent_reactions(model(all));
 }
 

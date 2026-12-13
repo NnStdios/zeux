@@ -1550,6 +1550,18 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Quick reactions";
+                    desc: "How many of your recent reactions show on a message when you hover it.";
+                    off-default: AppState.quick-reactions != 8;
+                    reset => { AppState.quick-reactions = 8; AppState.caret-changed(); }
+                    NumSlider {
+                        value: AppState.quick-reactions;
+                        soft-min: 1; soft-max: 12; hard-min: 1; hard-max: 16; step: 1; unit: "";
+                        changed(v) => { AppState.quick-reactions = round(v); AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Scroll speed";
                     desc: "How far a notch of the wheel moves the chat, times what the desktop is set to (\{AppState.wheel-lines} lines here).";
                     off-default: abs(AppState.scroll-speed - 1) > 0.01;

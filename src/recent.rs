@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 
-/// What a fresh install offers.
-pub const DEFAULT: [&str; 4] = ["👍", "👎", "💀", "😭"];
-/// How many are remembered.
-pub const KEEP: usize = 9;
+/// What a fresh install offers (nn's usual first five, then three more).
+pub const DEFAULT: [&str; 8] = ["💀", "👍", "☝️", "👀", "😭", "😂", "🔥", "👎"];
+/// How many are remembered (the hover toolbar shows Settings → Quick reactions of them, the
+/// picker all).
+pub const KEEP: usize = 32;
 
 fn path() -> Option<PathBuf> {
     Some(crate::prefs::config_dir()?.join("reactions.txt"))
@@ -27,6 +28,17 @@ fn parse(text: &str) -> Vec<String> {
         }
     }
     v.truncate(KEEP);
+    v
+}
+
+/// The list with the defaults it lacks after it, so a short history still fills the toolbar.
+pub fn with_defaults(list: &[String]) -> Vec<String> {
+    let mut v = list.to_vec();
+    for d in DEFAULT {
+        if !v.iter().any(|x| x == d) {
+            v.push(d.to_string());
+        }
+    }
     v
 }
 
@@ -53,5 +65,13 @@ mod tests {
     fn parsing() {
         assert_eq!(parse("👍\n\n💀\n👍\n"), vec!["👍", "💀"]);
         assert!(parse("").is_empty());
+    }
+
+    #[test]
+    fn short_history_is_filled_with_the_defaults() {
+        let v = with_defaults(&["😭".to_string(), "🦀".to_string()]);
+        assert_eq!(v[..2], ["😭", "🦀"]);
+        assert_eq!(v.len(), 2 + DEFAULT.len() - 1);
+        assert_eq!(v.iter().filter(|x| *x == "😭").count(), 1);
     }
 }
