@@ -241,7 +241,7 @@ Options:
 | UI | A clear warning when adding a Discord account (third-party clients are against Discord's ToS; the risk is low, not zero), and a "low-risk mode" mark on the workspace. |
 
 **Phases and gates:**
-1. Phase 0 (no network to Discord): this plan, the `zeux-discord` crate scaffold (`LoginRequest::Discord*`), `wreq` building for Windows and for the Linux cross build.
+1. Phase 0 (no network to Discord): this plan, the `zeux-discord` crate scaffold (`LoginRequest::Discord*`), `wreq` building for Windows and for the Linux cross build. Done (Dec 2026). BoringSSL needs CMake, Ninja, LLVM (libclang, for bindgen) and on Windows NASM (README, "Discord adapter build tools"); the Linux cross build compiles it with zig (`scripts/zig/linux-x86_64.cmake`, `zigcxx.cmd`) and hands bindgen zig's glibc 2.31 headers (`scripts/build-linux.ps1`).
 2. **Gate A:** before the first connection, the user has a secondary (alt) account, ideally older, with a verified phone and 2FA; their main account only after Gate C. They sign in themselves by scanning the QR in Zeux, run on a scratch profile (`LOCALAPPDATA` and `USERPROFILE` pointed at a scratch folder) so their own settings and accounts are untouched.
 3. Phase 1: QR login, the token fallback, token storage.
 4. Phase 2 (read-only gateway): Identify, READY, resume, heartbeats; guilds, categories, channels, DMs, read states and presence into the `zeux-core` types; a READY captured from the alt with personal data stripped as a test fixture (tests never reach Discord).
@@ -446,6 +446,11 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 ### Mumble
 - **Opening a Mumble chat joins the voice channel**: Zeux seems to connect to the server as soon as the chat is opened, so you end up in the voice channel and stay connected until you leave the chat, or for as long as the client runs. Connecting is also the only way to see who is in which channel (the official client works the same way), so the fix is to separate the two: show the channel tree and who is in it without joining voice, and make joining and leaving voice an explicit action.
 - **Mumble identity and several servers**: an account is a name + certificate, and servers are added to it (each its own connection, connect and disconnect by right-click). Still to do: importing favourite servers from the official client (`mumble.sqlite`), and Zeux's own chat type that combines protocols.
+
+### Discord (low-risk mode, §7.3)
+- **Where it stands**: Phase 0 done on branch `claude/discord-8377bb` (the crate, the client profile with the official client's versions, the safety log, `wreq` with Chrome's TLS/HTTP/2 building for Windows and the Linux cross build). Nothing has connected to Discord yet: the next step is Gate A (an alt account, a scratch profile, the user's go-ahead). A Discord login answers "not switched on in this build yet" until then.
+- **To confirm at Gate A**: the REST header set and order against one request from the official desktop client (DevTools, without `Authorization`); `sec-ch-ua` for Electron's two brands; the `capabilities` value; the first real `client_build_number` (then `FALLBACK_BUILD_NUMBER` in `profile.rs`); where the Linux client's version comes from.
+- **Then**: Phase 1 (QR login, token fallback, token storage: Windows Credential Manager or a 0600 file next to the account), the Discord workspace in `src/backend.rs` (today only home/Matrix/Mumble), the warning when adding the account and the "low-risk mode" mark; the add-account modal's Discord tab is still demo-only (`ui/overlays.slint`).
 
 ### Media and the player
 - **Player controls, new layout**: done in code (loop button right after play, then the volume that opens on hover, speed after the time, small gaps between the right-hand groups, cut first, title 1.5×); not yet tried in the running app. What was asked:
