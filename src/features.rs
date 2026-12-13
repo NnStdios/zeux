@@ -957,11 +957,43 @@ fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
         volume: pp.volume,
         muted: pp.muted,
         note: pp.note.into(),
+        connections: model(demo_connections(app, name, is_me, &u_handle_for(name))),
     };
     if crate::backend::is_real(app) && app.p == 0 {
         real_profile(app, ui, &mut u);
     }
     u
+}
+
+fn proto_label(p: &str) -> &'static str {
+    match p {
+        "matrix" => "Matrix",
+        "discord" => "Discord",
+        "mumble" => "Mumble",
+        _ => "Account",
+    }
+}
+
+fn u_handle_for(name: &str) -> String {
+    name.to_lowercase().replace(' ', "")
+}
+
+/// The demo's linked accounts for someone (a real account shows what its server says).
+fn demo_connections(app: &App, name: &str, is_me: bool, nick: &str) -> Vec<UserConnection> {
+    let conn = |kind: &str, name: String, label: &str, verified: bool| UserConnection { kind: kind.into(), name: name.into(), label: label.into(), verified };
+    if is_me {
+        return app.prof().accounts.iter().map(|a| conn(&a.protocol, a.handle.to_string(), proto_label(&a.protocol), true)).collect();
+    }
+    let all = [
+        conn("matrix", format!("@{nick}:matrix.org"), "Matrix", true),
+        conn("discord", nick.to_string(), "Discord", true),
+        conn("github", nick.to_string(), "GitHub", true),
+        conn("steam", format!("{nick}_plays"), "Steam", false),
+        conn("web", format!("{nick}.dev"), "Website", false),
+    ];
+    let h = hash(name);
+    let n = 1 + h % 4;
+    (0..n).map(|i| all[(h / 7 + i) % all.len()].clone()).collect()
 }
 
 /// A real account's person: what the server said about them, nothing made up.
@@ -976,6 +1008,7 @@ fn real_profile(app: &App, ui: &AppWindow, u: &mut UserProfile) {
         u.handle = s.get_me_handle();
         u.avatar = s.get_me_avatar();
         u.protocol = a.map(|a| a.protocol.clone()).unwrap_or_default();
+        // your accounts here: the ones you signed in to
         return;
     }
     // the open chat's member list, else a DM with them
@@ -994,6 +1027,10 @@ fn real_profile(app: &App, ui: &AppWindow, u: &mut UserProfile) {
         u.activity = d.item.activity.clone();
         u.protocol = d.item.protocol.clone();
     }
+    // linked accounts: for now just the one you see them on (Discord's connected accounts and
+    // the other platforms' links come with their profile APIs)
+    let one = UserConnection { kind: u.protocol.clone(), name: u.handle.clone(), label: proto_label(&u.protocol).into(), verified: true };
+    u.connections = model(if u.handle.is_empty() { vec![] } else { vec![one] });
 }
 
 fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32) {

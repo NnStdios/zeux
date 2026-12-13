@@ -459,6 +459,16 @@ export struct MenuItem {
     copy: string,         // a copy button on the row copies this (an account's address)
 }
 
+// One of someone's linked accounts (their profile's Connections): which platform (matrix,
+// discord, mumble, github, steam, web …), the name there, what to call it, and whether the
+// platform vouches for it.
+export struct UserConnection {
+    kind: string,
+    name: string,
+    label: string,
+    verified: bool,
+}
+
 export struct UserProfile {
     name: string,
     avatar: string,       // see AppState.avatar-of
@@ -478,6 +488,7 @@ export struct UserProfile {
     volume: float,        // 0..2, 1 = 100 %
     muted: bool,          // muted for me only
     note: string,
+    connections: [UserConnection],
 }
 
 // A saved vim macro (register a–z, keys in vim notation).

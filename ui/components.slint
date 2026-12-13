@@ -286,7 +286,7 @@ export component Avatar inherits Rectangle {
     if protocol != "": Rectangle {
         x: size - self.width + 5px;
         y: size - self.height + 5px;
-        width: max(20px, size * 0.54);
+        width: max(20px, min(40px, size * 0.54));
         height: self.width;
         border-radius: self.width / 2;
         background: Theme.proto(protocol);
