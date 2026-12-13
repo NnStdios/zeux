@@ -24,6 +24,7 @@ fn dir() -> Option<PathBuf> {
 
 /// Tells Slint about the bundled fonts. Call first thing, before any window or font exists.
 pub fn install() {
+    emoji_first();
     FAMILY.get_or_init(|| {
         let dir = dir()?;
         let family = std::fs::read_to_string(dir.join("family.txt")).ok()?.trim().to_string();
@@ -48,6 +49,38 @@ pub fn install() {
         unsafe { std::env::set_var("SLINT_FONT_PATH", joined) };
         Some(family)
     });
+}
+
+/// Where a character the UI font lacks is looked for: fontconfig's `system-ui` and `sans-serif`
+/// lists, then (for an emoji) the emoji font. Those lists hold every font that adds a character
+/// (Noto Sans Symbols 2, DejaVu Sans, Noto Sans Duployan …), and many of them draw ☠ ❤ ✌ in
+/// black and white, so they won over the emoji font. A config of our own, read in place of the
+/// usual one (which it includes), puts the emoji font into those lists right after the fonts
+/// the desktop prefers: letters and digits still come from a text font, a missing pictograph
+/// from the emoji font. Linux and the BSDs (fontconfig) only.
+fn emoji_first() {
+    if cfg!(any(windows, target_os = "macos")) {
+        return;
+    }
+    let Some(dir) = crate::prefs::config_dir().map(|d| d.join("cache").join("fonts")) else { return };
+    let base = std::env::var_os("FONTCONFIG_FILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/etc/fonts/fonts.conf"));
+    let ours = dir.join("zeux-fonts.conf");
+    if base == ours || !base.is_file() {
+        return;
+    }
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let emoji = esc(crate::theme::emoji_font());
+    let mut conf = String::from("<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<!-- Written by Zeux at every start: see src/fonts.rs, emoji_first. -->\n<fontconfig>\n");
+    conf.push_str(&format!("  <include ignore_missing=\"yes\">{}</include>\n", esc(&base.to_string_lossy())));
+    for generic in ["system-ui", "sans-serif"] {
+        conf.push_str(&format!("  <match target=\"pattern\">\n    <test name=\"family\"><string>{generic}</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>{emoji}</string></edit>\n  </match>\n"));
+    }
+    conf += "</fontconfig>\n";
+    if std::fs::create_dir_all(&dir).is_err() || std::fs::read_to_string(&ours).ok().as_deref() != Some(conf.as_str()) && std::fs::write(&ours, &conf).is_err() {
+        return;
+    }
+    // SAFETY: as in install: before Slint or any thread of ours reads the environment.
+    unsafe { std::env::set_var("FONTCONFIG_FILE", &ours) };
 }
 
 /// Raised when the pictographs left out change: older copies aren't used.
