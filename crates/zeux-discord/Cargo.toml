@@ -26,6 +26,10 @@ wreq-util = "=3.0.0-rc.14"
 aws-lc-rs = "1.19"
 # The gateway's zlib-stream (already in the tree).
 flate2 = "1"
+# The gateway's WebSocket on top of wreq's HTTP/1.1 upgrade, so the handshake can carry
+# exactly Chromium's headers (both already in the tree through wreq).
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_Security_Cryptography"] }

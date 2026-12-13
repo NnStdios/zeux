@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
-use wreq::ws::message::Message;
+use crate::gateway::Message;
 use zeux_core::{AccountCommand, AfterSave, Ctx, Event, Secret, Status};
 
 /// Messages per page, as the client asks.
@@ -196,11 +196,11 @@ impl Online {
                             return Some(Ended::Resume);
                         }
                         Some(Err(e)) => {
-                            self.log.gateway(&format!("lost: {}", crate::rest::short_error(&e)));
+                            self.log.gateway(&format!("lost: {e}"));
                             return Some(Ended::Resume);
                         }
                         Some(Ok(Message::Close(frame))) => {
-                            let code = frame.as_ref().map(|f| u16::from(f.code.clone())).unwrap_or(1005);
+                            let code = frame.as_ref().map(|f| u16::from(f.code)).unwrap_or(1005);
                             self.log.gateway(&format!("closed {code}"));
                             return Some(after_close(code));
                         }
