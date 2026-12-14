@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, IslandRing } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, Glide, IslandRing } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
@@ -1343,7 +1343,18 @@ export component GifPicker inherits Glass {
 component MemberRow inherits Rectangle {
     in property <Member> mem;
     in property <bool> selected;
+    // the wheel over the row: the list glides it (MembersPanel)
+    callback wheel(length) -> bool;
     height: mem.section != "" ? 72px : 44px;
+    // under the rest, so it gets only the wheel the row's own areas leave
+    TouchArea {
+        scroll-event(e) => {
+            if (root.wheel(e.delta-y)) {
+                return accept;
+            }
+            return reject;
+        }
+    }
     VerticalLayout {
         if mem.section != "": HorizontalLayout {
             padding-left: 8px;
@@ -1486,15 +1497,29 @@ export component MembersPanel inherits Glass {
                     changed want => { self.grab(); }
                 }
             }
-            ListView {
+            // the rows pass the wheel on to the glide, as the chat's do (the ListView's own
+            // wheel jumps)
+            Rectangle {
                 vertical-stretch: 1;
-                for m[i] in AppState.members: HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    MemberRow {
-                        mem: m;
-                        selected: i == AppState.member-cursor && AppState.pane == "members";
+                clip: true;
+                mlist := ListView {
+                    y: mglide.over;
+                    width: parent.width;
+                    height: parent.height;
+                    for m[i] in AppState.members: HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        MemberRow {
+                            mem: m;
+                            selected: i == AppState.member-cursor && AppState.pane == "members";
+                            wheel(d) => { return mglide.wheel(d); }
+                        }
                     }
+                }
+                mglide := Glide {
+                    content-height: mlist.content-height;
+                    view-height: mlist.visible-height;
+                    pos <=> mlist.content-y;
                 }
             }
         }

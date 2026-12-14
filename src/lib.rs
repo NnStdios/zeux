@@ -1552,9 +1552,16 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             w.dispatch_event(WindowEvent::PointerPressed { position, button });
             w.dispatch_event(WindowEvent::PointerReleased { position, button });
         }
+        // `wheel:dy` in the middle of the window, `wheel:dy@x,y` at a place
         "wheel" => {
-            let position = slint::LogicalPosition::new(w.size().width as f32 / 2.0 / w.scale_factor(), w.size().height as f32 / 2.0 / w.scale_factor());
-            w.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: v.parse().unwrap_or(0.0) });
+            let (dy, place) = v.split_once('@').unwrap_or((v, ""));
+            let position = if place.is_empty() {
+                slint::LogicalPosition::new(w.size().width as f32 / 2.0 / w.scale_factor(), w.size().height as f32 / 2.0 / w.scale_factor())
+            } else {
+                let (x, y) = place.split_once(',').unwrap_or(("0", "0"));
+                slint::LogicalPosition::new(x.trim().parse().unwrap_or(0.0), y.trim().parse().unwrap_or(0.0))
+            };
+            w.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: dy.trim().parse().unwrap_or(0.0) });
         }
         "type" => {
             for c in v.chars() {

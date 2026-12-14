@@ -1791,42 +1791,35 @@ export component Kbd inherits Rectangle {
     }
 }
 
-// A scrolling area with the chat's smooth wheel and soft ends, in place of a Flickable: the
-// wheel glides along the Scroll curve over the Scroll glide time (Settings) and may run on
-// past the top or the bottom by the Soft ends room, then springs back. Its content is laid out
-// in one child: set content-height to that child's preferred height. A click on its empty
-// space (on none of the rows) comes out as `empty-clicked`, since the wheel's area under the
-// rows takes it.
-export component SoftScroll inherits Rectangle {
+// Smooth scrolling for any list, the chat's way: the wheel and the keys glide along the
+// Scroll curve over the Scroll glide time (Settings; out-expo over 400 ms unless set), and with
+// soft ends a scroll that runs into the top or the bottom stretches a rubber band (`over`,
+// AppState.band) that springs back. `pos` is the list's content-y (0 at the top, negative
+// down), bound both ways: SoftScroll's, or a ListView's viewport-y. A ListView's rows pass the
+// wheel on (`wheel`), as the chat's do, and the list is drawn `over` lower.
+//
+// The glide works in what is left to go, so it never decides ahead where an end is (a
+// ListView guesses its height from the rows it has measured and corrects the guess as it
+// goes): at each step the curve says what share of what is left to cover now, and that share
+// is taken of what is left as far as the end is now. A notch on the way the same way adds to
+// what is left and starts the curve again, so quick notches run on as one glide; a notch the
+// other way starts from where the list is.
+export component Glide {
     in property <length> content-height;
-    in-out property <length> content-y: 0px;
-    callback empty-clicked();
-    clip: true;
-    // as a Flickable: as small as its place, the content scrolls
-    min-height: 0px;
-    max-height: 100000px;
-    min-width: 0px;
-    property <length> lowest: min(0px, root.height - root.content-height);
-    // a list that got shorter (or a window taller) isn't left scrolled past its end
-    changed lowest => {
-        if (!root.gliding) {
-            root.content-y = max(root.lowest, min(0px, root.content-y));
-        }
-    }
-    // the glide: what is left of it, all of it, how much is done, when it began and when it
-    // last moved (AppState.now-ms)
+    in property <length> view-height;
+    in-out property <length> pos: 0px;
+    // how far the list is drawn past its top (+) or bottom (-) end
+    out property <length> over: 0px;
+    out property <length> lowest: min(0px, root.view-height - root.content-height);
+    out property <bool> gliding: false;
+    // what is left of the glide (past the ends too), all of it, when it began and when it last
+    // moved (AppState.now-ms). `gliding` is kept apart from what is left, which a curve that
+    // swings past its end and back (elastic, back) crosses on the way and would stop it there.
     property <length> left: 0px;
     property <length> all: 0px;
-    property <length> done: 0px;
     property <float> t0: 0;
     property <float> last: 0;
-    property <bool> gliding: false;
-    // aimed past an end: only such a glide gives way to the band there
-    property <bool> past: false;
-    // how far past the end it was aimed (what the band takes when it gets there)
-    property <length> excess: 0px;
-    // soft ends: the rubber band past an end (AppState.band), drawn on top of content-y
-    property <length> over: 0px;
+    // the band
     property <length> band-o: 0px;
     property <float> band-v: 0;
     property <float> band-t0: 0;
@@ -1846,85 +1839,101 @@ export component SoftScroll inherits Rectangle {
         root.band-t0 = AppState.now-ms();
         root.banding = true;
     }
+    // stop where it is (the list was moved some other way)
+    public function stop() {
+        root.gliding = false;
+        root.left = 0px;
+    }
+    // The wheel. Slint gives a mouse's notch as 60 px (a line): the desktop's lines per notch
+    // of those (AppState.wheel-lines). A touchpad's or a smooth wheel's pixels (not whole
+    // lines) move it twice their distance. Both times the Scroll speed setting. False when the
+    // list has nothing to scroll (the wheel goes on to what is under it).
+    public function wheel(d: length) -> bool {
+        if (d == 0px || root.content-height <= root.view-height) {
+            return false;
+        }
+        let notch = abs(Math.mod(d / 1px, 60)) < 0.01;
+        root.glide(d * AppState.scroll-speed * (notch ? AppState.wheel-lines : 2));
+        return true;
+    }
     public function glide(d: length) {
         let soft = AppState.soft-ends > 0;
         if (AppState.scroll-time <= 0) {
             root.left = 0px;
             root.gliding = false;
-            let raw = root.content-y + d;
-            root.content-y = max(root.lowest, min(0px, raw));
-            if (soft && raw != root.content-y) {
-                root.push((raw - root.content-y) / 1px / 100);
+            let raw = root.pos + d;
+            root.pos = max(root.lowest, min(0px, raw));
+            if (soft && raw != root.pos) {
+                root.push((raw - root.pos) / 1px / 100);
             }
             return;
         }
-        // A glide is aimed at most a little past an end: far past it, it ran into the end at
-        // speed and stopped dead. With soft ends the band takes what reaches past the end, a
-        // scroll on at an end, and a curve that overshoots (elastic, back) swinging past it.
-        let raw = root.content-y + root.left + d;
-        let target = max(root.lowest, min(0px, raw));
-        root.past = soft && raw != target;
-        // with soft ends a little past it (by what is past, up to four times the band's room),
-        // so it reaches the end still moving and the band takes it on the first scroll
-        let beyond = min(abs(raw - target), 4 * AppState.soft-ends * 1px);
-        let aim = !root.past ? target : raw < target ? target - beyond : target + beyond;
-        root.excess = abs(raw - target);
-        root.all = aim - root.content-y;
-        root.done = 0px;
+        let y = root.pos;
+        // on the way the same way: on from what is left; turned back: from where the list is
+        // (what was left past the end it turned from is dropped)
+        let same = root.gliding && (root.left < 0px) == (d < 0px);
+        let base = !root.gliding ? 0px
+            : same ? root.left : max(root.lowest - y, min(-y, root.left));
+        let all = base + d;
+        if (abs(max(root.lowest - y, min(-y, all))) < 0.5px) {
+            // at the end already: with soft ends the band takes it
+            root.gliding = false;
+            root.left = 0px;
+            if (soft && all != 0px) {
+                // (as a few notches at most: End aims far past the bottom)
+                root.push(max(-4, min(4, all / 1px / 100)));
+            }
+            return;
+        }
+        root.all = all;
+        root.left = all;
         root.t0 = AppState.now-ms();
         root.last = root.t0;
-        root.left = root.all;
-        root.gliding = root.all != 0px;
-        if (soft && !root.gliding && raw != target) {
-            root.push((raw - target) / 1px / 100);
-        }
+        root.gliding = true;
     }
-    TouchArea {
-        clicked => { root.empty-clicked(); }
-        scroll-event(e) => {
-            if (e.delta-y == 0 || root.content-height <= root.height) {
-                return reject;
-            }
-            // a mouse's notch is 60 px (a line): the desktop's lines per notch; a touchpad's
-            // pixels twice their distance; both times the Scroll speed (as in the chat)
-            let notch = abs(Math.mod(e.delta-y / 1px, 60)) < 0.01;
-            root.glide(e.delta-y * AppState.scroll-speed * (notch ? AppState.wheel-lines : 2));
-            return accept;
-        }
-    }
-    Rectangle {
-        y: root.content-y + root.over;
-        height: root.content-height;
-        @children
-    }
+    // every 2 ms, so a 240 Hz screen gets a new place each frame (16 ms stepped it at 60 Hz)
     Timer {
         interval: 2ms;
         running: root.gliding || root.banding;
         triggered => {
             if (root.gliding) {
+                let y = root.pos;
+                let left = root.left;
                 let p = min(1, root.since(root.t0) / AppState.scroll-time);
-                let want = p >= 1 ? root.all : root.all * AppState.ease(AppState.scroll-curve, p);
-                let step = want - root.done;
+                // what the curve leaves to go after this step
+                let rest = p >= 1 ? 0px : root.all * (1 - AppState.ease(AppState.scroll-curve, p));
+                // how far the end is, the way it goes, and whether what is left reaches past it
+                let room = left < 0px ? root.lowest - y : -y;
+                let past = left < 0px ? left < room : left > room;
+                // with soft ends it aims a little past the end (by what is left past it, up to
+                // four times the band's room), so it reaches the end still moving and the band
+                // takes it on from there, on the first scroll
+                let beyond = min(abs(left - room), 4 * AppState.soft-ends * 1px);
+                let reach = !past || AppState.soft-ends <= 0 ? room : left < 0px ? room - beyond : room + beyond;
+                let step = !past ? left - rest
+                    : p >= 1 || abs(left) < 0.01px ? reach
+                    : reach * ((left - rest) / left);
                 let dt = max(1, root.since(root.last));
-                root.done = want;
                 root.last = AppState.now-ms();
-                let raw = root.content-y + step;
+                root.left = rest;
+                let raw = y + step;
                 let inside = max(root.lowest, min(0px, raw));
-                if (root.past && raw != inside) {
-                    // ran into an end: the rest of the glide goes into the band
-                    root.content-y = inside;
+                root.pos = inside;
+                if (AppState.soft-ends > 0 && abs(raw - inside) > 0.5px) {
+                    // it reached past the end (aimed past it, or a curve that overshoots,
+                    // elastic or back, swung past it): the band takes the rest, as hard as
+                    // what was left past the end, up to a notch's worth, or at the speed it
+                    // came (without soft ends the end holds it and it goes on)
                     root.gliding = false;
                     root.left = 0px;
-                    // as hard as what was past the end, up to a notch's worth, or at its speed
                     let v = (raw - inside) / 1px / dt;
-                    let more = min(180, root.excess / 1px) / 100;
+                    let more = past ? min(180, abs(left - room) / 1px) / 100 : 0;
                     root.push(v < 0 ? min(v, -more) : max(v, more));
                 } else {
-                    // (no soft ends: a curve that overshoots, elastic or back, may swing past an
-                    // end on the way; the ends hold it once the time is up)
-                    root.content-y = p < 1 ? raw : inside;
                     root.gliding = p < 1;
-                    root.left = p < 1 ? root.all - want : 0px;
+                    if (p >= 1) {
+                        root.left = 0px;
+                    }
                 }
             }
             if (root.banding) {
@@ -1938,5 +1947,49 @@ export component SoftScroll inherits Rectangle {
                 }
             }
         }
+    }
+}
+
+// A scrolling area with the chat's smooth wheel and soft ends (Glide), in place of a
+// Flickable. Its content is laid out in one child: set content-height to that child's
+// preferred height. A click on its empty space (on none of the rows) comes out as
+// `empty-clicked`, since the wheel's area under the rows takes it.
+export component SoftScroll inherits Rectangle {
+    in property <length> content-height;
+    in-out property <length> content-y: 0px;
+    callback empty-clicked();
+    clip: true;
+    // as a Flickable: as small as its place, the content scrolls
+    min-height: 0px;
+    max-height: 100000px;
+    min-width: 0px;
+    g := Glide {
+        content-height: root.content-height;
+        view-height: root.height;
+        pos <=> root.content-y;
+    }
+    public function glide(d: length) {
+        g.glide(d);
+    }
+    // a list that got shorter (or a window taller) isn't left scrolled past its end
+    property <length> lowest: g.lowest;
+    changed lowest => {
+        if (!g.gliding) {
+            root.content-y = max(root.lowest, min(0px, root.content-y));
+        }
+    }
+    TouchArea {
+        clicked => { root.empty-clicked(); }
+        scroll-event(e) => {
+            if (g.wheel(e.delta-y)) {
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Rectangle {
+        y: root.content-y + g.over;
+        height: root.content-height;
+        @children
     }
 }

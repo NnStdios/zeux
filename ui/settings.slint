@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark, FontEntry } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, SoftScroll, Glide } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -295,7 +295,7 @@ component Dropdown inherits Rectangle {
                     reject
                 }
             }
-            Flickable {
+            SoftScroll {
                 content-height: dcol.preferred-height;
                 // the picked option a few rows down from the top
                 content-y: -max(0px, min(root.index * 28px - 84px, root.rows * 28px + 10px - 320px));
@@ -1537,7 +1537,12 @@ component AppearancePage inherits VerticalLayout {
         }
         Card {
             height: 260px;
-            ListView {
+            clip: true;
+            // the rows pass the wheel on to the glide (the ListView's own wheel jumps)
+            flist := ListView {
+                y: fglide.over;
+                width: parent.width;
+                height: parent.height;
                 for h in AppState.font-hits: Rectangle {
                     height: 38px;
                     border-radius: Theme.r-sm;
@@ -1573,8 +1578,19 @@ component AppearancePage inherits VerticalLayout {
                     fta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { AppState.set-font(h.name); }
+                        scroll-event(e) => {
+                            if (fglide.wheel(e.delta-y)) {
+                                return accept;
+                            }
+                            return reject;
+                        }
                     }
                 }
+            }
+            fglide := Glide {
+                content-height: flist.content-height;
+                view-height: flist.visible-height;
+                pos <=> flist.content-y;
             }
         }
     }
