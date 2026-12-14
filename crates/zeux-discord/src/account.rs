@@ -400,21 +400,28 @@ impl Online {
 
     /// A link's card from Discord's embed, its picture through Discord's proxy at the card's
     /// size, as the client loads it (only when the app shows the message and previews are on).
+    ///
+    /// The text goes at once, the picture after it (it waits its turn behind the avatars).
     fn send_card(&self, url: String, card: model::Embed) {
-        let (client, p, ev, id, sem) = (self.rest.client().clone(), self.rest.profile().clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
+        let text = |image| zeux_core::LinkPreview { site: card.site.clone(), title: card.title.clone(), description: card.description.clone(), image };
+        self.ctx.send(Event::Preview { account: self.ctx.id.clone(), url: url.clone(), preview: Some(text(None)) });
+        let Some((proxy, w, h)) = card.image.clone() else { return };
+        let preview = text(None);
+        let (client, p, ev, id, sem, log) = (self.rest.client().clone(), self.rest.profile().clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone(), self.log.clone());
         tokio::spawn(async move {
-            let image = match &card.image {
-                Some((proxy, w, h)) => {
-                    let _turn = sem.acquire().await;
-                    match cdn::get(&client, &p, &cdn::thumbnail(proxy, *w, *h, CARD_SIDE)).await {
-                        Ok(bytes) => tokio::task::spawn_blocking(move || zeux_core::media::decode(&bytes, CARD_SIDE).ok()).await.unwrap_or(None),
-                        Err(_) => None,
-                    }
+            let _turn = sem.acquire().await;
+            let image = match cdn::get(&client, &p, &cdn::thumbnail(&proxy, w, h, CARD_SIDE)).await {
+                Ok(bytes) => tokio::task::spawn_blocking(move || zeux_core::media::decode(&bytes, CARD_SIDE).ok()).await.unwrap_or(None),
+                Err(e) => {
+                    // the host only: the path names the link
+                    let host = proxy.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("");
+                    log.note(&format!("link card picture from {host}: {e}"));
+                    None
                 }
-                None => None,
             };
-            let preview = zeux_core::LinkPreview { site: card.site, title: card.title, description: card.description, image };
-            ev.send(Event::Preview { account: id, url, preview: Some(preview) });
+            if image.is_some() {
+                ev.send(Event::Preview { account: id, url, preview: Some(zeux_core::LinkPreview { image, ..preview }) });
+            }
         });
     }
 
