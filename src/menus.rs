@@ -82,11 +82,26 @@ fn picture_items(app: &App, at: Option<(usize, usize)>) -> Vec<MenuItem> {
     if app.prof().workspaces[ws].servers[sv].server.avatar.is_empty() {
         return vec![];
     }
-    vec![divider(), item("srv-av:view", "Open picture"), item("srv-av:copy", "Copy picture"), item("srv-av:save", "Save picture as…")]
+    vec![divider(), icon(item("srv-av:view", "Open picture"), "eye"), icon(item("srv-av:copy", "Copy picture"), "copy"), icon(item("srv-av:save", "Save picture as…"), "download")]
 }
 
 fn item(id: &str, label: &str) -> MenuItem {
     MenuItem { id: id.into(), label: label.into(), ..Default::default() }
+}
+
+/// A line with an icon left of its label (ui/overlays.slint's `icon-of` has the names).
+fn icon(m: MenuItem, name: &str) -> MenuItem {
+    MenuItem { icon: name.into(), ..m }
+}
+
+/// Puts a menu's lines up. When some have an icon, the rest keep its room, so the labels line up.
+fn show_items(s: &AppState, mut items: Vec<MenuItem>) {
+    if items.iter().any(|m| !m.icon.is_empty()) {
+        for m in items.iter_mut().filter(|m| m.icon.is_empty() && !m.label.is_empty()) {
+            m.icon = "none".into();
+        }
+    }
+    s.set_ctx_menu_items(model(items));
 }
 
 fn divider() -> MenuItem {
@@ -204,15 +219,15 @@ pub fn open_notify(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     let Some(c) = open_chat(app) else { return };
     let s = st(ui);
     let level = notify_level(app);
-    let mut items = vec![MenuItem { checked: level == "all", ..item("notify:all", "All messages") }];
+    let mut items = vec![MenuItem { checked: level == "all", ..icon(item("notify:all", "All messages"), "bell") }];
     if s.get_server_protocol().as_str() != "mumble" {
-        items.push(MenuItem { checked: level == "mentions", ..item("notify:mentions", "Only @mentions") });
+        items.push(MenuItem { checked: level == "mentions", ..icon(item("notify:mentions", "Only @mentions"), "at") });
     }
-    items.push(MenuItem { checked: level == "mute", hint: "Muted".into(), ..item("notify:mute", "Nothing") });
+    items.push(MenuItem { checked: level == "mute", hint: "Muted".into(), ..icon(item("notify:mute", "Nothing"), "bell-off") });
     let title = "Notifications".to_string();
     OPEN.with(|o| *o.borrow_mut() = ("notify".into(), vec![c], title.clone()));
     s.set_ctx_menu_title(title.into());
-    s.set_ctx_menu_items(model(items));
+    show_items(&s, items);
     s.set_ctx_menu_x(x);
     s.set_ctx_menu_y(y);
     s.set_ctx_menu_up(false);
@@ -278,46 +293,47 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     let social = st(ui).get_server_protocol().as_str() != "mumble";
     let mut v = Vec::new();
     if social && !m.pending {
-        v.push(item("msg:react", "Add reaction…"));
+        v.push(icon(item("msg:react", "Add reaction…"), "smile"));
         if m.own && backend::real_chat(app) && !m.system && m.media_kind.is_empty() {
-            v.push(MenuItem { hint: "E".into(), ..item("msg:edit", "Edit message") });
+            v.push(MenuItem { hint: "E".into(), ..icon(item("msg:edit", "Edit message"), "edit") });
         }
-        v.push(MenuItem { hint: "R".into(), ..item("msg:reply", "Reply") });
+        v.push(MenuItem { hint: "R".into(), ..icon(item("msg:reply", "Reply"), "reply") });
     }
     if !m.pending && !m.system {
-        v.push(item("msg:forward", "Forward"));
+        v.push(icon(item("msg:forward", "Forward"), "forward"));
     }
     // its thread (Matrix threads don't nest: none inside one)
     let threads = backend::chat_protocol(app) == "matrix" || !backend::real_chat(app);
     if social && threads && !m.pending && !m.system && crate::threads::current(app).is_none() {
-        v.push(item("msg:thread", if m.thread_count > 0 { "Open thread" } else { "Create thread" }));
+        v.push(icon(item("msg:thread", if m.thread_count > 0 { "Open thread" } else { "Create thread" }), "thread"));
     }
     if !v.is_empty() {
         v.push(divider());
     }
     if social && (backend::chat_protocol(app) == "matrix" || !backend::real_chat(app)) && !m.pending && !m.system {
-        v.push(if m.pinned { item("msg:unpin", "Unpin message") } else { item("msg:pin", "Pin message") });
+        v.push(icon(if m.pinned { item("msg:unpin", "Unpin message") } else { item("msg:pin", "Pin message") }, "pin"));
     }
     if !m.text.is_empty() {
-        v.push(item("msg:copy", "Copy text"));
+        v.push(icon(item("msg:copy", "Copy text"), "copy"));
     }
     if social && backend::real_chat(app) && !m.pending {
-        v.push(item("msg:link", "Copy message link"));
+        v.push(icon(item("msg:link", "Copy message link"), "link"));
     }
     if !m.pending && !m.system {
-        v.push(item("msg:copy-id", "Copy message ID"));
+        v.push(icon(item("msg:copy-id", "Copy message ID"), "hash"));
     }
     if !m.media_kind.is_empty() {
         v.push(divider());
-        v.push(item("msg:open", if m.media_kind == "image" || m.media_kind == "sticker" { "Open" } else { "Play" }));
+        let picture = m.media_kind == "image" || m.media_kind == "sticker";
+        v.push(icon(item("msg:open", if picture { "Open" } else { "Play" }), if picture { "eye" } else { "play" }));
         if m.media_kind == "image" || m.media_kind == "sticker" {
-            v.push(item("msg:copy-media", "Copy image"));
+            v.push(icon(item("msg:copy-media", "Copy image"), "copy"));
         }
-        v.push(item("msg:save", "Save as…"));
+        v.push(icon(item("msg:save", "Save as…"), "download"));
     }
     if m.own && social && backend::real_chat(app) && !m.pending {
         v.push(divider());
-        v.push(MenuItem { danger: true, ..item("msg:delete", "Delete message") });
+        v.push(MenuItem { danger: true, ..icon(item("msg:delete", "Delete message"), "x") });
     }
     while v.last().is_some_and(|m| m.id.is_empty()) {
         v.pop();
@@ -378,22 +394,22 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
         }
         // the picture viewer
         "viewer" => {
-            items.push(item("vw:copy", "Copy picture"));
-            items.push(item("vw:save", "Save picture as…"));
+            items.push(icon(item("vw:copy", "Copy picture"), "copy"));
+            items.push(icon(item("vw:save", "Save picture as…"), "download"));
             if s.get_viewer_has_link() {
-                items.push(item("vw:link", "Copy link to message"));
+                items.push(icon(item("vw:link", "Copy link to message"), "link"));
             }
             items.push(divider());
-            items.push(item("vw:fit", "Fit to window"));
-            items.push(item("vw:actual", "Actual size"));
+            items.push(icon(item("vw:fit", "Fit to window"), "fit"));
+            items.push(icon(item("vw:actual", "Actual size"), "zoom-in"));
             items.push(divider());
-            items.push(item("vw:close", "Close"));
+            items.push(icon(item("vw:close", "Close"), "x"));
         }
         // the profile card's picture
         "user-avatar" => {
-            items.push(item("av:view", "Open picture"));
-            items.push(item("av:copy", "Copy picture"));
-            items.push(item("av:save", "Save picture as…"));
+            items.push(icon(item("av:view", "Open picture"), "eye"));
+            items.push(icon(item("av:copy", "Copy picture"), "copy"));
+            items.push(icon(item("av:save", "Save picture as…"), "download"));
         }
         "message" => {
             let mi = i.max(0) as usize;
@@ -404,16 +420,16 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             }
         }
         "mic" => {
-            items.push(MenuItem { checked: s.get_mic_muted(), ..item("mute", "Mute microphone") });
+            items.push(MenuItem { checked: s.get_mic_muted(), ..icon(item("mute", "Mute microphone"), "mic-off") });
             items.push(divider());
-            items.push(item("voice-settings", "Voice settings"));
+            items.push(icon(item("voice-settings", "Voice settings"), "settings"));
         }
         "deafen" => {
             let (deaf, muted) = (s.get_deafened(), s.get_mic_muted());
-            items.push(MenuItem { checked: deaf && muted, hint: "Click".into(), ..item(if deaf { "undeafen" } else { "deafen" }, "Deafen and mute") });
-            items.push(MenuItem { checked: deaf && !muted, hint: "Ctrl+click".into(), ..item(if deaf { "undeafen" } else { "deafen-only" }, "Deafen only") });
+            items.push(MenuItem { checked: deaf && muted, hint: "Click".into(), ..icon(item(if deaf { "undeafen" } else { "deafen" }, "Deafen and mute"), "headphones-off") });
+            items.push(MenuItem { checked: deaf && !muted, hint: "Ctrl+click".into(), ..icon(item(if deaf { "undeafen" } else { "deafen-only" }, "Deafen only"), "headphones-off") });
             items.push(divider());
-            items.push(item("voice-settings", "Voice settings"));
+            items.push(icon(item("voice-settings", "Voice settings"), "settings"));
         }
         _ => {
             let (c, t) = chats_of(app, what, i.max(0) as usize);
@@ -441,29 +457,33 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 items.extend(order.into_iter().skip_while(|m| lead && m.id.is_empty()));
                 OPEN.with(|o| *o.borrow_mut() = (what.to_string(), Vec::new(), title.clone()));
                 s.set_ctx_menu_title(title.into());
-                s.set_ctx_menu_items(model(items));
+                show_items(&s, items);
                 s.set_ctx_menu_x(x);
                 s.set_ctx_menu_y(y);
                 s.set_show_ctx_menu(true);
                 return;
             }
             title = t;
+            // a DM: the person first, then the chat, then their volume
+            if what == "dm" {
+                items.push(icon(item("profile", "Profile"), "user"));
+                items.push(divider());
+            }
             let unread = c.iter().any(|&c| is_unread(app, c));
-            items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), hint: if unread { "" } else { "nothing new" }.into(), ..Default::default() });
-            // a whole platform or everything: muting all of it is never what you want
+            items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), hint: if unread { "" } else { "nothing new" }.into(), icon: "check".into(), ..Default::default() });
+            // a whole platform or everything: muting all of it is never what you want. What is
+            // muted is the chat's notifications (the person's voice: the volume line's button)
             if what != "workspace" {
                 let muted = c.iter().all(|&c| is_muted(app, c));
                 let label = match (what, muted) {
                     ("server" | "this-server", false) => "Mute every room",
                     ("server" | "this-server", true) => "Unmute every room",
-                    (_, false) => "Mute",
-                    (_, true) => "Unmute",
+                    (_, false) => "Mute chat",
+                    (_, true) => "Unmute chat",
                 };
-                items.push(item(if muted { "unmute" } else { "mute" }, label));
+                items.push(icon(item(if muted { "unmute" } else { "mute" }, label), if muted { "bell" } else { "bell-off" }));
             }
             if what == "dm" {
-                items.push(divider());
-                items.push(item("profile", "Profile"));
                 // their volume, as in their own menu: the menu draws this line as its slider,
                 // which sets the person in AppState.user
                 if !title.is_empty() {
@@ -487,7 +507,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
     }
     OPEN.with(|o| *o.borrow_mut() = (what.to_string(), chats, title.clone()));
     s.set_ctx_menu_title(title.into());
-    s.set_ctx_menu_items(model(items));
+    show_items(&s, items);
     s.set_ctx_menu_x(x);
     s.set_ctx_menu_y(y);
     s.set_show_ctx_menu(true);
@@ -613,7 +633,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         _ if id.starts_with("pres:") => {
             s.set_presence_state(id[5..].into());
             features::privacy_changed(ui);
-            s.set_ctx_menu_items(model(me_items(app, ui)));
+            show_items(&s, me_items(app, ui));
             // the menu stays: the app behind it (a snapshot in xray style) shows the change now
             crate::backdrop::request(ui);
         }
@@ -650,7 +670,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         }
         "acc-all" => {
             features::toggle_account(app, ui, "");
-            s.set_ctx_menu_items(model(account_items(app)));
+            show_items(&s, account_items(app));
             crate::backdrop::request(ui);
         }
         _ if id.starts_with("copy:") => {
@@ -663,7 +683,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             if let Some(a) = id[4..].parse::<usize>().ok().and_then(|i| app.prof().accounts.get(i)) {
                 let h = a.handle.to_string();
                 features::toggle_account(app, ui, &h);
-                s.set_ctx_menu_items(model(account_items(app)));
+                show_items(&s, account_items(app));
                 crate::backdrop::request(ui);
             }
         }
@@ -778,3 +798,4 @@ fn refresh_after(app: &mut App, ui: &AppWindow) {
     features::refresh_dms(app, ui);
     features::refresh_home(app, ui);
 }
+

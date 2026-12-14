@@ -875,6 +875,36 @@ export component ContextMenu inherits Glass {
     width: AppState.ctx-menu-w > 0 ? AppState.ctx-menu-w : 236px;
     height: cl.preferred-height;
     radius: Theme.r-md;
+    // the icons a line can have (MenuItem.icon); "none" and the rest: nothing, its room kept
+    property <image> no-icon;
+    pure function icon-of(n: string) -> image {
+        n == "user" ? Icons.user
+            : n == "check" ? Icons.check
+            : n == "bell" ? Icons.bell
+            : n == "bell-off" ? Icons.bell-off
+            : n == "at" ? Icons.at
+            : n == "smile" ? Icons.smile
+            : n == "edit" ? Icons.edit
+            : n == "reply" ? Icons.reply
+            : n == "forward" ? Icons.forward
+            : n == "thread" ? Icons.thread
+            : n == "pin" ? Icons.pin
+            : n == "copy" ? Icons.copy
+            : n == "link" ? Icons.link
+            : n == "hash" ? Icons.hash
+            : n == "eye" ? Icons.eye
+            : n == "play" ? Icons.play
+            : n == "download" ? Icons.download
+            : n == "x" ? Icons.x
+            : n == "fit" ? Icons.fit
+            : n == "zoom-in" ? Icons.zoom-in
+            : n == "mic-off" ? Icons.mic-off
+            : n == "headphones-off" ? Icons.headphones-off
+            : n == "settings" ? Icons.settings
+            : n == "signal" ? Icons.signal
+            : n == "logout" ? Icons.logout
+            : root.no-icon
+    }
     TouchArea { }
     cl := VerticalLayout {
         padding: 5px;
@@ -901,6 +931,13 @@ export component ContextMenu inherits Glass {
                     padding-left: 8px;
                     padding-right: 8px;
                     spacing: 8px;
+                    if item.icon != "": Image {
+                        source: root.icon-of(item.icon);
+                        width: 15px;
+                        height: 15px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: item.danger ? Theme.danger : Theme.text-muted;
+                    }
                     Text {
                         text: item.label;
                         color: item.danger ? Theme.danger : Theme.text;

@@ -475,6 +475,7 @@ export struct MenuItem {
     danger: bool,
     keep: bool,           // picking it leaves the menu open (a toggle in a list)
     copy: string,         // a copy button on the row copies this (an account's address)
+    icon: string,         // an icon left of the label, by name (ContextMenu's icon-of); "none": its room only
 }
 
 // One of someone's linked accounts (their profile's Connections): which platform (matrix,
