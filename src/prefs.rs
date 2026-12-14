@@ -178,6 +178,9 @@ pub struct Prefs {
     pub status_msg: String,
     pub private_receipts: bool,
     pub send_typing: bool,
+    /// Discord: sending, replies, reactions, edits and deletes from Zeux (low-risk mode).
+    /// Off until the user turns it on, after the read-only trial (docs/PLAN.md §7.3, Gate B).
+    pub discord_writing: bool,
     /// Voice: push-to-talk and its key (a Windows virtual-key code), voice detection,
     /// RNNoise, and the devices ("" for the system's default). Only on this machine.
     pub voice_ptt: bool,
@@ -242,6 +245,7 @@ impl Default for Prefs {
             status_msg: String::new(),
             private_receipts: false,
             send_typing: true,
+            discord_writing: false,
             voice_ptt: false,
             voice_ptt_key: 5,
             voice_sensitivity: 0.42,
@@ -381,6 +385,7 @@ impl Prefs {
                 put("status_msg", self.status_msg.clone());
                 put("private_receipts", self.private_receipts.to_string());
                 put("send_typing", self.send_typing.to_string());
+                put("discord_writing", self.discord_writing.to_string());
                 put("voice_ptt", self.voice_ptt.to_string());
                 put("voice_ptt_key", self.voice_ptt_key.to_string());
                 put("voice_sensitivity", self.voice_sensitivity.to_string());
@@ -601,6 +606,7 @@ impl Prefs {
                 "status_msg" => self.status_msg = v.clone(),
                 "private_receipts" => self.private_receipts = b,
                 "send_typing" => self.send_typing = b,
+                "discord_writing" => self.discord_writing = b,
                 "voice_ptt" => self.voice_ptt = b,
                 "voice_ptt_key" => {
                     if let Ok(x) = v.parse::<u32>() {

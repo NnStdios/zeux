@@ -165,6 +165,9 @@ impl Rest {
             }
             if let Some(b) = body {
                 req = req.body(serde_json::to_vec(b).unwrap_or_default());
+            } else if matches!(method, wreq::Method::POST | wreq::Method::PUT | wreq::Method::PATCH) {
+                // Chromium sends `content-length: 0` for a fetch without a body (typing, reactions)
+                req = req.header("content-length", "0").body(Vec::new());
             }
             let resp = match req.send().await {
                 Ok(r) => r,

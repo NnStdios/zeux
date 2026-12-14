@@ -4,12 +4,17 @@
 //! Only what the user does starts a request: opening a channel loads its latest 50 messages
 //! (`GET /channels/{id}/messages?limit=50`) and marks it read while it's on screen; scrolling
 //! up loads older ones; "Mark as read" acks. No history for channels that aren't opened, no
-//! member scraping, op 37 only for the channel on screen. Writing (sending, reactions, edits)
-//! comes after Gate B.
+//! member scraping, op 37 only for the channel on screen.
+//!
+//! Writing (Phase 4) only when the user has turned it on (Settings → Write to Discord, after
+//! the read-only trial) and only what they do: sending with a nonce, replies, edits, deletes,
+//! reactions, typing while they type, files through the attachments upload flow. Everything
+//! is checked here first (permissions, Discord's limits) so a request Discord would refuse
+//! doesn't go out.
 
 use crate::cdn;
 use crate::gateway::{ConnectError, Ended, Gateway, Incoming, after_close, subscribe};
-use crate::model::{self, READ_MESSAGE_HISTORY, State, Timeline, days_since_epoch};
+use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, READ_MESSAGE_HISTORY, SEND_MESSAGES, State, Timeline, days_since_epoch};
 use crate::profile::ORIGIN;
 use crate::rest::{Rest, RestError, jitter_ms};
 use crate::safety::SafetyLog;
@@ -31,7 +36,18 @@ enum Done {
     Messages { channel: String, older: bool, result: Result<Value, RestError> },
     /// An ack or another call whose answer only matters if it stopped the account.
     Other(Result<Value, RestError>),
+    /// A message we sent (`nonce`: its copy on screen meanwhile).
+    Sent { channel: String, nonce: String, result: Result<Value, RestError> },
+    /// A write whose failure the user should hear about (`what`: "edit", "delete", ...).
+    Wrote { what: &'static str, result: Result<Value, RestError> },
 }
+
+/// Discord's limit for a message's text without Nitro.
+const MAX_TEXT: usize = 2000;
+/// The upload limit without Nitro (bigger files: the Discord app).
+const MAX_FILE: u64 = 10 * 1024 * 1024;
+/// How often the client repeats "typing" while you type.
+const TYPING_EVERY: Duration = Duration::from_millis(9_500);
 
 struct Online {
     ctx: Ctx,
@@ -53,6 +69,8 @@ struct Online {
     /// Who is typing in the open channel, until when.
     typing: HashMap<String, Instant>,
     fetches: Arc<Semaphore>,
+    /// Our last "typing" (channel, when), so it goes out once every ~10 s at most.
+    typed: Option<(String, Instant)>,
 }
 
 /// How long a connection must last before its reconnect counter starts over.
@@ -87,6 +105,7 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
         ack_at: None,
         typing: HashMap::new(),
         fetches: Arc::new(Semaphore::new(4)),
+        typed: None,
     };
     let mut failures = 0u32;
     let mut resume = false;
@@ -246,7 +265,7 @@ impl Online {
                     Some(c) => if !self.command(c).await { return None },
                 },
                 Some(d) = done.recv() => {
-                    if let Some(why) = self.finished(d) {
+                    if let Some(why) = self.finished(d).await {
                         return Some(Ended::Stop(why));
                     }
                 }
@@ -491,10 +510,28 @@ impl Online {
     }
 
     /// A REST call came back. Some: the account must stop (why).
-    fn finished(&mut self, d: Done) -> Option<String> {
+    async fn finished(&mut self, d: Done) -> Option<String> {
         match d {
-            Done::Other(Err(RestError::Stop(why))) => Some(why),
-            Done::Other(_) => None,
+            Done::Other(Err(RestError::Stop(why))) | Done::Wrote { result: Err(RestError::Stop(why)), .. } | Done::Sent { result: Err(RestError::Stop(why)), .. } => Some(why),
+            Done::Other(_) | Done::Wrote { result: Ok(_), .. } => None,
+            Done::Wrote { what, result: Err(e) } => {
+                self.ctx.notice(&format!("Couldn't {what} on Discord: {e}"));
+                None
+            }
+            Done::Sent { result: Ok(v), .. } => {
+                // Discord's copy, in case the gateway's is late
+                if v.get("id").is_some() {
+                    self.dispatch("MESSAGE_CREATE", v).await;
+                }
+                None
+            }
+            Done::Sent { channel, nonce, result: Err(e) } => {
+                if self.st.as_mut().is_some_and(|st| st.failed(&channel, &nonce)) && self.open.as_deref() == Some(channel.as_str()) {
+                    self.send_timeline(&channel);
+                }
+                self.ctx.notice(&format!("Discord didn't take the message: {e}"));
+                None
+            }
             Done::Messages { channel, older, result } => {
                 if self.loading.as_deref() == Some(channel.as_str()) {
                     self.loading = None;
@@ -612,15 +649,13 @@ impl Online {
             AccountCommand::Preview { url } => self.ctx.send(Event::Preview { account: self.ctx.id.clone(), url, preview: None }),
             AccountCommand::Pins { room } => self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room, messages: Vec::new(), loading: false }),
             AccountCommand::Threads { room } => self.ctx.send(Event::Threads { account: self.ctx.id.clone(), room, messages: Vec::new(), loading: false }),
-            // typing goes with sending (Phase 4): nothing goes out yet
-            AccountCommand::Typing { .. } => {}
-            AccountCommand::Send { .. }
-            | AccountCommand::SendFile { .. }
-            | AccountCommand::React { .. }
-            | AccountCommand::Edit { .. }
-            | AccountCommand::Redact { .. }
-            | AccountCommand::Forward { .. }
-            | AccountCommand::Pin { .. } => self.ctx.notice("Zeux only reads Discord for now (low-risk mode, the read-only trial). Write in the Discord app."),
+            AccountCommand::Typing { room, typing } => self.typing_now(&room, typing),
+            AccountCommand::Send { room, text, reply_to } => self.send_text(&room, &text, reply_to.as_deref()),
+            AccountCommand::SendFile { room, path, reply_to } => self.send_file(&room, &path, reply_to.as_deref()),
+            AccountCommand::React { room, event, key } => self.react(&room, &event, &key),
+            AccountCommand::Edit { room, event, text } => self.edit(&room, &event, &text),
+            AccountCommand::Redact { room, event } => self.delete(&room, &event),
+            AccountCommand::Forward { .. } | AccountCommand::Pin { .. } => self.ctx.notice("Forwarding and pinning open in Discord for now (low-risk mode)."),
             AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. } => self.ctx.notice("New conversations and invites open in Discord (low-risk mode)."),
             AccountCommand::Mute { .. } | AccountCommand::Notify { .. } => self.ctx.notice("Change notifications in the Discord app for now (low-risk mode)."),
             _ => {}
@@ -682,6 +717,376 @@ impl Online {
     }
 }
 
+/// Writing (Phase 4).
+impl Online {
+    /// Writing is on (Settings) and the account is up. Else tells the user why not.
+    fn may_write(&self) -> bool {
+        if !crate::writing() {
+            self.ctx.notice("Zeux only reads Discord until you turn on Settings → Accounts → Write to Discord (after a few days of reading without trouble). Write in the Discord app meanwhile.");
+            return false;
+        }
+        if self.st.is_none() {
+            self.ctx.notice("Discord isn't connected yet");
+            return false;
+        }
+        true
+    }
+
+    /// We may send in the channel (`also`: another permission that's needed).
+    fn can_send(&self, room: &str, also: u64) -> bool {
+        let Some(st) = &self.st else { return false };
+        if let Some((_, c)) = st.chan(room) {
+            if c.is_voice() || matches!(c.kind, model::GUILD_FORUM | model::GUILD_MEDIA | model::GUILD_CATEGORY) {
+                self.ctx.notice("Send to this channel in the Discord app");
+                return false;
+            }
+        } else if st.dm(room).is_none() {
+            return false;
+        }
+        let need = SEND_MESSAGES | also;
+        if st.perms(room) & need != need {
+            self.ctx.notice("You can't send that in this channel");
+            return false;
+        }
+        true
+    }
+
+    /// A message we can act on: Discord's, not our copy still sending.
+    fn sent_msg(&self, room: &str, event: &str) -> Option<&model::Msg> {
+        let m = self.st.as_ref()?.msg(room, event)?;
+        if m.info.pending || m.info.failed {
+            self.ctx.notice("That message isn't on Discord yet");
+            return None;
+        }
+        Some(m)
+    }
+
+    fn typing_now(&mut self, room: &str, typing: bool) {
+        // Discord has no "stopped typing": it ends by itself or with the message
+        if !typing || !crate::writing() || !zeux_core::presence().typing || self.st.is_none() {
+            return;
+        }
+        if self.typed.as_ref().is_some_and(|(r, at)| r == room && at.elapsed() < TYPING_EVERY) {
+            return;
+        }
+        let st = self.st.as_ref().unwrap();
+        let ok = match st.chan(room) {
+            Some((_, c)) => !c.is_voice() && st.perms(room) & SEND_MESSAGES != 0,
+            None => st.dm(room).is_some(),
+        };
+        if !ok {
+            return;
+        }
+        self.typed = Some((room.to_string(), Instant::now()));
+        let (path, referer, tx) = (format!("/channels/{room}/typing"), self.referer(room), self.done_tx.clone());
+        self.spawn_rest(|rest| {
+            tokio::spawn(async move {
+                let _ = tx.send(Done::Other(rest.send(wreq::Method::POST, &path, None, &referer).await));
+            })
+        });
+    }
+
+    fn send_text(&mut self, room: &str, text: &str, reply_to: Option<&str>) {
+        let text = text.trim_end();
+        if text.trim().is_empty() || !self.may_write() || !self.can_send(room, 0) {
+            return;
+        }
+        if text.chars().count() > MAX_TEXT {
+            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
+            return;
+        }
+        let reply = match reply_to {
+            Some(r) => match self.sent_msg(room, r) {
+                Some(_) => Some(r.to_string()),
+                None => return,
+            },
+            None => None,
+        };
+        let nonce = nonce();
+        let mut body = json!({"mobile_network_type": "unknown", "content": text, "nonce": nonce, "tts": false});
+        if let Some(r) = &reply {
+            body["message_reference"] = self.reference(room, r);
+        }
+        body["flags"] = json!(0);
+        self.post_message(room, nonce, text, "", reply.as_deref(), body, None);
+    }
+
+    /// What a reply points at, as the client sends it.
+    fn reference(&self, room: &str, msg: &str) -> Value {
+        match self.st.as_ref().and_then(|s| s.guild_of(room)) {
+            Some(g) => json!({"guild_id": g.id, "channel_id": room, "message_id": msg}),
+            None => json!({"channel_id": room, "message_id": msg}),
+        }
+    }
+
+    /// Shows our copy, then sends (after the upload, if there's a file).
+    #[allow(clippy::too_many_arguments)]
+    fn post_message(&mut self, room: &str, nonce: String, text: &str, file: &str, reply: Option<&str>, body: Value, upload: Option<Upload>) {
+        let st = self.st.as_mut().unwrap();
+        if st.pending(room, &nonce, text, file, reply) && self.open.as_deref() == Some(room) {
+            self.send_timeline(room);
+        }
+        self.typed = None;
+        let (path, referer, tx, channel, log) = (format!("/channels/{room}/messages"), self.referer(room), self.done_tx.clone(), room.to_string(), self.log.clone());
+        self.spawn_rest(|rest| {
+            tokio::spawn(async move {
+                let mut body = body;
+                if let Some(up) = upload {
+                    match upload_file(&rest, &log, &channel, &referer, &up).await {
+                        Ok(uploaded) => body["attachments"] = json!([{"id": "0", "filename": up.name, "uploaded_filename": uploaded}]),
+                        Err(e) => {
+                            let _ = tx.send(Done::Sent { channel, nonce, result: Err(e) });
+                            return;
+                        }
+                    }
+                }
+                let result = rest.post(&path, &body, &referer).await;
+                let _ = tx.send(Done::Sent { channel, nonce, result });
+            })
+        });
+    }
+
+    fn send_file(&mut self, room: &str, path: &str, reply_to: Option<&str>) {
+        if !self.may_write() || !self.can_send(room, ATTACH_FILES) {
+            return;
+        }
+        let file = std::path::Path::new(path);
+        let size = match std::fs::metadata(file) {
+            Ok(m) if m.is_file() => m.len(),
+            _ => {
+                self.ctx.notice("Couldn't read that file");
+                return;
+            }
+        };
+        if size == 0 || size > MAX_FILE {
+            self.ctx.notice(&format!("Discord takes files up to {} MB here; send bigger ones in the Discord app", MAX_FILE / 1024 / 1024));
+            return;
+        }
+        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+        let reply = match reply_to {
+            Some(r) => match self.sent_msg(room, r) {
+                Some(_) => Some(r.to_string()),
+                None => return,
+            },
+            None => None,
+        };
+        let nonce = nonce();
+        // the client's body for a message with uploaded files
+        let mut body = json!({"mobile_network_type": "unknown", "content": "", "nonce": nonce, "channel_id": room, "type": 0, "sticker_ids": []});
+        if let Some(r) = &reply {
+            body["message_reference"] = self.reference(room, r);
+        }
+        let up = Upload { path: path.to_string(), name: name.clone(), size };
+        self.post_message(room, nonce, "", &name, reply.as_deref(), body, Some(up));
+    }
+
+    fn edit(&mut self, room: &str, event: &str, text: &str) {
+        let text = text.trim_end();
+        if !self.may_write() {
+            return;
+        }
+        let Some(m) = self.sent_msg(room, event) else { return };
+        if !m.info.own {
+            return;
+        }
+        if text.trim().is_empty() && m.attach.is_none() {
+            self.ctx.notice("An empty message can't be saved; delete it instead");
+            return;
+        }
+        if text.chars().count() > MAX_TEXT {
+            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
+            return;
+        }
+        if m.info.text == text {
+            return;
+        }
+        if m.tags {
+            self.ctx.notice("This message has mentions or custom emoji: edit it in the Discord app so they stay");
+            return;
+        }
+        let body = json!({"content": text});
+        let (path, referer, tx) = (format!("/channels/{room}/messages/{event}"), self.referer(room), self.done_tx.clone());
+        self.spawn_rest(|rest| {
+            tokio::spawn(async move {
+                let _ = tx.send(Done::Wrote { what: "edit the message", result: rest.send(wreq::Method::PATCH, &path, Some(&body), &referer).await });
+            })
+        });
+    }
+
+    fn delete(&mut self, room: &str, event: &str) {
+        // our copy of a message that never went: only here
+        let Some(st) = self.st.as_mut() else { return };
+        if let Some(tl) = st.timelines.get_mut(room) {
+            let before = tl.msgs.len();
+            tl.msgs.retain(|m| !(m.info.id == event && m.info.failed));
+            if tl.msgs.len() != before {
+                self.send_timeline(room);
+                return;
+            }
+        }
+        if !self.may_write() {
+            return;
+        }
+        let Some(m) = self.sent_msg(room, event) else { return };
+        let st = self.st.as_ref().unwrap();
+        if !m.info.own && st.perms(room) & MANAGE_MESSAGES == 0 {
+            self.ctx.notice("You can only delete your own messages here");
+            return;
+        }
+        let (path, referer, tx) = (format!("/channels/{room}/messages/{event}"), self.referer(room), self.done_tx.clone());
+        self.spawn_rest(|rest| {
+            tokio::spawn(async move {
+                let _ = tx.send(Done::Wrote { what: "delete the message", result: rest.send(wreq::Method::DELETE, &path, None, &referer).await });
+            })
+        });
+    }
+
+    /// Adds our reaction, or takes it back if it's there.
+    fn react(&mut self, room: &str, event: &str, key: &str) {
+        if key.is_empty() || !self.may_write() {
+            return;
+        }
+        let Some(m) = self.sent_msg(room, event) else { return };
+        let st = self.st.as_ref().unwrap();
+        let existing = m.info.reactions.iter().find(|r| r.key == key);
+        let mine = existing.is_some_and(|r| r.mine);
+        // a custom emoji goes as name:id; one Zeux hasn't seen can't be named
+        let api = if key.starts_with(':') && key.ends_with(':') && key.len() > 2 {
+            match st.emoji_ids.get(key) {
+                Some(a) => a.clone(),
+                None => {
+                    self.ctx.notice("React with that emoji in the Discord app");
+                    return;
+                }
+            }
+        } else {
+            key.to_string()
+        };
+        if !mine && existing.is_none() && st.perms(room) & ADD_REACTIONS == 0 {
+            self.ctx.notice("You can't add new reactions in this channel");
+            return;
+        }
+        if !mine && existing.is_none() && m.info.reactions.len() >= 20 {
+            self.ctx.notice("This message has as many different reactions as Discord allows");
+            return;
+        }
+        let e = percent_encode(&api);
+        let (method, path) = if mine {
+            (wreq::Method::DELETE, format!("/channels/{room}/messages/{event}/reactions/{e}/0/@me?location=Message&burst=false"))
+        } else {
+            let location = if existing.is_some() { "Message" } else { "Message%20Reaction%20Picker" };
+            (wreq::Method::PUT, format!("/channels/{room}/messages/{event}/reactions/{e}/@me?location={location}&type=0"))
+        };
+        let (referer, tx) = (self.referer(room), self.done_tx.clone());
+        self.spawn_rest(|rest| {
+            tokio::spawn(async move {
+                let _ = tx.send(Done::Wrote { what: "react", result: rest.send(method, &path, None, &referer).await });
+            })
+        });
+    }
+}
+
+/// A file to upload before its message goes.
+struct Upload {
+    path: String,
+    name: String,
+    size: u64,
+}
+
+/// The client's attachments flow: ask Discord where to put the file, put it there (Google
+/// Cloud Storage), and return the name to send the message with.
+async fn upload_file(rest: &Rest, log: &SafetyLog, channel: &str, referer: &str, up: &Upload) -> Result<String, RestError> {
+    let body = json!({"files": [{"filename": up.name, "file_size": up.size, "id": "0", "is_clip": false}]});
+    let v = rest.post(&format!("/channels/{channel}/attachments"), &body, referer).await?;
+    let a = v.pointer("/attachments/0").ok_or_else(|| RestError::Network("Discord gave no upload address".into()))?;
+    let (url, uploaded) = (a.get("upload_url").and_then(Value::as_str).unwrap_or(""), a.get("upload_filename").and_then(Value::as_str).unwrap_or(""));
+    if !upload_allowed(url) || uploaded.is_empty() {
+        return Err(RestError::Network("Discord's upload address isn't one Zeux expects".into()));
+    }
+    let bytes = tokio::fs::read(&up.path).await.map_err(|e| RestError::Network(format!("couldn't read the file: {e}")))?;
+    if bytes.len() as u64 != up.size {
+        return Err(RestError::Network("the file changed while sending".into()));
+    }
+    let p = rest.profile();
+    let resp = rest
+        .client()
+        .put(url)
+        .header("content-length", bytes.len().to_string())
+        .header("sec-ch-ua-platform", format!("\"{}\"", p.host.os))
+        .header("user-agent", p.user_agent())
+        .header("sec-ch-ua", p.sec_ch_ua())
+        .header("content-type", mime_of(&up.name))
+        .header("sec-ch-ua-mobile", "?0")
+        .header("accept", "*/*")
+        .header("origin", ORIGIN)
+        .header("sec-fetch-site", "cross-site")
+        .header("sec-fetch-mode", "cors")
+        .header("sec-fetch-dest", "empty")
+        .header("referer", format!("{ORIGIN}/"))
+        .header("accept-encoding", "gzip, deflate, br, zstd")
+        .header("accept-language", p.host.locale.clone())
+        .header("priority", "u=1, i")
+        .body(bytes)
+        .timeout(Duration::from_secs(600))
+        .send()
+        .await
+        .map_err(|e| RestError::Network(crate::rest::short_error(&e)))?;
+    let status = resp.status().as_u16();
+    log.rest("PUT", url, status, "upload");
+    if !(200..300).contains(&status) {
+        return Err(RestError::Network(format!("the upload failed (HTTP {status})")));
+    }
+    Ok(uploaded.to_string())
+}
+
+/// Only Discord's upload bucket on Google Cloud Storage gets the file.
+fn upload_allowed(url: &str) -> bool {
+    url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next()).is_some_and(|host| host == "discord-attachments-uploads-prd.storage.googleapis.com")
+}
+
+/// The type Chromium gives a file by its extension.
+fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "txt" => "text/plain",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// A nonce as the client makes one: a snowflake of now.
+fn nonce() -> String {
+    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    (now.saturating_sub(model::EPOCH_MS) << 22).to_string()
+}
+
+/// An emoji for a reaction's path (encodeURIComponent).
+fn percent_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn open_file(path: &str) -> Result<(), String> {
     #[cfg(windows)]
     let r = std::process::Command::new("explorer").arg(path).spawn();
@@ -690,4 +1095,23 @@ fn open_file(path: &str) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(path).spawn();
     r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reactions_and_uploads() {
+        assert_eq!(percent_encode("👍"), "%F0%9F%91%8D");
+        assert_eq!(percent_encode("blob:123"), "blob%3A123");
+        assert!(upload_allowed("https://discord-attachments-uploads-prd.storage.googleapis.com/abc/cat.png?upload_id=x"));
+        assert!(!upload_allowed("https://discord-attachments-uploads-prd.storage.googleapis.com.evil.example/x"));
+        assert!(!upload_allowed("http://discord-attachments-uploads-prd.storage.googleapis.com/x"));
+        assert!(!upload_allowed("https://example.com/x"));
+        assert_eq!(mime_of("Cat.PNG"), "image/png");
+        assert_eq!(mime_of("notes"), "application/octet-stream");
+        let n: u64 = nonce().parse().unwrap();
+        assert!(model::ts_of(n) > 1_700_000_000_000);
+    }
 }

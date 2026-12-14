@@ -11,11 +11,15 @@ use zeux_core::{ChannelInfo, ChannelKind, DmInfo, MediaInfo, MediaKind, MemberIn
 
 pub const CDN: &str = "https://cdn.discordapp.com";
 /// The Discord epoch (2015-01-01), in Unix milliseconds.
-const EPOCH_MS: u64 = 1_420_070_400_000;
+pub const EPOCH_MS: u64 = 1_420_070_400_000;
 
 const ADMINISTRATOR: u64 = 1 << 3;
 pub const VIEW_CHANNEL: u64 = 1 << 10;
 pub const READ_MESSAGE_HISTORY: u64 = 1 << 16;
+pub const ADD_REACTIONS: u64 = 1 << 6;
+pub const SEND_MESSAGES: u64 = 1 << 11;
+pub const MANAGE_MESSAGES: u64 = 1 << 13;
+pub const ATTACH_FILES: u64 = 1 << 15;
 
 // channel types
 pub const GUILD_TEXT: u8 = 0;
@@ -349,6 +353,9 @@ pub struct Attach {
 pub struct Msg {
     pub info: MessageInfo,
     pub attach: Option<Attach>,
+    /// Its text has mentions, channels or custom emoji (`<@id>`…) that Zeux shows written
+    /// out: an edit from Zeux would turn them into plain text.
+    pub tags: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -395,6 +402,8 @@ pub struct State {
     pub timelines: HashMap<String, Timeline>,
     /// The member list of the guild on screen.
     pub member_list: (String, Vec<ListItem>),
+    /// A custom emoji as reactions show it (":name:") → as the API names it ("name:id").
+    pub emoji_ids: HashMap<String, String>,
 }
 
 impl State {
@@ -412,6 +421,9 @@ impl State {
             }
             let member = merged.get(i).and_then(Value::as_array).and_then(|ms| ms.iter().find(|m| member_user(m) == me));
             st.guilds.push(Guild::from_json(g, &me, member));
+            for e in arr(g, "emojis") {
+                st.note_emoji(e);
+            }
         }
         for c in arr(d, "private_channels") {
             st.upsert_dm(c);
@@ -678,6 +690,60 @@ impl State {
         v.into_iter().map(|(_, d)| d).collect()
     }
 
+    fn note_emoji(&mut self, e: &Value) {
+        if let Some((k, api)) = custom_emoji(e) {
+            self.emoji_ids.insert(k, api);
+        }
+    }
+
+    /// What we just sent, shown until Discord's copy comes back with the same `nonce`
+    /// (`id` is the nonce meanwhile). false: the channel's timeline isn't loaded.
+    pub fn pending(&mut self, channel: &str, nonce: &str, text: &str, file: &str, reply_to: Option<&str>) -> bool {
+        let g = self.guild_of(channel);
+        let sender = g.and_then(|g| g.nicks.get(&self.me.id).cloned()).unwrap_or_else(|| self.me.name());
+        let reply = reply_to.and_then(|r| self.timelines.get(channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == r)));
+        let (reply_author, reply_text) = reply.map(|m| (m.info.sender.clone(), m.info.text.chars().take(140).collect())).unwrap_or_default();
+        let info = MessageInfo {
+            id: nonce.to_string(),
+            sender_id: self.me.id.clone(),
+            sender,
+            sender_avatar: self.me.avatar_url(),
+            ts_ms: ts_of(sf_str(nonce)),
+            text: text.to_string(),
+            kind: MsgKind::Text,
+            own: true,
+            pending: true,
+            reply_author,
+            reply_text,
+            file_name: file.to_string(),
+            ..Default::default()
+        };
+        let Some(tl) = self.timelines.get_mut(channel) else { return false };
+        tl.msgs.push(Msg { info, attach: None, tags: false });
+        true
+    }
+
+    /// Sending `nonce` failed: its copy stays, marked, until it's deleted.
+    pub fn failed(&mut self, channel: &str, nonce: &str) -> bool {
+        let Some(m) = self.timelines.get_mut(channel).and_then(|tl| tl.msgs.iter_mut().find(|m| m.info.id == nonce && m.info.pending)) else { return false };
+        m.info.pending = false;
+        m.info.failed = true;
+        true
+    }
+
+    /// A message of the channel's loaded timeline.
+    pub fn msg(&self, channel: &str, id: &str) -> Option<&Msg> {
+        self.timelines.get(channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == id))
+    }
+
+    /// Our permissions in a channel (all of them in DMs).
+    pub fn perms(&self, channel: &str) -> u64 {
+        match self.chan(channel) {
+            Some((g, c)) => g.permissions(&self.me.id, c),
+            None => u64::MAX,
+        }
+    }
+
     /// A message from the API or the gateway.
     pub fn message(&mut self, m: &Value) -> Msg {
         let guild = s(m, "guild_id").or_else(|| self.guild_of(&id_of(m, "channel_id")).map(|g| g.id.clone()));
@@ -704,6 +770,7 @@ impl State {
         let id = id_of(m, "id");
         let kind = m.get("type").and_then(Value::as_u64).unwrap_or(0);
         let content = m.get("content").and_then(Value::as_str).unwrap_or("");
+        let tags = ["<@", "<#", "<:", "<a:", "<t:"].iter().any(|t| content.contains(t));
         let mut text = self.render(content, g, &names);
         if text.trim().is_empty() {
             let embeds: Vec<String> = arr(m, "embeds").iter().map(|e| [s(e, "title"), s(e, "description")].into_iter().flatten().collect::<Vec<_>>().join("\n")).filter(|t| !t.is_empty()).collect();
@@ -758,6 +825,11 @@ impl State {
             }
             None => (String::new(), String::new(), None, None),
         };
+        for r in arr(m, "reactions") {
+            if let Some(e) = r.get("emoji") {
+                self.note_emoji(e);
+            }
+        }
         let me = &self.me.id;
         let info = MessageInfo {
             sender_avatar: if author.id.is_empty() { String::new() } else { author.avatar_url() },
@@ -792,7 +864,7 @@ impl State {
             thread_ts_ms: 0,
             id,
         };
-        Msg { info, attach }
+        Msg { info, attach, tags }
     }
 
     /// Message text as the client shows it: mentions, channels, custom emoji and timestamps
@@ -849,10 +921,16 @@ impl State {
                     self.read.entry(channel.clone()).or_default().mentions += 1;
                 }
                 if let Some(tl) = self.timelines.get_mut(&channel) {
+                    // our own message: it takes the place of the copy shown while it was sending
+                    if let Some(nonce) = d.get("nonce").and_then(|n| n.as_str().map(str::to_string).or_else(|| n.as_u64().map(|x| x.to_string()))) {
+                        if msg.info.own {
+                            tl.msgs.retain(|m| !(m.info.pending || m.info.failed) || m.info.id != nonce);
+                        }
+                    }
                     if !tl.msgs.iter().any(|m| m.info.id == msg.info.id) {
                         tl.msgs.push(msg);
-                        ch.timeline = Some(channel);
                     }
+                    ch.timeline = Some(channel);
                 }
                 ch.sidebar = true;
             }
@@ -900,7 +978,11 @@ impl State {
                         }
                     }
                     _ => {
-                        let key = emoji_key(d.get("emoji").unwrap_or(&Value::Null));
+                        let emoji = d.get("emoji").unwrap_or(&Value::Null);
+                        let key = emoji_key(emoji);
+                        if let Some((k, api)) = custom_emoji(emoji) {
+                            self.emoji_ids.insert(k, api);
+                        }
                         let mine = id_of(d, "user_id") == me;
                         match t {
                             "MESSAGE_REACTION_ADD" => match rs.iter_mut().find(|x| x.key == key) {
@@ -1165,6 +1247,13 @@ fn sf_str(id: &str) -> u64 {
     id.parse().unwrap_or(0)
 }
 
+/// A custom emoji: (as reactions show it, as the API names it in a reaction's path).
+fn custom_emoji(e: &Value) -> Option<(String, String)> {
+    let id = e.get("id").and_then(Value::as_str)?;
+    let name = s(e, "name")?;
+    Some((format!(":{name}:"), format!("{name}:{id}")))
+}
+
 fn emoji_key(e: &Value) -> String {
     let name = s(e, "name").unwrap_or_else(|| "?".into());
     if e.get("id").is_some_and(|i| !i.is_null()) { format!(":{name}:") } else { name }
@@ -1368,6 +1457,30 @@ mod tests {
         assert!(!st.servers()[0].channels.iter().find(|c| c.id == "110").unwrap().unread);
         st.apply("MESSAGE_DELETE", &json!({"channel_id": "110", "id": "1300000000000000000"}));
         assert!(st.timelines["110"].msgs.is_empty());
+    }
+
+    #[test]
+    fn our_messages_while_sending() {
+        let mut st = State::from_ready(&ready());
+        st.timelines.insert("110".into(), Timeline::default());
+        assert!(st.pending("110", "1300000000000000001", "hello", "", None));
+        assert!(st.timelines["110"].msgs[0].info.pending);
+        // Discord's copy, with our nonce, takes its place
+        let me = st.me.id.clone();
+        let m = json!({"id": "1300000000000000005", "channel_id": "110", "guild_id": "100", "type": 0, "content": "hello", "nonce": "1300000000000000001",
+            "author": {"id": me, "username": "tester", "avatar": null}, "edited_timestamp": null});
+        st.apply("MESSAGE_CREATE", &m);
+        let msgs = &st.timelines["110"].msgs;
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].info.id, "1300000000000000005");
+        assert!(!msgs[0].info.pending && msgs[0].info.own);
+        // a failed one stays, marked
+        st.pending("110", "1300000000000000009", "again", "", None);
+        assert!(st.failed("110", "1300000000000000009"));
+        assert!(st.timelines["110"].msgs[1].info.failed);
+        // custom emoji seen on reactions can be named for the API
+        st.apply("MESSAGE_REACTION_ADD", &json!({"channel_id": "110", "message_id": "1300000000000000005", "user_id": "202", "emoji": {"id": "77", "name": "blob"}}));
+        assert_eq!(st.emoji_ids[":blob:"], "blob:77");
     }
 
     #[test]

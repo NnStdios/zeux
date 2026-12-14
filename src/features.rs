@@ -1674,6 +1674,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.status_msg = s.get_status_msg().to_string();
     p.private_receipts = s.get_private_receipts();
     p.send_typing = s.get_send_typing();
+    p.discord_writing = s.get_discord_writing();
     p.voice_ptt = s.get_ptt();
     p.voice_ptt_key = s.get_ptt_key().clamp(1, 254) as u32;
     p.voice_sensitivity = s.get_input_sensitivity();
@@ -1760,6 +1761,7 @@ pub fn privacy_changed(ui: &AppWindow) {
         private_receipts: s.get_private_receipts(),
         typing: s.get_send_typing(),
     });
+    zeux_discord::set_writing(s.get_discord_writing());
     save_soon(ui);
 }
 
@@ -1820,6 +1822,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_private_receipts(p.private_receipts);
         s.set_send_typing(p.send_typing);
         zeux_core::set_presence(presence_of(p));
+        s.set_discord_writing(p.discord_writing);
+        zeux_discord::set_writing(p.discord_writing);
         s.set_ptt(p.voice_ptt);
         s.set_ptt_key(p.voice_ptt_key as i32);
         s.set_ptt_key_name(crate::ptt::name(p.voice_ptt_key).into());

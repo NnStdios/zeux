@@ -16,8 +16,9 @@
 //! - [`cdn`]: avatars, server icons and attachments from Discord's CDN.
 //! - [`account`]: a signed-in account at work: the gateway and the user's commands.
 //!
-//! Signing in (QR code, or a token the user pastes) and out, and reading (phases 1–3). Writing
-//! comes after the read-only trial (Gate B).
+//! Signing in (QR code, or a token the user pastes) and out, reading (phases 1–3), and
+//! writing (Phase 4), which stays off until the user turns it on in Settings after the
+//! read-only trial (Gate B): [`set_writing`].
 
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
@@ -39,6 +40,18 @@ use profile::{Build, Host, ORIGIN, Profile};
 use rest::{Rest, RestError};
 use safety::SafetyLog;
 use store::SavedUser;
+
+/// Whether the user allows writing from Zeux (Settings → Write to Discord). Off by default.
+static WRITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The user turned writing on or off (and at start, from the saved setting).
+pub fn set_writing(on: bool) {
+    WRITING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn writing() -> bool {
+    WRITING.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 pub struct DiscordConnector;
 

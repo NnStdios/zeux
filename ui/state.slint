@@ -1268,6 +1268,8 @@ export global AppState {
     in-out property <string> status-msg;
     in-out property <bool> private-receipts;
     in-out property <bool> send-typing: true;
+    // Discord: writing from Zeux (low-risk mode), off until the user turns it on
+    in-out property <bool> discord-writing: false;
     // one of them changed: every account follows, and it's saved
     callback privacy-changed();
     // the message box's text changed (typing notifications)
