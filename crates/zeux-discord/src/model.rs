@@ -383,6 +383,64 @@ pub struct Changed {
     pub typing: Option<(String, String)>,
     /// Our own account's name or picture changed.
     pub me: bool,
+    /// Links whose card (embed) came in or changed.
+    pub embeds: Vec<String>,
+}
+
+/// A link's card from the message's own embed: Discord unfurls links itself and sends what it
+/// found with the message (or in a MESSAGE_UPDATE soon after), so nothing else is asked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Embed {
+    pub site: String,
+    pub title: String,
+    pub description: String,
+    /// The picture through Discord's media proxy (`proxy_url`), and its size.
+    pub image: Option<(String, u32, u32)>,
+}
+
+/// Past this many cards kept, the oldest go (all of them: the open chat's come back as its
+/// messages are read again).
+const MAX_EMBEDS: usize = 2000;
+
+fn clip(t: &str, n: usize) -> String {
+    let t = t.trim();
+    if t.chars().count() <= n { t.to_string() } else { format!("{}…", t.chars().take(n).collect::<String>().trim_end()) }
+}
+
+/// A message's link cards, each under its own address; the one for `link` (the first link in
+/// the text, which the app asks about) also under that, when Discord wrote the address another
+/// way (youtu.be → youtube.com). Embeds a bot wrote (no address) have no card.
+pub fn embeds_of(m: &Value, link: &str) -> Vec<(String, Embed)> {
+    let mut out = Vec::new();
+    for e in arr(m, "embeds") {
+        let Some(url) = s(e, "url").filter(|u| u.starts_with("https://") || u.starts_with("http://")) else { continue };
+        let pic = ["thumbnail", "image"].iter().filter_map(|k| e.get(*k)).find_map(|i| {
+            let proxy = s(i, "proxy_url").filter(|u| crate::cdn::allowed(u))?;
+            let dim = |k| i.get(k).and_then(Value::as_u64).unwrap_or(0) as u32;
+            Some((proxy, dim("width"), dim("height")))
+        });
+        let site = e.pointer("/provider/name").and_then(Value::as_str).map(str::to_string).or_else(|| {
+            let host = url.split("://").nth(1)?.split(['/', '?', '#', ':']).next()?;
+            Some(host.trim_start_matches("www.").to_string())
+        });
+        let card = Embed {
+            site: clip(&site.unwrap_or_default(), 60),
+            title: clip(&s(e, "title").unwrap_or_default(), 200),
+            description: clip(&s(e, "description").unwrap_or_default(), 400),
+            image: pic,
+        };
+        if card.title.is_empty() && card.description.is_empty() && card.image.is_none() {
+            continue;
+        }
+        out.push((url, card));
+    }
+    if !link.is_empty() && !out.iter().any(|(u, _)| u == link) {
+        if let Some((_, first)) = out.first() {
+            let first = first.clone();
+            out.push((link.to_string(), first));
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -404,6 +462,8 @@ pub struct State {
     pub member_list: (String, Vec<ListItem>),
     /// A custom emoji as reactions show it (":name:") → as the API names it ("name:id").
     pub emoji_ids: HashMap<String, String>,
+    /// Link cards from messages read, by address.
+    pub embeds: HashMap<String, Embed>,
 }
 
 impl State {
@@ -864,7 +924,23 @@ impl State {
             thread_ts_ms: 0,
             id,
         };
+        self.note_embeds(m, &info.link);
         Msg { info, attach, tags }
+    }
+
+    /// Keeps a message's link cards; the addresses that got one.
+    pub fn note_embeds(&mut self, m: &Value, link: &str) -> Vec<String> {
+        let cards = embeds_of(m, link);
+        if self.embeds.len() + cards.len() > MAX_EMBEDS {
+            self.embeds.clear();
+        }
+        cards
+            .into_iter()
+            .map(|(url, card)| {
+                self.embeds.insert(url.clone(), card);
+                url
+            })
+            .collect()
     }
 
     /// Message text as the client shows it: mentions, channels, custom emoji and timestamps
@@ -937,12 +1013,17 @@ impl State {
             "MESSAGE_UPDATE" => {
                 let channel = id_of(d, "channel_id");
                 let id = id_of(d, "id");
-                if d.get("author").is_some() && self.timelines.get(&channel).is_some_and(|tl| tl.msgs.iter().any(|m| m.info.id == id)) {
+                let link = self.timelines.get(&channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == id)).map(|m| m.info.link.clone());
+                if d.get("author").is_some() && link.is_some() {
                     let msg = self.message(d);
+                    ch.embeds = embeds_of(d, &msg.info.link).into_iter().map(|(u, _)| u).collect();
                     if let Some(m) = self.timelines.get_mut(&channel).and_then(|tl| tl.msgs.iter_mut().find(|m| m.info.id == id)) {
                         *m = msg;
                         ch.timeline = Some(channel);
                     }
+                } else if d.get("embeds").is_some() {
+                    // only the cards Discord made for the message's links (no author, no text)
+                    ch.embeds = self.note_embeds(d, &link.unwrap_or_default());
                 }
             }
             "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => {
@@ -1481,6 +1562,37 @@ mod tests {
         // custom emoji seen on reactions can be named for the API
         st.apply("MESSAGE_REACTION_ADD", &json!({"channel_id": "110", "message_id": "1300000000000000005", "user_id": "202", "emoji": {"id": "77", "name": "blob"}}));
         assert_eq!(st.emoji_ids[":blob:"], "blob:77");
+    }
+
+    #[test]
+    fn link_cards_from_embeds() {
+        let mut st = State::from_ready(&ready());
+        st.timelines.insert("110".into(), Timeline::default());
+        // the message first, with no card yet: Discord unfurls the link a moment later
+        let m = json!({"id": "1300000000000000007", "channel_id": "110", "guild_id": "100", "type": 0, "content": "look https://youtu.be/abc",
+            "author": {"id": "202", "username": "two", "avatar": null}, "edited_timestamp": null, "embeds": []});
+        st.apply("MESSAGE_CREATE", &m);
+        assert_eq!(st.timelines["110"].msgs[0].info.link, "https://youtu.be/abc");
+        assert!(st.embeds.is_empty());
+        // the card, in a MESSAGE_UPDATE with no author; under Discord's address and the text's
+        let up = json!({"id": "1300000000000000007", "channel_id": "110", "guild_id": "100", "embeds": [{
+            "type": "video", "url": "https://www.youtube.com/watch?v=abc", "title": "A video", "description": "  About it  ",
+            "provider": {"name": "YouTube"},
+            "thumbnail": {"url": "https://i.ytimg.com/vi/abc/hq.jpg", "proxy_url": "https://images-ext-1.discordapp.net/external/x/https/i.ytimg.com/vi/abc/hq.jpg", "width": 480, "height": 360}}]});
+        let c = st.apply("MESSAGE_UPDATE", &up);
+        assert_eq!(c.embeds, ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc"]);
+        let card = &st.embeds["https://youtu.be/abc"];
+        assert_eq!((card.site.as_str(), card.title.as_str(), card.description.as_str()), ("YouTube", "A video", "About it"));
+        assert_eq!(card.image, Some(("https://images-ext-1.discordapp.net/external/x/https/i.ytimg.com/vi/abc/hq.jpg".into(), 480, 360)));
+        // the message itself is unchanged
+        assert_eq!(st.timelines["110"].msgs[0].info.text, "look https://youtu.be/abc");
+        // a picture from anywhere but Discord's proxy isn't taken; a bot's embed without an
+        // address makes no card; the site falls back to the host
+        let cards = embeds_of(&json!({"embeds": [
+            {"url": "https://example.com/a", "title": "T", "thumbnail": {"proxy_url": "https://evil.example/x.png"}},
+            {"title": "Bot", "description": "no url"}]}), "");
+        assert_eq!(cards.len(), 1);
+        assert_eq!((cards[0].1.site.as_str(), cards[0].1.image.is_none()), ("example.com", true));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use crate::rest::{Rest, RestError, jitter_ms};
 use crate::safety::SafetyLog;
 use crate::store::{self, SavedUser};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
@@ -46,6 +46,8 @@ enum Done {
 const MAX_TEXT: usize = 2000;
 /// The upload limit without Nitro (bigger files: the Discord app).
 const MAX_FILE: u64 = 10 * 1024 * 1024;
+/// A link card's picture, at most this wide or tall (the card is 532 px at most).
+const CARD_SIDE: u32 = 560;
 /// How often the client repeats "typing" while you type.
 const TYPING_EVERY: Duration = Duration::from_millis(9_500);
 
@@ -71,6 +73,9 @@ struct Online {
     fetches: Arc<Semaphore>,
     /// Our last "typing" (channel, when), so it goes out once every ~10 s at most.
     typed: Option<(String, Instant)>,
+    /// Links the app asked a card for before Discord sent one (it unfurls a link a moment
+    /// after the message): the card goes out when it comes.
+    asked: HashSet<String>,
 }
 
 /// How long a connection must last before its reconnect counter starts over.
@@ -106,6 +111,7 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
         typing: HashMap::new(),
         fetches: Arc::new(Semaphore::new(4)),
         typed: None,
+        asked: HashSet::new(),
     };
     let mut failures = 0u32;
     let mut resume = false;
@@ -351,6 +357,14 @@ impl Online {
                         self.send_members(&room);
                     }
                 }
+                for url in c.embeds {
+                    if self.asked.remove(&url) {
+                        let card = self.st.as_ref().and_then(|s| s.embeds.get(&url).cloned());
+                        if let Some(card) = card {
+                            self.send_card(url, card);
+                        }
+                    }
+                }
                 if let Some((ch, name)) = c.typing {
                     if self.open.as_deref() == Some(ch.as_str()) {
                         self.typing.insert(name, Instant::now() + Duration::from_secs(10));
@@ -382,6 +396,26 @@ impl Online {
     fn send_timeline(&self, room: &str) {
         let Some(tl) = self.st.as_ref().and_then(|s| s.timelines.get(room)) else { return };
         self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: room.to_string(), messages: tl.msgs.iter().map(|m| m.info.clone()).collect(), at_start: tl.at_start });
+    }
+
+    /// A link's card from Discord's embed, its picture through Discord's proxy at the card's
+    /// size, as the client loads it (only when the app shows the message and previews are on).
+    fn send_card(&self, url: String, card: model::Embed) {
+        let (client, p, ev, id, sem) = (self.rest.client().clone(), self.rest.profile().clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
+        tokio::spawn(async move {
+            let image = match &card.image {
+                Some((proxy, w, h)) => {
+                    let _turn = sem.acquire().await;
+                    match cdn::get(&client, &p, &cdn::thumbnail(proxy, *w, *h, CARD_SIDE)).await {
+                        Ok(bytes) => tokio::task::spawn_blocking(move || zeux_core::media::decode(&bytes, CARD_SIDE).ok()).await.unwrap_or(None),
+                        Err(_) => None,
+                    }
+                }
+                None => None,
+            };
+            let preview = zeux_core::LinkPreview { site: card.site, title: card.title, description: card.description, image };
+            ev.send(Event::Preview { account: id, url, preview: Some(preview) });
+        });
     }
 
     fn send_members(&self, room: &str) {
@@ -646,7 +680,19 @@ impl Online {
                 let url = self.st.as_ref().and_then(|s| s.timelines.get(&room)).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == event)).and_then(|m| m.attach.as_ref().map(|a| a.url.clone())).unwrap_or_default();
                 self.ctx.send(Event::StreamUrl { account: self.ctx.id.clone(), event, url, header: String::new() });
             }
-            AccountCommand::Preview { url } => self.ctx.send(Event::Preview { account: self.ctx.id.clone(), url, preview: None }),
+            AccountCommand::Preview { url } => {
+                let card = self.st.as_ref().and_then(|s| s.embeds.get(&url).cloned());
+                match card {
+                    Some(card) => self.send_card(url, card),
+                    None => {
+                        if self.asked.len() > 500 {
+                            self.asked.clear();
+                        }
+                        self.asked.insert(url.clone());
+                        self.ctx.send(Event::Preview { account: self.ctx.id.clone(), url, preview: None });
+                    }
+                }
+            }
             AccountCommand::Pins { room } => self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room, messages: Vec::new(), loading: false }),
             AccountCommand::Threads { room } => self.ctx.send(Event::Threads { account: self.ctx.id.clone(), room, messages: Vec::new(), loading: false }),
             AccountCommand::Typing { room, typing } => self.typing_now(&room, typing),

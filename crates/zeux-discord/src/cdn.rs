@@ -8,11 +8,14 @@ use std::time::Duration;
 /// Past this a download stops (a picture for the timeline, or a file to save).
 const MAX_BYTES: usize = 200 << 20;
 
-/// Discord's CDN hosts, the only ones this fetches from.
+/// Discord's CDN hosts, the only ones this fetches from: its CDN, its media proxy, and the
+/// proxy for other sites' pictures in link cards (images-ext-1, images-ext-2 …), which the
+/// client loads them through.
 pub fn allowed(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("");
-    matches!(host, "cdn.discordapp.com" | "media.discordapp.net")
+    let ext = host.strip_prefix("images-ext-").and_then(|h| h.strip_suffix(".discordapp.net")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    ext || matches!(host, "cdn.discordapp.com" | "media.discordapp.net")
 }
 
 /// A thumbnail address for an attachment's picture (the media proxy scales it, as the client
@@ -70,6 +73,10 @@ mod tests {
         assert!(!allowed("http://cdn.discordapp.com/x"));
         assert!(!allowed("https://cdn.discordapp.com.evil.example/x"));
         assert!(!allowed("https://discord.com/api/v9/users/@me"));
+        assert!(allowed("https://images-ext-1.discordapp.net/external/abc/https/i.ytimg.com/vi/x/hq.jpg"));
+        assert!(!allowed("https://images-ext-.discordapp.net/x"));
+        assert!(!allowed("https://images-ext-1x.discordapp.net/x"));
+        assert!(!allowed("https://images-ext-1.discordapp.net.evil.example/x"));
     }
 
     #[test]
