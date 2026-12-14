@@ -216,19 +216,38 @@ struct Pin {
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
 
+/// A verifier over the system's CAs, built once (none when the system has no CAs to read).
+fn web_verifier(provider: &Arc<rustls::crypto::CryptoProvider>) -> Option<Arc<rustls::client::WebPkiServerVerifier>> {
+    static ROOTS: std::sync::OnceLock<Option<Arc<rustls::RootCertStore>>> = std::sync::OnceLock::new();
+    let roots = ROOTS
+        .get_or_init(|| {
+            let mut store = rustls::RootCertStore::empty();
+            store.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            (!store.is_empty()).then(|| Arc::new(store))
+        })
+        .clone()?;
+    rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider.clone()).build().ok()
+}
+
 impl rustls::client::danger::ServerCertVerifier for Pin {
     fn verify_server_cert(
         &self,
         end_entity: &rustls_pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
-        _server_name: &rustls_pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls_pki_types::UnixTime,
+        intermediates: &[rustls_pki_types::CertificateDer<'_>],
+        server_name: &rustls_pki_types::ServerName<'_>,
+        ocsp_response: &[u8],
+        now: rustls_pki_types::UnixTime,
     ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
         let fp = hex(&Sha256::digest(end_entity.as_ref()));
         *self.seen.lock().unwrap() = fp.clone();
         if !self.expected.is_empty() && self.expected != fp {
-            return Err(rustls::Error::General("the server's certificate changed since the last connection".into()));
+            // like Mumble: a new certificate a CA vouches for (a renewal, say Let's Encrypt's every
+            // 90 days) is fine; only a self-signed one that changed is refused
+            let vouched = web_verifier(&self.provider)
+                .is_some_and(|v| v.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now).is_ok());
+            if !vouched {
+                return Err(rustls::Error::General("the server's certificate changed since the last connection".into()));
+            }
         }
         Ok(rustls::client::danger::ServerCertVerified::assertion())
     }
@@ -1101,7 +1120,8 @@ async fn session(
         Err(_) => return End::Retry("TLS: no answer".into()),
     };
     let fp = pin.seen.lock().unwrap().clone();
-    if conn.fingerprint.is_empty() && !fp.is_empty() {
+    // the first connection, or a renewed certificate that passed: remember this one
+    if conn.fingerprint != fp && !fp.is_empty() {
         conn.fingerprint = fp.clone();
         let mut a = acc.lock().unwrap();
         if let Some(s) = a.saved.servers.iter_mut().find(|s| s.key == conn.key) {
