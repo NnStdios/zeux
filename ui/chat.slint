@@ -699,15 +699,48 @@ component MessageRow inherits Rectangle {
                                         }
                                     }
                                 }
-                                if m.has-cloud-image && m.cloud-state == "ready": Rectangle {
-                                    height: m.cloud-image-h;
+                                // the picture; a video's (a dark 16:9 box without one) plays
+                                // right here, in its place, as a link's does
+                                if m.cloud-state == "ready" && (m.has-cloud-image || (m.cloud-kind == "video" && m.cloud-file != "")): cimg := Rectangle {
+                                    property <bool> video: m.cloud-kind == "video" && m.cloud-file != "";
+                                    property <bool> here: AppState.show-player && AppState.player-inline && !AppState.player-fullscreen && AppState.player-msg-id == m.id;
+                                    height: m.has-cloud-image ? m.cloud-image-h : self.width * 9 / 16;
                                     border-radius: Theme.r-sm;
+                                    background: #000000;
                                     clip: true;
-                                    Image {
+                                    if m.has-cloud-image: Image {
                                         width: parent.width;
                                         height: parent.height;
                                         source: m.cloud-image;
                                         image-fit: cover;
+                                    }
+                                    if cimg.video && !cimg.here: TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { AppState.cloud-play(root.index); }
+                                        Rectangle {
+                                            width: 60px;
+                                            height: 60px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 30px;
+                                            background: parent.has-hover ? Theme.accent : m.has-cloud-image ? #000000b8 : #ffffff24;
+                                            animate background { duration: Theme.anim; }
+                                            Image {
+                                                x: (parent.width - self.width) / 2 + 2px;
+                                                y: (parent.height - self.height) / 2;
+                                                width: 24px;
+                                                height: 24px;
+                                                source: Icons.play;
+                                                colorize: #ffffff;
+                                            }
+                                        }
+                                    }
+                                    if cimg.here: InlinePlayer {
+                                        poster: m.cloud-image;
+                                        width: parent.width;
+                                        height: parent.height;
+                                        border-radius: Theme.r-sm;
+                                        clip: true;
                                     }
                                 }
                                 HorizontalLayout {

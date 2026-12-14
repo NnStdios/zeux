@@ -937,10 +937,14 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_link(false);
     // a video of a message with a picture of it plays in the picture's place (if the user
     // wants that), a sound in its file card, always (the big player is a click away); a
-    // video link in its embed's picture
+    // video link in its embed's picture, a cloud's video in its card
     let can_inline = sound
         || (!audio
-            && row.as_ref().is_some_and(|m| (m.has_image && m.media_kind == "video") || (m.embed_video && m.media_kind.is_empty())));
+            && row.as_ref().is_some_and(|m| {
+                (m.has_image && m.media_kind == "video")
+                    || (m.embed_video && m.media_kind.is_empty())
+                    || (m.cloud_state == "ready" && m.cloud_kind == "video" && m.media_kind.is_empty())
+            }));
     st.set_player_msg_id(row.map(|m| m.id).unwrap_or_default());
     st.set_player_can_inline(can_inline);
     st.set_player_inline(can_inline && !big && (sound || st.get_player_in_chat()));
