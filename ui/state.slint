@@ -601,6 +601,8 @@ export global AppState {
     in-out property <[Member]> members;
     in-out property <int> member-count;
     in-out property <[InboxItem]> inbox;
+    /// the inbox's rows the filters leave, as indices into it, in order
+    in-out property <[int]> inbox-rows;
     /// the inbox rows the filters leave, and those only the account filter hides
     in-out property <int> inbox-shown;
     in-out property <int> inbox-held;

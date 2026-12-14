@@ -471,10 +471,10 @@ export component HomeDashboard inherits Glass {
                     }
                 }
             }
-            HorizontalLayout {
+            hrow := HorizontalLayout {
                 spacing: 22px;
                 // inbox
-                VerticalLayout {
+                ivl := VerticalLayout {
                     horizontal-stretch: 5;
                     spacing: 8px;
                     HorizontalLayout {
@@ -491,32 +491,42 @@ export component HomeDashboard inherits Glass {
                             horizontal-stretch: 1;
                         }
                     }
-                    Rectangle {
-                        height: il.preferred-height;
+                    // only the rows on screen are made (an inbox can hold hundreds), and the
+                    // same ones show other entries as it scrolls; each is 64px, 2px apart
+                    ibox := Rectangle {
+                        property <length> step: 66px;
+                        property <int> n: AppState.inbox-rows.length;
+                        // how far the view's top is below the list's
+                        property <length> top: -hfl.content-y - hrow.y - ivl.y - self.y;
+                        property <int> first: max(0, floor((self.top - 6px) / self.step) - 2);
+                        property <int> count: max(0, min(self.n - self.first, ceil(hfl.height / self.step) + 5));
+                        height: self.n == 0 ? 64px + 12px : self.n * self.step - 2px + 12px;
                         border-radius: Theme.r-lg;
                         background: Theme.glass;
                         border-width: 1px;
                         border-color: Theme.glass-border;
-                        il := VerticalLayout {
-                            padding: 6px;
-                            spacing: 2px;
-                            for it[i] in AppState.inbox: VerticalLayout {
-                                if !it.hidden: InboxRow {
-                                    item: it;
-                                    cursor: AppState.pane == "page" && AppState.page-cursor == i;
-                                    clicked => { AppState.open-inbox(i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
-                                    menu(x, y) => { AppState.inbox-menu(i, x, y); }
-                                }
-                            }
-                            if AppState.inbox-shown == 0: Text {
-                                text: AppState.inbox-held > 0 ? "Nothing new on the accounts shown (\{AppState.inbox-held} on the others)" : "Nothing new";
-                                wrap: word-wrap;
-                                color: Theme.text-faint;
-                                font-size: Theme.fs-sm;
-                                horizontal-alignment: center;
-                                height: 64px;
-                                vertical-alignment: center;
-                            }
+                        for j in ibox.count: InboxRow {
+                            property <int> k: ibox.first + j;
+                            property <int> i: AppState.inbox-rows[self.k];
+                            x: 6px;
+                            y: 6px + self.k * ibox.step;
+                            width: parent.width - 12px;
+                            item: AppState.inbox[self.i];
+                            cursor: AppState.pane == "page" && AppState.page-cursor == self.i;
+                            clicked => { AppState.open-inbox(self.i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
+                            menu(x, y) => { AppState.inbox-menu(self.i, x, y); }
+                        }
+                        if ibox.n == 0: Text {
+                            x: 6px;
+                            y: 6px;
+                            width: parent.width - 12px;
+                            height: 64px;
+                            text: AppState.inbox-held > 0 ? "Nothing new on the accounts shown (\{AppState.inbox-held} on the others)" : "Nothing new";
+                            wrap: word-wrap;
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-sm;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
                         }
                     }
                 }

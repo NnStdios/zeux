@@ -366,6 +366,7 @@ pub fn refresh_home(app: &mut App, ui: &AppWindow) {
         mock::Target::Dm(d) => p.dms.get(d).map(|d| d.account.clone()).unwrap_or_default(),
     };
     let live: Vec<LiveItem> = p.live.iter().map(|(l, t)| LiveItem { hidden: !shown(app, &l.protocol, &account_of(t)), ..l.clone() }).collect();
+    s.set_inbox_rows(model(inbox.iter().enumerate().filter(|(_, i)| !i.hidden).map(|(n, _)| n as i32).collect()));
     s.set_inbox(model(inbox));
     s.set_live(model(live));
     s.set_favorites(model(p.favorites.iter().map(|(f, _)| f.clone()).collect()));
