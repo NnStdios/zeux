@@ -1655,9 +1655,14 @@ export component ChatPanel inherits Rectangle {
                 // how far the end is, the way it goes, and whether what is left reaches past it
                 let room = left < 0px ? lowest - y : -y;
                 let past = left < 0px ? left < room : left > room;
+                // with soft ends it aims a little past the end (by what is left past it, up to
+                // four times the band's room), so it reaches the end still moving and the band
+                // takes it on from there, on the first scroll, not only on the next one
+                let beyond = min(abs(left - room), 4 * AppState.soft-ends * 1px);
+                let reach = !past || AppState.soft-ends <= 0 ? room : left < 0px ? room - beyond : room + beyond;
                 let step = !past ? left - rest
-                    : p >= 1 || abs(left) < 0.01px ? room
-                    : room * ((left - rest) / left);
+                    : p >= 1 || abs(left) < 0.01px ? reach
+                    : reach * ((left - rest) / left);
                 let dt = max(1, root.since(root.glide-last));
                 root.glide-last = AppState.now-ms();
                 root.glide-left = rest;
@@ -1665,11 +1670,15 @@ export component ChatPanel inherits Rectangle {
                 let inside = max(lowest, min(0px, raw));
                 list.content-y = inside;
                 if (AppState.soft-ends > 0 && abs(raw - inside) > 0.5px) {
-                    // a curve that overshoots (elastic, back) swung past the end: the band
-                    // takes the rest (without soft ends the end holds it and it goes on)
+                    // it reached past the end (aimed past it, or a curve that overshoots,
+                    // elastic or back, swung past it): the band takes the rest, as hard as
+                    // what was left past the end, up to a notch's worth, or at the speed it
+                    // came (without soft ends the end holds it and it goes on)
                     root.gliding = false;
                     root.glide-left = 0px;
-                    root.push((raw - inside) / 1px / dt);
+                    let v = (raw - inside) / 1px / dt;
+                    let more = past ? min(180, abs(left - room) / 1px) / 100 : 0;
+                    root.push(v < 0 ? min(v, -more) : max(v, more));
                 } else {
                     root.gliding = p < 1;
                     if (p >= 1) {

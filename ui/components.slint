@@ -1823,6 +1823,8 @@ export component SoftScroll inherits Rectangle {
     property <bool> gliding: false;
     // aimed past an end: only such a glide gives way to the band there
     property <bool> past: false;
+    // how far past the end it was aimed (what the band takes when it gets there)
+    property <length> excess: 0px;
     // soft ends: the rubber band past an end (AppState.band), drawn on top of content-y
     property <length> over: 0px;
     property <length> band-o: 0px;
@@ -1856,13 +1858,18 @@ export component SoftScroll inherits Rectangle {
             }
             return;
         }
-        // A glide is aimed at most at an end, so the curve eases into it (aimed past it, it ran
-        // into the end at speed and stopped dead). With soft ends the band takes a scroll on
-        // at an end, and a curve that overshoots (elastic, back) swinging past it.
+        // A glide is aimed at most a little past an end: far past it, it ran into the end at
+        // speed and stopped dead. With soft ends the band takes what reaches past the end, a
+        // scroll on at an end, and a curve that overshoots (elastic, back) swinging past it.
         let raw = root.content-y + root.left + d;
         let target = max(root.lowest, min(0px, raw));
         root.past = soft && raw != target;
-        root.all = target - root.content-y;
+        // with soft ends a little past it (by what is past, up to four times the band's room),
+        // so it reaches the end still moving and the band takes it on the first scroll
+        let beyond = min(abs(raw - target), 4 * AppState.soft-ends * 1px);
+        let aim = !root.past ? target : raw < target ? target - beyond : target + beyond;
+        root.excess = abs(raw - target);
+        root.all = aim - root.content-y;
         root.done = 0px;
         root.t0 = AppState.now-ms();
         root.last = root.t0;
@@ -1908,7 +1915,10 @@ export component SoftScroll inherits Rectangle {
                     root.content-y = inside;
                     root.gliding = false;
                     root.left = 0px;
-                    root.push((raw - inside) / 1px / dt);
+                    // as hard as what was past the end, up to a notch's worth, or at its speed
+                    let v = (raw - inside) / 1px / dt;
+                    let more = min(180, root.excess / 1px) / 100;
+                    root.push(v < 0 ? min(v, -more) : max(v, more));
                 } else {
                     // (no soft ends: a curve that overshoots, elastic or back, may swing past an
                     // end on the way; the ends hold it once the time is up)
