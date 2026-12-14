@@ -2516,6 +2516,9 @@ export component PlayerView inherits Rectangle {
 // A video playing in the chat, in its picture's place: the same player, with small controls
 // over it while the mouse is on it (or it's paused). Keys go to mpv once it's clicked.
 export component InlinePlayer inherits Rectangle {
+    /// the picture it plays in (the link's or the file's), kept until the first frame: a web
+    /// page takes yt-dlp a few seconds to turn into a stream
+    in property <image> poster;
     background: #000000;
     // as in the big player: DEL cycles auto, always, never
     property <bool> show-ui: AppState.player-ui-mode == 1 ? true
@@ -2560,6 +2563,13 @@ export component InlinePlayer inherits Rectangle {
             reject
         }
     }
+    if !AppState.player-has-frame && root.poster.width > 0: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.poster;
+        image-fit: cover;
+        opacity: 0.45;
+    }
     vid := Image {
         width: root.fw * root.fit;
         height: root.fh * root.fit;
@@ -2568,10 +2578,16 @@ export component InlinePlayer inherits Rectangle {
         source: AppState.player-frame;
         visible: AppState.player-has-frame;
     }
-    if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Text {
-        text: AppState.player-loading ? "Loading…" : "Buffering…";
-        color: #ffffffaa;
-        font-size: Theme.fs-sm;
+    if (AppState.player-loading || AppState.player-buffering) && AppState.player-error == "": Rectangle {
+        width: lt.preferred-width + 24px;
+        height: 30px;
+        border-radius: 15px;
+        background: #000000a0;
+        lt := Text {
+            text: !AppState.player-loading ? "Buffering…" : AppState.player-link ? "Getting the video…" : "Loading…";
+            color: #ffffffdd;
+            font-size: Theme.fs-sm;
+        }
     }
     if AppState.player-error != "": Text {
         width: parent.width - 24px;

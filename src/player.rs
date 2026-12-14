@@ -879,6 +879,11 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     ] {
         h.set(a, k, v);
     }
+    // a web page: at most 1080p unless the user's config picks (yt-dlp takes the largest,
+    // 4K AV1 at 60 fps on YouTube, which only costs time and CPU in a player this size)
+    if ytdl && h.get(a, "ytdl-format").is_empty() {
+        h.set(a, "ytdl-format", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b");
+    }
     // the volume is Zeux's, kept from file to file
     h.set(a, "volume", &st.get_player_volume().clamp(0, 150).to_string());
     h.set(a, "mute", if st.get_player_mute() { "yes" } else { "no" });

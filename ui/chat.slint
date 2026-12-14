@@ -473,6 +473,7 @@ component MessageRow inherits Rectangle {
                             }
                             // the video itself, playing here
                             if AppState.show-player && AppState.player-inline && !AppState.player-fullscreen && AppState.player-msg-id == m.id: InlinePlayer {
+                                poster: m.image;
                                 width: parent.width;
                                 height: parent.height;
                                 border-radius: Theme.r-md;
@@ -816,6 +817,7 @@ component MessageRow inherits Rectangle {
                                         }
                                     }
                                     if eimg.here: InlinePlayer {
+                                        poster: m.embed-image;
                                         width: parent.width;
                                         height: parent.height;
                                         border-radius: Theme.r-sm;
