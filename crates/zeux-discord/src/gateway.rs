@@ -406,6 +406,15 @@ mod tests {
     }
 
     #[test]
+    fn identify_in_the_clients_key_order() {
+        let p = crate::profile::Profile::new(crate::profile::Build::stable(1), crate::profile::Host::detect());
+        let text = identify("t", &p, "h").to_string();
+        assert!(text.starts_with(r#"{"op":2,"d":{"token":"t","capabilities":"#), "{text}");
+        assert!(text.contains(r#""properties":{"os":"#), "{text}");
+        assert!(text.ends_with(r#""presence":{"status":"unknown","since":0,"activities":[],"afk":false},"compress":false,"client_state":{"guild_versions":{}}}}"#), "{text}");
+    }
+
+    #[test]
     fn inflates_a_shared_stream() {
         let big = format!("{{\"op\":0,\"t\":\"READY\",\"s\":1,\"d\":{{\"x\":\"{}\"}}}}", "a".repeat(300_000));
         let parts = stream(&["{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}", &big, "{\"op\":11}"]);

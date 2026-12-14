@@ -9,7 +9,8 @@ license = "MIT OR Apache-2.0"
 zeux-core = { path = "../zeux-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1"
+# preserve_order: request bodies and gateway payloads keep the official client's key order
+serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 # What the official client reports about the machine; all already in the tree.
