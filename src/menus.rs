@@ -316,6 +316,12 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if !m.text.is_empty() {
         v.push(icon(item("msg:copy", "Copy text"), "copy"));
     }
+    // the links in it: one line each (the site beside it when there are several)
+    let links = links_in(&m.text);
+    for (i, l) in links.iter().enumerate() {
+        let hint = if links.len() > 1 { site_of(l) } else { String::new() };
+        v.push(MenuItem { hint: hint.into(), ..icon(item(&format!("msg:copy-link:{i}"), "Copy link"), "link") });
+    }
     if social && backend::real_chat(app) && !m.pending {
         v.push(icon(item("msg:link", "Copy message link"), "link"));
     }
@@ -691,6 +697,35 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
     }
 }
 
+/// The links in a message's text, each once, at most five.
+fn links_in(text: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut rest = text;
+    while v.len() < 5 {
+        let Some(at) = [rest.find("https://"), rest.find("http://")].into_iter().flatten().min() else { break };
+        rest = &rest[at..];
+        // (that word only: first_link takes an https link anywhere before an http one)
+        let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
+        match zeux_core::first_link(word) {
+            Some(l) => {
+                rest = &rest[l.len()..];
+                if !v.contains(&l) {
+                    v.push(l);
+                }
+            }
+            // (an address without a site: past its scheme)
+            None => rest = &rest[4..],
+        }
+    }
+    v
+}
+
+/// A link's site, for telling several apart: `youtube.com`.
+fn site_of(url: &str) -> String {
+    let host = url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
+    host.trim_start_matches("www.").to_string()
+}
+
 fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
     let s = st(ui);
     let mi = OPEN_MSG.with(|o| o.get());
@@ -718,6 +753,11 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
         "forward" => crate::forward::open(app, ui, mi),
         "thread" => crate::threads::open(app, ui, mi),
         "copy-id" => features::copy_text(ui, &m.id),
+        _ if what.starts_with("copy-link:") => {
+            if let Some(l) = what[10..].parse::<usize>().ok().and_then(|i| links_in(&m.text).into_iter().nth(i)) {
+                features::copy_text(ui, &l);
+            }
+        }
         _ => {}
     }
 }
@@ -799,3 +839,15 @@ fn refresh_after(app: &mut App, ui: &AppWindow) {
     features::refresh_home(app, ui);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_in_a_message() {
+        let t = "see https://youtube.com/watch?v=1, and (http://www.example.org/a) or https://youtube.com/watch?v=1 again; not http://x";
+        assert_eq!(links_in(t), vec!["https://youtube.com/watch?v=1", "http://www.example.org/a"]);
+        assert_eq!(site_of("http://www.example.org/a"), "example.org");
+        assert!(links_in("no links here").is_empty());
+    }
+}
