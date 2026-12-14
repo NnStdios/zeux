@@ -476,7 +476,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 items.push(divider());
             }
             let unread = c.iter().any(|&c| is_unread(app, c));
-            items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), hint: if unread { "" } else { "nothing new" }.into(), icon: "check".into(), ..Default::default() });
+            items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), icon: "check".into(), ..Default::default() });
             // a whole platform or everything: muting all of it is never what you want. What is
             // muted is the chat's notifications (the person's voice: the volume line's button)
             if what != "workspace" {

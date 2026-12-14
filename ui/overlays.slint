@@ -505,7 +505,7 @@ export component UserProfileCard inherits Glass {
     popup: true;
     hole-key: "user";
     covers-app: true;
-    width: 640px;
+    width: 720px;
     height: pl.preferred-height;
     radius: Theme.r-lg + 6px;
     clip: true;
@@ -522,7 +522,7 @@ export component UserProfileCard inherits Glass {
     pl := VerticalLayout {
         // banner
         Rectangle {
-            height: 150px;
+            height: 170px;
             background: @linear-gradient(180deg, root.tone 0%, root.tone.darker(0.18) 100%);
             IconButton {
                 x: parent.width - self.width - 10px;
@@ -633,7 +633,7 @@ export component UserProfileCard inherits Glass {
             }
             // the tab's content, at least as tall as About so the card doesn't jump
             VerticalLayout {
-                min-height: 230px;
+                min-height: 270px;
                 spacing: 14px;
                 alignment: start;
                 if root.tab == 0 && root.u.about != "": Rectangle {
@@ -872,7 +872,7 @@ export component ContextMenu inherits Glass {
     // (over the picture viewer it is a plain popover: app.slint's ctx-covers)
     covers-app: !AppState.show-image;
     // your bar's menus are as wide as the bar
-    width: AppState.ctx-menu-w > 0 ? AppState.ctx-menu-w : 236px;
+    width: AppState.ctx-menu-w > 0 ? AppState.ctx-menu-w : 264px;
     height: cl.preferred-height;
     radius: Theme.r-md;
     // the icons a line can have (MenuItem.icon); "none" and the rest: nothing, its room kept
