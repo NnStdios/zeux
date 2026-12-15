@@ -792,7 +792,8 @@ export component UserMenu inherits Glass {
     popup: true;
     hole-key: "user-menu";
     covers-app: true;
-    width: 230px;
+    // as wide as the name and its lines need
+    width: clamp(ml.preferred-width, 200px, min(400px, Theme.win-w - 16px));
     height: ml.preferred-height;
     radius: Theme.r-md;
     TouchArea { }
@@ -828,6 +829,7 @@ export component UserMenu inherits Glass {
             background: mta.has-hover ? Theme.hover-strong : transparent;
             HorizontalLayout {
                 padding-left: 8px;
+                padding-right: 12px;
                 spacing: 10px;
                 Image {
                     source: item.icon;
@@ -871,8 +873,9 @@ export component ContextMenu inherits Glass {
     hole-key: "ctx-menu";
     // (over the picture viewer it is a plain popover: app.slint's ctx-covers)
     covers-app: !AppState.show-image;
+    // as wide as its lines need (a long one is cut off past 440px);
     // your bar's menus are as wide as the bar
-    width: AppState.ctx-menu-w > 0 ? AppState.ctx-menu-w : 264px;
+    width: AppState.ctx-menu-w > 0 ? AppState.ctx-menu-w : clamp(cl.preferred-width, 170px, min(440px, Theme.win-w - 16px));
     height: cl.preferred-height;
     radius: Theme.r-md;
     // the icons a line can have (MenuItem.icon); "none" and the rest: nothing, its room kept
@@ -909,16 +912,18 @@ export component ContextMenu inherits Glass {
     cl := VerticalLayout {
         padding: 5px;
         spacing: 1px;
-        if AppState.ctx-menu-title != "": Text {
-            text: AppState.ctx-menu-title;
-            color: Theme.text-faint;
-            font-size: Theme.fs-xs;
-            font-weight: 650;
-            overflow: elide;
+        if AppState.ctx-menu-title != "": HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
             height: 26px;
-            vertical-alignment: center;
-            x: 8px;
-            width: parent.width - 16px;
+            Text {
+                text: AppState.ctx-menu-title;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                font-weight: 650;
+                overflow: elide;
+                vertical-alignment: center;
+            }
         }
         for item in AppState.ctx-menu-items: VerticalLayout {
             if item.label == "": Divider { }
