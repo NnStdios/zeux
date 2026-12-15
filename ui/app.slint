@@ -2,7 +2,7 @@
 import { Theme, Caret, CaretFx, CaretParticle } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState } from "state.slint";
-import { Aurora, XrayFrame, Scrim, SearchField, IslandRing } from "components.slint";
+import { Aurora, XrayFrame, Scrim, SearchField, IslandRing, Avatar } from "components.slint";
 import { TitleBar, Rail, ProfileMenu } from "shell.slint";
 import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
 import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
@@ -625,6 +625,56 @@ export component AppWindow inherits Window {
                     text: AppState.rail-tip-sub;
                     color: Theme.text-faint;
                     font-size: Theme.fs-xs;
+                }
+                // who is in voice there
+                if AppState.rail-tip-voice-count > 0: Rectangle { height: 5px; }
+                if AppState.rail-tip-voice-count > 0: HorizontalLayout {
+                    spacing: 5px;
+                    Image {
+                        source: Icons.signal;
+                        width: 12px;
+                        height: 12px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.success;
+                    }
+                    Text {
+                        text: "In voice · \{AppState.rail-tip-voice-count}";
+                        color: Theme.success;
+                        font-size: Theme.fs-xs;
+                        font-weight: 650;
+                    }
+                }
+                if AppState.rail-tip-voice-count > 0: VerticalLayout {
+                    padding-top: 3px;
+                    spacing: 3px;
+                    for u in AppState.rail-tip-voice: HorizontalLayout {
+                        spacing: 7px;
+                        Avatar {
+                            size: 18px;
+                            initials: u.initials;
+                            tone: u.color;
+                        }
+                        Text {
+                            text: u.name;
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 220px;
+                        }
+                        if u.muted || u.deafened: Image {
+                            source: u.deafened ? Icons.headphones-off : Icons.mic-off;
+                            width: 11px;
+                            height: 11px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: Theme.text-faint;
+                        }
+                    }
+                    if AppState.rail-tip-voice-count > AppState.rail-tip-voice.length: Text {
+                        text: "and \{AppState.rail-tip-voice-count - AppState.rail-tip-voice.length} more";
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                    }
                 }
             }
         }

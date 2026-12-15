@@ -286,6 +286,8 @@ pub fn refresh_rail(app: &mut App, ui: &AppWindow) {
                     unread: ms.iter().any(|m| m.unread),
                     mentions: ms.iter().map(|m| m.mentions).sum(),
                     live: ms.iter().any(|m| m.live),
+                    voice_count: ms.iter().map(|m| m.voice_count).sum(),
+                    voice: model(ms.iter().flat_map(|m| m.voice.iter()).take(8).collect()),
                     muted: !ms.is_empty() && ms.iter().all(|m| m.muted),
                     ..Default::default()
                 });

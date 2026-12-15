@@ -265,6 +265,7 @@ component WorkspaceButton inherits Rectangle {
                 AppState.rail-tip = ws.kind == "home" ? "Home" : ws.name;
                 AppState.rail-tip-sub = ws.kind == "home" ? "Every platform and account"
                     : root.selected ? "Shown · click to stop filtering" : "Click to show only " + ws.name;
+                AppState.rail-tip-voice-count = 0;
                 AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
             } else if (AppState.rail-tip == (ws.kind == "home" ? "Home" : ws.name)) {
                 AppState.rail-tip = "";
@@ -309,6 +310,7 @@ component RailDm inherits Rectangle {
             if (self.has-hover) {
                 AppState.rail-tip = dm.name;
                 AppState.rail-tip-sub = dm.preview != "" ? dm.preview : "Direct message · " + dm.account;
+                AppState.rail-tip-voice-count = 0;
                 AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
             } else if (AppState.rail-tip == dm.name) {
                 AppState.rail-tip = "";
@@ -496,6 +498,8 @@ component ServerButton inherits Rectangle {
             if (self.has-hover && AppState.rail-drag < 0) {
                 AppState.rail-tip = server.name;
                 AppState.rail-tip-sub = server.folder ? (server.minis.length == 1 ? "1 server" : "Folder") : Theme.proto-name(server.protocol) + " · " + server.account;
+                AppState.rail-tip-voice = server.voice;
+                AppState.rail-tip-voice-count = server.voice-count;
                 AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
             } else if (AppState.rail-tip == server.name) {
                 AppState.rail-tip = "";
@@ -700,6 +704,7 @@ export component Rail inherits Glass {
                                     if (self.has-hover) {
                                         AppState.rail-tip = "Add an account";
                                         AppState.rail-tip-sub = "Matrix or Mumble";
+                                        AppState.rail-tip-voice-count = 0;
                                         AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
                                     } else if (AppState.rail-tip == "Add an account") {
                                         AppState.rail-tip = "";

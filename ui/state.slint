@@ -44,6 +44,17 @@ export struct MiniIcon {
     color: color,
 }
 
+export struct VoiceUser {
+    name: string,
+    initials: string,
+    color: color,
+    talking: bool,
+    muted: bool,
+    deafened: bool,
+    streaming: bool,
+    is-me: bool,
+}
+
 export struct Server {
     id: string,
     name: string,
@@ -58,6 +69,9 @@ export struct Server {
     mentions: int,
     muted: bool,          // every room in it is muted
     live: bool,           // someone is in voice / streaming
+    // who is in its voice channels (the first 8; voice-count: all of them), for the rail's label
+    voice: [VoiceUser],
+    voice-count: int,
     // a folder of servers in the rail (name: its name, minis: up to four of its servers)
     folder: bool,
     open: bool,
@@ -65,17 +79,6 @@ export struct Server {
     // a server shown inside an open folder; the folder's last one
     in-folder: bool,
     folder-end: bool,
-}
-
-export struct VoiceUser {
-    name: string,
-    initials: string,
-    color: color,
-    talking: bool,
-    muted: bool,
-    deafened: bool,
-    streaming: bool,
-    is-me: bool,
 }
 
 export struct Channel {
@@ -563,6 +566,9 @@ export global AppState {
     in-out property <string> rail-tip;
     in-out property <string> rail-tip-sub;
     in-out property <length> rail-tip-y;
+    // under a server's label: who is in its voice channels (the first few of rail-tip-voice-count)
+    in-out property <[VoiceUser]> rail-tip-voice;
+    in-out property <int> rail-tip-voice-count;
     in-out property <int> active-dm: -1;
 
     // ---- current server/channel header ----

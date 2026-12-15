@@ -258,8 +258,14 @@ fn server_ui(sd: &mock::ServerData) -> Server {
     s.unread = sd.channels.iter().any(|c| c.unread);
     s.mentions = sd.channels.iter().map(|c| c.mentions).sum();
     s.live = sd.channels.iter().any(|c| c.users.iter().any(|u| u.streaming));
+    let voice: Vec<&VoiceUser> = sd.channels.iter().flat_map(|c| c.users.iter()).collect();
+    s.voice_count = voice.len() as i32;
+    s.voice = model(voice.into_iter().take(RAIL_VOICE).cloned().collect());
     s
 }
+
+/// How many of a server's people in voice its rail label lists.
+const RAIL_VOICE: usize = 8;
 
 fn refresh_workspaces(app: &App, ui: &AppWindow) {
     st(ui).set_workspaces(model(workspaces_ui(app)));
