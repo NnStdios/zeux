@@ -776,6 +776,10 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             AccountCommand::Connect { server, on } if server == "*" => {
                 // the whole account: every server
                 let keys: Vec<u32> = acc.lock().unwrap().saved.servers.iter().map(|s| s.key).collect();
+                if keys.is_empty() {
+                    // nothing to turn off: say so, or the switch would stay where it was put
+                    ctx.send(Event::Account(account_info(&ctx, &acc.lock().unwrap().saved)));
+                }
                 for k in keys {
                     set_auto(&ctx, &acc, k, on);
                     if on {

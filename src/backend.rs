@@ -3812,6 +3812,14 @@ pub fn account_power(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
         leave_voice(ui);
     }
     account_cmd(&acc.id, AccountCommand::Connect { server: "*".into(), on });
+    // the switch moves now: the account says the same once it has done it (or puts it back),
+    // however long it takes to get to the command
+    with_net(|n| {
+        if let Some(a) = n.accounts.iter_mut().find(|a| a.id == acc.id) {
+            a.off = !on;
+        }
+    });
+    rebuild(app, ui);
     toast(ui, &format!("{} {}", acc.handle, if on { "is connecting" } else { "is off" }));
 }
 

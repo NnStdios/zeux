@@ -158,28 +158,45 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             ctx.forget_soon().await;
             return;
         }
-        Start::Restore => match restore(&ctx).await {
-            Ok(c) => c,
-            Err(e) => {
-                // keep the folder: the user can sign out of it in Settings
-                ctx.send(Event::Account(AccountInfo {
-                    id: ctx.id.clone(),
-                    protocol: "matrix",
-                    handle: ctx.id.clone(),
-                    display_name: String::new(),
-                    avatar: String::new(),
-                    server: String::new(),
-                    status: Status::Offline(e),
-                    note: String::new(),
-                    off: false,
-                }));
-                while let Some(cmd) = rx.recv().await {
-                    if let AccountCommand::Logout = cmd {
-                        ctx.forget();
-                        return;
+        Start::Restore => loop {
+            match restore(&ctx).await {
+                Ok(c) => break c,
+                Err(e) => {
+                    // keep the folder: the user can sign out of it in Settings, or switch it
+                    // off (kept) and on again (tries again)
+                    let failed = |off: bool| {
+                        Event::Account(AccountInfo {
+                            id: ctx.id.clone(),
+                            protocol: "matrix",
+                            handle: ctx.id.clone(),
+                            display_name: String::new(),
+                            avatar: String::new(),
+                            server: String::new(),
+                            status: Status::Offline(if off { "turned off".into() } else { e.clone() }),
+                            note: String::new(),
+                            off,
+                        })
+                    };
+                    ctx.send(failed(off_path(&ctx.dir).exists()));
+                    loop {
+                        match rx.recv().await {
+                            None => return,
+                            Some(AccountCommand::Logout) => {
+                                ctx.forget();
+                                return;
+                            }
+                            Some(AccountCommand::Connect { on: false, .. }) => {
+                                let _ = std::fs::write(off_path(&ctx.dir), b"");
+                                ctx.send(failed(true));
+                            }
+                            Some(AccountCommand::Connect { on: true, .. }) => {
+                                let _ = std::fs::remove_file(off_path(&ctx.dir));
+                                break;
+                            }
+                            Some(_) => {}
+                        }
                     }
                 }
-                return;
             }
         },
     };
@@ -390,6 +407,9 @@ impl Account {
         let mut room_info = self.client.room_info_notable_update_receiver();
         let mut room_info_open = true;
         let mut republish: Option<Pin<Box<tokio::time::Sleep>>> = None;
+        // after a failed sync: the next one waits, but the loop doesn't (a switch in Settings,
+        // sign-out and the rest are still heard while it waits)
+        let mut backoff: Option<Pin<Box<tokio::time::Sleep>>> = None;
         // verification requests from the account's other sessions
         let (req_tx, mut req_rx) = mpsc::unbounded_channel();
         self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent, client: Client| {
@@ -447,7 +467,7 @@ impl Account {
                         }
                     }
                 }
-                r = sync.next(), if !self.off => {
+                r = sync.next(), if !self.off && backoff.is_none() => {
                     match r {
                         Some(Ok(resp)) => {
                             failures = 0;
@@ -486,7 +506,7 @@ impl Account {
                                 break;
                             }
                             self.set_status(Status::Offline(short_err(&e.to_string())));
-                            tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60))).await;
+                            backoff = Some(Box::pin(tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60)))));
                         }
                         None => break,
                     }
@@ -541,6 +561,9 @@ impl Account {
                         republish = Some(Box::pin(tokio::time::sleep(Duration::from_millis(120))));
                     }
                 }
+                () = async { backoff.as_mut().expect("backoff").await }, if backoff.is_some() => {
+                    backoff = None;
+                }
                 () = async { republish.as_mut().expect("republish").await }, if republish.is_some() => {
                     republish = None;
                     self.publish_rooms().await;
@@ -563,6 +586,7 @@ impl Account {
                                 let _ = std::fs::remove_file(off_path(&self.ctx.dir));
                                 sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
                                 failures = 0;
+                                backoff = None;
                                 self.set_status(Status::Connecting);
                             } else {
                                 let _ = std::fs::write(off_path(&self.ctx.dir), b"");
