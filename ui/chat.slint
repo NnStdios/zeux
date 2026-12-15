@@ -1942,6 +1942,18 @@ export component ChatPanel inherits Rectangle {
             }
         }
     }
+    // Stops editing a message, or else replying to one; false when there was neither.
+    function stop-edit-or-reply() -> bool {
+        if (AppState.editing) {
+            AppState.cancel-edit();
+            return true;
+        }
+        if (AppState.reply-to != "") {
+            AppState.reply-to = "";
+            return true;
+        }
+        return false;
+    }
     // Keys that act on the chat rather than the text (Ctrl+D/U/F/B/E/Y, Ctrl+W h/j/k/l).
     function timeline-action(a: string) {
         if (a == "pane-h" || a == "pane-j" || a == "pane-k" || a == "pane-l" || a == "pane-next") {
@@ -2535,7 +2547,7 @@ export component ChatPanel inherits Rectangle {
                             vertical-alignment: center;
                         }
                         Text {
-                            text: AppState.vim-enabled ? "Enter to save" : "Enter to save · Esc to cancel";
+                            text: "Enter to save · Esc to cancel";
                             color: Theme.text-faint;
                             font-size: Theme.fs-xs;
                             vertical-alignment: center;
@@ -2564,6 +2576,13 @@ export component ChatPanel inherits Rectangle {
                         Text {
                             text: "Replying to " + AppState.reply-to;
                             color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: "Esc to cancel";
+                            color: Theme.text-faint;
                             font-size: Theme.fs-xs;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -2700,9 +2719,9 @@ export component ChatPanel inherits Rectangle {
                                     if (e.text == Key.Escape && AppState.overlay) {
                                         return reject;
                                     }
-                                    // editing a message: Esc stops (with vim, the × does)
-                                    if (!AppState.vim-enabled && AppState.editing && e.text == Key.Escape) {
-                                        AppState.cancel-edit();
+                                    // editing or replying to a message: Esc stops it (with vim, an
+                                    // Esc in normal mode, below)
+                                    if (!AppState.vim-enabled && e.text == Key.Escape && root.stop-edit-or-reply()) {
                                         return accept;
                                     }
                                     // ↑ in an empty box: edit your last message
@@ -2750,6 +2769,10 @@ export component ChatPanel inherits Rectangle {
                                         map-timer.stop();
                                     }
                                     if (!r.handled) {
+                                        // Esc in normal mode, nothing left for vim to stop: the edit or the reply
+                                        if (e.text == Key.Escape && root.stop-edit-or-reply()) {
+                                            return accept;
+                                        }
                                         return reject;
                                     }
                                     if (r.text != self.text) {
