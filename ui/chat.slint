@@ -3005,18 +3005,23 @@ export component ChatPanel inherits Rectangle {
                     alignment: start;
                     // as wide as the line: the room left goes to the message after it
                     horizontal-stretch: 0;
-                    Text {
-                        text: AppState.vim-cmdline;
-                        color: Theme.text;
-                        font-size: 12px;
-                        font-family: Theme.mono-family;
-                        vertical-alignment: center;
-                    }
-                    // vim's cursor is here while the line is typed (the text's caret hides)
+                    // the line and vim's cursor after it (the text's caret hides) share one box,
+                    // so the cursor moves as the line grows: it glides, and a keystroke restarts
+                    // its blink, like the message box's
                     Rectangle {
-                        width: 9px;
+                        width: cmd.preferred-width + 9px;
+                        cmd := Text {
+                            x: 0px;
+                            width: self.preferred-width;
+                            height: parent.height;
+                            text: AppState.vim-cmdline;
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-family: Theme.mono-family;
+                            vertical-alignment: center;
+                        }
                         SmoothCaret {
-                            target-x: 1px;
+                            target-x: cmd.preferred-width + 1px;
                             target-y: (parent.height - self.line-height) / 2;
                             line-height: 14px;
                             char-width: 7px;
