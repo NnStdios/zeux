@@ -383,6 +383,13 @@ impl Account {
         tokio::spawn(push_presence(self.client.clone(), pres.clone()));
         let mut sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
         let mut first = true;
+        // a room's latest message, unread count or read state changed after the sync that
+        // brought it (matrix-sdk works those out in the background, after `sync.next()`):
+        // the room list goes out again a moment later. Without this the list (previews, the
+        // inbox, notifications) was a message behind, until the next sync.
+        let mut room_info = self.client.room_info_notable_update_receiver();
+        let mut room_info_open = true;
+        let mut republish: Option<Pin<Box<tokio::time::Sleep>>> = None;
         // verification requests from the account's other sessions
         let (req_tx, mut req_rx) = mpsc::unbounded_channel();
         self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent, client: Client| {
@@ -520,6 +527,23 @@ impl Account {
                     let text = if req.is_self_verification() { "Another of your sessions wants to verify this one.".to_string() } else { format!("{dev} wants to verify you.") };
                     self.incoming = Some(req);
                     e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, E2eeStep::Incoming(text)).await;
+                }
+                u = room_info.recv(), if room_info_open => {
+                    let again = match u {
+                        Ok(u) => u.reasons.bits() & ROOM_LIST_REASONS != 0,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            room_info_open = false;
+                            false
+                        }
+                    };
+                    if again && republish.is_none() {
+                        republish = Some(Box::pin(tokio::time::sleep(Duration::from_millis(120))));
+                    }
+                }
+                () = async { republish.as_mut().expect("republish").await }, if republish.is_some() => {
+                    republish = None;
+                    self.publish_rooms().await;
                 }
                 diffs = next_diffs(&mut self.open) => {
                     if let Some(diffs) = diffs {
@@ -1933,6 +1957,12 @@ async fn push_presence(client: Client, p: zeux_core::Presence) {
     req.status_msg = (!p.status.trim().is_empty() && p.state != "invisible").then(|| p.status.trim().to_string());
     let _ = client.send(req).await;
 }
+
+/// What in a room's `RoomInfoNotableUpdate` changes the room list (`reasons.bits()`):
+/// LATEST_EVENT (0b10, the preview and the time), READ_RECEIPT (0b100, its unread count),
+/// UNREAD_MARKER (0b1000, "marked unread"), and NONE (0b1000_0000), which matrix-sdk still
+/// sends for changes it hasn't named.
+const ROOM_LIST_REASONS: u16 = 0b1000_1110;
 
 /// An opened room is read: the timeline's receipt (it skips events already read), then the
 /// read marker and receipt on the room's latest event, whatever kind it is, and the "marked
