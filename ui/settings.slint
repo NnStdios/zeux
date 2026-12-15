@@ -104,6 +104,72 @@ component SettingRow inherits HorizontalLayout {
     }
 }
 
+// The accent gradient's stops, like a colour ramp: the bar drawn with the gradient, a pin under
+// it for each stop. A click on the bar adds a stop there (its colour taken from the gradient),
+// a pin is picked by a click and moved by dragging (between its neighbours), right-click
+// removes one (two always stay).
+component GradientRamp inherits Rectangle {
+    in-out property <int> selected: 0;
+    out property <int> picked: min(root.selected, Theme.grad-n - 1);
+    width: 300px;
+    height: 40px;
+    pure function pos(i: int) -> float {
+        return i == 0 ? Theme.grad-p1 : i == 1 ? Theme.grad-p2 : i == 2 ? Theme.grad-p3 : Theme.grad-p4;
+    }
+    pure public function stop-color(i: int) -> color {
+        return i == 0 ? Theme.grad-c1 : i == 1 ? Theme.grad-c2 : i == 2 ? Theme.grad-c3 : Theme.grad-c4;
+    }
+    bar := Rectangle {
+        x: 7px;
+        y: 0;
+        width: parent.width - 14px;
+        height: 22px;
+        border-radius: 6px;
+        background: Theme.accent-gradient-x;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        TouchArea {
+            mouse-cursor: Theme.grad-n < 4 ? copy : default;
+            clicked => {
+                let i = AppState.grad-add(self.mouse-x / self.width);
+                if (i >= 0) {
+                    root.selected = i;
+                    AppState.theme-touched("accent_gradient");
+                }
+            }
+        }
+    }
+    for i in [0, 1, 2, 3]: Rectangle {
+        visible: i < Theme.grad-n;
+        x: bar.x + bar.width * root.pos(i) - self.width / 2;
+        y: bar.height + 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.stop-color(i);
+        border-width: root.picked == i ? 3px : 1px;
+        border-color: root.picked == i ? Theme.text : Theme.glass-border;
+        TouchArea {
+            mouse-cursor: ew-resize;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.selected = i;
+                }
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                    root.selected = AppState.grad-remove(i);
+                    AppState.theme-touched("accent_gradient");
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    AppState.grad-move(i, (parent.x + self.mouse-x - bar.x) / bar.width);
+                    AppState.theme-touched("accent_gradient");
+                }
+            }
+        }
+    }
+}
+
 // A titled group of settings that opens and closes. Each keeps its own state: opening one
 // leaves the others as they are.
 component Section inherits VerticalLayout {
@@ -1058,12 +1124,64 @@ component AppearancePage inherits VerticalLayout {
                 width: 120px;
                 height: 34px;
                 border-radius: 17px;
-                background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-2 100%);
+                background: Theme.accent-gradient;
                 Text {
                     text: "Gradient";
                     color: Theme.accent-fg;
                     font-weight: 700;
                     font-size: Theme.fs-xs;
+                }
+            }
+        }
+        Card {
+            height: gl.preferred-height;
+            gl := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Accent gradient";
+                    theme-key: "accent_gradient";
+                    desc: "Click the bar to add a stop (up to 4), drag a pin to move it, right-click a pin to remove it. The swatch sets the picked stop's colour.";
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        ramp := GradientRamp { y: (parent.height - self.height) / 2; }
+                        ColorSwatch {
+                            y: (parent.height - self.height) / 2;
+                            alpha: true;
+                            marked: true;
+                            value: ramp.stop-color(ramp.picked);
+                            changed(c) => {
+                                AppState.grad-set(ramp.picked, c);
+                                AppState.theme-touched("accent_gradient");
+                            }
+                        }
+                        IconButton {
+                            y: (parent.height - self.height) / 2;
+                            icon: Icons.close;
+                            size: 28px;
+                            icon-size: 14px;
+                            opacity: Theme.grad-n > 2 ? 1 : 0.35;
+                            clicked => {
+                                if (Theme.grad-n > 2) {
+                                    ramp.selected = AppState.grad-remove(ramp.picked);
+                                    AppState.theme-touched("accent_gradient");
+                                }
+                            }
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Gradient angle";
+                    theme-key: "accent_gradient";
+                    desc: "Where it is drawn at an angle (pictures of files, the Gradient preview above); sliders keep their own direction.";
+                    NumSlider {
+                        value: Theme.grad-angle;
+                        soft-min: 0; soft-max: 360; hard-min: 0; hard-max: 360; unit: "°";
+                        changed(v) => { Theme.grad-angle = v; AppState.theme-touched("accent_gradient"); }
+                    }
                 }
             }
         }

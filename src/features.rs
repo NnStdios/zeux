@@ -1491,6 +1491,17 @@ fn caret_to_ui(ui: &AppWindow, c: &CaretPrefs) {
     k.set_unfocused_outline(c.unfocused_outline);
 }
 
+/// An accent picked over a theme whose gradient is its accents (no `accent_gradient` of its
+/// own, none set in Settings): the gradient starts from the new accent.
+pub fn follow_accent(app: &App, ui: &AppWindow) {
+    let t = ui.global::<Theme>();
+    let own = app.themes.get(st(ui).get_active_preset().max(0) as usize).or(app.themes.first()).is_some_and(|sp| sp.accent_gradient.is_some());
+    if !own && !app.x.overrides.contains("accent_gradient") {
+        let angle = t.get_grad_angle();
+        theme::set_gradient(ui, &theme::Grad { angle, ..theme::Grad::two(t.get_accent(), t.get_accent_2()) });
+    }
+}
+
 /// Applies a theme, then puts back what the user set over it (and the font, unless the theme
 /// names one). Asks for a new popover backdrop.
 pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme::ThemeSpec) {
@@ -1500,6 +1511,7 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
     let keep3 = (t.get_selection_custom(), t.get_selection_color());
     let keep_mention = (t.get_mention_custom(), t.get_mention_color());
+    let keep_grad = theme::gradient_now(ui);
     let keep_icons = (t.get_icon_follow(), t.get_icon_round(), t.get_icon_power());
     let size = t.get_font_size();
     theme::apply(ui, spec);
@@ -1545,6 +1557,12 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     if o("mention") {
         t.set_mention_custom(keep_mention.0);
         t.set_mention_color(keep_mention.1);
+    }
+    if o("accent_gradient") {
+        theme::set_gradient(ui, &keep_grad);
+    } else if spec.accent_gradient.is_none() {
+        // the theme's gradient is its accents: an accent set over it moves the gradient too
+        theme::set_gradient(ui, &theme::Grad::two(t.get_accent(), t.get_accent_2()));
     }
     // a theme that names a font puts it first in the list
     if let Some(f) = spec.font.as_deref() {
@@ -1735,6 +1753,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
         }
     });
     th.mention = o("mention").then(|| if t.get_mention_custom() { hex_of(t.get_mention_color()) } else { "warning".into() });
+    th.gradient = o("accent_gradient").then(|| theme::gradient_now(ui).to_text());
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.pause_unfocused = Some(t.get_pause_unfocused());
@@ -1886,6 +1905,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("icon_shape", th.icon_follow.is_some()),
             ("selection", th.selection.is_some()),
             ("mention", th.mention.is_some()),
+            ("accent_gradient", th.gradient.is_some()),
         ] {
             if on {
                 app.x.overrides.insert(k.into());
@@ -1894,6 +1914,10 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         if let Some(col) = th.accent.as_deref().and_then(theme::hex) {
             t.set_accent(col);
             t.set_accent_fg(theme::on_color(col));
+        }
+        match th.gradient.as_deref().and_then(theme::Grad::from_text) {
+            Some(g) => theme::set_gradient(ui, &g),
+            None => follow_accent(app, ui),
         }
         if let Some(v) = th.popup_alpha {
             t.set_popup_alpha(v.clamp(0.0, 1.0));
@@ -2318,6 +2342,53 @@ pub fn wire(win: &AppWindow) {
             let code = prefs::share_code(&collect(app, ui), Sections { theme: false, cursor: true, vim: false, layout: false });
             copy_text(ui, &code);
             code.into()
+        })
+    });
+    s.on_grad_add(|at| {
+        with_app(|_, ui| {
+            let mut g = theme::gradient_now(ui);
+            if g.stops.len() >= theme::GRAD_STOPS {
+                return -1;
+            }
+            let at = at.clamp(0.0, 1.0);
+            let i = g.stops.iter().position(|s| s.1 > at).unwrap_or(g.stops.len());
+            g.stops.insert(i, (g.sample(at), at));
+            theme::set_gradient(ui, &g);
+            i as i32
+        })
+    });
+    s.on_grad_remove(|i| {
+        with_app(|_, ui| {
+            let mut g = theme::gradient_now(ui);
+            let i = i.max(0) as usize;
+            if g.stops.len() <= 2 || i >= g.stops.len() {
+                return i as i32;
+            }
+            g.stops.remove(i);
+            theme::set_gradient(ui, &g);
+            i.min(g.stops.len() - 1) as i32
+        })
+    });
+    s.on_grad_set(|i, c| {
+        with_app(|_, ui| {
+            let mut g = theme::gradient_now(ui);
+            if let Some(s) = g.stops.get_mut(i.max(0) as usize) {
+                s.0 = c;
+                theme::set_gradient(ui, &g);
+            }
+        })
+    });
+    s.on_grad_move(|i, at| {
+        with_app(|_, ui| {
+            let mut g = theme::gradient_now(ui);
+            let i = i.max(0) as usize;
+            if i >= g.stops.len() {
+                return;
+            }
+            let lo = if i > 0 { g.stops[i - 1].1 } else { 0.0 };
+            let hi = g.stops.get(i + 1).map(|s| s.1).unwrap_or(1.0);
+            g.stops[i].1 = at.clamp(lo, hi);
+            theme::set_gradient(ui, &g);
         })
     });
     s.on_theme_touched(|k| {

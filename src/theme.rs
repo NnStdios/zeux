@@ -58,6 +58,9 @@ pub struct ThemeSpec {
     pub text_faint: Option<String>,
     pub accent: Option<String>,
     pub accent_2: Option<String>,
+    /// The accent gradient: a list of colours spread evenly, or `{ angle = 135, stops =
+    /// [["#2e8799", 0.0], ["#2e9990", 1.0]] }`; default: accent to accent_2 at 135°.
+    pub accent_gradient: Option<GradientSpec>,
     pub shadow: Option<String>,
     pub danger: Option<String>,
     pub warning: Option<String>,
@@ -78,6 +81,142 @@ pub struct ThemeSpec {
     /// What the palette's colors mean: `accent`, `secondary`, `tertiary`, `background`,
     /// `foreground`, `error`, `warning`, `success`, `idle`, each a palette name or a color.
     pub roles: Option<std::collections::HashMap<String, String>>,
+}
+
+/// `accent_gradient` as written in a theme file.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum GradientSpec {
+    /// colours spread evenly from 0 to 1
+    Colors(Vec<String>),
+    Full {
+        #[serde(default)]
+        angle: Option<f64>,
+        stops: Vec<(String, f64)>,
+    },
+}
+
+/// The most stops a gradient draws with (the markup has a fixed number).
+pub const GRAD_STOPS: usize = 4;
+
+/// A gradient ready to draw: 2 to [`GRAD_STOPS`] stops, positions 0..1 in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grad {
+    pub angle: f32,
+    pub stops: Vec<(Color, f32)>,
+}
+
+impl Grad {
+    pub fn two(a: Color, b: Color) -> Grad {
+        Grad { angle: 135.0, stops: vec![(a, 0.0), (b, 1.0)] }
+    }
+
+    /// Positions clamped and in order, 2 to 4 stops (one is doubled; past 4, the first three
+    /// and the last are kept), the angle within 0..360.
+    pub fn tidy(mut self) -> Grad {
+        for s in &mut self.stops {
+            s.1 = if s.1.is_finite() { s.1.clamp(0.0, 1.0) } else { 0.0 };
+        }
+        self.stops.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if self.stops.len() > GRAD_STOPS {
+            let last = *self.stops.last().expect("stops");
+            self.stops.truncate(GRAD_STOPS - 1);
+            self.stops.push(last);
+        }
+        match self.stops.len() {
+            0 => self.stops = vec![(Color::from_rgb_u8(255, 255, 255), 0.0), (Color::from_rgb_u8(255, 255, 255), 1.0)],
+            1 => self.stops.push((self.stops[0].0, 1.0)),
+            _ => {}
+        }
+        self.angle = if self.angle.is_finite() { self.angle.rem_euclid(360.0) } else { 135.0 };
+        self
+    }
+
+    /// The colour at `at` (0..1) along the stops.
+    pub fn sample(&self, at: f32) -> Color {
+        let s = &self.stops;
+        let first = s.first().expect("stops");
+        if at <= first.1 {
+            return first.0;
+        }
+        for w in s.windows(2) {
+            let ((a, pa), (b, pb)) = (w[0], w[1]);
+            if at <= pb {
+                let t = if pb > pa { (at - pa) / (pb - pa) } else { 1.0 };
+                let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+                return Color::from_argb_u8(mix(a.alpha(), b.alpha()), mix(a.red(), b.red()), mix(a.green(), b.green()), mix(a.blue(), b.blue()));
+            }
+        }
+        s.last().expect("stops").0
+    }
+
+    /// One line for the settings file and for comparing: `135;#rrggbbaa 0.000;…`.
+    pub fn to_text(&self) -> String {
+        let mut t = format!("{}", (self.angle * 10.0).round() / 10.0);
+        for (c, p) in &self.stops {
+            t.push_str(&format!(";{} {:.3}", key_color(*c), p));
+        }
+        t
+    }
+
+    pub fn from_text(t: &str) -> Option<Grad> {
+        let mut parts = t.split(';');
+        let angle = parts.next()?.trim().parse::<f32>().ok()?;
+        let stops = parts
+            .map(|p| {
+                let (c, at) = p.trim().split_once(' ')?;
+                Some((hex(c)?, at.trim().parse::<f32>().ok()?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (stops.len() >= 2).then(|| Grad { angle, stops }.tidy())
+    }
+
+    /// The theme file's form (`accent_gradient = { … }`).
+    pub fn to_toml(&self) -> String {
+        let stops: Vec<String> = self.stops.iter().map(|(c, p)| format!("[{}, {}]", hx(*c), (p * 1000.0).round() / 1000.0)).collect();
+        format!("{{ angle = {}, stops = [{}] }}", (self.angle * 10.0).round() / 10.0, stops.join(", "))
+    }
+}
+
+/// A theme's gradient, given the accent colours it ends up with.
+pub fn gradient(spec: &ThemeSpec, accent: Color, accent_2: Color) -> Grad {
+    let g = match &spec.accent_gradient {
+        Some(GradientSpec::Colors(cs)) => {
+            let cs: Vec<Color> = cs.iter().filter_map(|c| hex(c)).collect();
+            let n = cs.len().max(2) - 1;
+            Grad { angle: 135.0, stops: cs.into_iter().enumerate().map(|(i, c)| (c, i as f32 / n as f32)).collect() }
+        }
+        Some(GradientSpec::Full { angle, stops }) => Grad {
+            angle: angle.unwrap_or(135.0) as f32,
+            stops: stops.iter().filter_map(|(c, p)| Some((hex(c)?, *p as f32))).collect(),
+        },
+        None => Grad::two(accent, accent_2),
+    };
+    if g.stops.is_empty() { Grad::two(accent, accent_2) } else { g.tidy() }
+}
+
+/// Puts a gradient on screen: unused stops repeat the last one.
+pub fn set_gradient(ui: &AppWindow, g: &Grad) {
+    let t = ui.global::<Theme>();
+    let at = |i: usize| g.stops.get(i).or(g.stops.last()).copied().unwrap_or((Color::from_rgb_u8(255, 255, 255), 1.0));
+    t.set_grad_angle(g.angle);
+    t.set_grad_n(g.stops.len().min(GRAD_STOPS) as i32);
+    t.set_grad_c1(at(0).0);
+    t.set_grad_p1(at(0).1);
+    t.set_grad_c2(at(1).0);
+    t.set_grad_p2(at(1).1);
+    t.set_grad_c3(at(2).0);
+    t.set_grad_p3(at(2).1);
+    t.set_grad_c4(at(3).0);
+    t.set_grad_p4(at(3).1);
+}
+
+/// The gradient on screen now.
+pub fn gradient_now(ui: &AppWindow) -> Grad {
+    let t = ui.global::<Theme>();
+    let all = [(t.get_grad_c1(), t.get_grad_p1()), (t.get_grad_c2(), t.get_grad_p2()), (t.get_grad_c3(), t.get_grad_p3()), (t.get_grad_c4(), t.get_grad_p4())];
+    let n = (t.get_grad_n().max(2) as usize).min(GRAD_STOPS);
+    Grad { angle: t.get_grad_angle(), stops: all[..n].to_vec() }
 }
 
 pub fn hex(s: &str) -> Option<Color> {
@@ -333,6 +472,7 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("text_faint = {}", hx(t.get_text_faint())),
         format!("accent = {}", hx(t.get_accent())),
         format!("accent_2 = {}", hx(t.get_accent_2())),
+        format!("accent_gradient = {}", gradient_now(ui).to_toml()),
         format!("shadow = {}", hx(t.get_shadow())),
         format!("danger = {}", hx(t.get_danger())),
         format!("warning = {}", hx(t.get_warning())),
@@ -408,7 +548,9 @@ pub fn key_values(spec: &ThemeSpec) -> std::collections::BTreeMap<&'static str, 
     };
     let warning = pick(&spec.warning, "#f5a524", "#d97706");
     let mut m = std::collections::BTreeMap::new();
-    m.insert("accent", key_color(pick(&spec.accent, "#56d8f5", "#0e8fb0")));
+    let accent = pick(&spec.accent, "#56d8f5", "#0e8fb0");
+    m.insert("accent", key_color(accent));
+    m.insert("accent_gradient", gradient(spec, accent, pick(&spec.accent_2, "#8b7bff", "#6d5dfc")).to_text());
     m.insert("radius", key_num(spec.radius.unwrap_or(14.0)));
     m.insert("panel", format!("{} {}", key_color(tint.with_alpha(1.0)), key_num(alpha)));
     m.insert("window_alpha", key_num(spec.window_alpha.unwrap_or(if dark { 0.62 } else { 0.5 })));
@@ -447,6 +589,7 @@ pub fn key_value_now(ui: &AppWindow, key: &str) -> Option<String> {
         "icon_shape" => format!("{} {} {}", t.get_icon_follow(), key_num(t.get_icon_round()), key_num(t.get_icon_power())),
         "selection" => if t.get_selection_custom() { key_color(t.get_selection_color()) } else { "theme".into() },
         "mention" => key_color(t.get_mention()),
+        "accent_gradient" => gradient_now(ui).to_text(),
         _ => return None,
     })
 }
@@ -481,7 +624,9 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     let accent = pick(&spec.accent, "#56d8f5", "#0e8fb0");
     t.set_accent(accent);
     t.set_accent_fg(on_color(accent));
-    t.set_accent_2(pick(&spec.accent_2, "#8b7bff", "#6d5dfc"));
+    let accent_2 = pick(&spec.accent_2, "#8b7bff", "#6d5dfc");
+    t.set_accent_2(accent_2);
+    set_gradient(ui, &gradient(spec, accent, accent_2));
     t.set_popup_alpha(spec.popup_alpha.unwrap_or(0.94).clamp(0.0, 1.0));
     t.set_popup_tint(spec.popup_tint.as_deref().and_then(hex).unwrap_or(t.get_popup()));
     // an older theme file with just a blur radius meant the blur
@@ -561,3 +706,48 @@ pub fn default_mono() -> &'static str {
 /// The default UI font before the bundled one. Saved settings hold the font in use, so a saved
 /// one equal to this was most likely never picked: it becomes the new default.
 pub const LEGACY_FONT: &str = if cfg!(windows) { "Segoe UI" } else { "Inter" };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(t: &str) -> ThemeSpec {
+        toml::from_str(t).expect("theme")
+    }
+    const A: Color = Color::from_rgb_u8(1, 2, 3);
+    const B: Color = Color::from_rgb_u8(4, 5, 6);
+
+    #[test]
+    fn gradient_forms() {
+        // none: the accents
+        assert_eq!(gradient(&spec(""), A, B), Grad::two(A, B));
+        // a colour list, spread evenly
+        let g = gradient(&spec(r##"accent_gradient = ["#ff0000", "#00ff00", "#0000ff"]"##), A, B);
+        assert_eq!(g.stops.iter().map(|s| s.1).collect::<Vec<_>>(), [0.0, 0.5, 1.0]);
+        assert_eq!(g.stops[1].0, Color::from_rgb_u8(0, 255, 0));
+        // the full form, whole numbers too, out of order and out of range
+        let g = gradient(&spec(r##"accent_gradient = { angle = 90, stops = [["#ffffff", 1], ["#000000", -0.5]] }"##), A, B);
+        assert_eq!(g.angle, 90.0);
+        assert_eq!(g.stops, vec![(Color::from_rgb_u8(0, 0, 0), 0.0), (Color::from_rgb_u8(255, 255, 255), 1.0)]);
+        // more than 4: the first three and the last
+        let g = gradient(&spec(r##"accent_gradient = ["#000001", "#000002", "#000003", "#000004", "#000005"]"##), A, B);
+        assert_eq!(g.stops.len(), GRAD_STOPS);
+        assert_eq!(g.stops[3], (Color::from_rgb_u8(0, 0, 5), 1.0));
+        // one colour: doubled
+        assert_eq!(gradient(&spec(r##"accent_gradient = ["#000001"]"##), A, B).stops.len(), 2);
+    }
+
+    #[test]
+    fn gradient_round_trips() {
+        let g = Grad { angle: 200.0, stops: vec![(Color::from_argb_u8(128, 10, 20, 30), 0.0), (Color::from_rgb_u8(40, 50, 60), 0.25), (Color::from_rgb_u8(70, 80, 90), 1.0)] };
+        // the theme file's form
+        let back = gradient(&spec(&format!("accent_gradient = {}", g.to_toml())), A, B);
+        assert_eq!(back, g);
+        // the settings file's form
+        assert_eq!(Grad::from_text(&g.to_text()), Some(g.clone()));
+        assert_eq!(Grad::from_text("135;#ffffff 0"), None);
+        // halfway between two stops
+        assert_eq!(g.sample(0.625), Color::from_argb_u8(255, 55, 65, 75));
+        assert_eq!(g.sample(0.0), g.stops[0].0);
+    }
+}

@@ -119,6 +119,24 @@ export global Theme {
     in-out property <color> accent: #56d8f5;
     in-out property <color> accent-2: #8b7bff;
     in-out property <color> accent-fg: #03131a;
+    // The accent gradient (`accent_gradient` in a theme, or Settings → Appearance): up to 4
+    // stops, colour and position (0..1), in order; `grad-n` are in use, the rest repeat the
+    // last one. `grad-angle` in degrees, for the places that draw it at any angle.
+    in-out property <float> grad-angle: 135;
+    in-out property <int> grad-n: 2;
+    in-out property <color> grad-c1: #56d8f5;
+    in-out property <color> grad-c2: #8b7bff;
+    in-out property <color> grad-c3: #8b7bff;
+    in-out property <color> grad-c4: #8b7bff;
+    in-out property <float> grad-p1: 0;
+    in-out property <float> grad-p2: 1;
+    in-out property <float> grad-p3: 1;
+    in-out property <float> grad-p4: 1;
+    out property <brush> accent-gradient: @linear-gradient(grad-angle * 1deg, grad-c1 grad-p1 * 100%, grad-c2 grad-p2 * 100%, grad-c3 grad-p3 * 100%, grad-c4 grad-p4 * 100%);
+    // along a bar: left to right
+    out property <brush> accent-gradient-x: @linear-gradient(90deg, grad-c1 grad-p1 * 100%, grad-c2 grad-p2 * 100%, grad-c3 grad-p3 * 100%, grad-c4 grad-p4 * 100%);
+    // up a bar: bottom to top
+    out property <brush> accent-gradient-y: @linear-gradient(0deg, grad-c1 grad-p1 * 100%, grad-c2 grad-p2 * 100%, grad-c3 grad-p3 * 100%, grad-c4 grad-p4 * 100%);
     // selected text: the accent (the protocol's color in the message box), or its own color
     // with alpha (`selection` in a theme, or Settings → Appearance)
     in-out property <bool> selection-custom: false;

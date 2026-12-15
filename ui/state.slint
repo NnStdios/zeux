@@ -1256,6 +1256,13 @@ export global AppState {
     // a theme value was changed in Settings ("accent", "radius", "panel", "window_alpha",
     // "popup_alpha", "popup_blur"): it now wins over the theme
     callback theme-touched(string);
+    // the accent gradient's editor (Settings → Appearance): add a stop at 0..1 (its index, or
+    // -1 when there are 4), remove one (the index to pick next; 2 always stay), set a stop's
+    // colour, move one (kept between its neighbours)
+    callback grad-add(float) -> int;
+    callback grad-remove(int) -> int;
+    callback grad-set(int, color);
+    callback grad-move(int, float);
     // writes the current look into the user's themes folder as a .toml file
     callback export-theme();
     callback open-themes-folder();

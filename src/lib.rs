@@ -2090,10 +2090,11 @@ fn wire_callbacks(win: &AppWindow) {
         features::save_soon(&ui);
     });
     s.on_set_accent(|col| {
-        with_app(|_, ui| {
+        with_app(|app, ui| {
             let t = ui.global::<Theme>();
             t.set_accent(col);
             t.set_accent_fg(theme::on_color(col));
+            features::follow_accent(app, ui);
         })
     });
     s.on_set_font(|f| {

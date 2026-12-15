@@ -43,6 +43,7 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `scrim` | color | The dimming behind modal popovers, with alpha. |
 | `text`, `text_muted`, `text_faint` | color | Text, secondary text, hints. |
 | `accent`, `accent_2` | color | Main accent (focus, buttons, links) and the second one. |
+| `accent_gradient` | colors, or `{ angle, stops }` | The accent gradient (slider fills, file pictures, the preview in Settings): a list of colors spread evenly (`["#2e8799", "#2e9990"]`), or `{ angle = 135, stops = [["#2e8799", 0.0], ["#2e9990", 1.0]] }` with positions from 0 to 1. Up to 4 stops are drawn (past that, the first three and the last); the angle is for the places drawn at an angle (sliders keep their direction). Default: `accent` to `accent_2` at 135°. Settings → Appearance edits it. |
 | `shadow` | color | Popover shadows. |
 | `danger`, `warning`, `success`, `idle` | color | Errors, warnings (and mentions, unless `mention` is set), online, idle. |
 | `matrix`, `mumble`, `discord` | color | Protocol colors. |
@@ -52,7 +53,7 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `font_size` | px | Base text size. |
 | `mono_font` | text | Code and key hints. |
 
-Things you set in Settings (accent, font, size, radius, corner shape, panel color, popover
+Things you set in Settings (accent, gradient, font, size, radius, corner shape, panel color, popover
 style, tint and blur) override
 the theme. Picking a theme in the list clears those overrides.
 

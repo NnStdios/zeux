@@ -141,6 +141,8 @@ pub struct ThemePrefs {
     pub selection: Option<String>,
     /// "warning" or a hex color
     pub mention: Option<String>,
+    /// The accent gradient, `angle;#rrggbbaa pos;…` (`theme::Grad::to_text`)
+    pub gradient: Option<String>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
     /// Looping animations stop while another window has the focus
@@ -466,6 +468,9 @@ impl Prefs {
             if let Some(x) = &t.mention {
                 put("theme.mention", x.clone());
             }
+            if let Some(x) = &t.gradient {
+                put("theme.gradient", x.clone());
+            }
             if let Some(x) = t.window_alpha {
                 put("theme.window_alpha", x.to_string());
             }
@@ -501,7 +506,7 @@ impl Prefs {
                 Some((g, key)) => (Some(g), key.to_string()),
                 None => (None, k.clone()),
             };
-            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "filters" | "accounts_shown" | "status_msg" | "presence");
+            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "theme.gradient" | "filters" | "accounts_shown" | "status_msg" | "presence");
             let val = if text_only {
                 Value::String(v)
             } else if v == "true" || v == "false" {
@@ -722,6 +727,7 @@ impl Prefs {
                 "theme.icon_power" => t.icon_power = f,
                 "theme.selection" => t.selection = Some(v.clone()),
                 "theme.mention" => t.mention = Some(v.clone()),
+                "theme.gradient" => t.gradient = Some(v.clone()),
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),

@@ -574,7 +574,7 @@ component MessageRow inherits Rectangle {
                                 Rectangle {
                                     width: 40px;
                                     border-radius: m.media-kind == "audio" ? 20px : Theme.r-sm;
-                                    background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-2 100%);
+                                    background: Theme.accent-gradient;
                                     opacity: pta.has-hover ? 0.85 : 1;
                                     Image {
                                         visible: !fc.waiting;
