@@ -6,18 +6,7 @@
 use super::*;
 use crate::prefs::{Caret as CaretPrefs, Prefs, Sections};
 
-#[derive(Clone)]
-struct PersonPrefs {
-    volume: f32,
-    muted: bool,
-    note: String,
-}
-
-impl Default for PersonPrefs {
-    fn default() -> Self {
-        PersonPrefs { volume: 1.0, muted: false, note: String::new() }
-    }
-}
+type PersonPrefs = crate::people::Person;
 
 /// Lives in `App::x`.
 #[derive(Default)]
@@ -63,6 +52,7 @@ impl State {
             prefs: p.clone(),
             startup_theme: p.theme.preset.clone(),
             order: crate::rail::load(),
+            people: load_people(),
             font_chain: fontchain::parse(p.theme.font.as_deref(), theme::default_font(), theme::LEGACY_FONT),
             ..Default::default()
         }
@@ -1076,12 +1066,24 @@ pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu
     }
 }
 
+/// people.toml, and voice told at once (a call can start before any profile card opens).
+fn load_people() -> HashMap<String, PersonPrefs> {
+    let m = crate::people::load();
+    tell_voice(&m);
+    m
+}
+
+/// What voice plays each person at (it reads these as their audio comes in).
+fn tell_voice(people: &HashMap<String, PersonPrefs>) {
+    zeux_core::set_person_volumes(people.iter().map(|(n, p)| (n.clone(), if p.muted { 0.0 } else { p.volume })).collect());
+}
+
 fn update_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)) {
     let name = app.x.user.clone();
     f(app.x.people.entry(name.clone()).or_default());
     let pp = app.x.people[&name].clone();
-    // what voice plays them at (it reads these as their audio comes in)
-    zeux_core::set_person_volumes(app.x.people.iter().map(|(n, p)| (n.clone(), if p.muted { 0.0 } else { p.volume })).collect());
+    tell_voice(&app.x.people);
+    crate::people::save(&app.x.people);
     let s = st(ui);
     let mut u = s.get_user();
     u.volume = pp.volume;
@@ -2143,6 +2145,7 @@ pub fn wire(win: &AppWindow) {
         with_app(|app, _| {
             let name = app.x.user.clone();
             app.x.people.entry(name).or_default().note = n.into();
+            crate::people::save(&app.x.people);
         })
     });
 

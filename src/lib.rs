@@ -28,6 +28,7 @@ mod rich;
 mod splash;
 mod sysfont;
 mod palette;
+mod people;
 mod theme;
 mod threads;
 mod vim;
