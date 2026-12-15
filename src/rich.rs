@@ -9,6 +9,11 @@ fn has_markup(text: &str) -> bool {
     text.contains(['`', '*', '_', '~', '[']) || text.contains("http://") || text.contains("https://") || text.lines().any(|l| l.starts_with('>') || l.starts_with('#'))
 }
 
+/// A message without formatting, as one block all the same: StyledText, so it can be selected.
+pub fn plain(text: &str) -> TextBlock {
+    TextBlock { kind: "md".into(), styled: StyledText::from_plain_text(text), text: text.into(), lang: "".into(), raw: text.into() }
+}
+
 pub fn blocks(text: &str) -> Vec<TextBlock> {
     if !has_markup(text) {
         return vec![];
@@ -27,7 +32,9 @@ pub fn blocks(text: &str) -> Vec<TextBlock> {
         }
         if !md.is_empty() {
             let t = md.join("\n");
-            out.push(TextBlock { kind: kind.into(), styled: styled(&t), text: t.into(), lang: "".into() });
+            let st = styled(&t);
+            let raw = i_slint_core::styled_text::get_raw_text(&st).as_ref().into();
+            out.push(TextBlock { kind: kind.into(), styled: st, text: t.into(), lang: "".into(), raw });
             md.clear();
         }
     };

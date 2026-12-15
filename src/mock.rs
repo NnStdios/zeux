@@ -108,8 +108,18 @@ pub fn msg(author: &str, time: &str, text: &str) -> Message {
         time: s(time),
         text: s(text),
         reactions: model(vec![]),
+        blocks: model(text_blocks(text)),
         ..Default::default()
     }
+}
+
+/// As the real chats draw a message's text (src/backend.rs): formatted, or plain, selectable.
+pub fn text_blocks(text: &str) -> Vec<crate::TextBlock> {
+    let mut b = crate::rich::blocks(text);
+    if b.is_empty() && !text.is_empty() {
+        b.push(crate::rich::plain(text));
+    }
+    b
 }
 
 pub fn system(text: &str, time: &str) -> Message {

@@ -10395,6 +10395,7 @@ dependencies = [
  "arboard",
  "emojis",
  "fontique",
+ "i-slint-core",
  "libloading",
  "miniz_oxide 0.9.1",
  "notify-rust",

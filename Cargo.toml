@@ -22,6 +22,9 @@ path = "src/main.rs"
 
 [dependencies]
 slint = { version = "1.19.1", features = ["unstable-winit-030", "unstable-fontique-012"] }
+# the text a StyledText shows, without its Markdown (styled_text::get_raw_text): the offsets of its
+# selection count in it (src/visual.rs). Slint's own core crate: keep the same version as slint.
+i-slint-core = "1.19.1"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 # Settings share codes (deflate); already in the tree through png.

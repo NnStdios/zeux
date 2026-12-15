@@ -107,6 +107,8 @@ component MessageRow inherits Rectangle {
     // y and height in the list, when it becomes selected (to scroll it into view)
     callback reveal(length, length);
     callback picked();
+    // a press in the row's text: the text keeps the keyboard (to copy what it selects)
+    callback text-pressed();
     // the wheel over the row: the chat scrolls by it (false: leave it to the list)
     callback wheel(length) -> bool;
     // the audio card's volume slider stands above its button: the hover toolbar keeps out of it
@@ -136,6 +138,14 @@ component MessageRow inherits Rectangle {
     }
     ta := TouchArea {
         clicked => { root.picked(); }
+        // a left press anywhere on the message, its text too (which takes the press itself, to
+        // select): the message becomes the timeline's
+        property <int> left-press: AppState.left-press;
+        changed left-press => {
+            if (self.has-hover && !m.system && !AppState.overlay) {
+                root.text-pressed();
+            }
+        }
         scroll-event(e) => {
             if (e.delta-y != 0 && root.wheel(e.delta-y)) {
                 return accept;
@@ -358,6 +368,14 @@ component MessageRow inherits Rectangle {
                             default-font-size: Theme.fs-md;
                             link-color: Theme.accent;
                             selectable: true;
+                            // `v` in the timeline: the keyboard's selection (src/visual.rs)
+                            property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
+                            property <int> vis-start: AppState.vis-start;
+                            property <int> vis-end: AppState.vis-end;
+                            init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
+                            changed vis => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } else { self.clear-selection(); } }
+                            changed vis-start => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
+                            changed vis-end => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
                             link-clicked(url) => { AppState.open-link(url); }
                         }
                         if b.kind == "quote": HorizontalLayout {
@@ -376,6 +394,14 @@ component MessageRow inherits Rectangle {
                                 default-font-size: Theme.fs-md;
                                 link-color: Theme.accent;
                                 selectable: true;
+                                // `v` in the timeline: the keyboard's selection (src/visual.rs)
+                                property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
+                                property <int> vis-start: AppState.vis-start;
+                                property <int> vis-end: AppState.vis-end;
+                                init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
+                                changed vis => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } else { self.clear-selection(); } }
+                                changed vis-start => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
+                                changed vis-end => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
                                 link-clicked(url) => { AppState.open-link(url); }
                             }
                         }
@@ -2208,6 +2234,10 @@ export component ChatPanel inherits Rectangle {
             clip: true;
             timeline := FocusScope {
                 focus-changed-event => {
+                    // a selection made from the keyboard ends with the timeline's focus
+                    if (!self.has-focus) {
+                        AppState.vis-msg = -1;
+                    }
                     if (self.has-focus) {
                         AppState.pane = "timeline";
                         if (AppState.cursor-msg < 0 || AppState.cursor-msg >= AppState.messages.length) {
@@ -2219,6 +2249,37 @@ export component ChatPanel inherits Rectangle {
                     // a dialog or menu over the app: Esc is for it (the window's keys close it)
                     if (e.text == Key.Escape && AppState.overlay) {
                         return reject;
+                    }
+                    // selecting in a message's text (`v`, or Shift+arrows): vim's motions move the
+                    // cursor end, y (or Ctrl+C) copies, Esc or v leaves (src/visual.rs)
+                    if (AppState.vis-msg >= 0) {
+                        if (e.modifiers.control && (e.text == "c" || e.text == Key.Insert)) {
+                            AppState.visual-key("copy");
+                            return accept;
+                        }
+                        if (e.modifiers.control || e.modifiers.alt) {
+                            return reject;
+                        }
+                        if (e.text == "g") {
+                            if (root.tl-g) {
+                                root.tl-g = false;
+                                AppState.visual-key("gg");
+                            } else {
+                                root.tl-g = true;
+                            }
+                            return accept;
+                        }
+                        root.tl-g = false;
+                        AppState.visual-key(e.text == Key.Escape ? "esc" : e.text == Key.LeftArrow ? "h" : e.text == Key.RightArrow ? "l"
+                            : e.text == Key.UpArrow ? "k" : e.text == Key.DownArrow ? "j" : e.text == Key.Home ? "0" : e.text == Key.End ? "$" : e.text);
+                        // other keys do nothing while selecting (j doesn't move to the next message)
+                        return accept;
+                    }
+                    if (e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
+                        if (AppState.visual-start(AppState.cursor-msg) && e.text == Key.RightArrow) {
+                            AppState.visual-key("l");
+                        }
+                        return accept;
                     }
                     if (root.tl-w) {
                         root.tl-w = false;
@@ -2278,6 +2339,10 @@ export component ChatPanel inherits Rectangle {
                         AppState.edit-message(AppState.cursor-msg);
                     } else if (e.text == "y") {
                         AppState.message-copy(AppState.cursor-msg);
+                    } else if (e.text == "v" || e.text == "V") {
+                        if (AppState.visual-start(AppState.cursor-msg) && e.text == "V") {
+                            AppState.visual-key("V");
+                        }
                     } else if (e.text == "o") {
                         if (AppState.messages[AppState.cursor-msg].has-image) {
                             AppState.open-image(AppState.cursor-msg);
@@ -2315,6 +2380,10 @@ export component ChatPanel inherits Rectangle {
                             picked => {
                                 AppState.cursor-msg = i;
                                 timeline.focus();
+                            }
+                            text-pressed => {
+                                AppState.cursor-msg = i;
+                                AppState.pane = "timeline";
                             }
                         }
                     }

@@ -2128,6 +2128,8 @@ pub fn wire(win: &AppWindow) {
     s.on_copy_image(|| copy_image(&ui()));
     s.on_copy_viewer_link(|| with_app(crate::backend::copy_viewer_link));
     s.on_copy_text(|t| copy_text(&ui(), &t));
+    s.on_visual_start(|mi| crate::visual::start(&ui(), mi));
+    s.on_visual_key(|k| crate::visual::key(&ui(), &k));
     s.on_paste_text(|| paste_text().into());
 
     // vim

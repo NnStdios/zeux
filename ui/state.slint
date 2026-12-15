@@ -117,6 +117,8 @@ export struct TextBlock {
     styled: styled-text,
     text: string,
     lang: string,
+    // what `styled` shows, without its Markdown: a selection's offsets count in it
+    raw: string,
 }
 
 /// A room on a server's home page.
@@ -863,6 +865,14 @@ export global AppState {
     in-out property <int> rail-cursor: -1;
     // selected message in the timeline (j / k), -1: none
     in-out property <int> cursor-msg: -1;
+    // `v` on a message: a selection in one of its texts (src/visual.rs), -1: none. The block,
+    // and the selected bytes of its raw text.
+    in-out property <int> vis-msg: -1;
+    in-out property <int> vis-block;
+    in-out property <int> vis-start;
+    in-out property <int> vis-end;
+    callback visual-start(int) -> bool;
+    callback visual-key(string) -> bool;
     // selected row in the sidebar / member list
     in-out property <int> side-cursor: -1;
     // the page pane (Home's overview, a server's page): the item the keyboard is on
@@ -969,6 +979,8 @@ export global AppState {
     // a message opens its menu from here when nothing under the pointer opened one, since its
     // text takes every press, the right one too, before the row sees it
     in-out property <int> right-press;
+    // the same for a left press: a message's text takes it (to select), the row is picked from here
+    in-out property <int> left-press;
     callback ctx-menu-pick(string);
     in-out property <UserProfile> user;
     in-out property <length> user-menu-x;

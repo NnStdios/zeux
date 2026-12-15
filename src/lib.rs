@@ -32,6 +32,7 @@ mod theme;
 mod threads;
 mod vim;
 mod vimre;
+mod visual;
 mod wheel;
 
 pub use launch::Launch;
@@ -1189,6 +1190,14 @@ pub fn run(launch: Launch) {
             {
                 right_press_after(weak.clone());
             }
+            if let WindowEvent::MouseInput {
+                state: slint::winit_030::winit::event::ElementState::Pressed,
+                button: slint::winit_030::winit::event::MouseButton::Left,
+                ..
+            } = ev
+            {
+                left_press_after(weak.clone());
+            }
             if let WindowEvent::Focused(f) = ev {
                 // the caret: an outline that doesn't blink while another window has the focus
                 // and looping animations stop (if set so)
@@ -1458,6 +1467,17 @@ fn memtest(file: String) {
     std::mem::forget(timer);
 }
 
+/// A left press: counted in AppState.left-press once Slint has handled it. A message's text
+/// takes the press to select, so its row is picked from there.
+fn left_press_after(weak: slint::Weak<AppWindow>) {
+    Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            let s = st(&ui);
+            s.set_left_press(s.get_left_press().wrapping_add(1));
+        }
+    });
+}
+
 /// A right press: counted in AppState.right-press once Slint has handled it, so what is under
 /// the pointer and opened a menu of its own has done so (a message then leaves it be).
 fn right_press_after(weak: slint::Weak<AppWindow>) {
@@ -1493,6 +1513,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
         "down" => {
             let position = at();
             w.dispatch_event(WindowEvent::PointerMoved { position });
+            left_press_after(ui.as_weak());
             w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
         }
         "up" => {
@@ -1507,6 +1528,8 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             if k == "rclick" {
                 // (as the window's own right press does)
                 right_press_after(ui.as_weak());
+            } else {
+                left_press_after(ui.as_weak());
             }
             w.dispatch_event(WindowEvent::PointerPressed { position, button });
             w.dispatch_event(WindowEvent::PointerReleased { position, button });
@@ -1866,6 +1889,7 @@ fn wire_callbacks(win: &AppWindow) {
             }
             if text.starts_with("/shrug") {
                 m.text = "¯\\_(ツ)_/¯".into();
+                m.blocks = model(mock::text_blocks(&m.text));
             }
             push_message(app, ui, m);
             s.set_draft("".into());

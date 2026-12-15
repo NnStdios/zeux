@@ -1750,9 +1750,13 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
         if !m.emoji_pics.is_empty() && m.media.is_none() {
             x.emoji_pics = model(m.emoji_pics.iter().map(|u| avatar_key(account, u)).collect());
         } else if m.kind != MsgKind::System && m.media.is_none() {
-            let blocks = crate::rich::blocks(&x.text);
+            let mut blocks = crate::rich::blocks(&x.text);
             // a few emoji alone are drawn large (Discord draws up to 27 so)
             x.jumbo = blocks.is_empty() && core::emoji::emoji_only(&x.text).is_some_and(|n| n <= 27);
+            // plain text too is drawn as StyledText, which can be selected
+            if blocks.is_empty() && !x.jumbo && !x.text.is_empty() {
+                blocks.push(crate::rich::plain(&x.text));
+            }
             x.blocks = model(blocks);
         }
         if last_day != Some(day) {
