@@ -111,6 +111,8 @@ component MessageRow inherits Rectangle {
     callback wheel(length) -> bool;
     // the audio card's volume slider stands above its button: the hover toolbar keeps out of it
     property <bool> volume-up;
+    // the pointer is on the hover toolbar
+    property <bool> bar-hover;
     // reactions and replies (Mumble has neither)
     property <bool> social: AppState.server-protocol != "mumble";
     height: lay.preferred-height;
@@ -990,10 +992,13 @@ component MessageRow inherits Rectangle {
                 }
             }
         }
-        // hover toolbar
-        if ta.has-hover && !m.system && !root.volume-up: Rectangle {
+        // hover toolbar: at the message's top, inside it when it is tall enough, else it
+        // stands up over the one before (so the last message's, by the message box, isn't cut)
+        if (ta.has-hover || root.bar-hover) && !m.system && !root.volume-up: Rectangle {
+            // (it can stand outside the message: while the pointer is on it, it stays)
+            init => { root.bar-hover = false; }
             x: parent.width - self.width - 20px;
-            y: m.day-divider != "" ? 34px : 2px;
+            y: min(m.day-divider != "" ? 34px : 2px, root.height - self.height - 2px);
             width: tl.preferred-width;
             height: 34px;
             border-radius: Theme.r-sm + 2px;
@@ -1002,67 +1007,70 @@ component MessageRow inherits Rectangle {
             border-color: Theme.glass-border;
             drop-shadow-blur: 12px;
             drop-shadow-color: #00000055;
-            tl := HorizontalLayout {
-                padding: 2px;
-                spacing: 0px;
-                if root.social: HorizontalLayout {
-                    // the first few recent ones (Settings → Quick reactions); the rest take no room
-                    for e[qi] in AppState.recent-reactions: Rectangle {
-                        visible: qi < AppState.quick-reactions;
-                        width: self.visible ? 30px : 0px;
-                        border-radius: Theme.r-sm;
-                        background: qta.has-hover ? Theme.hover-strong : transparent;
-                        Text {
-                            text: e;
-                            font-family: Theme.emoji-family;
-                            font-size: 17px;
-                        }
-                        qta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { AppState.quick-react(root.index, e); }
+            bta := TouchArea {
+                changed has-hover => { root.bar-hover = self.has-hover; }
+                tl := HorizontalLayout {
+                    padding: 2px;
+                    spacing: 0px;
+                    if root.social: HorizontalLayout {
+                        // the first few recent ones (Settings → Quick reactions); the rest take no room
+                        for e[qi] in AppState.recent-reactions: Rectangle {
+                            visible: qi < AppState.quick-reactions;
+                            width: self.visible ? 30px : 0px;
+                            border-radius: Theme.r-sm;
+                            background: qta.has-hover ? Theme.hover-strong : transparent;
+                            Text {
+                                text: e;
+                                font-family: Theme.emoji-family;
+                                font-size: 17px;
+                            }
+                            qta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.quick-react(root.index, e); }
+                            }
                         }
                     }
-                }
-                if root.social: IconButton {
-                    icon: Icons.smile;
-                    size: 30px;
-                    icon-size: 16px;
-                    active: AppState.react-for == root.index;
-                    clicked => {
-                        AppState.react-x = self.absolute-position.x + self.width;
-                        AppState.react-y = self.absolute-position.y + self.height + 6px;
-                        AppState.react-for = root.index;
+                    if root.social: IconButton {
+                        icon: Icons.smile;
+                        size: 30px;
+                        icon-size: 16px;
+                        active: AppState.react-for == root.index;
+                        clicked => {
+                            AppState.react-x = self.absolute-position.x + self.width;
+                            AppState.react-y = self.absolute-position.y + self.height + 6px;
+                            AppState.react-for = root.index;
+                        }
                     }
-                }
-                if root.social: Rectangle {
-                    width: 1px;
-                    background: Theme.divider;
-                }
-                if root.social: IconButton {
-                    icon: Icons.reply;
-                    size: 30px;
-                    icon-size: 16px;
-                    clicked => { AppState.reply(root.index); }
-                }
-                // its thread (Matrix threads don't nest: none inside one)
-                if root.social && AppState.thread-root == "" && !m.pending: IconButton {
-                    icon: Icons.thread;
-                    size: 30px;
-                    icon-size: 16px;
-                    clicked => { AppState.open-thread(root.index); }
-                }
-                if root.social && m.own && !m.pending && m.media-kind == "": IconButton {
-                    icon: Icons.edit;
-                    size: 30px;
-                    icon-size: 15px;
-                    clicked => { AppState.edit-message(root.index); }
-                }
-                IconButton {
-                    icon: Icons.more;
-                    size: 30px;
-                    icon-size: 16px;
-                    clicked => {
-                        AppState.open-ctx-menu("message", root.index, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                    if root.social: Rectangle {
+                        width: 1px;
+                        background: Theme.divider;
+                    }
+                    if root.social: IconButton {
+                        icon: Icons.reply;
+                        size: 30px;
+                        icon-size: 16px;
+                        clicked => { AppState.reply(root.index); }
+                    }
+                    // its thread (Matrix threads don't nest: none inside one)
+                    if root.social && AppState.thread-root == "" && !m.pending: IconButton {
+                        icon: Icons.thread;
+                        size: 30px;
+                        icon-size: 16px;
+                        clicked => { AppState.open-thread(root.index); }
+                    }
+                    if root.social && m.own && !m.pending && m.media-kind == "": IconButton {
+                        icon: Icons.edit;
+                        size: 30px;
+                        icon-size: 15px;
+                        clicked => { AppState.edit-message(root.index); }
+                    }
+                    IconButton {
+                        icon: Icons.more;
+                        size: 30px;
+                        icon-size: 16px;
+                        clicked => {
+                            AppState.open-ctx-menu("message", root.index, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                        }
                     }
                 }
             }
