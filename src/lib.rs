@@ -107,35 +107,9 @@ fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
         let mut a = a.borrow_mut();
         let app = a.as_mut().expect("app");
         let r = f(app, &ui);
-        pip_after(app, &ui);
         backend::screen_changed(app, &ui);
         r
     })
-}
-
-/// Whatever a change did (where you are, the call), the call window follows, just after it.
-fn pip_after(app: &App, ui: &AppWindow) {
-    if voice_pip(app, ui).is_none() || PIP_SOON.with(|p| p.replace(true)) {
-        return;
-    }
-    Timer::single_shot(Duration::ZERO, || {
-        PIP_SOON.with(|p| p.set(false));
-        let ui = crate::ui();
-        APP.with(|a| {
-            let a = a.borrow();
-            let Some(app) = a.as_ref() else { return };
-            if let Some((show, users)) = voice_pip(app, &ui) {
-                let s = st(&ui);
-                s.set_voice_pip(show);
-                s.set_voice_pip_users(model(users));
-            }
-        });
-    });
-}
-
-thread_local! {
-    /// The call window's update is on its way.
-    static PIP_SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl App {
@@ -741,28 +715,7 @@ fn voice_spot(app: &App, ui: &AppWindow) -> Option<(usize, usize, usize, usize)>
     None
 }
 
-/// The call window as it should be (shown, who's in the call), when that isn't how it is.
-/// It shows while you're in voice and looking at something else than the call.
-fn voice_pip(app: &App, ui: &AppWindow) -> Option<(bool, Vec<VoiceUser>)> {
-    let s = st(ui);
-    if !s.get_in_voice() && !s.get_voice_pip() {
-        return None;
-    }
-    let spot = voice_spot(app, ui).filter(|&(p, ..)| p == app.p);
-    let here = spot.is_some_and(|(_, ws, sv, ch)| {
-        let mumble = app.prof().workspaces[ws].kind == "mumble";
-        ws == app.ws && sv == app.server && (!mumble || (app.channel == ch && !s.get_server_home()))
-    });
-    let show = spot.is_some() && !here;
-    let users: Vec<VoiceUser> = match spot {
-        Some((p, ws, sv, ch)) if show => app.profiles[p].workspaces[ws].servers[sv].channels[ch].users.clone(),
-        _ => Vec::new(),
-    };
-    let now = s.get_voice_pip_users();
-    let same = s.get_voice_pip() == show && now.row_count() == users.len() && users.iter().enumerate().all(|(i, u)| now.row_data(i).as_ref() == Some(u));
-    (!same).then_some((show, users))
-}
-
+/// Opens your call: its channel on Mumble, its server elsewhere.
 fn go_to_voice(app: &mut App, ui: &AppWindow) {
     let Some((p, ws, server, channel)) = voice_spot(app, ui) else { return };
     if p != app.p {

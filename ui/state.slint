@@ -649,9 +649,7 @@ export global AppState {
     in-out property <bool> in-voice;
     in-out property <string> voice-channel;
     in-out property <string> voice-server;
-    // the small call window: you're in voice and looking at another chat; who's in the call
-    in-out property <bool> voice-pip;
-    in-out property <[VoiceUser]> voice-pip-users;
+    // to the call: its channel (Mumble) or its server (the voice card's title in the sidebar)
     callback go-to-voice();
     in-out property <string> voice-protocol;
     in-out property <bool> mic-muted;

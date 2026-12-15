@@ -211,36 +211,44 @@ export component VoiceCard inherits Rectangle {
     vl := VerticalLayout {
         padding: 10px;
         spacing: 8px;
-        HorizontalLayout {
-            spacing: 8px;
-            Image {
-                source: Icons.signal;
-                width: 15px;
-                height: 15px;
-                y: (parent.height - self.height) / 2;
-                colorize: Theme.success;
+        // the title opens the call (its channel, or its server)
+        Rectangle {
+            height: hl.preferred-height;
+            TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { AppState.go-to-voice(); }
             }
-            VerticalLayout {
-                spacing: 1px;
-                Text {
-                    text: AppState.streaming ? "Live · Voice connected" : "Voice connected";
-                    color: Theme.success;
-                    font-size: Theme.fs-sm;
-                    font-weight: 700;
+            hl := HorizontalLayout {
+                spacing: 8px;
+                Image {
+                    source: Icons.signal;
+                    width: 15px;
+                    height: 15px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.success;
                 }
+                VerticalLayout {
+                    spacing: 1px;
+                    Text {
+                        text: AppState.streaming ? "Live · Voice connected" : "Voice connected";
+                        color: Theme.success;
+                        font-size: Theme.fs-sm;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: AppState.voice-channel + " / " + AppState.voice-server;
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        overflow: elide;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
                 Text {
-                    text: AppState.voice-channel + " / " + AppState.voice-server;
-                    color: Theme.text-muted;
+                    text: "\{AppState.ping} ms";
+                    color: Theme.text-faint;
                     font-size: Theme.fs-xs;
-                    overflow: elide;
+                    vertical-alignment: center;
                 }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Text {
-                text: "\{AppState.ping} ms";
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                vertical-alignment: center;
             }
         }
         HorizontalLayout {

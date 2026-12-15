@@ -9,7 +9,6 @@ import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
 import { HomeDashboard, FriendsPage } from "home.slint";
 import { ServerHome } from "space.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
-import { VoicePip } from "pip.slint";
 import { SettingsView } from "settings.slint";
 import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, UploadPreview, PlayerView, PinsPanel, ThreadsPanel, ForwardDialog } from "overlays.slint";
 import { AccountDialog, NewChatDialog, PromptDialog } from "account.slint";
@@ -468,11 +467,6 @@ export component AppWindow inherits Window {
             y: 50px;
             width: parent.width - 104px;
             height: parent.height - 60px;
-        }
-        // bottom right, over the chat and clear of its message box; it stays in the window
-        if AppState.voice-pip && !AppState.viewing-stream: VoicePip {
-            x: max(8px, min(parent.width - self.width - 8px, parent.width - self.width - 28px + self.dx));
-            y: max(44px, min(parent.height - self.height - 8px, parent.height - self.height - 112px + self.dy));
         }
         if AppState.show-profile-menu: Scrim {
             background: transparent;
