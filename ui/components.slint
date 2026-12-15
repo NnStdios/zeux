@@ -40,6 +40,78 @@ export component Aurora inherits Rectangle {
     }
 }
 
+// A shadow drawn with gradients (Theme.shadow-*, Theme.inner-shadow-*), so a see-through
+// island isn't darkened from inside as a drop shadow under it would be. Laid over its panel
+// (same place and size). `inner` false: a band round the panel, outside its edge; true: a band
+// inside the edge (`inset`: the edge line's width). Corners are round (r), like the clips.
+export component Shade inherits Rectangle {
+    in property <bool> inner;
+    in property <length> r;
+    in property <length> size;
+    in property <color> tone;
+    in property <length> inset;
+    property <length> iw: max(0px, root.width - 2 * root.inset);
+    property <length> ih: max(0px, root.height - 2 * root.inset);
+    property <length> s: max(0.5px, root.inner ? min(root.size, min(root.iw, root.ih) / 2) : root.size);
+    property <color> c0: root.tone;
+    property <color> c1: root.tone.with-alpha(root.tone.to-hsv().alpha * 0.4);
+    property <color> c2: root.tone.with-alpha(root.tone.to-hsv().alpha * 0.12);
+    // outside: the corner's radius, and the share of the corner square's gradient inside the panel
+    property <length> ro: max(0px, min(root.r, min(root.width, root.height) / 2));
+    property <length> q: root.ro + root.s;
+    property <float> xo: root.ro / root.q;
+    property <float> po1: root.xo + 0.3 * (1 - root.xo);
+    property <float> po2: root.xo + 0.65 * (1 - root.xo);
+    // inside: the corners' radius (at least the band's, so the band rounds there) and the share
+    // of the gradient that stays clear
+    property <length> ri: min(max(max(0px, root.r - root.inset), root.s), min(root.iw, root.ih) / 2);
+    property <float> xi: max(0, (root.ri - root.s) / max(0.5px, root.ri));
+    property <float> pi1: root.xi + 0.35 * (1 - root.xi);
+    property <float> pi2: root.xi + 0.7 * (1 - root.xi);
+    if !root.inner: Rectangle {
+        Rectangle { x: root.ro; y: -root.s; width: max(0px, root.width - 2 * root.ro); height: root.s;
+            background: @linear-gradient(0deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: root.ro; y: root.height; width: max(0px, root.width - 2 * root.ro); height: root.s;
+            background: @linear-gradient(180deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: -root.s; y: root.ro; width: root.s; height: max(0px, root.height - 2 * root.ro);
+            background: @linear-gradient(270deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: root.width; y: root.ro; width: root.s; height: max(0px, root.height - 2 * root.ro);
+            background: @linear-gradient(90deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: -root.s; y: -root.s; width: root.q; height: root.q;
+            background: @radial-gradient(circle root.q at root.q root.q, transparent 0%, transparent root.xo * 100%, root.c0 root.xo * 100%, root.c1 root.po1 * 100%, root.c2 root.po2 * 100%, transparent 100%); }
+        Rectangle { x: root.width - root.ro; y: -root.s; width: root.q; height: root.q;
+            background: @radial-gradient(circle root.q at 0px root.q, transparent 0%, transparent root.xo * 100%, root.c0 root.xo * 100%, root.c1 root.po1 * 100%, root.c2 root.po2 * 100%, transparent 100%); }
+        Rectangle { x: -root.s; y: root.height - root.ro; width: root.q; height: root.q;
+            background: @radial-gradient(circle root.q at root.q 0px, transparent 0%, transparent root.xo * 100%, root.c0 root.xo * 100%, root.c1 root.po1 * 100%, root.c2 root.po2 * 100%, transparent 100%); }
+        Rectangle { x: root.width - root.ro; y: root.height - root.ro; width: root.q; height: root.q;
+            background: @radial-gradient(circle root.q at 0px 0px, transparent 0%, transparent root.xo * 100%, root.c0 root.xo * 100%, root.c1 root.po1 * 100%, root.c2 root.po2 * 100%, transparent 100%); }
+    }
+    if root.inner: Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: root.iw;
+        height: root.ih;
+        border-radius: max(0px, root.r - root.inset);
+        clip: true;
+        Rectangle { x: root.ri; y: 0px; width: max(0px, root.iw - 2 * root.ri); height: root.s;
+            background: @linear-gradient(180deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: root.ri; y: root.ih - root.s; width: max(0px, root.iw - 2 * root.ri); height: root.s;
+            background: @linear-gradient(0deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: 0px; y: root.ri; width: root.s; height: max(0px, root.ih - 2 * root.ri);
+            background: @linear-gradient(90deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: root.iw - root.s; y: root.ri; width: root.s; height: max(0px, root.ih - 2 * root.ri);
+            background: @linear-gradient(270deg, root.c0 0%, root.c1 30%, root.c2 65%, transparent 100%); }
+        Rectangle { x: 0px; y: 0px; width: root.ri; height: root.ri;
+            background: @radial-gradient(circle root.ri at root.ri root.ri, transparent 0%, transparent root.xi * 100%, root.c2 root.pi1 * 100%, root.c1 root.pi2 * 100%, root.c0 100%); }
+        Rectangle { x: root.iw - root.ri; y: 0px; width: root.ri; height: root.ri;
+            background: @radial-gradient(circle root.ri at 0px root.ri, transparent 0%, transparent root.xi * 100%, root.c2 root.pi1 * 100%, root.c1 root.pi2 * 100%, root.c0 100%); }
+        Rectangle { x: 0px; y: root.ih - root.ri; width: root.ri; height: root.ri;
+            background: @radial-gradient(circle root.ri at root.ri 0px, transparent 0%, transparent root.xi * 100%, root.c2 root.pi1 * 100%, root.c1 root.pi2 * 100%, root.c0 100%); }
+        Rectangle { x: root.iw - root.ri; y: root.ih - root.ri; width: root.ri; height: root.ri;
+            background: @radial-gradient(circle root.ri at 0px 0px, transparent 0%, transparent root.xi * 100%, root.c2 root.pi1 * 100%, root.c1 root.pi2 * 100%, root.c0 100%); }
+    }
+}
+
 // Glass panel: translucent background, light edge, top "sheen". Corners follow
 // Theme.rounding-power (a drawn path when it isn't a plain circle).
 export component Glass inherits Rectangle {
@@ -77,10 +149,12 @@ export component Glass inherits Rectangle {
     border-width: root.round ? Theme.border-w : 0px;
     border-color: root.edge;
     border-radius: root.r-clip;
-    // a shadow is drawn under the whole panel: it would darken a see-through one from inside
-    drop-shadow-blur: elevated && !root.hole ? 48px : 0px;
-    drop-shadow-offset-y: elevated && !root.hole ? 18px : 0px;
-    drop-shadow-color: elevated && !root.hole ? Theme.shadow : transparent;
+    // a drop shadow is drawn under the whole panel: it would darken a see-through one from
+    // inside, so islands get a Shade instead (below)
+    property <bool> dropped: elevated && !root.hole && Theme.shadow-popups;
+    drop-shadow-blur: root.dropped ? Theme.shadow-size : 0px;
+    drop-shadow-offset-y: root.dropped ? Theme.shadow-size * 0.375 : 0px;
+    drop-shadow-color: root.dropped ? Theme.shadow-tone : transparent;
     // out of the snapshot the app keeps of itself: see-through, not hidden (a hidden panel
     // would drop the keyboard focus of a field in it, like a color picker's)
     opacity: popup && (Theme.capturing || (Theme.capturing-lower && root.top) || root.waiting || root.frozen) ? 0 : 1;
@@ -99,6 +173,12 @@ export component Glass inherits Rectangle {
         if (root.popup && Theme.popup-style == "blur") {
             Theme.backdrop-wanted();
         }
+    }
+    // an island that clips its content would clip this too: the place that holds it draws one
+    if !elevated && !root.clip && Theme.shadow-islands: Shade {
+        r: root.r-clip;
+        size: Theme.shadow-size;
+        tone: Theme.shadow-tone;
     }
     // clicks on a popover's empty space stay in it (they don't reach the scrim and close it)
     if popup: TouchArea { }
@@ -146,6 +226,15 @@ export component Glass inherits Rectangle {
         height: min(parent.height, 90px);
         border-radius: root.radius;
         background: root.round ? @linear-gradient(180deg, Theme.sheen 0%, transparent 100%) : transparent;
+    }
+    // inside the edge it darkens nothing behind the panel, so a popover that is a hole in the
+    // app's snapshot (xray) gets it too
+    if popup ? Theme.inner-shadow-popups : Theme.inner-shadow-islands: Shade {
+        inner: true;
+        r: root.r-clip;
+        inset: Theme.border-w;
+        size: Theme.inner-shadow-size;
+        tone: Theme.inner-shadow-tone;
     }
 }
 

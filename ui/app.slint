@@ -2,7 +2,7 @@
 import { Theme, Caret, CaretFx, CaretParticle } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState } from "state.slint";
-import { Aurora, XrayFrame, Scrim, SearchField, IslandRing, Avatar } from "components.slint";
+import { Aurora, XrayFrame, Scrim, SearchField, IslandRing, Avatar, Shade } from "components.slint";
 import { TitleBar, Rail, ProfileMenu } from "shell.slint";
 import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
 import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
@@ -360,6 +360,12 @@ export component AppWindow inherits Window {
                     TouchArea {
                         clicked => { side.focus(); }
                     }
+// its shadow (the sidebar clips its own)
+                    if Theme.shadow-islands: Shade {
+                        r: Theme.corner-eq(Theme.r-lg);
+                        size: Theme.shadow-size;
+                        tone: Theme.shadow-tone;
+                    }
                     if root.home: HomeSidebar { }
                     if !root.home: ChannelSidebar { }
                     if side.has-focus: IslandRing { }
@@ -439,6 +445,12 @@ export component AppWindow inherits Window {
                     TouchArea {
                         clicked => { page.focus(); }
                     }
+// its shadow (the pages clip their own)
+                    if Theme.shadow-islands: Shade {
+                        r: Theme.corner-eq(Theme.r-lg);
+                        size: Theme.shadow-size;
+                        tone: Theme.shadow-tone;
+                    }
                     if root.home-overview: HomeDashboard {
                         width: parent.width;
                         height: parent.height;
@@ -454,7 +466,19 @@ export component AppWindow inherits Window {
                     if page.has-focus: IslandRing { }
                 }
                 if !root.home-overview && !root.home-friends && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
-                if AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home): MembersPanel { }
+                // with its shadow round it (the panel clips its own)
+                if AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home): Rectangle {
+                    width: 248px;
+                    if Theme.shadow-islands: Shade {
+                        r: Theme.corner-eq(Theme.r-lg);
+                        size: Theme.shadow-size;
+                        tone: Theme.shadow-tone;
+                    }
+                    MembersPanel {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                }
             }
             }
         }

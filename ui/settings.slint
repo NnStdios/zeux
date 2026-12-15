@@ -1412,6 +1412,100 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Shadow";
+                    theme-key: "outer_shadow";
+                    desc: !Theme.shadow-islands && !Theme.shadow-popups ? "No shadow round islands or popovers." : "A shadow round " + (Theme.shadow-islands && Theme.shadow-popups ? "islands and popovers." : Theme.shadow-islands ? "islands (the panes)." : "popovers.");
+                    Segmented {
+                        width: 300px;
+                        options: ["Off", "Islands", "Popovers", "Both"];
+                        selected: (Theme.shadow-islands ? 1 : 0) + (Theme.shadow-popups ? 2 : 0);
+                        picked(i) => {
+                            Theme.shadow-islands = i == 1 || i == 3;
+                            Theme.shadow-popups = i >= 2;
+                            AppState.theme-touched("outer_shadow");
+                        }
+                    }
+                }
+                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
+                    title: "Shadow size";
+                    theme-key: "outer_shadow";
+                    desc: "How far it reaches, in px.";
+                    NumSlider {
+                        value: Theme.shadow-size / 1px;
+                        soft-min: 0; soft-max: 96; hard-min: 0; hard-max: 400; step: 1; unit: "px";
+                        changed(v) => { Theme.shadow-size = v * 1px; AppState.theme-touched("outer_shadow"); }
+                    }
+                }
+                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
+                    title: "Shadow strength";
+                    theme-key: "outer_shadow";
+                    desc: "The colour's opacity times this.";
+                    NumSlider {
+                        value: round(Theme.shadow-strength * 100);
+                        soft-min: 0; soft-max: 200; hard-min: 0; hard-max: 400; step: 5; unit: "%";
+                        changed(v) => { Theme.shadow-strength = v / 100; AppState.theme-touched("outer_shadow"); }
+                    }
+                }
+                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
+                    title: "Shadow color";
+                    theme-key: "outer_shadow";
+                    desc: AppState.color-hex(Theme.shadow) + ". The last two hex digits are the opacity.";
+                    ColorSwatch {
+                        alpha: true;
+                        marked: true;
+                        value: Theme.shadow;
+                        changed(c) => { Theme.shadow = c; AppState.theme-touched("outer_shadow"); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Inner shadow";
+                    theme-key: "inner_shadow";
+                    desc: !Theme.inner-shadow-islands && !Theme.inner-shadow-popups ? "No shadow inside the edge of islands or popovers." : "A shadow inside the edge of " + (Theme.inner-shadow-islands && Theme.inner-shadow-popups ? "islands and popovers." : Theme.inner-shadow-islands ? "islands (the panes)." : "popovers.");
+                    Segmented {
+                        width: 300px;
+                        options: ["Off", "Islands", "Popovers", "Both"];
+                        selected: (Theme.inner-shadow-islands ? 1 : 0) + (Theme.inner-shadow-popups ? 2 : 0);
+                        picked(i) => {
+                            Theme.inner-shadow-islands = i == 1 || i == 3;
+                            Theme.inner-shadow-popups = i >= 2;
+                            AppState.theme-touched("inner_shadow");
+                        }
+                    }
+                }
+                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
+                    title: "Inner shadow size";
+                    theme-key: "inner_shadow";
+                    desc: "How far it reaches, in px.";
+                    NumSlider {
+                        value: Theme.inner-shadow-size / 1px;
+                        soft-min: 0; soft-max: 96; hard-min: 0; hard-max: 400; step: 1; unit: "px";
+                        changed(v) => { Theme.inner-shadow-size = v * 1px; AppState.theme-touched("inner_shadow"); }
+                    }
+                }
+                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
+                    title: "Inner shadow strength";
+                    theme-key: "inner_shadow";
+                    desc: "The colour's opacity times this.";
+                    NumSlider {
+                        value: round(Theme.inner-shadow-strength * 100);
+                        soft-min: 0; soft-max: 200; hard-min: 0; hard-max: 400; step: 5; unit: "%";
+                        changed(v) => { Theme.inner-shadow-strength = v / 100; AppState.theme-touched("inner_shadow"); }
+                    }
+                }
+                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
+                    title: "Inner shadow color";
+                    theme-key: "inner_shadow";
+                    desc: AppState.color-hex(Theme.inner-shadow) + ". The last two hex digits are the opacity.";
+                    ColorSwatch {
+                        alpha: true;
+                        marked: true;
+                        value: Theme.inner-shadow;
+                        changed(c) => { Theme.inner-shadow = c; AppState.theme-touched("inner_shadow"); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Message box as its own island";
                     desc: AppState.composer-island ? "The box sits in its own island under the chat's." : "The box sits inside the chat's island, at its bottom.";
                     off-default: AppState.composer-island;

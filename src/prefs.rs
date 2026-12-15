@@ -134,6 +134,9 @@ pub struct ThemePrefs {
     pub popup_passes: Option<f32>,
     pub rounding_power: Option<f32>,
     pub border_width: Option<f32>,
+    /// The outer and the inner shadow, `theme::Shadow::to_text`'s form
+    pub outer_shadow: Option<String>,
+    pub inner_shadow: Option<String>,
     /// Rail icons: the window's corners, or their own (all three set together)
     pub icon_follow: Option<bool>,
     pub icon_round: Option<f32>,
@@ -457,6 +460,12 @@ impl Prefs {
             if let Some(x) = t.border_width {
                 put("theme.border_width", x.to_string());
             }
+            if let Some(x) = &t.outer_shadow {
+                put("theme.outer_shadow", x.clone());
+            }
+            if let Some(x) = &t.inner_shadow {
+                put("theme.inner_shadow", x.clone());
+            }
             if let Some(x) = t.icon_follow {
                 put("theme.icon_follow", x.to_string());
             }
@@ -727,6 +736,8 @@ impl Prefs {
                 "theme.popup_blur_passes" => t.popup_passes = f,
                 "theme.rounding_power" => t.rounding_power = f,
                 "theme.border_width" => t.border_width = f,
+                "theme.outer_shadow" => t.outer_shadow = Some(v.clone()),
+                "theme.inner_shadow" => t.inner_shadow = Some(v.clone()),
                 "theme.icon_follow" => t.icon_follow = Some(b),
                 "theme.icon_round" => t.icon_round = f,
                 "theme.icon_power" => t.icon_power = f,

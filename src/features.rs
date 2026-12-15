@@ -1512,6 +1512,7 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     let keep3 = (t.get_selection_custom(), t.get_selection_color());
     let keep_mention = (t.get_mention_custom(), t.get_mention_color());
     let keep_grad = theme::gradient_now(ui);
+    let keep_shadows = (theme::shadow_now(ui, false), theme::shadow_now(ui, true));
     let keep_icons = (t.get_icon_follow(), t.get_icon_round(), t.get_icon_power());
     let size = t.get_font_size();
     theme::apply(ui, spec);
@@ -1547,6 +1548,12 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     }
     if o("border_width") {
         t.set_border_w(keep2.3);
+    }
+    if o("outer_shadow") {
+        theme::set_shadow(ui, false, &keep_shadows.0);
+    }
+    if o("inner_shadow") {
+        theme::set_shadow(ui, true, &keep_shadows.1);
     }
     if o("icon_shape") {
         t.set_icon_follow(keep_icons.0);
@@ -1745,6 +1752,8 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.popup_passes = o("popup_blur_passes").then(|| t.get_popup_blur_passes() as f32);
     th.rounding_power = o("rounding_power").then(|| t.get_rounding_power());
     th.border_width = o("border_width").then(|| t.get_border_w());
+    th.outer_shadow = o("outer_shadow").then(|| theme::shadow_now(ui, false).to_text());
+    th.inner_shadow = o("inner_shadow").then(|| theme::shadow_now(ui, true).to_text());
     th.icon_follow = o("icon_shape").then(|| t.get_icon_follow());
     th.icon_round = o("icon_shape").then(|| t.get_icon_round());
     th.icon_power = o("icon_shape").then(|| t.get_icon_power());
@@ -1907,6 +1916,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
             ("border_width", th.border_width.is_some()),
+            ("outer_shadow", th.outer_shadow.is_some()),
+            ("inner_shadow", th.inner_shadow.is_some()),
             ("icon_shape", th.icon_follow.is_some()),
             ("selection", th.selection.is_some()),
             ("mention", th.mention.is_some()),
@@ -1941,6 +1952,12 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.border_width {
             t.set_border_w(v.clamp(0.0, 12.0));
+        }
+        if let Some(s) = th.outer_shadow.as_deref().and_then(theme::Shadow::from_text) {
+            theme::set_shadow(ui, false, &s);
+        }
+        if let Some(s) = th.inner_shadow.as_deref().and_then(theme::Shadow::from_text) {
+            theme::set_shadow(ui, true, &s);
         }
         if let Some(v) = th.icon_follow {
             t.set_icon_follow(v);

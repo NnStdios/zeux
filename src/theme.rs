@@ -63,7 +63,19 @@ pub struct ThemeSpec {
     /// The accent gradient: a list of colours spread evenly, or `{ angle = 135, stops =
     /// [["#2e8799", 0.0], ["#2e9990", 1.0]] }`; default: accent to accent_2 at 135°.
     pub accent_gradient: Option<GradientSpec>,
+    /// The outer shadow's colour; `shadow_size` (px), `shadow_strength` (multiplies its
+    /// opacity), and where it shows: `shadow_islands` (default false), `shadow_popups` (true).
     pub shadow: Option<String>,
+    pub shadow_size: Option<f32>,
+    pub shadow_strength: Option<f32>,
+    pub shadow_islands: Option<bool>,
+    pub shadow_popups: Option<bool>,
+    /// The shadow inside the edge of islands and popovers, the same keys (both off by default).
+    pub inner_shadow: Option<String>,
+    pub inner_shadow_size: Option<f32>,
+    pub inner_shadow_strength: Option<f32>,
+    pub inner_shadow_islands: Option<bool>,
+    pub inner_shadow_popups: Option<bool>,
     pub danger: Option<String>,
     pub warning: Option<String>,
     pub success: Option<String>,
@@ -477,6 +489,15 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("accent_2 = {}", hx(t.get_accent_2())),
         format!("accent_gradient = {}", gradient_now(ui).to_toml()),
         format!("shadow = {}", hx(t.get_shadow())),
+        format!("shadow_size = {}", f(t.get_shadow_size())),
+        format!("shadow_strength = {}", f(t.get_shadow_strength())),
+        format!("shadow_islands = {}", t.get_shadow_islands()),
+        format!("shadow_popups = {}", t.get_shadow_popups()),
+        format!("inner_shadow = {}", hx(t.get_inner_shadow())),
+        format!("inner_shadow_size = {}", f(t.get_inner_shadow_size())),
+        format!("inner_shadow_strength = {}", f(t.get_inner_shadow_strength())),
+        format!("inner_shadow_islands = {}", t.get_inner_shadow_islands()),
+        format!("inner_shadow_popups = {}", t.get_inner_shadow_popups()),
         format!("danger = {}", hx(t.get_danger())),
         format!("warning = {}", hx(t.get_warning())),
         format!("success = {}", hx(t.get_success())),
@@ -526,6 +547,96 @@ fn panel(spec: &ThemeSpec, dark: bool, dark_alpha: f32) -> (Color, f32) {
     (tint.with_alpha(1.0), spec.glass_alpha.unwrap_or(if dark { dark_alpha } else { 0.5 }).clamp(0.0, 1.0))
 }
 
+/// One of the two shadows (outer or inner): where it shows, its size in px, strength and
+/// colour. As text (an override's and a pref's form): "islands popups size strength #rrggbbaa".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow {
+    pub islands: bool,
+    pub popups: bool,
+    pub size: f32,
+    pub strength: f32,
+    pub color: Color,
+}
+
+impl Shadow {
+    pub fn to_text(&self) -> String {
+        format!("{} {} {} {} {}", self.islands, self.popups, key_num(self.size), key_num(self.strength), key_color(self.color))
+    }
+
+    pub fn from_text(s: &str) -> Option<Shadow> {
+        let p: Vec<&str> = s.split_whitespace().collect();
+        if p.len() != 5 {
+            return None;
+        }
+        Some(Shadow {
+            islands: p[0].parse().ok()?,
+            popups: p[1].parse().ok()?,
+            size: p[2].parse::<f32>().ok()?.clamp(0.0, 400.0),
+            strength: p[3].parse::<f32>().ok()?.clamp(0.0, 4.0),
+            color: hex(p[4])?,
+        })
+    }
+}
+
+fn outer_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
+    Shadow {
+        islands: spec.shadow_islands.unwrap_or(false),
+        popups: spec.shadow_popups.unwrap_or(true),
+        size: spec.shadow_size.unwrap_or(48.0).clamp(0.0, 400.0),
+        strength: spec.shadow_strength.unwrap_or(1.0).clamp(0.0, 4.0),
+        color: h(spec.shadow.as_deref().unwrap_or(if dark { "#00000088" } else { "#0f172a33" })),
+    }
+}
+
+fn inner_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
+    Shadow {
+        islands: spec.inner_shadow_islands.unwrap_or(false),
+        popups: spec.inner_shadow_popups.unwrap_or(false),
+        size: spec.inner_shadow_size.unwrap_or(18.0).clamp(0.0, 400.0),
+        strength: spec.inner_shadow_strength.unwrap_or(1.0).clamp(0.0, 4.0),
+        color: h(spec.inner_shadow.as_deref().unwrap_or(if dark { "#00000066" } else { "#0f172a1f" })),
+    }
+}
+
+/// The outer (`inner` false) or the inner shadow on screen now.
+pub fn shadow_now(ui: &AppWindow, inner: bool) -> Shadow {
+    let t = ui.global::<Theme>();
+    if inner {
+        Shadow {
+            islands: t.get_inner_shadow_islands(),
+            popups: t.get_inner_shadow_popups(),
+            size: t.get_inner_shadow_size(),
+            strength: t.get_inner_shadow_strength(),
+            color: t.get_inner_shadow(),
+        }
+    } else {
+        Shadow {
+            islands: t.get_shadow_islands(),
+            popups: t.get_shadow_popups(),
+            size: t.get_shadow_size(),
+            strength: t.get_shadow_strength(),
+            color: t.get_shadow(),
+        }
+    }
+}
+
+pub fn set_shadow(ui: &AppWindow, inner: bool, s: &Shadow) {
+    let t = ui.global::<Theme>();
+    if inner {
+        t.set_inner_shadow_islands(s.islands);
+        t.set_inner_shadow_popups(s.popups);
+        t.set_inner_shadow_size(s.size);
+        t.set_inner_shadow_strength(s.strength);
+        t.set_inner_shadow(s.color);
+    } else {
+        t.set_shadow_islands(s.islands);
+        t.set_shadow_popups(s.popups);
+        t.set_shadow_size(s.size);
+        t.set_shadow_strength(s.strength);
+        t.set_shadow(s.color);
+    }
+}
+
 fn key_color(c: Color) -> String {
     format!("#{:02x}{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue(), c.alpha())
 }
@@ -563,6 +674,8 @@ pub fn key_values(spec: &ThemeSpec) -> std::collections::BTreeMap<&'static str, 
     m.insert("popup_blur_passes", spec.popup_blur_passes.unwrap_or(3).clamp(1, 12).to_string());
     m.insert("rounding_power", key_num(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0)));
     m.insert("border_width", key_num(spec.border_width.unwrap_or(1.0).clamp(0.0, 12.0)));
+    m.insert("outer_shadow", outer_shadow(spec, dark).to_text());
+    m.insert("inner_shadow", inner_shadow(spec, dark).to_text());
     m.insert(
         "icon_shape",
         format!(
@@ -591,6 +704,8 @@ pub fn key_value_now(ui: &AppWindow, key: &str) -> Option<String> {
         "popup_blur_passes" => t.get_popup_blur_passes().to_string(),
         "rounding_power" => key_num(t.get_rounding_power()),
         "border_width" => key_num(t.get_border_w()),
+        "outer_shadow" => shadow_now(ui, false).to_text(),
+        "inner_shadow" => shadow_now(ui, true).to_text(),
         "icon_shape" => format!("{} {} {}", t.get_icon_follow(), key_num(t.get_icon_round()), key_num(t.get_icon_power())),
         "selection" => if t.get_selection_custom() { key_color(t.get_selection_color()) } else { "theme".into() },
         "mention" => key_color(t.get_mention()),
@@ -625,7 +740,8 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     t.set_text(pick(&spec.text, "#eef1f8", "#0f172a"));
     t.set_text_muted(pick(&spec.text_muted, "#a4adc3", "#475569"));
     t.set_text_faint(pick(&spec.text_faint, "#69728c", "#7b8598"));
-    t.set_shadow(pick(&spec.shadow, "#00000088", "#0f172a33"));
+    set_shadow(ui, false, &outer_shadow(spec, dark));
+    set_shadow(ui, true, &inner_shadow(spec, dark));
     let accent = pick(&spec.accent, "#56d8f5", "#0e8fb0");
     t.set_accent(accent);
     t.set_accent_fg(on_color(accent));
@@ -755,5 +871,25 @@ mod tests {
         // halfway between two stops
         assert_eq!(g.sample(0.625), Color::from_argb_u8(255, 55, 65, 75));
         assert_eq!(g.sample(0.0), g.stops[0].0);
+    }
+
+    #[test]
+    fn shadows() {
+        // defaults: the outer one under popovers only, the inner one off
+        let o = outer_shadow(&spec(""), true);
+        assert!(o.popups && !o.islands);
+        assert_eq!(o.size, 48.0);
+        assert!(!inner_shadow(&spec(""), true).islands && !inner_shadow(&spec(""), true).popups);
+        let s = spec("shadow = \"#10203040\"\nshadow_islands = true\nshadow_size = 900\ninner_shadow_popups = true\ninner_shadow_strength = 2.5");
+        let o = outer_shadow(&s, true);
+        assert!(o.islands && o.popups);
+        assert_eq!(o.size, 400.0);
+        assert_eq!(o.color, Color::from_argb_u8(0x40, 0x10, 0x20, 0x30));
+        let i = inner_shadow(&s, true);
+        assert!(i.popups && !i.islands);
+        assert_eq!(i.strength, 2.5);
+        // the settings file's form
+        assert_eq!(Shadow::from_text(&o.to_text()), Some(o));
+        assert_eq!(Shadow::from_text("true true 12"), None);
     }
 }
