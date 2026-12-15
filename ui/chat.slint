@@ -1611,6 +1611,13 @@ export component MembersPanel inherits Glass {
                     view-height: mlist.visible-height;
                     pos <=> mlist.content-y;
                 }
+                // below the last member: the list's own view takes these clicks, so the island
+                // wasn't selected by a click there
+                TouchArea {
+                    y: max(0px, mlist.content-y + mlist.content-height + mglide.over);
+                    height: max(0px, parent.height - self.y);
+                    clicked => { scope.focus(); }
+                }
             }
         }
     }
