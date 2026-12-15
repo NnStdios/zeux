@@ -1594,7 +1594,7 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                     match msg.msgtype() {
                         MessageType::Text(t) => {
                             m.text = t.body.clone();
-                            m.link = first_link(&t.body).unwrap_or_default();
+                            m.link = preview_link(&t.body).unwrap_or_default();
                         }
                         MessageType::Emote(t) => {
                             m.kind = MsgKind::Emote;
@@ -1603,7 +1603,7 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                         MessageType::Notice(t) => {
                             m.kind = MsgKind::Notice;
                             m.text = t.body.clone();
-                            m.link = first_link(&t.body).unwrap_or_default();
+                            m.link = preview_link(&t.body).unwrap_or_default();
                         }
                         MessageType::Image(i) => {
                             m.file_name = i.filename.clone().unwrap_or_else(|| i.body.clone());

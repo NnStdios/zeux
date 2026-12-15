@@ -254,6 +254,91 @@ pub struct LinkPreview {
     pub image: Option<media::Picture>,
 }
 
+/// The link a message gets a preview card for: its first link outside code (a fenced block,
+/// also one left open at the end, or an inline code span) and outside quoted lines (a reply's
+/// fallback quotes the message it answers), as Element and Discord do.
+pub fn preview_link(text: &str) -> Option<String> {
+    first_link(&outside_code(text))
+}
+
+/// The text with code and quoted lines blanked out (each left as a space, so words around
+/// them stay apart).
+fn outside_code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    // the fence a block was opened with (``` or ~~~, at least three), while inside one
+    let mut fence: Option<(char, usize)> = None;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_start();
+        let run = |c: char| t.chars().take_while(|&x| x == c).count();
+        if let Some((c, n)) = fence {
+            if run(c) >= n && t[run(c) * c.len_utf8()..].trim().is_empty() {
+                fence = None;
+            }
+            out.push('\n');
+            continue;
+        }
+        if let Some(c) = ['`', '~'].into_iter().find(|&c| run(c) >= 3) {
+            // ```code``` on one line: a span that ends on the line it starts
+            let n = run(c);
+            if c == '`' && t[n..].contains(&"`".repeat(n)) {
+                out.push_str(&without_code_spans(line));
+                continue;
+            }
+            fence = Some((c, n));
+            out.push('\n');
+            continue;
+        }
+        if t.starts_with('>') {
+            out.push('\n');
+            continue;
+        }
+        out.push_str(&without_code_spans(line));
+    }
+    out
+}
+
+/// A line with its `code spans` blanked out: a run of backticks opens one, and the next run as
+/// long closes it; a run that nothing closes is plain text (as in CommonMark).
+fn without_code_spans(line: &str) -> String {
+    let b = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    let mut copied = 0;
+    while i < b.len() {
+        if b[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let n = b[i..].iter().take_while(|&&c| c == b'`').count();
+        // the closing run: exactly n backticks
+        let mut j = i + n;
+        let mut close = None;
+        while j < b.len() {
+            if b[j] == b'`' {
+                let m = b[j..].iter().take_while(|&&c| c == b'`').count();
+                if m == n {
+                    close = Some(j + m);
+                    break;
+                }
+                j += m;
+            } else {
+                j += 1;
+            }
+        }
+        match close {
+            Some(end) => {
+                out.push_str(&line[copied..i]);
+                out.push(' ');
+                copied = end;
+                i = end;
+            }
+            None => i += n,
+        }
+    }
+    out.push_str(&line[copied..]);
+    out
+}
+
 /// The first http(s) link in a text, without the punctuation that ends a sentence around it.
 pub fn first_link(text: &str) -> Option<String> {
     let start = text.find("https://").or_else(|| text.find("http://"))?;
@@ -885,6 +970,24 @@ mod tests {
         assert_eq!(first_link("<https://x.org/?q=1>, ok"), Some("https://x.org/?q=1".into()));
         assert_eq!(first_link("no link here"), None);
         assert_eq!(first_link("https://nodot"), None);
+    }
+
+    #[test]
+    fn previews_skip_code_and_quotes() {
+        assert_eq!(preview_link("```\nhttps://a.org\n```"), None);
+        assert_eq!(preview_link("~~~sh\ncurl https://a.org\n~~~"), None);
+        // a block left open runs to the end
+        assert_eq!(preview_link("look\n```\nhttps://a.org"), None);
+        assert_eq!(preview_link("run `curl https://a.org` now"), None);
+        assert_eq!(preview_link("``a ` https://a.org``"), None);
+        assert_eq!(preview_link("`x` https://b.org"), Some("https://b.org".into()));
+        assert_eq!(preview_link("```\nhttps://a.org\n```\nsee https://b.org"), Some("https://b.org".into()));
+        assert_eq!(preview_link("```https://a.org``` https://b.org"), Some("https://b.org".into()));
+        assert_eq!(preview_link("> <@a:x.org> https://a.org\n\nthanks"), None);
+        assert_eq!(preview_link("> quoted https://a.org\nmine https://b.org"), Some("https://b.org".into()));
+        // a backtick nothing closes is text
+        assert_eq!(preview_link("it`s https://b.org"), Some("https://b.org".into()));
+        assert_eq!(preview_link("plain https://b.org."), Some("https://b.org".into()));
     }
 
     #[test]

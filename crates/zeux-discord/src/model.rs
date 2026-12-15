@@ -927,7 +927,7 @@ impl State {
             own: author.id == *me,
             sender,
             ts_ms: ts_of(sf_str(&id)),
-            link: zeux_core::first_link(&text).unwrap_or_default(),
+            link: zeux_core::preview_link(&text).unwrap_or_default(),
             text,
             kind: msg_kind,
             edited: m.get("edited_timestamp").is_some_and(|e| !e.is_null()),
