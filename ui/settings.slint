@@ -1398,6 +1398,20 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Border size";
+                    theme-key: "border_width";
+                    desc: Theme.border-w < 0.05px ? "No edge line on panels and popovers (the keyboard outline stays 1 px)." : "The edge line of panels, islands and popovers. The keyboard outline round an island is as wide.";
+                    NumSlider {
+                        value: Theme.border-w / 1px;
+                        soft-min: 0; soft-max: 4; hard-min: 0; hard-max: 12; step: 0.5; decimals: 1; unit: "px";
+                        changed(v) => {
+                            Theme.border-w = v * 1px;
+                            AppState.theme-touched("border_width");
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Message box as its own island";
                     desc: AppState.composer-island ? "The box sits in its own island under the chat's." : "The box sits inside the chat's island, at its bottom.";
                     off-default: AppState.composer-island;

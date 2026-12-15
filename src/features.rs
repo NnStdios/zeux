@@ -1508,7 +1508,7 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     let t = ui.global::<Theme>();
     let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
     let keep_panel = (t.get_glass_tint(),);
-    let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power());
+    let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power(), t.get_border_w());
     let keep3 = (t.get_selection_custom(), t.get_selection_color());
     let keep_mention = (t.get_mention_custom(), t.get_mention_color());
     let keep_grad = theme::gradient_now(ui);
@@ -1544,6 +1544,9 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     }
     if o("rounding_power") {
         t.set_rounding_power(keep2.2);
+    }
+    if o("border_width") {
+        t.set_border_w(keep2.3);
     }
     if o("icon_shape") {
         t.set_icon_follow(keep_icons.0);
@@ -1741,6 +1744,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.popup_style = o("popup_style").then(|| t.get_popup_style().to_string());
     th.popup_passes = o("popup_blur_passes").then(|| t.get_popup_blur_passes() as f32);
     th.rounding_power = o("rounding_power").then(|| t.get_rounding_power());
+    th.border_width = o("border_width").then(|| t.get_border_w());
     th.icon_follow = o("icon_shape").then(|| t.get_icon_follow());
     th.icon_round = o("icon_shape").then(|| t.get_icon_round());
     th.icon_power = o("icon_shape").then(|| t.get_icon_power());
@@ -1902,6 +1906,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_style", th.popup_style.is_some()),
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
+            ("border_width", th.border_width.is_some()),
             ("icon_shape", th.icon_follow.is_some()),
             ("selection", th.selection.is_some()),
             ("mention", th.mention.is_some()),
@@ -1933,6 +1938,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.rounding_power {
             t.set_rounding_power(v.clamp(1.0, 50.0));
+        }
+        if let Some(v) = th.border_width {
+            t.set_border_w(v.clamp(0.0, 12.0));
         }
         if let Some(v) = th.icon_follow {
             t.set_icon_follow(v);

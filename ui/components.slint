@@ -74,7 +74,7 @@ export component Glass inherits Rectangle {
     property <length> ax: self.absolute-position.x;
     property <length> ay: self.absolute-position.y;
     background: root.round ? root.body : transparent;
-    border-width: root.round ? 1px : 0px;
+    border-width: root.round ? Theme.border-w : 0px;
     border-color: root.edge;
     border-radius: root.r-clip;
     // a shadow is drawn under the whole panel: it would darken a see-through one from inside
@@ -103,22 +103,22 @@ export component Glass inherits Rectangle {
     // clicks on a popover's empty space stay in it (they don't reach the scrim and close it)
     if popup: TouchArea { }
     if root.layered: Rectangle {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: parent.height - 2px;
-        border-radius: max(0px, root.r-clip - 1px);
+        x: Theme.border-w;
+        y: Theme.border-w;
+        width: parent.width - 2 * Theme.border-w;
+        height: parent.height - 2 * Theme.border-w;
+        border-radius: max(0px, root.r-clip - Theme.border-w);
         clip: true;
         if !root.hole: Rectangle { background: Theme.bg; }
         if root.xray-fill: Aurora {
-            x: -root.ax - 1px;
-            y: -root.ay - 1px;
+            x: -root.ax - Theme.border-w;
+            y: -root.ay - Theme.border-w;
             width: Theme.win-w;
             height: Theme.win-h;
         }
         if root.blurred: Image {
-            x: -root.ax - 1px;
-            y: -root.ay - 1px;
+            x: -root.ax - Theme.border-w;
+            y: -root.ay - Theme.border-w;
             width: Theme.backdrop-width;
             height: Theme.backdrop-height;
             source: Theme.backdrop;
@@ -136,9 +136,9 @@ export component Glass inherits Rectangle {
         // the coordinates as they are: a fitted path is shrunk and moved to make room for its stroke
         fit: preserve;
         fill: root.layered ? root.tint : root.body;
-        stroke: root.edge;
-        stroke-width: 1px;
-        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, 0.5);
+        stroke: Theme.border-w > 0 ? root.edge : transparent;
+        stroke-width: Theme.border-w;
+        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, Theme.border-w / 2px);
     }
     Rectangle {
         x: 0; y: 0;
@@ -157,7 +157,7 @@ export component IslandRing inherits Rectangle {
     in property <color> tone: Theme.accent.with-alpha(0.55);
     property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
     border-radius: root.round ? Theme.corner-eq(root.radius) : 0px;
-    border-width: root.round ? 1px : 0px;
+    border-width: root.round ? Theme.ring-line : 0px;
     border-color: root.tone;
     if !root.round: Path {
         width: root.width;
@@ -169,8 +169,8 @@ export component IslandRing inherits Rectangle {
         fit: preserve;
         fill: transparent;
         stroke: root.tone;
-        stroke-width: 1px;
-        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, 0.5);
+        stroke-width: Theme.ring-line;
+        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, Theme.ring-line / 2px);
     }
 }
 

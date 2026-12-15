@@ -39,6 +39,8 @@ pub struct ThemeSpec {
     /// Corner shape of panels and popovers (Hyprland's rounding_power): 2 = circle, higher is
     /// squarer, lower cuts the corner (1..10).
     pub rounding_power: Option<f32>,
+    /// Width in px of the edge line of panels, islands and popovers (0..12, default 1).
+    pub border_width: Option<f32>,
     /// Rail icons (servers, platforms): the window's corners (true, the default), or their own:
     /// `icon_round` the radius as a share of the icon's size (0.5 is a circle), `icon_power`
     /// their rounding power.
@@ -461,6 +463,7 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("popup_blur = {}", f(t.get_popup_blur())),
         format!("popup_blur_passes = {}", t.get_popup_blur_passes()),
         format!("rounding_power = {}", f(t.get_rounding_power())),
+        format!("border_width = {}", f(t.get_border_w())),
         format!("icon_follow = {}", t.get_icon_follow()),
         format!("icon_round = {}", f(t.get_icon_round())),
         format!("icon_power = {}", f(t.get_icon_power())),
@@ -559,6 +562,7 @@ pub fn key_values(spec: &ThemeSpec) -> std::collections::BTreeMap<&'static str, 
     m.insert("popup_style", style.to_string());
     m.insert("popup_blur_passes", spec.popup_blur_passes.unwrap_or(3).clamp(1, 12).to_string());
     m.insert("rounding_power", key_num(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0)));
+    m.insert("border_width", key_num(spec.border_width.unwrap_or(1.0).clamp(0.0, 12.0)));
     m.insert(
         "icon_shape",
         format!(
@@ -586,6 +590,7 @@ pub fn key_value_now(ui: &AppWindow, key: &str) -> Option<String> {
         "popup_style" => t.get_popup_style().to_string(),
         "popup_blur_passes" => t.get_popup_blur_passes().to_string(),
         "rounding_power" => key_num(t.get_rounding_power()),
+        "border_width" => key_num(t.get_border_w()),
         "icon_shape" => format!("{} {} {}", t.get_icon_follow(), key_num(t.get_icon_round()), key_num(t.get_icon_power())),
         "selection" => if t.get_selection_custom() { key_color(t.get_selection_color()) } else { "theme".into() },
         "mention" => key_color(t.get_mention()),
@@ -639,6 +644,7 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     t.set_popup_blur(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 400.0));
     t.set_popup_blur_passes(spec.popup_blur_passes.unwrap_or(3).clamp(1, 12) as i32);
     t.set_rounding_power(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0));
+    t.set_border_w(spec.border_width.unwrap_or(1.0).clamp(0.0, 12.0));
     t.set_icon_follow(spec.icon_follow.unwrap_or(true));
     t.set_icon_round(spec.icon_round.unwrap_or(0.5).clamp(0.0, 0.5));
     t.set_icon_power(spec.icon_power.unwrap_or(2.0).clamp(1.0, 50.0));

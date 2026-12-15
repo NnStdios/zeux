@@ -171,6 +171,10 @@ export global Theme {
     // corner shape of panels and popovers, like Hyprland's rounding_power: 2 is a circle,
     // higher is squarer (a squircle), lower cuts the corner toward a straight line
     in-out property <float> rounding-power: 2;
+    // the edge line of panels, islands and popovers; the keyboard's outline round an island
+    // is as wide (but never under 1px, so it still shows with no edges)
+    in-out property <length> border-w: 1px;
+    out property <length> ring-line: max(1px, border-w);
 
     // rail icons (servers, platforms): the window's corners (radius and power), or their own
     in-out property <bool> icon-follow: true;

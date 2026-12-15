@@ -48,6 +48,7 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `danger`, `warning`, `success`, `idle` | color | Errors, warnings (and mentions, unless `mention` is set), online, idle. |
 | `matrix`, `mumble`, `discord` | color | Protocol colors. |
 | `radius` | px | Corner radius (smaller elements use a share of it). |
+| `border_width` | 0–12 | Width in px of the edge line of panels, islands and popovers (default 1). The keyboard outline round an island is as wide, but never under 1 px. |
 | `rounding_power` | 1–10 | Corner shape of panels and popovers, like Hyprland's `rounding_power`: 2 is a circle, higher is squarer (a squircle), lower cuts the corner. |
 | `font` | text | UI font family, or `"system"` for the desktop's font (follows its changes). |
 | `font_size` | px | Base text size. |

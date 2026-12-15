@@ -133,6 +133,7 @@ pub struct ThemePrefs {
     pub popup_style: Option<String>,
     pub popup_passes: Option<f32>,
     pub rounding_power: Option<f32>,
+    pub border_width: Option<f32>,
     /// Rail icons: the window's corners, or their own (all three set together)
     pub icon_follow: Option<bool>,
     pub icon_round: Option<f32>,
@@ -453,6 +454,9 @@ impl Prefs {
             if let Some(x) = t.rounding_power {
                 put("theme.rounding_power", x.to_string());
             }
+            if let Some(x) = t.border_width {
+                put("theme.border_width", x.to_string());
+            }
             if let Some(x) = t.icon_follow {
                 put("theme.icon_follow", x.to_string());
             }
@@ -722,6 +726,7 @@ impl Prefs {
                 "theme.popup_style" => t.popup_style = Some(v.clone()),
                 "theme.popup_blur_passes" => t.popup_passes = f,
                 "theme.rounding_power" => t.rounding_power = f,
+                "theme.border_width" => t.border_width = f,
                 "theme.icon_follow" => t.icon_follow = Some(b),
                 "theme.icon_round" => t.icon_round = f,
                 "theme.icon_power" => t.icon_power = f,
