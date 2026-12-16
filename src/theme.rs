@@ -283,6 +283,7 @@ pub fn builtin() -> Vec<ThemeSpec> {
         // kosm's Krystallos: the sea of glass, its palette with the blue as the accent
         t(r##"name = "Krystallos"
             window_alpha = 0.5
+            border_width = 2
             # messages that mention or answer you: its blue, not the palette's yellow-green
             mention = "#2e8799"
             [palette]
@@ -656,8 +657,8 @@ fn outer_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
     Shadow {
         islands: spec.shadow_islands.unwrap_or(false),
         popups: spec.shadow_popups.unwrap_or(true),
-        size: spec.shadow_size.unwrap_or(48.0).clamp(0.0, 400.0),
-        exponent: spec.shadow_exponent.unwrap_or(2.0).clamp(0.25, 8.0),
+        size: spec.shadow_size.unwrap_or(10.0).clamp(0.0, 400.0),
+        exponent: spec.shadow_exponent.unwrap_or(3.0).clamp(0.25, 8.0),
         color: scale_alpha(h(spec.shadow.as_deref().unwrap_or(if dark { "#00000088" } else { "#0f172a33" })), spec.shadow_strength.unwrap_or(1.0)),
     }
 }
@@ -666,8 +667,8 @@ fn inner_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
     Shadow {
         islands: spec.inner_shadow_islands.unwrap_or(false),
         popups: spec.inner_shadow_popups.unwrap_or(false),
-        size: spec.inner_shadow_size.unwrap_or(18.0).clamp(0.0, 400.0),
-        exponent: spec.inner_shadow_exponent.unwrap_or(2.0).clamp(0.25, 8.0),
+        size: spec.inner_shadow_size.unwrap_or(10.0).clamp(0.0, 400.0),
+        exponent: spec.inner_shadow_exponent.unwrap_or(3.0).clamp(0.25, 8.0),
         color: scale_alpha(h(spec.inner_shadow.as_deref().unwrap_or(if dark { "#00000066" } else { "#0f172a1f" })), spec.inner_shadow_strength.unwrap_or(1.0)),
     }
 }
@@ -963,14 +964,14 @@ mod tests {
         // defaults: the outer one under popovers only, the inner one off
         let o = outer_shadow(&spec(""), true);
         assert!(o.popups && !o.islands);
-        assert_eq!(o.size, 48.0);
+        assert_eq!(o.size, 10.0);
         assert!(!inner_shadow(&spec(""), true).islands && !inner_shadow(&spec(""), true).popups);
-        assert_eq!(o.exponent, 2.0);
-        let s = spec("shadow = \"#10203040\"\nshadow_islands = true\nshadow_size = 900\nshadow_exponent = 3\ninner_shadow_popups = true\ninner_shadow_strength = 2");
+        assert_eq!(o.exponent, 3.0);
+        let s = spec("shadow = \"#10203040\"\nshadow_islands = true\nshadow_size = 900\nshadow_exponent = 4\ninner_shadow_popups = true\ninner_shadow_strength = 2");
         let o = outer_shadow(&s, true);
         assert!(o.islands && o.popups);
         assert_eq!(o.size, 400.0);
-        assert_eq!(o.exponent, 3.0);
+        assert_eq!(o.exponent, 4.0);
         assert_eq!(o.color, Color::from_argb_u8(0x40, 0x10, 0x20, 0x30));
         // the older strength: into the colour's alpha
         let i = inner_shadow(&s, true);
@@ -980,7 +981,7 @@ mod tests {
         let mut back = inner_shadow(&spec(""), true);
         let set = back.read_parts(&o.parts_text([false, true, true, false]));
         assert_eq!(set, [false, true, true, false]);
-        assert_eq!((back.size, back.exponent, back.islands), (400.0, 3.0, false));
+        assert_eq!((back.size, back.exponent, back.islands), (400.0, 4.0, false));
         // the older form: all but the exponent, the strength in the colour
         let mut old = inner_shadow(&spec(""), true);
         assert_eq!(old.read_old("true false 12 0.5 #00000080"), [true, true, false, true]);
