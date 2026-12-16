@@ -618,7 +618,7 @@ pub fn toggle_mute(app: &mut App, ui: &AppWindow) {
 }
 
 /// After mute or deafen changed (`before`: what they were): the call and the people list
-/// follow, and a short sound says which way it went (Settings → Notifications → Sounds).
+/// follow, and a short sound says which way it went (Settings → Notifications → Voice sounds).
 fn voice_changed(app: &mut App, ui: &AppWindow, before: (bool, bool)) {
     update_me_in_voice(app, ui);
     backend::self_state(ui);

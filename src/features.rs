@@ -1784,6 +1784,9 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.notify_discord = s.get_notify_discord();
     p.notify_sounds = s.get_notify_sounds();
     p.notify_text = s.get_notify_text();
+    p.notify_popups = s.get_notify_popups();
+    p.notify_sound = s.get_notify_sound();
+    p.notify_first = s.get_notify_first();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1947,6 +1950,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_discord(p.notify_discord);
         s.set_notify_sounds(p.notify_sounds);
         s.set_notify_text(p.notify_text);
+        s.set_notify_popups(p.notify_popups);
+        s.set_notify_sound(p.notify_sound);
+        s.set_notify_first(p.notify_first);
         crate::player::list_config_dirs(ui);
         app.x.filters = p.filters.clone();
         app.x.accounts_shown = p.accounts_shown.clone();

@@ -237,6 +237,10 @@ pub struct Prefs {
     pub notify_sounds: bool,
     /// A DM's notification shows its text
     pub notify_text: bool,
+    /// A notification pops up; the app plays its sound; only a chat's first new message does
+    pub notify_popups: bool,
+    pub notify_sound: bool,
+    pub notify_first: bool,
     pub theme: ThemePrefs,
 }
 
@@ -289,6 +293,9 @@ impl Default for Prefs {
             notify_discord: false,
             notify_sounds: true,
             notify_text: true,
+            notify_popups: true,
+            notify_sound: true,
+            notify_first: true,
             theme: ThemePrefs::default(),
         }
     }
@@ -431,6 +438,9 @@ impl Prefs {
             put("notify_discord", self.notify_discord.to_string());
             put("notify_sounds", self.notify_sounds.to_string());
             put("notify_text", self.notify_text.to_string());
+            put("notify_popups", self.notify_popups.to_string());
+            put("notify_sound", self.notify_sound.to_string());
+            put("notify_first", self.notify_first.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -673,6 +683,9 @@ impl Prefs {
                 "notify_discord" => self.notify_discord = b,
                 "notify_sounds" => self.notify_sounds = b,
                 "notify_text" => self.notify_text = b,
+                "notify_popups" => self.notify_popups = b,
+                "notify_sound" => self.notify_sound = b,
+                "notify_first" => self.notify_first = b,
                 // "scroll_speed" (times Slint's 60 px) is left behind: a notch is the desktop's
                 // lines now, and the old 2 would have been twice that
                 "wheel_speed" => {

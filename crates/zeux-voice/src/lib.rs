@@ -35,23 +35,27 @@ static ENGINE_RATE: AtomicU32 = AtomicU32::new(0);
 /// Cue samples waiting to be mixed into the running engine's output.
 static CUES: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 
-/// The short sounds that confirm a change to your own mic or sound.
+/// The short sounds that confirm a change to your own mic or sound, and the one for a new
+/// message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
     Mute,
     Unmute,
     Deafen,
     Undeafen,
+    Message,
 }
 
 /// A cue at `rate`: two short soft notes, going down when something turns off and up when it
-/// comes back; deafening sits lower than muting.
+/// comes back; deafening sits lower than muting. A message's is higher than all of them, up a
+/// fourth.
 pub fn cue_samples(cue: Cue, rate: u32) -> Vec<f32> {
     let (a, b) = match cue {
         Cue::Mute => (784.0, 523.25),
         Cue::Unmute => (523.25, 784.0),
         Cue::Deafen => (587.33, 392.0),
         Cue::Undeafen => (392.0, 587.33),
+        Cue::Message => (880.0, 1174.66),
     };
     let r = rate as f32;
     let note = (r * 0.085) as usize;
@@ -821,7 +825,7 @@ mod tests {
 
     #[test]
     fn cues_are_short_and_soft() {
-        for c in [Cue::Mute, Cue::Unmute, Cue::Deafen, Cue::Undeafen] {
+        for c in [Cue::Mute, Cue::Unmute, Cue::Deafen, Cue::Undeafen, Cue::Message] {
             let s = cue_samples(c, 48_000);
             assert!(s.len() > 7000 && s.len() < 10_000, "{}", s.len());
             assert!(s.iter().all(|x| x.abs() < 0.25));

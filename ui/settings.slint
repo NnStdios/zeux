@@ -2105,9 +2105,15 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Discord"; desc: "Mentions and DMs only"; Toggle { checked <=> AppState.notify-discord; toggled => { AppState.caret-changed(); } } }
             Divider { }
+            SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
+            Divider { }
+            SettingRow { title: "Sound"; desc: "A short sound with each one (the desktop's own sound stays off)"; Toggle { checked <=> AppState.notify-sound; toggled => { AppState.caret-changed(); } } }
+            Divider { }
+            SettingRow { title: "Once per chat"; desc: AppState.notify-first ? "Only a chat's first new message: nothing more from it while that waits unread." : "Every new message, however many come."; Toggle { checked <=> AppState.notify-first; toggled => { AppState.caret-changed(); } } }
+            Divider { }
             SettingRow { title: "Message text"; desc: AppState.notify-text ? "A direct message's notification shows what it says." : "A direct message's notification shows only who it's from, not what it says."; Toggle { checked <=> AppState.notify-text; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Sounds"; desc: "Not yet: a sound for a message, someone joining or leaving, muting"; Toggle { checked <=> AppState.notify-sounds; toggled => { AppState.caret-changed(); } } }
+            SettingRow { title: "Voice sounds"; desc: "A short sound when you mute, unmute, deafen or undeafen"; Toggle { checked <=> AppState.notify-sounds; toggled => { AppState.caret-changed(); } } }
         }
     }
 }

@@ -1041,10 +1041,18 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     if focused {
                         return vec![];
                     }
-                    crate::notify::changes(old, &servers, &dms, st(ui).get_notify_text())
+                    let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() };
+                    crate::notify::changes(old, &servers, &dms, o)
                 })
                 .unwrap_or_default();
-                crate::notify::show(notes);
+                // the pop-up and the sound each have their own setting
+                if !notes.is_empty() && st(ui).get_notify_sound() {
+                    let out = st(ui).get_output_device().to_string();
+                    zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
+                }
+                if st(ui).get_notify_popups() {
+                    crate::notify::show(notes);
+                }
                 with_net(|n| {
                     // the chat on screen is read, whatever the server's count says (its receipt
                     // may still be on the way); not with Zeux in the background, where it
