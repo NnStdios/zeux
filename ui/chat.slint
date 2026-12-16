@@ -2057,7 +2057,7 @@ export component ChatPanel inherits Rectangle {
         AppState.open-threads(thb.absolute-position.x + thb.width, thb.absolute-position.y + thb.height + 6px);
     }
     // a key in the vim command line (no text field in the way): same as in the box
-    clip: true;
+    // (no clip here: it would cut the island's shadow; the timeline clips its own list)
     VerticalLayout {
         // header: a keyboard pane too (Ctrl+k from the timeline): h / l along its buttons and
         // the search, Enter presses, / searches, j back to the timeline
