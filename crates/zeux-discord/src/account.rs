@@ -92,6 +92,9 @@ fn far() -> Instant {
 
 pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx: mpsc::UnboundedReceiver<AccountCommand>, log: Arc<SafetyLog>) {
     rest.set_token(Some(token.clone()));
+    if rest.installation().is_none() {
+        rest.set_installation(store::load_installation(&ctx.dir));
+    }
     let (done_tx, mut done_rx) = mpsc::unbounded_channel();
     let mut o = Online {
         ctx,
@@ -309,6 +312,15 @@ impl Online {
                         self.rest.set_token(Some(new.clone()));
                         self.token = new;
                         self.log.note("token refreshed by Discord");
+                    }
+                }
+                // the installation id, kept like the client keeps it: the first one stays
+                if self.rest.installation().is_none() {
+                    if let Some(id) = d.pointer("/apex_experiments/installation").and_then(Value::as_str).filter(|i| store::installation_ok(i)) {
+                        if store::save_installation(&self.ctx.dir, id).is_ok() {
+                            self.rest.set_installation(Some(id.to_string()));
+                            self.log.note("Discord gave an installation id; it goes with each call from now on");
+                        }
                     }
                 }
                 self.log.gateway(&format!("ready ({} servers, {} DMs)", st.guilds.len(), st.dms.len()));
@@ -898,7 +910,7 @@ impl Online {
                         }
                     }
                 }
-                let result = rest.post(&path, &body, &referer).await;
+                let result = rest.post_from(&path, &body, &referer, "chat_input").await;
                 let _ = tx.send(Done::Sent { channel, nonce, result });
             })
         });
@@ -1056,7 +1068,14 @@ struct Upload {
 /// The client's attachments flow: ask Discord where to put the file, put it there (Google
 /// Cloud Storage), and return the name to send the message with.
 async fn upload_file(rest: &Rest, log: &SafetyLog, channel: &str, referer: &str, up: &Upload) -> Result<String, RestError> {
-    let body = json!({"files": [{"filename": up.name, "file_size": up.size, "id": "0", "is_clip": false}]});
+    // the client's file id is lodash's uniqueId (a page-wide count from 1), its type the
+    // browser's (empty when it doesn't know it)
+    let id = UPLOAD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
+    let kind = match mime_of(&up.name) {
+        "application/octet-stream" => "",
+        m => m,
+    };
+    let body = json!({"files": [{"filename": up.name, "file_size": up.size, "id": id, "is_clip": false, "original_content_type": kind}]});
     let v = rest.post(&format!("/channels/{channel}/attachments"), &body, referer).await?;
     let a = v.pointer("/attachments/0").ok_or_else(|| RestError::Network("Discord gave no upload address".into()))?;
     let (url, uploaded) = (a.get("upload_url").and_then(Value::as_str).unwrap_or(""), a.get("upload_filename").and_then(Value::as_str).unwrap_or(""));
@@ -1103,6 +1122,9 @@ async fn upload_file(rest: &Rest, log: &SafetyLog, channel: &str, referer: &str,
 fn upload_allowed(url: &str) -> bool {
     url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next()).is_some_and(|host| host == "discord-attachments-uploads-prd.storage.googleapis.com")
 }
+
+/// The next file id for an upload; it starts where a page that has been open a while might be.
+static UPLOAD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(37);
 
 /// The type Chromium gives a file by its extension.
 fn mime_of(name: &str) -> &'static str {

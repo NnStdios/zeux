@@ -52,6 +52,23 @@ pub fn load_user(dir: &Path) -> Option<SavedUser> {
     serde_json::from_str(&std::fs::read_to_string(dir.join("account.json")).ok()?).ok()
 }
 
+/// The installation id Discord gave in READY (`apex_experiments.installation`), which the
+/// client keeps and sends as `X-Installation-ID` (not a secret: an analytics id).
+pub fn save_installation(dir: &Path, id: &str) -> std::io::Result<()> {
+    write_atomic(dir, "installation.txt", id.as_bytes())
+}
+
+pub fn load_installation(dir: &Path) -> Option<String> {
+    let id = std::fs::read_to_string(dir.join("installation.txt")).ok()?;
+    let id = id.trim();
+    installation_ok(id).then(|| id.to_string())
+}
+
+/// What an installation id looks like ("1234567890123456789.abcDEF-_…"): a header value.
+pub fn installation_ok(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 200 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
+}
+
 pub fn save_token(dir: &Path, token: &Secret) -> std::io::Result<()> {
     // the folder too: only the user can list or open it
     #[cfg(unix)]
@@ -132,6 +149,14 @@ fn unseal(data: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installation_ids_are_header_safe() {
+        assert!(installation_ok("1449820343424123456.QWxhZGRpbi1zZXNhbWU_-x"));
+        assert!(!installation_ok(""));
+        assert!(!installation_ok("abc\r\nx-evil: 1"));
+        assert!(!installation_ok(&"a".repeat(201)));
+    }
 
     #[test]
     fn token_round_trip_and_not_in_clear() {

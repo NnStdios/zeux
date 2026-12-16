@@ -183,6 +183,9 @@ pub(crate) async fn logout(ctx: &Ctx, rest: Option<Arc<Rest>>, log: &Arc<SafetyL
         };
         if let Some(rest) = rest.filter(|r| r.stopped().is_none()) {
             rest.set_token(Some(token));
+            if rest.installation().is_none() {
+                rest.set_installation(store::load_installation(&ctx.dir));
+            }
             let body = serde_json::json!({"provider": null, "voip_provider": null});
             if let Err(e) = rest.post("/auth/logout", &body, &format!("{ORIGIN}/channels/@me")).await {
                 log.note(&format!("logout: {e}"));

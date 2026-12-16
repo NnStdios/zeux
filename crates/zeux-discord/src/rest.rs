@@ -72,6 +72,8 @@ pub struct Rest {
     profile: Profile,
     log: Arc<SafetyLog>,
     token: Mutex<Option<Secret>>,
+    /// `X-Installation-ID`, once Discord gave one.
+    installation: Mutex<Option<String>>,
     /// `client_heartbeat_session_id` and when it was made (a new one every 30 minutes).
     session: Mutex<(String, Instant)>,
     stopped: Mutex<Option<String>>,
@@ -86,6 +88,7 @@ impl Rest {
             profile,
             log,
             token: Mutex::new(None),
+            installation: Mutex::new(None),
             session: Mutex::new((crate::profile::new_heartbeat_session(), Instant::now())),
             stopped: Mutex::new(None),
             limits: tokio::sync::Mutex::new(Limits::default()),
@@ -102,6 +105,14 @@ impl Rest {
 
     pub fn set_token(&self, token: Option<Secret>) {
         *self.token.lock().unwrap() = token;
+    }
+
+    pub fn set_installation(&self, id: Option<String>) {
+        *self.installation.lock().unwrap() = id;
+    }
+
+    pub fn installation(&self) -> Option<String> {
+        self.installation.lock().unwrap().clone()
     }
 
     /// Why the account stopped, if it did.
@@ -134,6 +145,16 @@ impl Rest {
 
     /// One call: `path` under `/api/v9` ("/users/@me"), `referer` the page it's made from.
     pub async fn send(&self, method: wreq::Method, path: &str, body: Option<&serde_json::Value>, referer: &str) -> Result<serde_json::Value, RestError> {
+        self.send_from(method, path, body, referer, None).await
+    }
+
+    /// A message sent from the chat box: the client names where it was sent from
+    /// (`X-Context-Properties: {"location":"chat_input"}`, base64).
+    pub async fn post_from(&self, path: &str, body: &serde_json::Value, referer: &str, location: &str) -> Result<serde_json::Value, RestError> {
+        self.send_from(wreq::Method::POST, path, Some(body), referer, Some(location)).await
+    }
+
+    async fn send_from(&self, method: wreq::Method, path: &str, body: Option<&serde_json::Value>, referer: &str, location: Option<&str>) -> Result<serde_json::Value, RestError> {
         let mut limits = self.limits.lock().await;
         let route = route_key(method.as_str(), path);
         let url = format!("{API_BASE}{path}");
@@ -160,7 +181,7 @@ impl Rest {
             limits.last = Some(Instant::now());
 
             let mut req = self.client.request(method.clone(), &url);
-            for (k, v) in self.headers(body.is_some(), referer) {
+            for (k, v) in self.headers(body.is_some(), referer, location) {
                 req = req.header(k, v);
             }
             if let Some(b) = body {
@@ -248,10 +269,20 @@ impl Rest {
 
     /// The renderer's headers, in its order, with `Authorization` and `Content-Type` where
     /// Chromium puts a page's own headers (to confirm against a capture: docs/PLAN.md §11.1).
-    fn headers(&self, json_body: bool, referer: &str) -> Vec<(&'static str, String)> {
+    fn headers(&self, json_body: bool, referer: &str, location: Option<&str>) -> Vec<(&'static str, String)> {
         let mut h = self.profile.rest_headers(&self.heartbeat_session(), referer);
         if let Some(t) = self.token.lock().unwrap().as_ref() {
             h.insert(1, ("authorization", t.0.clone()));
+        }
+        // after the super properties, as the client sets them
+        if let Some(id) = self.installation.lock().unwrap().clone() {
+            let at = h.iter().position(|(k, _)| *k == "x-super-properties").map_or(h.len(), |i| i + 1);
+            h.insert(at, ("x-installation-id", id));
+        }
+        // the client sets it on the request before its own headers (Authorization …)
+        if let Some(l) = location {
+            use base64::Engine;
+            h.insert(1, ("x-context-properties", base64::engine::general_purpose::STANDARD.encode(serde_json::json!({"location": l}).to_string())));
         }
         if json_body {
             let at = h.iter().position(|(k, _)| *k == "accept").unwrap_or(h.len());
