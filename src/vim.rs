@@ -504,6 +504,8 @@ pub struct Out {
     pub pending: String,
     /// The command line being typed (":s/a/b", "/foo"), empty otherwise.
     pub cmdline: String,
+    /// Its cursor, in chars of `cmdline` (after the `:`).
+    pub cmdline_cursor: usize,
     /// A result or an error to show ("3 substitutions on 1 line", "E492: …").
     pub message: String,
     /// The register a macro is being recorded into.
@@ -699,6 +701,8 @@ pub struct Vim {
     last_change: Vec<Tok>,
     dot_replaying: bool,
     cmd: String,
+    /// Where the command line's cursor is, in chars of `cmd`.
+    cmd_cur: usize,
     cmd_kind: char,
     cmd_prev: Mode,
     cmd_origin: usize,
@@ -765,6 +769,7 @@ impl Default for Vim {
             last_change: Vec::new(),
             dot_replaying: false,
             cmd: String::new(),
+            cmd_cur: 0,
             cmd_kind: ':',
             cmd_prev: Mode::Normal,
             cmd_origin: 0,
@@ -875,6 +880,11 @@ impl Vim {
             self.flush_maps();
         } else {
             match tok_from_key(key, ctrl, shift, alt) {
+                // the command line edits like any text field: Ctrl (or Shift) with the arrows
+                // goes by words, Ctrl with Backspace / Delete deletes one
+                Some(t @ (Tok::Left | Tok::Right)) if self.mode == Mode::Cmdline && (ctrl || shift) => self.cmd_word(t == Tok::Right, false),
+                Some(Tok::Bs) if self.mode == Mode::Cmdline && ctrl => self.cmd_word(false, true),
+                Some(Tok::Del) if self.mode == Mode::Cmdline && ctrl => self.cmd_word(true, true),
                 // Ctrl+Shift+C / V copy and paste, as in a terminal (Ctrl+V is visual block)
                 Some(Tok::Ctrl('c')) if shift && !alt => self.copy_selection(),
                 Some(Tok::Ctrl('v')) if shift && !alt => self.paste_clipboard(),
@@ -933,6 +943,7 @@ impl Vim {
             mode: self.mode,
             pending: self.showcmd(),
             cmdline: if self.mode == Mode::Cmdline { format!("{}{}", self.cmd_kind, self.cmd) } else { String::new() },
+            cmdline_cursor: if self.mode == Mode::Cmdline { 1 + self.cmd_cur.min(self.cmd.chars().count()) } else { 0 },
             message: std::mem::take(&mut self.message),
             recording: self.recording.as_ref().map(|r| r.0),
             effects: std::mem::take(&mut self.effects),
@@ -1449,6 +1460,7 @@ impl Vim {
         };
         self.mode = Mode::Cmdline;
         self.cmd_kind = kind;
+        self.cmd_cur = pre.chars().count();
         self.cmd = pre;
         self.cmd_origin = self.cur;
         self.hist_pos = None;
@@ -1472,8 +1484,68 @@ impl Vim {
         Some(self.b.iter().collect())
     }
 
+    /// The command line's byte offset of char `i`.
+    fn cmd_at(&self, i: usize) -> usize {
+        self.cmd.char_indices().nth(i).map(|(b, _)| b).unwrap_or(self.cmd.len())
+    }
+
+    /// Puts text in at the command line's cursor.
+    fn cmd_insert(&mut self, t: &str) {
+        let at = self.cmd_at(self.cmd_cur);
+        self.cmd.insert_str(at, t);
+        self.cmd_cur += t.chars().count();
+        self.incsearch();
+    }
+
+    /// Removes chars `from..to` of the command line; the cursor goes to `from`.
+    fn cmd_remove(&mut self, from: usize, to: usize) {
+        let (a, b) = (self.cmd_at(from), self.cmd_at(to));
+        self.cmd.replace_range(a..b, "");
+        self.cmd_cur = from;
+        self.incsearch();
+    }
+
+    /// Where the word before (`fwd` false) or after the command line's cursor starts or ends,
+    /// as a text field goes by words: spaces skipped, then a run of word characters or of
+    /// other ones.
+    fn cmd_word_edge(&self, fwd: bool) -> usize {
+        let cs: Vec<char> = self.cmd.chars().collect();
+        let kind = |c: char| if c.is_whitespace() { 0 } else if c.is_alphanumeric() || c == '_' { 1 } else { 2 };
+        let mut i = self.cmd_cur.min(cs.len());
+        if fwd {
+            while i < cs.len() && kind(cs[i]) == 0 {
+                i += 1;
+            }
+            let k = cs.get(i).map(|&c| kind(c));
+            while i < cs.len() && Some(kind(cs[i])) == k {
+                i += 1;
+            }
+        } else {
+            while i > 0 && kind(cs[i - 1]) == 0 {
+                i -= 1;
+            }
+            let k = i.checked_sub(1).map(|j| kind(cs[j]));
+            while i > 0 && Some(kind(cs[i - 1])) == k {
+                i -= 1;
+            }
+        }
+        i
+    }
+
+    /// Ctrl+arrows (`delete` false) and Ctrl+Backspace / Delete on the command line.
+    fn cmd_word(&mut self, fwd: bool, delete: bool) {
+        let e = self.cmd_word_edge(fwd);
+        match (delete, fwd) {
+            (false, _) => self.cmd_cur = e,
+            (true, false) => self.cmd_remove(e, self.cmd_cur),
+            (true, true) => self.cmd_remove(self.cmd_cur, e),
+        }
+    }
+
     fn cmdline_key(&mut self, t: Tok) {
         use Tok::*;
+        let n = self.cmd.chars().count();
+        self.cmd_cur = self.cmd_cur.min(n);
         match t {
             Esc | Ctrl('[') | Ctrl('c') => {
                 self.inc = None;
@@ -1482,6 +1554,7 @@ impl Vim {
                 self.cur = self.cmd_origin;
                 self.mode = self.cmd_prev;
                 self.cmd.clear();
+                self.cmd_cur = 0;
             }
             Cr | SCr => self.exec_cmdline(),
             Bs | Ctrl('h') => {
@@ -1489,23 +1562,30 @@ impl Vim {
                     self.cmdline_key(Esc);
                     return;
                 }
-                self.cmd.pop();
-                self.incsearch();
+                if self.cmd_cur > 0 {
+                    self.cmd_remove(self.cmd_cur - 1, self.cmd_cur);
+                }
             }
-            Ctrl('u') => {
-                self.cmd.clear();
-                self.incsearch();
+            Del => {
+                if self.cmd_cur < n {
+                    self.cmd_remove(self.cmd_cur, self.cmd_cur + 1);
+                }
             }
+            // as in Vim: what is before the cursor, the word before it
+            Ctrl('u') => self.cmd_remove(0, self.cmd_cur),
             Ctrl('w') => {
-                let t = self.cmd.trim_end_matches(|c: char| !c.is_whitespace()).trim_end().len();
-                self.cmd.truncate(t);
-                self.incsearch();
+                let e = self.cmd_word_edge(false);
+                self.cmd_remove(e, self.cmd_cur);
             }
+            Left => self.cmd_cur = self.cmd_cur.saturating_sub(1),
+            Right => self.cmd_cur = (self.cmd_cur + 1).min(n),
+            Home | Ctrl('b') => self.cmd_cur = 0,
+            End | Ctrl('e') => self.cmd_cur = n,
             Ctrl('v') | Ctrl('r') => {
                 if let Some(f) = &mut self.clipboard {
                     if let Some(t) = f() {
-                        self.cmd.push_str(t.lines().next().unwrap_or(""));
-                        self.incsearch();
+                        let line = t.lines().next().unwrap_or("").to_string();
+                        self.cmd_insert(&line);
                     }
                 }
             }
@@ -1523,19 +1603,18 @@ impl Vim {
                 };
                 self.hist_pos = pos;
                 self.cmd = pos.map(|p| self.hist[idx[p]].1.clone()).unwrap_or_default();
+                self.cmd_cur = self.cmd.chars().count();
                 self.incsearch();
             }
             Tab => {
                 if self.cmd_kind == ':' && !self.cmd.contains(' ') {
                     if let Some(c) = EX_COMMANDS.iter().find(|c| c.starts_with(self.cmd.as_str()) && c.len() > self.cmd.len()) {
                         self.cmd = format!("{c} ");
+                        self.cmd_cur = self.cmd.chars().count();
                     }
                 }
             }
-            Ch(c) => {
-                self.cmd.push(c);
-                self.incsearch();
-            }
+            Ch(c) => self.cmd_insert(&c.to_string()),
             _ => {}
         }
     }
@@ -1988,8 +2067,8 @@ impl Vim {
                 }
             }
             Mode::Cmdline => {
-                self.cmd.push_str(t.lines().next().unwrap_or(""));
-                self.incsearch();
+                let line = t.lines().next().unwrap_or("").to_string();
+                self.cmd_insert(&line);
             }
             Mode::Normal => {
                 self.snapshot();
@@ -4180,6 +4259,42 @@ mod tests {
         assert_eq!(t, "abc");
         let o = key(&mut v, &mut t, &mut c, &mut a, "CR");
         assert!(o.message.starts_with("E54"), "{}", o.message);
+    }
+
+    #[test]
+    fn command_line_edits_like_a_field() {
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let (mut t, mut c, mut a) = ("x".to_string(), 0, 0);
+        let left = char::from(Key::LeftArrow).to_string();
+        let right = char::from(Key::RightArrow).to_string();
+        let home = char::from(Key::Home).to_string();
+        let k = |v: &mut Vim, t: &mut String, c: &mut usize, a: &mut usize, key: &str, ctrl: bool| v.key(&t.clone(), key, *c, *a, ctrl, false, false);
+        for ch in [":", "s", "/", "f", "o", "o", "/", "b", "a", "r"] {
+            key(&mut v, &mut t, &mut c, &mut a, ch);
+        }
+        // Ctrl+Left: back over "bar", then over the "/"
+        let o = k(&mut v, &mut t, &mut c, &mut a, &left, true);
+        assert_eq!(o.cmdline_cursor, 1 + 6);
+        let o = k(&mut v, &mut t, &mut c, &mut a, &left, true);
+        assert_eq!(o.cmdline_cursor, 1 + 5);
+        // typed at the cursor
+        let o = k(&mut v, &mut t, &mut c, &mut a, "x", false);
+        assert_eq!((o.cmdline.as_str(), o.cmdline_cursor), (":s/foox/bar", 1 + 6));
+        // Ctrl+Backspace: the word before it
+        let o = k(&mut v, &mut t, &mut c, &mut a, "\u{8}", true);
+        assert_eq!((o.cmdline.as_str(), o.cmdline_cursor), (":s//bar", 1 + 2));
+        // Home, Delete, Right, Ctrl+Right over "/" and then "bar"
+        k(&mut v, &mut t, &mut c, &mut a, &home, false);
+        let o = k(&mut v, &mut t, &mut c, &mut a, "\u{7f}", false);
+        assert_eq!((o.cmdline.as_str(), o.cmdline_cursor), ("://bar", 1));
+        k(&mut v, &mut t, &mut c, &mut a, &right, false);
+        k(&mut v, &mut t, &mut c, &mut a, &right, true);
+        let o = k(&mut v, &mut t, &mut c, &mut a, &right, true);
+        assert_eq!(o.cmdline_cursor, 1 + 5);
+        // Ctrl+U: all before the cursor
+        let o = k(&mut v, &mut t, &mut c, &mut a, "u", true);
+        assert_eq!((o.cmdline.as_str(), o.cmdline_cursor), (":", 1));
     }
 
     #[test]

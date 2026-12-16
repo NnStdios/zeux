@@ -2837,6 +2837,7 @@ export component ChatPanel inherits Rectangle {
                                     AppState.vim-mode = r.mode;
                                     AppState.vim-pending = r.pending;
                                     AppState.vim-cmdline = r.cmdline;
+                                    AppState.vim-cmdline-pre = r.cmdline-pre;
                                     AppState.vim-recording = r.recording;
                                     // a key vim leaves alone (Shift, before the : it makes) keeps
                                     // what is drawn: a block, a :s preview
@@ -2880,6 +2881,7 @@ export component ChatPanel inherits Rectangle {
                                     AppState.vim-mode = r.mode;
                                     AppState.vim-pending = r.pending;
                                     AppState.vim-cmdline = r.cmdline;
+                                    AppState.vim-cmdline-pre = r.cmdline-pre;
                                     root.vim-marks = r.marks;
                                     if (r.handled) {
                                         if (r.text != input.text) {
@@ -3020,8 +3022,15 @@ export component ChatPanel inherits Rectangle {
                             font-family: Theme.mono-family;
                             vertical-alignment: center;
                         }
+                        // the line up to its cursor, measured: the caret goes after it
+                        cmd-pre := Text {
+                            visible: false;
+                            text: AppState.vim-cmdline-pre;
+                            font-size: 12px;
+                            font-family: Theme.mono-family;
+                        }
                         SmoothCaret {
-                            target-x: cmd.preferred-width + 1px;
+                            target-x: cmd-pre.preferred-width + 1px;
                             target-y: (parent.height - self.line-height) / 2;
                             line-height: 14px;
                             char-width: 7px;

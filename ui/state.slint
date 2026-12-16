@@ -467,8 +467,9 @@ export struct VimResult {
     // what to do in the window: scroll the chat ("half-down"…), move between panes ("pane-h"…)
     action: string,
     pending: string,
-    // the `:` or `/` line being typed
+    // the `:` or `/` line being typed, and the part of it before its cursor
     cmdline: string,
+    cmdline-pre: string,
     message: string,
     // register a macro is being recorded into ("" when not recording)
     recording: string,
@@ -827,6 +828,8 @@ export global AppState {
     // keys of an unfinished command ("2d", "ci"), shown next to the mode
     in-out property <string> vim-pending;
     in-out property <string> vim-cmdline;
+    // the part of it before its cursor (the caret is drawn after it)
+    in-out property <string> vim-cmdline-pre;
     in-out property <string> vim-message;
     in-out property <string> vim-recording;
     callback set-vim(bool);

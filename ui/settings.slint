@@ -3338,6 +3338,7 @@ component CursorTestBar inherits Rectangle {
     // the shape shown: the chips pick one; with vim on, vim's own mode wins as you type
     property <string> mode: "insert";
     property <string> cmdline;
+    property <string> cmdline-pre;
     property <[VimMark]> marks;
     property <bool> demo: true;
     property <int> step;
@@ -3385,6 +3386,7 @@ component CursorTestBar inherits Rectangle {
     function apply(r: VimResult) {
         root.mode = r.mode;
         root.cmdline = r.cmdline;
+        root.cmdline-pre = r.cmdline-pre;
         if (r.handled) {
             root.marks = r.marks;
         }
@@ -3440,17 +3442,28 @@ component CursorTestBar inherits Rectangle {
             }
             if root.cmdline != "": HorizontalLayout {
                 alignment: start;
-                Text {
-                    text: root.cmdline;
-                    color: Theme.text;
-                    font-family: Theme.mono-family;
-                    font-size: Theme.fs-xs;
-                    vertical-alignment: center;
-                }
+                // the line and its caret in one box: the caret goes after the part before the
+                // cursor
                 Rectangle {
-                    width: 9px;
+                    width: cmd-text.preferred-width + 9px;
+                    cmd-text := Text {
+                        x: 0px;
+                        width: self.preferred-width;
+                        height: parent.height;
+                        text: root.cmdline;
+                        color: Theme.text;
+                        font-family: Theme.mono-family;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+                    cmd-pre := Text {
+                        visible: false;
+                        text: root.cmdline-pre;
+                        font-family: Theme.mono-family;
+                        font-size: Theme.fs-xs;
+                    }
                     SmoothCaret {
-                        target-x: 1px;
+                        target-x: cmd-pre.preferred-width + 1px;
                         target-y: (parent.height - self.line-height) / 2;
                         line-height: 13px;
                         char-width: 7px;
