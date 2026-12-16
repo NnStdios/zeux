@@ -1849,6 +1849,12 @@ export component SearchField inherits Rectangle {
                         root.escape();
                         return accept;
                     }
+                    // Ctrl+J / Ctrl+N and Ctrl+K / Ctrl+P as the arrows (where the window leaves
+                    // them to it: a picker over the app)
+                    if (root.arrows-out && e.modifiers.control && !e.modifiers.alt) {
+                        if (e.text == "j" || e.text == "n") { root.arrow("down"); return accept; }
+                        if (e.text == "k" || e.text == "p") { root.arrow("up"); return accept; }
+                    }
                     if (root.arrows-out && !e.modifiers.control && !e.modifiers.alt) {
                         if (e.text == Key.DownArrow) { root.arrow("down"); return accept; }
                         if (e.text == Key.UpArrow) { root.arrow("up"); return accept; }

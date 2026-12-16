@@ -1293,10 +1293,12 @@ export component EmojiPicker inherits Glass {
         grid := FocusScope {
             vertical-stretch: 1;
             key-pressed(e) => {
-                if (e.modifiers.control || e.modifiers.alt) {
+                // Ctrl+h / j / k / l move as h j k l do (the window leaves them to the picker)
+                let ctrl-move = e.modifiers.control && !e.modifiers.alt && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l");
+                if ((e.modifiers.control || e.modifiers.alt) && !ctrl-move) {
                     return reject;
                 }
-                let vim = AppState.vim-enabled;
+                let vim = AppState.vim-enabled || ctrl-move;
                 if (e.text == Key.Escape) {
                     root.close();
                 } else if (e.text == Key.LeftArrow || (vim && e.text == "h")) {

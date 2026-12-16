@@ -106,9 +106,10 @@ export component AppWindow inherits Window {
                 self.focus();
             }
         }
-        // Ctrl+h/j/k/l move between panes from anywhere, before vim or a text box sees the key.
+        // Ctrl+h/j/k/l move between panes from anywhere, before vim or a text box sees the key
+        // (not over a dialog or an emoji picker: they're for moving in it)
         capture-key-pressed(e) => {
-            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal
+            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal && AppState.react-for < 0 && !AppState.show-emoji
                 && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l")) {
                 AppState.pane-move(e.text);
                 return accept;
