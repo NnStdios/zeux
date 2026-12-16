@@ -240,11 +240,13 @@ export component AppWindow inherits Window {
                 padding: 10px;
                 padding-top: 0px;
                 spacing: 10px;
-                // the rail is a keyboard pane too: j / k, Enter (opens a server, toggles a filter), l back
+                // the rail is a keyboard pane too: j / k, Enter (opens a server or a DM, toggles a
+                // filter), l back. Its order: Home, the DMs under it, the platforms, the servers.
                 rail := FocusScope {
                     width: 74px;
                     property <int> tick: AppState.pane-tick;
-                    property <int> count: AppState.rail-ws.length + AppState.servers.length;
+                    property <int> dms: AppState.rail-dms.length;
+                    property <int> count: AppState.rail-ws.length + self.dms + AppState.servers.length;
                     changed tick => {
                         if (AppState.pane == "rail") {
                             self.focus();
@@ -254,7 +256,7 @@ export component AppWindow inherits Window {
                         if (self.has-focus) {
                             AppState.pane = "rail";
                             if (AppState.rail-cursor < 0 || AppState.rail-cursor >= self.count) {
-                                AppState.rail-cursor = root.home || AppState.active-server < 0 ? 0 : AppState.rail-ws.length + AppState.active-server;
+                                AppState.rail-cursor = root.home || AppState.active-server < 0 ? 0 : AppState.rail-ws.length + self.dms + AppState.active-server;
                             }
                         }
                     }
@@ -277,10 +279,15 @@ export component AppWindow inherits Window {
                         } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
                             if (AppState.rail-cursor == 0) {
                                 AppState.select-workspace(0);
-                            } else if (AppState.rail-cursor < AppState.rail-ws.length) {
-                                AppState.toggle-filter(AppState.rail-ws[AppState.rail-cursor]);
+                            } else if (AppState.rail-cursor <= self.dms) {
+                                AppState.rail-tip = "";
+                                AppState.rail-dm-open(AppState.rail-cursor - 1);
+                                // opened: into the chat, where you were in it
+                                AppState.pane-move("chat");
+                            } else if (AppState.rail-cursor < AppState.rail-ws.length + self.dms) {
+                                AppState.toggle-filter(AppState.rail-ws[AppState.rail-cursor - self.dms]);
                             } else {
-                                AppState.select-server(AppState.rail-cursor - AppState.rail-ws.length);
+                                AppState.select-server(AppState.rail-cursor - AppState.rail-ws.length - self.dms);
                                 // opened: straight to typing in it
                                 AppState.pane-move("composer");
                             }

@@ -277,9 +277,12 @@ component WorkspaceButton inherits Rectangle {
 // A DM with unread messages, under Home (as in other chat apps): who it is with, how many came.
 component RailDm inherits Rectangle {
     in property <DmItem> dm;
+    // the keyboard is on it (rail pane)
+    in property <bool> kb;
     callback clicked();
     width: 46px;
     height: 46px;
+    if root.kb: KbRing { x: -4px; y: -4px; width: root.width + 8px; height: root.height + 8px; border-radius: root.width / 2 + 4px; }
     // a mark on the left, as the servers have
     Rectangle {
         x: -12px;
@@ -537,10 +540,12 @@ export component Rail inherits Glass {
                         WorkspaceButton {
                             ws: AppState.workspaces[wi];
                             selected: wi == 0 ? root.home : AppState.workspaces[wi].filtered;
-                            kb: AppState.pane == "rail" && AppState.rail-cursor == i;
+                            // the keyboard's order: Home, the DMs under it, the platforms
+                            property <int> at: i == 0 ? 0 : i + AppState.rail-dms.length;
+                            kb: AppState.pane == "rail" && AppState.rail-cursor == self.at;
                             here: !root.home && AppState.workspaces[wi].kind == AppState.active-kind;
                             clicked => {
-                                AppState.rail-cursor = i;
+                                AppState.rail-cursor = self.at;
                                 if (wi == 0) {
                                     AppState.select-workspace(0);
                                     AppState.focus-pane("page");
@@ -559,6 +564,7 @@ export component Rail inherits Glass {
                             alignment: center;
                             RailDm {
                                 dm: d;
+                                kb: AppState.pane == "rail" && AppState.rail-cursor == 1 + di;
                                 clicked => {
                                     AppState.rail-tip = "";
                                     AppState.rail-dm-open(di);
@@ -668,11 +674,11 @@ export component Rail inherits Glass {
                             index: i;
                             server: s;
                             selected: !root.home && i == AppState.active-server;
-                            kb: AppState.pane == "rail" && AppState.rail-cursor == i + AppState.rail-ws.length;
+                            kb: AppState.pane == "rail" && AppState.rail-cursor == i + AppState.rail-ws.length + AppState.rail-dms.length;
                             show-protocol: true;
                             show-account: true;
                             clicked => {
-                                AppState.rail-cursor = i + AppState.rail-ws.length;
+                                AppState.rail-cursor = i + AppState.rail-ws.length + AppState.rail-dms.length;
                                 AppState.select-server(i);
                                 // opened: its chat's text box (or its page)
                                 AppState.pane-move("composer");
