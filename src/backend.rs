@@ -2846,6 +2846,7 @@ fn member_group(m: &core::MemberInfo) -> usize {
 
 fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut members: Vec<core::MemberInfo>) {
     members.sort_by_key(member_group);
+    let protocol = with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten().unwrap_or("matrix");
     let mut counts = [0usize; 4];
     for m in &members {
         counts[member_group(m)] += 1;
@@ -2868,16 +2869,17 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
                 color: person_color(&m.id),
                 role_color: if m.admin { c(0x56d8f5) } else { Color::from_argb_u8(0, 0, 0, 0) },
                 status: m.presence.clone().into(),
-                // their status message; without one, their address (when the name hides it)
+                // their status message; without one, their address (when the name hides it; a
+                // Discord ID is a number, no address)
                 activity: if !m.status.is_empty() {
                     m.status.clone().into()
-                } else if m.name != m.id {
+                } else if m.name != m.id && protocol != "discord" {
                     m.id.clone().into()
                 } else {
                     "".into()
                 },
                 section: section.into(),
-                protocol: "matrix".into(),
+                protocol: protocol.into(),
                 id: m.id.clone().into(),
             }
         })
