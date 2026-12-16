@@ -112,6 +112,12 @@ export struct Reactor {
 }
 
 /// A piece of a formatted message: "md" (StyledText), "quote", or "code" (text as typed).
+// a part of a message's text under a block selection: byte offsets into its raw text
+export struct VisSpan {
+    start: int,
+    end: int,
+}
+
 export struct TextBlock {
     kind: string,
     styled: styled-text,
@@ -877,10 +883,14 @@ export global AppState {
     in-out property <int> vis-start;
     in-out property <int> vis-end;
     in-out property <bool> vis-caret;
+    // a block (Ctrl+V): its part of each line, drawn by copies of the text (`vis-ghost`: no links
+    // or colours) under it, one selection each
+    in-out property <[VisSpan]> vis-spans;
+    in-out property <styled-text> vis-ghost;
     // the timeline takes the keyboard with no message picked: the one picked when this chat
     // was last left, else the last
     callback remembered-msg() -> int;
-    // into a message: "cursor", "v" or "V"
+    // into a message: "cursor", "v", "V" or "block"
     callback visual-start(int, string) -> bool;
     callback visual-key(string) -> bool;
     // selected row in the sidebar / member list

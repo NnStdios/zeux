@@ -1154,6 +1154,16 @@ pub(crate) fn clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, 
     })
 }
 
+/// `y` on a message (or a part of it): into vim's register, for `p` in the message box (and the
+/// system clipboard too with `clipboard=unnamedplus`). Ctrl+Shift+C copies to the clipboard.
+pub fn yank(app: &App, ui: &AppWindow, text: &str, linewise: bool, block: bool) {
+    if app.x.vim.borrow_mut().yank_text(text, linewise, block) {
+        copy_text(ui, text);
+    } else {
+        toast(ui, "Yanked");
+    }
+}
+
 pub fn copy_text(ui: &AppWindow, text: &str) {
     match clipboard(|c| c.set_text(text.to_string())) {
         Ok(()) => toast(ui, "Copied"),

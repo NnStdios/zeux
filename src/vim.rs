@@ -851,6 +851,16 @@ impl Vim {
         v
     }
 
+    /// Text yanked outside the box (a message's, from the timeline): in the unnamed register and
+    /// `"0`, as a `y` would leave it, so `p` puts it. True when yanks go to the system clipboard
+    /// too (`clipboard=unnamedplus`): the app copies it there.
+    pub fn yank_text(&mut self, text: &str, linewise: bool, block: bool) -> bool {
+        let r = Reg { text: text.to_string(), linewise, block };
+        self.regs.insert('0', r.clone());
+        self.regs.insert('"', r);
+        self.opts.unnamedplus
+    }
+
     pub fn set_register(&mut self, c: char, text: &str) {
         let c = c.to_ascii_lowercase();
         if !c.is_ascii_lowercase() {

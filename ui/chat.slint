@@ -376,7 +376,7 @@ component MessageRow inherits Rectangle {
                         }
                     }
                     for b[bi] in m.blocks: VerticalLayout {
-                        if b.kind == "md": StyledText {
+                        if b.kind == "md": mdt := StyledText {
                             text: b.styled;
                             default-color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
                             default-font-size: Theme.fs-md;
@@ -393,6 +393,19 @@ component MessageRow inherits Rectangle {
                             changed vis-start => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
                             changed vis-end => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
                             link-clicked(url) => { AppState.open-link(url); }
+                            // a block (Ctrl+V): copies of the text, unseen but for one selection each, over it
+                            for sp in (mdt.vis ? AppState.vis-spans : []): StyledText {
+                                x: 0;
+                                y: 0;
+                                width: mdt.width;
+                                height: mdt.height;
+                                text: AppState.vis-ghost;
+                                default-color: transparent;
+                                default-font-size: Theme.fs-md;
+                                selection-background-color: Theme.selection(Theme.accent);
+                                selection-foreground-color: transparent;
+                                init => { self.set-selection-offsets(sp.start, sp.end); }
+                            }
                         }
                         if b.kind == "quote": HorizontalLayout {
                             padding-top: 2px;
@@ -403,7 +416,7 @@ component MessageRow inherits Rectangle {
                                 border-radius: 2px;
                                 background: Theme.text-faint.with-alpha(0.5);
                             }
-                            StyledText {
+                            qt := StyledText {
                                 horizontal-stretch: 1;
                                 text: b.styled;
                                 default-color: Theme.text-muted;
@@ -421,6 +434,19 @@ component MessageRow inherits Rectangle {
                                 changed vis-start => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
                                 changed vis-end => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
                                 link-clicked(url) => { AppState.open-link(url); }
+                                // a block (Ctrl+V): copies of the text, unseen but for one selection each, over it
+                                for sp in (qt.vis ? AppState.vis-spans : []): StyledText {
+                                    x: 0;
+                                    y: 0;
+                                    width: qt.width;
+                                    height: qt.height;
+                                    text: AppState.vis-ghost;
+                                    default-color: transparent;
+                                    default-font-size: Theme.fs-md;
+                                    selection-background-color: Theme.selection(Theme.accent);
+                                    selection-foreground-color: transparent;
+                                    init => { self.set-selection-offsets(sp.start, sp.end); }
+                                }
                             }
                         }
                         if b.kind == "code": Rectangle {
@@ -2277,12 +2303,17 @@ export component ChatPanel inherits Rectangle {
                     if (e.text == Key.Escape && AppState.overlay) {
                         return reject;
                     }
-                    // in a message's text (h / l, v, V or Shift+arrows): vim's motions move its
-                    // cursor, v / V select from it, y (or Ctrl+C) copies, Esc goes back to the
+                    // in a message's text (h / l, v, V, Ctrl+V or Shift+arrows): vim's motions move
+                    // its cursor, v / V / Ctrl+V select from it, y yanks into vim's register,
+                    // Enter or Ctrl+Shift+C (Ctrl+C) copies to the clipboard, Esc goes back to the
                     // cursor, a second Esc out of the message (src/visual.rs)
                     if (AppState.vis-msg >= 0) {
-                        if (e.modifiers.control && (e.text == "c" || e.text == Key.Insert)) {
+                        if (e.modifiers.control && (e.text == "c" || e.text == "C" || e.text == Key.Insert)) {
                             AppState.visual-key("copy");
+                            return accept;
+                        }
+                        if (e.modifiers.control && (e.text == "v" || e.text == "q")) {
+                            AppState.visual-key("block");
                             return accept;
                         }
                         if (e.modifiers.control || e.modifiers.alt) {
@@ -2298,7 +2329,7 @@ export component ChatPanel inherits Rectangle {
                             return accept;
                         }
                         root.tl-g = false;
-                        AppState.visual-key(e.text == Key.Escape ? "esc" : e.text == Key.LeftArrow ? "h" : e.text == Key.RightArrow ? "l"
+                        AppState.visual-key(e.text == Key.Escape ? "esc" : e.text == Key.Return ? "\n" : e.text == Key.LeftArrow ? "h" : e.text == Key.RightArrow ? "l"
                             : e.text == Key.UpArrow ? "k" : e.text == Key.DownArrow ? "j" : e.text == Key.Home ? "0" : e.text == Key.End ? "$" : e.text);
                         // other keys do nothing while selecting (j doesn't move to the next message)
                         return accept;
@@ -2317,6 +2348,9 @@ export component ChatPanel inherits Rectangle {
                     if (e.modifiers.control) {
                         if (e.text == "w") {
                             root.tl-w = true;
+                        } else if (e.text == "v" || e.text == "q") {
+                            // a block selection in its text, from its cursor
+                            AppState.visual-start(AppState.cursor-msg, "block");
                         } else if (e.text == "f") {
                             root.open-search();
                         } else if (e.text == "d") {

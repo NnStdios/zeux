@@ -1,12 +1,16 @@
 // Selecting part of a message from the keyboard, vim's way. On a message picked in the
 // timeline, `h` / `l` put a cursor in its text (vim's normal mode there: the motions below move
 // it), `v` / `V` start a selection of characters / lines from that cursor, Esc goes back to the
-// cursor alone and a second Esc leaves the message; `y` copies. The text is what the message's
-// StyledText shows (its raw text: Markdown marks left out), so the offsets are the ones
-// StyledText's own selection uses. The mouse selects in the same text by itself.
-use crate::{AppState, AppWindow, TextBlock};
-use slint::{ComponentHandle, Model};
+// cursor alone and a second Esc leaves the message; Ctrl+V selects a block (the same columns on
+// each line). `y` yanks into vim's register (for `p` in the message box), Enter or Ctrl+Shift+C
+// copies to the system clipboard. The text is what the message's StyledText shows (its raw
+// text: Markdown marks left out), so the offsets are the ones StyledText's own selection uses.
+// The mouse selects in the same text by itself.
+use crate::{AppState, AppWindow, TextBlock, VisSpan};
+use i_slint_common::styled_text::{Style, StyledTextParagraph};
+use slint::{ComponentHandle, Model, SharedVector, StyledText, VecModel};
 use std::cell::Cell;
+use std::rc::Rc;
 
 thread_local! {
     // the two ends of the selection, byte offsets into the block's raw text (the cursor is `focus`)
@@ -22,6 +26,7 @@ pub enum Kind {
     Cursor,
     Chars,
     Lines,
+    Block,
 }
 
 /// What a character is, for word motions: blank, a word character, or punctuation.
@@ -166,7 +171,63 @@ pub fn shown_range(t: &str, a: usize, f: usize, k: Kind) -> (usize, usize) {
         Kind::Cursor => range(t, f, f),
         Kind::Chars => range(t, a, f),
         Kind::Lines => (line(t, a.min(f)).0, line(t, a.max(f)).1),
+        // a block is drawn and copied by its spans
+        Kind::Block => range(t, a.min(f), a.min(f)),
     }
+}
+
+/// A block's part of each line, as vim's Ctrl+V: the columns (characters) from the ends' left
+/// one to their right one, on the lines from one end's to the other's. A line too short for
+/// the columns has none.
+pub fn block_spans(t: &str, a: usize, f: usize) -> Vec<(usize, usize)> {
+    let col = |at: usize| t[line(t, at).0..at].chars().count();
+    let (c0, c1) = (col(a).min(col(f)), col(a).max(col(f)));
+    let (first, last) = (line(t, a.min(f)).0, line(t, a.max(f)).0);
+    let mut v = Vec::new();
+    let mut s = first;
+    loop {
+        let (ls, le) = line(t, s);
+        let at = |c: usize| t[ls..le].char_indices().nth(c).map_or(le, |(i, _)| ls + i);
+        let (x, y) = (at(c0), at(c1 + 1));
+        if x < y {
+            v.push((x, y));
+        }
+        if ls >= last || le >= t.len() {
+            break;
+        }
+        s = le + 1;
+    }
+    v
+}
+
+/// The selected text: a block's parts a line each.
+fn selected_text(t: &str, a: usize, f: usize, k: Kind) -> String {
+    if k == Kind::Block {
+        return block_spans(t, a, f).iter().map(|&(x, y)| &t[x..y]).collect::<Vec<_>>().join("\n");
+    }
+    let (x, y) = shown_range(t, a, f, k);
+    t[x..y].to_string()
+}
+
+// StyledText is a transparent wrapper round its paragraphs (Slint has no way to build one from
+// them): the block's highlight is drawn by copies of the text, one selection each
+const _: () = assert!(std::mem::size_of::<StyledText>() == std::mem::size_of::<SharedVector<StyledTextParagraph>>());
+
+/// The text as laid out (its bold, italics and code kept: they change its width), with no links
+/// to click and no colours: the copies under a block's highlight.
+fn ghost(st: &StyledText) -> StyledText {
+    // SAFETY: StyledText is #[repr(transparent)] over SharedVector<StyledTextParagraph>
+    let ps: &SharedVector<StyledTextParagraph> = unsafe { &*(st as *const StyledText).cast() };
+    let out: SharedVector<StyledTextParagraph> = ps
+        .iter()
+        .map(|p| StyledTextParagraph {
+            text: p.text.clone(),
+            formatting: p.formatting.iter().filter(|s| matches!(s.style, Style::Emphasis | Style::Strong | Style::Code)).cloned().collect(),
+            links: Vec::new(),
+        })
+        .collect();
+    // SAFETY: as above
+    unsafe { std::mem::transmute::<SharedVector<StyledTextParagraph>, StyledText>(out) }
 }
 
 /// A message's text blocks that can be selected: the ones drawn as StyledText.
@@ -186,8 +247,20 @@ fn show(ui: &AppWindow, t: &str) {
     let (s, e) = shown_range(t, a, f, k);
     let st = ui.global::<AppState>();
     st.set_vis_caret(k == Kind::Cursor);
-    st.set_vis_start(s as i32);
-    st.set_vis_end(e as i32);
+    if k == Kind::Block {
+        // no selection of its own: the spans are drawn by copies of the text
+        st.set_vis_start(s as i32);
+        st.set_vis_end(s as i32);
+        if let Some(b) = block(ui) {
+            st.set_vis_ghost(ghost(&b.styled));
+        }
+        let spans: Vec<VisSpan> = block_spans(t, a, f).into_iter().map(|(x, y)| VisSpan { start: x as i32, end: y as i32 }).collect();
+        st.set_vis_spans(Rc::new(VecModel::from(spans)).into());
+    } else {
+        st.set_vis_start(s as i32);
+        st.set_vis_end(e as i32);
+        st.set_vis_spans(Rc::new(VecModel::<VisSpan>::default()).into());
+    }
 }
 
 /// Into message `mi` with `kind` of selection ("cursor", "v" or "V"): its cursor where it was
@@ -208,6 +281,7 @@ pub fn start(ui: &AppWindow, mi: i32, kind: &str) -> bool {
     KIND.set(match kind {
         "v" => Kind::Chars,
         "V" => Kind::Lines,
+        "block" => Kind::Block,
         _ => Kind::Cursor,
     });
     if let Some(b) = block(ui) {
@@ -233,7 +307,8 @@ pub fn step(t: &str, kind: Kind, a: usize, f: usize, k: &str) -> Option<Option<(
         ("esc", Kind::Cursor) => return Some(None),
         ("esc", _) => (Kind::Cursor, f, f),
         // v / V start one from the cursor, change one's kind, or end it (the same key again)
-        ("v", Kind::Chars) | ("V", Kind::Lines) => (Kind::Cursor, f, f),
+        ("v", Kind::Chars) | ("V", Kind::Lines) | ("block", Kind::Block) => (Kind::Cursor, f, f),
+        ("block", _) => (Kind::Block, if kind == Kind::Cursor { f } else { a }, f),
         ("v", Kind::Cursor) => (Kind::Chars, f, f),
         ("V", Kind::Cursor) => (Kind::Lines, f, f),
         ("v", _) => (Kind::Chars, a, f),
@@ -259,12 +334,21 @@ pub fn key(ui: &AppWindow, k: &str) -> bool {
     let (a, f) = ENDS.get();
     let kind = KIND.get();
     match k {
-        "y" | "copy" => {
+        // y: into vim's register; Enter or Ctrl+Shift+C ("copy"): the system clipboard
+        "y" | "copy" | "\n" => {
             // what is selected, then the cursor at its start, as vim leaves it
             if kind != Kind::Cursor {
-                let (x, y) = shown_range(t, a, f, kind);
-                crate::features::copy_text(ui, &t[x..y]);
-                let p = if kind == Kind::Lines { x } else { a.min(f) };
+                let text = selected_text(t, a, f, kind);
+                if k == "y" {
+                    crate::with_app(|app, ui| crate::features::yank(app, ui, &text, kind == Kind::Lines, kind == Kind::Block));
+                } else {
+                    crate::features::copy_text(ui, &text);
+                }
+                let p = match kind {
+                    Kind::Lines => shown_range(t, a, f, kind).0,
+                    Kind::Block => block_spans(t, a, f).first().map_or(a.min(f), |s| s.0),
+                    _ => a.min(f),
+                };
                 ENDS.set((p, p));
                 KIND.set(Kind::Cursor);
             }
@@ -353,6 +437,23 @@ mod tests {
         assert_eq!((k, a, f), (Kind::Cursor, 5, 5));
         assert_eq!(step(t, k, a, f, "esc"), Some(None));
         assert_eq!(step(t, k, a, f, "x"), None);
+    }
+
+    #[test]
+    fn block() {
+        let t = "ab\ncdef\ng";
+        // from b to e: columns 1–2 of each line, none on the short one past them
+        let (k, a, f) = step(t, Kind::Cursor, 1, 1, "block").unwrap().unwrap();
+        assert_eq!(k, Kind::Block);
+        let (k, a, f) = step(t, k, a, f, "j").unwrap().unwrap();
+        let (k, a, f) = step(t, k, a, f, "l").unwrap().unwrap();
+        assert_eq!(block_spans(t, a, f), vec![(1, 2), (4, 6)]);
+        assert_eq!(selected_text(t, a, f, k), "b\nde");
+        // down to the short line: its cursor is at its end, column 0, and the columns follow
+        let (k, a, f) = step(t, k, a, f, "j").unwrap().unwrap();
+        assert_eq!(block_spans(t, a, f), vec![(0, 2), (3, 5), (8, 9)]);
+        // the same key again: the cursor alone
+        assert_eq!(step(t, k, a, f, "block").unwrap().unwrap().0, Kind::Cursor);
     }
 
     #[test]
