@@ -43,15 +43,15 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `scrim` | color | The dimming behind modal popovers, with alpha. |
 | `text`, `text_muted`, `text_faint` | color | Text, secondary text, hints. |
 | `accent`, `accent_2` | color | Main accent (focus, buttons, links) and the second one. |
-| `accent_gradient` | colors, or `{ angle, stops }` | The accent gradient (slider fills, file pictures, the preview in Settings): a list of colors spread evenly (`["#2e8799", "#2e9990"]`), or `{ angle = 135, stops = [["#2e8799", 0.0], ["#2e9990", 1.0]] }` with positions from 0 to 1. Up to 4 stops are drawn (past that, the first three and the last); the angle is for the places drawn at an angle (sliders keep their direction). Default: `accent` to `accent_2` at 135°. Settings → Appearance edits it. |
+| `accent_gradient` | colors, or `{ angle, stops }` | The accent gradient (slider fills, file pictures): a list of colors spread evenly (`["#2e8799", "#2e9990"]`), or `{ angle = 135, stops = [["#2e8799", 0.0], ["#2e9990", 1.0]] }` with positions from 0 to 1. One stop is a solid colour; up to 4 are drawn (past that, the first three and the last); the angle is for the places drawn at an angle (sliders keep their direction). Default: `accent` to `accent_2` at 135°. Settings → Appearance edits it. |
 | `shadow` | color | The outer shadow's colour (popovers, and islands when `shadow_islands`). |
 | `danger`, `warning`, `success`, `idle` | color | Errors, warnings (and mentions, unless `mention` is set), online, idle. |
 | `matrix`, `mumble`, `discord` | color | Protocol colors. |
 | `radius` | px | Corner radius (smaller elements use a share of it). |
-| `shadow_size`, `shadow_strength` | px, 0–4 | The outer shadow (its colour is `shadow`): how far it reaches (default 48) and a factor on its colour's opacity (default 1). |
-| `shadow_islands`, `shadow_popups` | true/false | Where the outer shadow shows: round the islands (default false; drawn with gradients, so a see-through island isn't darkened from inside) and under popovers (default true). |
+| `shadow_size`, `shadow_exponent` | px, 0.25–8 | The outer shadow (its colour is `shadow`; the colour's alpha is how dark it starts): how far it reaches (default 48) and how it fades, the opacity a share t of the way out being (1 − t)^exponent of the colour's (default 2; 1 fades evenly). The older `shadow_strength` still multiplies the colour's alpha. |
+| `shadow_islands`, `shadow_popups` | true/false | Where the outer shadow shows: round the islands (default false) and round popovers: menus, pickers, Settings, profiles (default true). Both are drawn with gradients, so a see-through panel isn't darkened from inside. |
 | `inner_shadow` | color | The shadow inside the edge of islands and popovers (default `#00000066`). |
-| `inner_shadow_size`, `inner_shadow_strength`, `inner_shadow_islands`, `inner_shadow_popups` | | The same for the inner shadow (default 18 px, 1, both off). |
+| `inner_shadow_size`, `inner_shadow_exponent`, `inner_shadow_islands`, `inner_shadow_popups` | | The same for the inner shadow (default 18 px, 2, both off). |
 | `border_width` | 0–12 | Width in px of the edge line of panels, islands and popovers (default 1). The keyboard outline round an island is as wide, but never under 1 px. |
 | `rounding_power` | 1–10 | Corner shape of panels and popovers, like Hyprland's `rounding_power`: 2 is a circle, higher is squarer (a squircle), lower cuts the corner. |
 | `font` | text | UI font family, or `"system"` for the desktop's font (follows its changes). |

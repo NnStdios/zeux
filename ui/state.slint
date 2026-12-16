@@ -634,7 +634,6 @@ export global AppState {
     in-out property <[Plugin]> store-plugins;
     in-out property <[ThemePreset]> presets;
     in-out property <int> active-preset;
-    in-out property <[color]> accent-swatches;
     in-out property <[string]> fonts;
     in-out property <[string]> fonts-filtered;
     in-out property <int> font-count;
@@ -1257,12 +1256,14 @@ export global AppState {
     // "popup_alpha", "popup_blur"): it now wins over the theme
     callback theme-touched(string);
     // the accent gradient's editor (Settings → Appearance): add a stop at 0..1 (its index, or
-    // -1 when there are 4), remove one (the index to pick next; 2 always stay), set a stop's
-    // colour, move one (kept between its neighbours)
+    // -1 when there are 4), remove one (the index to pick next; 1 always stays), set a stop's
+    // colour, move one (kept between its neighbours), place one anywhere (the order follows;
+    // its index after that)
     callback grad-add(float) -> int;
     callback grad-remove(int) -> int;
     callback grad-set(int, color);
     callback grad-move(int, float);
+    callback grad-place(int, float) -> int;
     // writes the current look into the user's themes folder as a .toml file
     callback export-theme();
     callback open-themes-folder();

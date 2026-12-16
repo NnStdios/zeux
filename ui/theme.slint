@@ -176,19 +176,18 @@ export global Theme {
     in-out property <length> border-w: 1px;
     out property <length> ring-line: max(1px, border-w);
     // shadows (Shade in components.slint): the outer one round islands and/or popovers (in
-    // `shadow`, its colour), the inner one inside their edge; size in px, strength multiplies
-    // the colour's opacity
+    // `shadow`, its colour; its alpha is how dark it starts), the inner one inside their edge;
+    // size in px, the exponent how it fades (the opacity a share t of the way out is
+    // (1 - t)^exponent of the colour's: 1 evenly, higher sooner)
     in-out property <bool> shadow-islands: false;
     in-out property <bool> shadow-popups: true;
     in-out property <length> shadow-size: 48px;
-    in-out property <float> shadow-strength: 1;
-    out property <color> shadow-tone: shadow.with-alpha(min(1, shadow.to-hsv().alpha * shadow-strength));
+    in-out property <float> shadow-exponent: 2;
     in-out property <bool> inner-shadow-islands: false;
     in-out property <bool> inner-shadow-popups: false;
     in-out property <length> inner-shadow-size: 18px;
-    in-out property <float> inner-shadow-strength: 1;
+    in-out property <float> inner-shadow-exponent: 2;
     in-out property <color> inner-shadow: #00000066;
-    out property <color> inner-shadow-tone: inner-shadow.with-alpha(min(1, inner-shadow.to-hsv().alpha * inner-shadow-strength));
 
     // rail icons (servers, platforms): the window's corners (radius and power), or their own
     in-out property <bool> icon-follow: true;

@@ -978,7 +978,6 @@ pub fn run(launch: Launch) {
 
     let s = st(&ui);
     s.set_presets(model(themes.iter().map(theme::preview).collect()));
-    s.set_accent_swatches(model(mock::accent_swatches()));
     s.set_emoji_categories(model(emoji::categories()));
     s.on_emoji_search(|q| model(emoji::search(&q)));
     s.set_recent_emoji(model(["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"].iter().map(|e| mock::emoji(e)).collect()));

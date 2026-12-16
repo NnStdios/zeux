@@ -1551,11 +1551,14 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     if o("border_width") {
         t.set_border_w(keep2.3);
     }
-    if o("outer_shadow") {
-        theme::set_shadow(ui, false, &keep_shadows.0);
-    }
-    if o("inner_shadow") {
-        theme::set_shadow(ui, true, &keep_shadows.1);
+    for (inner, kept) in [(false, &keep_shadows.0), (true, &keep_shadows.1)] {
+        let mut now = theme::shadow_now(ui, inner);
+        for (i, k) in theme::shadow_keys(inner).into_iter().enumerate() {
+            if o(k) {
+                now.take(kept, i);
+            }
+        }
+        theme::set_shadow(ui, inner, &now);
     }
     if o("icon_shape") {
         t.set_icon_follow(keep_icons.0);
@@ -1570,12 +1573,14 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
         t.set_mention_custom(keep_mention.0);
         t.set_mention_color(keep_mention.1);
     }
+    let angle = if o("gradient_angle") { keep_grad.angle } else { t.get_grad_angle() };
     if o("accent_gradient") {
-        theme::set_gradient(ui, &keep_grad);
+        theme::set_gradient(ui, &theme::Grad { angle, ..keep_grad });
     } else if spec.accent_gradient.is_none() {
         // the theme's gradient is its accents: an accent set over it moves the gradient too
-        theme::set_gradient(ui, &theme::Grad::two(t.get_accent(), t.get_accent_2()));
+        theme::set_gradient(ui, &theme::Grad { angle, ..theme::Grad::two(t.get_accent(), t.get_accent_2()) });
     }
+    t.set_grad_angle(angle);
     // a theme that names a font puts it first in the list
     if let Some(f) = spec.font.as_deref() {
         let f = if f == theme::LEGACY_FONT { theme::default_font() } else { f };
@@ -1754,8 +1759,14 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.popup_passes = o("popup_blur_passes").then(|| t.get_popup_blur_passes() as f32);
     th.rounding_power = o("rounding_power").then(|| t.get_rounding_power());
     th.border_width = o("border_width").then(|| t.get_border_w());
-    th.outer_shadow = o("outer_shadow").then(|| theme::shadow_now(ui, false).to_text());
-    th.inner_shadow = o("inner_shadow").then(|| theme::shadow_now(ui, true).to_text());
+    let shadow = |inner: bool| {
+        let set = theme::shadow_keys(inner).map(o);
+        set.contains(&true).then(|| theme::shadow_now(ui, inner).parts_text(set))
+    };
+    th.outer_shadow = shadow(false);
+    th.inner_shadow = shadow(true);
+    th.outer_shadow_old = None;
+    th.inner_shadow_old = None;
     th.icon_follow = o("icon_shape").then(|| t.get_icon_follow());
     th.icon_round = o("icon_shape").then(|| t.get_icon_round());
     th.icon_power = o("icon_shape").then(|| t.get_icon_power());
@@ -1769,6 +1780,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     });
     th.mention = o("mention").then(|| if t.get_mention_custom() { hex_of(t.get_mention_color()) } else { "warning".into() });
     th.gradient = o("accent_gradient").then(|| theme::gradient_now(ui).to_text());
+    th.gradient_angle = o("gradient_angle").then(|| t.get_grad_angle());
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.pause_unfocused = Some(t.get_pause_unfocused());
@@ -1918,12 +1930,11 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
             ("border_width", th.border_width.is_some()),
-            ("outer_shadow", th.outer_shadow.is_some()),
-            ("inner_shadow", th.inner_shadow.is_some()),
             ("icon_shape", th.icon_follow.is_some()),
             ("selection", th.selection.is_some()),
             ("mention", th.mention.is_some()),
             ("accent_gradient", th.gradient.is_some()),
+            ("gradient_angle", th.gradient_angle.is_some()),
         ] {
             if on {
                 app.x.overrides.insert(k.into());
@@ -1933,10 +1944,13 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             t.set_accent(col);
             t.set_accent_fg(theme::on_color(col));
         }
+        // the theme's angle unless one of its own was set
+        let angle = th.gradient_angle.map(|a| a.rem_euclid(360.0)).unwrap_or(t.get_grad_angle());
         match th.gradient.as_deref().and_then(theme::Grad::from_text) {
-            Some(g) => theme::set_gradient(ui, &g),
+            Some(g) => theme::set_gradient(ui, &theme::Grad { angle, ..g }),
             None => follow_accent(app, ui),
         }
+        t.set_grad_angle(angle);
         if let Some(v) = th.popup_alpha {
             t.set_popup_alpha(v.clamp(0.0, 1.0));
         }
@@ -1955,11 +1969,20 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         if let Some(v) = th.border_width {
             t.set_border_w(v.clamp(0.0, 12.0));
         }
-        if let Some(s) = th.outer_shadow.as_deref().and_then(theme::Shadow::from_text) {
-            theme::set_shadow(ui, false, &s);
-        }
-        if let Some(s) = th.inner_shadow.as_deref().and_then(theme::Shadow::from_text) {
-            theme::set_shadow(ui, true, &s);
+        // each part set over the theme stays an override on its own
+        for (inner, parts, old) in [(false, &th.outer_shadow, &th.outer_shadow_old), (true, &th.inner_shadow, &th.inner_shadow_old)] {
+            let mut sh = theme::shadow_now(ui, inner);
+            let set = match (parts, old) {
+                (Some(p), _) => sh.read_parts(p),
+                (None, Some(o)) => sh.read_old(o),
+                _ => continue,
+            };
+            theme::set_shadow(ui, inner, &sh);
+            for (k, on) in theme::shadow_keys(inner).into_iter().zip(set) {
+                if on {
+                    app.x.overrides.insert(k.into());
+                }
+            }
         }
         if let Some(v) = th.icon_follow {
             t.set_icon_follow(v);
@@ -2389,7 +2412,7 @@ pub fn wire(win: &AppWindow) {
         with_app(|_, ui| {
             let mut g = theme::gradient_now(ui);
             let i = i.max(0) as usize;
-            if g.stops.len() <= 2 || i >= g.stops.len() {
+            if g.stops.len() <= 1 || i >= g.stops.len() {
                 return i as i32;
             }
             g.stops.remove(i);
@@ -2417,6 +2440,22 @@ pub fn wire(win: &AppWindow) {
             let hi = g.stops.get(i + 1).map(|s| s.1).unwrap_or(1.0);
             g.stops[i].1 = at.clamp(lo, hi);
             theme::set_gradient(ui, &g);
+        })
+    });
+    s.on_grad_place(|i, at| {
+        with_app(|_, ui| {
+            let mut g = theme::gradient_now(ui);
+            let i = i.max(0) as usize;
+            if i >= g.stops.len() {
+                return i as i32;
+            }
+            let mut stop = g.stops.remove(i);
+            stop.1 = at.clamp(0.0, 1.0);
+            // after any at the same place, so a stop typed onto another's spot stays the later one
+            let j = g.stops.iter().position(|s| s.1 > stop.1).unwrap_or(g.stops.len());
+            g.stops.insert(j, stop);
+            theme::set_gradient(ui, &g);
+            j as i32
         })
     });
     s.on_theme_touched(|k| {

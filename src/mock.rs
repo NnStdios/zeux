@@ -954,6 +954,3 @@ pub fn stream_sources() -> Vec<StreamSource> {
     ]
 }
 
-pub fn accent_swatches() -> Vec<Color> {
-    [0x56d8f5, 0x8b7bff, 0xff5d8f, 0xff8a5b, 0xf5c542, 0x3bd671, 0x2dd4bf, 0xe879f9, 0xeef1f8].iter().map(|h| c(*h)).collect()
-}

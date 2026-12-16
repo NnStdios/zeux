@@ -63,16 +63,20 @@ pub struct ThemeSpec {
     /// The accent gradient: a list of colours spread evenly, or `{ angle = 135, stops =
     /// [["#2e8799", 0.0], ["#2e9990", 1.0]] }`; default: accent to accent_2 at 135°.
     pub accent_gradient: Option<GradientSpec>,
-    /// The outer shadow's colour; `shadow_size` (px), `shadow_strength` (multiplies its
-    /// opacity), and where it shows: `shadow_islands` (default false), `shadow_popups` (true).
+    /// The outer shadow's colour (its alpha is how dark it starts); `shadow_size` (px),
+    /// `shadow_exponent` (how it fades: 1 evenly, higher sooner), and where it shows:
+    /// `shadow_islands` (default false), `shadow_popups` (true). `shadow_strength` is older:
+    /// it multiplies the colour's alpha.
     pub shadow: Option<String>,
     pub shadow_size: Option<f32>,
+    pub shadow_exponent: Option<f32>,
     pub shadow_strength: Option<f32>,
     pub shadow_islands: Option<bool>,
     pub shadow_popups: Option<bool>,
     /// The shadow inside the edge of islands and popovers, the same keys (both off by default).
     pub inner_shadow: Option<String>,
     pub inner_shadow_size: Option<f32>,
+    pub inner_shadow_exponent: Option<f32>,
     pub inner_shadow_strength: Option<f32>,
     pub inner_shadow_islands: Option<bool>,
     pub inner_shadow_popups: Option<bool>,
@@ -113,7 +117,8 @@ pub enum GradientSpec {
 /// The most stops a gradient draws with (the markup has a fixed number).
 pub const GRAD_STOPS: usize = 4;
 
-/// A gradient ready to draw: 2 to [`GRAD_STOPS`] stops, positions 0..1 in order.
+/// A gradient ready to draw: 1 (a solid colour) to [`GRAD_STOPS`] stops, positions 0..1 in
+/// order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Grad {
     pub angle: f32,
@@ -125,8 +130,8 @@ impl Grad {
         Grad { angle: 135.0, stops: vec![(a, 0.0), (b, 1.0)] }
     }
 
-    /// Positions clamped and in order, 2 to 4 stops (one is doubled; past 4, the first three
-    /// and the last are kept), the angle within 0..360.
+    /// Positions clamped and in order, 1 to 4 stops (past 4, the first three and the last are
+    /// kept), the angle within 0..360.
     pub fn tidy(mut self) -> Grad {
         for s in &mut self.stops {
             s.1 = if s.1.is_finite() { s.1.clamp(0.0, 1.0) } else { 0.0 };
@@ -137,10 +142,8 @@ impl Grad {
             self.stops.truncate(GRAD_STOPS - 1);
             self.stops.push(last);
         }
-        match self.stops.len() {
-            0 => self.stops = vec![(Color::from_rgb_u8(255, 255, 255), 0.0), (Color::from_rgb_u8(255, 255, 255), 1.0)],
-            1 => self.stops.push((self.stops[0].0, 1.0)),
-            _ => {}
+        if self.stops.is_empty() {
+            self.stops = vec![(Color::from_rgb_u8(255, 255, 255), 0.0)];
         }
         self.angle = if self.angle.is_finite() { self.angle.rem_euclid(360.0) } else { 135.0 };
         self
@@ -164,13 +167,15 @@ impl Grad {
         s.last().expect("stops").0
     }
 
-    /// One line for the settings file and for comparing: `135;#rrggbbaa 0.000;…`.
+    /// One line for the settings file: `135;#rrggbbaa 0.000;…`.
     pub fn to_text(&self) -> String {
-        let mut t = format!("{}", (self.angle * 10.0).round() / 10.0);
-        for (c, p) in &self.stops {
-            t.push_str(&format!(";{} {:.3}", key_color(*c), p));
-        }
-        t
+        format!("{};{}", (self.angle * 10.0).round() / 10.0, self.stops_text())
+    }
+
+    /// The stops alone (`#rrggbbaa 0.000;…`): the gradient's override is compared by them, the
+    /// angle is a setting of its own.
+    pub fn stops_text(&self) -> String {
+        self.stops.iter().map(|(c, p)| format!("{} {:.3}", key_color(*c), p)).collect::<Vec<_>>().join(";")
     }
 
     pub fn from_text(t: &str) -> Option<Grad> {
@@ -182,7 +187,7 @@ impl Grad {
                 Some((hex(c)?, at.trim().parse::<f32>().ok()?))
             })
             .collect::<Option<Vec<_>>>()?;
-        (stops.len() >= 2).then(|| Grad { angle, stops }.tidy())
+        (!stops.is_empty()).then(|| Grad { angle, stops }.tidy())
     }
 
     /// The theme file's form (`accent_gradient = { … }`).
@@ -229,7 +234,7 @@ pub fn set_gradient(ui: &AppWindow, g: &Grad) {
 pub fn gradient_now(ui: &AppWindow) -> Grad {
     let t = ui.global::<Theme>();
     let all = [(t.get_grad_c1(), t.get_grad_p1()), (t.get_grad_c2(), t.get_grad_p2()), (t.get_grad_c3(), t.get_grad_p3()), (t.get_grad_c4(), t.get_grad_p4())];
-    let n = (t.get_grad_n().max(2) as usize).min(GRAD_STOPS);
+    let n = (t.get_grad_n().max(1) as usize).min(GRAD_STOPS);
     Grad { angle: t.get_grad_angle(), stops: all[..n].to_vec() }
 }
 
@@ -490,12 +495,12 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("accent_gradient = {}", gradient_now(ui).to_toml()),
         format!("shadow = {}", hx(t.get_shadow())),
         format!("shadow_size = {}", f(t.get_shadow_size())),
-        format!("shadow_strength = {}", f(t.get_shadow_strength())),
+        format!("shadow_exponent = {}", f(t.get_shadow_exponent())),
         format!("shadow_islands = {}", t.get_shadow_islands()),
         format!("shadow_popups = {}", t.get_shadow_popups()),
         format!("inner_shadow = {}", hx(t.get_inner_shadow())),
         format!("inner_shadow_size = {}", f(t.get_inner_shadow_size())),
-        format!("inner_shadow_strength = {}", f(t.get_inner_shadow_strength())),
+        format!("inner_shadow_exponent = {}", f(t.get_inner_shadow_exponent())),
         format!("inner_shadow_islands = {}", t.get_inner_shadow_islands()),
         format!("inner_shadow_popups = {}", t.get_inner_shadow_popups()),
         format!("danger = {}", hx(t.get_danger())),
@@ -547,35 +552,104 @@ fn panel(spec: &ThemeSpec, dark: bool, dark_alpha: f32) -> (Color, f32) {
     (tint.with_alpha(1.0), spec.glass_alpha.unwrap_or(if dark { dark_alpha } else { 0.5 }).clamp(0.0, 1.0))
 }
 
-/// One of the two shadows (outer or inner): where it shows, its size in px, strength and
-/// colour. As text (an override's and a pref's form): "islands popups size strength #rrggbbaa".
+/// One of the two shadows (outer or inner): where it shows, its size in px, how it fades
+/// (`exponent`: the opacity at a share t of the way out is (1 − t)^exponent of the colour's)
+/// and its colour.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
     pub islands: bool,
     pub popups: bool,
     pub size: f32,
-    pub strength: f32,
+    pub exponent: f32,
     pub color: Color,
 }
 
+/// A shadow's settings, each set over the theme on its own (Settings' override keys): where,
+/// size, exponent, colour.
+pub const SHADOW_PARTS: usize = 4;
+pub fn shadow_keys(inner: bool) -> [&'static str; SHADOW_PARTS] {
+    if inner {
+        ["inner_shadow_where", "inner_shadow_size", "inner_shadow_exponent", "inner_shadow_color"]
+    } else {
+        ["shadow_where", "shadow_size", "shadow_exponent", "shadow_color"]
+    }
+}
+
 impl Shadow {
-    pub fn to_text(&self) -> String {
-        format!("{} {} {} {} {}", self.islands, self.popups, key_num(self.size), key_num(self.strength), key_color(self.color))
+    /// Part `i` (as in [`shadow_keys`]) as text: an override's form, and what it's compared by.
+    pub fn part(&self, i: usize) -> String {
+        match i {
+            0 => format!("{} {}", self.islands, self.popups),
+            1 => key_num(self.size),
+            2 => key_num(self.exponent),
+            _ => key_color(self.color),
+        }
     }
 
-    pub fn from_text(s: &str) -> Option<Shadow> {
-        let p: Vec<&str> = s.split_whitespace().collect();
-        if p.len() != 5 {
-            return None;
+    /// Sets part `i` from its text; false if it doesn't read.
+    pub fn set_part(&mut self, i: usize, t: &str) -> bool {
+        let t = t.trim();
+        match i {
+            0 => {
+                let mut w = t.split_whitespace().map(|b| b.parse::<bool>().ok());
+                match (w.next().flatten(), w.next().flatten()) {
+                    (Some(a), Some(b)) => (self.islands, self.popups) = (a, b),
+                    _ => return false,
+                }
+            }
+            1 => match t.parse::<f32>() {
+                Ok(v) if v.is_finite() => self.size = v.clamp(0.0, 400.0),
+                _ => return false,
+            },
+            2 => match t.parse::<f32>() {
+                Ok(v) if v.is_finite() => self.exponent = v.clamp(0.25, 8.0),
+                _ => return false,
+            },
+            _ => match hex(t) {
+                Some(c) => self.color = c,
+                None => return false,
+            },
         }
-        Some(Shadow {
-            islands: p[0].parse().ok()?,
-            popups: p[1].parse().ok()?,
-            size: p[2].parse::<f32>().ok()?.clamp(0.0, 400.0),
-            strength: p[3].parse::<f32>().ok()?.clamp(0.0, 4.0),
-            color: hex(p[4])?,
-        })
+        true
     }
+
+    /// Part `i` taken from another.
+    pub fn take(&mut self, from: &Shadow, i: usize) {
+        let t = from.part(i);
+        self.set_part(i, &t);
+    }
+
+    /// The parts in `set` for the settings file, `-` for the others: `true true;48.000;-;-`.
+    pub fn parts_text(&self, set: [bool; SHADOW_PARTS]) -> String {
+        (0..SHADOW_PARTS).map(|i| if set[i] { self.part(i) } else { "-".into() }).collect::<Vec<_>>().join(";")
+    }
+
+    /// Reads [`parts_text`]'s form over `self`: which parts it set.
+    pub fn read_parts(&mut self, t: &str) -> [bool; SHADOW_PARTS] {
+        let mut set = [false; SHADOW_PARTS];
+        for (i, p) in t.split(';').take(SHADOW_PARTS).enumerate() {
+            set[i] = p.trim() != "-" && self.set_part(i, p);
+        }
+        set
+    }
+
+    /// The older settings form (`islands popups size strength #rrggbbaa`, all set together):
+    /// the strength goes into the colour's alpha.
+    pub fn read_old(&mut self, t: &str) -> [bool; SHADOW_PARTS] {
+        let p: Vec<&str> = t.split_whitespace().collect();
+        let (Some(i), Some(pp), Some(size), Some(k), Some(c)) =
+            (p.first().and_then(|v| v.parse().ok()), p.get(1).and_then(|v| v.parse().ok()), p.get(2).and_then(|v| v.parse::<f32>().ok()), p.get(3).and_then(|v| v.parse::<f32>().ok()), p.get(4).and_then(|v| hex(v)))
+        else {
+            return [false; SHADOW_PARTS];
+        };
+        (self.islands, self.popups, self.size) = (i, pp, size.clamp(0.0, 400.0));
+        self.color = scale_alpha(c, k);
+        [true, true, false, true]
+    }
+}
+
+fn scale_alpha(c: Color, k: f32) -> Color {
+    c.with_alpha((c.alpha() as f32 / 255.0 * k.clamp(0.0, 4.0)).clamp(0.0, 1.0))
 }
 
 fn outer_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
@@ -583,8 +657,8 @@ fn outer_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
         islands: spec.shadow_islands.unwrap_or(false),
         popups: spec.shadow_popups.unwrap_or(true),
         size: spec.shadow_size.unwrap_or(48.0).clamp(0.0, 400.0),
-        strength: spec.shadow_strength.unwrap_or(1.0).clamp(0.0, 4.0),
-        color: h(spec.shadow.as_deref().unwrap_or(if dark { "#00000088" } else { "#0f172a33" })),
+        exponent: spec.shadow_exponent.unwrap_or(2.0).clamp(0.25, 8.0),
+        color: scale_alpha(h(spec.shadow.as_deref().unwrap_or(if dark { "#00000088" } else { "#0f172a33" })), spec.shadow_strength.unwrap_or(1.0)),
     }
 }
 
@@ -593,8 +667,8 @@ fn inner_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
         islands: spec.inner_shadow_islands.unwrap_or(false),
         popups: spec.inner_shadow_popups.unwrap_or(false),
         size: spec.inner_shadow_size.unwrap_or(18.0).clamp(0.0, 400.0),
-        strength: spec.inner_shadow_strength.unwrap_or(1.0).clamp(0.0, 4.0),
-        color: h(spec.inner_shadow.as_deref().unwrap_or(if dark { "#00000066" } else { "#0f172a1f" })),
+        exponent: spec.inner_shadow_exponent.unwrap_or(2.0).clamp(0.25, 8.0),
+        color: scale_alpha(h(spec.inner_shadow.as_deref().unwrap_or(if dark { "#00000066" } else { "#0f172a1f" })), spec.inner_shadow_strength.unwrap_or(1.0)),
     }
 }
 
@@ -606,7 +680,7 @@ pub fn shadow_now(ui: &AppWindow, inner: bool) -> Shadow {
             islands: t.get_inner_shadow_islands(),
             popups: t.get_inner_shadow_popups(),
             size: t.get_inner_shadow_size(),
-            strength: t.get_inner_shadow_strength(),
+            exponent: t.get_inner_shadow_exponent(),
             color: t.get_inner_shadow(),
         }
     } else {
@@ -614,7 +688,7 @@ pub fn shadow_now(ui: &AppWindow, inner: bool) -> Shadow {
             islands: t.get_shadow_islands(),
             popups: t.get_shadow_popups(),
             size: t.get_shadow_size(),
-            strength: t.get_shadow_strength(),
+            exponent: t.get_shadow_exponent(),
             color: t.get_shadow(),
         }
     }
@@ -626,13 +700,13 @@ pub fn set_shadow(ui: &AppWindow, inner: bool, s: &Shadow) {
         t.set_inner_shadow_islands(s.islands);
         t.set_inner_shadow_popups(s.popups);
         t.set_inner_shadow_size(s.size);
-        t.set_inner_shadow_strength(s.strength);
+        t.set_inner_shadow_exponent(s.exponent);
         t.set_inner_shadow(s.color);
     } else {
         t.set_shadow_islands(s.islands);
         t.set_shadow_popups(s.popups);
         t.set_shadow_size(s.size);
-        t.set_shadow_strength(s.strength);
+        t.set_shadow_exponent(s.exponent);
         t.set_shadow(s.color);
     }
 }
@@ -664,7 +738,9 @@ pub fn key_values(spec: &ThemeSpec) -> std::collections::BTreeMap<&'static str, 
     let mut m = std::collections::BTreeMap::new();
     let accent = pick(&spec.accent, "#56d8f5", "#0e8fb0");
     m.insert("accent", key_color(accent));
-    m.insert("accent_gradient", gradient(spec, accent, pick(&spec.accent_2, "#8b7bff", "#6d5dfc")).to_text());
+    let g = gradient(spec, accent, pick(&spec.accent_2, "#8b7bff", "#6d5dfc"));
+    m.insert("accent_gradient", g.stops_text());
+    m.insert("gradient_angle", key_num(g.angle));
     m.insert("radius", key_num(spec.radius.unwrap_or(14.0)));
     m.insert("panel", format!("{} {}", key_color(tint.with_alpha(1.0)), key_num(alpha)));
     m.insert("window_alpha", key_num(spec.window_alpha.unwrap_or(if dark { 0.62 } else { 0.5 })));
@@ -674,8 +750,12 @@ pub fn key_values(spec: &ThemeSpec) -> std::collections::BTreeMap<&'static str, 
     m.insert("popup_blur_passes", spec.popup_blur_passes.unwrap_or(3).clamp(1, 12).to_string());
     m.insert("rounding_power", key_num(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0)));
     m.insert("border_width", key_num(spec.border_width.unwrap_or(1.0).clamp(0.0, 12.0)));
-    m.insert("outer_shadow", outer_shadow(spec, dark).to_text());
-    m.insert("inner_shadow", inner_shadow(spec, dark).to_text());
+    for inner in [false, true] {
+        let sh = if inner { inner_shadow(spec, dark) } else { outer_shadow(spec, dark) };
+        for (i, k) in shadow_keys(inner).into_iter().enumerate() {
+            m.insert(k, sh.part(i));
+        }
+    }
     m.insert(
         "icon_shape",
         format!(
@@ -704,12 +784,16 @@ pub fn key_value_now(ui: &AppWindow, key: &str) -> Option<String> {
         "popup_blur_passes" => t.get_popup_blur_passes().to_string(),
         "rounding_power" => key_num(t.get_rounding_power()),
         "border_width" => key_num(t.get_border_w()),
-        "outer_shadow" => shadow_now(ui, false).to_text(),
-        "inner_shadow" => shadow_now(ui, true).to_text(),
+        k if shadow_keys(false).contains(&k) || shadow_keys(true).contains(&k) => {
+            let inner = shadow_keys(true).contains(&k);
+            let i = shadow_keys(inner).iter().position(|x| *x == k).unwrap_or(0);
+            shadow_now(ui, inner).part(i)
+        }
         "icon_shape" => format!("{} {} {}", t.get_icon_follow(), key_num(t.get_icon_round()), key_num(t.get_icon_power())),
         "selection" => if t.get_selection_custom() { key_color(t.get_selection_color()) } else { "theme".into() },
         "mention" => key_color(t.get_mention()),
-        "accent_gradient" => gradient_now(ui).to_text(),
+        "accent_gradient" => gradient_now(ui).stops_text(),
+        "gradient_angle" => key_num(t.get_grad_angle()),
         _ => return None,
     })
 }
@@ -855,8 +939,8 @@ mod tests {
         let g = gradient(&spec(r##"accent_gradient = ["#000001", "#000002", "#000003", "#000004", "#000005"]"##), A, B);
         assert_eq!(g.stops.len(), GRAD_STOPS);
         assert_eq!(g.stops[3], (Color::from_rgb_u8(0, 0, 5), 1.0));
-        // one colour: doubled
-        assert_eq!(gradient(&spec(r##"accent_gradient = ["#000001"]"##), A, B).stops.len(), 2);
+        // one colour: a solid gradient
+        assert_eq!(gradient(&spec(r##"accent_gradient = ["#000001"]"##), A, B).stops, vec![(Color::from_rgb_u8(0, 0, 1), 0.0)]);
     }
 
     #[test]
@@ -867,7 +951,8 @@ mod tests {
         assert_eq!(back, g);
         // the settings file's form
         assert_eq!(Grad::from_text(&g.to_text()), Some(g.clone()));
-        assert_eq!(Grad::from_text("135;#ffffff 0"), None);
+        assert_eq!(Grad::from_text("135;#ffffff 0").map(|g| g.stops.len()), Some(1));
+        assert_eq!(Grad::from_text("135"), None);
         // halfway between two stops
         assert_eq!(g.sample(0.625), Color::from_argb_u8(255, 55, 65, 75));
         assert_eq!(g.sample(0.0), g.stops[0].0);
@@ -880,16 +965,26 @@ mod tests {
         assert!(o.popups && !o.islands);
         assert_eq!(o.size, 48.0);
         assert!(!inner_shadow(&spec(""), true).islands && !inner_shadow(&spec(""), true).popups);
-        let s = spec("shadow = \"#10203040\"\nshadow_islands = true\nshadow_size = 900\ninner_shadow_popups = true\ninner_shadow_strength = 2.5");
+        assert_eq!(o.exponent, 2.0);
+        let s = spec("shadow = \"#10203040\"\nshadow_islands = true\nshadow_size = 900\nshadow_exponent = 3\ninner_shadow_popups = true\ninner_shadow_strength = 2");
         let o = outer_shadow(&s, true);
         assert!(o.islands && o.popups);
         assert_eq!(o.size, 400.0);
+        assert_eq!(o.exponent, 3.0);
         assert_eq!(o.color, Color::from_argb_u8(0x40, 0x10, 0x20, 0x30));
+        // the older strength: into the colour's alpha
         let i = inner_shadow(&s, true);
         assert!(i.popups && !i.islands);
-        assert_eq!(i.strength, 2.5);
-        // the settings file's form
-        assert_eq!(Shadow::from_text(&o.to_text()), Some(o));
-        assert_eq!(Shadow::from_text("true true 12"), None);
+        assert_eq!(i.color.alpha(), 0xcc);
+        // the settings file's form: only the parts set over the theme
+        let mut back = inner_shadow(&spec(""), true);
+        let set = back.read_parts(&o.parts_text([false, true, true, false]));
+        assert_eq!(set, [false, true, true, false]);
+        assert_eq!((back.size, back.exponent, back.islands), (400.0, 3.0, false));
+        // the older form: all but the exponent, the strength in the colour
+        let mut old = inner_shadow(&spec(""), true);
+        assert_eq!(old.read_old("true false 12 0.5 #00000080"), [true, true, false, true]);
+        assert_eq!((old.islands, old.popups, old.size, old.color.alpha()), (true, false, 12.0, 0x40));
+        assert_eq!(old.read_old("true true 12"), [false; SHADOW_PARTS]);
     }
 }

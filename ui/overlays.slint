@@ -508,7 +508,6 @@ export component UserProfileCard inherits Glass {
     width: 720px;
     height: pl.preferred-height;
     radius: Theme.r-lg + 6px;
-    clip: true;
     property <UserProfile> u: AppState.user;
     property <color> pc: Theme.proto(root.u.protocol);
     // the banner: the colour of their picture (their own colour until it's here, or without one)
@@ -517,226 +516,231 @@ export component UserProfileCard inherits Glass {
     property <int> tab: 0;
     property <string> name: root.u.name;
     changed name => { root.tab = 0; }
-    // the card eats clicks (so the scrim behind it doesn't close it)
-    TouchArea { }
-    pl := VerticalLayout {
-        // banner
-        Rectangle {
-            height: 170px;
-            background: @linear-gradient(180deg, root.tone 0%, root.tone.darker(0.18) 100%);
-            IconButton {
-                x: parent.width - self.width - 10px;
-                y: 10px;
-                icon: Icons.x;
-                size: 30px;
-                icon-size: 16px;
-                tint: #ffffffcc;
-                clicked => { AppState.show-user = false; }
+    // its contents are clipped inside it, not the panel itself: the panel's shadow lies outside
+    Rectangle {
+        border-radius: Theme.corner-eq(root.radius);
+        clip: true;
+        // the card eats clicks (so the scrim behind it doesn't close it)
+        TouchArea { }
+        pl := VerticalLayout {
+            // banner
+            Rectangle {
+                height: 170px;
+                background: @linear-gradient(180deg, root.tone 0%, root.tone.darker(0.18) 100%);
+                IconButton {
+                    x: parent.width - self.width - 10px;
+                    y: 10px;
+                    icon: Icons.x;
+                    size: 30px;
+                    icon-size: 16px;
+                    tint: #ffffffcc;
+                    clicked => { AppState.show-user = false; }
+                }
             }
-        }
-        VerticalLayout {
-            padding: 26px;
-            padding-top: 0px;
-            spacing: 16px;
-            HorizontalLayout {
-                spacing: 14px;
-                height: 76px;
-                Rectangle {
-                    width: 132px;
+            VerticalLayout {
+                padding: 26px;
+                padding-top: 0px;
+                spacing: 16px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    height: 76px;
                     Rectangle {
-                        y: -58px;
                         width: 132px;
-                        height: 132px;
-                        border-radius: 66px;
-                        // see-through to the desktop: no disc behind the avatar
-                        background: Theme.xray-dialog ? transparent : Theme.popup;
-                        Avatar {
-                            size: 118px;
-                            initials: root.u.initials;
-                            tone: root.u.color;
-                            url: root.u.avatar;
-                            status: root.u.status;
-                            protocol: root.u.protocol;
-                            ring: Theme.popup;
-                        }
-                        // a picture: click shows it whole, right-click copies or saves it
-                        if root.u.avatar != "": TouchArea {
-                            x: 7px;
-                            y: 7px;
-                            width: 118px;
-                            height: 118px;
-                            mouse-cursor: pointer;
-                            clicked => { AppState.user-avatar("view"); }
-                            pointer-event(e) => {
-                                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                                    AppState.open-ctx-menu("user-avatar", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        Rectangle {
+                            y: -58px;
+                            width: 132px;
+                            height: 132px;
+                            border-radius: 66px;
+                            // see-through to the desktop: no disc behind the avatar
+                            background: Theme.xray-dialog ? transparent : Theme.popup;
+                            Avatar {
+                                size: 118px;
+                                initials: root.u.initials;
+                                tone: root.u.color;
+                                url: root.u.avatar;
+                                status: root.u.status;
+                                protocol: root.u.protocol;
+                                ring: Theme.popup;
+                            }
+                            // a picture: click shows it whole, right-click copies or saves it
+                            if root.u.avatar != "": TouchArea {
+                                x: 7px;
+                                y: 7px;
+                                width: 118px;
+                                height: 118px;
+                                mouse-cursor: pointer;
+                                clicked => { AppState.user-avatar("view"); }
+                                pointer-event(e) => {
+                                    if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                                        AppState.open-ctx-menu("user-avatar", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if !root.u.is-me: HorizontalLayout {
-                    spacing: 8px;
-                    alignment: end;
-                    padding-top: 14px;
-                    IconButton { icon: Icons.message; size: 38px; icon-size: 20px; filled: true; clicked => { AppState.user-message(); } }
-                    IconButton { icon: Icons.at; size: 38px; icon-size: 20px; clicked => { AppState.user-mention(); } }
-                    IconButton { icon: Icons.phone; size: 38px; icon-size: 20px; clicked => { AppState.toast = "Calling " + root.u.name + " … (prototype)"; AppState.toast-tick += 1; } }
-                }
-            }
-            VerticalLayout {
-                spacing: 3px;
-                HorizontalLayout {
-                    spacing: 10px;
-                    alignment: start;
-                    Text {
-                        text: root.u.name;
-                        color: Theme.text;
-                        font-size: Theme.fs-xl * 1.4;
-                        font-weight: 750;
-                        overflow: elide;
-                    }
-                    if root.u.role != "": Chip {
-                        text: root.u.role;
-                        tone: root.u.role-color == transparent ? Theme.accent : root.u.role-color;
-                        y: (parent.height - self.height) / 2;
+                    Rectangle { horizontal-stretch: 1; }
+                    if !root.u.is-me: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        padding-top: 14px;
+                        IconButton { icon: Icons.message; size: 38px; icon-size: 20px; filled: true; clicked => { AppState.user-message(); } }
+                        IconButton { icon: Icons.at; size: 38px; icon-size: 20px; clicked => { AppState.user-mention(); } }
+                        IconButton { icon: Icons.phone; size: 38px; icon-size: 20px; clicked => { AppState.toast = "Calling " + root.u.name + " … (prototype)"; AppState.toast-tick += 1; } }
                     }
                 }
-                HorizontalLayout {
-                    spacing: 7px;
-                    alignment: start;
-                    Image {
-                        source: Icons.proto(root.u.protocol);
-                        width: 15px;
-                        height: 15px;
-                        y: (parent.height - self.height) / 2;
-                        colorize: root.pc;
-                    }
-                    Text {
-                        text: root.u.handle;
-                        color: Theme.text-muted;
-                        font-size: Theme.fs-md * 1.08;
-                    }
-                }
-                if root.u.activity != "": Text {
-                    text: root.u.activity;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-md;
-                    wrap: word-wrap;
-                }
-            }
-            Segmented {
-                options: ["About", root.u.connections.length > 0 ? "Connections · " + root.u.connections.length : "Connections", "In common"];
-                selected <=> root.tab;
-                picked(i) => { root.tab = i; }
-            }
-            // the tab's content, at least as tall as About so the card doesn't jump
-            VerticalLayout {
-                min-height: 270px;
-                spacing: 14px;
-                alignment: start;
-                if root.tab == 0 && root.u.about != "": Rectangle {
-                    height: about.preferred-height;
-                    border-radius: Theme.r-md;
-                    background: Theme.hover;
-                    about := VerticalLayout {
-                        padding: 16px;
-                        spacing: 12px;
-                        Text {
-                            text: root.u.about;
-                            color: Theme.text.with-alpha(0.9);
-                            font-size: Theme.fs-md * 1.05;
-                            wrap: word-wrap;
-                        }
-                        if root.u.joined != "": VerticalLayout {
-                            SectionLabel { text: "MEMBER SINCE"; }
-                            Text { text: root.u.joined; color: Theme.text-muted; font-size: Theme.fs-sm; }
-                        }
-                    }
-                }
-                // voice, for this person only
-                if root.tab == 0 && !root.u.is-me: VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        SectionLabel { text: "VOICE"; horizontal-stretch: 1; }
-                        Text {
-                            text: root.u.muted ? "muted for you" : round(root.u.volume * 100) + " %";
-                            color: root.u.muted ? Theme.danger : Theme.text-muted;
-                            font-size: Theme.fs-xs;
-                        }
-                    }
+                VerticalLayout {
+                    spacing: 3px;
                     HorizontalLayout {
                         spacing: 10px;
-                        IconButton {
-                            icon: root.u.muted ? Icons.volume-x : Icons.volume;
-                            size: 30px;
-                            icon-size: 17px;
-                            active: root.u.muted;
-                            active-tint: Theme.danger;
-                            clicked => { AppState.toggle-user-mute(); }
-                        }
-                        FSlider {
-                            horizontal-stretch: 1;
-                            y: (parent.height - self.height) / 2;
-                            // 0..200 %
-                            value: root.u.volume / 2;
-                            enabled: !root.u.muted;
-                            changed(v) => { AppState.set-user-volume(v * 2); }
-                        }
-                    }
-                }
-                // a note only you can see
-                if root.tab == 0: VerticalLayout {
-                    spacing: 6px;
-                    SectionLabel { text: "NOTE"; }
-                    Rectangle {
-                        height: 36px;
-                        border-radius: Theme.r-sm + 2px;
-                        background: Theme.hover;
-                        border-width: 1px;
-                        border-color: note.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-                        note := TextInput {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            text: root.u.note;
+                        alignment: start;
+                        Text {
+                            text: root.u.name;
                             color: Theme.text;
-                            font-size: Theme.fs-md;
-                            vertical-alignment: center;
-                            single-line: true;
-                            edited => { AppState.set-user-note(self.text); }
+                            font-size: Theme.fs-xl * 1.4;
+                            font-weight: 750;
+                            overflow: elide;
                         }
-                        if note.text == "" && !note.has-focus: Text {
-                            x: 12px;
-                            text: "Click to add a note";
-                            color: Theme.text-faint;
-                            font-size: Theme.fs-md;
-                            vertical-alignment: center;
+                        if root.u.role != "": Chip {
+                            text: root.u.role;
+                            tone: root.u.role-color == transparent ? Theme.accent : root.u.role-color;
+                            y: (parent.height - self.height) / 2;
                         }
                     }
-                }
-                // their linked accounts: a click copies one
-                if root.tab == 1: VerticalLayout {
-                    spacing: 6px;
-                    for c in root.u.connections: ConnectionRow { c: c; }
-                    if root.u.connections.length == 0: Text {
-                        text: "No linked accounts to show.";
+                    HorizontalLayout {
+                        spacing: 7px;
+                        alignment: start;
+                        Image {
+                            source: Icons.proto(root.u.protocol);
+                            width: 15px;
+                            height: 15px;
+                            y: (parent.height - self.height) / 2;
+                            colorize: root.pc;
+                        }
+                        Text {
+                            text: root.u.handle;
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-md * 1.08;
+                        }
+                    }
+                    if root.u.activity != "": Text {
+                        text: root.u.activity;
                         color: Theme.text-faint;
                         font-size: Theme.fs-md;
+                        wrap: word-wrap;
                     }
                 }
-                if root.tab == 2: Rectangle {
-                    height: common.preferred-height;
-                    border-radius: Theme.r-md;
-                    background: Theme.hover;
-                    common := VerticalLayout {
-                        padding: 16px;
-                        spacing: 4px;
-                        SectionLabel { text: "IN COMMON"; }
-                        Text {
-                            text: root.u.mutual != "" ? root.u.mutual : "Nothing to show yet.";
-                            color: root.u.mutual != "" ? Theme.text-muted : Theme.text-faint;
+                Segmented {
+                    options: ["About", root.u.connections.length > 0 ? "Connections · " + root.u.connections.length : "Connections", "In common"];
+                    selected <=> root.tab;
+                    picked(i) => { root.tab = i; }
+                }
+                // the tab's content, at least as tall as About so the card doesn't jump
+                VerticalLayout {
+                    min-height: 270px;
+                    spacing: 14px;
+                    alignment: start;
+                    if root.tab == 0 && root.u.about != "": Rectangle {
+                        height: about.preferred-height;
+                        border-radius: Theme.r-md;
+                        background: Theme.hover;
+                        about := VerticalLayout {
+                            padding: 16px;
+                            spacing: 12px;
+                            Text {
+                                text: root.u.about;
+                                color: Theme.text.with-alpha(0.9);
+                                font-size: Theme.fs-md * 1.05;
+                                wrap: word-wrap;
+                            }
+                            if root.u.joined != "": VerticalLayout {
+                                SectionLabel { text: "MEMBER SINCE"; }
+                                Text { text: root.u.joined; color: Theme.text-muted; font-size: Theme.fs-sm; }
+                            }
+                        }
+                    }
+                    // voice, for this person only
+                    if root.tab == 0 && !root.u.is-me: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            SectionLabel { text: "VOICE"; horizontal-stretch: 1; }
+                            Text {
+                                text: root.u.muted ? "muted for you" : round(root.u.volume * 100) + " %";
+                                color: root.u.muted ? Theme.danger : Theme.text-muted;
+                                font-size: Theme.fs-xs;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            IconButton {
+                                icon: root.u.muted ? Icons.volume-x : Icons.volume;
+                                size: 30px;
+                                icon-size: 17px;
+                                active: root.u.muted;
+                                active-tint: Theme.danger;
+                                clicked => { AppState.toggle-user-mute(); }
+                            }
+                            FSlider {
+                                horizontal-stretch: 1;
+                                y: (parent.height - self.height) / 2;
+                                // 0..200 %
+                                value: root.u.volume / 2;
+                                enabled: !root.u.muted;
+                                changed(v) => { AppState.set-user-volume(v * 2); }
+                            }
+                        }
+                    }
+                    // a note only you can see
+                    if root.tab == 0: VerticalLayout {
+                        spacing: 6px;
+                        SectionLabel { text: "NOTE"; }
+                        Rectangle {
+                            height: 36px;
+                            border-radius: Theme.r-sm + 2px;
+                            background: Theme.hover;
+                            border-width: 1px;
+                            border-color: note.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+                            note := TextInput {
+                                x: 12px;
+                                width: parent.width - 24px;
+                                text: root.u.note;
+                                color: Theme.text;
+                                font-size: Theme.fs-md;
+                                vertical-alignment: center;
+                                single-line: true;
+                                edited => { AppState.set-user-note(self.text); }
+                            }
+                            if note.text == "" && !note.has-focus: Text {
+                                x: 12px;
+                                text: "Click to add a note";
+                                color: Theme.text-faint;
+                                font-size: Theme.fs-md;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                    // their linked accounts: a click copies one
+                    if root.tab == 1: VerticalLayout {
+                        spacing: 6px;
+                        for c in root.u.connections: ConnectionRow { c: c; }
+                        if root.u.connections.length == 0: Text {
+                            text: "No linked accounts to show.";
+                            color: Theme.text-faint;
                             font-size: Theme.fs-md;
+                        }
+                    }
+                    if root.tab == 2: Rectangle {
+                        height: common.preferred-height;
+                        border-radius: Theme.r-md;
+                        background: Theme.hover;
+                        common := VerticalLayout {
+                            padding: 16px;
+                            spacing: 4px;
+                            SectionLabel { text: "IN COMMON"; }
+                            Text {
+                                text: root.u.mutual != "" ? root.u.mutual : "Nothing to show yet.";
+                                color: root.u.mutual != "" ? Theme.text-muted : Theme.text-faint;
+                                font-size: Theme.fs-md;
+                            }
                         }
                     }
                 }

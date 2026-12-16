@@ -134,9 +134,13 @@ pub struct ThemePrefs {
     pub popup_passes: Option<f32>,
     pub rounding_power: Option<f32>,
     pub border_width: Option<f32>,
-    /// The outer and the inner shadow, `theme::Shadow::to_text`'s form
+    /// The outer and the inner shadow's parts set over the theme, `theme::Shadow::parts_text`'s
+    /// form (`-` for a part the theme gives)
     pub outer_shadow: Option<String>,
     pub inner_shadow: Option<String>,
+    /// The older form of both (all parts at once, with a strength), read but no longer written
+    pub outer_shadow_old: Option<String>,
+    pub inner_shadow_old: Option<String>,
     /// Rail icons: the window's corners, or their own (all three set together)
     pub icon_follow: Option<bool>,
     pub icon_round: Option<f32>,
@@ -145,8 +149,10 @@ pub struct ThemePrefs {
     pub selection: Option<String>,
     /// "warning" or a hex color
     pub mention: Option<String>,
-    /// The accent gradient, `angle;#rrggbbaa pos;…` (`theme::Grad::to_text`)
+    /// The accent gradient's stops, `angle;#rrggbbaa pos;…` (`theme::Grad::to_text`; the
+    /// angle there is only used by older settings, where it was set with the stops)
     pub gradient: Option<String>,
+    pub gradient_angle: Option<f32>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
     /// Looping animations stop while another window has the focus
@@ -461,10 +467,10 @@ impl Prefs {
                 put("theme.border_width", x.to_string());
             }
             if let Some(x) = &t.outer_shadow {
-                put("theme.outer_shadow", x.clone());
+                put("theme.shadow", x.clone());
             }
             if let Some(x) = &t.inner_shadow {
-                put("theme.inner_shadow", x.clone());
+                put("theme.shadow_inner", x.clone());
             }
             if let Some(x) = t.icon_follow {
                 put("theme.icon_follow", x.to_string());
@@ -483,6 +489,9 @@ impl Prefs {
             }
             if let Some(x) = &t.gradient {
                 put("theme.gradient", x.clone());
+            }
+            if let Some(x) = t.gradient_angle {
+                put("theme.gradient_angle", x.to_string());
             }
             if let Some(x) = t.window_alpha {
                 put("theme.window_alpha", x.to_string());
@@ -519,7 +528,7 @@ impl Prefs {
                 Some((g, key)) => (Some(g), key.to_string()),
                 None => (None, k.clone()),
             };
-            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "theme.gradient" | "filters" | "accounts_shown" | "status_msg" | "presence");
+            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "theme.gradient" | "theme.shadow" | "theme.shadow_inner" | "filters" | "accounts_shown" | "status_msg" | "presence");
             let val = if text_only {
                 Value::String(v)
             } else if v == "true" || v == "false" {
@@ -736,14 +745,17 @@ impl Prefs {
                 "theme.popup_blur_passes" => t.popup_passes = f,
                 "theme.rounding_power" => t.rounding_power = f,
                 "theme.border_width" => t.border_width = f,
-                "theme.outer_shadow" => t.outer_shadow = Some(v.clone()),
-                "theme.inner_shadow" => t.inner_shadow = Some(v.clone()),
+                "theme.shadow" => t.outer_shadow = Some(v.clone()),
+                "theme.shadow_inner" => t.inner_shadow = Some(v.clone()),
+                "theme.outer_shadow" => t.outer_shadow_old = Some(v.clone()),
+                "theme.inner_shadow" => t.inner_shadow_old = Some(v.clone()),
                 "theme.icon_follow" => t.icon_follow = Some(b),
                 "theme.icon_round" => t.icon_round = f,
                 "theme.icon_power" => t.icon_power = f,
                 "theme.selection" => t.selection = Some(v.clone()),
                 "theme.mention" => t.mention = Some(v.clone()),
                 "theme.gradient" => t.gradient = Some(v.clone()),
+                "theme.gradient_angle" => t.gradient_angle = f,
                 "theme.compact" => t.compact = Some(b),
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),

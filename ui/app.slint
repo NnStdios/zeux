@@ -363,8 +363,6 @@ export component AppWindow inherits Window {
 // its shadow (the sidebar clips its own)
                     if Theme.shadow-islands: Shade {
                         r: Theme.corner-eq(Theme.r-lg);
-                        size: Theme.shadow-size;
-                        tone: Theme.shadow-tone;
                     }
                     if root.home: HomeSidebar { }
                     if !root.home: ChannelSidebar { }
@@ -448,8 +446,6 @@ export component AppWindow inherits Window {
 // its shadow (the pages clip their own)
                     if Theme.shadow-islands: Shade {
                         r: Theme.corner-eq(Theme.r-lg);
-                        size: Theme.shadow-size;
-                        tone: Theme.shadow-tone;
                     }
                     if root.home-overview: HomeDashboard {
                         width: parent.width;
@@ -471,8 +467,6 @@ export component AppWindow inherits Window {
                     width: 248px;
                     if Theme.shadow-islands: Shade {
                         r: Theme.corner-eq(Theme.r-lg);
-                        size: Theme.shadow-size;
-                        tone: Theme.shadow-tone;
                     }
                     MembersPanel {
                         width: parent.width;

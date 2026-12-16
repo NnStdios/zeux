@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark, FontEntry } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, SoftScroll, Glide } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, ColorDot, IconShape, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, SoftScroll, Glide } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -106,14 +106,15 @@ component SettingRow inherits HorizontalLayout {
 
 // The accent gradient's stops, like a colour ramp: the bar drawn with the gradient, a pin under
 // it for each stop. A click on the bar adds a stop there (its colour taken from the gradient),
-// a pin is picked by a click and moved by dragging (between its neighbours), right-click
-// removes one (two always stay).
+// a pin is picked by a click, moved by dragging (between its neighbours) and its colour opened
+// by a double click (`edit`); right-click removes one (one always stays: a solid colour).
 component GradientRamp inherits Rectangle {
     in-out property <int> selected: 0;
     out property <int> picked: min(root.selected, Theme.grad-n - 1);
+    callback edit(int);
     width: 300px;
     height: 40px;
-    pure function pos(i: int) -> float {
+    pure public function pos(i: int) -> float {
         return i == 0 ? Theme.grad-p1 : i == 1 ? Theme.grad-p2 : i == 2 ? Theme.grad-p3 : Theme.grad-p4;
     }
     pure public function stop-color(i: int) -> color {
@@ -124,10 +125,12 @@ component GradientRamp inherits Rectangle {
         y: 0;
         width: parent.width - 14px;
         height: 22px;
-        border-radius: 6px;
-        background: Theme.accent-gradient-x;
-        border-width: 1px;
-        border-color: Theme.glass-border;
+        IconShape {
+            r: Theme.icon-radius(22px);
+            fill: Theme.accent-gradient-x;
+            stroke: Theme.glass-border;
+            stroke-width: 1px;
+        }
         TouchArea {
             mouse-cursor: Theme.grad-n < 4 ? copy : default;
             clicked => {
@@ -139,17 +142,16 @@ component GradientRamp inherits Rectangle {
             }
         }
     }
-    for i in [0, 1, 2, 3]: Rectangle {
+    for i in [0, 1, 2, 3]: ColorDot {
         visible: i < Theme.grad-n;
         x: bar.x + bar.width * root.pos(i) - self.width / 2;
         y: bar.height + 3px;
         width: 14px;
         height: 14px;
-        border-radius: 7px;
-        background: root.stop-color(i);
-        border-width: root.picked == i ? 3px : 1px;
-        border-color: root.picked == i ? Theme.text : Theme.glass-border;
-        TouchArea {
+        value: root.stop-color(i);
+        on: root.picked == i;
+        hovered: pa.has-hover;
+        pa := TouchArea {
             mouse-cursor: ew-resize;
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
@@ -159,6 +161,10 @@ component GradientRamp inherits Rectangle {
                     root.selected = AppState.grad-remove(i);
                     AppState.theme-touched("accent_gradient");
                 }
+            }
+            double-clicked => {
+                root.selected = i;
+                root.edit(i);
             }
             moved => {
                 if (self.pressed) {
@@ -1101,38 +1107,6 @@ component AppearancePage inherits VerticalLayout {
                 clicked => { AppState.apply-preset(i); }
             }
         }
-        SectionLabel { text: "ACCENT"; }
-        HorizontalLayout {
-            spacing: 10px;
-            alignment: start;
-            for c in AppState.accent-swatches: Rectangle {
-                width: 34px;
-                height: 34px;
-                border-radius: 17px;
-                background: c;
-                border-width: Theme.accent == c ? 3px : 0px;
-                border-color: Theme.text;
-                drop-shadow-blur: Theme.accent == c ? 14px : 0px;
-                drop-shadow-color: c.with-alpha(0.7);
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { AppState.set-accent(c); AppState.theme-touched("accent"); }
-                }
-            }
-            Rectangle { width: 10px; }
-            Rectangle {
-                width: 120px;
-                height: 34px;
-                border-radius: 17px;
-                background: Theme.accent-gradient;
-                Text {
-                    text: "Gradient";
-                    color: Theme.accent-fg;
-                    font-weight: 700;
-                    font-size: Theme.fs-xs;
-                }
-            }
-        }
         Card {
             height: gl.preferred-height;
             gl := VerticalLayout {
@@ -1140,17 +1114,29 @@ component AppearancePage inherits VerticalLayout {
                 padding-top: 6px;
                 padding-bottom: 6px;
                 SettingRow {
+                    title: "Accent";
+                    theme-key: "accent";
+                    desc: AppState.color-hex(Theme.accent) + ". The one colour where a gradient can't go: links, outlines, selected text, the caret's accent.";
+                    ColorSwatch {
+                        value: Theme.accent;
+                        changed(c) => { AppState.set-accent(c); AppState.theme-touched("accent"); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Accent gradient";
                     theme-key: "accent_gradient";
-                    desc: "Click the bar to add a stop (up to 4), drag a pin to move it, right-click a pin to remove it. The swatch sets the picked stop's colour.";
+                    desc: "Click the bar to add a stop (up to 4), drag a pin to move it, double-click it for its colour, right-click it to remove it. One stop is a solid colour.";
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: end;
-                        ramp := GradientRamp { y: (parent.height - self.height) / 2; }
-                        ColorSwatch {
+                        ramp := GradientRamp {
+                            y: (parent.height - self.height) / 2;
+                            edit => { stop-swatch.open(); }
+                        }
+                        stop-swatch := ColorSwatch {
                             y: (parent.height - self.height) / 2;
                             alpha: true;
-                            marked: true;
                             value: ramp.stop-color(ramp.picked);
                             changed(c) => {
                                 AppState.grad-set(ramp.picked, c);
@@ -1162,9 +1148,9 @@ component AppearancePage inherits VerticalLayout {
                             icon: Icons.close;
                             size: 28px;
                             icon-size: 14px;
-                            opacity: Theme.grad-n > 2 ? 1 : 0.35;
+                            opacity: Theme.grad-n > 1 ? 1 : 0.35;
                             clicked => {
-                                if (Theme.grad-n > 2) {
+                                if (Theme.grad-n > 1) {
                                     ramp.selected = AppState.grad-remove(ramp.picked);
                                     AppState.theme-touched("accent_gradient");
                                 }
@@ -1172,15 +1158,27 @@ component AppearancePage inherits VerticalLayout {
                         }
                     }
                 }
+                SettingRow {
+                    title: "Stop position";
+                    desc: "Where the picked stop lies along the gradient. Typed past a neighbour, it takes its place in the order.";
+                    NumSlider {
+                        value: ramp.pos(ramp.picked) * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; decimals: 1; unit: "%";
+                        changed(v) => {
+                            ramp.selected = AppState.grad-place(ramp.picked, v / 100);
+                            AppState.theme-touched("accent_gradient");
+                        }
+                    }
+                }
                 Divider { }
                 SettingRow {
                     title: "Gradient angle";
-                    theme-key: "accent_gradient";
-                    desc: "Where it is drawn at an angle (pictures of files, the Gradient preview above); sliders keep their own direction.";
+                    theme-key: "gradient_angle";
+                    desc: "Where it is drawn at an angle (pictures of files); sliders keep their own direction.";
                     NumSlider {
                         value: Theme.grad-angle;
                         soft-min: 0; soft-max: 360; hard-min: 0; hard-max: 360; unit: "°";
-                        changed(v) => { Theme.grad-angle = v; AppState.theme-touched("accent_gradient"); }
+                        changed(v) => { Theme.grad-angle = v; AppState.theme-touched("gradient_angle"); }
                     }
                 }
             }
@@ -1231,22 +1229,15 @@ component AppearancePage inherits VerticalLayout {
                         spacing: 6px;
                         alignment: end;
                         // light and dark, then any color
-                        for c[i] in [{ tint: #ffffff, alpha: Theme.dark ? 0.06 : 0.5 }, { tint: #000000, alpha: 0.3 }]: Rectangle {
-                            property <bool> on: Theme.glass-tint == c.tint && abs(Theme.glass-alpha - c.alpha) < 0.005;
-                            width: 24px;
-                            height: 24px;
+                        for c[i] in [{ tint: #ffffff, alpha: Theme.dark ? 0.06 : 0.5 }, { tint: #000000, alpha: 0.3 }]: ColorDot {
+                            property <bool> sel: Theme.glass-tint == c.tint && abs(Theme.glass-alpha - c.alpha) < 0.005;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: c.tint;
-                            border-width: self.on ? 3px : 1px;
-                            border-color: self.on ? Theme.accent : Theme.glass-border;
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    Theme.glass-tint = c.tint;
-                                    Theme.glass-alpha = c.alpha;
-                                    AppState.theme-touched("panel");
-                                }
+                            value: c.tint;
+                            on: self.sel;
+                            clicked => {
+                                Theme.glass-tint = c.tint;
+                                Theme.glass-alpha = c.alpha;
+                                AppState.theme-touched("panel");
                             }
                         }
                         ColorSwatch {
@@ -1412,100 +1403,6 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
-                    title: "Shadow";
-                    theme-key: "outer_shadow";
-                    desc: !Theme.shadow-islands && !Theme.shadow-popups ? "No shadow round islands or popovers." : "A shadow round " + (Theme.shadow-islands && Theme.shadow-popups ? "islands and popovers." : Theme.shadow-islands ? "islands (the panes)." : "popovers.");
-                    Segmented {
-                        width: 300px;
-                        options: ["Off", "Islands", "Popovers", "Both"];
-                        selected: (Theme.shadow-islands ? 1 : 0) + (Theme.shadow-popups ? 2 : 0);
-                        picked(i) => {
-                            Theme.shadow-islands = i == 1 || i == 3;
-                            Theme.shadow-popups = i >= 2;
-                            AppState.theme-touched("outer_shadow");
-                        }
-                    }
-                }
-                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
-                    title: "Shadow size";
-                    theme-key: "outer_shadow";
-                    desc: "How far it reaches, in px.";
-                    NumSlider {
-                        value: Theme.shadow-size / 1px;
-                        soft-min: 0; soft-max: 96; hard-min: 0; hard-max: 400; step: 1; unit: "px";
-                        changed(v) => { Theme.shadow-size = v * 1px; AppState.theme-touched("outer_shadow"); }
-                    }
-                }
-                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
-                    title: "Shadow strength";
-                    theme-key: "outer_shadow";
-                    desc: "The colour's opacity times this.";
-                    NumSlider {
-                        value: round(Theme.shadow-strength * 100);
-                        soft-min: 0; soft-max: 200; hard-min: 0; hard-max: 400; step: 5; unit: "%";
-                        changed(v) => { Theme.shadow-strength = v / 100; AppState.theme-touched("outer_shadow"); }
-                    }
-                }
-                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
-                    title: "Shadow color";
-                    theme-key: "outer_shadow";
-                    desc: AppState.color-hex(Theme.shadow) + ". The last two hex digits are the opacity.";
-                    ColorSwatch {
-                        alpha: true;
-                        marked: true;
-                        value: Theme.shadow;
-                        changed(c) => { Theme.shadow = c; AppState.theme-touched("outer_shadow"); }
-                    }
-                }
-                Divider { }
-                SettingRow {
-                    title: "Inner shadow";
-                    theme-key: "inner_shadow";
-                    desc: !Theme.inner-shadow-islands && !Theme.inner-shadow-popups ? "No shadow inside the edge of islands or popovers." : "A shadow inside the edge of " + (Theme.inner-shadow-islands && Theme.inner-shadow-popups ? "islands and popovers." : Theme.inner-shadow-islands ? "islands (the panes)." : "popovers.");
-                    Segmented {
-                        width: 300px;
-                        options: ["Off", "Islands", "Popovers", "Both"];
-                        selected: (Theme.inner-shadow-islands ? 1 : 0) + (Theme.inner-shadow-popups ? 2 : 0);
-                        picked(i) => {
-                            Theme.inner-shadow-islands = i == 1 || i == 3;
-                            Theme.inner-shadow-popups = i >= 2;
-                            AppState.theme-touched("inner_shadow");
-                        }
-                    }
-                }
-                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
-                    title: "Inner shadow size";
-                    theme-key: "inner_shadow";
-                    desc: "How far it reaches, in px.";
-                    NumSlider {
-                        value: Theme.inner-shadow-size / 1px;
-                        soft-min: 0; soft-max: 96; hard-min: 0; hard-max: 400; step: 1; unit: "px";
-                        changed(v) => { Theme.inner-shadow-size = v * 1px; AppState.theme-touched("inner_shadow"); }
-                    }
-                }
-                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
-                    title: "Inner shadow strength";
-                    theme-key: "inner_shadow";
-                    desc: "The colour's opacity times this.";
-                    NumSlider {
-                        value: round(Theme.inner-shadow-strength * 100);
-                        soft-min: 0; soft-max: 200; hard-min: 0; hard-max: 400; step: 5; unit: "%";
-                        changed(v) => { Theme.inner-shadow-strength = v / 100; AppState.theme-touched("inner_shadow"); }
-                    }
-                }
-                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
-                    title: "Inner shadow color";
-                    theme-key: "inner_shadow";
-                    desc: AppState.color-hex(Theme.inner-shadow) + ". The last two hex digits are the opacity.";
-                    ColorSwatch {
-                        alpha: true;
-                        marked: true;
-                        value: Theme.inner-shadow;
-                        changed(c) => { Theme.inner-shadow = c; AppState.theme-touched("inner_shadow"); }
-                    }
-                }
-                Divider { }
-                SettingRow {
                     title: "Message box as its own island";
                     desc: AppState.composer-island ? "The box sits in its own island under the chat's." : "The box sits inside the chat's island, at its bottom.";
                     off-default: AppState.composer-island;
@@ -1557,20 +1454,13 @@ component AppearancePage inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: end;
-                        Rectangle {
-                            width: 24px;
-                            height: 24px;
+                        ColorDot {
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: Theme.accent;
-                            border-width: !Theme.selection-custom ? 3px : 1px;
-                            border-color: !Theme.selection-custom ? Theme.text-muted : Theme.glass-border;
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    Theme.selection-custom = false;
-                                    AppState.theme-touched("selection");
-                                }
+                            value: Theme.accent;
+                            on: !Theme.selection-custom;
+                            clicked => {
+                                Theme.selection-custom = false;
+                                AppState.theme-touched("selection");
                             }
                         }
                         ColorSwatch {
@@ -1594,20 +1484,13 @@ component AppearancePage inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: end;
-                        Rectangle {
-                            width: 24px;
-                            height: 24px;
+                        ColorDot {
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: Theme.warning;
-                            border-width: !Theme.mention-custom ? 3px : 1px;
-                            border-color: !Theme.mention-custom ? Theme.text-muted : Theme.glass-border;
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    Theme.mention-custom = false;
-                                    AppState.theme-touched("mention");
-                                }
+                            value: Theme.warning;
+                            on: !Theme.mention-custom;
+                            clicked => {
+                                Theme.mention-custom = false;
+                                AppState.theme-touched("mention");
                             }
                         }
                         ColorSwatch {
@@ -1620,6 +1503,109 @@ component AppearancePage inherits VerticalLayout {
                                 AppState.theme-touched("mention");
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+    Section {
+        title: "SHADOWS";
+        open: false;
+        Card {
+            height: shd.preferred-height;
+            shd := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Shadow";
+                    theme-key: "shadow_where";
+                    desc: !Theme.shadow-islands && !Theme.shadow-popups ? "No shadow round islands or popovers." : "Round " + (Theme.shadow-islands && Theme.shadow-popups ? "islands and popovers." : Theme.shadow-islands ? "islands (the panes)." : "popovers (menus, pickers, Settings, profiles).");
+                    Segmented {
+                        width: 300px;
+                        options: ["Off", "Islands", "Popovers", "Both"];
+                        selected: (Theme.shadow-islands ? 1 : 0) + (Theme.shadow-popups ? 2 : 0);
+                        picked(i) => {
+                            Theme.shadow-islands = i == 1 || i == 3;
+                            Theme.shadow-popups = i >= 2;
+                            AppState.theme-touched("shadow_where");
+                        }
+                    }
+                }
+                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
+                    title: "Size";
+                    theme-key: "shadow_size";
+                    desc: "How far it reaches, in px.";
+                    NumSlider {
+                        value: Theme.shadow-size / 1px;
+                        soft-min: 0; soft-max: 96; hard-min: 0; hard-max: 400; step: 1; unit: "px";
+                        changed(v) => { Theme.shadow-size = v * 1px; AppState.theme-touched("shadow_size"); }
+                    }
+                }
+                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
+                    title: "Exponent";
+                    theme-key: "shadow_exponent";
+                    desc: "How it fades: 1 evenly to its end, higher fades sooner and stays near the edge.";
+                    NumSlider {
+                        value: Theme.shadow-exponent;
+                        soft-min: 0.5; soft-max: 4; hard-min: 0.25; hard-max: 8; step: 0.05; decimals: 2;
+                        changed(v) => { Theme.shadow-exponent = v; AppState.theme-touched("shadow_exponent"); }
+                    }
+                }
+                if Theme.shadow-islands || Theme.shadow-popups: SettingRow {
+                    title: "Color";
+                    theme-key: "shadow_color";
+                    desc: AppState.color-hex(Theme.shadow) + ". Its opacity (the last two hex digits) is how dark it starts.";
+                    ColorSwatch {
+                        alpha: true;
+                        value: Theme.shadow;
+                        changed(c) => { Theme.shadow = c; AppState.theme-touched("shadow_color"); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Inner shadow";
+                    theme-key: "inner_shadow_where";
+                    desc: !Theme.inner-shadow-islands && !Theme.inner-shadow-popups ? "No shadow inside the edge of islands or popovers." : "Inside the edge of " + (Theme.inner-shadow-islands && Theme.inner-shadow-popups ? "islands and popovers." : Theme.inner-shadow-islands ? "islands (the panes)." : "popovers (menus, pickers, Settings, profiles).");
+                    Segmented {
+                        width: 300px;
+                        options: ["Off", "Islands", "Popovers", "Both"];
+                        selected: (Theme.inner-shadow-islands ? 1 : 0) + (Theme.inner-shadow-popups ? 2 : 0);
+                        picked(i) => {
+                            Theme.inner-shadow-islands = i == 1 || i == 3;
+                            Theme.inner-shadow-popups = i >= 2;
+                            AppState.theme-touched("inner_shadow_where");
+                        }
+                    }
+                }
+                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
+                    title: "Size";
+                    theme-key: "inner_shadow_size";
+                    desc: "How far it reaches, in px.";
+                    NumSlider {
+                        value: Theme.inner-shadow-size / 1px;
+                        soft-min: 0; soft-max: 96; hard-min: 0; hard-max: 400; step: 1; unit: "px";
+                        changed(v) => { Theme.inner-shadow-size = v * 1px; AppState.theme-touched("inner_shadow_size"); }
+                    }
+                }
+                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
+                    title: "Exponent";
+                    theme-key: "inner_shadow_exponent";
+                    desc: "How it fades: 1 evenly to its end, higher fades sooner and stays near the edge.";
+                    NumSlider {
+                        value: Theme.inner-shadow-exponent;
+                        soft-min: 0.5; soft-max: 4; hard-min: 0.25; hard-max: 8; step: 0.05; decimals: 2;
+                        changed(v) => { Theme.inner-shadow-exponent = v; AppState.theme-touched("inner_shadow_exponent"); }
+                    }
+                }
+                if Theme.inner-shadow-islands || Theme.inner-shadow-popups: SettingRow {
+                    title: "Color";
+                    theme-key: "inner_shadow_color";
+                    desc: AppState.color-hex(Theme.inner-shadow) + ". Its opacity (the last two hex digits) is how dark it starts.";
+                    ColorSwatch {
+                        alpha: true;
+                        value: Theme.inner-shadow;
+                        changed(c) => { Theme.inner-shadow = c; AppState.theme-touched("inner_shadow_color"); }
                     }
                 }
             }
@@ -2469,26 +2455,19 @@ component CursorPage inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: end;
-                        for c[i] in [Theme.text, Theme.accent, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
-                            property <bool> on: (i == 0 && Caret.use-text) || (i == 1 && Caret.use-accent)
+                        for c[i] in [Theme.text, Theme.accent, #39ff14, #ff3b6b, #ffb020, #c792ea]: ColorDot {
+                            property <bool> sel: (i == 0 && Caret.use-text) || (i == 1 && Caret.use-accent)
                                 || (i > 1 && !Caret.use-text && !Caret.use-accent && Caret.color == c);
-                            width: 24px;
-                            height: 24px;
                             y: (parent.height - self.height) / 2;
-                            border-radius: 12px;
-                            background: c;
-                            border-width: self.on ? 3px : 1px;
-                            border-color: self.on ? Theme.text-muted : Theme.glass-border;
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    Caret.use-text = i == 0;
-                                    Caret.use-accent = i == 1;
-                                    if (i > 1) {
-                                        Caret.color = c;
-                                    }
-                                    AppState.caret-changed();
+                            value: c;
+                            on: self.sel;
+                            clicked => {
+                                Caret.use-text = i == 0;
+                                Caret.use-accent = i == 1;
+                                if (i > 1) {
+                                    Caret.color = c;
                                 }
+                                AppState.caret-changed();
                             }
                         }
                         // your own color: opens the picker
@@ -2591,15 +2570,11 @@ component CursorPage inherits VerticalLayout {
                             spacing: 6px;
                             alignment: end;
                             // the first: whatever color the caret has
-                            for c[i] in [Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color, #56d8f5, #39ff14, #ff3b6b, #ffb020, #c792ea]: Rectangle {
-                                property <bool> on: (i == 0 && Caret.glow-use-caret) || (i > 0 && !Caret.glow-use-caret && Caret.glow-color == c);
-                                width: 24px;
-                                height: 24px;
+                            for c[i] in [Caret.use-text ? Theme.text : Caret.use-accent ? Theme.accent : Caret.color, #56d8f5, #39ff14, #ff3b6b, #ffb020, #c792ea]: ColorDot {
+                                property <bool> sel: (i == 0 && Caret.glow-use-caret) || (i > 0 && !Caret.glow-use-caret && Caret.glow-color == c);
                                 y: (parent.height - self.height) / 2;
-                                border-radius: 12px;
-                                background: c;
-                                border-width: self.on ? 3px : 1px;
-                                border-color: self.on ? Theme.text-muted : Theme.glass-border;
+                                value: c;
+                                on: self.sel;
                                 if i == 0: Text {
                                     text: "=";
                                     color: Theme.bg;
@@ -2608,15 +2583,12 @@ component CursorPage inherits VerticalLayout {
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
                                 }
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => {
-                                        Caret.glow-use-caret = i == 0;
-                                        if (i > 0) {
-                                            Caret.glow-color = c;
-                                        }
-                                        AppState.caret-changed();
+                                clicked => {
+                                    Caret.glow-use-caret = i == 0;
+                                    if (i > 0) {
+                                        Caret.glow-color = c;
                                     }
+                                    AppState.caret-changed();
                                 }
                             }
                             ColorSwatch {
@@ -3638,102 +3610,106 @@ export component SettingsView inherits Glass {
     covers-app: true;
     // a text field let go of the keyboard (Esc): the window's keys take it back
     callback leave-field();
-    clip: true;
-    // a click on nothing in particular lets go of a text field (it keeps what was typed)
-    TouchArea {
-        clicked => { root.leave-field(); }
-    }
-    HorizontalLayout {
-        Rectangle {
-            width: 250px;
-            background: Theme.hover;
-            VerticalLayout {
-                padding: 16px;
-                padding-top: 22px;
-                spacing: 2px;
-                alignment: start;
-                HorizontalLayout {
-                    padding-bottom: 14px;
-                    spacing: 10px;
-                    Avatar {
-                        size: 40px;
-                        initials: AppState.me-initials;
-                        url: AppState.me-avatar;
-                        tone: AppState.me-color;
-                        status: AppState.me-status;
-                        ring: Theme.popup;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Text { text: AppState.me-name; color: Theme.text; font-weight: 700; }
-                        Text { text: "Edit profile"; color: Theme.text-faint; font-size: Theme.fs-xs; }
-                    }
-                }
-                SectionLabel { text: "USER"; }
-                NavItem { text: "Accounts & profiles"; icon: Icons.users; selected: AppState.settings-page == 0; clicked => { AppState.settings-page = 0; } }
-                Rectangle { height: 10px; }
-                SectionLabel { text: "APP"; }
-                NavItem { text: "Appearance"; icon: Icons.palette; selected: AppState.settings-page == 1; clicked => { AppState.settings-page = 1; } }
-                NavItem { text: "Voice & video"; icon: Icons.mic; selected: AppState.settings-page == 2; clicked => { AppState.settings-page = 2; } }
-                NavItem { text: "Media"; icon: Icons.video; selected: AppState.settings-page == 9; clicked => { AppState.settings-page = 9; } }
-                NavItem { text: "Notifications"; icon: Icons.bell; selected: AppState.settings-page == 3; clicked => { AppState.settings-page = 3; } }
-                NavItem { text: "Keybinds & vim"; icon: Icons.keyboard; selected: AppState.settings-page == 4; clicked => { AppState.settings-page = 4; } }
-                NavItem { text: "Cursor"; icon: Icons.cursor; selected: AppState.settings-page == 7; clicked => { AppState.settings-page = 7; } }
-                NavItem { text: "Share settings"; icon: Icons.share; selected: AppState.settings-page == 8; clicked => { AppState.settings-page = 8; AppState.make-share-code(); } }
-                Rectangle { height: 10px; }
-                SectionLabel { text: "EXTEND"; }
-                NavItem { text: "Plugins"; icon: Icons.puzzle; selected: AppState.settings-page == 5; clicked => { AppState.settings-page = 5; } }
-                Rectangle { height: 10px; }
-                SectionLabel { text: "ZEUX"; }
-                NavItem { text: "About"; icon: Icons.info; selected: AppState.settings-page == 6; clicked => { AppState.settings-page = 6; } }
-            }
+    // its contents are clipped inside it, not the panel itself: the panel's shadow lies outside
+    Rectangle {
+        border-radius: Theme.corner-eq(root.radius);
+        clip: true;
+        // a click on nothing in particular lets go of a text field (it keeps what was typed)
+        TouchArea {
+            clicked => { root.leave-field(); }
         }
-        Rectangle {
-            width: root.width - 250px;
-            sfl := SoftScroll {
-                content-height: pcol.preferred-height;
-                pcol := VerticalLayout {
-                    width: sfl.width;
-                    padding: 36px;
-                    padding-right: 70px;
+        HorizontalLayout {
+            Rectangle {
+                width: 250px;
+                background: Theme.hover;
+                VerticalLayout {
+                    padding: 16px;
+                    padding-top: 22px;
+                    spacing: 2px;
                     alignment: start;
-                    if AppState.settings-page == 0: AccountsPage { }
-                    if AppState.settings-page == 1: AppearancePage { }
-                    if AppState.settings-page == 2: VoicePage { }
-                    if AppState.settings-page == 3: NotificationsPage { }
-                    if AppState.settings-page == 4: KeybindsPage { }
-                    if AppState.settings-page == 5: PluginsPage { }
-                    if AppState.settings-page == 6: AboutPage { }
-                    if AppState.settings-page == 7: CursorPage { }
-                    // room for the pinned test box
-                    if AppState.settings-page == 7: Rectangle { height: 170px; }
-                    if AppState.settings-page == 8: SharePage { }
-                    if AppState.settings-page == 9: MediaPage { }
+                    HorizontalLayout {
+                        padding-bottom: 14px;
+                        spacing: 10px;
+                        Avatar {
+                            size: 40px;
+                            initials: AppState.me-initials;
+                            url: AppState.me-avatar;
+                            tone: AppState.me-color;
+                            status: AppState.me-status;
+                            ring: Theme.popup;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: AppState.me-name; color: Theme.text; font-weight: 700; }
+                            Text { text: "Edit profile"; color: Theme.text-faint; font-size: Theme.fs-xs; }
+                        }
+                    }
+                    SectionLabel { text: "USER"; }
+                    NavItem { text: "Accounts & profiles"; icon: Icons.users; selected: AppState.settings-page == 0; clicked => { AppState.settings-page = 0; } }
+                    Rectangle { height: 10px; }
+                    SectionLabel { text: "APP"; }
+                    NavItem { text: "Appearance"; icon: Icons.palette; selected: AppState.settings-page == 1; clicked => { AppState.settings-page = 1; } }
+                    NavItem { text: "Voice & video"; icon: Icons.mic; selected: AppState.settings-page == 2; clicked => { AppState.settings-page = 2; } }
+                    NavItem { text: "Media"; icon: Icons.video; selected: AppState.settings-page == 9; clicked => { AppState.settings-page = 9; } }
+                    NavItem { text: "Notifications"; icon: Icons.bell; selected: AppState.settings-page == 3; clicked => { AppState.settings-page = 3; } }
+                    NavItem { text: "Keybinds & vim"; icon: Icons.keyboard; selected: AppState.settings-page == 4; clicked => { AppState.settings-page = 4; } }
+                    NavItem { text: "Cursor"; icon: Icons.cursor; selected: AppState.settings-page == 7; clicked => { AppState.settings-page = 7; } }
+                    NavItem { text: "Share settings"; icon: Icons.share; selected: AppState.settings-page == 8; clicked => { AppState.settings-page = 8; AppState.make-share-code(); } }
+                    Rectangle { height: 10px; }
+                    SectionLabel { text: "EXTEND"; }
+                    NavItem { text: "Plugins"; icon: Icons.puzzle; selected: AppState.settings-page == 5; clicked => { AppState.settings-page = 5; } }
+                    Rectangle { height: 10px; }
+                    SectionLabel { text: "ZEUX"; }
+                    NavItem { text: "About"; icon: Icons.info; selected: AppState.settings-page == 6; clicked => { AppState.settings-page = 6; } }
                 }
             }
-            if AppState.settings-page == 7: CursorTestBar {
-                leave => { root.leave-field(); }
-                x: 36px;
-                width: parent.width - 106px;
-                y: parent.height - self.height - 16px;
-            }
-            VerticalLayout {
-                x: parent.width - 64px;
-                y: 22px;
-                width: 44px;
-                height: 60px;
-                spacing: 4px;
-                IconButton {
-                    icon: Icons.x;
-                    size: 38px;
-                    clicked => { AppState.show-settings = false; }
+            Rectangle {
+                width: root.width - 250px;
+                sfl := SoftScroll {
+                    content-height: pcol.preferred-height;
+                    pcol := VerticalLayout {
+                        width: sfl.width;
+                        padding: 36px;
+                        padding-right: 70px;
+                        alignment: start;
+                        if AppState.settings-page == 0: AccountsPage { }
+                        if AppState.settings-page == 1: AppearancePage { }
+                        if AppState.settings-page == 2: VoicePage { }
+                        if AppState.settings-page == 3: NotificationsPage { }
+                        if AppState.settings-page == 4: KeybindsPage { }
+                        if AppState.settings-page == 5: PluginsPage { }
+                        if AppState.settings-page == 6: AboutPage { }
+                        if AppState.settings-page == 7: CursorPage { }
+                        // room for the pinned test box
+                        if AppState.settings-page == 7: Rectangle { height: 170px; }
+                        if AppState.settings-page == 8: SharePage { }
+                        if AppState.settings-page == 9: MediaPage { }
+                    }
                 }
-                Text {
-                    text: "ESC";
-                    color: Theme.text-faint;
-                    font-size: 10px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
+                if AppState.settings-page == 7: CursorTestBar {
+                    leave => { root.leave-field(); }
+                    x: 36px;
+                    width: parent.width - 106px;
+                    y: parent.height - self.height - 16px;
+                }
+                VerticalLayout {
+                    x: parent.width - 64px;
+                    y: 22px;
+                    width: 44px;
+                    height: 60px;
+                    spacing: 4px;
+                    IconButton {
+                        icon: Icons.x;
+                        size: 38px;
+                        clicked => { AppState.show-settings = false; }
+                    }
+                    Text {
+                        text: "ESC";
+                        color: Theme.text-faint;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
                 }
             }
         }
