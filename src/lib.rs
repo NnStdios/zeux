@@ -2342,12 +2342,23 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();
         let s = st(&ui);
-        let hits: Vec<EmojiHit> = emoji::completing(&text, cursor.max(0) as usize)
+        let cursor = cursor.max(0) as usize;
+        let mut hits: Vec<EmojiHit> = emoji::completing(&text, cursor)
             .map(|(_, name)| emoji::completions(&name))
             .unwrap_or_default()
             .into_iter()
             .map(|(emoji, code)| EmojiHit { emoji, code })
             .collect();
+        // `@name`: the chat's people, the latest authors first, then the member list
+        if hits.is_empty() {
+            if let Some((_, q)) = emoji::mention_completing(&text, cursor) {
+                let msgs = s.get_messages();
+                let mut names: Vec<String> = (0..msgs.row_count()).rev().filter_map(|i| msgs.row_data(i)).filter(|m| !m.system).map(|m| m.author.to_string()).collect();
+                names.extend(s.get_members().iter().map(|m| m.name.to_string()));
+                names.retain(|n| !n.trim().is_empty());
+                hits = emoji::mention_completions(&q, &names).into_iter().map(|n| EmojiHit { emoji: "@".into(), code: n.into() }).collect();
+            }
+        }
         let old = s.get_emoji_hits();
         if old.row_count() != hits.len() || old.iter().zip(&hits).any(|(a, b)| a.emoji != b.emoji) {
             s.set_emoji_hit(0);
@@ -2377,6 +2388,15 @@ fn wire_callbacks(win: &AppWindow) {
             let hit = s.get_emoji_hits().row_data(i.max(0) as usize);
             s.set_emoji_hits(model(vec![]));
             let cursor = cursor.max(0) as usize;
+            let mention = hit.as_ref().is_some_and(|h| h.emoji == "@");
+            if mention {
+                if let (Some((at, _)), Some(h)) = (emoji::mention_completing(&text, cursor), hit.as_ref()) {
+                    let name = format!("@{} ", h.code);
+                    let rest = text[cursor..].strip_prefix(' ').unwrap_or(&text[cursor..]);
+                    return EmojiApplied { text: format!("{}{}{}", &text[..at], name, rest).into(), cursor: (at + name.len()) as i32 };
+                }
+                return EmojiApplied { text, cursor: cursor as i32 };
+            }
             match (emoji::completing(&text, cursor), hit) {
                 (Some((colon, _)), Some(h)) => {
                     let out = format!("{}{}{}", &text[..colon], h.emoji, &text[cursor..]);

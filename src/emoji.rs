@@ -103,6 +103,49 @@ pub fn completing(text: &str, cursor: usize) -> Option<(usize, String)> {
     Some((colon, name.to_string()))
 }
 
+/// An `@name` being typed before the caret (a byte offset), outside code: where its `@` is,
+/// and the name so far.
+pub fn mention_completing(text: &str, cursor: usize) -> Option<(usize, String)> {
+    let before = text.get(..cursor)?;
+    let at = before.rfind('@')?;
+    let name = &before[at + 1..];
+    if name.is_empty() || name.chars().count() > 32 || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '-')) {
+        return None;
+    }
+    if before[..at].chars().next_back().is_some_and(|c| !(c.is_whitespace() || matches!(c, '(' | '[' | '{' | '"' | '\''))) {
+        return None;
+    }
+    if before.matches("```").count() % 2 == 1 {
+        return None;
+    }
+    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    if line.replace("```", "").matches('`').count() % 2 == 1 {
+        return None;
+    }
+    Some((at, name.to_string()))
+}
+
+/// What the `@name` popup lists from the chat's people (`names`, the most likely first): names
+/// starting with what was typed, then ones with a word starting with it; at most eight.
+pub fn mention_completions(query: &str, names: &[String]) -> Vec<String> {
+    let q = query.to_lowercase();
+    let mut first = Vec::new();
+    let mut then = Vec::new();
+    for n in names {
+        let l = n.to_lowercase();
+        if l.starts_with(&q) {
+            first.push(n.clone());
+        } else if l.split([' ', '_', '.', '-']).any(|w| w.starts_with(&q)) {
+            then.push(n.clone());
+        }
+    }
+    first.extend(then);
+    let mut seen = std::collections::HashSet::new();
+    first.retain(|n| seen.insert(n.clone()));
+    first.truncate(8);
+    first
+}
+
 /// What the `:name` popup lists: the emoji and the shortcode each is typed as.
 pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
     search(name)
