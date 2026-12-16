@@ -1126,7 +1126,7 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Accent gradient";
                     theme-key: "accent_gradient";
-                    desc: "Click the bar to add a stop (up to 4), drag a pin to move it, double-click it for its colour, right-click it to remove it. One stop is a solid colour.";
+                    desc: "Click the bar to add a stop (up to 4), drag a pin to move it, double-click it (or the swatch) for its colour and position, right-click it to remove it. One stop is a solid colour.";
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: end;
@@ -1138,35 +1138,16 @@ component AppearancePage inherits VerticalLayout {
                             y: (parent.height - self.height) / 2;
                             alpha: true;
                             value: ramp.stop-color(ramp.picked);
+                            has-pos: true;
+                            pos: ramp.pos(ramp.picked);
+                            pos-changed(p) => {
+                                ramp.selected = AppState.grad-place(ramp.picked, p);
+                                AppState.theme-touched("accent_gradient");
+                            }
                             changed(c) => {
                                 AppState.grad-set(ramp.picked, c);
                                 AppState.theme-touched("accent_gradient");
                             }
-                        }
-                        IconButton {
-                            y: (parent.height - self.height) / 2;
-                            icon: Icons.close;
-                            size: 28px;
-                            icon-size: 14px;
-                            opacity: Theme.grad-n > 1 ? 1 : 0.35;
-                            clicked => {
-                                if (Theme.grad-n > 1) {
-                                    ramp.selected = AppState.grad-remove(ramp.picked);
-                                    AppState.theme-touched("accent_gradient");
-                                }
-                            }
-                        }
-                    }
-                }
-                SettingRow {
-                    title: "Stop position";
-                    desc: "Where the picked stop lies along the gradient. Typed past a neighbour, it takes its place in the order.";
-                    NumSlider {
-                        value: ramp.pos(ramp.picked) * 100;
-                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; decimals: 1; unit: "%";
-                        changed(v) => {
-                            ramp.selected = AppState.grad-place(ramp.picked, v / 100);
-                            AppState.theme-touched("accent_gradient");
                         }
                     }
                 }

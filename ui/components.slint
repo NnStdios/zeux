@@ -1243,6 +1243,10 @@ export component ColorSwatch inherits Rectangle {
     // drawn as a glow (the caret's swatches)
     in property <bool> glow: false;
     callback changed(color);
+    // a gradient's stop: its position (0–1) in a field above the picker
+    in property <bool> has-pos: false;
+    in property <float> pos;
+    callback pos-changed(float);
     // opens the picker (a double click on a gradient's stop)
     public function open() { pop.show(); }
     width: 24px;
@@ -1296,6 +1300,23 @@ export component ColorSwatch inherits Rectangle {
             }
             VerticalLayout {
                 padding: 12px;
+                spacing: 10px;
+                if root.has-pos: HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Position";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+                    NumField {
+                        label: "%";
+                        value: root.pos * 100;
+                        hi: 100;
+                        decimals: 1;
+                        changed(v) => { root.pos-changed(v / 100); }
+                    }
+                }
                 ColorPicker {
                     alpha: root.alpha;
                     value: root.value;
