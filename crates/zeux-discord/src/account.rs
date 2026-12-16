@@ -856,7 +856,12 @@ impl Online {
             None => None,
         };
         let nonce = nonce();
-        let mut body = json!({"mobile_network_type": "unknown", "content": text, "nonce": nonce, "tts": false});
+        let content = self.st.as_ref().map(|s| s.encode(room, text, "")).unwrap_or_else(|| text.to_string());
+        if content.chars().count() > MAX_TEXT {
+            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
+            return;
+        }
+        let mut body = json!({"mobile_network_type": "unknown", "content": content, "nonce": nonce, "tts": false});
         if let Some(r) = &reply {
             body["message_reference"] = self.reference(room, r);
         }
@@ -953,11 +958,13 @@ impl Online {
         if m.info.text == text {
             return;
         }
-        if m.tags {
-            self.ctx.notice("This message has mentions or custom emoji: edit it in the Discord app so they stay");
+        // its mentions, channels and emoji go back as tags where they're still written
+        let content = self.st.as_ref().map(|s| s.encode(room, text, &m.raw)).unwrap_or_else(|| text.to_string());
+        if content.chars().count() > MAX_TEXT {
+            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
             return;
         }
-        let body = json!({"content": text});
+        let body = json!({"content": content});
         let (path, referer, tx) = (format!("/channels/{room}/messages/{event}"), self.referer(room), self.done_tx.clone());
         self.spawn_rest(|rest| {
             tokio::spawn(async move {

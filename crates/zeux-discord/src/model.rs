@@ -207,6 +207,33 @@ pub struct Guild {
     pub voice: Vec<Voice>,
     /// Nicknames seen on messages (user id → nick).
     pub nicks: HashMap<String, String>,
+    /// Its own custom emoji.
+    pub emojis: Vec<GuildEmoji>,
+}
+
+/// A server's custom emoji, for `:name:` typed in its channels.
+#[derive(Clone, Debug, Default)]
+pub struct GuildEmoji {
+    pub id: String,
+    pub name: String,
+    pub animated: bool,
+    /// false: the server lost the boost level it needs
+    pub available: bool,
+    /// Only members with one of these roles may use it (empty: everyone).
+    pub roles: Vec<String>,
+}
+
+impl GuildEmoji {
+    fn from_json(e: &Value) -> Option<GuildEmoji> {
+        let id = e.get("id").and_then(Value::as_str)?.to_string();
+        Some(GuildEmoji {
+            id,
+            name: s(e, "name")?,
+            animated: e.get("animated").and_then(Value::as_bool).unwrap_or(false),
+            available: e.get("available").and_then(Value::as_bool).unwrap_or(true),
+            roles: arr(e, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect(),
+        })
+    }
 }
 
 impl Guild {
@@ -226,6 +253,7 @@ impl Guild {
         guild.set_roles(arr(g, "roles"));
         guild.channels = arr(g, "channels").iter().map(Chan::from_json).collect();
         guild.voice = arr(g, "voice_states").iter().filter_map(voice_of).collect();
+        guild.emojis = arr(g, "emojis").iter().filter_map(GuildEmoji::from_json).collect();
         let member = member.or_else(|| arr(g, "members").iter().find(|m| member_user(m) == me));
         if let Some(m) = member {
             guild.my_roles = arr(m, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
@@ -354,8 +382,10 @@ pub struct Msg {
     pub info: MessageInfo,
     pub attach: Option<Attach>,
     /// Its text has mentions, channels or custom emoji (`<@id>`…) that Zeux shows written
-    /// out: an edit from Zeux would turn them into plain text.
+    /// out: an edit from Zeux puts them back (`State::encode` with `raw`).
     pub tags: bool,
+    /// Its text as Discord has it, when it has tags.
+    pub raw: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -779,7 +809,7 @@ impl State {
             ..Default::default()
         };
         let Some(tl) = self.timelines.get_mut(channel) else { return false };
-        tl.msgs.push(Msg { info, attach: None, tags: false });
+        tl.msgs.push(Msg { info, attach: None, tags: false, raw: String::new() });
         true
     }
 
@@ -925,7 +955,8 @@ impl State {
             id,
         };
         self.note_embeds(m, &info.link);
-        Msg { info, attach, tags }
+        let raw = if tags { content.to_string() } else { String::new() };
+        Msg { info, attach, tags, raw }
     }
 
     /// Keeps a message's link cards; the addresses that got one.
@@ -977,6 +1008,108 @@ impl State {
             rest = &after[end + 1..];
         }
         out.push_str(rest);
+        out
+    }
+
+    /// Text typed in Zeux as the client sends it: `@name`, `#channel` and `:emoji:` that match
+    /// someone in the channel, one of its server's channels or one of its server's own emoji
+    /// become `<@id>`, `<#id>` and `<:name:id>`, as when you send them from the client without
+    /// picking them from its list. A name two people share, `@everyone`, `@here`, roles and
+    /// anything inside backticks stay as typed. `raw`: the text of the message being edited,
+    /// whose own tags are put back where their written form still is.
+    pub fn encode(&self, channel: &str, text: &str, raw: &str) -> String {
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let add = |pairs: &mut Vec<(String, String)>, written: String, tag: String| {
+            if written.len() < 2 {
+                return;
+            }
+            match pairs.iter().position(|(w, _)| w.eq_ignore_ascii_case(&written)) {
+                // two of the same name: neither is meant for sure
+                Some(i) if pairs[i].1 != tag => pairs[i].1.clear(),
+                Some(_) => {}
+                None => pairs.push((written, tag)),
+            }
+        };
+        let g = self.guild_of(channel);
+        // the old message's own tags first (they win a tie: the message meant them)
+        let mut own: Vec<(String, String)> = Vec::new();
+        let mut rest = raw;
+        while let Some(start) = rest.find('<') {
+            let after = &rest[start..];
+            let Some(end) = after.find('>') else { break };
+            let tag = &after[..=end];
+            let written = self.render(tag, g, &HashMap::new());
+            if written != tag && !own.iter().any(|(w, _)| *w == written) {
+                own.push((written, tag.to_string()));
+            }
+            rest = &after[end + 1..];
+        }
+        // people: the channel's members and authors, by nick, display name and user name
+        let mut people: Vec<String> = Vec::new();
+        match (g, self.dm(channel)) {
+            (_, Some(d)) => people.extend(d.recipients.iter().cloned()),
+            (Some(g), None) => {
+                if self.member_list.0 == g.id {
+                    people.extend(self.member_list.1.iter().filter_map(|i| if let ListItem::Member(m) = i { Some(m.id.clone()) } else { None }));
+                }
+                people.extend(g.nicks.keys().cloned());
+            }
+            _ => {}
+        }
+        if let Some(tl) = self.timelines.get(channel) {
+            people.extend(tl.msgs.iter().map(|m| m.info.sender_id.clone()).filter(|i| !i.is_empty()));
+        }
+        people.push(self.me.id.clone());
+        people.sort();
+        people.dedup();
+        for id in &people {
+            let tag = format!("<@{id}>");
+            let mut names = Vec::new();
+            if let Some(n) = g.and_then(|g| g.nicks.get(id)) {
+                names.push(n.clone());
+            }
+            let u = if *id == self.me.id { Some(&self.me) } else { self.users.get(id) };
+            if let Some(u) = u {
+                names.push(u.username.clone());
+                names.extend(u.global_name.clone());
+            }
+            names.sort();
+            names.dedup();
+            for n in names.into_iter().filter(|n| !n.trim().is_empty()) {
+                add(&mut pairs, format!("@{n}"), tag.clone());
+            }
+        }
+        if let Some(g) = g {
+            for c in &g.channels {
+                let seen = g.permissions(&self.me.id, c) & VIEW_CHANNEL != 0;
+                if seen && c.kind != GUILD_CATEGORY && !c.name.is_empty() {
+                    add(&mut pairs, format!("#{}", c.name), format!("<#{}>", c.id));
+                }
+            }
+            // its own still emoji (animated ones and other servers' need Nitro)
+            for e in &g.emojis {
+                let mine = e.roles.is_empty() || e.roles.iter().any(|r| g.my_roles.contains(r));
+                if e.available && !e.animated && mine {
+                    add(&mut pairs, format!(":{}:", e.name), format!("<:{}:{}>", e.name, e.id));
+                }
+            }
+        }
+        pairs.retain(|(w, t)| !t.is_empty() && w != "@everyone" && w != "@here");
+        let mut all = own;
+        all.extend(pairs.into_iter().filter(|(w, _)| w.starts_with(['@', '#', ':'])));
+        // the longest first, so "@Ana Maria" wins over "@Ana"
+        all.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+        let mut out = String::with_capacity(text.len());
+        for (i, part) in text.split('`').enumerate() {
+            if i > 0 {
+                out.push('`');
+            }
+            if i % 2 == 1 {
+                out.push_str(part);
+            } else {
+                out.push_str(&encode_part(part, &all));
+            }
+        }
         out
     }
 
@@ -1134,6 +1267,15 @@ impl State {
                         None => self.guilds.push(g),
                     }
                     ch.sidebar = true;
+                }
+            }
+            "GUILD_EMOJIS_UPDATE" => {
+                let gid = id_of(d, "guild_id");
+                for e in arr(d, "emojis") {
+                    self.note_emoji(e);
+                }
+                if let Some(g) = self.guilds.iter_mut().find(|g| g.id == gid) {
+                    g.emojis = arr(d, "emojis").iter().filter_map(GuildEmoji::from_json).collect();
                 }
             }
             "GUILD_UPDATE" => {
@@ -1322,6 +1464,35 @@ impl State {
             _ => Vec::new(),
         }
     }
+}
+
+/// One stretch of text outside backticks: each written form (`@name`, `#channel`, `:emoji:`,
+/// or an old message's own) that starts a word and ends one becomes its tag.
+fn encode_part(text: &str, pairs: &[(String, String)]) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    'scan: while i < text.len() {
+        let here = &text[i..];
+        let starts_word = text[..i].chars().next_back().is_none_or(|c| !word(c));
+        if starts_word {
+            for (w, tag) in pairs {
+                let Some(head) = here.get(..w.len()) else { continue };
+                // the old message's tags exactly, typed ones in any case
+                let same = if w.starts_with(['@', '#', ':']) { head.eq_ignore_ascii_case(w) } else { head == w };
+                let ends_word = here[w.len()..].chars().next().is_none_or(|c| !word(c)) || w.ends_with(':');
+                if same && ends_word {
+                    out.push_str(tag);
+                    i += w.len();
+                    continue 'scan;
+                }
+            }
+        }
+        let c = here.chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
 }
 
 fn sf_str(id: &str) -> u64 {
@@ -1538,6 +1709,29 @@ mod tests {
         assert!(!st.servers()[0].channels.iter().find(|c| c.id == "110").unwrap().unread);
         st.apply("MESSAGE_DELETE", &json!({"channel_id": "110", "id": "1300000000000000000"}));
         assert!(st.timelines["110"].msgs.is_empty());
+    }
+
+    #[test]
+    fn typed_mentions_channels_and_emoji() {
+        let mut st = State::from_ready(&ready());
+        st.guilds[0].emojis = vec![
+            GuildEmoji { id: "55".into(), name: "wave".into(), available: true, ..Default::default() },
+            GuildEmoji { id: "56".into(), name: "dance".into(), animated: true, available: true, ..Default::default() },
+        ];
+        st.timelines.insert("110".into(), Timeline::default());
+        let m = json!({"id": "1300000000000000000", "channel_id": "110", "guild_id": "100", "type": 0, "content": "yo",
+            "author": {"id": "201", "username": "friend1", "global_name": "Friend One", "avatar": null}, "member": {"nick": "F1"}});
+        st.apply("MESSAGE_CREATE", &m);
+        let e = |t: &str| st.encode("110", t, "");
+        assert_eq!(e("@friend1 and @F1, @Friend One: see #memes :wave:"), "<@201> and <@201>, <@201>: see <#111> <:wave:55>");
+        // animated emoji need Nitro; @everyone, mail addresses, code and unknown names stay
+        assert_eq!(e(":dance: @everyone a@friend1 `@friend1` @nobody #nowhere"), ":dance: @everyone a@friend1 `@friend1` @nobody #nowhere");
+        // the longest name wins, and a name must end where the word does
+        assert_eq!(e("@friend1x @Friend Ones @Friend One."), "@friend1x @Friend Ones <@201>.");
+        // an edit puts the old message's tags back where they're still written out
+        let raw = "hi <@&301> at <t:1700000000:R>";
+        let written = st.render(raw, Some(&st.guilds[0]), &HashMap::new());
+        assert_eq!(st.encode("110", &format!("{written}!"), raw), format!("{raw}!"));
     }
 
     #[test]
