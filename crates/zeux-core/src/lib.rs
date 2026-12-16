@@ -161,13 +161,16 @@ pub struct InviteInfo {
     pub is_direct: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReactionInfo {
     pub key: String,
     pub count: u32,
     pub mine: bool,
     /// Who reacted (user ids), first to react first.
     pub senders: Vec<String>,
+    /// A custom emoji's picture, fetched as an avatar is (`AccountCommand::Avatar`); empty for
+    /// a Unicode one.
+    pub image: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -237,6 +240,9 @@ pub struct MessageInfo {
     pub thread_count: u32,
     pub thread_latest: String,
     pub thread_ts_ms: u64,
+    /// The text is only custom emoji (Discord): their pictures in order, fetched as avatars
+    /// are, drawn large in the text's place.
+    pub emoji_pics: Vec<String>,
 }
 
 /// What a web page says about itself (Open Graph), for the card under a message with a link.

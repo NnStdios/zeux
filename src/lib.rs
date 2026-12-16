@@ -1970,7 +1970,7 @@ fn wire_callbacks(win: &AppWindow) {
                     r.count += 1;
                 }
             } else {
-                rs.push(Reaction { emoji, count: 1, mine: true, who: "".into() });
+                rs.push(Reaction { emoji, pic: "".into(), count: 1, mine: true, who: "".into() });
             }
             m.reactions = model(rs);
             store_message(app, mi as usize, m);

@@ -939,6 +939,7 @@ impl State {
             reactions: arr(m, "reactions")
                 .iter()
                 .map(|r| ReactionInfo {
+                    image: emoji_pic(r.get("emoji").unwrap_or(&Value::Null)),
                     key: emoji_key(r.get("emoji").unwrap_or(&Value::Null)),
                     count: r.get("count").and_then(Value::as_u64).unwrap_or(1) as u32,
                     mine: r.get("me").and_then(Value::as_bool).unwrap_or(false),
@@ -952,6 +953,7 @@ impl State {
             thread_count: m.pointer("/thread/message_count").and_then(Value::as_u64).unwrap_or(0) as u32,
             thread_latest: String::new(),
             thread_ts_ms: 0,
+            emoji_pics: emoji_only(content),
             id,
         };
         self.note_embeds(m, &info.link);
@@ -1187,7 +1189,7 @@ impl State {
                                     x.count += users.len() as u32;
                                     x.mine |= mine;
                                 }
-                                None => rs.push(ReactionInfo { key, count: users.len().max(1) as u32, mine, senders: Vec::new() }),
+                                None => rs.push(ReactionInfo { key, count: users.len().max(1) as u32, mine, senders: Vec::new(), image: emoji_pic(r.get("emoji").unwrap_or(&Value::Null)) }),
                             }
                         }
                     }
@@ -1204,7 +1206,7 @@ impl State {
                                     x.count += 1;
                                     x.mine |= mine;
                                 }
-                                None => rs.push(ReactionInfo { key, count: 1, mine, senders: Vec::new() }),
+                                None => rs.push(ReactionInfo { key, count: 1, mine, senders: Vec::new(), image: emoji_pic(emoji) }),
                             },
                             "MESSAGE_REACTION_REMOVE" => {
                                 if let Some(x) = rs.iter_mut().find(|x| x.key == key) {
@@ -1504,6 +1506,46 @@ fn custom_emoji(e: &Value) -> Option<(String, String)> {
     let id = e.get("id").and_then(Value::as_str)?;
     let name = s(e, "name")?;
     Some((format!(":{name}:"), format!("{name}:{id}")))
+}
+
+/// A custom emoji's picture on the CDN, at the size the client asks for; "" for a Unicode one.
+fn emoji_pic(e: &Value) -> String {
+    match e.get("id").and_then(Value::as_str) {
+        Some(id) if id.bytes().all(|b| b.is_ascii_digit()) => {
+            let animated = e.get("animated").and_then(Value::as_bool).unwrap_or(false);
+            emoji_url(id, animated)
+        }
+        _ => String::new(),
+    }
+}
+
+fn emoji_url(id: &str, animated: bool) -> String {
+    if animated { format!("{CDN}/emojis/{id}.webp?size=48&animated=true") } else { format!("{CDN}/emojis/{id}.webp?size=48&quality=lossless") }
+}
+
+/// A text of only custom emoji (`<:name:id>`, `<a:name:id>`, spaces between): their pictures,
+/// up to the 30 the client draws large; else none.
+fn emoji_only(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = content.trim();
+    while !rest.is_empty() {
+        let Some(tag) = rest.strip_prefix('<').and_then(|r| r.split_once('>')) else { return Vec::new() };
+        let (inner, after) = tag;
+        let (animated, e) = match inner.strip_prefix("a:") {
+            Some(e) => (true, e),
+            None => match inner.strip_prefix(':') {
+                Some(e) => (false, e),
+                None => return Vec::new(),
+            },
+        };
+        let Some((_, id)) = e.split_once(':') else { return Vec::new() };
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Vec::new();
+        }
+        out.push(emoji_url(id, animated));
+        rest = after.trim_start();
+    }
+    if out.len() > 30 { Vec::new() } else { out }
 }
 
 fn emoji_key(e: &Value) -> String {
@@ -1822,6 +1864,16 @@ mod tests {
         let order = guild_order(&b64, &st.guilds);
         assert_eq!(order, vec![OrderItem::Server("100".into()), OrderItem::Folder { name: "F".into(), servers: vec!["100".into()] }]);
         assert!(guild_order("bm90IGEgcHJvdG8=", &st.guilds).is_empty());
+    }
+
+    #[test]
+    fn custom_emoji_pictures() {
+        assert_eq!(emoji_only(" <:wave:55> <a:dance:56>"), vec![format!("{CDN}/emojis/55.webp?size=48&quality=lossless"), format!("{CDN}/emojis/56.webp?size=48&animated=true")]);
+        assert!(emoji_only("hi <:wave:55>").is_empty());
+        assert!(emoji_only("<@200>").is_empty());
+        assert!(emoji_only("").is_empty());
+        assert_eq!(emoji_pic(&json!({"id": "77", "name": "blob"})), format!("{CDN}/emojis/77.webp?size=48&quality=lossless"));
+        assert_eq!(emoji_pic(&json!({"id": null, "name": "👍"})), "");
     }
 
     #[test]

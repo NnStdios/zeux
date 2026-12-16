@@ -93,6 +93,8 @@ export struct Channel {
 
 export struct Reaction {
     emoji: string,
+    // a custom emoji's picture (AppState.avatar-of), else "" and `emoji` is the glyph
+    pic: string,
     count: int,
     mine: bool,
     who: string,          // who reacted: user ids, one a line, first first (AppState.reactors)
@@ -138,6 +140,8 @@ export struct Message {
     text: string,
     // nothing but a few emoji: drawn large, as in other chat apps
     jumbo: bool,
+    // the text is only custom emoji: their pictures (AppState.avatar-of), large in its place
+    emoji-pics: [string],
     grouped: bool,        // continuation of the previous author's message
     day-divider: string,
     system: bool,

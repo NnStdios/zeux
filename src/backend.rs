@@ -1734,7 +1734,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             reactions: model(
                 m.reactions
                     .iter()
-                    .map(|r| Reaction { emoji: r.key.clone().into(), count: r.count as i32, mine: r.mine, who: r.senders.join("\n").into() })
+                    .map(|r| Reaction { emoji: r.key.clone().into(), pic: avatar_key(account, &r.image), count: r.count as i32, mine: r.mine, who: r.senders.join("\n").into() })
                     .collect(),
             ),
             ..Default::default()
@@ -1747,7 +1747,9 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             fill_preview(&mut x, pics);
             fill_cloud(&mut x, pics);
         }
-        if m.kind != MsgKind::System && m.media.is_none() {
+        if !m.emoji_pics.is_empty() && m.media.is_none() {
+            x.emoji_pics = model(m.emoji_pics.iter().map(|u| avatar_key(account, u)).collect());
+        } else if m.kind != MsgKind::System && m.media.is_none() {
             let blocks = crate::rich::blocks(&x.text);
             // a few emoji alone are drawn large (Discord draws up to 27 so)
             x.jumbo = blocks.is_empty() && core::emoji::emoji_only(&x.text).is_some_and(|n| n <= 27);

@@ -1675,6 +1675,7 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                     count: senders.len() as u32,
                     mine: senders.contains_key(me),
                     senders: who.into_iter().map(|w| w.1).collect(),
+                    image: String::new(),
                 });
             }
         }
