@@ -788,13 +788,30 @@ fn page_open(_app: &mut App, ui: &AppWindow) {
     });
 }
 
+/// The sidebar's cursor on a server's banner (above its first room): Enter opens its page.
+pub const SIDE_BANNER: i32 = -2;
+
 fn side_move(app: &App, ui: &AppWindow, d: i32) {
     let s = st(ui);
     let n = side_len(app, ui) as i32;
+    let cur = s.get_side_cursor();
+    let server = s.get_active_kind() != "home";
+    // up from the first room (or with none): the banner; down from it: the rooms
+    if server && d < 0 && (cur == 0 || cur == SIDE_BANNER || n == 0) {
+        s.set_side_cursor(SIDE_BANNER);
+        return;
+    }
+    if server && n == 0 {
+        s.set_side_cursor(SIDE_BANNER);
+        return;
+    }
     if n == 0 {
         return;
     }
-    let cur = s.get_side_cursor();
+    if cur == SIDE_BANNER && d != 0 {
+        s.set_side_cursor((d - 1).clamp(0, n - 1));
+        return;
+    }
     let next = if d == 0 || cur < 0 {
         let active = if s.get_active_kind() != "home" {
             s.get_active_channel()
@@ -813,6 +830,14 @@ fn side_move(app: &App, ui: &AppWindow, d: i32) {
 fn side_open(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     let i = s.get_side_cursor();
+    if i == SIDE_BANNER && s.get_active_kind() != "home" {
+        // as a click on it does: the server's own page, and the keyboard there
+        later(|s| {
+            s.invoke_open_server_home();
+            s.invoke_focus_pane("page".into());
+        });
+        return;
+    }
     if i < 0 {
         return;
     }

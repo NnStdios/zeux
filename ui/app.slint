@@ -313,7 +313,8 @@ export component AppWindow inherits Window {
                     focus-changed-event => {
                         if (self.has-focus) {
                             AppState.pane = "sidebar";
-                            if (AppState.side-cursor < 0) {
+                            // none yet (-1; -2 is the server's banner)
+                            if (AppState.side-cursor == -1) {
                                 AppState.side-move(0);
                             }
                         }
