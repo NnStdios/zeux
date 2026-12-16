@@ -1501,7 +1501,7 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Shadow";
                     theme-key: "shadow_where";
-                    desc: !Theme.shadow-islands && !Theme.shadow-popups ? "No shadow round islands or popovers." : "Round " + (Theme.shadow-islands && Theme.shadow-popups ? "islands and popovers." : Theme.shadow-islands ? "islands (the panes)." : "popovers (menus, pickers, Settings, profiles).");
+                    desc: !Theme.shadow-islands && !Theme.shadow-popups ? "No shadow round islands or popovers." : "Round " + (Theme.shadow-islands && Theme.shadow-popups ? "islands and popovers." : Theme.shadow-islands ? "islands (the panes, and Settings, profiles and other dialogs over the app)." : "popovers (menus, pickers).");
                     Segmented {
                         width: 300px;
                         options: ["Off", "Islands", "Popovers", "Both"];
@@ -1547,7 +1547,7 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Inner shadow";
                     theme-key: "inner_shadow_where";
-                    desc: !Theme.inner-shadow-islands && !Theme.inner-shadow-popups ? "No shadow inside the edge of islands or popovers." : "Inside the edge of " + (Theme.inner-shadow-islands && Theme.inner-shadow-popups ? "islands and popovers." : Theme.inner-shadow-islands ? "islands (the panes)." : "popovers (menus, pickers, Settings, profiles).");
+                    desc: !Theme.inner-shadow-islands && !Theme.inner-shadow-popups ? "No shadow inside the edge of islands or popovers." : "Inside the edge of " + (Theme.inner-shadow-islands && Theme.inner-shadow-popups ? "islands and popovers." : Theme.inner-shadow-islands ? "islands (the panes, and Settings, profiles and other dialogs over the app)." : "popovers (menus, pickers).");
                     Segmented {
                         width: 300px;
                         options: ["Off", "Islands", "Popovers", "Both"];

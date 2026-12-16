@@ -125,10 +125,12 @@ export component Shade inherits Rectangle {
 export component Glass inherits Rectangle {
     in property <bool> strong: false;
     in property <bool> popup: false;
-    in property <bool> elevated: popup;
     // a dialog that covers the app (Settings, Add account): in xray style on a see-through
     // window the app around it is a snapshot with a hole here, so it shows the real background
     in property <bool> covers-app: false;
+    // the shadows of a popover (menus, pickers); a dialog covering the app (Settings,
+    // profiles) is a floating island and gets the islands' shadows
+    in property <bool> elevated: popup && !covers-app;
     // which popover this is (app.slint's list of open ones uses the same names)
     in property <string> hole-key;
     in property <length> radius: Theme.r-lg;
@@ -178,9 +180,9 @@ export component Glass inherits Rectangle {
             Theme.backdrop-wanted();
         }
     }
-    // The one rule for every panel: islands (the panes) and popovers (anything over the app:
-    // menus, pickers, Settings, profiles) each get the outer and the inner shadow the theme
-    // gives their kind. Both are gradients (Shade), not a drop shadow, which is drawn under
+    // The one rule for every panel: islands (the panes, and the dialogs floating over the app:
+    // Settings, profiles) and popovers (menus, pickers) each get the outer and the inner shadow
+    // the theme gives their kind. Both are gradients (Shade), not a drop shadow, which is drawn under
     // the whole panel and would darken a see-through one from inside, or show through a
     // popover that is a hole in the xray snapshot. An island that clips its content would clip
     // this too: the place that holds it draws one.
@@ -237,7 +239,7 @@ export component Glass inherits Rectangle {
     }
     // inside the edge it darkens nothing behind the panel, so a popover that is a hole in the
     // app's snapshot (xray) gets it too
-    if popup ? Theme.inner-shadow-popups : Theme.inner-shadow-islands: Shade {
+    if elevated ? Theme.inner-shadow-popups : Theme.inner-shadow-islands: Shade {
         inner: true;
         r: root.r-clip;
         inset: Theme.border-w;
