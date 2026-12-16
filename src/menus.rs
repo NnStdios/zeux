@@ -287,6 +287,56 @@ fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
     items
 }
 
+/// The keys on a message picked in the timeline, each with the action it runs (the message
+/// menu's `msg:<action>`, and a few of the keyboard's own). The timeline's keys and the menu's
+/// hints both come from here, so a key shown is the key that works. Keys are as typed: a
+/// capital means Shift; Ctrl+ combinations are written with the capital letter.
+pub const MESSAGE_KEYS: &[(&str, &str)] = &[
+    ("r", "reply"),
+    ("e", "edit"),
+    ("+", "react"),
+    ("=", "react"),
+    ("f", "forward"),
+    ("t", "thread"),
+    ("p", "pin"),
+    // into vim's own register (`p` in the message box puts it); the system clipboard is Ctrl+Shift+C
+    ("y", "yank"),
+    ("Ctrl+Shift+C", "copy"),
+    ("Ctrl+C", "copy"),
+    ("o", "open"),
+    ("m", "menu"),
+    ("Menu", "menu"),
+];
+
+/// The key shown for a message action (the first one in `MESSAGE_KEYS`).
+pub fn message_key_for(action: &str) -> Option<&'static str> {
+    let action = if action == "unpin" { "pin" } else { action };
+    MESSAGE_KEYS.iter().find(|(_, a)| *a == action).map(|(k, _)| *k)
+}
+
+/// A key on message `mi` picked in the timeline: true when it is one of `MESSAGE_KEYS`.
+pub fn message_key(app: &mut App, ui: &AppWindow, mi: usize, key: &str) -> bool {
+    let Some(&(_, action)) = MESSAGE_KEYS.iter().find(|(k, _)| *k == key) else { return false };
+    let Some(m) = app.messages.row_data(mi) else { return true };
+    let s = st(ui);
+    // where the picked message is: the menu and the pickers open at it
+    let (x, y, h) = (s.get_pick_x(), s.get_pick_y(), s.get_pick_h());
+    match action {
+        "menu" => open(app, ui, "message", mi as i32, x + 72.0, y + h.min(40.0)),
+        "react" => {
+            s.set_react_x(x + 380.0);
+            s.set_react_y(y + h.min(48.0));
+            s.set_react_for(mi as i32);
+        }
+        "yank" => features::yank(app, ui, &m.text, false, false),
+        "pin" => message_action(app, ui, mi, if m.pinned { "unpin" } else { "pin" }),
+        // a picture opens, else whoever sent it
+        "open" if m.media_kind.is_empty() => features::open_user(app, ui, &m.author, x + 80.0, y + h.min(48.0)),
+        _ => message_action(app, ui, mi, action),
+    }
+    true
+}
+
 /// A message's menu: reply, react, copy, its file, delete.
 fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     let Some(m) = app.messages.row_data(mi) else { return vec![] };
@@ -295,9 +345,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if social && !m.pending {
         v.push(icon(item("msg:react", "Add reaction…"), "smile"));
         if m.own && backend::real_chat(app) && !m.system && m.media_kind.is_empty() {
-            v.push(MenuItem { hint: "E".into(), ..icon(item("msg:edit", "Edit message"), "edit") });
+            v.push(icon(item("msg:edit", "Edit message"), "edit"));
         }
-        v.push(MenuItem { hint: "R".into(), ..icon(item("msg:reply", "Reply"), "reply") });
+        v.push(icon(item("msg:reply", "Reply"), "reply"));
     }
     if !m.pending && !m.system {
         v.push(icon(item("msg:forward", "Forward"), "forward"));
@@ -340,6 +390,14 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if m.own && social && backend::real_chat(app) && !m.pending {
         v.push(divider());
         v.push(MenuItem { danger: true, ..icon(item("msg:delete", "Delete message"), "x") });
+    }
+    // each action's key, from the one table the keyboard uses
+    for it in v.iter_mut() {
+        if let Some(k) = it.id.strip_prefix("msg:").and_then(message_key_for) {
+            if it.hint.is_empty() {
+                it.hint = k.into();
+            }
+        }
     }
     while v.last().is_some_and(|m| m.id.is_empty()) {
         v.pop();

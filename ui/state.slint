@@ -931,7 +931,6 @@ export global AppState {
         self.pane-tick += 1;
     }
     callback member-open();
-    callback message-copy(int);
 
     // ---- profiles and images ----
     in-out property <bool> show-user;
@@ -1001,6 +1000,9 @@ export global AppState {
     in-out property <length> pick-h;
     // one of a message's menu actions, without the menu ("pin", "unpin", "react" …: src/menus.rs)
     callback message-action(int, string);
+    // a key on the picked message (src/menus.rs MESSAGE_KEYS, as "r", "Ctrl+Shift+C", "Menu"):
+    // true when it is one
+    callback message-key(int, string) -> bool;
     // a right press anywhere in the window, counted once Slint is done with it (src/lib.rs):
     // a message opens its menu from here when nothing under the pointer opened one, since its
     // text takes every press, the right one too, before the row sees it

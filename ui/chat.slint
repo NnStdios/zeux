@@ -2345,6 +2345,19 @@ export component ChatPanel inherits Rectangle {
                         AppState.pane-move(e.text == "h" || e.text == Key.LeftArrow ? "h" : e.text == "l" || e.text == Key.RightArrow ? "l" : e.text == "j" || e.text == Key.DownArrow ? "j" : e.text == "k" || e.text == Key.UpArrow ? "k" : "next");
                         return accept;
                     }
+                    // the picked message's own keys (src/menus.rs MESSAGE_KEYS), the same the
+                    // menu shows beside its actions
+                    if (AppState.cursor-msg >= 0 && AppState.cursor-msg < AppState.messages.length && !e.modifiers.alt
+                        && AppState.message-key(AppState.cursor-msg, e.text == Key.Menu ? "Menu"
+                            : e.modifiers.control ? "Ctrl+" + (e.modifiers.shift ? "Shift+" : "") + e.text.to-uppercase() : e.text)) {
+                        return accept;
+                    }
+                    // in a thread: q (as vim's windows of a kind close) or Ctrl+O (back where you
+                    // jumped from) goes back to the chat
+                    if (AppState.thread-root != "" && !e.modifiers.alt && ((e.text == "q" && !e.modifiers.control) || (e.text == "o" && e.modifiers.control))) {
+                        AppState.close-thread();
+                        return accept;
+                    }
                     if (e.modifiers.control) {
                         if (e.text == "w") {
                             root.tl-w = true;
@@ -2395,32 +2408,8 @@ export component ChatPanel inherits Rectangle {
                         AppState.chat-search-step(1);
                     } else if (e.text == "N") {
                         AppState.chat-search-step(-1);
-                    } else if (e.text == "r") {
-                        AppState.reply(AppState.cursor-msg);
-                    } else if (e.text == "e") {
-                        AppState.edit-message(AppState.cursor-msg);
-                    } else if (e.text == "y") {
-                        AppState.message-copy(AppState.cursor-msg);
-                    } else if (e.text == "+" || e.text == "=") {
-                        // its reactions picker, under the message's start
-                        AppState.react-x = AppState.pick-x + 380px;
-                        AppState.react-y = AppState.pick-y + min(AppState.pick-h, 48px);
-                        AppState.react-for = AppState.cursor-msg;
-                    } else if (e.text == "p") {
-                        AppState.message-action(AppState.cursor-msg, AppState.messages[AppState.cursor-msg].pinned ? "unpin" : "pin");
-                    } else if (e.text == "t") {
-                        AppState.open-thread(AppState.cursor-msg);
-                    } else if (e.text == "m" || e.text == Key.Menu) {
-                        // its right-click menu, at the message
-                        AppState.open-ctx-menu("message", AppState.cursor-msg, AppState.pick-x + 72px, AppState.pick-y + min(AppState.pick-h, 40px));
                     } else if (e.text == "v" || e.text == "V") {
                         AppState.visual-start(AppState.cursor-msg, e.text);
-                    } else if (e.text == "o") {
-                        if (AppState.messages[AppState.cursor-msg].has-image) {
-                            AppState.open-image(AppState.cursor-msg);
-                        } else {
-                            AppState.open-user(AppState.messages[AppState.cursor-msg].author, root.absolute-position.x + 80px, root.absolute-position.y + 120px);
-                        }
                     } else if (e.text == "i" || e.text == "a" || e.text == Key.Return || e.text == Key.Escape) {
                         AppState.pane-move("composer");
                     } else if (e.text == "h" || e.text == "l" || e.text == Key.LeftArrow || e.text == Key.RightArrow) {

@@ -2081,6 +2081,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_open_ctx_menu(|what, i, x, y| with_app(|app, ui| menus::open(app, ui, &what, i, x, y)));
     s.on_ctx_menu_pick(|id| with_app(|app, ui| menus::pick(app, ui, &id)));
     s.on_message_action(|mi, what| with_app(|app, ui| menus::message_action(app, ui, mi.max(0) as usize, &what)));
+    s.on_message_key(|mi, key| with_app(|app, ui| menus::message_key(app, ui, mi.max(0) as usize, &key)));
     s.on_inbox_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
     s.on_voice_settings_changed(|| with_app(backend::voice_settings_changed));
     s.on_list_devices(|| with_app(|_, ui| backend::list_devices(ui)));

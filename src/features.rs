@@ -1075,7 +1075,7 @@ fn real_profile(app: &App, ui: &AppWindow, u: &mut UserProfile) {
     u.connections = model(if u.handle.is_empty() { vec![] } else { vec![one] });
 }
 
-fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32) {
+pub(crate) fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32) {
     show_user(app, ui, name, x, y, true);
 }
 
@@ -2176,13 +2176,6 @@ pub fn wire(win: &AppWindow) {
             let s = st(ui);
             if let Some(m) = s.get_members().row_data(s.get_member_cursor().max(0) as usize) {
                 open_user(app, ui, &m.name, 900.0, 200.0);
-            }
-        })
-    });
-    s.on_message_copy(|i| {
-        with_app(|app, ui| {
-            if let Some(m) = app.messages.row_data(i.max(0) as usize) {
-                copy_text(ui, &m.text);
             }
         })
     });
