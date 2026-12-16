@@ -1041,7 +1041,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     if focused {
                         return vec![];
                     }
-                    crate::notify::changes(old, &servers, &dms)
+                    crate::notify::changes(old, &servers, &dms, st(ui).get_notify_text())
                 })
                 .unwrap_or_default();
                 crate::notify::show(notes);

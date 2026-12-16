@@ -2,8 +2,9 @@
 //!
 //! Worked out from the accounts' room lists (each `Servers` event against the one before):
 //! a DM's unread count going up, or a room's mention count. Muted rooms say nothing, and the
-//! first list an account sends (on connect) is only remembered. The text of the message isn't
-//! shown (it may not be here yet): who it's from, or where you were mentioned.
+//! first list an account sends (on connect) is only remembered. A DM's shows its last message
+//! (the room list's preview; Settings → Notifications → Message text turns that off); a mention
+//! in a room shows where it was (the room list has no text for it).
 
 use zeux_core::{DmInfo, ServerInfo};
 
@@ -17,7 +18,7 @@ pub struct Note {
 }
 
 /// What's new between an account's last room list (`None`: this is its first) and this one.
-pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], dms: &[DmInfo]) -> Vec<Note> {
+pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], dms: &[DmInfo], text: bool) -> Vec<Note> {
     let Some((old_servers, old_dms)) = old else { return vec![] };
     let mut v = Vec::new();
     for d in dms.iter().filter(|d| !d.muted) {
@@ -26,9 +27,12 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
         // "Only @mentions": the rest wait in the list without a notification
         if d.mentions > mentions || (d.unread > unread && !d.mentions_only) {
             let n = d.unread.max(1);
+            let count = if n == 1 { "New message".to_string() } else { format!("{n} new messages") };
+            let said = d.preview.trim();
             v.push(Note {
-                title: d.name.clone(),
-                body: if n == 1 { "New message".into() } else { format!("{n} new messages") },
+                // with its text: the count beside the name once there are several
+                title: if text && !said.is_empty() && n > 1 { format!("{} ({n})", d.name) } else { d.name.clone() },
+                body: if text && !said.is_empty() { short(said, 300) } else { count },
                 room: d.room.clone(),
             });
         }
@@ -46,6 +50,14 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
         }
     }
     v
+}
+
+/// At most `max` characters of `t`, with … when cut.
+fn short(t: &str, max: usize) -> String {
+    match t.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", t[..i].trim_end()),
+        None => t.to_string(),
+    }
 }
 
 /// Shows them (off the UI thread: the desktop's notification service can take a moment).
@@ -83,13 +95,13 @@ mod tests {
 
     #[test]
     fn first_list_is_quiet() {
-        assert!(changes(None, &[server(3)], &[dm("a", 2, false)]).is_empty());
+        assert!(changes(None, &[server(3)], &[dm("a", 2, false)], true).is_empty());
     }
 
     #[test]
     fn new_dm_and_mention() {
         let (s0, d0) = (vec![server(0)], vec![dm("a", 0, false), dm("b", 0, true)]);
-        let notes = changes(Some((&s0, &d0)), &[server(1)], &[dm("a", 1, false), dm("b", 5, true)]);
+        let notes = changes(Some((&s0, &d0)), &[server(1)], &[dm("a", 1, false), dm("b", 5, true)], true);
         let titles: Vec<&str> = notes.iter().map(|n| n.title.as_str()).collect();
         assert_eq!(titles, ["A", "general · Space"]);
     }
@@ -97,6 +109,18 @@ mod tests {
     #[test]
     fn read_is_quiet() {
         let (s0, d0) = (vec![server(2)], vec![dm("a", 3, false)]);
-        assert!(changes(Some((&s0, &d0)), &[server(0)], &[dm("a", 0, false)]).is_empty());
+        assert!(changes(Some((&s0, &d0)), &[server(0)], &[dm("a", 0, false)], true).is_empty());
+    }
+
+    #[test]
+    fn dm_text_or_not() {
+        let d0 = vec![dm("a", 0, false)];
+        let mut d1 = dm("a", 2, false);
+        d1.preview = "hey, are you there?".into();
+        let n = changes(Some((&[], &d0)), &[], std::slice::from_ref(&d1), true);
+        assert_eq!((n[0].title.as_str(), n[0].body.as_str()), ("A (2)", "hey, are you there?"));
+        let n = changes(Some((&[], &d0)), &[], &[d1], false);
+        assert_eq!((n[0].title.as_str(), n[0].body.as_str()), ("A", "2 new messages"));
+        assert_eq!(short("abcdef", 3), "abc…");
     }
 }

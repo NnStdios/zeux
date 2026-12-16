@@ -2124,6 +2124,8 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Discord"; desc: "Mentions and DMs only"; Toggle { checked <=> AppState.notify-discord; toggled => { AppState.caret-changed(); } } }
             Divider { }
+            SettingRow { title: "Message text"; desc: AppState.notify-text ? "A direct message's notification shows what it says." : "A direct message's notification shows only who it's from, not what it says."; Toggle { checked <=> AppState.notify-text; toggled => { AppState.caret-changed(); } } }
+            Divider { }
             SettingRow { title: "Sounds"; desc: "Not yet: a sound for a message, someone joining or leaving, muting"; Toggle { checked <=> AppState.notify-sounds; toggled => { AppState.caret-changed(); } } }
         }
     }

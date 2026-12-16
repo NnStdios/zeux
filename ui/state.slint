@@ -751,6 +751,8 @@ export global AppState {
     in-out property <bool> notify-mumble: true;
     in-out property <bool> notify-discord: false;
     in-out property <bool> notify-sounds: true;
+    // a direct message's notification shows its text (else only who it's from)
+    in-out property <bool> notify-text: true;
     // Whether the OS can blur behind the window (Windows 11 22H2+). Set by Rust.
     in-out property <bool> system-blur-supported: false;
 

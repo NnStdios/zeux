@@ -1766,6 +1766,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.notify_mumble = s.get_notify_mumble();
     p.notify_discord = s.get_notify_discord();
     p.notify_sounds = s.get_notify_sounds();
+    p.notify_text = s.get_notify_text();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1928,6 +1929,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_mumble(p.notify_mumble);
         s.set_notify_discord(p.notify_discord);
         s.set_notify_sounds(p.notify_sounds);
+        s.set_notify_text(p.notify_text);
         crate::player::list_config_dirs(ui);
         app.x.filters = p.filters.clone();
         app.x.accounts_shown = p.accounts_shown.clone();

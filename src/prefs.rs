@@ -235,6 +235,8 @@ pub struct Prefs {
     pub notify_mumble: bool,
     pub notify_discord: bool,
     pub notify_sounds: bool,
+    /// A DM's notification shows its text
+    pub notify_text: bool,
     pub theme: ThemePrefs,
 }
 
@@ -286,6 +288,7 @@ impl Default for Prefs {
             notify_mumble: true,
             notify_discord: false,
             notify_sounds: true,
+            notify_text: true,
             theme: ThemePrefs::default(),
         }
     }
@@ -427,6 +430,7 @@ impl Prefs {
             put("notify_mumble", self.notify_mumble.to_string());
             put("notify_discord", self.notify_discord.to_string());
             put("notify_sounds", self.notify_sounds.to_string());
+            put("notify_text", self.notify_text.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -668,6 +672,7 @@ impl Prefs {
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_discord" => self.notify_discord = b,
                 "notify_sounds" => self.notify_sounds = b,
+                "notify_text" => self.notify_text = b,
                 // "scroll_speed" (times Slint's 60 px) is left behind: a notch is the desktop's
                 // lines now, and the old 2 would have been twice that
                 "wheel_speed" => {
