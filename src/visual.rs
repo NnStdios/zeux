@@ -1,7 +1,9 @@
-// Selecting part of a message from the keyboard: `v` on a message in the timeline starts a
-// selection in its text, vim's way (the motions below move one end, `y` copies). The text is
-// what the message's StyledText shows (its raw text: Markdown marks left out), so the offsets
-// are the ones StyledText's own selection uses. The mouse selects in the same text by itself.
+// Selecting part of a message from the keyboard, vim's way. On a message picked in the
+// timeline, `h` / `l` put a cursor in its text (vim's normal mode there: the motions below move
+// it), `v` / `V` start a selection of characters / lines from that cursor, Esc goes back to the
+// cursor alone and a second Esc leaves the message; `y` copies. The text is what the message's
+// StyledText shows (its raw text: Markdown marks left out), so the offsets are the ones
+// StyledText's own selection uses. The mouse selects in the same text by itself.
 use crate::{AppState, AppWindow, TextBlock};
 use slint::{ComponentHandle, Model};
 use std::cell::Cell;
@@ -9,6 +11,17 @@ use std::cell::Cell;
 thread_local! {
     // the two ends of the selection, byte offsets into the block's raw text (the cursor is `focus`)
     static ENDS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    // what is selected: nothing (the cursor alone), characters (v) or lines (V)
+    static KIND: Cell<Kind> = const { Cell::new(Kind::Cursor) };
+    // the message, text and offset the cursor was last at: going back in starts there
+    static LAST: Cell<(i32, i32, usize)> = const { Cell::new((-1, -1, 0)) };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Cursor,
+    Chars,
+    Lines,
 }
 
 /// What a character is, for word motions: blank, a word character, or punctuation.
@@ -146,6 +159,16 @@ pub fn range(t: &str, a: usize, f: usize) -> (usize, usize) {
     (s, next_char(t, e).map_or(t.len(), |(_, n)| n))
 }
 
+/// What is shown selected for the ends in a kind of selection: the cursor's character alone,
+/// the characters between the ends, or the whole lines they are on.
+pub fn shown_range(t: &str, a: usize, f: usize, k: Kind) -> (usize, usize) {
+    match k {
+        Kind::Cursor => range(t, f, f),
+        Kind::Chars => range(t, a, f),
+        Kind::Lines => (line(t, a.min(f)).0, line(t, a.max(f)).1),
+    }
+}
+
 /// A message's text blocks that can be selected: the ones drawn as StyledText.
 fn selectable(b: &TextBlock) -> bool {
     (b.kind == "md" || b.kind == "quote") && !b.raw.is_empty()
@@ -159,21 +182,34 @@ fn block(ui: &AppWindow) -> Option<TextBlock> {
 
 fn show(ui: &AppWindow, t: &str) {
     let (a, f) = ENDS.get();
-    let (s, e) = range(t, a, f);
+    let k = KIND.get();
+    let (s, e) = shown_range(t, a, f, k);
     let st = ui.global::<AppState>();
+    st.set_vis_caret(k == Kind::Cursor);
     st.set_vis_start(s as i32);
     st.set_vis_end(e as i32);
 }
 
-/// `v` on message `mi`: a selection of its first character, in its first text. False when the
+/// Into message `mi` with `kind` of selection ("cursor", "v" or "V"): its cursor where it was
+/// the last time (in the same message), else at the start of its first text. False when the
 /// message has no text to select (a picture, a code block alone).
-pub fn start(ui: &AppWindow, mi: i32) -> bool {
+pub fn start(ui: &AppWindow, mi: i32, kind: &str) -> bool {
     let s = ui.global::<AppState>();
     let Some(m) = s.get_messages().row_data(mi.max(0) as usize) else { return false };
-    let Some(bi) = m.blocks.iter().position(|b| selectable(&b)) else { return false };
+    let Some(first) = m.blocks.iter().position(|b| selectable(&b)) else { return false };
+    let (lm, lb, lat) = LAST.get();
+    let (bi, at) = match m.blocks.row_data(lb.max(0) as usize) {
+        Some(b) if lm == mi && selectable(&b) => (lb as usize, lat.min(b.raw.len())),
+        _ => (first, 0),
+    };
     s.set_vis_msg(mi);
     s.set_vis_block(bi as i32);
-    ENDS.set((0, 0));
+    ENDS.set((at, at));
+    KIND.set(match kind {
+        "v" => Kind::Chars,
+        "V" => Kind::Lines,
+        _ => Kind::Cursor,
+    });
     if let Some(b) = block(ui) {
         show(ui, &b.raw);
     }
@@ -181,10 +217,38 @@ pub fn start(ui: &AppWindow, mi: i32) -> bool {
 }
 
 pub fn stop(ui: &AppWindow) {
-    ui.global::<AppState>().set_vis_msg(-1);
+    let s = ui.global::<AppState>();
+    if s.get_vis_msg() >= 0 {
+        LAST.set((s.get_vis_msg(), s.get_vis_block(), ENDS.get().1));
+    }
+    s.set_vis_msg(-1);
 }
 
-/// A key while selecting: true when it was taken.
+/// What a key does to the selection (`kind`, ends `a` and `f` in `t`): the new state, or None
+/// when it isn't a key for it. `Some(None)`: leave the message.
+#[allow(clippy::type_complexity)]
+pub fn step(t: &str, kind: Kind, a: usize, f: usize, k: &str) -> Option<Option<(Kind, usize, usize)>> {
+    Some(Some(match (k, kind) {
+        // out of a selection: the cursor alone, where it is; out of the cursor: out of the message
+        ("esc", Kind::Cursor) => return Some(None),
+        ("esc", _) => (Kind::Cursor, f, f),
+        // v / V start one from the cursor, change one's kind, or end it (the same key again)
+        ("v", Kind::Chars) | ("V", Kind::Lines) => (Kind::Cursor, f, f),
+        ("v", Kind::Cursor) => (Kind::Chars, f, f),
+        ("V", Kind::Cursor) => (Kind::Lines, f, f),
+        ("v", _) => (Kind::Chars, a, f),
+        ("V", _) => (Kind::Lines, a, f),
+        // the other end becomes the cursor
+        ("o", Kind::Cursor) => (kind, a, f),
+        ("o", _) => (kind, f, a),
+        _ => {
+            let n = motion(t, f, k)?;
+            if kind == Kind::Cursor { (kind, n, n) } else { (kind, a, n) }
+        }
+    }))
+}
+
+/// A key while in a message's text: true when it was taken.
 pub fn key(ui: &AppWindow, k: &str) -> bool {
     let s = ui.global::<AppState>();
     let Some(b) = block(ui) else {
@@ -193,19 +257,17 @@ pub fn key(ui: &AppWindow, k: &str) -> bool {
     };
     let t = b.raw.as_str();
     let (a, f) = ENDS.get();
+    let kind = KIND.get();
     match k {
         "y" | "copy" => {
-            let (x, y) = range(t, a, f);
-            crate::features::copy_text(ui, &t[x..y]);
-            stop(ui);
-        }
-        "esc" | "v" => stop(ui),
-        // the other end becomes the cursor
-        "o" => ENDS.set((f, a)),
-        // the whole line
-        "V" => {
-            let (ls, le) = line(t, f);
-            ENDS.set((ls, last_on_line(t, ls, le)));
+            // what is selected, then the cursor at its start, as vim leaves it
+            if kind != Kind::Cursor {
+                let (x, y) = shown_range(t, a, f, kind);
+                crate::features::copy_text(ui, &t[x..y]);
+                let p = if kind == Kind::Lines { x } else { a.min(f) };
+                ENDS.set((p, p));
+                KIND.set(Kind::Cursor);
+            }
         }
         // the next / previous text of the same message (a quote, the text after it)
         "J" | "K" => {
@@ -225,8 +287,15 @@ pub fn key(ui: &AppWindow, k: &str) -> bool {
             }
             return true;
         }
-        _ => match motion(t, f, k) {
-            Some(n) => ENDS.set((a, n)),
+        _ => match step(t, kind, a, f, k) {
+            Some(Some((k2, a2, f2))) => {
+                KIND.set(k2);
+                ENDS.set((a2, f2));
+            }
+            Some(None) => {
+                stop(ui);
+                return true;
+            }
             None => return false,
         },
     }
@@ -264,6 +333,26 @@ mod tests {
         assert_eq!(motion(t, 8, "0"), Some(4));
         assert_eq!(motion(t, 2, "l"), Some(2));
         assert_eq!(motion(t, 4, "h"), Some(4));
+    }
+
+    #[test]
+    fn cursor_then_selection() {
+        let t = "one two\nthree";
+        // the cursor moves alone, then v selects from where it is
+        let (k, a, f) = step(t, Kind::Cursor, 0, 0, "w").unwrap().unwrap();
+        assert_eq!((k, a, f), (Kind::Cursor, 4, 4));
+        let (k, a, f) = step(t, k, a, f, "v").unwrap().unwrap();
+        assert_eq!((k, a, f), (Kind::Chars, 4, 4));
+        let (k, a, f) = step(t, k, a, f, "l").unwrap().unwrap();
+        assert_eq!(shown_range(t, a, f, k), (4, 6));
+        // V: the whole lines from the anchor's to the cursor's
+        let (k, a, f) = step(t, k, a, f, "V").unwrap().unwrap();
+        assert_eq!(shown_range(t, a, f, k), (0, 7));
+        // Esc: back to the cursor where it was; again: out of the message
+        let (k, a, f) = step(t, k, a, f, "esc").unwrap().unwrap();
+        assert_eq!((k, a, f), (Kind::Cursor, 5, 5));
+        assert_eq!(step(t, k, a, f, "esc"), Some(None));
+        assert_eq!(step(t, k, a, f, "x"), None);
     }
 
     #[test]

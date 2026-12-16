@@ -594,6 +594,53 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
 thread_local! {
     /// Where each chat was left, as a distance from its bottom (only chats scrolled up far).
     static PLACES: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+    /// What each chat had picked when it was left: the message (its id) and the pane the
+    /// keyboard was on in it (timeline or message box). Coming back puts them back.
+    static PICKED: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
+    /// The message to pick once the timeline takes the keyboard in the chat just opened.
+    static PICK_NEXT: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The chat's own pane the keyboard was last on in the open chat ("timeline" or "composer").
+fn chat_pane(app: &App) -> String {
+    let key = app.chat_key.clone().unwrap_or_default();
+    PICKED.with(|p| p.borrow().get(&key).map(|x| x.1.clone())).unwrap_or_else(|| "composer".into())
+}
+
+/// The keyboard leaves the open chat's pane `pane` for `next`. The timeline keeps the message
+/// picked in it (only one really picked); leaving the chat, the pane is where it comes back to.
+fn leave_chat_pane(app: &App, ui: &AppWindow, pane: &str, next: &str) {
+    let Some(key) = app.chat_key.clone() else { return };
+    let s = st(ui);
+    PICKED.with(|p| {
+        let mut p = p.borrow_mut();
+        let e = p.entry(key).or_insert_with(|| (String::new(), "composer".into()));
+        if pane == "timeline" {
+            let i = s.get_cursor_msg();
+            if i >= 0 {
+                if let Some(m) = s.get_messages().row_data(i as usize) {
+                    e.0 = m.id.to_string();
+                }
+            }
+        }
+        if !matches!(next, "timeline" | "composer" | "header") {
+            e.1 = pane.to_string();
+        }
+    });
+}
+
+/// The timeline takes the keyboard with nothing picked: the message picked when the chat was
+/// last left (or this one's pane, its messages loaded again since), else the last one.
+fn remembered_msg(app: Option<&App>, ui: &AppWindow) -> i32 {
+    let s = st(ui);
+    let mut id = PICK_NEXT.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    if id.is_empty() {
+        if let Some(key) = app.and_then(|a| a.chat_key.clone()) {
+            id = PICKED.with(|p| p.borrow().get(&key).map(|x| x.0.clone())).unwrap_or_default();
+        }
+    }
+    let msgs = s.get_messages();
+    (!id.is_empty()).then(|| msgs.iter().position(|m| m.id == id.as_str())).flatten().map_or(msgs.row_count() as i32 - 1, |i| i as i32)
 }
 
 /// Scrolled up at least this far (logical px from the bottom), a chat is found where it was left.
@@ -624,6 +671,15 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
         }
         s.set_restore_from_bottom(p.get(&key).copied().unwrap_or(0.0));
     });
+    // the message picked in the chat being left, and the pane, if it is one of the chat's;
+    // the chat coming picks its own again when the timeline takes the keyboard
+    let pane = s.get_pane().to_string();
+    if matches!(pane.as_str(), "timeline" | "composer") {
+        leave_chat_pane(app, ui, &pane, "");
+    }
+    let next = PICKED.with(|p| p.borrow().get(&key).map(|x| x.0.clone())).unwrap_or_default();
+    PICK_NEXT.with(|p| *p.borrow_mut() = next);
+    s.set_cursor_msg(-1);
     if let Some(old) = app.chat_key.take() {
         let d = current_draft(app, ui);
         // a `:` line being typed ends with the chat (as if Esc)
@@ -2024,6 +2080,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_toggle_deafen(|| with_app(menus::toggle_deafen));
     s.on_open_ctx_menu(|what, i, x, y| with_app(|app, ui| menus::open(app, ui, &what, i, x, y)));
     s.on_ctx_menu_pick(|id| with_app(|app, ui| menus::pick(app, ui, &id)));
+    s.on_message_action(|mi, what| with_app(|app, ui| menus::message_action(app, ui, mi.max(0) as usize, &what)));
     s.on_inbox_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
     s.on_voice_settings_changed(|| with_app(backend::voice_settings_changed));
     s.on_list_devices(|| with_app(|_, ui| backend::list_devices(ui)));

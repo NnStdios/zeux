@@ -869,13 +869,19 @@ export global AppState {
     in-out property <int> rail-cursor: -1;
     // selected message in the timeline (j / k), -1: none
     in-out property <int> cursor-msg: -1;
-    // `v` on a message: a selection in one of its texts (src/visual.rs), -1: none. The block,
-    // and the selected bytes of its raw text.
+    // the keyboard in a message's text (src/visual.rs): its cursor, or a selection from it (`v`,
+    // `V`), -1: none. The block, and the selected bytes of its raw text (the cursor's character
+    // alone while `vis-caret`).
     in-out property <int> vis-msg: -1;
     in-out property <int> vis-block;
     in-out property <int> vis-start;
     in-out property <int> vis-end;
-    callback visual-start(int) -> bool;
+    in-out property <bool> vis-caret;
+    // the timeline takes the keyboard with no message picked: the one picked when this chat
+    // was last left, else the last
+    callback remembered-msg() -> int;
+    // into a message: "cursor", "v" or "V"
+    callback visual-start(int, string) -> bool;
     callback visual-key(string) -> bool;
     // selected row in the sidebar / member list
     in-out property <int> side-cursor: -1;
@@ -979,6 +985,12 @@ export global AppState {
     in-out property <bool> ctx-menu-up;
     // what was right-clicked: "channel" "dm" "server" "workspace" "inbox" "mic" "deafen", its index
     callback open-ctx-menu(string, int, length, length);
+    // the picked message's place in the window, its height
+    in-out property <length> pick-x;
+    in-out property <length> pick-y;
+    in-out property <length> pick-h;
+    // one of a message's menu actions, without the menu ("pin", "unpin", "react" …: src/menus.rs)
+    callback message-action(int, string);
     // a right press anywhere in the window, counted once Slint is done with it (src/lib.rs):
     // a message opens its menu from here when nothing under the pointer opened one, since its
     // text takes every press, the right one too, before the row sees it

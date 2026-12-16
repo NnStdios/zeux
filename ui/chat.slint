@@ -121,12 +121,26 @@ component MessageRow inherits Rectangle {
     background: root.selected ? Theme.accent.with-alpha(0.10)
         : m.hit ? Theme.warning.with-alpha(0.10)
         : m.mentions-me ? Theme.mention.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
+    // where the picked message is in the window: its keys open the menu and the reactions there
+    property <length> ax: self.absolute-position.x;
+    property <length> ay: self.absolute-position.y;
+    function report() {
+        if (self.selected) {
+            AppState.pick-x = self.ax;
+            AppState.pick-y = self.ay;
+            AppState.pick-h = self.height;
+        }
+    }
+    changed ax => { self.report(); }
+    changed ay => { self.report(); }
     changed selected => {
+        self.report();
         if (self.selected) {
             self.reveal(self.y, self.height);
         }
     }
     init => {
+        self.report();
         if (self.selected) {
             self.reveal(self.y, self.height);
         }
@@ -370,6 +384,8 @@ component MessageRow inherits Rectangle {
                             selectable: true;
                             // `v` in the timeline: the keyboard's selection (src/visual.rs)
                             property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
+                            // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
+                            selection-background-color: self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
                             property <int> vis-start: AppState.vis-start;
                             property <int> vis-end: AppState.vis-end;
                             init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
@@ -396,6 +412,8 @@ component MessageRow inherits Rectangle {
                                 selectable: true;
                                 // `v` in the timeline: the keyboard's selection (src/visual.rs)
                                 property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
+                                // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
+                                selection-background-color: self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
                                 property <int> vis-start: AppState.vis-start;
                                 property <int> vis-end: AppState.vis-end;
                                 init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
@@ -2248,7 +2266,7 @@ export component ChatPanel inherits Rectangle {
                     if (self.has-focus) {
                         AppState.pane = "timeline";
                         if (AppState.cursor-msg < 0 || AppState.cursor-msg >= AppState.messages.length) {
-                            AppState.cursor-msg = AppState.messages.length - 1;
+                            AppState.cursor-msg = AppState.remembered-msg();
                         }
                     }
                 }
@@ -2257,8 +2275,9 @@ export component ChatPanel inherits Rectangle {
                     if (e.text == Key.Escape && AppState.overlay) {
                         return reject;
                     }
-                    // selecting in a message's text (`v`, or Shift+arrows): vim's motions move the
-                    // cursor end, y (or Ctrl+C) copies, Esc or v leaves (src/visual.rs)
+                    // in a message's text (h / l, v, V or Shift+arrows): vim's motions move its
+                    // cursor, v / V select from it, y (or Ctrl+C) copies, Esc goes back to the
+                    // cursor, a second Esc out of the message (src/visual.rs)
                     if (AppState.vis-msg >= 0) {
                         if (e.modifiers.control && (e.text == "c" || e.text == Key.Insert)) {
                             AppState.visual-key("copy");
@@ -2283,7 +2302,7 @@ export component ChatPanel inherits Rectangle {
                         return accept;
                     }
                     if (e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
-                        if (AppState.visual-start(AppState.cursor-msg) && e.text == Key.RightArrow) {
+                        if (AppState.visual-start(AppState.cursor-msg, "v") && e.text == Key.RightArrow) {
                             AppState.visual-key("l");
                         }
                         return accept;
@@ -2346,10 +2365,20 @@ export component ChatPanel inherits Rectangle {
                         AppState.edit-message(AppState.cursor-msg);
                     } else if (e.text == "y") {
                         AppState.message-copy(AppState.cursor-msg);
+                    } else if (e.text == "+" || e.text == "=") {
+                        // its reactions picker, under the message's start
+                        AppState.react-x = AppState.pick-x + 380px;
+                        AppState.react-y = AppState.pick-y + min(AppState.pick-h, 48px);
+                        AppState.react-for = AppState.cursor-msg;
+                    } else if (e.text == "p") {
+                        AppState.message-action(AppState.cursor-msg, AppState.messages[AppState.cursor-msg].pinned ? "unpin" : "pin");
+                    } else if (e.text == "t") {
+                        AppState.open-thread(AppState.cursor-msg);
+                    } else if (e.text == "m" || e.text == Key.Menu) {
+                        // its right-click menu, at the message
+                        AppState.open-ctx-menu("message", AppState.cursor-msg, AppState.pick-x + 72px, AppState.pick-y + min(AppState.pick-h, 40px));
                     } else if (e.text == "v" || e.text == "V") {
-                        if (AppState.visual-start(AppState.cursor-msg) && e.text == "V") {
-                            AppState.visual-key("V");
-                        }
+                        AppState.visual-start(AppState.cursor-msg, e.text);
                     } else if (e.text == "o") {
                         if (AppState.messages[AppState.cursor-msg].has-image) {
                             AppState.open-image(AppState.cursor-msg);
@@ -2358,8 +2387,12 @@ export component ChatPanel inherits Rectangle {
                         }
                     } else if (e.text == "i" || e.text == "a" || e.text == Key.Return || e.text == Key.Escape) {
                         AppState.pane-move("composer");
-                    } else if (e.text == "h" || e.text == "l") {
-                        AppState.pane-move(e.text);
+                    } else if (e.text == "h" || e.text == "l" || e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                        // a cursor in the message's text (where it was last), not another pane:
+                        // that is Ctrl+h / l or Ctrl+W
+                        if (AppState.visual-start(AppState.cursor-msg, "cursor")) {
+                            AppState.visual-key(e.text == "h" || e.text == Key.LeftArrow ? "h" : "l");
+                        }
                     } else {
                         return reject;
                     }

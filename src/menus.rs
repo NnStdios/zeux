@@ -726,6 +726,12 @@ fn site_of(url: &str) -> String {
     host.trim_start_matches("www.").to_string()
 }
 
+/// A message's menu action from the keyboard, without the menu (`p` on a picked message).
+pub fn message_action(app: &mut App, ui: &AppWindow, mi: usize, what: &str) {
+    OPEN_MSG.with(|o| o.set(mi));
+    message_pick(app, ui, what);
+}
+
 fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
     let s = st(ui);
     let mi = OPEN_MSG.with(|o| o.get());

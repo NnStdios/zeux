@@ -660,6 +660,8 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     // Home's overview or a server's page instead of a chat
     let page = (home && matches!(s.get_home_page().as_str(), "overview" | "friends")) || (!home && s.get_server_home());
     let cur = s.get_pane().to_string();
+    // into the chat from beside it: the pane of it you left (the message picked stays)
+    let back_in = crate::chat_pane(app);
     // where the title bar was entered from: j takes you back there
     thread_local! {
         static BACK: RefCell<String> = const { RefCell::new(String::new()) };
@@ -694,8 +696,9 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
         ("composer" | "timeline", "l") if members => "members",
         ("composer", "k") => "timeline",
         ("timeline", "j") => "composer",
-        // into the chat from the side: its message box (from above, the header, then down)
-        ("sidebar", "l") | ("members", "h") => "composer",
+        // into the chat from the side: where you were in it (its message box at first); from
+        // above, the header, then down
+        ("sidebar", "l") | ("members", "h") | (_, "chat") => back_in.as_str(),
         ("sidebar", "next") => "timeline",
         ("timeline", "next") => "composer",
         ("composer", "next") if members => "members",
@@ -712,7 +715,11 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     if next == "top" && cur != "top" {
         BACK.with(|b| *b.borrow_mut() = cur.clone());
     }
-    let _ = app;
+    // the timeline remembers the message picked in it; out of the chat, it remembers which of
+    // its panes you were on
+    if matches!(cur.as_str(), "timeline" | "composer") && next != cur {
+        crate::leave_chat_pane(app, ui, &cur, next);
+    }
     s.set_pane(next.into());
     s.set_pane_tick(s.get_pane_tick() + 1);
 }
@@ -852,7 +859,7 @@ fn side_open(app: &mut App, ui: &AppWindow) {
             pane_move(app, ui, "l");
         } else if let Some(&d) = app.x.dm_rows.get(i as usize - 2) {
             open_dm(app, ui, d);
-            pane_move(app, ui, "composer");
+            pane_move(app, ui, "chat");
         }
         return;
     }
@@ -867,7 +874,7 @@ fn side_open(app: &mut App, ui: &AppWindow) {
         "voice" => join_voice(app, ui, real),
         _ => {
             select_channel(app, ui, real);
-            pane_move(app, ui, "composer");
+            pane_move(app, ui, "chat");
         }
     }
 }
@@ -2230,7 +2237,15 @@ pub fn wire(win: &AppWindow) {
     s.on_copy_image(|| copy_image(&ui()));
     s.on_copy_viewer_link(|| with_app(crate::backend::copy_viewer_link));
     s.on_copy_text(|t| copy_text(&ui(), &t));
-    s.on_visual_start(|mi| crate::visual::start(&ui(), mi));
+    s.on_visual_start(|mi, kind| crate::visual::start(&ui(), mi, &kind));
+    // asked from a focus change; never inside another `with_app`, but don't panic if it ever is
+    s.on_remembered_msg(|| {
+        let ui = ui();
+        APP.with(|a| match a.try_borrow() {
+            Ok(a) => crate::remembered_msg(a.as_ref(), &ui),
+            Err(_) => crate::remembered_msg(None, &ui),
+        })
+    });
     s.on_visual_key(|k| crate::visual::key(&ui(), &k));
     s.on_paste_text(|| paste_text().into());
 
