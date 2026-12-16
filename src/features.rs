@@ -2092,6 +2092,30 @@ fn sections(ui: &AppWindow) -> Sections {
 
 // ------------------------------------------------------------------ wiring
 
+/// The vim command line's history: `cmdline_history.txt` next to `prefs.toml`, a line each,
+/// its kind (`:` or `/`) first. Yours alone: not part of the settings share code.
+fn cmd_history_path() -> Option<std::path::PathBuf> {
+    Some(crate::prefs::config_dir()?.join("cmdline_history.txt"))
+}
+
+fn load_cmd_history() -> Vec<(char, String)> {
+    let text = cmd_history_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let mut c = l.chars();
+            let kind = c.next()?;
+            Some((kind, c.as_str().to_string())).filter(|x| !x.1.is_empty())
+        })
+        .collect()
+}
+
+fn save_cmd_history(h: &[(char, String)]) {
+    let Some(p) = cmd_history_path() else { return };
+    let _ = std::fs::create_dir_all(p.parent().unwrap_or(&p));
+    let text: String = h.iter().map(|(k, l)| format!("{k}{l}\n")).collect();
+    let _ = std::fs::write(p, text);
+}
+
 pub fn wire(win: &AppWindow) {
     let s = st(win);
 
@@ -2252,6 +2276,9 @@ pub fn wire(win: &AppWindow) {
     // vim
     let v = with_app(|app, _| app.x.vim.clone());
     v.borrow_mut().clipboard = Some(Box::new(|| clipboard(|c| c.get_text()).ok()));
+    // the `:` and `/` lines run, kept between runs as Vim keeps them
+    v.borrow_mut().set_history(load_cmd_history());
+    v.borrow_mut().on_history = Some(Box::new(save_cmd_history));
     let vk = v.clone();
     s.on_vim_key(move |text, key, cursor, anchor, ctrl, shift, alt| {
         // Enter sends files waiting in the composer even when no text goes with them

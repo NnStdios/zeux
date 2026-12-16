@@ -707,7 +707,9 @@ pub struct Vim {
     cmd_prev: Mode,
     cmd_origin: usize,
     hist: Vec<(char, String)>,
+    /// The history line shown (an index into `hist`), and what was typed before recalling one
     hist_pos: Option<usize>,
+    hist_typed: String,
     inc: Option<(usize, usize)>,
     maps: Vec<Mapping>,
     mapbuf: Vec<Tok>,
@@ -727,6 +729,8 @@ pub struct Vim {
     last_set: Option<(usize, usize)>,
     /// Reads the system clipboard, for `"+p` (set by the app).
     pub clipboard: Option<Box<dyn FnMut() -> Option<String>>>,
+    /// The `:` and `/` history changed (a line was run): the app keeps it between runs.
+    pub on_history: Option<Box<dyn FnMut(&[(char, String)])>>,
     block_ins: Option<BlockIns>,
     /// the `:s` being typed, run on a copy: shown in place of the text until Enter or Esc
     preview: Option<SubPreview>,
@@ -775,6 +779,7 @@ impl Default for Vim {
             cmd_origin: 0,
             hist: Vec::new(),
             hist_pos: None,
+            hist_typed: String::new(),
             inc: None,
             maps: Vec::new(),
             mapbuf: Vec::new(),
@@ -792,6 +797,7 @@ impl Default for Vim {
             regs_changed: false,
             last_set: None,
             clipboard: None,
+            on_history: None,
             block_ins: None,
             preview: None,
             shown: None,
@@ -802,7 +808,16 @@ impl Default for Vim {
     }
 }
 
+/// How many `:` and `/` lines the history keeps.
+pub const HIST_KEEP: usize = 200;
+
 impl Vim {
+    /// The `:` and `/` history, oldest first (kept between runs by the app).
+    pub fn set_history(&mut self, h: Vec<(char, String)>) {
+        let n = h.len().saturating_sub(HIST_KEEP);
+        self.hist = h.into_iter().skip(n).filter(|x| matches!(x.0, ':' | '/' | '?')).collect();
+    }
+
     /// A fresh engine with this one's mappings, leader and options (and none of its text,
     /// history or registers): for a second text field that wants the user's vim.
     pub fn twin(&self) -> Vim {
@@ -1546,6 +1561,10 @@ impl Vim {
         use Tok::*;
         let n = self.cmd.chars().count();
         self.cmd_cur = self.cmd_cur.min(n);
+        // anything but recalling makes the line typed: the next recall matches it
+        if !matches!(t, Up | Down | Ctrl('p') | Ctrl('n')) {
+            self.hist_pos = None;
+        }
         match t {
             Esc | Ctrl('[') | Ctrl('c') => {
                 self.inc = None;
@@ -1589,20 +1608,29 @@ impl Vim {
                     }
                 }
             }
-            Up | Down => {
-                let kind = self.cmd_kind;
-                let idx: Vec<usize> = (0..self.hist.len()).filter(|&i| self.hist[i].0 == kind).collect();
-                if idx.is_empty() {
-                    return;
+            // as in Vim: the arrows recall the lines of this kind that start with what was
+            // typed, Ctrl+P / Ctrl+N any of them; newer than the newest is what was typed again
+            Up | Down | Ctrl('p') | Ctrl('n') => {
+                if self.hist_pos.is_none() {
+                    self.hist_typed = self.cmd.clone();
                 }
-                let pos = match (self.hist_pos, t == Up) {
-                    (None, true) => Some(idx.len() - 1),
-                    (None, false) => None,
-                    (Some(p), true) => Some(p.saturating_sub(1)),
-                    (Some(p), false) => (p + 1 < idx.len()).then_some(p + 1),
-                };
-                self.hist_pos = pos;
-                self.cmd = pos.map(|p| self.hist[idx[p]].1.clone()).unwrap_or_default();
+                let kind = self.cmd_kind;
+                let prefix = if matches!(t, Up | Down) { self.hist_typed.as_str() } else { "" };
+                let fits = |i: &usize| self.hist[*i].0 == kind && self.hist[*i].1.starts_with(prefix);
+                let at = self.hist_pos.unwrap_or(self.hist.len());
+                let older = matches!(t, Up | Ctrl('p'));
+                let next = if older { (0..at).rev().find(fits) } else { (at + 1..self.hist.len()).find(fits) };
+                match next {
+                    Some(i) => {
+                        self.hist_pos = Some(i);
+                        self.cmd = self.hist[i].1.clone();
+                    }
+                    None if older || self.hist_pos.is_none() => return,
+                    None => {
+                        self.hist_pos = None;
+                        self.cmd = self.hist_typed.clone();
+                    }
+                }
                 self.cmd_cur = self.cmd.chars().count();
                 self.incsearch();
             }
@@ -1643,10 +1671,15 @@ impl Vim {
         self.cmd_vis = None;
         self.mode = self.cmd_prev;
         let kind = self.cmd_kind;
-        if !cmd.is_empty() && self.hist.last() != Some(&(kind, cmd.clone())) {
+        if !cmd.is_empty() {
+            // as in Vim: a line run again moves to the newest, it isn't kept twice
+            self.hist.retain(|h| h.0 != kind || h.1 != cmd);
             self.hist.push((kind, cmd.clone()));
-            if self.hist.len() > 100 {
+            if self.hist.len() > HIST_KEEP {
                 self.hist.remove(0);
+            }
+            if let Some(f) = &mut self.on_history {
+                f(&self.hist);
             }
         }
         if kind == ':' {
@@ -4295,6 +4328,41 @@ mod tests {
         // Ctrl+U: all before the cursor
         let o = k(&mut v, &mut t, &mut c, &mut a, "u", true);
         assert_eq!((o.cmdline.as_str(), o.cmdline_cursor), (":", 1));
+    }
+
+    #[test]
+    fn command_history_as_in_vim() {
+        let mut v = Vim::default();
+        v.mode = Mode::Normal;
+        let saved = std::rc::Rc::new(std::cell::RefCell::new(0));
+        let s2 = saved.clone();
+        v.on_history = Some(Box::new(move |h| *s2.borrow_mut() = h.len()));
+        let (mut t, mut c, mut a) = ("foo bar fizz".to_string(), 0, 0);
+        let up = char::from(Key::UpArrow).to_string();
+        let down = char::from(Key::DownArrow).to_string();
+        for line in ["foo", "bar", "fizz", "foo"] {
+            key(&mut v, &mut t, &mut c, &mut a, "/");
+            for ch in line.chars() {
+                key(&mut v, &mut t, &mut c, &mut a, &ch.to_string());
+            }
+            key(&mut v, &mut t, &mut c, &mut a, "CR");
+        }
+        // run again, it moves to the newest: bar, fizz, foo
+        assert_eq!(*saved.borrow(), 3);
+        key(&mut v, &mut t, &mut c, &mut a, "/");
+        key(&mut v, &mut t, &mut c, &mut a, "f");
+        // the arrows: only the lines starting with "f"
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, &up).cmdline, "/foo");
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, &up).cmdline, "/fizz");
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, &up).cmdline, "/fizz");
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, &down).cmdline, "/foo");
+        // past the newest: what was typed
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, &down).cmdline, "/f");
+        // Ctrl+P: any line
+        key(&mut v, &mut t, &mut c, &mut a, "BS");
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, "C-p").cmdline, "/foo");
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, "C-p").cmdline, "/fizz");
+        assert_eq!(key(&mut v, &mut t, &mut c, &mut a, "C-p").cmdline, "/bar");
     }
 
     #[test]
