@@ -1259,6 +1259,14 @@ pub fn run(launch: Launch) {
                 }
                 left_press_after(weak.clone());
             }
+            if let WindowEvent::MouseInput {
+                state: slint::winit_030::winit::event::ElementState::Released,
+                button: slint::winit_030::winit::event::MouseButton::Left,
+                ..
+            } = ev
+            {
+                left_release_after(weak.clone());
+            }
             if matches!(ev, WindowEvent::Focused(true))
                 || matches!(ev, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
             {
@@ -1597,6 +1605,19 @@ fn left_press_after(weak: slint::Weak<AppWindow>) {
     });
 }
 
+/// A left release: counted in AppState.left-release once Slint has handled it, so a click
+/// that sent the keyboard somewhere (a server opened: its message box) has done so before
+/// the island pressed in is selected (AppState.island-press). Not at the press: the island
+/// would light until the release, and then the one the click went to.
+fn left_release_after(weak: slint::Weak<AppWindow>) {
+    Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            let s = st(&ui);
+            s.set_left_release(s.get_left_release().wrapping_add(1));
+        }
+    });
+}
+
 /// A right press: counted in AppState.right-press once Slint has handled it, so what is under
 /// the pointer and opened a menu of its own has done so (a message then leaves it be).
 fn right_press_after(weak: slint::Weak<AppWindow>) {
@@ -1646,6 +1667,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             let position = at();
             w.dispatch_event(WindowEvent::PointerMoved { position });
             w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+            left_release_after(ui.as_weak());
         }
         "click" | "rclick" => {
             let position = at();
@@ -1660,6 +1682,9 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             }
             w.dispatch_event(WindowEvent::PointerPressed { position, button });
             w.dispatch_event(WindowEvent::PointerReleased { position, button });
+            if k == "click" {
+                left_release_after(ui.as_weak());
+            }
         }
         // `wheel:dy` in the middle of the window, `wheel:dy@x,y` at a place
         "wheel" => {

@@ -944,9 +944,9 @@ export global AppState {
         self.pane-tick += 1;
     }
     // A left press selects the island it lands in, whatever in it took the press (a row, a
-    // button): each island asks with its place in the window when left-press counts one.
+    // button): each island asks with its place in the window when left-release counts one.
     // Not over a dialog or menu, nor when the click already sent the keyboard on (a chat
-    // opened: its message box; the release can come before this). A search field the press
+    // opened: its message box). A search field the press
     // put the keyboard in keeps it.
     // press-x / press-y: where it was; field-seen, press-tick: field-tick and pane-tick then
     // (set before Slint handles the press, src/lib.rs).
@@ -1047,6 +1047,8 @@ export global AppState {
     in-out property <int> right-press;
     // the same for a left press: a message's text takes it (to select), the row is picked from here
     in-out property <int> left-press;
+    // a left release, the same way: the island pressed in is selected from here
+    in-out property <int> left-release;
     callback ctx-menu-pick(string);
     in-out property <UserProfile> user;
     in-out property <length> user-menu-x;

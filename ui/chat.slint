@@ -1740,7 +1740,7 @@ export component MembersPanel inherits Glass {
     }
     scope := FocusScope {
         // a left press in it selects it (AppState.island-press)
-        property <int> lp: AppState.left-press;
+        property <int> lp: AppState.left-release;
         changed lp => { AppState.island-press("members", self.absolute-position, self.width, self.height); }
         key-pressed(e) => {
             // a dialog or menu over the app: Esc is for it (the window's keys close it)
@@ -2152,7 +2152,7 @@ export component ChatPanel inherits Rectangle {
     }
     // a left press on the message box (and what's round it, below the messages) selects it, as
     // on any island (AppState.island-press): the box may have had the keyboard already
-    property <int> lp: AppState.left-press;
+    property <int> lp: AppState.left-release;
     changed lp => {
         AppState.island-press("composer", { x: self.absolute-position.x, y: self.absolute-position.y + root.box-top }, self.width, self.height - root.box-top);
     }
@@ -2275,7 +2275,7 @@ export component ChatPanel inherits Rectangle {
         // the search, Enter presses, / searches, j back to the timeline
         head := FocusScope {
             // a left press in it selects it (AppState.island-press)
-            property <int> lp: AppState.left-press;
+            property <int> lp: AppState.left-release;
             changed lp => { AppState.island-press("header", self.absolute-position, self.width, self.height); }
             height: 54px;
             property <int> tick: AppState.pane-tick;
@@ -2475,7 +2475,7 @@ export component ChatPanel inherits Rectangle {
             clip: true;
             timeline := FocusScope {
                 // a left press in it selects it (AppState.island-press)
-                property <int> lp: AppState.left-press;
+                property <int> lp: AppState.left-release;
                 changed lp => { AppState.island-press("timeline", self.absolute-position, self.width, self.height); }
                 focus-changed-event => {
                     // a selection made from the keyboard ends with the timeline's focus
