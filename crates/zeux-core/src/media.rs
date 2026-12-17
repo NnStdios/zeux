@@ -215,12 +215,29 @@ impl Animation {
     }
 }
 
+/// A frame made smaller (its longer side at most `side`).
+fn shrink(p: Picture, side: u32) -> Picture {
+    if p.width.max(p.height) <= side {
+        return p;
+    }
+    match image::RgbaImage::from_raw(p.width, p.height, p.rgba.as_ref().clone()) {
+        Some(img) => Picture::from(fit(DynamicImage::ImageRgba8(img), side)),
+        None => p,
+    }
+}
+
 /// How much one animation's frames may take, decoded.
 const ANIMATION_BUDGET: usize = 24 << 20;
 
 /// A GIF's or an animated WebP's frames, scaled to `max_side`; `None` if it isn't animated.
-/// Frames are dropped evenly (each kept one showing longer) to stay within a memory budget.
+/// To stay within a memory budget the frames get smaller first (down to a third of
+/// `max_side`), and only then are frames dropped evenly (each kept one showing longer): a
+/// long animation plays smoothly a little softer, not sharp and choppy.
 pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
+    decode_animation_within(bytes, max_side, ANIMATION_BUDGET)
+}
+
+fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Option<Animation> {
     use image::AnimationDecoder;
     let frames: Box<dyn Iterator<Item = image::ImageResult<image::Frame>>> = match sniff(bytes)? {
         "image/gif" => Box::new(image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames()),
@@ -236,6 +253,9 @@ pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
     let mut kept: Vec<Picture> = Vec::new();
     let mut delays: Vec<u32> = Vec::new();
     let mut bytes_used = 0usize;
+    // the side frames are scaled to, and how small it may get before frames are dropped
+    let mut side = max_side;
+    let mut floor = (max_side / 3).max(96.min(max_side));
     // keep every `step`-th frame; doubled whenever the frames kept so far are over the budget
     let mut step = 1usize;
     for (i, f) in frames.take(1000).enumerate() {
@@ -252,10 +272,22 @@ pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
             continue;
         }
         delays.push(ms);
-        let p = Picture::from(fit(DynamicImage::ImageRgba8(f.into_buffer()), max_side));
+        let p = Picture::from(fit(DynamicImage::ImageRgba8(f.into_buffer()), side));
         bytes_used += p.rgba.len();
         kept.push(p);
-        while bytes_used > ANIMATION_BUDGET && kept.len() > 2 {
+        while bytes_used > budget && kept.len() > 2 {
+            // smaller frames while that's allowed (max_side 0, as they are: from their own size)
+            let now = if side == 0 { kept[0].width.max(kept[0].height) } else { side };
+            if max_side == 0 && floor == 0 {
+                floor = (now / 3).max(96.min(now));
+            }
+            let smaller = now * 3 / 4;
+            if smaller >= floor && smaller > 0 {
+                side = smaller;
+                kept = kept.into_iter().map(|p| shrink(p, side)).collect();
+                bytes_used = kept.iter().map(|p| p.rgba.len()).sum();
+                continue;
+            }
             // drop every other frame kept so far
             let mut j = 0;
             kept.retain(|_| {
@@ -384,6 +416,29 @@ mod tests {
         assert_eq!(a.delays, vec![80; 6]);
         assert_eq!(a.ticks(), (80, vec![0, 1, 2, 3, 4, 5]));
         assert!(decode_animation(&png(4, 4), 20).is_none());
+    }
+
+    #[test]
+    fn a_long_animation_gets_smaller_before_it_drops_frames() {
+        use image::codecs::gif::{GifEncoder, Repeat};
+        let mut out = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut out);
+            enc.set_repeat(Repeat::Infinite).unwrap();
+            for k in 0..8u8 {
+                let img = image::RgbaImage::from_fn(300, 300, |x, _| image::Rgba([k * 30, x as u8, 0, 255]));
+                enc.encode_frame(image::Frame::from_parts(img, 0, 0, image::Delay::from_numer_denom_ms(50, 1))).unwrap();
+            }
+        }
+        // 8 frames of 300 px are 2.9 MB: 1.5 MB fits them all, smaller
+        let a = decode_animation_within(&out, 300, 1_500_000).unwrap();
+        assert_eq!(a.frames.len(), 8);
+        let w = a.frames[0].width;
+        assert!((100..300).contains(&w) && a.frames.iter().all(|f| f.width == w), "{w}");
+        // too little even at the smallest allowed (a third of 300): frames go, the time stays
+        let b = decode_animation_within(&out, 300, 200_000).unwrap();
+        assert!(b.frames.len() < 8 && b.frames[0].width >= 100, "{} {}", b.frames.len(), b.frames[0].width);
+        assert_eq!(b.delays.iter().sum::<u32>(), 400);
     }
 
     #[test]
