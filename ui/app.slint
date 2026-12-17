@@ -40,10 +40,12 @@ export component AppWindow inherits Window {
     forward-focus: keys;
 
     property <bool> home: AppState.active-kind == "home";
-    // the keyboard went to another pane, or another chat opened: what it's on flashes
+    // the keyboard went to another pane, or another chat or server opened: what it's on flashes
     // (AppState.pane-fresh, for a moment)
     property <string> pane-now: AppState.pane;
     property <int> chat-now: AppState.chat-tick;
+    // another server opened: its row in the same place as the last one's still flashes
+    property <string> server-now: AppState.active-workspace + "/" + AppState.active-server;
     function freshen() {
         AppState.pane-fresh = true;
         AppState.flash-at = animation-tick();
@@ -64,6 +66,7 @@ export component AppWindow inherits Window {
     }
     changed pane-now => { self.freshen(); }
     changed chat-now => { self.freshen(); }
+    changed server-now => { self.freshen(); }
     fresh-end := Timer {
         interval: 150ms;
         running: false;
