@@ -1129,8 +1129,6 @@ export global AppState {
     callback paste-image() -> bool;
     // a link: open it in the browser
     callback open-link(string);
-    // milliseconds, ticking while an animated picture is on screen
-    in-out property <int> anim-ms;
     callback save-image();
     callback copy-image();
     // the viewer's picture: a link to its message (an attachment has one, a profile picture not)

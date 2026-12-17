@@ -2073,7 +2073,6 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         }
         app.messages.set_row_data(i, m);
     }
-    animate(app, ui);
 }
 
 /// Fills in the pictures a list of messages has by now (a cached chat shown again).
@@ -2089,33 +2088,6 @@ pub fn fill_pictures(v: &mut [Message]) {
                 m.frame_ms = *ms;
             }
         }
-    });
-}
-
-thread_local! {
-    static ANIM: (Timer, std::cell::Cell<Option<std::time::Instant>>) = (Timer::default(), std::cell::Cell::new(None));
-}
-
-/// Runs the clock animated pictures play by while the chat on screen has one.
-pub fn animate(app: &App, ui: &AppWindow) {
-    let any = app.messages.iter().any(|m| m.frames.row_count() > 1);
-    let weak = ui.as_weak();
-    ANIM.with(|(t, start)| {
-        if !any {
-            t.stop();
-            return;
-        }
-        if t.running() {
-            return;
-        }
-        let t0 = start.get().unwrap_or_else(std::time::Instant::now);
-        start.set(Some(t0));
-        t.start(TimerMode::Repeated, Duration::from_millis(33), move || {
-            if let Some(ui) = weak.upgrade() {
-                let ms = (t0.elapsed().as_millis() % (i32::MAX as u128)) as i32;
-                st(&ui).set_anim_ms(ms);
-            }
-        });
     });
 }
 
@@ -2843,7 +2815,6 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
             let s = st(ui);
             s.set_follow_tick(s.get_follow_tick() + 1);
         }
-        animate(app, ui);
         return;
     }
     // some rows gone (a message deleted, an echo replaced), the rest in the same order and
@@ -2881,7 +2852,6 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
                 app.messages.set_row_data(i, m.clone());
             }
         }
-        animate(app, ui);
         return;
     }
     set_messages(app, ui, msgs);

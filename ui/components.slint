@@ -1439,7 +1439,7 @@ export component Skeleton inherits Rectangle {
     clip: true;
     Rectangle {
         width: 40%;
-        x: (mod(Theme.clock / 1ms, 1400) / 1400) * (parent.width * 1.6) - parent.width * 0.4;
+        x: (mod(Theme.pulse / 1ms, 1400) / 1400) * (parent.width * 1.6) - parent.width * 0.4;
         background: @linear-gradient(90deg, transparent 0%, Theme.text.with-alpha(0.07) 50%, transparent 100%);
     }
 }
