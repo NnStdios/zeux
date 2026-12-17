@@ -1240,10 +1240,17 @@ export component EmojiPicker inherits Glass {
     // the keyboard's cell (its place in that list, or in the results) and the group it's in
     property <int> cur: 0;
     property <int> ci: 0;
+    // a group clicked during a search: shown once the search is cleared
+    property <int> jump-to: -1;
     changed query => {
         root.cur = 0;
         root.ci = 0;
         efl.content-y = 0;
+        if (root.all && root.jump-to >= 0) {
+            root.jump(root.jump-to);
+            grid.focus();
+        }
+        root.jump-to = -1;
     }
     // where group `g` starts in the list (the groups before it: their names and rows)
     pure function cat-y(g: int) -> length {
@@ -1358,136 +1365,58 @@ export component EmojiPicker inherits Glass {
         root.scroll-to(root.cat-y(to));
     }
     init => { search.grab(); }
-    HorizontalLayout {
+    VerticalLayout {
         padding: 12px;
-        spacing: 8px;
-        // the groups: a click (or Tab / Shift+Tab) jumps to one; the one in view is lit
-        if root.all: VerticalLayout {
-            width: 34px;
-            spacing: 2px;
-            alignment: start;
-            for c[g] in root.cats: Rectangle {
-                property <length> view: -efl.content-y + 4px;
-                property <bool> seen: root.cat-y(g) <= self.view && (g == root.cats.length - 1 || root.cat-y(g + 1) > self.view);
-                height: 34px;
-                border-radius: Theme.r-sm;
-                background: self.seen ? Theme.accent.with-alpha(0.18) : (cta.has-hover ? Theme.hover : transparent);
-                Text {
-                    text: c.icon;
-                    font-family: Theme.emoji-family;
-                    font-size: 17px;
+        spacing: 10px;
+        search := SearchField {
+            placeholder: root.react-to >= 0 ? "React with…" : "Find the perfect emoji";
+            text <=> root.query;
+            arrows-out: true;
+            accepted(t) => {
+                if (root.query != "" || grid.has-focus || root.cur > 0) {
+                    root.pick(root.current());
                 }
-                cta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.jump(g); }
+            }
+            escape => { root.close(); }
+            // Down goes into the grid, Tab / Shift+Tab to the next / previous group
+            arrow(k) => {
+                if (k == "down") {
+                    grid.focus();
+                } else if (k == "tab") {
+                    if (root.all) {
+                        root.jump(root.ci + 1);
+                    } else {
+                        grid.focus();
+                    }
+                } else if (k == "backtab") {
+                    root.jump(root.ci - 1);
                 }
             }
         }
-        VerticalLayout {
-            spacing: 10px;
-            search := SearchField {
-                placeholder: root.react-to >= 0 ? "React with…" : "Find the perfect emoji";
-                text <=> root.query;
-                arrows-out: true;
-                accepted(t) => {
-                    if (root.query != "" || grid.has-focus || root.cur > 0) {
-                        root.pick(root.current());
-                    }
-                }
-                escape => { root.close(); }
-                // Down goes into the grid, Tab / Shift+Tab to the next / previous group
-                arrow(k) => {
-                    if (k == "down") {
-                        grid.focus();
-                    } else if (k == "tab") {
-                        if (root.all) {
-                            root.jump(root.ci + 1);
-                        } else {
-                            grid.focus();
-                        }
-                    } else if (k == "backtab") {
-                        root.jump(root.ci - 1);
-                    }
-                }
-            }
-            if root.all && root.recent.length > 0: VerticalLayout {
-                spacing: 4px;
-                SectionLabel { text: root.react-to >= 0 ? "YOUR REACTIONS" : "RECENT"; }
-                HorizontalLayout {
-                    spacing: 2px;
-                    alignment: start;
-                    for e in root.recent: Rectangle {
-                        width: 38px;
-                        height: 36px;
-                        border-radius: Theme.r-sm;
-                        background: rta.has-hover ? Theme.hover-strong : transparent;
-                        Text {
-                            text: e;
-                            font-family: Theme.emoji-family;
-                            font-size: 22px;
-                        }
-                        rta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.pick(e); }
-                        }
-                    }
-                }
-            }
-            if !root.all: SectionLabel {
-                text: root.found.length > 0 ? "RESULTS" : "NO EMOJI CALLED \"" + root.query.to-uppercase() + "\"";
-            }
-            // the grid: arrows and h j k l move, Enter or Space picks, Tab / Shift+Tab jump to
-            // the next / previous group, Up from the top row (or / and i with vim) goes back to
-            // the search; another letter typed (vim off) goes to the search
-            grid := FocusScope {
-                vertical-stretch: 1;
+        HorizontalLayout {
+            spacing: 8px;
+            vertical-stretch: 1;
+            // the groups, under the search (which keeps its place while typing): a click, or
+            // Tab / Shift+Tab, jumps to one; the one in view is lit. From the grid's first
+            // column h (or Left) comes here: j / k pick a group, l, Right or Enter go back.
+            side := FocusScope {
+                width: 34px;
                 key-pressed(e) => {
-                    // Ctrl+h / j / k / l move as h j k l do (the window leaves them to the picker)
-                    let ctrl-move = e.modifiers.control && !e.modifiers.alt && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l");
-                    if ((e.modifiers.control || e.modifiers.alt) && !ctrl-move) {
+                    if (e.modifiers.control || e.modifiers.alt) {
                         return reject;
                     }
-                    let vim = AppState.vim-enabled;
                     if (e.text == Key.Escape) {
                         root.close();
+                    } else if (e.text == Key.DownArrow || e.text == "j" || (e.text == Key.Tab && !e.modifiers.shift)) {
+                        root.jump(root.ci + 1);
+                    } else if (e.text == Key.UpArrow || e.text == "k" || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+                        root.jump(root.ci - 1);
+                    } else if (e.text == Key.RightArrow || e.text == "l" || e.text == Key.Return || e.text == " ") {
+                        grid.focus();
                     } else if (e.text == Key.LeftArrow || e.text == "h") {
-                        root.step(-1);
-                    } else if (e.text == Key.RightArrow || e.text == "l") {
-                        root.step(1);
-                    } else if (e.text == Key.DownArrow || e.text == "j") {
-                        root.down();
-                    } else if (e.text == Key.UpArrow || e.text == "k") {
-                        if (!root.up()) {
-                            search.grab();
-                        }
-                    } else if (e.text == Key.Return || e.text == " ") {
-                        root.pick(root.current());
-                    } else if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
-                        // in search results there are no groups: back one result, from the
-                        // first one back to the search
-                        if (root.all) {
-                            root.jump(root.ci - 1);
-                        } else if (root.cur == 0) {
-                            search.grab();
-                        } else {
-                            root.step(-1);
-                        }
-                    } else if (e.text == Key.Tab) {
-                        if (root.all) {
-                            root.jump(root.ci + 1);
-                        } else {
-                            root.step(1);
-                        }
-                    } else if (vim && e.text == "g") {
-                        root.step(-root.cur);
-                    } else if (vim && e.text == "G") {
-                        root.step(999999);
-                    } else if (vim && (e.text == "/" || e.text == "i")) {
+                    } else if (AppState.vim-enabled && (e.text == "/" || e.text == "i")) {
                         search.grab();
-                    } else if (!vim && e.text == Key.Backspace) {
-                        root.query = "";
-                        search.grab();
-                    } else if (!vim && AppState.typed-char(e.text)) {
+                    } else if (!AppState.vim-enabled && AppState.typed-char(e.text)) {
                         root.query += e.text;
                         search.grab();
                     } else {
@@ -1495,46 +1424,177 @@ export component EmojiPicker inherits Glass {
                     }
                     return accept;
                 }
-                efl := SoftScroll {
-                    width: parent.width;
-                    height: parent.height;
-                    content-height: root.all
-                        ? (root.cats.length > 0 ? root.cat-y(root.cats.length - 1) + root.head + ceil(root.cats[root.cats.length - 1].emojis.length / root.cols) * root.cell : 0px)
-                        : ceil(root.found.length / root.cols) * root.cell;
-                    // every group, each under its name; only the ones near the view have cells
-                    if root.all: Rectangle {
-                        for c[g] in root.cats: Rectangle {
-                            x: 0;
-                            y: root.cat-y(g);
-                            width: root.cols * root.cell;
-                            height: root.head + ceil(c.emojis.length / root.cols) * root.cell;
-                            property <bool> near: self.y < -efl.content-y + efl.height + 300px && self.y + self.height > -efl.content-y - 300px;
-                            SectionLabel {
-                                x: 2px;
-                                y: 8px;
-                                text: c.name;
-                            }
-                            if self.near: Rectangle {
-                                y: root.head;
-                                for e[j] in c.emojis: EmojiCell {
-                                    x: mod(j, root.cols) * root.cell;
-                                    y: floor(j / root.cols) * root.cell;
-                                    emoji: e;
-                                    at: g == root.ci && c.start + j == root.cur && grid.has-focus;
-                                    grid-focused: grid.has-focus;
-                                    pick => { root.pick(e); }
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for c[g] in root.cats: Rectangle {
+                        property <length> view: -efl.content-y + 4px;
+                        property <bool> seen: root.all && root.cat-y(g) <= self.view && (g == root.cats.length - 1 || root.cat-y(g + 1) > self.view);
+                        property <bool> at: side.has-focus && g == root.ci;
+                        height: 34px;
+                        border-radius: Theme.r-sm;
+                        background: self.at ? Theme.accent.with-alpha(0.22) : self.seen ? Theme.accent.with-alpha(0.18) : (cta.has-hover ? Theme.hover : transparent);
+                        border-width: self.at ? 1px : 0px;
+                        border-color: Theme.accent.with-alpha(0.7);
+                        opacity: root.all ? 1 : 0.55;
+                        Text {
+                            text: c.icon;
+                            font-family: Theme.emoji-family;
+                            font-size: 17px;
+                        }
+                        cta := TouchArea {
+                            mouse-cursor: pointer;
+                            // during a search: back to every group, at this one
+                            clicked => {
+                                if (root.all) {
+                                    root.jump(g);
+                                } else {
+                                    root.jump-to = g;
+                                    root.query = "";
                                 }
                             }
                         }
                     }
-                    if !root.all: Rectangle {
-                        for e[i] in root.found: EmojiCell {
-                            x: mod(i, root.cols) * root.cell;
-                            y: floor(i / root.cols) * root.cell;
-                            emoji: e;
-                            at: i == root.cur;
-                            grid-focused: grid.has-focus;
-                            pick => { root.pick(e); }
+                }
+            }
+            VerticalLayout {
+                spacing: 10px;
+                if root.all && root.recent.length > 0: VerticalLayout {
+                    spacing: 4px;
+                    SectionLabel { text: root.react-to >= 0 ? "YOUR REACTIONS" : "RECENT"; }
+                    HorizontalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        for e in root.recent: Rectangle {
+                            width: 38px;
+                            height: 36px;
+                            border-radius: Theme.r-sm;
+                            background: rta.has-hover ? Theme.hover-strong : transparent;
+                            Text {
+                                text: e;
+                                font-family: Theme.emoji-family;
+                                font-size: 22px;
+                            }
+                            rta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.pick(e); }
+                            }
+                        }
+                    }
+                }
+                if !root.all: SectionLabel {
+                    text: root.found.length > 0 ? "RESULTS" : "NO EMOJI CALLED \"" + root.query.to-uppercase() + "\"";
+                }
+                // the grid: arrows and h j k l move, Enter or Space picks, Tab / Shift+Tab jump to
+                // the next / previous group, Up from the top row (or / and i with vim) goes back to
+                // the search; another letter typed (vim off) goes to the search
+                grid := FocusScope {
+                    vertical-stretch: 1;
+                    key-pressed(e) => {
+                        // Ctrl+h / j / k / l move as h j k l do (the window leaves them to the picker)
+                        let ctrl-move = e.modifiers.control && !e.modifiers.alt && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l");
+                        if ((e.modifiers.control || e.modifiers.alt) && !ctrl-move) {
+                            return reject;
+                        }
+                        let vim = AppState.vim-enabled;
+                        if (e.text == Key.Escape) {
+                            root.close();
+                        } else if (e.text == Key.LeftArrow || e.text == "h") {
+                            // along the row; from its first column to the groups
+                            if (mod(root.cur - root.g-start(root.ci), root.cols) == 0) {
+                                if (root.all) {
+                                    side.focus();
+                                }
+                            } else {
+                                root.step(-1);
+                            }
+                        } else if (e.text == Key.RightArrow || e.text == "l") {
+                            let j = root.cur - root.g-start(root.ci);
+                            if (mod(j, root.cols) < root.cols - 1 && j + 1 < root.g-len(root.ci)) {
+                                root.step(1);
+                            }
+                        } else if (e.text == Key.DownArrow || e.text == "j") {
+                            root.down();
+                        } else if (e.text == Key.UpArrow || e.text == "k") {
+                            if (!root.up()) {
+                                search.grab();
+                            }
+                        } else if (e.text == Key.Return || e.text == " ") {
+                            root.pick(root.current());
+                        } else if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+                            // in search results there are no groups: back one result, from the
+                            // first one back to the search
+                            if (root.all) {
+                                root.jump(root.ci - 1);
+                            } else if (root.cur == 0) {
+                                search.grab();
+                            } else {
+                                root.step(-1);
+                            }
+                        } else if (e.text == Key.Tab) {
+                            if (root.all) {
+                                root.jump(root.ci + 1);
+                            } else {
+                                root.step(1);
+                            }
+                        } else if (vim && e.text == "g") {
+                            root.step(-root.cur);
+                        } else if (vim && e.text == "G") {
+                            root.step(999999);
+                        } else if (vim && (e.text == "/" || e.text == "i")) {
+                            search.grab();
+                        } else if (!vim && e.text == Key.Backspace) {
+                            root.query = "";
+                            search.grab();
+                        } else if (!vim && AppState.typed-char(e.text)) {
+                            root.query += e.text;
+                            search.grab();
+                        } else {
+                            return reject;
+                        }
+                        return accept;
+                    }
+                    efl := SoftScroll {
+                        width: parent.width;
+                        height: parent.height;
+                        content-height: root.all
+                            ? (root.cats.length > 0 ? root.cat-y(root.cats.length - 1) + root.head + ceil(root.cats[root.cats.length - 1].emojis.length / root.cols) * root.cell : 0px)
+                            : ceil(root.found.length / root.cols) * root.cell;
+                        // every group, each under its name; only the ones near the view have cells
+                        if root.all: Rectangle {
+                            for c[g] in root.cats: Rectangle {
+                                x: 0;
+                                y: root.cat-y(g);
+                                width: root.cols * root.cell;
+                                height: root.head + ceil(c.emojis.length / root.cols) * root.cell;
+                                property <bool> near: self.y < -efl.content-y + efl.height + 300px && self.y + self.height > -efl.content-y - 300px;
+                                SectionLabel {
+                                    x: 2px;
+                                    y: 8px;
+                                    text: c.name;
+                                }
+                                if self.near: Rectangle {
+                                    y: root.head;
+                                    for e[j] in c.emojis: EmojiCell {
+                                        x: mod(j, root.cols) * root.cell;
+                                        y: floor(j / root.cols) * root.cell;
+                                        emoji: e;
+                                        at: g == root.ci && c.start + j == root.cur && grid.has-focus;
+                                        grid-focused: grid.has-focus;
+                                        pick => { root.pick(e); }
+                                    }
+                                }
+                            }
+                        }
+                        if !root.all: Rectangle {
+                            for e[i] in root.found: EmojiCell {
+                                x: mod(i, root.cols) * root.cell;
+                                y: floor(i / root.cols) * root.cell;
+                                emoji: e;
+                                at: i == root.cur;
+                                grid-focused: grid.has-focus;
+                                pick => { root.pick(e); }
+                            }
                         }
                     }
                 }
