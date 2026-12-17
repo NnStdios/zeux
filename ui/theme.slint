@@ -255,13 +255,12 @@ export global Theme {
     in-out property <bool> animations: true;
     // what gets selected (an island, a message the chat goes to) lights up for a moment
     in-out property <bool> flash-select: true;
-    // the flash: its fill's and outline's opacity at full (0..1), the outline's width, how long
-    // it stays at full and how long it then takes to fade (ms)
-    in-out property <float> flash-fill: 0.38;
-    in-out property <float> flash-edge: 0.9;
-    in-out property <length> flash-line: 2px;
-    in-out property <float> flash-hold: 200;
-    in-out property <float> flash-fade: 640;
+    // the flash: its fill's and outline's opacity at full (0..1), how long it stays at full and
+    // how long it then takes to fade (ms)
+    in-out property <float> flash-fill: 0.5;
+    in-out property <float> flash-edge: 1;
+    in-out property <float> flash-hold: 150;
+    in-out property <float> flash-fade: 250;
     out property <duration> anim: animations ? 160ms : 0ms;
     out property <duration> anim-slow: animations ? 280ms : 0ms;
 

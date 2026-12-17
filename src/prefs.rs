@@ -157,10 +157,9 @@ pub struct ThemePrefs {
     pub animations: Option<bool>,
     /// What gets selected (an island, a message the chat goes to) flashes
     pub flash_select: Option<bool>,
-    /// The flash's fill and outline opacity (0..1), outline width (px), hold and fade (ms)
+    /// The flash's fill and outline opacity (0..1), hold and fade (ms)
     pub flash_fill: Option<f32>,
     pub flash_edge: Option<f32>,
-    pub flash_line: Option<f32>,
     pub flash_hold: Option<f32>,
     pub flash_fade: Option<f32>,
     /// Looping animations stop while another window has the focus
@@ -526,7 +525,6 @@ impl Prefs {
             for (k, x) in [
                 ("theme.flash_fill", t.flash_fill),
                 ("theme.flash_edge", t.flash_edge),
-                ("theme.flash_line", t.flash_line),
                 ("theme.flash_hold", t.flash_hold),
                 ("theme.flash_fade", t.flash_fade),
             ] {
@@ -800,7 +798,6 @@ impl Prefs {
                 "theme.flash_select" => t.flash_select = Some(b),
                 "theme.flash_fill" => t.flash_fill = f,
                 "theme.flash_edge" => t.flash_edge = f,
-                "theme.flash_line" => t.flash_line = f,
                 "theme.flash_hold" => t.flash_hold = f,
                 "theme.flash_fade" => t.flash_fade = f,
                 k if k.starts_with("macro.") => {

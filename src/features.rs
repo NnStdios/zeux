@@ -1841,7 +1841,6 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.flash_select = Some(t.get_flash_select());
     th.flash_fill = Some(t.get_flash_fill());
     th.flash_edge = Some(t.get_flash_edge());
-    th.flash_line = Some(t.get_flash_line());
     th.flash_hold = Some(t.get_flash_hold());
     th.flash_fade = Some(t.get_flash_fade());
     th.translucent = Some(t.get_translucent());
@@ -2108,9 +2107,6 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.flash_edge {
             t.set_flash_edge(v.clamp(0.0, 1.0));
-        }
-        if let Some(v) = th.flash_line {
-            t.set_flash_line(v.clamp(0.0, 20.0));
         }
         if let Some(v) = th.flash_hold {
             t.set_flash_hold(v.clamp(0.0, 5000.0));
