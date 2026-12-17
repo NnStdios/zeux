@@ -400,10 +400,17 @@ component MessageRow inherits Rectangle {
                                 width: mdt.width;
                                 height: mdt.height;
                                 text: AppState.vis-ghost;
-                                default-color: transparent;
+                                // not quite transparent: a text in a transparent colour isn't drawn at all, its
+                                // selection neither
+                                default-color: #00000001;
                                 default-font-size: Theme.fs-md;
                                 selection-background-color: Theme.selection(Theme.accent);
                                 selection-foreground-color: transparent;
+                                // a copy can be kept for another span (the list changed): set again then
+                                property <int> s0: sp.start;
+                                property <int> s1: sp.end;
+                                changed s0 => { self.set-selection-offsets(self.s0, self.s1); }
+                                changed s1 => { self.set-selection-offsets(self.s0, self.s1); }
                                 init => { self.set-selection-offsets(sp.start, sp.end); }
                             }
                         }
@@ -441,10 +448,17 @@ component MessageRow inherits Rectangle {
                                     width: qt.width;
                                     height: qt.height;
                                     text: AppState.vis-ghost;
-                                    default-color: transparent;
+                                    // not quite transparent: a text in a transparent colour isn't drawn at all, its
+                                    // selection neither
+                                    default-color: #00000001;
                                     default-font-size: Theme.fs-md;
                                     selection-background-color: Theme.selection(Theme.accent);
                                     selection-foreground-color: transparent;
+                                    // a copy can be kept for another span (the list changed): set again then
+                                    property <int> s0: sp.start;
+                                    property <int> s1: sp.end;
+                                    changed s0 => { self.set-selection-offsets(self.s0, self.s1); }
+                                    changed s1 => { self.set-selection-offsets(self.s0, self.s1); }
                                     init => { self.set-selection-offsets(sp.start, sp.end); }
                                 }
                             }
