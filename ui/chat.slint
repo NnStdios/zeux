@@ -1636,10 +1636,10 @@ export component GifPicker inherits Glass {
                 height: 98px;
                 border-radius: Theme.r-md;
                 clip: true;
-                background: @linear-gradient(((Theme.live ? animation-tick() : 0ms) / 25ms) * 1deg + i * 40deg, g.c1 0%, g.c2 55%, g.c3 100%);
+                background: @linear-gradient((Theme.clock / 25ms) * 1deg + i * 40deg, g.c1 0%, g.c2 55%, g.c3 100%);
                 Rectangle {
-                    x: (sin((Theme.live ? animation-tick() : 0ms) / 2400ms * 360deg + i * 50deg) * 0.3 + 0.35) * parent.width;
-                    y: (cos((Theme.live ? animation-tick() : 0ms) / 3100ms * 360deg + i * 30deg) * 0.25 + 0.25) * parent.height;
+                    x: (sin(Theme.clock / 2400ms * 360deg + i * 50deg) * 0.3 + 0.35) * parent.width;
+                    y: (cos(Theme.clock / 3100ms * 360deg + i * 30deg) * 0.25 + 0.25) * parent.height;
                     width: 44px;
                     height: 44px;
                     border-radius: 22px;

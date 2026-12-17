@@ -380,8 +380,8 @@ export component EmojiPic inherits Rectangle {
     in property <string> url;
     in property <length> size: 20px;
     property <AvatarAnim> anim: AppState.avatar-anim(url, AppState.avatar-rev);
-    property <bool> moving: root.anim.frames.length > 1 && root.anim.ms > 0 && Theme.live;
-    property <int> frame: root.moving ? mod(floor((animation-tick() - Theme.live-at) / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
+    property <bool> moving: root.anim.frames.length > 1 && root.anim.ms > 0;
+    property <int> frame: root.moving ? mod(floor(Theme.clock / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
     width: size;
     height: size;
     Image {
@@ -404,10 +404,10 @@ export component Avatar inherits Rectangle {
     // the picture's address (AppState.avatar-of); initials until it's here
     in property <string> url: "";
     property <image> pic: url == "" ? @image-url("") : AppState.avatar-of(url, AppState.avatar-rev);
-    // a moving picture plays while the window is live
+    // a moving picture plays while the window is live and holds its frame while it isn't
     property <AvatarAnim> anim: AppState.avatar-anim(url, AppState.avatar-rev);
-    property <bool> moving: root.anim.frames.length > 1 && root.anim.ms > 0 && Theme.live;
-    property <int> frame: root.moving ? mod(floor((animation-tick() - Theme.live-at) / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
+    property <bool> moving: root.anim.frames.length > 1 && root.anim.ms > 0;
+    property <int> frame: root.moving ? mod(floor(Theme.clock / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
     width: size;
     height: size;
 
@@ -416,7 +416,7 @@ export component Avatar inherits Rectangle {
         border-radius: square ? Theme.r-md + 3px : (size + 6px) / 2;
         border-width: 2px;
         border-color: Theme.success;
-        opacity: 0.65 + 0.35 * sin((Theme.live ? animation-tick() : 0ms) / 900ms * 360deg);
+        opacity: 0.65 + 0.35 * sin(Theme.clock / 900ms * 360deg);
     }
     // a picture is the whole avatar: a see-through one shows nothing behind it
     Rectangle {
@@ -1439,7 +1439,7 @@ export component Skeleton inherits Rectangle {
     clip: true;
     Rectangle {
         width: 40%;
-        x: (mod((Theme.live ? animation-tick() : 0ms) / 1ms, 1400) / 1400) * (parent.width * 1.6) - parent.width * 0.4;
+        x: (mod(Theme.clock / 1ms, 1400) / 1400) * (parent.width * 1.6) - parent.width * 0.4;
         background: @linear-gradient(90deg, transparent 0%, Theme.text.with-alpha(0.07) 50%, transparent 100%);
     }
 }

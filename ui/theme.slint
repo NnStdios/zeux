@@ -35,9 +35,12 @@ export global Theme {
     in-out property <bool> focused: true;
     in-out property <bool> pause-unfocused: true;
     out property <bool> live: focused || !pause-unfocused;
-    // when it last became live (app.slint): a moving picture plays from its first frame then,
-    // the one it showed while still
+    // The looping animations' clock: it stops while Zeux isn't live and goes on from the same
+    // moment when it is again, so a moving picture freezes on the frame it was showing
+    // (app.slint keeps live-at and held)
     in-out property <duration> live-at;
+    in-out property <duration> held;
+    out property <duration> clock: live ? animation-tick() - live-at : held;
     // How much of the background color covers the blur in that mode (0 = clear glass).
     in-out property <float> window-alpha: 0.62;
     out property <color> base: translucent ? bg.with-alpha(window-alpha) : bg;
