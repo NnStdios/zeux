@@ -107,8 +107,18 @@ export component AppWindow inherits Window {
             }
         }
         // Ctrl+h/j/k/l move between panes from anywhere, before vim or a text box sees the key
-        // (not over a dialog or an emoji picker: they're for moving in it)
+        // (not over a dialog or an emoji picker: they're for moving in it). Without vim, Ctrl+K
+        // is the quick switcher (as in other chat apps); with vim it's `/` in a pane that has
+        // no search of its own.
         capture-key-pressed(e) => {
+            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !AppState.vim-enabled
+                && (e.text == "k" || e.text == "K") && !AppState.show-settings) {
+                AppState.show-switcher = !AppState.show-switcher;
+                if (AppState.show-switcher) {
+                    AppState.switcher-query("");
+                }
+                return accept;
+            }
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal && AppState.react-for < 0 && !AppState.show-emoji
                 && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l")) {
                 AppState.pane-move(e.text);
@@ -127,7 +137,8 @@ export component AppWindow inherits Window {
             return reject;
         }
         key-pressed(e) => {
-            if (e.modifiers.control && (e.text == "p" || e.text == "P")) {
+            // vim: `/` where nothing searches (the rail, the title bar)
+            if (e.text == "/" && !e.modifiers.control && !e.modifiers.alt && !root.modal) {
                 AppState.show-switcher = true;
                 AppState.switcher-query("");
                 return accept;

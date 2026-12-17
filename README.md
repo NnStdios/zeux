@@ -41,14 +41,14 @@ For faster iteration during development, use `cargo run --profile fastrel` (no L
 | Where | What |
 |---|---|
 | Rail on the left | **Home** and per-protocol workspaces (Matrix, Mumble, Discord) with badges. Below them are the active workspace's servers, and in Home the pinned favourites with a protocol mark. |
-| Title bar | Switching the **app profile** (Personal ↔ Work) changes the whole set of accounts. Search is there too (`Ctrl+P`). |
+| Title bar | Switching the **app profile** (Personal ↔ Work) changes the whole set of accounts. Search is there too (`Ctrl+K`, or `/` with vim). |
 | Channels | Clicking a text channel opens it (the first time with a skeleton "async" load, after that instantly from the cache). Clicking a voice channel puts you in voice. Categories collapse. |
 | Chat | Sending a message (Enter), reactions (click), quick-react and reply on hover, emoji picker, GIF picker (sends a GIF), images, embeds and Zeux Cloud files. |
 | Mumble | Channel tree, who is talking (animated), mute/deaf. |
 | Voice card | **Share** opens the screenshare picker, and **Go Live** starts a stream and a viewer with statistics. Clicking a **LIVE** user opens their stream. |
 | Settings | Accounts and profiles (adding accounts), **Appearance** (7 themes, accent, glass, translucent window and tint strength, radius, font size and the **font list**), voice and video, **shortcuts** (vim mode, smooth cursor), plugins (toggle and store), about (measures the time to first frame and shows memory live: private, like "Memory" in Task Manager, and the total in RAM). |
 
-Shortcuts: `Ctrl+P` (quick switcher), `Ctrl+,` (settings), `Esc` (closes a popup), `Shift+Enter` (new line), `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) (panes).
+Shortcuts: `Ctrl+K` (quick switcher; with vim, `/` in the rail or title bar), `Ctrl+,` (settings), `Esc` (closes a popup), `Shift+Enter` (new line), `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) (panes).
 
 ### Translucent window (Windows 11)
 The default theme **Frost** is a calm graphite, without strong gradients: radius 20, corner shape 2.5, glass 5 %, window tint 20 %, xray popovers without tint, font 16. The window background is translucent over the system Acrylic blur (as on macOS), and the panels are glass on top of it. **Settings → Appearance**: "Translucent window" and the "Window tint" slider (how much of the theme colour goes over the blur). It needs Windows 11 22H2 (build 22621) or newer. On older Windows and on Linux the window is opaque, in the theme colour. `ZEUX_OPAQUE=1` turns translucency off.

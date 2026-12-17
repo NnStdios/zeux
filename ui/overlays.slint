@@ -1,4 +1,4 @@
-// Zeux: Ctrl+P quick switcher, the add-account modal, profile cards, the image viewer, toasts.
+// Zeux: the quick switcher (Ctrl+K, or / with vim), the add-account modal, profile cards, the image viewer, toasts.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile, UserConnection } from "state.slint";
@@ -39,6 +39,15 @@ export component QuickSwitcher inherits Glass {
                 text <=> root.query;
                 edited(t) => { AppState.switcher-query(t); }
                 accepted => { AppState.switcher-pick(AppState.switcher-index); }
+                escape => { AppState.show-switcher = false; }
+                arrows-out: true;
+                arrow(a) => {
+                    if (a == "down" || a == "tab") {
+                        AppState.switcher-index = min(AppState.switcher-items.length - 1, AppState.switcher-index + 1);
+                    } else if (a == "up" || a == "backtab") {
+                        AppState.switcher-index = max(0, AppState.switcher-index - 1);
+                    }
+                }
             }
         }
         HorizontalLayout {

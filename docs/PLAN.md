@@ -31,7 +31,7 @@ One native client for Matrix, Mumble and Discord. It has to be faster and better
 | **Everything async** | The UI thread never waits on the network, the disk or decoding. Everything goes through a channel to the UI, and updates are merged into one per frame. |
 | **Cache-first** | Everything that was ever shown is kept in a local SQLite database, so it shows instantly when reopened. |
 | **Virtualisation** | The timeline, the member list and the room list render only the visible rows. 100 000 messages must not slow anything down. |
-| **Keyboard-first** | Everything can be done from the keyboard: `Ctrl+P` is the universal jump, `Ctrl+1..9` switches workspace. |
+| **Keyboard-first** | Everything can be done from the keyboard: `Ctrl+K` (with vim: `/`) is the universal jump, `Ctrl+1..9` switches workspace. |
 | **Everything is a theme** | No colour, radius or font is hard-coded in the components. Everything is read from `Theme` tokens. |
 
 ---
@@ -107,7 +107,7 @@ In the **Home** workspace every item (DM, mention, favourite) has a small protoc
 
 ```
 ┌───────────────────────────────────────────────────────────────────────────┐
-│ [Profile ▾]       [  Ctrl+P  Search everything…  ]     [🔔] [—] [▢] [✕] │ title bar
+│ [Profile ▾]       [  Ctrl+K  Search everything…  ]     [🔔] [—] [▢] [✕] │ title bar
 ├────┬──────────────────┬──────────────────────────────────┬────────────────┤
 │ 🏠 │ ▌Space header    │ # channel · topic        [👥][📌]│ Members        │
 │────│  as @account     │                                  │ ── Online ──   │
@@ -132,14 +132,14 @@ In the **Home** workspace every item (DM, mention, favourite) has a small protoc
 4. **Voice card:** ping, codec, "Share screen" and disconnect.
 5. **Stream viewer:** shows a screenshare with statistics (codec, FPS, bitrate, latency, encoder) and a list of viewers.
 6. **Emoji and GIF picker:** categories, search, recently used.
-7. **Quick switcher `Ctrl+P`:** fuzzy search across all channels of all protocols.
+7. **Quick switcher `Ctrl+K`** (with vim, `/` in the rail or the title bar)**:** fuzzy search across all channels of all protocols.
 8. **Settings:** accounts and profiles, appearance (themes, accent, glass, radius, font, density), plugins, voice and video (including screenshare quality), notifications, shortcuts, about (measures the start time).
 9. **Account switcher:** switching the app profile.
 
 ### Shortcuts (plan)
 | Shortcut | Action |
 |---|---|
-| `Ctrl+P` | Quick switcher |
+| `Ctrl+K` (vim: `/`) | Quick switcher |
 | `Ctrl+1..9` | Workspace (1 = Home) |
 | `Alt+↑/↓` | Previous/next channel |
 | `Alt+Shift+↑/↓` | Next unread |

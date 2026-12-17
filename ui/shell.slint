@@ -135,7 +135,7 @@ export component TitleBar inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                Kbd { text: "Ctrl P"; y: (parent.height - self.height) / 2; }
+                Kbd { text: AppState.vim-enabled ? "/" : "Ctrl K"; y: (parent.height - self.height) / 2; }
             }
             sta := TouchArea {
                 mouse-cursor: pointer;

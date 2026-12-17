@@ -920,7 +920,7 @@ pub fn store_plugins() -> Vec<Plugin> {
 
 pub fn keybinds() -> Vec<Keybind> {
     [
-        ("Quick switcher", "Ctrl P"),
+        ("Quick switcher (with vim: / in the rail or title bar)", "Ctrl K"),
         ("Workspace 1–9 (1 = Home)", "Ctrl 1…9"),
         ("Previous / next channel", "Alt ↑ / ↓"),
         ("Next unread channel", "Alt Shift ↓"),

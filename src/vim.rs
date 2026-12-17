@@ -4662,7 +4662,7 @@ mod tests {
         let o = v.key("hi", "\u{1b}", 2, 2, false, false, false);
         assert_eq!((o.mode, o.cursor), (Mode::Normal, 1));
         assert_eq!(v.key("hi", "d", 1, 1, true, false, false).effects, vec![Effect::Ui("half-down")]);
-        assert!(!v.key("hi", "p", 1, 1, true, false, false).handled); // Ctrl+P: switcher
+        assert!(!v.key("hi", "p", 1, 1, true, false, false).handled); // Ctrl+P: not vim's
         assert!(!v.key("hi", "\u{1b}", 1, 1, false, false, false).handled); // Esc: close popups
         v.key("hi", "w", 1, 1, true, false, false);
         assert_eq!(v.key("hi", "k", 1, 1, false, false, false).effects, vec![Effect::Ui("pane-k")]);
