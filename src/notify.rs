@@ -17,6 +17,10 @@ pub struct Note {
     /// for opening the chat from a click on the notification (not wired up yet)
     #[allow(dead_code)]
     pub room: String,
+    /// the picture's address: the person's for a DM, the server's icon for a mention
+    pub avatar: String,
+    /// that picture as a file, beside the text (set before it's shown, when it's here)
+    pub picture: Option<std::path::PathBuf>,
 }
 
 /// How the notifications read (Settings → Notifications).
@@ -48,6 +52,8 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 title: if text && !said.is_empty() && n > 1 { format!("{} ({n})", d.name) } else { d.name.clone() },
                 body: if text && !said.is_empty() { short(said, 300) } else { count },
                 room: d.room.clone(),
+                avatar: d.avatar.clone(),
+                picture: None,
             });
         }
     }
@@ -59,11 +65,50 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     title: format!("{} · {}", ch.name, s.name),
                     body: if ch.mentions == 1 { "You were mentioned".into() } else { format!("{} mentions", ch.mentions) },
                     room: ch.id.clone(),
+                    avatar: s.avatar.clone(),
+                    picture: None,
                 });
             }
         }
     }
     v
+}
+
+/// A picture as a round PNG for a notification, in Zeux's cache (one file per picture,
+/// written once): `None` if it can't be written.
+pub fn picture_file(key: &str, px: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) -> Option<std::path::PathBuf> {
+    let dir = crate::prefs::config_dir()?.join("cache").join("notify");
+    std::fs::create_dir_all(&dir).ok()?;
+    let h = key.bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ u64::from(b));
+    let path = dir.join(format!("{h:016x}.png"));
+    if path.exists() {
+        return Some(path);
+    }
+    let (w, h) = (px.width(), px.height());
+    let mut rgba = px.as_bytes().to_vec();
+    round(&mut rgba, w, h);
+    let tmp = path.with_extension("tmp");
+    let f = std::fs::File::create(&tmp).ok()?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().ok()?.write_image_data(&rgba).ok()?;
+    std::fs::rename(&tmp, &path).ok()?;
+    Some(path)
+}
+
+/// Cuts a picture to a circle (a soft edge a pixel wide), as Zeux shows profile pictures.
+fn round(rgba: &mut [u8], w: u32, h: u32) {
+    let r = w.min(h) as f32 / 2.0;
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    for y in 0..h {
+        for x in 0..w {
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let k = (r - d + 0.5).clamp(0.0, 1.0);
+            let a = &mut rgba[((y * w + x) * 4 + 3) as usize];
+            *a = (f32::from(*a) * k).round() as u8;
+        }
+    }
 }
 
 /// At most `max` characters of `t`, with … when cut.
@@ -86,6 +131,11 @@ pub fn show(notes: Vec<Note>) {
             #[cfg(all(unix, not(target_os = "macos")))]
             // the sound is the app's own (Settings → Notifications → Sound), not the desktop's
             x.icon("zeux").hint(notify_rust::Hint::Category("im.received".into())).hint(notify_rust::Hint::SuppressSound(true));
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if let Some(p) = n.picture.as_ref().and_then(|p| p.to_str()) {
+                // a file:// URI, as the notification spec asks
+                x.image_path(&format!("file://{p}"));
+            }
             if let Err(e) = x.show() {
                 eprintln!("zeux: couldn't show a notification: {e}");
                 return;

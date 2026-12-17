@@ -608,6 +608,16 @@ fn corner_coverage(x: f32, y: f32, side: f32, r: f32, power: f32) -> f32 {
     ((1.0 - norm) * r + 0.5).clamp(0.0, 1.0)
 }
 
+/// A notification's picture as a file, if it's here (a moving one: its still frame).
+fn note_picture(account: &str, url: &str) -> Option<std::path::PathBuf> {
+    let key = avatar_key(account, url);
+    if key.is_empty() {
+        return None;
+    }
+    let img = AVATARS.with(|a| a.try_borrow().ok().and_then(|a| a.pics.get(key.as_str()).cloned()))?;
+    crate::notify::picture_file(&key, &img.to_rgba8()?)
+}
+
 /// The picture for `key`, or an empty image (then it's fetched, once).
 pub fn avatar_of(key: &str) -> Image {
     if key.is_empty() {
@@ -1074,6 +1084,10 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
                 }
                 if st(ui).get_notify_popups() {
+                    let mut notes = notes;
+                    for n in notes.iter_mut() {
+                        n.picture = note_picture(&account, &n.avatar);
+                    }
                     crate::notify::show(notes);
                 }
                 with_net(|n| {
