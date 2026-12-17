@@ -769,7 +769,10 @@ fn fit(kind: MediaKind, w: u32, h: u32) -> (f32, f32) {
     }
     let (w, h) = (w as f32, h as f32);
     let s = (max_w / w).min(max_h / h).min(if kind == MediaKind::Sticker { 1.0 } else { 2.0 });
-    ((w * s).max(48.0), (h * s).max(48.0))
+    // in its own shape (the box crops to fill): a tiny one at least 48 px along its longer
+    // side, never a short side stretched to 48, which zoomed into a wide strip
+    let s = s.max(48.0 / w.max(h)).min((max_w / w).min(max_h / h));
+    (w * s, h * s)
 }
 
 thread_local! {
@@ -4094,6 +4097,17 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pictures_keep_their_shape() {
+        use super::{fit, MediaKind};
+        let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5;
+        // a wide strip: as wide as it goes, as low as its shape (not 48 px tall, zoomed in)
+        assert!(near(fit(MediaKind::Image, 1900, 60), (560.0, 560.0 * 60.0 / 1900.0)));
+        assert!(near(fit(MediaKind::Image, 1000, 800), (550.0, 440.0)));
+        // small ones: up to twice their size; a tiny one 48 px along its longer side
+        assert!(near(fit(MediaKind::Image, 100, 50), (200.0, 100.0)));
+        assert!(near(fit(MediaKind::Image, 16, 8), (48.0, 24.0)));
+    }
     #[test]
     fn previews_are_one_line() {
         use super::one_line;
