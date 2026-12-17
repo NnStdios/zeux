@@ -184,6 +184,9 @@ component ChannelRow inherits VerticalLayout {
                     AppState.focus-pane("sidebar");
                 } else {
                     AppState.select-channel(root.index);
+                    // a chat clicked open: straight to its text box
+                    AppState.focus-pane("composer");
+                    AppState.focus-composer += 1;
                 }
             }
             pointer-event(e) => {
@@ -439,7 +442,7 @@ export component ChannelSidebar inherits Glass {
             }
             bta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { AppState.open-server-home(); }
+                clicked => { AppState.open-server-home(); AppState.focus-pane("page"); }
                 pointer-event(e) => {
                     if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                         AppState.open-ctx-menu("this-server", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -717,7 +720,7 @@ export component HomeSidebar inherits Glass {
                 badge: AppState.workspaces.length > 0 ? AppState.workspaces[0].mentions : 0;
                 selected: AppState.home-page == "overview";
                 cursor: AppState.side-cursor == 0 && AppState.pane == "sidebar";
-                clicked => { AppState.side-cursor = 0; AppState.go-home-overview(); }
+                clicked => { AppState.side-cursor = 0; AppState.go-home-overview(); AppState.focus-pane("page"); }
             }
             // everyone you have a DM with, on every account, with who's online
             NavItem {
@@ -725,7 +728,7 @@ export component HomeSidebar inherits Glass {
                 icon: Icons.users;
                 selected: AppState.home-page == "friends";
                 cursor: AppState.side-cursor == 1 && AppState.pane == "sidebar";
-                clicked => { AppState.side-cursor = 1; AppState.open-friends(); }
+                clicked => { AppState.side-cursor = 1; AppState.open-friends(); AppState.focus-pane("page"); }
             }
         }
         if AppState.invites.length > 0: VerticalLayout {
@@ -774,7 +777,7 @@ export component HomeSidebar inherits Glass {
                     dm: d;
                     selected: AppState.home-page == "dm" && i == AppState.active-dm;
                     cursor: i + 2 == AppState.side-cursor && AppState.pane == "sidebar";
-                    clicked => { AppState.side-cursor = i + 2; AppState.open-dm(i); }
+                    clicked => { AppState.side-cursor = i + 2; AppState.open-dm(i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
                     menu(x, y) => { AppState.open-ctx-menu("dm", i, x, y); }
                 }
             }
