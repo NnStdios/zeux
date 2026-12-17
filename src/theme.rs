@@ -65,7 +65,7 @@ pub struct ThemeSpec {
     pub accent_gradient: Option<GradientSpec>,
     /// The outer shadow's colour (its alpha is how dark it starts); `shadow_size` (px),
     /// `shadow_exponent` (how it fades: 1 evenly, higher sooner), and where it shows:
-    /// `shadow_islands` (default false), `shadow_popups` (true). `shadow_strength` is older:
+    /// `shadow_islands` and `shadow_popups` (both true by default). `shadow_strength` is older:
     /// it multiplies the colour's alpha.
     pub shadow: Option<String>,
     pub shadow_size: Option<f32>,
@@ -655,7 +655,7 @@ fn scale_alpha(c: Color, k: f32) -> Color {
 
 fn outer_shadow(spec: &ThemeSpec, dark: bool) -> Shadow {
     Shadow {
-        islands: spec.shadow_islands.unwrap_or(false),
+        islands: spec.shadow_islands.unwrap_or(true),
         popups: spec.shadow_popups.unwrap_or(true),
         size: spec.shadow_size.unwrap_or(10.0).clamp(0.0, 400.0),
         exponent: spec.shadow_exponent.unwrap_or(3.0).clamp(0.25, 8.0),
@@ -961,15 +961,15 @@ mod tests {
 
     #[test]
     fn shadows() {
-        // defaults: the outer one under popovers only, the inner one off
+        // defaults: the outer one round islands and popovers, the inner one off
         let o = outer_shadow(&spec(""), true);
-        assert!(o.popups && !o.islands);
+        assert!(o.popups && o.islands);
         assert_eq!(o.size, 10.0);
         assert!(!inner_shadow(&spec(""), true).islands && !inner_shadow(&spec(""), true).popups);
         assert_eq!(o.exponent, 3.0);
-        let s = spec("shadow = \"#10203040\"\nshadow_islands = true\nshadow_size = 900\nshadow_exponent = 4\ninner_shadow_popups = true\ninner_shadow_strength = 2");
+        let s = spec("shadow = \"#10203040\"\nshadow_popups = false\nshadow_size = 900\nshadow_exponent = 4\ninner_shadow_popups = true\ninner_shadow_strength = 2");
         let o = outer_shadow(&s, true);
-        assert!(o.islands && o.popups);
+        assert!(o.islands && !o.popups);
         assert_eq!(o.size, 400.0);
         assert_eq!(o.exponent, 4.0);
         assert_eq!(o.color, Color::from_argb_u8(0x40, 0x10, 0x20, 0x30));
