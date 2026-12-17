@@ -107,12 +107,13 @@ export component AppWindow inherits Window {
             }
         }
         // Ctrl+h/j/k/l move between panes from anywhere, before vim or a text box sees the key
-        // (not over a dialog or an emoji picker: they're for moving in it). Without vim, Ctrl+K
-        // is the quick switcher (as in other chat apps); with vim it's `/` in a pane that has
-        // no search of its own.
+        // (not over a dialog or an emoji picker: they're for moving in it). The quick
+        // switcher: Ctrl+/ from anywhere, typing included (Shift too: on some layouts / is
+        // Shift+7), and without vim Ctrl+K as well, as in other chat apps (with vim Ctrl+K is
+        // the pane above); `/` in the rail, the sidebar or the title bar.
         capture-key-pressed(e) => {
-            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !AppState.vim-enabled
-                && (e.text == "k" || e.text == "K") && !AppState.show-settings) {
+            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !AppState.show-settings
+                && (e.text == "/" || (!AppState.vim-enabled && (e.text == "k" || e.text == "K")))) {
                 AppState.show-switcher = !AppState.show-switcher;
                 if (AppState.show-switcher) {
                     AppState.switcher-query("");
@@ -137,7 +138,7 @@ export component AppWindow inherits Window {
             return reject;
         }
         key-pressed(e) => {
-            // vim: `/` where nothing searches (the rail, the title bar)
+            // `/` where nothing searches (the rail, the title bar)
             if (e.text == "/" && !e.modifiers.control && !e.modifiers.alt && !root.modal) {
                 AppState.show-switcher = true;
                 AppState.switcher-query("");
@@ -366,7 +367,8 @@ export component AppWindow inherits Window {
                         } else if (e.text == Key.Return || e.text == "o") {
                             AppState.side-open();
                         } else if (e.text == "/") {
-                            AppState.side-filter-open = true;
+                            AppState.show-switcher = true;
+                            AppState.switcher-query("");
                         } else if (e.text == "l" || e.text == Key.RightArrow) {
                             AppState.pane-move("l");
                         } else if (e.text == "i" || e.text == Key.Escape) {
@@ -387,33 +389,6 @@ export component AppWindow inherits Window {
                     if root.home: HomeSidebar { }
                     if !root.home: ChannelSidebar { }
                     if side.has-focus: IslandRing { }
-                    if AppState.side-filter-open: Rectangle {
-                        x: 8px;
-                        y: 8px;
-                        width: parent.width - 16px;
-                        height: 36px;
-                        border-radius: Theme.r-sm + 3px;
-                        background: Theme.popup;
-                        drop-shadow-blur: 12px;
-                        drop-shadow-color: #00000055;
-                        SearchField {
-                            x: 1px;
-                            y: 1px;
-                            width: parent.width - 2px;
-                            height: parent.height - 2px;
-                            placeholder: root.home ? "Filter conversations" : "Filter channels";
-                            text <=> AppState.side-filter;
-                            edited(t) => { AppState.side-filter-changed(t); }
-                            accepted => { side.focus(); }
-                            escape => {
-                                AppState.side-filter = "";
-                                AppState.side-filter-changed("");
-                                AppState.side-filter-open = false;
-                                side.focus();
-                            }
-                            init => { self.grab(); }
-                        }
-                    }
                 }
                 // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
                 if root.home-overview || root.home-friends || (!root.home && AppState.server-home): page := FocusScope {

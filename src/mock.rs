@@ -920,7 +920,8 @@ pub fn store_plugins() -> Vec<Plugin> {
 
 pub fn keybinds() -> Vec<Keybind> {
     [
-        ("Quick switcher (with vim: / in the rail or title bar)", "Ctrl K"),
+        ("Quick switcher (also / in the rail, sidebar or title bar)", "Ctrl /"),
+        ("Quick switcher, without vim", "Ctrl K"),
         ("Workspace 1–9 (1 = Home)", "Ctrl 1…9"),
         ("Previous / next channel", "Alt ↑ / ↓"),
         ("Next unread channel", "Alt Shift ↓"),
@@ -934,7 +935,7 @@ pub fn keybinds() -> Vec<Keybind> {
         ("Move between panes: sidebar, chat, box, members", "Ctrl h j k l"),
         ("In a pane: move, open", "j k · gg G · Enter"),
         ("Search the chat (in the chat pane)", "/ · Ctrl F · n N"),
-        ("Filter the sidebar / member list (in that pane)", "/"),
+        ("Filter the member list (in that pane)", "/"),
         ("Search the message text (vim normal mode)", "/ ? n N * #"),
         ("Chat pane: reply, copy, open image / profile", "r · y · o"),
         ("Emoji picker: open / close (arrows, h j k l with vim, Enter)", "Ctrl E"),

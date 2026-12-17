@@ -918,10 +918,7 @@ export global AppState {
     callback chat-search-changed(string);
     // +1 / -1: next / previous match (n / N)
     callback chat-search-step(int);
-    // `/` in the sidebar or member list: filter it
-    in-out property <string> side-filter;
-    in-out property <bool> side-filter-open;
-    callback side-filter-changed(string);
+    // `/` in the member list: filter it (in the sidebar it's the quick switcher)
     in-out property <string> member-filter;
     in-out property <bool> member-filter-open;
     callback member-filter-changed(string);

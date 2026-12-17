@@ -879,15 +879,11 @@ fn side_open(app: &mut App, ui: &AppWindow) {
     }
 }
 
-/// The DM list, filtered by the sidebar's `/` filter.
+/// The DM list (of the accounts shown).
 pub fn refresh_dms(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
-    let q = if s.get_active_kind() == "home" { s.get_side_filter().to_lowercase() } else { String::new() };
     let dms = &app.profiles[app.p].dms;
-    let rows: Vec<usize> = (0..dms.len())
-        .filter(|&i| shown(app, &dms[i].item.protocol, &dms[i].account))
-        .filter(|&i| q.is_empty() || dms[i].item.name.to_lowercase().contains(&q))
-        .collect();
+    let rows: Vec<usize> = (0..dms.len()).filter(|&i| shown(app, &dms[i].item.protocol, &dms[i].account)).collect();
     s.set_dms(model(rows.iter().map(|&i| dms[i].item.clone()).collect()));
     s.set_active_dm(app.dm.and_then(|d| rows.iter().position(|&r| r == d)).map_or(-1, |p| p as i32));
     app.x.dm_rows = rows;
@@ -2156,16 +2152,6 @@ pub fn wire(win: &AppWindow) {
     s.on_side_open(|| with_app(side_open));
     s.on_page_move(|d| with_app(|app, ui| page_move(app, ui, d)));
     s.on_page_open(|| with_app(page_open));
-    s.on_side_filter_changed(|_| {
-        with_app(|app, ui| {
-            if st(ui).get_active_kind() == "home" {
-                refresh_dms(app, ui);
-            } else {
-                refresh_channels(app, ui);
-            }
-            st(ui).set_side_cursor(0);
-        })
-    });
     s.on_member_filter_changed(|_| with_app(|app, ui| refresh_members(app, ui)));
     s.on_member_move(|d| {
         let ui = ui();

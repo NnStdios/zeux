@@ -282,14 +282,8 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
     let sd = &app.profiles[app.p].workspaces[app.ws].servers[app.server];
     let mut visible = Vec::new();
     let mut hidden = false;
-    // `/` in the sidebar: only the channels whose name has it (collapsed ones too)
-    let q = st(ui).get_side_filter().to_lowercase();
     for (i, ch) in sd.channels.iter().enumerate() {
-        if !q.is_empty() {
-            if ch.kind != "category" && ch.name.to_lowercase().contains(&q) {
-                visible.push(i);
-            }
-        } else if ch.kind == "category" {
+        if ch.kind == "category" {
             hidden = ch.collapsed;
             visible.push(i);
         } else if !hidden {
