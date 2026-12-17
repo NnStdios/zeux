@@ -386,6 +386,10 @@ export struct EmojiCategory {
     name: string,
     icon: string,
     emojis: [string],
+    // where it is in the picker's one list of them all: its first emoji's place, and the rows
+    // (of `emoji-cols`) of the groups before it
+    start: int,
+    rows: int,
 }
 
 // a file waiting in the composer, sent with the next Enter
@@ -692,7 +696,8 @@ export global AppState {
     in-out property <bool> show-settings;
     in-out property <int> settings-page: 1;
     in-out property <bool> show-emoji;
-    in-out property <int> emoji-category;
+    // the emoji pickers' cells to a row
+    in-out property <int> emoji-cols: 9;
     // reactions you used last, newest first (src/recent.rs); the hover toolbar has the first few
     in-out property <[string]> recent-reactions: ["💀", "👍", "☝️", "👀", "😭", "😂", "🔥", "👎"];
     // how many of the recent reactions the hover toolbar on a message offers (Settings)

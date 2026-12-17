@@ -1034,7 +1034,7 @@ pub fn run(launch: Launch) {
 
     let s = st(&ui);
     s.set_presets(model(themes.iter().map(theme::preview).collect()));
-    s.set_emoji_categories(model(emoji::categories()));
+    s.set_emoji_categories(model(emoji::categories(s.get_emoji_cols().max(1) as usize)));
     s.on_emoji_search(|q| model(emoji::search(&q)));
     s.set_recent_emoji(model(["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"].iter().map(|e| mock::emoji(e)).collect()));
     let gifs = if DEMO { mock::gifs() } else { vec![] };

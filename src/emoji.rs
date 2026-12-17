@@ -28,7 +28,9 @@ fn group_name(g: emojis::Group) -> (&'static str, &'static str) {
     }
 }
 
-pub fn categories() -> Vec<EmojiCategory> {
+/// The groups, each with its place in the picker's one list of them all (`cols` to a row).
+pub fn categories(cols: usize) -> Vec<EmojiCategory> {
+    let (mut start, mut rows) = (0, 0);
     emojis::Group::iter()
         .filter_map(|g| {
             let list: Vec<SharedString> = g.emojis().filter(|e| shown(e)).map(|e| e.as_str().into()).collect();
@@ -36,7 +38,11 @@ pub fn categories() -> Vec<EmojiCategory> {
                 return None;
             }
             let (name, icon) = group_name(g);
-            Some(EmojiCategory { name: name.into(), icon: icon.into(), emojis: model(list) })
+            let n = list.len();
+            let c = EmojiCategory { name: name.into(), icon: icon.into(), emojis: model(list), start: start as i32, rows: rows as i32 };
+            start += n;
+            rows += n.div_ceil(cols.max(1));
+            Some(c)
         })
         .collect()
 }
