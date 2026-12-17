@@ -47,6 +47,17 @@ pub fn categories(cols: usize) -> Vec<EmojiCategory> {
         .collect()
 }
 
+/// `cats` with `recent` before them as a group of its own, named `name`: the picker's first
+/// cells, so the keyboard comes to them first.
+pub fn with_recent(cats: &[EmojiCategory], recent: Vec<SharedString>, name: &str, cols: usize) -> Vec<EmojiCategory> {
+    if recent.is_empty() {
+        return cats.to_vec();
+    }
+    let (n, rows) = (recent.len() as i32, recent.len().div_ceil(cols.max(1)) as i32);
+    let first = EmojiCategory { name: name.into(), icon: "🕒".into(), emojis: model(recent), start: 0, rows: 0 };
+    std::iter::once(first).chain(cats.iter().map(|c| EmojiCategory { start: c.start + n, rows: c.rows + rows, ..c.clone() })).collect()
+}
+
 /// Emoji whose name or shortcode has every word of `q`, best first (a name or shortcode that
 /// starts with it before one that only contains it).
 pub fn search(q: &str) -> Vec<SharedString> {

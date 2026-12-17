@@ -648,7 +648,6 @@ export global AppState {
     in-out property <[string]> fonts;
     in-out property <[string]> fonts-filtered;
     in-out property <int> font-count;
-    in-out property <[EmojiCategory]> emoji-categories;
     in-out property <[string]> recent-emoji;
     in-out property <[GifItem]> gifs;
     in-out property <[SwitcherItem]> switcher-items;
@@ -708,6 +707,8 @@ export global AppState {
     in-out property <length> react-y;
     // the emoji picker's search: matching emoji (names and :shortcodes:)
     pure callback emoji-search(string) -> [string];
+    // the picker's groups: `recent` first (named for reactions when `reacting`), then every one
+    pure callback emoji-groups(recent: [string], reacting: bool) -> [EmojiCategory];
     // the `:name` popup over the composer: what a `:name` before the caret (byte offset) finds,
     // outside code; which row Enter picks
     in-out property <[EmojiHit]> emoji-hits;
