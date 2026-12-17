@@ -2741,7 +2741,8 @@ export component ChatPanel inherits Rectangle {
                     for d[i] in [0, 1, 2]: Rectangle {
                         width: 5px;
                         height: 5px;
-                        y: (parent.height - 5px) / 2 + sin((Theme.live ? animation-tick() : 0ms) / 900ms * 360deg - i * 60deg) * 2px;
+                        // still (another window has the focus): in a line, not stopped mid-wave
+                        y: (parent.height - 5px) / 2 + (Theme.live ? sin(animation-tick() / 900ms * 360deg - i * 60deg) * 2px : 0px);
                         border-radius: 2.5px;
                         background: Theme.text-muted;
                     }
