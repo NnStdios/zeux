@@ -1142,10 +1142,8 @@ export global AppState {
     // chat), and where a chat being opened should be put back to (0: its bottom)
     in-out property <float> chat-from-bottom;
     in-out property <float> restore-from-bottom;
-    // video and audio links (YouTube…) play in the player, not the browser
-    in-out property <bool> player-links;
-    // an embed's play button: its link plays in the player (in the embed's picture, if videos
-    // play in the chat), whatever player-links says
+    // an embed's picture or play button: its link plays in the player (in the embed's picture,
+    // if videos play in the chat); a link clicked opens in the system's app for it
     callback play-embed(int);
     // a wheel notch in the chat: the desktop's lines per notch (wheel-lines, src/wheel.rs) of
     // 60 px each, times this; a touchpad's pixels times this, twice

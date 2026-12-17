@@ -2277,14 +2277,10 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_pending_option(|w, on| with_app(|app, ui| backend::pending_option(app, ui, &w, on)));
     s.on_play_pending(|| with_app(backend::play_pending));
     // a video or audio link plays in the player when that's on (and it can), else the browser
-    s.on_open_link(|url| {
-        let ui = ui();
-        if !(st(&ui).get_player_links() && player::is_media_link(&url) && player::play_link(&ui, &url, -1)) {
-            backend::open_link(&url);
-        }
-    });
-    // an embed's play button: in the player whatever "Play links in the player" says (that's
-    // for clicking a link)
+    // a link clicked (its embed's title too): the system's app for it, a video's as well; only
+    // an embed's picture or play button plays it here
+    s.on_open_link(|url| backend::open_link(&url));
+    // an embed's picture or play button: in the player
     s.on_play_embed(|i| {
         let ui = ui();
         let Some(m) = st(&ui).get_messages().row_data(i.max(0) as usize) else { return };

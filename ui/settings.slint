@@ -703,21 +703,6 @@ component MediaPage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
-                title: "Play links in the player";
-                desc: "Clicking a YouTube or other video or audio link plays it here instead of in the browser. An embed's play button always plays here. Pages need yt-dlp installed; without it they open in the browser.";
-                off-default: AppState.player-links;
-                reset => { AppState.player-links = false; AppState.caret-changed(); }
-                Toggle {
-                    controlled: true;
-                    checked: AppState.player-links;
-                    toggled(on) => {
-                        AppState.player-links = on;
-                        AppState.caret-changed();
-                    }
-                }
-            }
-            Divider { }
-            SettingRow {
                 title: "Use my mpv config";
                 desc: "The video player reads your mpv.conf, scripts and key bindings." + (AppState.has-libmpv ? "" : " The built-in player needs libmpv (libmpv-2.dll next to zeux.exe, or mpv.net installed); until then videos open in your system's player.");
                 off-default: AppState.mpv-config;

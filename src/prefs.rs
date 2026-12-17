@@ -219,8 +219,6 @@ pub struct Prefs {
     pub mpv_tachytome: bool,
     /// Videos play in the chat, in the attachment's place.
     pub player_in_chat: bool,
-    /// Video and audio links (YouTube and the like) play in the player.
-    pub player_links: bool,
     /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
     pub scroll_speed: f32,
     /// the chat's smooth scroll: a glide's length (0: none) and its curve (src/easing.rs)
@@ -287,7 +285,6 @@ impl Default for Prefs {
             soft_ends: 20,
             quick_reactions: 8,
             composer_island: false,
-            player_links: false,
             notify_matrix: true,
             notify_mumble: true,
             notify_discord: false,
@@ -432,7 +429,6 @@ impl Prefs {
             put("soft_end_px", self.soft_ends.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
             put("composer_island", self.composer_island.to_string());
-            put("player_links", self.player_links.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
             put("notify_discord", self.notify_discord.to_string());
@@ -677,7 +673,6 @@ impl Prefs {
                 "mpv_config_dir" => self.mpv_config_dir = v.clone(),
                 "mpv_tachytome" => self.mpv_tachytome = b,
                 "player_in_chat" => self.player_in_chat = b,
-                "player_links" => self.player_links = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_discord" => self.notify_discord = b,
@@ -686,6 +681,8 @@ impl Prefs {
                 "notify_popups" => self.notify_popups = b,
                 "notify_sound" => self.notify_sound = b,
                 "notify_first" => self.notify_first = b,
+                // "player_links" is left behind: a clicked link opens in the system's app, an
+                // embed's picture plays in the player
                 // "scroll_speed" (times Slint's 60 px) is left behind: a notch is the desktop's
                 // lines now, and the old 2 would have been twice that
                 "wheel_speed" => {
