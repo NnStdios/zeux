@@ -707,6 +707,8 @@ export global AppState {
     in-out property <length> react-y;
     // the emoji picker's search: matching emoji (names and :shortcodes:)
     pure callback emoji-search(string) -> [string];
+    // the rail's `n`-th server (from 0, folders skipped): its select-server index, -1 if none
+    pure callback rail-server(n: int) -> int;
     // the picker's groups: `recent` first (named for reactions when `reacting`), then every one
     pure callback emoji-groups(recent: [string], reacting: bool) -> [EmojiCategory];
     // the `:name` popup over the composer: what a `:name` before the caret (byte offset) finds,

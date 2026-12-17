@@ -1844,6 +1844,7 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_select_workspace(|i| with_app(|app, ui| select_workspace(app, ui, i as usize)));
+    s.on_rail_server(|n| with_app(|app, _| app.x.rail.iter().enumerate().filter(|r| r.1 .0 != features::FOLDER).nth(n.max(0) as usize).map_or(-1, |r| r.0 as i32)));
     s.on_rail_drop(|from, at| with_app(|app, ui| features::rail_drop(app, ui, from.max(0) as usize, at)));
     s.on_prompt_done(|text| with_app(|app, ui| features::prompt_done(app, ui, &text)));
     // the rail lists servers of every protocol: open the one clicked, wherever it lives

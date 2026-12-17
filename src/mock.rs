@@ -922,7 +922,7 @@ pub fn keybinds() -> Vec<Keybind> {
     [
         ("Quick switcher (also / in the rail, sidebar or title bar)", "Ctrl /"),
         ("Quick switcher, without vim", "Ctrl K"),
-        ("Workspace 1–9 (1 = Home)", "Ctrl 1…9"),
+        ("Home, or the rail's servers 1–8 in order", "Ctrl 1 · Ctrl 2…9"),
         ("Previous / next channel", "Alt ↑ / ↓"),
         ("Next unread channel", "Alt Shift ↓"),
         ("Switch app profile", "Ctrl Shift P"),

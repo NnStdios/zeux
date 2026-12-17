@@ -31,7 +31,7 @@ One native client for Matrix, Mumble and Discord. It has to be faster and better
 | **Everything async** | The UI thread never waits on the network, the disk or decoding. Everything goes through a channel to the UI, and updates are merged into one per frame. |
 | **Cache-first** | Everything that was ever shown is kept in a local SQLite database, so it shows instantly when reopened. |
 | **Virtualisation** | The timeline, the member list and the room list render only the visible rows. 100 000 messages must not slow anything down. |
-| **Keyboard-first** | Everything can be done from the keyboard: `Ctrl+K` (with vim: `/`) is the universal jump, `Ctrl+1..9` switches workspace. |
+| **Keyboard-first** | Everything can be done from the keyboard: `Ctrl+K` (with vim: `/`) is the universal jump, `Ctrl+1` is Home, `Ctrl+2..9` the rail's servers. |
 | **Everything is a theme** | No colour, radius or font is hard-coded in the components. Everything is read from `Theme` tokens. |
 
 ---
@@ -140,7 +140,7 @@ In the **Home** workspace every item (DM, mention, favourite) has a small protoc
 | Shortcut | Action |
 |---|---|
 | `Ctrl+K` (vim: `/`) | Quick switcher |
-| `Ctrl+1..9` | Workspace (1 = Home) |
+| `Ctrl+1..9` | Home (1), the rail's servers in order (2–9) |
 | `Alt+↑/↓` | Previous/next channel |
 | `Alt+Shift+↑/↓` | Next unread |
 | `Ctrl+Shift+P` | Switch profile |
