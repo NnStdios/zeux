@@ -1259,6 +1259,13 @@ pub fn run(launch: Launch) {
                 }
                 left_press_after(weak.clone());
             }
+            if matches!(ev, WindowEvent::Focused(true))
+                || matches!(ev, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
+            {
+                if let Some(ui) = weak.upgrade() {
+                    keyboard_back(&ui);
+                }
+            }
             if let WindowEvent::Focused(f) = ev {
                 // the caret: an outline that doesn't blink while another window has the focus
                 // and looping animations stop (if set so)
@@ -1464,7 +1471,7 @@ fn memtest(file: String) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "rclick" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" => {
+                "click" | "rclick" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" | "blur" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -1528,6 +1535,47 @@ fn memtest(file: String) {
     std::mem::forget(timer);
 }
 
+/// Nothing has the keyboard, or what had it is hidden (Slint drops it at the next key, and
+/// that key goes nowhere): another window took the focus and something closed meanwhile.
+/// Back to the pane it was in (the open dialog, if any), before the key reaches Slint, so
+/// the key moves there as ever.
+fn keyboard_back(ui: &AppWindow) {
+    let inner = i_slint_core::window::WindowInner::from_pub(ui.window());
+    let lost = match inner.focus_item.borrow().upgrade() {
+        None => true,
+        Some(item) => !item.is_visible() && {
+            // one a list only scrolled away keeps it
+            let mut p = item.parent_item(i_slint_core::item_tree::ParentItemTraversalMode::StopAtPopups);
+            let mut scrolled = false;
+            while let Some(i) = p {
+                if i.downcast::<i_slint_core::items::Flickable>().is_some() {
+                    scrolled = true;
+                    break;
+                }
+                p = i.parent_item(i_slint_core::item_tree::ParentItemTraversalMode::StopAtPopups);
+            }
+            !scrolled
+        },
+    };
+    if !lost {
+        return;
+    }
+    let s = ui.global::<AppState>();
+    if s.get_overlay() {
+        s.set_keys_tick(s.get_keys_tick() + 1);
+    } else {
+        APP.with(|a| {
+            if let Ok(mut a) = a.try_borrow_mut() {
+                if let Some(app) = a.as_mut() {
+                    features::pane_move(app, ui, "refocus");
+                }
+            }
+        });
+    }
+    // the panes take the keyboard in `changed` handlers: run them now, not after this key
+    i_slint_core::properties::ChangeTracker::run_change_handlers();
+}
+
 /// A left press about to reach Slint: where it is (logical px) and whether a search field has
 /// the keyboard yet (AppState.island-press).
 fn note_press(ui: &AppWindow, x: f32, y: f32) {
@@ -1562,7 +1610,7 @@ fn right_press_after(weak: slint::Weak<AppWindow>) {
 
 /// A ZEUX_MEMSTEPS input step: `click:x,y` `rclick:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
 /// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `snap:file.png`, `active` (as if the window
-/// had the focus).
+/// had the focus), `blur` (nothing has the keyboard).
 fn test_input(ui: &AppWindow, k: &str, v: &str) {
     use slint::platform::{Key, PointerEventButton, WindowEvent};
     let w = ui.window();
@@ -1571,10 +1619,16 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
         slint::LogicalPosition::new(x.trim().parse().unwrap_or(0.0), y.trim().parse().unwrap_or(0.0))
     };
     let key = |text: slint::SharedString| {
+        // (as the window's own keys do)
+        keyboard_back(ui);
         w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
         w.dispatch_event(WindowEvent::KeyReleased { text });
     };
     match k {
+        // nothing has the keyboard (as after another window had it)
+        "blur" => {
+            i_slint_core::window::WindowInner::from_pub(w).focus_item.replace(Default::default());
+        }
         "active" => {
             w.dispatch_event(WindowEvent::WindowActiveChanged(true));
             ui.global::<CaretFx>().set_window_active(true);
