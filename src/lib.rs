@@ -1221,6 +1221,7 @@ pub fn run(launch: Launch) {
         let done = std::cell::Cell::new(false);
         let bench = bench.clone();
         let material_done = std::cell::Cell::new(false);
+        let pointer = std::cell::Cell::new((0f32, 0f32));
         ui.window().on_winit_window_event(move |win, ev| {
             if !material_done.get() {
                 // The window exists now: stretch the blur over all of it.
@@ -1241,12 +1242,21 @@ pub fn run(launch: Launch) {
             {
                 right_press_after(weak.clone());
             }
+            // where the pointer is, for the island a left press selects (AppState.island-press)
+            if let WindowEvent::CursorMoved { position, .. } = ev {
+                pointer.set((position.x as f32, position.y as f32));
+            }
             if let WindowEvent::MouseInput {
                 state: slint::winit_030::winit::event::ElementState::Pressed,
                 button: slint::winit_030::winit::event::MouseButton::Left,
                 ..
             } = ev
             {
+                if let Some(ui) = weak.upgrade() {
+                    let (x, y) = pointer.get();
+                    let k = ui.window().scale_factor().max(0.1);
+                    note_press(&ui, x / k, y / k);
+                }
                 left_press_after(weak.clone());
             }
             if let WindowEvent::Focused(f) = ev {
@@ -1520,6 +1530,15 @@ fn memtest(file: String) {
 
 /// A left press: counted in AppState.left-press once Slint has handled it. A message's text
 /// takes the press to select, so its row is picked from there.
+/// A left press about to reach Slint: where it is (logical px) and whether a search field has
+/// the keyboard yet (AppState.island-press).
+fn note_press(ui: &AppWindow, x: f32, y: f32) {
+    let s = st(ui);
+    s.set_press_x(x);
+    s.set_press_y(y);
+    s.set_field_seen(s.get_field_tick());
+}
+
 fn left_press_after(weak: slint::Weak<AppWindow>) {
     Timer::single_shot(Duration::ZERO, move || {
         if let Some(ui) = weak.upgrade() {
@@ -1564,6 +1583,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
         "down" => {
             let position = at();
             w.dispatch_event(WindowEvent::PointerMoved { position });
+            note_press(ui, position.x, position.y);
             left_press_after(ui.as_weak());
             w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
         }
@@ -1580,6 +1600,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                 // (as the window's own right press does)
                 right_press_after(ui.as_weak());
             } else {
+                note_press(ui, position.x, position.y);
                 left_press_after(ui.as_weak());
             }
             w.dispatch_event(WindowEvent::PointerPressed { position, button });

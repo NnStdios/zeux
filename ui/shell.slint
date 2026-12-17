@@ -150,7 +150,7 @@ export component TitleBar inherits Rectangle {
                 icon: Icons.inbox;
                 kb: root.kb && AppState.top-cursor == 2;
                 y: (parent.height - self.height) / 2;
-                clicked => { AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
+                clicked => { AppState.select-workspace(0); AppState.go-home-overview(); }
             }
             IconButton {
                 icon: Icons.settings;
@@ -548,10 +548,8 @@ export component Rail inherits Glass {
                                 AppState.rail-cursor = self.at;
                                 if (wi == 0) {
                                     AppState.select-workspace(0);
-                                    AppState.focus-pane("page");
                                 } else {
                                     AppState.toggle-filter(wi);
-                                    AppState.focus-pane("rail");
                                 }
                             }
                             menu(x, y) => { AppState.open-ctx-menu("workspace", wi, x, y); }

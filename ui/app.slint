@@ -199,6 +199,9 @@ export component AppWindow inherits Window {
             // profile, the search, Home's inbox and Settings, Enter opens, j goes back down.
             // A click on it leaves the keyboard where it was (it's mostly for dragging).
             top := FocusScope {
+                // a left press in it selects it (AppState.island-press)
+                property <int> lp: AppState.left-press;
+                changed lp => { AppState.island-press("top", self.absolute-position, self.width, self.height); }
                 height: 46px;
                 visible: !Theme.capture-shell;
                 focus-on-click: false;
@@ -256,6 +259,9 @@ export component AppWindow inherits Window {
                 // the rail is a keyboard pane too: j / k, Enter (opens a server or a DM, toggles a
                 // filter), l back. Its order: Home, the DMs under it, the platforms, the servers.
                 rail := FocusScope {
+                    // a left press in it selects it (AppState.island-press)
+                    property <int> lp: AppState.left-press;
+                    changed lp => { AppState.island-press("rail", self.absolute-position, self.width, self.height); }
                     width: 74px;
                     property <int> tick: AppState.pane-tick;
                     property <int> dms: AppState.rail-dms.length;
@@ -322,6 +328,9 @@ export component AppWindow inherits Window {
                 }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {
+                    // a left press in it selects it (AppState.island-press)
+                    property <int> lp: AppState.left-press;
+                    changed lp => { AppState.island-press("sidebar", self.absolute-position, self.width, self.height); }
                     width: Theme.sidebar-w;
                     property <int> tick: AppState.pane-tick;
                     property <bool> w-pending;
@@ -392,6 +401,9 @@ export component AppWindow inherits Window {
                 }
                 // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
                 if root.home-overview || root.home-friends || (!root.home && AppState.server-home): page := FocusScope {
+                    // a left press in it selects it (AppState.island-press)
+                    property <int> lp: AppState.left-press;
+                    changed lp => { AppState.island-press("page", self.absolute-position, self.width, self.height); }
                     horizontal-stretch: 1;
                     property <int> tick: AppState.pane-tick;
                     changed tick => {

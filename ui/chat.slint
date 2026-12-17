@@ -1761,6 +1761,9 @@ export component MembersPanel inherits Glass {
         }
     }
     scope := FocusScope {
+        // a left press in it selects it (AppState.island-press)
+        property <int> lp: AppState.left-press;
+        changed lp => { AppState.island-press("members", self.absolute-position, self.width, self.height); }
         key-pressed(e) => {
             // a dialog or menu over the app: Esc is for it (the window's keys close it)
             if (e.text == Key.Escape && AppState.overlay) {
@@ -2287,6 +2290,9 @@ export component ChatPanel inherits Rectangle {
         // header: a keyboard pane too (Ctrl+k from the timeline): h / l along its buttons and
         // the search, Enter presses, / searches, j back to the timeline
         head := FocusScope {
+            // a left press in it selects it (AppState.island-press)
+            property <int> lp: AppState.left-press;
+            changed lp => { AppState.island-press("header", self.absolute-position, self.width, self.height); }
             height: 54px;
             property <int> tick: AppState.pane-tick;
             changed tick => {
@@ -2483,6 +2489,9 @@ export component ChatPanel inherits Rectangle {
             // the list may be drawn a little past its ends (soft ends): not over the header or the box
             clip: true;
             timeline := FocusScope {
+                // a left press in it selects it (AppState.island-press)
+                property <int> lp: AppState.left-press;
+                changed lp => { AppState.island-press("timeline", self.absolute-position, self.width, self.height); }
                 focus-changed-event => {
                     // a selection made from the keyboard ends with the timeline's focus
                     if (!self.has-focus) {

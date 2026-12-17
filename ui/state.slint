@@ -937,6 +937,23 @@ export global AppState {
         self.pane = p;
         self.pane-tick += 1;
     }
+    // A left press selects the island it lands in, whatever in it took the press (a row, a
+    // button): each island asks with its place in the window when left-press counts one.
+    // Not over a dialog or menu, nor when the press put the keyboard in a search field.
+    // press-x / press-y: where it was; field-seen: field-tick then (both set before Slint
+    // handles the press, src/lib.rs).
+    in-out property <length> press-x;
+    in-out property <length> press-y;
+    in-out property <int> field-tick;
+    in-out property <int> field-seen;
+    public function island-press(p: string, at: Point, w: length, h: length) {
+        if (self.overlay || self.field-tick != self.field-seen) {
+            return;
+        }
+        if (self.press-x >= at.x && self.press-x < at.x + w && self.press-y >= at.y && self.press-y < at.y + h) {
+            self.focus-pane(p);
+        }
+    }
     callback member-open();
 
     // ---- profiles and images ----
