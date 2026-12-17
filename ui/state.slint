@@ -658,6 +658,8 @@ export global AppState {
     // goes up when another chat's draft is put in: the composer moves its caret to the end
     in-out property <int> draft-epoch;
     in-out property <int> draft-cursor;
+    // where the box's caret is now (a byte offset), for the chat to come back to it
+    in-out property <int> draft-caret;
     in-out property <string> reply-to;
     // one of your messages is being edited in the message box (Enter saves it, Esc stops)
     in-out property <bool> editing;

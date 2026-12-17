@@ -48,7 +48,7 @@ slint::include_modules!();
 use mock::{c, model, ProfileData, Target};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -618,9 +618,9 @@ thread_local! {
     static PICKED: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
     /// The message to pick once the timeline takes the keyboard in the chat just opened.
     static PICK_NEXT: RefCell<String> = const { RefCell::new(String::new()) };
-    /// The chats left with something typed and vim out of insert mode: they open in normal
-    /// mode again (every other chat opens in insert mode).
-    static NORMAL_IN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// How each chat's message box was left, with something typed in it: in insert mode or
+    /// not (vim), and the caret (a byte offset). An empty box opens in insert mode.
+    static BOX_AT: RefCell<HashMap<String, (bool, usize)>> = RefCell::new(HashMap::new());
 }
 
 /// The chat's own pane the keyboard was last on in the open chat ("timeline" or "composer").
@@ -674,9 +674,15 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     if app.chat_key.as_deref() == Some(key.as_str()) {
         return;
     }
+    // the box as it is left: insert mode or not, the caret (none in a message being edited:
+    // the draft behind it comes back as it was, the caret after it)
+    let s = st(ui);
+    let at = match app.editing {
+        Some(_) => None,
+        None => app.x.vim.try_borrow().ok().map(|v| v.resume(s.get_draft_caret().max(0) as usize)),
+    };
     // an edit doesn't follow you to another chat: the draft it stood in for is kept
     end_edit(app, ui);
-    let s = st(ui);
     // nor do the pinned messages, or a message being looked for
     s.set_show_pins(false);
     backend::forget_jump();
@@ -706,14 +712,12 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
         let d = current_draft(app, ui);
         // a `:` line being typed ends with the chat (as if Esc)
         s.set_vim_cmdline("".into());
-        let normal = app.x.vim.try_borrow().is_ok_and(|v| v.mode() != vim::Mode::Insert);
-        NORMAL_IN.with(|n| {
-            let mut n = n.borrow_mut();
-            if normal && !d.is_empty() {
-                n.insert(old.clone());
-            } else {
-                n.remove(&old);
-            }
+        BOX_AT.with(|b| {
+            let mut b = b.borrow_mut();
+            match at {
+                Some(at) if !d.is_empty() => b.insert(old.clone(), at),
+                _ => b.remove(&old),
+            };
         });
         if d.is_empty() {
             app.drafts.remove(&old);
@@ -722,18 +726,29 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
         }
     }
     let d = app.drafts.get(&key).cloned().unwrap_or_default();
-    // the box starts in insert mode, unless the chat was left mid-message in another one
-    let insert = d.text.is_empty() || !NORMAL_IN.with(|n| n.borrow().contains(&key));
+    // the box as the chat was left (insert mode, the caret after the text, if it wasn't)
+    let (insert, mut caret) = match BOX_AT.with(|b| b.borrow().get(&key).copied()) {
+        Some(at) if !d.text.is_empty() => at,
+        _ => (true, d.text.len()),
+    };
+    caret = caret.min(d.text.len());
+    while !d.text.is_char_boundary(caret) {
+        caret -= 1;
+    }
+    // normal mode's caret is on a letter, not after the last one
+    if !insert && caret == d.text.len() {
+        caret = d.text[..caret].char_indices().last().map_or(0, |(i, _)| i);
+    }
     if let Ok(mut v) = app.x.vim.try_borrow_mut() {
         v.start_in(insert);
         s.set_vim_mode(v.mode().name().into());
         s.set_vim_pending("".into());
     }
-    s.set_draft_cursor(d.text.len() as i32);
+    s.set_draft_cursor(caret as i32);
     s.set_draft(d.text.into());
     s.set_reply_to(d.reply.as_ref().map(|r| r.0.clone()).unwrap_or_default().into());
     app.reply = d.reply;
-    // the caret at the end of what's back
+    // the caret where it was
     s.set_draft_epoch(s.get_draft_epoch() + 1);
     app.chat_key = Some(key);
     store_drafts(app, ui);

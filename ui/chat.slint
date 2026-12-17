@@ -3031,6 +3031,7 @@ export component ChatPanel inherits Rectangle {
                                 selection-background-color: Theme.selection(root.pc);
                                 cursor-position-changed(pos) => {
                                     AppState.emoji-complete(self.text, self.cursor-position-byte-offset);
+                                    AppState.draft-caret = self.cursor-position-byte-offset;
                                     root.caret-x = pos.x;
                                     root.caret-y = pos.y;
                                     box.keep();

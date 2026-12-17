@@ -726,6 +726,9 @@ pub struct Vim {
     processed: u32,
     wait: bool,
     regs_changed: bool,
+    /// the caret (a byte offset) where the last key left insert mode for normal; any other
+    /// key vim takes forgets it (Esc, Esc to leave the box still counts as typing there)
+    left_insert: Option<usize>,
     last_set: Option<(usize, usize)>,
     /// Reads the system clipboard, for `"+p` (set by the app).
     pub clipboard: Option<Box<dyn FnMut() -> Option<String>>>,
@@ -795,6 +798,7 @@ impl Default for Vim {
             processed: 0,
             wait: false,
             regs_changed: false,
+            left_insert: None,
             last_set: None,
             clipboard: None,
             on_history: None,
@@ -847,6 +851,18 @@ impl Vim {
         self.mode = if insert { Mode::Insert } else { Mode::Normal };
         self.pending.clear();
         self.mapbuf.clear();
+        self.left_insert = None;
+    }
+
+    /// How to come back to the box as it is now, the caret at byte `cursor`: (insert mode, the
+    /// caret). Insert mode if it is in it, or left it only on the way out of the box (Esc, Esc),
+    /// with the caret where the typing was; else normal mode, the caret where it is.
+    pub fn resume(&self, cursor: usize) -> (bool, usize) {
+        match (self.mode, self.left_insert) {
+            (Mode::Insert, _) => (true, cursor),
+            (Mode::Normal, Some(at)) => (true, at),
+            _ => (false, cursor),
+        }
     }
 
     // ---- registers (macros) and mappings, for the app ----
@@ -909,6 +925,7 @@ impl Vim {
         self.depth = 0;
         self.budget = 20_000;
         self.sync(text, cursor, anchor);
+        let before = self.mode;
         if key.is_empty() {
             self.flush_maps();
         } else {
@@ -930,6 +947,9 @@ impl Vim {
                 }
                 None => self.unhandled = true,
             }
+        }
+        if !self.unhandled {
+            self.left_insert = (before == Mode::Insert && self.mode == Mode::Normal).then_some(cursor);
         }
         self.finish(text, cursor, anchor)
     }
@@ -4173,6 +4193,21 @@ mod tests {
             i += ch.len_utf8();
         }
         v
+    }
+
+    #[test]
+    fn resume_where_typing() {
+        // Esc, Esc out of the box: back in insert mode where the typing was
+        let mut v = Vim::default();
+        let (mut t, mut c, mut a) = (String::new(), 0, 0);
+        for k in ["h", "e", "y", "Esc", "Esc"] {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        assert_eq!(v.mode(), Mode::Normal);
+        assert_eq!(v.resume(c), (true, 3));
+        // a move in normal mode after it: normal mode, where the caret is
+        key(&mut v, &mut t, &mut c, &mut a, "0");
+        assert_eq!(v.resume(c), (false, 0));
     }
 
     #[test]
