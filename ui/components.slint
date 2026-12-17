@@ -1839,8 +1839,10 @@ export component SearchField inherits Rectangle {
             y: (parent.height - self.height) / 2;
             colorize: Theme.text-faint;
         }
+        // a narrow field (a narrow chat's header) keeps its text inside it
         Rectangle {
             horizontal-stretch: 1;
+            clip: true;
             input := TextInput {
                 text <=> root.text;
                 color: Theme.text;
@@ -1890,6 +1892,8 @@ export component SearchField inherits Rectangle {
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;
                 height: parent.height;
+                width: parent.width;
+                overflow: elide;
             }
         }
     }

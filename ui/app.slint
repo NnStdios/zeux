@@ -490,7 +490,7 @@ export component AppWindow inherits Window {
                 if !root.home-overview && !root.home-friends && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
                 // with its shadow round it (the panel clips its own)
                 if AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home): Rectangle {
-                    width: 248px;
+                    width: Theme.members-w;
                     if Theme.shadow-islands: Shade {
                         r: Theme.corner-eq(Theme.r-lg);
                     }

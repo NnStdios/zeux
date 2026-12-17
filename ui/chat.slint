@@ -1020,8 +1020,10 @@ component MessageRow inherits Rectangle {
                     if m.thread-count > 0 && AppState.thread-root == "": HorizontalLayout {
                         alignment: start;
                         padding-top: 4px;
+                        // its own width, or the message's in a narrow chat (the latest reply elides)
                         Rectangle {
-                            width: chl.preferred-width;
+                            preferred-width: chl.preferred-width;
+                            max-width: chl.preferred-width;
                             height: 34px;
                             border-radius: Theme.r-sm + 2px;
                             background: tca.has-hover ? Theme.hover-strong : Theme.hover;
@@ -1728,7 +1730,7 @@ component MemberRow inherits Rectangle {
 
 // The member list. Keyboard (Ctrl+W l from the chat): j / k, Enter opens the profile, / filters.
 export component MembersPanel inherits Glass {
-    width: 248px;
+    width: Theme.members-w;
     clip: true;
     // bump: put the focus in the filter field (it may be open already)
     property <int> filter-tick;
@@ -2348,12 +2350,15 @@ export component ChatPanel inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         colorize: Theme.text-muted;
                     }
+                    // a narrow chat: the name elides (the topic before it, the search narrows)
                     Text {
                         text: AppState.channel-name;
+                        min-width: min(self.preferred-width, 64px);
                         color: Theme.text;
                         font-weight: 700;
                         font-size: Theme.fs-lg;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                     if AppState.thread-root != "": Image {
                         source: Icons.chevron-right;
@@ -2434,12 +2439,13 @@ export component ChatPanel inherits Rectangle {
                     }
                     search := SearchField {
                         island: "header";
-                        width: search.focused || AppState.chat-search != "" ? 220px : 170px;
+                        min-width: 110px;
+                        preferred-width: search.focused || AppState.chat-search != "" ? 220px : 170px;
                         height: 30px;
                         y: (parent.height - self.height) / 2;
                         placeholder: "Search this chat";
                         text <=> AppState.chat-search;
-                        animate width { duration: Theme.anim; easing: Motion.ease; }
+                        animate preferred-width { duration: Theme.anim; easing: Motion.ease; }
                         edited(t) => { AppState.chat-search-changed(t); }
                         if head.has-focus && AppState.head-cursor == 4: Rectangle {
                             x: -3px;
@@ -3325,6 +3331,7 @@ export component ChatPanel inherits Rectangle {
                     color: Theme.text-faint;
                     font-size: 11px;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
                 if !AppState.vim-enabled && AppState.demo: Image {
                     source: Icons.cloud;
@@ -3338,6 +3345,7 @@ export component ChatPanel inherits Rectangle {
                     color: Theme.text-faint;
                     font-size: 11px;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
             }
         }
