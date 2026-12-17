@@ -2202,11 +2202,22 @@ export component PlayerView inherits Rectangle {
                 AppState.player-cmd("escape", 0);
                 return accept;
             }
+            let v0 = AppState.player-volume;
+            let m0 = AppState.player-mute;
             if (AppState.player-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
+                if (AppState.player-volume != v0 || AppState.player-mute != m0) {
+                    root.say-volume();
+                }
                 return accept;
             }
             reject
         }
+    }
+    // the volume a key or the wheel set, for a moment (as mpv shows it)
+    function say-volume() {
+        root.note = AppState.player-mute ? "Volume: " + AppState.player-volume + " % (muted)" : "Volume: " + AppState.player-volume + " %";
+        note-timer.running = false;
+        note-timer.running = true;
     }
     // around the box: the app, dimmed; a click there sends the video back into the chat (it
     // keeps playing), or closes a player that has no place there
@@ -2299,6 +2310,7 @@ export component PlayerView inherits Rectangle {
             scroll-event(e) => {
                 root.poke();
                 AppState.player-cmd("volume", AppState.player-volume + (e.delta-y > 0 ? 5 : -5));
+                root.say-volume();
                 return accept;
             }
         }
@@ -2575,11 +2587,22 @@ export component InlinePlayer inherits Rectangle {
                 AppState.player-ui-mode = Math.mod(AppState.player-ui-mode + 1, 3);
                 return accept;
             }
+            let v0 = AppState.player-volume;
             if (AppState.player-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
+                if (AppState.player-volume != v0) {
+                    vol-note.running = false;
+                    vol-note.running = true;
+                }
                 return accept;
             }
             reject
         }
+    }
+    // the volume a key set, for a moment at the top (as the big player and mpv show it)
+    vol-note := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => { self.running = false; }
     }
     if !AppState.player-has-frame && root.poster.width > 0: Image {
         width: parent.width;
@@ -2614,6 +2637,19 @@ export component InlinePlayer inherits Rectangle {
         text: AppState.player-error;
         color: #ffffffcc;
         font-size: Theme.fs-sm;
+    }
+    if vol-note.running: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 10px;
+        width: vt.preferred-width + 20px;
+        height: 28px;
+        border-radius: 14px;
+        background: #000000b0;
+        vt := Text {
+            text: "Volume: " + AppState.player-volume + " %" + (AppState.player-mute ? " (muted)" : "");
+            color: #ffffffe8;
+            font-size: Theme.fs-sm;
+        }
     }
     ta := TouchArea {
         function hovered() {

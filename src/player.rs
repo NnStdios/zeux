@@ -1211,12 +1211,18 @@ pub fn set_area(w: f32, h: f32) {
 /// A key pressed in the player: to mpv, by its name for `keypress`. `false`: not a key mpv has.
 pub fn key(text: &str, ctrl: bool, alt: bool, shift: bool) -> bool {
     let Some(name) = mpv_key(text, shift) else { return false };
-    // without the user's own input.conf, up and down are the volume (mpv's own: a minute's seek)
-    if !ctrl && !alt && (name == "UP" || name == "DOWN") {
+    // without the user's own input.conf, up and down are the volume (mpv's own: a minute's
+    // seek), and mpv's volume keys (9 0, / *) step by 5, not 2
+    let step = match name.as_str() {
+        "UP" | "0" | "*" => 5,
+        "DOWN" | "9" | "/" => -5,
+        _ => 0,
+    };
+    if !ctrl && !alt && step != 0 {
         let ui = crate::ui();
         let st = ui.global::<AppState>();
         if !st.get_mpv_config() {
-            let v = st.get_player_volume() + if name == "UP" { 5 } else { -5 };
+            let v = st.get_player_volume() + step;
             command(&ui, "volume", v as f32);
             return true;
         }
