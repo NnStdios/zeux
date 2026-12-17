@@ -311,8 +311,9 @@ pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) ->
 }
 
 /// A profile picture or room icon, small: the server's square thumbnail, else the file.
-/// A small picture, and its frames when it moves (servers that know animated thumbnails send
-/// a GIF or WebP for an animated one).
+/// A small picture, and its frames when it moves. Servers that know animated thumbnails send
+/// a GIF or WebP for an animated one; others (conduwuit and its forks) send a still one, so
+/// a still thumbnail is checked against the file: the frames come from there when it moves.
 pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::Animation>) {
     let uri = matrix_sdk::ruma::OwnedMxcUri::from(url);
     if !uri.is_valid() {
@@ -321,18 +322,25 @@ pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::
     let src = MediaSource::Plain(uri);
     let mut thumb = MediaThumbnailSettings::with_method(matrix_sdk::ruma::media::Method::Crop, UInt::from(96u32), UInt::from(96u32));
     thumb.animated = true;
+    let mut still = None;
     for format in [MediaFormat::Thumbnail(thumb), MediaFormat::File] {
         let Ok(bytes) = client.media().get_media_content(&MediaRequestParameters { source: src.clone(), format }, true).await else { continue };
+        // after a still thumbnail, the file is only decoded when it moves (a GIF or WebP)
+        let need_pic = still.is_none();
         let r = tokio::task::spawn_blocking(move || {
             let anim = zm::decode_animation(&bytes, 128).filter(|a| a.frames.len() > 1);
-            (zm::decode(&bytes, 128), anim)
+            let pic = if need_pic { zm::decode(&bytes, 128).ok() } else { None };
+            (pic, anim)
         })
         .await;
-        if let Ok((Ok(p), anim)) = r {
-            return (Some(p), anim);
+        let Ok((pic, anim)) = r else { continue };
+        still = still.or(pic);
+        if anim.is_some() {
+            // the thumbnail, when there is one, is the square picture
+            return (still, anim);
         }
     }
-    (None, None)
+    (still, None)
 }
 
 /// Downloads a profile picture or room icon, the original file, to `path`.
