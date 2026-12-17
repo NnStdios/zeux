@@ -104,7 +104,10 @@ component MessageRow inherits Rectangle {
     in property <int> index;
     // selected with j / k in the timeline
     in property <bool> selected;
-    // y and height in the list, when it becomes selected (to scroll it into view)
+    // the chat is scrolling toward this row (it's the cursor's, picked while the timeline may
+    // not have the keyboard: an edit picked from the box)
+    in property <bool> sought;
+    // y and height in the list, when it becomes selected or sought (to scroll it into view)
     callback reveal(length, length);
     callback picked();
     // a press in the row's text: the text keeps the keyboard (to copy what it selects)
@@ -139,9 +142,14 @@ component MessageRow inherits Rectangle {
             self.reveal(self.y, self.height);
         }
     }
+    changed sought => {
+        if (self.sought) {
+            self.reveal(self.y, self.height);
+        }
+    }
     init => {
         self.report();
-        if (self.selected) {
+        if (self.selected || self.sought) {
             self.reveal(self.y, self.height);
         }
     }
@@ -2641,6 +2649,7 @@ export component ChatPanel inherits Rectangle {
                             m: m;
                             index: i;
                             selected: i == AppState.cursor-msg && AppState.pane == "timeline";
+                            sought: i == AppState.cursor-msg && root.reveal-dir != 0;
                             reveal(y, h) => { root.scroll-to-msg(row.y + y, h); }
                             wheel(d) => { return root.wheel(d); }
                             picked => {
