@@ -81,20 +81,45 @@ pub fn contains(hay: &str, q: &str) -> u8 {
     }
 }
 
-/// As `contains`, with `q`'s letters in order but not side by side (the quick switcher's way).
-pub fn fuzzy(hay: &str, q: &str) -> u8 {
-    let in_order = |h: &str, q: &str| {
-        let mut it = h.chars();
-        q.chars().all(|c| it.any(|x| x == c))
-    };
+/// How well `hay` matches `q`, higher first; None when it doesn't (the quick switcher's way).
+/// In order of weight: the letters side by side (else only in order, spread out), at the
+/// start of a word, at the very start; and within each, the text as written beats it in
+/// another alphabet or without its accents. So "srps" ranks "СРПСКА" above a long name that
+/// only has s, r, p and s somewhere in it.
+pub fn rank(hay: &str, q: &str) -> Option<i32> {
     let (h, q) = (hay.to_lowercase(), q.to_lowercase());
-    if in_order(&h, &q) {
-        2
-    } else if in_order(&fold(&h), &fold(&q)) {
-        1
-    } else {
-        0
+    if q.is_empty() {
+        return Some(0);
     }
+    // side by side: the best place it's found
+    let side = |h: &str, q: &str| {
+        h.match_indices(q)
+            .map(|(i, _)| {
+                let word = h[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+                if i == 0 { 30 } else if word { 20 } else { 0 }
+            })
+            .max()
+    };
+    // in order: fewer letters between them is better
+    let spread = |h: &str, q: &str| {
+        let h: Vec<char> = h.chars().collect();
+        let (mut at, mut first, mut gaps) = (0, None, 0);
+        for c in q.chars() {
+            let i = at + h[at..].iter().position(|&x| x == c)?;
+            if first.is_some() {
+                gaps += i - at;
+            }
+            first.get_or_insert(i);
+            at = i + 1;
+        }
+        Some(-(gaps.min(30) as i32))
+    };
+    let (fh, fq) = (fold(&h), fold(&q));
+    side(&h, &q)
+        .map(|b| 100 + b)
+        .or_else(|| side(&fh, &fq).map(|b| 92 + b))
+        .or_else(|| spread(&h, &q).map(|b| 40 + b))
+        .or_else(|| spread(&fh, &fq).map(|b| 34 + b))
 }
 
 #[cfg(test)]
@@ -113,8 +138,22 @@ mod tests {
         assert_eq!(contains("Москва", "moskva"), 1);
         assert_eq!(contains("hello", "zdravo"), 0);
         assert_eq!(contains("anything", ""), 2);
-        assert_eq!(fuzzy("општи разговор", "opraz"), 1);
-        assert_eq!(fuzzy("general", "gnrl"), 2);
-        assert_eq!(fuzzy("general", "xyz"), 0);
+        assert!(rank("општи разговор", "opraz").is_some());
+        assert!(rank("general", "gnrl").is_some());
+        assert_eq!(rank("general", "xyz"), None);
+    }
+
+    #[test]
+    fn letters_side_by_side_rank_first() {
+        let r = |h| rank(h, "srps").unwrap_or(i32::MIN);
+        // the folded name with the letters together beats one that has them spread out
+        assert!(r("СРПСКА НОВА ГОДИНА") > r("Daler Mehndi, Discord bridge bot, Pizza, Stefan"));
+        // as written beats folded, at the same kind of place
+        assert!(r("srpska") > r("српска"));
+        // the start of a word beats inside one
+        assert!(rank("nova srpska", "srps") > rank("asrpska", "srps"));
+        // closer letters beat spread ones
+        assert!(rank("general", "gen") > rank("gxexn", "gen"));
+        assert!(rank("gxexn", "gen") > rank("g-------e-------n", "gen"));
     }
 }

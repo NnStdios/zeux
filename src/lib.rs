@@ -900,9 +900,7 @@ fn tick_voice(app: &mut App) {
 // ------------------------------------------------------------------ switcher
 fn switcher_query(app: &mut App, ui: &AppWindow, q: &str) {
     let q = q.to_lowercase();
-    // a name in another alphabet (or without its accents) comes after the ones as typed
-    let fuzzy = |hay: &str| fold::fuzzy(hay, &q);
-    let weak = |m: u8| if m == 1 { -20 } else { 0 };
+    // how well it matches decides the order (fold::rank); unread only breaks near-ties
     let mut items: Vec<(i32, SwitcherItem, Target)> = Vec::new();
     let p = app.prof();
     for (wi, w) in p.workspaces.iter().enumerate().skip(1) {
@@ -913,11 +911,11 @@ fn switcher_query(app: &mut App, ui: &AppWindow, q: &str) {
                 }
                 let label = if ch.kind == "voice" { ch.name.clone() } else { format!("#{}", ch.name) };
                 let ctx = format!("{} · {}", sd.server.name, sd.server.account);
-                let m = fuzzy(&format!("{} {}", ch.name, sd.server.name));
-                if m == 0 {
+                // the room's own name first, else with its server's
+                let Some(m) = fold::rank(&ch.name, &q).or_else(|| fold::rank(&format!("{} {}", ch.name, sd.server.name), &q).map(|m| m - 15)) else {
                     continue;
-                }
-                let score = weak(m) + (if ch.mentions > 0 { 3 } else { 0 }) + (if ch.unread { 2 } else { 0 }) + (if ch.name.to_lowercase().starts_with(&q) { 4 } else { 0 });
+                };
+                let score = m + (if ch.mentions > 0 { 3 } else { 0 }) + (if ch.unread { 2 } else { 0 });
                 items.push((
                     score,
                     SwitcherItem {
@@ -935,11 +933,10 @@ fn switcher_query(app: &mut App, ui: &AppWindow, q: &str) {
         }
     }
     for (di, d) in p.dms.iter().enumerate() {
-        let m = fuzzy(&d.item.name);
-        if m == 0 {
+        let Some(m) = fold::rank(&d.item.name, &q) else {
             continue;
-        }
-        let score = weak(m) + if d.item.unread > 0 { 5 } else { 1 } + if d.item.name.to_lowercase().starts_with(&q) { 4 } else { 0 };
+        };
+        let score = m + if d.item.unread > 0 { 3 } else { 0 };
         items.push((
             score,
             SwitcherItem {
