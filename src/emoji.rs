@@ -85,14 +85,14 @@ pub fn search(q: &str) -> Vec<SharedString> {
     hits.into_iter().map(|(_, e)| e.as_str().into()).collect()
 }
 
-/// The `:name` being typed before the caret (at least two letters after the colon, the colon at
+/// The `:name` being typed before the caret (a letter or more after the colon, the colon at
 /// the start or after a space or bracket), outside code: where its colon is (a byte offset) and
 /// the name. `cursor` is a byte offset into `text`.
 pub fn completing(text: &str, cursor: usize) -> Option<(usize, String)> {
     let before = text.get(..cursor)?;
     let colon = before.rfind(':')?;
     let name = &before[colon + 1..];
-    if name.chars().count() < 2 || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '+' | '-')) {
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '+' | '-')) {
         return None;
     }
     if before[..colon].chars().next_back().is_some_and(|c| !(c.is_whitespace() || matches!(c, '(' | '[' | '{' | '"' | '\''))) {
@@ -174,7 +174,8 @@ mod tests {
         assert_eq!(at(":sk"), Some("sk".into()));
         assert_eq!(at("hi :skull"), Some("skull".into()));
         assert_eq!(at("(:sob"), Some("sob".into()));
-        assert_eq!(at(":s"), None);
+        assert_eq!(at(":s"), Some("s".into()));
+        assert_eq!(at(":"), None);
         assert_eq!(at("12:30"), None);
         assert_eq!(at("http://x"), None);
         assert_eq!(at("`a :skull"), None);
