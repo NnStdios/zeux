@@ -1806,10 +1806,15 @@ export component SearchField inherits Rectangle {
     in property <bool> arrows-out: false;
     callback arrow(string);
     out property <bool> focused: input.has-focus;
+    // the island it's in (AppState.pane): selected while it has the keyboard, however it got it
+    in property <string> island;
     // counted, so a press that lands in a search field leaves it there (AppState.island-press)
     changed focused => {
         if (self.focused) {
             AppState.field-tick += 1;
+            if (self.island != "") {
+                AppState.pane = self.island;
+            }
         }
     }
     forward-focus: input;

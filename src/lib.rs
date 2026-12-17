@@ -1528,8 +1528,6 @@ fn memtest(file: String) {
     std::mem::forget(timer);
 }
 
-/// A left press: counted in AppState.left-press once Slint has handled it. A message's text
-/// takes the press to select, so its row is picked from there.
 /// A left press about to reach Slint: where it is (logical px) and whether a search field has
 /// the keyboard yet (AppState.island-press).
 fn note_press(ui: &AppWindow, x: f32, y: f32) {
@@ -1537,8 +1535,11 @@ fn note_press(ui: &AppWindow, x: f32, y: f32) {
     s.set_press_x(x);
     s.set_press_y(y);
     s.set_field_seen(s.get_field_tick());
+    s.set_press_tick(s.get_pane_tick());
 }
 
+/// A left press: counted in AppState.left-press once Slint has handled it. A message's text
+/// takes the press to select, so its row is picked from there.
 fn left_press_after(weak: slint::Weak<AppWindow>) {
     Timer::single_shot(Duration::ZERO, move || {
         if let Some(ui) = weak.upgrade() {

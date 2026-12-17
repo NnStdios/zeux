@@ -878,7 +878,10 @@ export global AppState {
     callback set-vimrc(bool);
 
     // ---- keyboard panes (Ctrl+W h/j/k/l, or click) ----
-    // "composer" | "timeline" | "sidebar" | "members"
+    // The island the keyboard is in: "top" | "rail" | "sidebar" | "page" | "header" | "timeline"
+    // | "composer" | "members". The one thing that lights an island (its IslandRing) and the
+    // cursors in it. Whatever takes the keyboard says where it is: each island's focus scope,
+    // the message box, a SearchField by its `island`, and a left press (island-press).
     in-out property <string> pane: "composer";
     // bump to move the keyboard focus to `pane`
     in-out property <int> pane-tick;
@@ -940,19 +943,27 @@ export global AppState {
     }
     // A left press selects the island it lands in, whatever in it took the press (a row, a
     // button): each island asks with its place in the window when left-press counts one.
-    // Not over a dialog or menu, nor when the press put the keyboard in a search field.
-    // press-x / press-y: where it was; field-seen: field-tick then (both set before Slint
-    // handles the press, src/lib.rs).
+    // Not over a dialog or menu, nor when the click already sent the keyboard on (a chat
+    // opened: its message box; the release can come before this). A search field the press
+    // put the keyboard in keeps it.
+    // press-x / press-y: where it was; field-seen, press-tick: field-tick and pane-tick then
+    // (set before Slint handles the press, src/lib.rs).
     in-out property <length> press-x;
     in-out property <length> press-y;
     in-out property <int> field-tick;
     in-out property <int> field-seen;
+    in-out property <int> press-tick;
     public function island-press(p: string, at: Point, w: length, h: length) {
-        if (self.overlay || self.field-tick != self.field-seen) {
+        if (self.overlay || self.pane-tick != self.press-tick) {
             return;
         }
         if (self.press-x >= at.x && self.press-x < at.x + w && self.press-y >= at.y && self.press-y < at.y + h) {
-            self.focus-pane(p);
+            if (self.field-tick != self.field-seen) {
+                // a search field has the keyboard: the island lights, the field keeps it
+                self.pane = p;
+            } else {
+                self.focus-pane(p);
+            }
         }
     }
     callback member-open();

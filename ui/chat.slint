@@ -1795,6 +1795,7 @@ export component MembersPanel inherits Glass {
                 padding-right: 10px;
                 padding-top: 4px;
                 filter := SearchField {
+                    island: "members";
                     height: 30px;
                     placeholder: "Filter members";
                     text <=> AppState.member-filter;
@@ -1845,7 +1846,6 @@ export component MembersPanel inherits Glass {
             }
         }
     }
-    if scope.has-focus: IslandRing { }
 }
 
 export component ChatPanel inherits Rectangle {
@@ -2150,6 +2150,12 @@ export component ChatPanel inherits Rectangle {
         AppState.cursor-msg = AppState.messages.length;
         root.select-msg(AppState.jump-msg);
     }
+    // a left press on the message box (and what's round it, below the messages) selects it, as
+    // on any island (AppState.island-press): the box may have had the keyboard already
+    property <int> lp: AppState.left-press;
+    changed lp => {
+        AppState.island-press("composer", { x: self.absolute-position.x, y: self.absolute-position.y + root.box-top }, self.width, self.height - root.box-top);
+    }
     property <int> ptick: AppState.pane-tick;
     changed ptick => {
         if (AppState.pane == "composer") {
@@ -2423,6 +2429,7 @@ export component ChatPanel inherits Rectangle {
                         vertical-alignment: center;
                     }
                     search := SearchField {
+                        island: "header";
                         width: search.focused || AppState.chat-search != "" ? 220px : 170px;
                         height: 30px;
                         y: (parent.height - self.height) / 2;
@@ -3380,15 +3387,15 @@ export component ChatPanel inherits Rectangle {
             }
         }
     }
-    // the keyboard on the timeline or the header: the chat's island outlined, in its own
-    // shape; split, the message box's island lights up while you type in it
-    if timeline.has-focus || head.has-focus: IslandRing {
+    // the keyboard in the chat (its header, messages, or the box in it): the chat's island
+    // outlined, in its own shape; split, the message box's island lights up while you type in it
+    if AppState.pane == "header" || AppState.pane == "timeline" || (!root.split && AppState.pane == "composer"): IslandRing {
         x: 0;
         y: 0;
         width: chat-bg.width;
         height: chat-bg.height;
     }
-    if root.split && input.has-focus: IslandRing {
+    if root.split && AppState.pane == "composer": IslandRing {
         x: 0;
         y: root.box-top;
         width: root.width;

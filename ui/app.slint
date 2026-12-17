@@ -324,7 +324,7 @@ export component AppWindow inherits Window {
                     }
                     // the whole island shows it's the pane (as the sidebar does), the cursor
                     // shows on the button inside
-                    if rail.has-focus: IslandRing { }
+                    if AppState.pane == "rail": IslandRing { }
                 }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {
@@ -397,7 +397,7 @@ export component AppWindow inherits Window {
                     }
                     if root.home: HomeSidebar { }
                     if !root.home: ChannelSidebar { }
-                    if side.has-focus: IslandRing { }
+                    if AppState.pane == "sidebar": IslandRing { }
                 }
                 // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
                 if root.home-overview || root.home-friends || (!root.home && AppState.server-home): page := FocusScope {
@@ -466,7 +466,7 @@ export component AppWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                     }
-                    if page.has-focus: IslandRing { }
+                    if AppState.pane == "page": IslandRing { }
                 }
                 if !root.home-overview && !root.home-friends && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
                 // with its shadow round it (the panel clips its own)
@@ -479,6 +479,8 @@ export component AppWindow inherits Window {
                         width: parent.width;
                         height: parent.height;
                     }
+                    // outside the panel: it clips its content, and the outline with it
+                    if AppState.pane == "members": IslandRing { }
                 }
             }
             }
