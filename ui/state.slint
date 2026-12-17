@@ -898,6 +898,10 @@ export global AppState {
     // true for a moment after the keyboard goes to another pane, or another chat opens: what
     // the keyboard is on then flashes (SelectFlash `on`), a cursor moved later doesn't
     in-out property <bool> pane-fresh;
+    // when pane-fresh last came (an animation-tick), and its flash still going: a SelectFlash
+    // made during it (its row built again) joins it where it is
+    in-out property <duration> flash-at;
+    in-out property <bool> flash-live;
     // bumped when another chat opens (its message box is what gets selected)
     in-out property <int> chat-tick;
     // selected message in the timeline (j / k), -1: none

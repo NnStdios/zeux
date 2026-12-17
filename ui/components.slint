@@ -246,9 +246,10 @@ export component Glass inherits Rectangle {
     }
 }
 
-// A flash of the accent over what just got selected (Theme.flash-select): start() lights it,
-// and it fades out in about half a second. Draws nothing the rest of the time. `ink` is its
-// colour now, for a shape a Rectangle can't draw.
+// A flash of the accent over what just got selected (Theme.flash-select): start() lights it;
+// it stays at full for Theme.flash-hold, then fades out in Theme.flash-fade. Draws nothing the
+// rest of the time. `ink` is its colour now, for a shape a Rectangle can't draw. It runs on the
+// clock (animation-tick), so one made again mid-flash (a list's row) goes on where it was.
 export component SelectFlash inherits Rectangle {
     in property <color> tone: Theme.accent;
     // what the keyboard is on: it flashes when it gets it with a pane (AppState.pane-fresh)
@@ -256,33 +257,44 @@ export component SelectFlash inherits Rectangle {
     property <bool> lit: root.on && AppState.pane-fresh;
     changed lit => {
         if (self.lit) {
-            self.start();
+            self.start-at(AppState.flash-at);
         }
     }
     init => {
-        if (self.lit) {
-            self.start();
+        if (root.on && AppState.flash-live) {
+            self.start-at(AppState.flash-at);
         }
     }
-    // glow starts above 1 so the flash holds at full (Theme.flash-hold) before it fades
-    // (Theme.flash-fade): it goes down by one every flash-fade
     property <float> fade-ms: max(16, Theme.flash-fade);
-    property <float> glow;
-    property <float> level: min(1, root.glow);
+    property <float> total-ms: max(0, Theme.flash-hold) + root.fade-ms;
+    property <duration> t0;
+    property <bool> going;
+    // ms since it started (the clock is only read while it goes)
+    property <float> age: root.going ? (animation-tick() - root.t0) / 1ms : root.total-ms;
+    property <float> level: clamp((root.total-ms - root.age) / root.fade-ms, 0, 1);
     out property <color> ink: root.tone.with-alpha(Theme.flash-fill * root.level * root.level);
     public function start() {
+        self.start-at(animation-tick());
+    }
+    function start-at(at: duration) {
         if (Theme.flash-select && Theme.animations) {
-            self.glow = 1 + max(0, Theme.flash-hold) / root.fade-ms;
+            self.t0 = at;
+            self.going = true;
+            done.stop();
+            done.start();
         }
     }
     background: root.ink;
-    // an outline too, so a small element's flash shows
-    border-width: root.glow > 0 ? Theme.flash-line : 0px;
+    // an outline too (as wide as the keyboard's ring), so a small element's flash shows
+    border-width: root.level > 0 ? Theme.ring-line : 0px;
     border-color: root.tone.with-alpha(Theme.flash-edge * root.level);
-    Timer {
-        interval: 16ms;
-        running: root.glow > 0;
-        triggered => { root.glow = max(0, root.glow - 16 / root.fade-ms); }
+    done := Timer {
+        interval: root.total-ms * 1ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.going = false;
+        }
     }
 }
 

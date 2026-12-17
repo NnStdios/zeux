@@ -46,8 +46,21 @@ export component AppWindow inherits Window {
     property <int> chat-now: AppState.chat-tick;
     function freshen() {
         AppState.pane-fresh = true;
+        AppState.flash-at = animation-tick();
+        AppState.flash-live = true;
         fresh-end.stop();
         fresh-end.start();
+        flash-end.stop();
+        flash-end.start();
+    }
+    // the flash it starts is over: an element made now (a list's row built again) has none
+    flash-end := Timer {
+        interval: (max(0, Theme.flash-hold) + max(16, Theme.flash-fade)) * 1ms;
+        running: false;
+        triggered => {
+            self.stop();
+            AppState.flash-live = false;
+        }
     }
     changed pane-now => { self.freshen(); }
     changed chat-now => { self.freshen(); }
