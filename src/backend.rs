@@ -2258,21 +2258,35 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
     let mime = core::media::sniff(&bytes);
     match what {
         "view" => {
-            let s = st(ui);
-            if !s.get_show_image() {
+            if !st(ui).get_show_image() {
                 return;
             }
-            match core::media::decode(&bytes, 4096) {
-                Ok(p) => s.set_viewer_image(to_image(&p)),
-                Err(e) => toast(ui, &format!("Couldn't show the picture: {e}")),
-            }
-            // a moving one's frames, sharper than the small ones (a profile picture is seldom
-            // bigger than this; the frames' memory budget holds anyway)
-            if let Some(a) = core::media::decode_animation(&bytes, 512).filter(|a| a.frames.len() > 1) {
-                let (ms, frames) = anim_frames(&a);
-                s.set_viewer_frames(model(frames));
-                s.set_viewer_frame_ms(ms as i32);
-            }
+            // decoded off the UI thread (a moving one takes a moment): the small one shows
+            // and plays meanwhile
+            std::thread::spawn(move || {
+                let still = core::media::decode(&bytes, 4096);
+                // a moving one's frames, sharper than the small ones (a profile picture is
+                // seldom bigger than this; the frames' memory budget holds anyway)
+                let anim = core::media::decode_animation(&bytes, 512).filter(|a| a.frames.len() > 1);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let ui = crate::ui();
+                    let s = st(&ui);
+                    // still the picture on screen
+                    let same = with_net(|n| n.viewer_avatar.as_ref().is_some_and(|v| v.1 == name)).unwrap_or(false);
+                    if !s.get_show_image() || !same {
+                        return;
+                    }
+                    match still {
+                        Ok(p) => s.set_viewer_image(to_image(&p)),
+                        Err(e) => toast(&ui, &format!("Couldn't show the picture: {e}")),
+                    }
+                    if let Some(a) = anim {
+                        let (ms, frames) = anim_frames(&a);
+                        s.set_viewer_frames(model(frames));
+                        s.set_viewer_frame_ms(ms as i32);
+                    }
+                });
+            });
         }
         "copy" => copy_file(ui, path),
         _ => {
