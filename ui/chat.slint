@@ -1760,6 +1760,13 @@ export component MembersPanel inherits Glass {
             scope.focus();
         }
     }
+    // the keyboard comes here: on a member (the first, if none is, or it's gone)
+    property <bool> here: AppState.pane == "members";
+    changed here => {
+        if (self.here && (AppState.member-cursor < 0 || AppState.member-cursor >= AppState.members.length)) {
+            AppState.member-cursor = 0;
+        }
+    }
     scope := FocusScope {
         // a left press in it selects it (AppState.island-press)
         property <int> lp: AppState.left-release;
