@@ -811,7 +811,8 @@ export global AppState {
     // edit message `i` (yours) in the message box; the last of yours (↑ in an empty box: true if
     // there was one); stop editing, what was typed before back in the box
     callback edit-message(int);
-    callback edit-last() -> bool;
+    // Ctrl+Shift+↑ / ↓: edit your message before (-1) / after (1) the one edited (src/lib.rs)
+    callback edit-step(int) -> bool;
     callback cancel-edit();
     callback join-voice(int);
     callback leave-voice();
@@ -1020,6 +1021,9 @@ export global AppState {
     // to it when jump-tick changes
     in-out property <int> jump-msg: -1;
     in-out property <int> jump-tick;
+    // an edit picked from the keys (edit-step): the timeline shows row jump-msg, the keyboard
+    // stays in the message box
+    in-out property <int> edit-tick;
     // right-click menus (a chat, a server, a platform, Home, the mic): what's in them comes from Rust
     in-out property <bool> show-ctx-menu;
     in-out property <string> ctx-menu-title;

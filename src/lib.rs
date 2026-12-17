@@ -194,13 +194,36 @@ pub(crate) fn end_edit(app: &mut App, ui: &AppWindow) {
     app.reply = d.reply;
 }
 
-/// ↑ in an empty box: your last message (of the newest 50), if there's one to edit.
-fn edit_last(app: &mut App, ui: &AppWindow) -> bool {
+/// Ctrl+Shift+↑ / ↓ (↑ in an empty box): edit your message before (-1) or after (1) the one
+/// being edited; not editing, -1 is your last one (of the newest 50). Past your newest, the
+/// edit stops and what was typed comes back. The timeline shows the message. False when
+/// there was nothing to do.
+fn edit_step(app: &mut App, ui: &AppWindow, dir: i32) -> bool {
     let n = app.messages.row_count();
     let mine = |i: usize| app.messages.row_data(i).is_some_and(|m| m.own && !m.pending && !m.system && m.media_kind.is_empty());
-    let Some(mi) = (n.saturating_sub(50)..n).rev().find(|&i| mine(i)) else { return false };
+    let at = app.editing.as_ref().and_then(|(id, _)| app.messages.iter().position(|m| m.id == id.as_str()));
+    let next = match (at, dir < 0) {
+        (None, true) => (n.saturating_sub(50)..n).rev().find(|&i| mine(i)),
+        (None, false) => return false,
+        (Some(a), true) => (0..a).rev().find(|&i| mine(i)),
+        (Some(a), false) => (a + 1..n).find(|&i| mine(i)),
+    };
+    let Some(mi) = next else {
+        if at.is_some() && dir > 0 {
+            end_edit(app, ui);
+            return true;
+        }
+        // the oldest one: it stays
+        return at.is_some();
+    };
     start_edit(app, ui, mi);
-    app.editing.is_some()
+    if app.editing.is_none() {
+        return false;
+    }
+    let s = st(ui);
+    s.set_jump_msg(mi as i32);
+    s.set_edit_tick(s.get_edit_tick() + 1);
+    true
 }
 
 /// Puts `text` in the message box, the caret after it.
@@ -2132,7 +2155,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
     s.on_pin_jump(|i| with_app(|app, ui| backend::pin_jump(app, ui, i.max(0) as usize)));
     s.on_pin_remove(|i| with_app(|app, ui| backend::pin_remove(app, ui, i.max(0) as usize)));
-    s.on_edit_last(|| with_app(edit_last));
+    s.on_edit_step(|d| with_app(|app, ui| edit_step(app, ui, d)));
     s.on_cancel_edit(|| with_app(end_edit));
 
     s.on_join_voice(|vi| {

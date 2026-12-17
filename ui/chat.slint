@@ -2150,6 +2150,10 @@ export component ChatPanel inherits Rectangle {
         AppState.cursor-msg = AppState.messages.length;
         root.select-msg(AppState.jump-msg);
     }
+    property <int> etick: AppState.edit-tick;
+    changed etick => {
+        root.select-msg(AppState.jump-msg);
+    }
     // a left press on the message box (and what's round it, below the messages) selects it, as
     // on any island (AppState.island-press): the box may have had the keyboard already
     property <int> lp: AppState.left-release;
@@ -3057,8 +3061,12 @@ export component ChatPanel inherits Rectangle {
                                     if (!AppState.vim-enabled && e.text == Key.Escape && root.stop-edit-or-reply()) {
                                         return accept;
                                     }
-                                    // ↑ in an empty box: edit your last message
-                                    if (!AppState.vim-enabled && e.text == Key.UpArrow && self.text == "" && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && AppState.edit-last()) {
+                                    // ↑ in an empty box (with vim, ↑ or k in normal mode): edit your
+                                    // last message, the one before when editing
+                                    if (self.text == "" && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift
+                                        && (!AppState.vim-enabled ? e.text == Key.UpArrow
+                                            : AppState.vim-mode == "normal" && AppState.vim-pending == "" && (e.text == Key.UpArrow || e.text == "k"))
+                                        && AppState.edit-step(-1)) {
                                         return accept;
                                     }
                                     // PgUp / PgDn scroll the chat, as in other chat apps (with Vim

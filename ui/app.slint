@@ -120,6 +120,13 @@ export component AppWindow inherits Window {
                 }
                 return accept;
             }
+            // Ctrl+Shift+↑ / ↓ (K / J too): edit your message before / after, from anywhere in a
+            // chat (before the switcher's Ctrl+K)
+            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta && !root.modal
+                && (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == "k" || e.text == "K" || e.text == "j" || e.text == "J")) {
+                AppState.edit-step(e.text == Key.UpArrow || e.text == "k" || e.text == "K" ? -1 : 1);
+                return accept;
+            }
             // Ctrl+1 Home, Ctrl+2…9 the rail's servers in order, from anywhere (typing too)
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal
                 && e.text.character-count == 1 && e.text.is-float() && e.text != "0") {
