@@ -325,9 +325,14 @@ export component AppWindow inherits Window {
                             } else if (AppState.rail-cursor < AppState.rail-ws.length + self.dms) {
                                 AppState.toggle-filter(AppState.rail-ws[AppState.rail-cursor - self.dms]);
                             } else {
-                                AppState.select-server(AppState.rail-cursor - AppState.rail-ws.length - self.dms);
-                                // opened: straight to typing in it
-                                AppState.pane-move("composer");
+                                let si = AppState.rail-cursor - AppState.rail-ws.length - self.dms;
+                                // a folder opens or closes, the keyboard stays on it
+                                let folder = AppState.servers[si].folder;
+                                AppState.select-server(si);
+                                if (!folder) {
+                                    // opened: straight to typing in it
+                                    AppState.pane-move("composer");
+                                }
                             }
                         } else if (e.text == "l" || e.text == Key.RightArrow) {
                             AppState.pane-move("l");

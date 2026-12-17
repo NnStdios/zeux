@@ -680,8 +680,11 @@ export component Rail inherits Glass {
                             clicked => {
                                 AppState.rail-cursor = i + AppState.rail-ws.length + AppState.rail-dms.length;
                                 AppState.select-server(i);
-                                // opened: its chat's text box (or its page)
-                                AppState.pane-move("composer");
+                                // opened: its chat's text box (or its page); a folder only
+                                // opens or closes
+                                if (!s.folder) {
+                                    AppState.pane-move("composer");
+                                }
                             }
                             menu(x, y) => { AppState.open-ctx-menu("server", i, x, y); }
                         }
