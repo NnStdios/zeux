@@ -102,10 +102,6 @@ export component QuickSwitcher inherits Glass {
                     text: Theme.proto-name(it.protocol);
                     tone: Theme.proto(it.protocol);
                 }
-                if i == AppState.switcher-index: Kbd {
-                    y: (parent.height - self.height) / 2;
-                    text: "Enter";
-                }
             }
             ita := TouchArea {
                 mouse-cursor: pointer;
