@@ -1711,7 +1711,7 @@ export component ImageViewer inherits Rectangle {
         }
     }
     Image {
-        source: AppState.viewer-image;
+        source: AppState.viewer-frames.length > 1 ? AppState.viewer-frames[mod(floor(Theme.clock / (max(20, AppState.viewer-frame-ms) * 1ms)), AppState.viewer-frames.length)] : AppState.viewer-image;
         width: root.iw * root.zoom;
         height: root.ih * root.zoom;
         x: (root.width - self.width) / 2 + root.ox;

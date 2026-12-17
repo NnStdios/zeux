@@ -2265,6 +2265,9 @@ pub fn wire(win: &AppWindow) {
             }
             let s = st(ui);
             s.set_viewer_image(m.image.clone());
+            // a GIF plays there with the timeline's frames (the whole one only sharpens the still)
+            s.set_viewer_frames(m.frames.clone());
+            s.set_viewer_frame_ms(m.frame_ms);
             // the whole picture's size (it's fetched at most 4096 px on its longer side)
             let (fw, fh) = (m.full_w.max(0) as f32, m.full_h.max(0) as f32);
             let k = if fw > 0.0 && fh > 0.0 { (4096.0 / fw.max(fh)).min(1.0) } else { 0.0 };

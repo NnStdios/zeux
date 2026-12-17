@@ -1089,6 +1089,9 @@ export global AppState {
     callback set-user-note(string);
     in-out property <bool> show-image;
     in-out property <image> viewer-image;
+    // a moving picture's frames (the timeline's, or a profile picture's), over viewer-image
+    in-out property <[image]> viewer-frames;
+    in-out property <int> viewer-frame-ms;
     in-out property <string> viewer-title;
     // the size the picture is shown at (0: the image's own): the whole one's, known before it
     // comes, so the timeline's small one is stretched to it and doesn't grow when it lands

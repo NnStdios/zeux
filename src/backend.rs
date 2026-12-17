@@ -2224,6 +2224,10 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
         // the small one at once, the whole one when it's here
         let s = st(ui);
         s.set_viewer_image(avatar_of(key));
+        // a moving one plays with its small frames until the whole file's are here
+        let an = avatar_anim(key);
+        s.set_viewer_frames(an.frames);
+        s.set_viewer_frame_ms(an.ms);
         s.set_viewer_title(format!("{name}'s picture").into());
         s.set_viewer_w(0);
         s.set_viewer_h(0);
@@ -2258,6 +2262,13 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
             match core::media::decode(&bytes, 4096) {
                 Ok(p) => s.set_viewer_image(to_image(&p)),
                 Err(e) => toast(ui, &format!("Couldn't show the picture: {e}")),
+            }
+            // a moving one's frames, sharper than the small ones (a profile picture is seldom
+            // bigger than this; the frames' memory budget holds anyway)
+            if let Some(a) = core::media::decode_animation(&bytes, 512).filter(|a| a.frames.len() > 1) {
+                let (ms, frames) = anim_frames(&a);
+                s.set_viewer_frames(model(frames));
+                s.set_viewer_frame_ms(ms as i32);
             }
         }
         "copy" => copy_file(ui, path),
