@@ -39,6 +39,9 @@ struct Net {
     /// Invites answered, waiting for the server: (account, room).
     invites_busy: HashSet<(String, String)>,
     msgs: HashMap<(String, String), Vec<Message>>,
+    /// When the latest message kept in `msgs` was sent: the room list's own time may be
+    /// later (a message since, in a chat not open), and then what's kept is not its latest.
+    msgs_ts: HashMap<(String, String), u64>,
     members: HashMap<(String, String), Vec<Member>>,
     e2ee: HashMap<String, core::E2eeStatus>,
     /// The chat on screen, if it is a real one.
@@ -75,6 +78,18 @@ struct Net {
     talking: HashMap<String, (HashSet<String>, bool)>,
     ptt_down: bool,
     binder: Option<crate::ptt::Binder>,
+}
+
+impl Net {
+    /// The latest message kept of a chat, if it is still its latest by the room list's time
+    /// (`ts_ms`, 0: unknown).
+    fn latest_kept(&self, key: &(String, String), ts_ms: u64) -> Option<Message> {
+        let kept = self.msgs_ts.get(key).copied().unwrap_or(0);
+        if ts_ms > kept {
+            return None;
+        }
+        self.msgs.get(key)?.iter().rev().find(|m| !m.system).cloned()
+    }
 }
 
 #[derive(Clone)]
@@ -869,6 +884,7 @@ pub fn start(app: &mut App) {
             invites_busy: HashSet::new(),
             dm_keys: vec![],
             msgs: HashMap::new(),
+            msgs_ts: HashMap::new(),
             members: HashMap::new(),
             e2ee: HashMap::new(),
             open: None,
@@ -984,6 +1000,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                         n.voice = None;
                     }
                     n.msgs.retain(|k, _| k.0 != id);
+                    n.msgs_ts.retain(|k, _| k.0 != id);
                     if n.dialog.as_deref() == Some(id.as_str()) {
                         n.dialog = None;
                     }
@@ -1424,6 +1441,22 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
     }
 }
 
+/// A DM's line in the chat list: its latest message kept here when that is its latest,
+/// else what the room list says, else (with nothing said there) that there's something new,
+/// else the last one kept.
+fn dm_preview(fresh: Option<&Message>, d: &core::DmInfo, kept: Option<&Message>) -> String {
+    if let Some(m) = fresh {
+        return one_line(&m.text);
+    }
+    if !d.preview.trim().is_empty() {
+        return one_line(&d.preview);
+    }
+    if d.unread > 0 || d.mentions > 0 {
+        return unread_text(d.mentions);
+    }
+    kept.map(|m| one_line(&m.text)).unwrap_or_default()
+}
+
 fn unread_text(mentions: u32) -> String {
     match mentions {
         0 => "New messages".into(),
@@ -1462,7 +1495,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
             for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {
-                let last = n.msgs.get(&(acc.id.clone(), ch.id.clone())).and_then(|m| m.iter().rev().find(|m| !m.system).cloned());
+                let last = n.latest_kept(&(acc.id.clone(), ch.id.clone()), ch.ts_ms);
                 inbox.push((
                     ch.ts_ms,
                     InboxItem {
@@ -1516,7 +1549,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                 initials: initials(&d.name),
                 color: person_color(&d.user),
                 protocol: acc.protocol.into(),
-                preview: msgs.last().map(|m| one_line(&m.text)).unwrap_or_else(|| one_line(&d.preview)).into(),
+                preview: dm_preview(n.latest_kept(&key, d.ts_ms).as_ref(), d, msgs.last()).into(),
                 time: core::time::short(d.ts_ms).into(),
                 unread: d.unread as i32,
                 status: d.presence.clone().into(),
@@ -2696,7 +2729,11 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     .unwrap_or_default();
     let key = (account.to_string(), room.to_string());
     let kept = light(&msgs);
-    with_net(|n| n.msgs.insert(key.clone(), kept.clone()));
+    let newest = infos.iter().filter(|m| m.kind != MsgKind::System).map(|m| m.ts_ms).max().unwrap_or(0);
+    with_net(|n| {
+        n.msgs.insert(key.clone(), kept.clone());
+        n.msgs_ts.insert(key.clone(), newest);
+    });
     let real = with_net(|n| n.real).unwrap_or(false);
     if !real {
         return;
@@ -4179,6 +4216,21 @@ mod tests {
         assert_eq!(login_preview("agent", "https://nnstdios.com/"), "@agent:nnstdios.com");
         assert_eq!(login_preview("agent:x.org", ""), "@agent:x.org");
         assert_eq!(login_preview("agent", ""), "");
+    }
+
+    #[test]
+    fn dm_preview_is_the_latest() {
+        let kept = Message { text: "e".into(), ..Default::default() };
+        let mut d = core::DmInfo { preview: "a".into(), unread: 1, ..Default::default() };
+        // what's kept is the latest: it's the line
+        assert_eq!(dm_preview(Some(&kept), &d, Some(&kept)), "e");
+        // a message came since: the room list's, not the one kept before it
+        assert_eq!(dm_preview(None, &d, Some(&kept)), "a");
+        // and with no text from the room list: that something came
+        d.preview.clear();
+        assert_eq!(dm_preview(None, &d, Some(&kept)), "New messages");
+        d.unread = 0;
+        assert_eq!(dm_preview(None, &d, Some(&kept)), "e");
     }
 
     #[test]
