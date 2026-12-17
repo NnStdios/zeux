@@ -381,7 +381,7 @@ export component EmojiPic inherits Rectangle {
     in property <length> size: 20px;
     property <AvatarAnim> anim: AppState.avatar-anim(url, AppState.avatar-rev);
     property <bool> moving: root.anim.frames.length > 1 && root.anim.ms > 0 && Theme.live;
-    property <int> frame: root.moving ? mod(floor(animation-tick() / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
+    property <int> frame: root.moving ? mod(floor((animation-tick() - Theme.live-at) / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
     width: size;
     height: size;
     Image {
@@ -407,7 +407,7 @@ export component Avatar inherits Rectangle {
     // a moving picture plays while the window is live
     property <AvatarAnim> anim: AppState.avatar-anim(url, AppState.avatar-rev);
     property <bool> moving: root.anim.frames.length > 1 && root.anim.ms > 0 && Theme.live;
-    property <int> frame: root.moving ? mod(floor(animation-tick() / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
+    property <int> frame: root.moving ? mod(floor((animation-tick() - Theme.live-at) / (root.anim.ms * 1ms)), root.anim.frames.length) : 0;
     width: size;
     height: size;
 

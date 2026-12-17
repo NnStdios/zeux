@@ -35,6 +35,9 @@ export global Theme {
     in-out property <bool> focused: true;
     in-out property <bool> pause-unfocused: true;
     out property <bool> live: focused || !pause-unfocused;
+    // when it last became live (app.slint): a moving picture plays from its first frame then,
+    // the one it showed while still
+    in-out property <duration> live-at;
     // How much of the background color covers the blur in that mode (0 = clear glass).
     in-out property <float> window-alpha: 0.62;
     out property <color> base: translucent ? bg.with-alpha(window-alpha) : bg;

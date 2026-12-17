@@ -115,6 +115,8 @@ export component AppWindow inherits Window {
             AppState.pane-move("refocus");
         }
     }
+    property <bool> live: Theme.live;
+    changed live => { if (self.live) { Theme.live-at = animation-tick(); } }
     changed width => { Theme.win-w = self.width; }
     changed height => { Theme.win-h = self.height; }
     init => {
