@@ -73,6 +73,7 @@ component InboxRow inherits Rectangle {
         Avatar {
             size: 40px;
             y: (parent.height - self.height) / 2;
+            url: item.avatar;
             initials: item.initials;
             tone: item.color;
             protocol: item.protocol;

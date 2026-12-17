@@ -843,6 +843,7 @@ fn inb(protocol: &str, kind: &str, who: &str, context: &str, preview: &str, time
             context: s(context),
             preview: s(preview),
             time: s(time),
+            avatar: s(""),
             initials: p.initials(),
             color: c(p.color),
             unread,

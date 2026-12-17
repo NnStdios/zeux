@@ -502,6 +502,7 @@ impl World {
             channels.push(ChannelInfo {
                 id: format!("{}/{id}", conn.key),
                 name: if id == 0 && c.name.is_empty() { "Root".into() } else { c.name.clone() },
+                avatar: String::new(),
                 kind: ChannelKind::Voice,
                 topic: html_to_text(&c.description).lines().next().unwrap_or("").to_string(),
                 unread: unread && !self.muted.contains(&id),

@@ -92,6 +92,8 @@ pub struct ChannelInfo {
     /// Room id on Matrix, channel id on Mumble. Categories get a made-up one.
     pub id: String,
     pub name: String,
+    /// Its own icon's address (a Matrix room's; "" for none: its server's stands in).
+    pub avatar: String,
     pub kind: ChannelKind,
     pub topic: String,
     pub unread: bool,

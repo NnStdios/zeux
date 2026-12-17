@@ -2192,6 +2192,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
     let text = |r: &RoomRow, depth: i32| ChannelInfo {
         id: r.id.to_string(),
         name: r.name.clone(),
+        avatar: r.avatar.clone(),
         kind: ChannelKind::Text,
         topic: r.topic.clone(),
         unread: r.unread,
@@ -2247,6 +2248,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 channels.push(ChannelInfo {
                     id: format!("cat:{}", sub.id),
                     name: sub.name.to_uppercase(),
+                    avatar: String::new(),
                     kind: ChannelKind::Category,
                     topic: String::new(),
                     unread: false,

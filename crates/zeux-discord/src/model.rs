@@ -709,6 +709,7 @@ impl State {
         ChannelInfo {
             id: c.id.clone(),
             name: c.name.clone(),
+            avatar: String::new(),
             kind: if voice { ChannelKind::Voice } else { ChannelKind::Text },
             topic: c.topic.clone(),
             unread: !voice && self.unread(c, g.joined_ms),

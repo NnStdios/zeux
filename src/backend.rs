@@ -1519,6 +1519,8 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                         context: si.name.clone().into(),
                         preview: last.as_ref().map(|m| format!("{}: {}", m.author, one_line(&m.text))).unwrap_or_else(|| unread_text(ch.mentions)).into(),
                         time: if ch.ts_ms > 0 { core::time::short(ch.ts_ms).into() } else { last.map(|m| m.time).unwrap_or_default() },
+                        // the room's own icon, else its space's
+                        avatar: avatar_key(&acc.id, if ch.avatar.is_empty() { &si.avatar } else { &ch.avatar }),
                         initials: sd.server.initials.clone(),
                         color: sd.server.color,
                         unread: true,
@@ -1591,6 +1593,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                     context: "Direct message".into(),
                     preview: if it.preview.is_empty() { unread_text(d.mentions).into() } else { it.preview.clone() },
                     time: it.time.clone(),
+                    avatar: it.avatar.clone(),
                     initials: it.initials.clone(),
                     color: it.color,
                     unread: true,
