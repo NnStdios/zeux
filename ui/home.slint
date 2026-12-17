@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, InboxItem, LiveItem, FavItem, Friend } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented, SoftScroll, SelectFlash } from "components.slint";
 
 // one count on Home's stats row: "3 unread", "Matrix 1 account · 2 @"
 component Stat inherits Rectangle {
@@ -59,6 +59,7 @@ component InboxRow inherits Rectangle {
     in property <bool> cursor;
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
+    SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     callback clicked();
     callback menu(length, length);
     height: 64px;
@@ -152,6 +153,7 @@ component FavCard inherits Rectangle {
     background: ta.has-hover ? Theme.hover-strong : Theme.hover;
     border-width: 1px;
     border-color: root.cursor ? Theme.accent.with-alpha(0.8) : Theme.glass-border;
+    SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     animate background { duration: Theme.anim; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: 10px;
@@ -223,6 +225,7 @@ component ActivityRow inherits Rectangle {
     background: ta.has-hover ? Theme.hover-strong : Theme.hover;
     border-width: 1px;
     border-color: root.cursor ? Theme.accent.with-alpha(0.8) : ta.has-hover ? Theme.proto(item.protocol).with-alpha(0.6) : Theme.glass-border;
+    SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     animate background, border-color { duration: Theme.anim; easing: Motion.ease; }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -559,6 +562,7 @@ component FriendRow inherits Rectangle {
     background: ta.has-hover ? Theme.hover : transparent;
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
+    SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     animate background { duration: Theme.anim; easing: Motion.ease; }
     ta := TouchArea {
         mouse-cursor: f.dm >= 0 ? pointer : default;

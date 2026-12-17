@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Channel, VoiceUser, DmItem, InviteItem } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, SoftScroll, SelectFlash } from "components.slint";
 
 component VoiceUserRow inherits Rectangle {
     in property <VoiceUser> u;
@@ -87,6 +87,7 @@ component ChannelRow inherits VerticalLayout {
         border-radius: Theme.r-sm;
         border-width: root.cursor ? 1px : 0px;
         border-color: Theme.accent.with-alpha(0.6);
+        SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
         HorizontalLayout {
             padding-left: 4px + root.indent;
             padding-top: 8px;
@@ -122,6 +123,7 @@ component ChannelRow inherits VerticalLayout {
         background: root.selected ? Theme.hover-strong : (rta.has-hover ? Theme.hover : transparent);
         border-width: root.cursor ? 1px : 0px;
         border-color: Theme.accent.with-alpha(0.6);
+        SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
         animate background { duration: Theme.anim; easing: Motion.ease; }
         if root.selected: Rectangle {
             x: 0;
@@ -439,6 +441,7 @@ export component ChannelSidebar inherits Glass {
                 border-radius: Theme.r-sm;
                 border-width: 1px;
                 border-color: Theme.accent.with-alpha(0.6);
+                SelectFlash { on: true; border-radius: parent.border-radius; }
             }
             bta := TouchArea {
                 mouse-cursor: pointer;
@@ -549,6 +552,7 @@ component DmRow inherits Rectangle {
     in property <bool> cursor;
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
+    SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     callback clicked();
     callback menu(length, length);
     height: AppState.chat-previews ? 48px : 36px;

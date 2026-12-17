@@ -892,6 +892,11 @@ export global AppState {
     in-out property <int> pane-tick;
     // the rail as a keyboard pane: Home, the protocol filters, then the servers
     in-out property <int> rail-cursor: -1;
+    // true for a moment after the keyboard goes to another pane, or another chat opens: what
+    // the keyboard is on then flashes (SelectFlash `on`), a cursor moved later doesn't
+    in-out property <bool> pane-fresh;
+    // bumped when another chat opens (its message box is what gets selected)
+    in-out property <int> chat-tick;
     // selected message in the timeline (j / k), -1: none
     in-out property <int> cursor-msg: -1;
     // the keyboard in a message's text (src/visual.rs): its cursor, or a selection from it (`v`,

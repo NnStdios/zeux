@@ -751,6 +751,8 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     // the caret where it was
     s.set_draft_epoch(s.get_draft_epoch() + 1);
     app.chat_key = Some(key);
+    // the box is what's selected in it: it flashes
+    s.set_chat_tick(s.get_chat_tick() + 1);
     store_drafts(app, ui);
 }
 

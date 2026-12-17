@@ -40,6 +40,25 @@ export component AppWindow inherits Window {
     forward-focus: keys;
 
     property <bool> home: AppState.active-kind == "home";
+    // the keyboard went to another pane, or another chat opened: what it's on flashes
+    // (AppState.pane-fresh, for a moment)
+    property <string> pane-now: AppState.pane;
+    property <int> chat-now: AppState.chat-tick;
+    function freshen() {
+        AppState.pane-fresh = true;
+        fresh-end.stop();
+        fresh-end.start();
+    }
+    changed pane-now => { self.freshen(); }
+    changed chat-now => { self.freshen(); }
+    fresh-end := Timer {
+        interval: 150ms;
+        running: false;
+        triggered => {
+            self.stop();
+            AppState.pane-fresh = false;
+        }
+    }
     // the player over the app (not in the chat, where it plays in a message's place)
     property <bool> player-over: AppState.show-player && (!AppState.player-inline || AppState.player-fullscreen);
     // an overlay that owns the keyboard is open

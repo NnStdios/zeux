@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, RoomCard } from "state.slint";
-import { Glass, Badge, Chip, SectionLabel, Button, SoftScroll } from "components.slint";
+import { Glass, Badge, Chip, SectionLabel, Button, SoftScroll, SelectFlash } from "components.slint";
 
 component RoomRow inherits Rectangle {
     in property <RoomCard> room;
@@ -12,6 +12,7 @@ component RoomRow inherits Rectangle {
     background: ta.has-hover ? Theme.hover : transparent;
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
+    SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     animate background { duration: Theme.anim; easing: Motion.ease; }
     HorizontalLayout {
         padding-left: 12px;

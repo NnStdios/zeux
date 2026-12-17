@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Workspace, Server, DmItem } from "state.slint";
-import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll, IslandRing } from "components.slint";
+import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll, IslandRing, SelectFlash } from "components.slint";
 
 component WindowButton inherits Rectangle {
     in property <image> icon;
@@ -26,6 +26,7 @@ component KbRing inherits Rectangle {
     border-width: 2px;
     border-color: Theme.accent;
     animate border-radius { duration: Theme.anim; easing: Motion.ease; }
+    SelectFlash { on: true; border-radius: parent.border-radius; }
 }
 
 // The title bar, a keyboard pane too ("top"): its cursor (AppState.top-cursor) walks the

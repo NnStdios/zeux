@@ -246,14 +246,24 @@ export component Glass inherits Rectangle {
     }
 }
 
-// The keyboard's outline round an island (the pane it's on), in the island's own shape: its
-// corners as round as the theme draws the islands (Theme.rounding-power), so the outline lies
-// on the island's edge, not inside it.
 // A flash of the accent over what just got selected (Theme.flash-select): start() lights it,
 // and it fades out in about half a second. Draws nothing the rest of the time. `ink` is its
 // colour now, for a shape a Rectangle can't draw.
 export component SelectFlash inherits Rectangle {
     in property <color> tone: Theme.accent;
+    // what the keyboard is on: it flashes when it gets it with a pane (AppState.pane-fresh)
+    in property <bool> on;
+    property <bool> lit: root.on && AppState.pane-fresh;
+    changed lit => {
+        if (self.lit) {
+            self.start();
+        }
+    }
+    init => {
+        if (self.lit) {
+            self.start();
+        }
+    }
     property <float> glow;
     out property <color> ink: root.tone.with-alpha(0.2 * root.glow * root.glow);
     public function start() {
@@ -269,6 +279,9 @@ export component SelectFlash inherits Rectangle {
     }
 }
 
+// The keyboard's outline round an island (the pane it's on), in the island's own shape: its
+// corners as round as the theme draws the islands (Theme.rounding-power), so the outline lies
+// on the island's edge, not inside it.
 export component IslandRing inherits Rectangle {
     in property <length> radius: Theme.r-lg;
     in property <color> tone: Theme.accent.with-alpha(0.55);
@@ -276,25 +289,6 @@ export component IslandRing inherits Rectangle {
     border-radius: root.round ? Theme.corner-eq(root.radius) : 0px;
     border-width: root.round ? Theme.ring-line : 0px;
     border-color: root.tone;
-    // it shows up with the island's selection: it flashes then
-    init => { fl.start(); }
-    fl := SelectFlash {
-        tone: root.tone.with-alpha(1);
-        border-radius: root.border-radius;
-        visible: root.round;
-    }
-    if !root.round: Path {
-        width: root.width;
-        height: root.height;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: self.width / 1px;
-        viewbox-height: self.height / 1px;
-        fit: preserve;
-        fill: fl.ink;
-        stroke-width: 0px;
-        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, 0);
-    }
     if !root.round: Path {
         width: root.width;
         height: root.height;
@@ -487,6 +481,7 @@ export component IconButton inherits Rectangle {
         border-radius: root.border-radius + 3px;
         border-width: 2px;
         border-color: Theme.accent;
+        SelectFlash { on: true; border-radius: parent.border-radius; }
     }
     Image {
         source: root.icon;
@@ -1867,6 +1862,8 @@ export component SearchField inherits Rectangle {
     background: Theme.hover;
     border-width: 1px;
     border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+    // typing in it: it's what's selected
+    SelectFlash { on: input.has-focus; border-radius: root.border-radius; }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
@@ -1952,6 +1949,7 @@ export component NavItem inherits Rectangle {
     border-color: Theme.accent.with-alpha(0.6);
     background: selected ? Theme.hover-strong : ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Theme.anim; easing: Motion.ease; }
+    SelectFlash { on: root.cursor; border-radius: root.border-radius; }
     if selected: Rectangle {
         x: 0;
         width: 3px;

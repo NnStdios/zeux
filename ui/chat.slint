@@ -163,7 +163,7 @@ component MessageRow inherits Rectangle {
         }
         self.flash-now();
     }
-    fl := SelectFlash { }
+    fl := SelectFlash { on: root.selected; }
     if m.mentions-me || root.selected: Rectangle {
         x: 0;
         width: 3px;
@@ -1699,6 +1699,7 @@ component MemberRow inherits Rectangle {
             border-radius: Theme.r-sm + 2px;
             background: root.selected ? Theme.accent.with-alpha(0.14) : ta.has-hover ? Theme.hover : transparent;
             opacity: mem.status == "offline" ? 0.45 : 1;
+            SelectFlash { on: root.selected; border-radius: parent.border-radius; }
             HorizontalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
@@ -2476,6 +2477,7 @@ export component ChatPanel inherits Rectangle {
                             border-radius: Theme.r-sm + 6px;
                             border-width: 2px;
                             border-color: Theme.accent;
+                            SelectFlash { on: true; border-radius: parent.border-radius; }
                         }
                         // Enter: to the next match, and back to the chat (n / N for more)
                         accepted => {
@@ -2754,6 +2756,8 @@ export component ChatPanel inherits Rectangle {
                 // the caret and the selection)
                 border-color: input.has-focus ? Theme.accent.with-alpha(0.55) : Theme.glass-border;
                 animate border-color { duration: Theme.anim; easing: Motion.ease; }
+                // the box is what's selected when the keyboard comes to it (a chat opened)
+                SelectFlash { on: AppState.pane == "composer"; border-radius: parent.border-radius; }
                 // a click anywhere in the box, not only on the text's own lines, goes to the text
                 // (under the buttons and the text, which take their own clicks); below the text it
                 // puts the cursor at the end, as an editor does
