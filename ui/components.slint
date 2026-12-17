@@ -249,6 +249,26 @@ export component Glass inherits Rectangle {
 // The keyboard's outline round an island (the pane it's on), in the island's own shape: its
 // corners as round as the theme draws the islands (Theme.rounding-power), so the outline lies
 // on the island's edge, not inside it.
+// A flash of the accent over what just got selected (Theme.flash-select): start() lights it,
+// and it fades out in about half a second. Draws nothing the rest of the time. `ink` is its
+// colour now, for a shape a Rectangle can't draw.
+export component SelectFlash inherits Rectangle {
+    in property <color> tone: Theme.accent;
+    property <float> glow;
+    out property <color> ink: root.tone.with-alpha(0.2 * root.glow * root.glow);
+    public function start() {
+        if (Theme.flash-select && Theme.animations) {
+            self.glow = 1;
+        }
+    }
+    background: root.ink;
+    Timer {
+        interval: 16ms;
+        running: root.glow > 0;
+        triggered => { root.glow = max(0, root.glow - 0.036); }
+    }
+}
+
 export component IslandRing inherits Rectangle {
     in property <length> radius: Theme.r-lg;
     in property <color> tone: Theme.accent.with-alpha(0.55);
@@ -256,6 +276,25 @@ export component IslandRing inherits Rectangle {
     border-radius: root.round ? Theme.corner-eq(root.radius) : 0px;
     border-width: root.round ? Theme.ring-line : 0px;
     border-color: root.tone;
+    // it shows up with the island's selection: it flashes then
+    init => { fl.start(); }
+    fl := SelectFlash {
+        tone: root.tone.with-alpha(1);
+        border-radius: root.border-radius;
+        visible: root.round;
+    }
+    if !root.round: Path {
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        fit: preserve;
+        fill: fl.ink;
+        stroke-width: 0px;
+        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, 0);
+    }
     if !root.round: Path {
         width: root.width;
         height: root.height;

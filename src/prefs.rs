@@ -155,6 +155,8 @@ pub struct ThemePrefs {
     pub gradient_angle: Option<f32>,
     pub compact: Option<bool>,
     pub animations: Option<bool>,
+    /// What gets selected (an island, a message the chat goes to) flashes
+    pub flash_select: Option<bool>,
     /// Looping animations stop while another window has the focus
     pub pause_unfocused: Option<bool>,
     pub translucent: Option<bool>,
@@ -512,6 +514,9 @@ impl Prefs {
             if let Some(x) = t.animations {
                 put("theme.animations", x.to_string());
             }
+            if let Some(x) = t.flash_select {
+                put("theme.flash_select", x.to_string());
+            }
             if let Some(x) = t.pause_unfocused {
                 put("theme.pause_unfocused", x.to_string());
             }
@@ -775,6 +780,7 @@ impl Prefs {
                 "theme.animations" => t.animations = Some(b),
                 "theme.translucent" => t.translucent = Some(b),
                 "theme.pause_unfocused" => t.pause_unfocused = Some(b),
+                "theme.flash_select" => t.flash_select = Some(b),
                 k if k.starts_with("macro.") => {
                     if !macros_cleared {
                         self.macros.clear();

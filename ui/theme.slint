@@ -253,6 +253,8 @@ export global Theme {
     in-out property <bool> compact: false;
     out property <length> row-pad: compact ? 2px : 5px;
     in-out property <bool> animations: true;
+    // what gets selected (an island, a message the chat goes to) lights up for a moment
+    in-out property <bool> flash-select: true;
     out property <duration> anim: animations ? 160ms : 0ms;
     out property <duration> anim-slow: animations ? 280ms : 0ms;
 

@@ -1878,6 +1878,14 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Flash what gets selected";
+                    off-default: !Theme.flash-select;
+                    reset => { Theme.flash-select = true; AppState.theme-touched("flash_select"); }
+                    desc: "An island you move to, or a message the chat goes to (a pinned one, the one you edit), lights up for a moment.";
+                    Toggle { checked <=> Theme.flash-select; toggled => { AppState.theme-touched("flash_select"); } }
+                }
+                Divider { }
+                SettingRow {
                     title: "Pause when Zeux isn't focused";
                     desc: "Typing dots, previews and other loops stop while another window has the focus, so Zeux draws nothing while you're not looking.";
                     Toggle { checked <=> Theme.pause-unfocused; toggled => { AppState.theme-touched("pause_unfocused"); } }

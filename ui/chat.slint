@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
-import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, Glide, IslandRing } from "components.slint";
+import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, Glide, IslandRing, SelectFlash } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
@@ -147,12 +147,23 @@ component MessageRow inherits Rectangle {
             self.reveal(self.y, self.height);
         }
     }
+    // the chat went to it: it flashes (once: a row made again later doesn't)
+    property <bool> flash: root.index == AppState.flash-msg;
+    function flash-now() {
+        if (self.flash) {
+            AppState.flash-msg = -1;
+            fl.start();
+        }
+    }
+    changed flash => { self.flash-now(); }
     init => {
         self.report();
         if (self.selected || self.sought) {
             self.reveal(self.y, self.height);
         }
+        self.flash-now();
     }
+    fl := SelectFlash { }
     if m.mentions-me || root.selected: Rectangle {
         x: 0;
         width: 3px;
@@ -2158,10 +2169,12 @@ export component ChatPanel inherits Rectangle {
     changed jtick => {
         timeline.focus();
         AppState.cursor-msg = AppState.messages.length;
+        AppState.flash-msg = AppState.jump-msg;
         root.select-msg(AppState.jump-msg);
     }
     property <int> etick: AppState.edit-tick;
     changed etick => {
+        AppState.flash-msg = AppState.jump-msg;
         root.select-msg(AppState.jump-msg);
     }
     // a left press on the message box (and what's round it, below the messages) selects it, as

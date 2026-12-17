@@ -1838,6 +1838,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.compact = Some(t.get_compact());
     th.animations = Some(t.get_animations());
     th.pause_unfocused = Some(t.get_pause_unfocused());
+    th.flash_select = Some(t.get_flash_select());
     th.translucent = Some(t.get_translucent());
     p
 }
@@ -2093,6 +2094,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.pause_unfocused {
             t.set_pause_unfocused(v);
+        }
+        if let Some(v) = th.flash_select {
+            t.set_flash_select(v);
         }
         if !startup {
             if let Some(v) = th.translucent {

@@ -1024,6 +1024,9 @@ export global AppState {
     // an edit picked from the keys (edit-step): the timeline shows row jump-msg, the keyboard
     // stays in the message box
     in-out property <int> edit-tick;
+    // the message the chat went to (a pinned one, an edit picked from the keys) flashes when
+    // its row shows (Theme.flash-select); -1 once it has
+    in-out property <int> flash-msg: -1;
     // right-click menus (a chat, a server, a platform, Home, the mic): what's in them comes from Rust
     in-out property <bool> show-ctx-menu;
     in-out property <string> ctx-menu-title;
