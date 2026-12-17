@@ -761,13 +761,16 @@ fn duration_text(ms: u64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
-/// The size an attachment's picture takes in the timeline.
+/// The size an attachment's picture takes in the timeline (the timeline narrows it further
+/// when it's narrower).
 fn fit(kind: MediaKind, w: u32, h: u32) -> (f32, f32) {
-    let (max_w, max_h) = if kind == MediaKind::Sticker { (180.0, 180.0) } else { (560.0, 440.0) };
     if w == 0 || h == 0 {
         return if kind == MediaKind::Video { (480.0, 270.0) } else if kind == MediaKind::Sticker { (160.0, 160.0) } else { (400.0, 280.0) };
     }
     let (w, h) = (w as f32, h as f32);
+    // up to 560 wide, and wider the wider its shape past 2:1 (a 4:1 banner 1120, at most
+    // 1400), so a wide strip uses the room beside it instead of being a thin line
+    let (max_w, max_h) = if kind == MediaKind::Sticker { (180.0, 180.0) } else { ((280.0 * w / h).clamp(560.0, 1400.0), 440.0) };
     let s = (max_w / w).min(max_h / h).min(if kind == MediaKind::Sticker { 1.0 } else { 2.0 });
     // in its own shape (the box crops to fill): a tiny one at least 48 px along its longer
     // side, never a short side stretched to 48, which zoomed into a wide strip
@@ -1847,8 +1850,13 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
 
 /// Asks for the pictures of the open chat's attachments it doesn't have yet.
 fn ask_pictures(ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
-    let side = (560.0 * ui.window().scale_factor()).round().clamp(200.0, 1400.0) as u32;
-    let want: Vec<String> = with_net(|n| {
+    let scale = ui.window().scale_factor();
+    // as large as it shows (a wide one wider), in pixels: its longer side
+    let side = |md: &core::MediaInfo| {
+        let (w, h) = if md.width > 0 && md.height > 0 { fit(md.kind, md.width, md.height) } else { (560.0, 560.0) };
+        (w.max(h).max(560.0) * scale).round().clamp(200.0, 2800.0) as u32
+    };
+    let want: Vec<(String, u32)> = with_net(|n| {
         let mut v = vec![];
         for m in infos.iter().rev() {
             let Some(md) = &m.media else { continue };
@@ -1856,12 +1864,12 @@ fn ask_pictures(ui: &AppWindow, account: &str, room: &str, infos: &[core::Messag
             if !pictured || n.pics.thumbs.contains_key(&m.id) || n.pics.failed.contains(&m.id) || !n.pics.asked.insert(m.id.clone()) {
                 continue;
             }
-            v.push(m.id.clone());
+            v.push((m.id.clone(), side(md)));
         }
         v
     })
     .unwrap_or_default();
-    for id in want {
+    for (id, side) in want {
         account_cmd(account, AccountCommand::Media { room: room.to_string(), event: id, full: false, max_side: side });
     }
 }
@@ -4102,7 +4110,10 @@ mod tests {
         use super::{fit, MediaKind};
         let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5;
         // a wide strip: as wide as it goes, as low as its shape (not 48 px tall, zoomed in)
-        assert!(near(fit(MediaKind::Image, 1900, 60), (560.0, 560.0 * 60.0 / 1900.0)));
+        assert!(near(fit(MediaKind::Image, 1900, 60), (1400.0, 1400.0 * 60.0 / 1900.0)));
+        assert!(near(fit(MediaKind::Image, 2000, 500), (1120.0, 280.0)));
+        // up to 2:1, as before
+        assert!(near(fit(MediaKind::Image, 1920, 1080), (560.0, 315.0)));
         assert!(near(fit(MediaKind::Image, 1000, 800), (550.0, 440.0)));
         // small ones: up to twice their size; a tiny one 48 px along its longer side
         assert!(near(fit(MediaKind::Image, 100, 50), (200.0, 100.0)));
