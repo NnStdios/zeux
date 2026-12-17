@@ -264,23 +264,25 @@ export component SelectFlash inherits Rectangle {
             self.start();
         }
     }
-    // glow starts above 1 so the flash holds at full for a moment (~200ms) before it fades
+    // glow starts above 1 so the flash holds at full (Theme.flash-hold) before it fades
+    // (Theme.flash-fade): it goes down by one every flash-fade
+    property <float> fade-ms: max(16, Theme.flash-fade);
     property <float> glow;
     property <float> level: min(1, root.glow);
-    out property <color> ink: root.tone.with-alpha(0.38 * root.level * root.level);
+    out property <color> ink: root.tone.with-alpha(Theme.flash-fill * root.level * root.level);
     public function start() {
         if (Theme.flash-select && Theme.animations) {
-            self.glow = 1.3;
+            self.glow = 1 + max(0, Theme.flash-hold) / root.fade-ms;
         }
     }
     background: root.ink;
     // an outline too, so a small element's flash shows
-    border-width: root.glow > 0 ? 2px : 0px;
-    border-color: root.tone.with-alpha(0.9 * root.level);
+    border-width: root.glow > 0 ? Theme.flash-line : 0px;
+    border-color: root.tone.with-alpha(Theme.flash-edge * root.level);
     Timer {
         interval: 16ms;
         running: root.glow > 0;
-        triggered => { root.glow = max(0, root.glow - 0.025); }
+        triggered => { root.glow = max(0, root.glow - 16 / root.fade-ms); }
     }
 }
 

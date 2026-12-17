@@ -1881,8 +1881,62 @@ component AppearancePage inherits VerticalLayout {
                     title: "Flash what gets selected";
                     off-default: !Theme.flash-select;
                     reset => { Theme.flash-select = true; AppState.theme-touched("flash_select"); }
-                    desc: "An island you move to, or a message the chat goes to (a pinned one, the one you edit), lights up for a moment.";
+                    desc: "What the keyboard lands on when it moves to another pane or opens a chat, or a message the chat goes to (a pinned one, the one you edit), lights up for a moment.";
                     Toggle { checked <=> Theme.flash-select; toggled => { AppState.theme-touched("flash_select"); } }
+                }
+                if Theme.flash-select: SettingRow {
+                    title: "Flash fill";
+                    desc: "How strongly the flash colors what got selected, at its brightest.";
+                    off-default: abs(Theme.flash-fill - 0.38) > 0.005;
+                    reset => { Theme.flash-fill = 0.38; AppState.theme-touched("flash_fill"); }
+                    NumSlider {
+                        value: Theme.flash-fill * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; step: 1; unit: "%";
+                        changed(v) => { Theme.flash-fill = v / 100; AppState.theme-touched("flash_fill"); }
+                    }
+                }
+                if Theme.flash-select: SettingRow {
+                    title: "Flash outline";
+                    desc: "The outline round what got selected: how strong it is at its brightest.";
+                    off-default: abs(Theme.flash-edge - 0.9) > 0.005;
+                    reset => { Theme.flash-edge = 0.9; AppState.theme-touched("flash_edge"); }
+                    NumSlider {
+                        value: Theme.flash-edge * 100;
+                        soft-min: 0; soft-max: 100; hard-min: 0; hard-max: 100; step: 1; unit: "%";
+                        changed(v) => { Theme.flash-edge = v / 100; AppState.theme-touched("flash_edge"); }
+                    }
+                }
+                if Theme.flash-select: SettingRow {
+                    title: "Flash outline width";
+                    off-default: abs(Theme.flash-line / 1px - 2) > 0.05;
+                    reset => { Theme.flash-line = 2px; AppState.theme-touched("flash_line"); }
+                    NumSlider {
+                        value: Theme.flash-line / 1px;
+                        soft-min: 0; soft-max: 6; hard-min: 0; hard-max: 20; step: 0.5; decimals: 1; unit: "px";
+                        changed(v) => { Theme.flash-line = v * 1px; AppState.theme-touched("flash_line"); }
+                    }
+                }
+                if Theme.flash-select: SettingRow {
+                    title: "Flash hold";
+                    desc: "How long the flash stays at its brightest before it fades.";
+                    off-default: abs(Theme.flash-hold - 200) > 0.5;
+                    reset => { Theme.flash-hold = 200; AppState.theme-touched("flash_hold"); }
+                    NumSlider {
+                        value: Theme.flash-hold;
+                        soft-min: 0; soft-max: 1000; hard-min: 0; hard-max: 5000; step: 10; unit: "ms";
+                        changed(v) => { Theme.flash-hold = v; AppState.theme-touched("flash_hold"); }
+                    }
+                }
+                if Theme.flash-select: SettingRow {
+                    title: "Flash fade";
+                    desc: "How long it then takes to fade out.";
+                    off-default: abs(Theme.flash-fade - 640) > 0.5;
+                    reset => { Theme.flash-fade = 640; AppState.theme-touched("flash_fade"); }
+                    NumSlider {
+                        value: Theme.flash-fade;
+                        soft-min: 50; soft-max: 2000; hard-min: 16; hard-max: 10000; step: 10; unit: "ms";
+                        changed(v) => { Theme.flash-fade = v; AppState.theme-touched("flash_fade"); }
+                    }
                 }
                 Divider { }
                 SettingRow {
