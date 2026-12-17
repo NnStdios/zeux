@@ -400,7 +400,7 @@ pub fn refresh_friends(app: &App, ui: &AppWindow) {
         "offline" => 3,
         _ => 2,
     };
-    let hit = |name: &str, handle: &str| q.is_empty() || name.to_lowercase().contains(&q) || handle.to_lowercase().contains(&q);
+    let hit = |name: &str, handle: &str| crate::fold::contains(name, &q) > 0 || crate::fold::contains(handle, &q) > 0;
     let acc_at = |h: &str| p.accounts.iter().position(|a| a.handle.as_str() == h).unwrap_or(usize::MAX);
     // (group order, group name, rank, friend)
     let mut v: Vec<((usize, u8, String), String, usize, Friend)> = Vec::new();
@@ -517,7 +517,7 @@ pub fn chat_search(app: &mut App, ui: &AppWindow, q: &str) {
         let Some(mut m) = app.messages.row_data(i) else { continue };
         let hit = !q.is_empty()
             && !m.system
-            && [&m.text, &m.author, &m.file_name, &m.embed_title].iter().any(|t| t.to_lowercase().contains(&q));
+            && [&m.text, &m.author, &m.file_name, &m.embed_title].iter().any(|t| crate::fold::contains(t, &q) > 0);
         if m.hit != hit {
             m.hit = hit;
             app.messages.set_row_data(i, m);
@@ -921,7 +921,10 @@ pub fn refresh_members(app: &App, ui: &AppWindow) {
         s.set_members(model(all.clone()));
         return;
     }
-    let mut v: Vec<Member> = all.iter().filter(|m| m.name.to_lowercase().contains(&q)).cloned().collect();
+    // the names as typed first, then those in another alphabet (or without accents)
+    let mut v: Vec<(u8, Member)> = all.iter().map(|m| (crate::fold::contains(&m.name, &q), m)).filter(|x| x.0 > 0).map(|(k, m)| (k, m.clone())).collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut v: Vec<Member> = v.into_iter().map(|x| x.1).collect();
     for (i, m) in v.iter_mut().enumerate() {
         m.section = if i == 0 { "MATCHES".into() } else { "".into() };
     }
