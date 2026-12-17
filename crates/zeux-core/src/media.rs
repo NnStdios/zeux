@@ -215,6 +215,36 @@ impl Animation {
     }
 }
 
+/// An animated JPEG XL's frames (its keyframes, each with how long it shows); `None` if it
+/// has one frame. CMYK ones aren't animated here.
+fn jxl_frames(bytes: &[u8]) -> Option<Box<dyn Iterator<Item = image::ImageResult<image::Frame>> + '_>> {
+    let img = jxl_oxide::JxlImage::read_with_defaults(Cursor::new(bytes)).ok()?;
+    let a = img.image_header().metadata.animation.as_ref()?;
+    let (num, den) = (u64::from(a.tps_numerator), u64::from(a.tps_denominator));
+    let n = img.num_loaded_keyframes();
+    if n < 2 || num == 0 || img.pixel_format().has_black() {
+        return None;
+    }
+    let err = |e: String| image::ImageError::IoError(std::io::Error::other(e));
+    Some(Box::new((0..n).map(move |i| {
+        let r = img.render_frame(i).map_err(|e| err(e.to_string()))?;
+        let ms = u32::try_from(u64::from(r.duration()) * 1000 * den / num).unwrap_or(u32::MAX);
+        let mut st = r.stream();
+        let (w, h, c) = (st.width(), st.height(), st.channels() as usize);
+        let mut buf = vec![0u8; w as usize * h as usize * c];
+        st.write_to_buffer(&mut buf);
+        let rgba: Vec<u8> = match c {
+            1 => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            2 => buf.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+            3 => buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            4 => buf,
+            _ => return Err(err(format!("{c} channels"))),
+        };
+        let pic = image::RgbaImage::from_raw(w, h, rgba).ok_or_else(|| err("size".into()))?;
+        Ok(image::Frame::from_parts(pic, 0, 0, image::Delay::from_numer_denom_ms(ms, 1)))
+    })))
+}
+
 /// A frame made smaller (its longer side at most `side`).
 fn shrink(p: Picture, side: u32) -> Picture {
     if p.width.max(p.height) <= side {
@@ -229,7 +259,8 @@ fn shrink(p: Picture, side: u32) -> Picture {
 /// How much one animation's frames may take, decoded.
 const ANIMATION_BUDGET: usize = 24 << 20;
 
-/// A GIF's or an animated WebP's frames, scaled to `max_side`; `None` if it isn't animated.
+/// A GIF's, an animated WebP's or an animated JPEG XL's frames, scaled to `max_side`; `None`
+/// if it isn't animated.
 /// To stay within a memory budget the frames get smaller first (down to a third of
 /// `max_side`), and only then are frames dropped evenly (each kept one showing longer): a
 /// long animation plays smoothly a little softer, not sharp and choppy.
@@ -248,6 +279,7 @@ fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Option
             }
             Box::new(d.into_frames())
         }
+        "image/jxl" => jxl_frames(bytes)?,
         _ => return None,
     };
     let mut kept: Vec<Picture> = Vec::new();
@@ -416,6 +448,18 @@ mod tests {
         assert_eq!(a.delays, vec![80; 6]);
         assert_eq!(a.ticks(), (80, vec![0, 1, 2, 3, 4, 5]));
         assert!(decode_animation(&png(4, 4), 20).is_none());
+    }
+
+    #[test]
+    fn animated_jxl() {
+        // cjxl of a 16 px GIF: red, green, blue, yellow, 80 ms each
+        const JXL: &[u8] = &[0xff, 0x0a, 0x43, 0x04, 0x01, 0x08, 0x28, 0x2e, 0x09, 0x08, 0x00, 0x22, 0x00, 0x00, 0x38, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xf6, 0x7f, 0x08, 0x09, 0x73, 0x36, 0xfd, 0x01, 0x08, 0x00, 0x22, 0x00, 0x00, 0x38, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xf6, 0x7f, 0x4c, 0x9c, 0x6a, 0x36, 0xfd, 0x01, 0x08, 0x00, 0x22, 0x00, 0x00, 0x38, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xf6, 0x7f, 0x56, 0xdc, 0x5f, 0x36, 0xfd, 0x01, 0x08, 0x00, 0x22, 0x04, 0x00, 0x44, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xea, 0x7f, 0x08, 0x09, 0x77, 0x02, 0x08, 0xe1, 0xfc, 0xfd, 0x01];
+        let a = decode_animation(JXL, 64).unwrap();
+        assert_eq!(a.frames.len(), 4);
+        assert_eq!((a.frames[0].width, a.frames[0].height), (16, 16));
+        assert_eq!(a.delays, vec![80; 4]);
+        assert_eq!(&a.frames[0].rgba[..4], &[255, 0, 0, 255]);
+        assert_eq!(&a.frames[2].rgba[..4], &[0, 0, 255, 255]);
     }
 
     #[test]
