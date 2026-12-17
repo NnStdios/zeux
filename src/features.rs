@@ -798,6 +798,16 @@ fn page_open(_app: &mut App, ui: &AppWindow) {
 /// The sidebar's cursor on a server's banner (above its first room): Enter opens its page.
 pub const SIDE_BANNER: i32 = -2;
 
+/// Another list in the sidebar (Home, another server): its cursor starts on what's open there,
+/// not where it was in the last list.
+pub fn side_reset(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    s.set_side_cursor(-1);
+    if s.get_pane() == "sidebar" {
+        side_move(app, ui, 0);
+    }
+}
+
 fn side_move(app: &App, ui: &AppWindow, d: i32) {
     let s = st(ui);
     let n = side_len(app, ui) as i32;

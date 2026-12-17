@@ -377,6 +377,7 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
         player::left_chat(ui);
         features::set_active_rail(app, ui);
         features::refresh_dms(app, ui);
+        features::side_reset(app, ui);
         return;
     }
     let srv = *app.last_server.get(&(app.p, i)).unwrap_or(&0);
@@ -409,7 +410,6 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_server_meta(sd.meta.clone().into());
     s.set_member_count(sd.member_count);
     s.set_member_cursor(-1);
-    s.set_side_cursor(-1);
     features::refresh_members(app, ui);
     // the room you had open here, else the server's own page (also while it has no rooms:
     // a Mumble server that isn't connected)
@@ -424,6 +424,7 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
             open_server_home(app, ui);
         }
     }
+    features::side_reset(app, ui);
 }
 
 /// The open server's own page: what it is, its rooms with the latest activity first.
