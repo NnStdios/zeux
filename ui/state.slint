@@ -655,9 +655,12 @@ export global AppState {
     in-out property <[StreamSource]> stream-sources;
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
-    // goes up when another chat's draft is put in: the composer moves its caret to the end
+    // goes up when another chat's draft is put in: the composer sets its selection to
+    // draft-anchor..draft-cursor and draws draft-marks (a visual block)
     in-out property <int> draft-epoch;
     in-out property <int> draft-cursor;
+    in-out property <int> draft-anchor;
+    in-out property <[VimMark]> draft-marks;
     // where the box's caret is now (a byte offset), for the chat to come back to it
     in-out property <int> draft-caret;
     in-out property <string> reply-to;

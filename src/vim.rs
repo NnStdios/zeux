@@ -490,6 +490,16 @@ pub enum Effect {
     Copy(String),
 }
 
+/// How the message box was left (`Vim::leave`), to come back to it so (`Vim::come_back`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxAt {
+    mode: Mode,
+    /// the caret and a visual selection's other end, in chars
+    cur: usize,
+    vstart: usize,
+    want_col: Option<usize>,
+}
+
 /// What the composer has to do after a key.
 #[derive(Debug)]
 pub struct Out {
@@ -845,24 +855,58 @@ impl Vim {
         self.inc = None;
     }
 
-    /// The box starts in insert mode, or normal, with no command half typed (a chat opened).
-    /// A macro being recorded goes on.
-    pub fn start_in(&mut self, insert: bool) {
-        self.mode = if insert { Mode::Insert } else { Mode::Normal };
+    /// How the box is left, `text` in it and the field's caret at byte `cursor`, to come back to
+    /// it as it was (`come_back`): its mode, the caret and a visual selection. Insert mode if it
+    /// is in it, or left it only on the way out of the box (Esc, Esc), the caret where the typing
+    /// was. A `:` line or replace mode being typed comes back as normal mode.
+    pub fn leave(&self, text: &str, cursor: usize) -> BoxAt {
+        let at = |m, c| BoxAt { mode: m, cur: c, vstart: c, want_col: None };
+        let vis = |m| BoxAt { mode: m, cur: self.cur, vstart: self.vstart, want_col: self.want_col };
+        match (self.mode, self.left_insert) {
+            (Mode::Insert, _) => at(Mode::Insert, char_of(text, cursor)),
+            (Mode::Normal, Some(b)) => at(Mode::Insert, char_of(text, b)),
+            (m @ (Mode::Visual | Mode::VisualLine | Mode::VisualBlock), _) => vis(m),
+            (Mode::Cmdline, _) => match self.cmd_vis {
+                Some(m) => vis(m),
+                None => at(Mode::Normal, self.cur),
+            },
+            _ => at(Mode::Normal, char_of(text, cursor)),
+        }
+    }
+
+    /// The box comes back with `text` in it, as `leave` found it (`None`: insert mode, the caret
+    /// after the text), with no command half typed (a macro being recorded goes on). What the
+    /// text field is to show: the selection, the mode, a block to draw.
+    pub fn come_back(&mut self, text: &str, at: Option<BoxAt>) -> Out {
+        self.b = text.chars().collect();
+        let n = self.b.len();
+        let at = at.unwrap_or(BoxAt { mode: Mode::Insert, cur: n, vstart: n, want_col: None });
+        self.mode = at.mode;
         self.pending.clear();
         self.mapbuf.clear();
         self.left_insert = None;
-    }
-
-    /// How to come back to the box as it is now, the caret at byte `cursor`: (insert mode, the
-    /// caret). Insert mode if it is in it, or left it only on the way out of the box (Esc, Esc),
-    /// with the caret where the typing was; else normal mode, the caret where it is.
-    pub fn resume(&self, cursor: usize) -> (bool, usize) {
-        match (self.mode, self.left_insert) {
-            (Mode::Insert, _) => (true, cursor),
-            (Mode::Normal, Some(at)) => (true, at),
-            _ => (false, cursor),
+        self.preview = None;
+        self.shown = None;
+        self.cmd_vis = None;
+        self.block_ins = None;
+        self.inc = None;
+        self.want_col = at.want_col;
+        // normal and visual modes' caret is on a letter, not after the last one
+        let last = n.saturating_sub(1);
+        if at.mode == Mode::Insert {
+            self.cur = at.cur.min(n);
+            self.ins_anchor = self.cur;
+        } else {
+            self.cur = at.cur.min(last);
+            self.vstart = at.vstart.min(last);
         }
+        self.effects.clear();
+        self.message.clear();
+        self.passthrough = false;
+        self.unhandled = false;
+        self.wait = false;
+        self.regs_changed = false;
+        self.finish(text, 0, 0)
     }
 
     // ---- registers (macros) and mappings, for the app ----
@@ -4204,10 +4248,30 @@ mod tests {
             key(&mut v, &mut t, &mut c, &mut a, k);
         }
         assert_eq!(v.mode(), Mode::Normal);
-        assert_eq!(v.resume(c), (true, 3));
+        let at = v.leave(&t, c);
+        assert_eq!(at.mode, Mode::Insert);
+        assert_eq!(at.cur, 3);
         // a move in normal mode after it: normal mode, where the caret is
         key(&mut v, &mut t, &mut c, &mut a, "0");
-        assert_eq!(v.resume(c), (false, 0));
+        assert_eq!(v.leave(&t, c).mode, Mode::Normal);
+        // a visual selection comes back as it was
+        for k in ["v", "l"] {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        let at = v.leave(&t, c);
+        let mut w = Vim::default();
+        let o = w.come_back(&t, Some(at));
+        assert_eq!((o.mode, o.anchor, o.cursor), (Mode::Visual, 0, 1));
+        // a visual block: drawn by the app (marks)
+        for k in ["Esc", "C-v", "l"] {
+            key(&mut v, &mut t, &mut c, &mut a, k);
+        }
+        let o = w.come_back(&t, Some(v.leave(&t, c)));
+        assert_eq!(o.mode, Mode::VisualBlock);
+        assert!(!o.marks.is_empty());
+        // nothing kept: insert mode after the text
+        let o = w.come_back(&t, None);
+        assert_eq!((o.mode, o.cursor), (Mode::Insert, 3));
     }
 
     #[test]

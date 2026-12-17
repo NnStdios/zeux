@@ -646,7 +646,7 @@ fn demo_steps(vim: bool) -> Vec<crate::DemoStep> {
     v
 }
 
-fn vim_marks(m: &[(i32, i32, i32, u8)]) -> slint::ModelRc<crate::VimMark> {
+pub(crate) fn vim_marks(m: &[(i32, i32, i32, u8)]) -> slint::ModelRc<crate::VimMark> {
     let v: Vec<crate::VimMark> = m.iter().map(|&(dy, from, to, k)| crate::VimMark { dy, from, to, matched: k == 1 }).collect();
     slint::ModelRc::new(slint::VecModel::from(v))
 }

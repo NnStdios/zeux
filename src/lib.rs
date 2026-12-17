@@ -230,6 +230,8 @@ fn edit_step(app: &mut App, ui: &AppWindow, dir: i32) -> bool {
 fn put_draft(ui: &AppWindow, text: &str) {
     let s = st(ui);
     s.set_draft_cursor(text.len() as i32);
+    s.set_draft_anchor(text.len() as i32);
+    s.set_draft_marks(Default::default());
     s.set_draft(text.into());
     s.set_draft_epoch(s.get_draft_epoch() + 1);
 }
@@ -618,9 +620,9 @@ thread_local! {
     static PICKED: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
     /// The message to pick once the timeline takes the keyboard in the chat just opened.
     static PICK_NEXT: RefCell<String> = const { RefCell::new(String::new()) };
-    /// How each chat's message box was left, with something typed in it: in insert mode or
-    /// not (vim), and the caret (a byte offset). An empty box opens in insert mode.
-    static BOX_AT: RefCell<HashMap<String, (bool, usize)>> = RefCell::new(HashMap::new());
+    /// How each chat's message box was left, with something typed in it: vim's mode, the
+    /// caret and a visual selection. An empty box opens in insert mode.
+    static BOX_AT: RefCell<HashMap<String, vim::BoxAt>> = RefCell::new(HashMap::new());
 }
 
 /// The chat's own pane the keyboard was last on in the open chat ("timeline" or "composer").
@@ -674,12 +676,12 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     if app.chat_key.as_deref() == Some(key.as_str()) {
         return;
     }
-    // the box as it is left: insert mode or not, the caret (none in a message being edited:
-    // the draft behind it comes back as it was, the caret after it)
+    // the box as it is left: vim's mode, the caret, a selection (none in a message being
+    // edited: the draft behind it comes back in insert mode, the caret after it)
     let s = st(ui);
     let at = match app.editing {
         Some(_) => None,
-        None => app.x.vim.try_borrow().ok().map(|v| v.resume(s.get_draft_caret().max(0) as usize)),
+        None => app.x.vim.try_borrow().ok().map(|v| v.leave(&s.get_draft(), s.get_draft_caret().max(0) as usize)),
     };
     // an edit doesn't follow you to another chat: the draft it stood in for is kept
     end_edit(app, ui);
@@ -727,24 +729,17 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     }
     let d = app.drafts.get(&key).cloned().unwrap_or_default();
     // the box as the chat was left (insert mode, the caret after the text, if it wasn't)
-    let (insert, mut caret) = match BOX_AT.with(|b| b.borrow().get(&key).copied()) {
-        Some(at) if !d.text.is_empty() => at,
-        _ => (true, d.text.len()),
-    };
-    caret = caret.min(d.text.len());
-    while !d.text.is_char_boundary(caret) {
-        caret -= 1;
-    }
-    // normal mode's caret is on a letter, not after the last one
-    if !insert && caret == d.text.len() {
-        caret = d.text[..caret].char_indices().last().map_or(0, |(i, _)| i);
-    }
+    let at = BOX_AT.with(|b| b.borrow().get(&key).copied()).filter(|_| !d.text.is_empty());
+    let (mut anchor, mut caret, mut marks) = (d.text.len(), d.text.len(), Default::default());
     if let Ok(mut v) = app.x.vim.try_borrow_mut() {
-        v.start_in(insert);
-        s.set_vim_mode(v.mode().name().into());
+        let o = v.come_back(&d.text, at);
+        (anchor, caret, marks) = (o.anchor, o.cursor, features::vim_marks(&o.marks));
+        s.set_vim_mode(o.mode.name().into());
         s.set_vim_pending("".into());
     }
     s.set_draft_cursor(caret as i32);
+    s.set_draft_anchor(anchor as i32);
+    s.set_draft_marks(marks);
     s.set_draft(d.text.into());
     s.set_reply_to(d.reply.as_ref().map(|r| r.0.clone()).unwrap_or_default().into());
     app.reply = d.reply;

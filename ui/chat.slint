@@ -3048,9 +3048,9 @@ export component ChatPanel inherits Rectangle {
                                 }
                                 property <int> epoch: AppState.draft-epoch;
                                 changed epoch => {
-                                    // another chat's draft: the caret after it, no selection
-                                    self.set-selection-offsets(AppState.draft-cursor, AppState.draft-cursor);
-                                    root.vim-marks = [];
+                                    // another chat's draft: the caret and selection it was left with
+                                    self.set-selection-offsets(AppState.draft-anchor, AppState.draft-cursor);
+                                    root.vim-marks = AppState.draft-marks;
                                 }
                                 key-pressed(e) => {
                                     // the emoji picker (before vim, which has its own Ctrl+E)
