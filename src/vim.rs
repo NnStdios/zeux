@@ -841,6 +841,14 @@ impl Vim {
         self.inc = None;
     }
 
+    /// The box starts in insert mode, or normal, with no command half typed (a chat opened).
+    /// A macro being recorded goes on.
+    pub fn start_in(&mut self, insert: bool) {
+        self.mode = if insert { Mode::Insert } else { Mode::Normal };
+        self.pending.clear();
+        self.mapbuf.clear();
+    }
+
     // ---- registers (macros) and mappings, for the app ----
 
     /// Named registers a–z that hold something, as text (macros are in key notation).

@@ -48,7 +48,7 @@ slint::include_modules!();
 use mock::{c, model, ProfileData, Target};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -618,6 +618,9 @@ thread_local! {
     static PICKED: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
     /// The message to pick once the timeline takes the keyboard in the chat just opened.
     static PICK_NEXT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The chats left with something typed and vim out of insert mode: they open in normal
+    /// mode again (every other chat opens in insert mode).
+    static NORMAL_IN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 /// The chat's own pane the keyboard was last on in the open chat ("timeline" or "composer").
@@ -703,9 +706,15 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
         let d = current_draft(app, ui);
         // a `:` line being typed ends with the chat (as if Esc)
         s.set_vim_cmdline("".into());
-        if let Ok(v) = app.x.vim.try_borrow() {
-            s.set_vim_mode(v.mode().name().into());
-        }
+        let normal = app.x.vim.try_borrow().is_ok_and(|v| v.mode() != vim::Mode::Insert);
+        NORMAL_IN.with(|n| {
+            let mut n = n.borrow_mut();
+            if normal && !d.is_empty() {
+                n.insert(old.clone());
+            } else {
+                n.remove(&old);
+            }
+        });
         if d.is_empty() {
             app.drafts.remove(&old);
         } else {
@@ -713,6 +722,13 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
         }
     }
     let d = app.drafts.get(&key).cloned().unwrap_or_default();
+    // the box starts in insert mode, unless the chat was left mid-message in another one
+    let insert = d.text.is_empty() || !NORMAL_IN.with(|n| n.borrow().contains(&key));
+    if let Ok(mut v) = app.x.vim.try_borrow_mut() {
+        v.start_in(insert);
+        s.set_vim_mode(v.mode().name().into());
+        s.set_vim_pending("".into());
+    }
     s.set_draft_cursor(d.text.len() as i32);
     s.set_draft(d.text.into());
     s.set_reply_to(d.reply.as_ref().map(|r| r.0.clone()).unwrap_or_default().into());
