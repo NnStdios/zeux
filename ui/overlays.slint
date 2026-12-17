@@ -801,7 +801,7 @@ export component UserMenu inherits Glass {
     popup: true;
     hole-key: "user-menu";
     covers-app: true;
-    // as wide as the name and its lines need
+    // as wide as its lines need
     width: clamp(ml.preferred-width, 200px, min(400px, Theme.win-w - 16px));
     height: ml.preferred-height;
     radius: Theme.r-md;
@@ -809,24 +809,6 @@ export component UserMenu inherits Glass {
     ml := VerticalLayout {
         padding: 5px;
         spacing: 1px;
-        HorizontalLayout {
-            padding: 6px;
-            spacing: 8px;
-            Avatar {
-                size: 26px;
-                initials: AppState.user.initials;
-                tone: AppState.user.color;
-                url: AppState.user.avatar;
-            }
-            Text {
-                text: AppState.user.name;
-                color: Theme.text;
-                font-weight: 650;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
-        Divider { }
         for item[i] in [
             { label: "Profile", icon: Icons.users },
             { label: "Message", icon: Icons.message },
