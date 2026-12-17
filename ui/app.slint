@@ -67,6 +67,9 @@ export component AppWindow inherits Window {
     changed pane-now => { self.freshen(); }
     changed chat-now => { self.freshen(); }
     changed server-now => { self.freshen(); }
+    // the viewer closed: its moving picture's frames (up to 24 MB) aren't kept
+    property <bool> viewing: AppState.show-image;
+    changed viewing => { if (!self.viewing) { AppState.viewer-frames = []; } }
     fresh-end := Timer {
         interval: 150ms;
         running: false;
