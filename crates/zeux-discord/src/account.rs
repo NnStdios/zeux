@@ -702,7 +702,7 @@ impl Online {
             AccountCommand::Media { room, event, full, max_side } => {
                 let attach = self.st.as_ref().and_then(|s| s.timelines.get(&room)).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == event)).and_then(|m| m.attach.clone());
                 let Some(a) = attach else {
-                    self.ctx.send(Event::Media { account: self.ctx.id.clone(), event, full, picture: None, animation: None, error: "not in the open channel".into() });
+                    self.ctx.send(Event::Media { account: self.ctx.id.clone(), event, full, picture: None, animation: None, more: false, error: "not in the open channel".into() });
                     return true;
                 };
                 let url = if full || a.proxy_url.is_empty() { a.url.clone() } else { cdn::thumbnail(&a.proxy_url, a.width, a.height, max_side) };
@@ -710,34 +710,18 @@ impl Online {
                 tokio::spawn(async move {
                     let _turn = sem.acquire().await;
                     let side = if full { 4096 } else { max_side.max(64) };
-                    if full {
-                        // the still, then its own sharper frames when it moves
-                        let error = match cdn::get(&client, &p, &url).await {
-                            Ok(bytes) => {
-                                let (ev, id, event) = (ev.clone(), id.clone(), event.clone());
-                                let send = move |picture, animation| ev.send(Event::Media { account: id.clone(), event: event.clone(), full, picture, animation, error: String::new() });
-                                tokio::task::spawn_blocking(move || zeux_core::media::for_viewer(&bytes, send).err()).await.unwrap_or_else(|_| Some("couldn't decode".into()))
-                            }
-                            Err(e) => Some(e),
-                        };
-                        if let Some(error) = error {
-                            ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error });
+                    // the still, then the frames when it moves
+                    let error = match cdn::get(&client, &p, &url).await {
+                        Ok(bytes) => {
+                            let (ev, id, event) = (ev.clone(), id.clone(), event.clone());
+                            let send = move |picture, animation, more| ev.send(Event::Media { account: id.clone(), event: event.clone(), full, picture, animation, more, error: String::new() });
+                            tokio::task::spawn_blocking(move || zeux_core::media::in_steps(&bytes, side, full, send).err()).await.unwrap_or_else(|_| Some("couldn't decode".into()))
                         }
-                        return;
-                    }
-                    let (picture, animation, error) = match cdn::get(&client, &p, &url).await {
-                        Ok(bytes) => tokio::task::spawn_blocking(move || {
-                            let anim = zeux_core::media::decode_animation(&bytes, side).filter(|a| a.frames.len() > 1);
-                            match zeux_core::media::decode(&bytes, side) {
-                                Ok(pic) => (Some(pic), anim, String::new()),
-                                Err(e) => (None, None, e),
-                            }
-                        })
-                        .await
-                        .unwrap_or((None, None, "couldn't decode".into())),
-                        Err(e) => (None, None, e),
+                        Err(e) => Some(e),
                     };
-                    ev.send(Event::Media { account: id, event, full, picture, animation, error });
+                    if let Some(error) = error {
+                        ev.send(Event::Media { account: id, event, full, picture: None, animation: None, more: false, error });
+                    }
                 });
             }
             AccountCommand::SaveMedia { room, event, path, then } => {

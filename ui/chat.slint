@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
-import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, Glide, IslandRing, SelectFlash } from "components.slint";
+import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 component ReactionChip inherits Rectangle {
@@ -573,6 +573,20 @@ component MessageRow inherits Rectangle {
                                 text: m.duration;
                                 tone: #000000a0;
                                 solid: true;
+                            }
+                            // still coming (or a moving one's frames): a small ring in the corner
+                            if (!m.image-ready && m.media-kind != "video") || m.frames-loading: Rectangle {
+                                x: parent.width - self.width - 8px;
+                                y: parent.height - self.height - 8px;
+                                width: 26px;
+                                height: 26px;
+                                border-radius: 13px;
+                                background: #00000090;
+                                Spinner {
+                                    width: 14px;
+                                    height: 14px;
+                                    stroke-width: 1.75px;
+                                }
                             }
                             if m.is-gif: Chip {
                                 width: self.preferred-width;

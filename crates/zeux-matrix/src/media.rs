@@ -282,41 +282,18 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
     }
 }
 
-/// The attachment's picture, scaled to `max_side`, for the timeline, and its frames if it is
-/// animated. `Ok(None)`: it has none (a video without a poster).
-pub async fn picture(client: &Client, c: &Content, max_side: u32) -> Result<Option<(Picture, Option<zm::Animation>)>, String> {
+/// The attachment's picture, in steps ([`zm::in_steps`]): `send` gets its still, then its
+/// frames when it moves. For the timeline (scaled to `max_side`; it stays in the SDK's media
+/// cache) or, when `full`, whole for the viewer (at most 4096 px; kept out of the cache).
+/// `Ok(false)`: it has no picture (a video without a poster).
+pub async fn picture<F: FnMut(Option<Picture>, Option<zm::Animation>, bool) + Send + 'static>(client: &Client, c: &Content, max_side: u32, full: bool, mut send: F) -> Result<bool, String> {
     let mut last = String::new();
-    for req in picture_requests(c, false, max_side) {
-        // the timeline's pictures stay in the SDK's media cache
-        match client.media().get_media_content(&req, true).await {
-            Ok(bytes) => {
-                let r = tokio::task::spawn_blocking(move || match zm::decode_animation(&bytes, max_side) {
-                    Some(a) => Ok((a.frames[0].clone(), Some(a))),
-                    None => zm::decode(&bytes, max_side).map(|p| (p, None)),
-                })
-                .await;
-                match r {
-                    Ok(Ok(p)) => return Ok(Some(p)),
-                    Ok(Err(e)) => last = format!("can't show it: {e}"),
-                    Err(e) => last = e.to_string(),
-                }
-            }
-            Err(e) => last = e.to_string(),
-        }
-    }
-    if last.is_empty() { Ok(None) } else { Err(last) }
-}
-
-/// The attachment whole, for the viewer: `send` gets its still, then its frames when it moves
-/// ([`zm::for_viewer`]). `Ok(false)`: it has no picture (a video without a poster).
-pub async fn whole<F: FnMut(Option<Picture>, Option<zm::Animation>) + Send + 'static>(client: &Client, c: &Content, mut send: F) -> Result<bool, String> {
-    let mut last = String::new();
-    for req in picture_requests(c, true, 4096) {
-        // the viewer's big ones stay out of the SDK's media cache
-        match client.media().get_media_content(&req, false).await {
+    let side = if full { 4096 } else { max_side };
+    for req in picture_requests(c, full, side) {
+        match client.media().get_media_content(&req, !full).await {
             Ok(bytes) => {
                 let r = tokio::task::spawn_blocking(move || {
-                    let r = zm::for_viewer(&bytes, &mut send);
+                    let r = zm::in_steps(&bytes, side, full, &mut send);
                     (r, send)
                 })
                 .await;

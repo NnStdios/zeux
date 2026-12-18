@@ -1435,6 +1435,26 @@ export component Divider inherits Rectangle {
     background: Theme.divider;
 }
 
+// Something still loading: a quarter ring going round.
+export component Spinner inherits Rectangle {
+    in property <color> tone: #ffffffaa;
+    in property <length> stroke-width: 2px;
+    width: 18px;
+    height: 18px;
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 18;
+        viewbox-height: 18;
+        commands: "M 9 1.5 A 7.5 7.5 0 0 1 16.5 9";
+        stroke: root.tone;
+        stroke-width: root.stroke-width;
+        stroke-line-cap: round;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: mod(animation-tick(), 900ms) / 900ms * 360deg;
+    }
+}
+
 // Skeleton block with a "shimmer" effect (runs only while it is visible).
 export component Skeleton inherits Rectangle {
     border-radius: 6px;

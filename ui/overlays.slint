@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile, UserConnection } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, Spinner } from "components.slint";
 import { SecretField } from "account.slint";
 
 export component QuickSwitcher inherits Glass {
@@ -1735,19 +1735,9 @@ export component ImageViewer inherits Rectangle {
         clicked => { AppState.show-image = false; }
     }
     // the sharper picture still coming: a quarter ring going round, beside the close button
-    if AppState.viewer-loading: Path {
+    if AppState.viewer-loading: Spinner {
         x: parent.width - 18px - 32px - 12px - self.width;
         y: 12px + (32px - self.height) / 2;
-        width: 18px;
-        height: 18px;
-        viewbox-width: 18;
-        viewbox-height: 18;
-        commands: "M 9 1.5 A 7.5 7.5 0 0 1 16.5 9";
-        stroke: #ffffffaa;
-        stroke-width: 2px;
-        stroke-line-cap: round;
-        transform-origin: { x: self.width / 2, y: self.height / 2 };
-        transform-rotation: mod(animation-tick(), 900ms) / 900ms * 360deg;
     }
     // toolbar
     Rectangle {

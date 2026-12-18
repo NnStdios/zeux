@@ -2280,7 +2280,8 @@ pub fn wire(win: &AppWindow) {
             }
             let s = st(ui);
             s.set_viewer_image(m.image.clone());
-            // a GIF plays there with the timeline's frames (the whole one only sharpens the still)
+            // a moving one plays there with the timeline's frames until its own sharp still
+            // comes (its own frames after it)
             s.set_viewer_frames(m.frames.clone());
             s.set_viewer_frame_ms(m.frame_ms);
             // the whole picture's size (it's fetched at most 4096 px on its longer side)

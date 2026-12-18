@@ -861,7 +861,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             }
             AccountCommand::Media { room, event, full, max_side } => match split_id(&room) {
                 Some((k, ch)) if sessions.contains_key(&k) => forward(&sessions, k, AccountCommand::Media { room: ch, event, full, max_side }),
-                _ => ctx.send(Event::Media { account: ctx.id.clone(), event, full, picture: None, animation: None, error: "not connected".into() }),
+                _ => ctx.send(Event::Media { account: ctx.id.clone(), event, full, picture: None, animation: None, more: false, error: "not connected".into() }),
             },
             AccountCommand::SaveMedia { room, event, path, then } => {
                 if let Some((k, ch)) = split_id(&room) {
@@ -1606,29 +1606,17 @@ async fn session(
                         let bytes = world.lock().unwrap().images.get(&event).cloned();
                         let (ev, id) = (ctx.events.clone(), ctx.id.clone());
                         let Some(bytes) = bytes else {
-                            ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error: "it's gone".into() });
+                            ev.send(Event::Media { account: id, event, full, picture: None, animation: None, more: false, error: "it's gone".into() });
                             continue;
                         };
                         tokio::task::spawn_blocking(move || {
-                            if full {
-                                // the still, then its own sharper frames when it moves
-                                let (ev2, id2, event2) = (ev.clone(), id.clone(), event.clone());
-                                let send = move |picture, animation| ev2.send(Event::Media { account: id2.clone(), event: event2.clone(), full, picture, animation, error: String::new() });
-                                if let Err(error) = media::for_viewer(&bytes, send) {
-                                    ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error });
-                                }
-                                return;
+                            // the still, then the frames when it moves
+                            let (ev2, id2, event2) = (ev.clone(), id.clone(), event.clone());
+                            let send = move |picture, animation, more| ev2.send(Event::Media { account: id2.clone(), event: event2.clone(), full, picture, animation, more, error: String::new() });
+                            let side = if full { 4096 } else { max_side };
+                            if let Err(error) = media::in_steps(&bytes, side, full, send) {
+                                ev.send(Event::Media { account: id, event, full, picture: None, animation: None, more: false, error });
                             }
-                            let anim = media::decode_animation(&bytes, max_side);
-                            let side = max_side;
-                            let (picture, animation, error) = match anim {
-                                Some(a) => (Some(a.frames[0].clone()), Some(a), String::new()),
-                                None => match media::decode(&bytes, side) {
-                                    Ok(p) => (Some(p), None, String::new()),
-                                    Err(e) => (None, None, e),
-                                },
-                            };
-                            ev.send(Event::Media { account: id, event, full, picture, animation, error });
                         });
                     }
                     AccountCommand::SaveMedia { event, path, then, .. } => {

@@ -165,6 +165,8 @@ export struct Message {
     has-image: bool,
     image: image,
     image-ready: bool,
+    // a moving one's still is here, its frames still being decoded
+    frames-loading: bool,
     image-w: length,
     image-h: length,
     // the picture's own size in pixels, when the event says (0: not known)

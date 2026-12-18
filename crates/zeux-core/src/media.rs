@@ -319,17 +319,20 @@ pub fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Op
     })
 }
 
-/// A file whole, for the picture viewer: `send` gets its still first (shown at once), then,
-/// when it moves, its own frames within [`VIEWER_BUDGET`] (no picture with them; `None` if
-/// they couldn't be had), sharper than the timeline's, which play meanwhile. `Err`: the
-/// still couldn't be decoded, and nothing was sent.
-pub fn for_viewer(bytes: &[u8], mut send: impl FnMut(Option<Picture>, Option<Animation>)) -> Result<(), String> {
-    let still = decode(bytes, 4096)?;
+/// A picture in two steps, so something shows at once: `send` gets its still, at most
+/// `max_side` on its longer side, with `more` when it moves; then its frames (no picture with
+/// them, `more` false; `None` if they couldn't be had), within [`VIEWER_BUDGET`] when `full`
+/// (the picture viewer's), else [`ANIMATION_BUDGET`]. Decoding them all takes seconds for a
+/// long one. `Err`: the still couldn't be decoded, and nothing was sent.
+pub fn in_steps(bytes: &[u8], max_side: u32, full: bool, mut send: impl FnMut(Option<Picture>, Option<Animation>, bool)) -> Result<(), String> {
+    let still = decode(bytes, max_side)?;
     // the frames at the still's size at most (a bigger side would only shrink them in name)
     let side = still.width.max(still.height);
-    send(Some(still), None);
-    if is_animated(bytes) {
-        send(None, decode_animation_within(bytes, side, VIEWER_BUDGET).filter(|a| a.frames.len() > 1));
+    let moving = is_animated(bytes);
+    send(Some(still), None, moving);
+    if moving {
+        let budget = if full { VIEWER_BUDGET } else { ANIMATION_BUDGET };
+        send(None, decode_animation_within(bytes, side, budget).filter(|a| a.frames.len() > 1), false);
     }
     Ok(())
 }
@@ -522,14 +525,17 @@ mod tests {
         assert_eq!(a.ticks(), (80, vec![0, 1, 2, 3, 4, 5]));
         assert!(decode_animation(&png(4, 4), 20).is_none());
         assert!(is_animated(&out));
-        // the viewer: the still, then frames at its own size
+        // in steps: the still (more to come), then frames at its own size
         let mut got = vec![];
-        for_viewer(&out, |p, a| got.push((p.map(|p| p.width), a.map(|a| (a.frames.len(), a.frames[0].width))))).unwrap();
-        assert_eq!(got, vec![(Some(40), None), (None, Some((6, 40)))]);
+        in_steps(&out, 4096, true, |p, a, more| got.push((p.map(|p| p.width), a.map(|a| (a.frames.len(), a.frames[0].width)), more))).unwrap();
+        assert_eq!(got, vec![(Some(40), None, true), (None, Some((6, 40)), false)]);
         let mut got = vec![];
-        for_viewer(&png(4, 4), |p, a| got.push((p.is_some(), a.is_some()))).unwrap();
-        assert_eq!(got, vec![(true, false)]);
-        assert!(for_viewer(b"nope", |_, _| panic!()).is_err());
+        in_steps(&out, 20, false, |p, a, more| got.push((p.map(|p| p.width), a.map(|a| (a.frames.len(), a.frames[0].width)), more))).unwrap();
+        assert_eq!(got, vec![(Some(20), None, true), (None, Some((6, 20)), false)]);
+        let mut got = vec![];
+        in_steps(&png(4, 4), 4096, true, |p, a, more| got.push((p.is_some(), a.is_some(), more))).unwrap();
+        assert_eq!(got, vec![(true, false, false)]);
+        assert!(in_steps(b"nope", 4096, true, |_, _, _| panic!()).is_err());
     }
 
     /// Files named in ZEUX_ANIM (comma-separated): how long they take and what they become.

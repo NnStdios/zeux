@@ -150,6 +150,8 @@ fn pending_row(f: &PendingUpload) -> PendingFile {
 /// How much the timeline's pictures may take (decoded, in RAM) before the oldest go (a
 /// moving one opened in the viewer keeps its sharper frames, up to 96 MB: see `sharpen`).
 const PIC_BUDGET: usize = 256 << 20;
+/// Still pictures the viewer had whole (one of 4096 px square takes 64 MB).
+const STILLS_BUDGET: usize = 96 << 20;
 /// Link previews and cloud cards kept (each may hold a picture); the oldest go first.
 const LINKS_KEPT: usize = 160;
 /// Blurhash stand-ins kept (32 px each, quick to make again).
@@ -193,6 +195,7 @@ fn refill(v: &mut [Message], pics: &Pics) {
             if let Some(img) = pics.thumbs.get(m.id.as_str()) {
                 m.image = img.clone();
                 m.image_ready = true;
+                m.frames_loading = pics.stepping.contains(m.id.as_str());
                 if let Some((f, ms)) = pics.anims.get(m.id.as_str()) {
                     m.frames = f.clone();
                     m.frame_ms = *ms;
@@ -228,6 +231,10 @@ struct Pics {
     viewer: Option<String>,
     /// moving ones whose frames are the viewer's (sharper): opened again, nothing is fetched
     sharp: HashSet<String>,
+    /// moving ones whose still is here and whose frames are still being decoded
+    stepping: HashSet<String>,
+    /// still pictures the viewer had whole, the latest last: opened again, nothing is fetched
+    stills: VecDeque<(String, Image)>,
     /// link previews by URL (`None`: the page has none)
     previews: HashMap<String, Option<Preview>>,
     asked_links: HashSet<String>,
@@ -457,17 +464,25 @@ impl Pics {
         }
     }
 
-    /// A moving picture's frames from the viewer replace the timeline's: it plays sharp in
-    /// the chat too, and opens again at once. Seen now: the last to go.
-    fn sharpen(&mut self, id: &str, frames: ModelRc<Image>, ms: i32) {
+    /// A kept picture's frames, in place of any it had. `false`: it isn't kept (any more).
+    fn frames(&mut self, id: &str, frames: ModelRc<Image>, ms: i32) -> bool {
         if !self.thumbs.contains_key(id) {
-            return;
+            return false;
         }
         if let Some((f, _)) = self.anims.remove(id) {
             self.bytes = self.bytes.saturating_sub(f.iter().map(|i| px(&i)).sum::<usize>());
         }
         self.bytes += frames.iter().map(|i| px(&i)).sum::<usize>();
         self.anims.insert(id.to_string(), (frames, ms));
+        true
+    }
+
+    /// A moving picture's frames from the viewer replace the timeline's: it plays sharp in
+    /// the chat too, and opens again at once. Seen now: the last to go.
+    fn sharpen(&mut self, id: &str, frames: ModelRc<Image>, ms: i32) {
+        if !self.frames(id, frames, ms) {
+            return;
+        }
         self.sharp.insert(id.to_string());
         if let Some(at) = self.order.iter().position(|o| o == id) {
             self.order.remove(at);
@@ -485,10 +500,21 @@ impl Pics {
             self.order.push_back(id.to_string());
             self.bytes += bytes;
         }
-        if let Some(a) = anim {
+        // the viewer's sharper frames stay
+        if let Some(a) = anim.filter(|_| !self.sharp.contains(id)) {
             self.anims.insert(id.to_string(), a);
         }
         self.trim();
+    }
+
+    /// A still picture the viewer had whole, kept for opening it again (the latest
+    /// STILLS_BUDGET's worth, and the latest one always).
+    fn keep_still(&mut self, id: &str, img: Image) {
+        self.stills.retain(|(k, _)| k != id);
+        self.stills.push_back((id.to_string(), img));
+        while self.stills.len() > 1 && self.stills.iter().map(|(_, i)| px(i)).sum::<usize>() > STILLS_BUDGET {
+            self.stills.pop_front();
+        }
     }
 
     /// Over the budget: the oldest go (asked for again if they show up again).
@@ -1214,7 +1240,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_new_chat_busy(false);
                 s.set_new_chat_error(error.into());
             }
-            Event::Media { event, full, picture, animation, error, .. } => media_in(app, ui, &event, full, picture, animation, &error),
+            Event::Media { event, full, picture, animation, more, error, .. } => media_in(app, ui, &event, full, picture, animation, more, &error),
             Event::Avatar { account, url, picture, animation } => avatar_in(ui, &account, &url, picture, animation),
             Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
             Event::Saved { text, path, then, .. } => {
@@ -2049,8 +2075,9 @@ pub fn shell_open(what: &str) {
 }
 
 /// A picture came (or couldn't be had).
-fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Option<core::media::Picture>, animation: Option<core::media::Animation>, error: &str) {
+fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Option<core::media::Picture>, animation: Option<core::media::Animation>, more: bool, error: &str) {
     let s = st(ui);
+    let rows = |app: &App| (0..app.messages.row_count()).filter(move |&i| app.messages.row_data(i).is_some_and(|m| m.id.as_str() == event)).collect::<Vec<_>>();
     if full {
         let waiting = with_net(|n| n.pics.viewer.as_deref() == Some(event)).unwrap_or(false);
         // a moving one's own frames (sharper than the timeline's): the timeline keeps them
@@ -2059,8 +2086,8 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             let (ms, frames) = anim_frames(a);
             let (f, ms) = (model(frames), ms as i32);
             with_net(|n| n.pics.sharpen(event, f.clone(), ms));
-            for i in 0..app.messages.row_count() {
-                if let Some(mut m) = app.messages.row_data(i).filter(|m| m.id.as_str() == event) {
+            for i in rows(app) {
+                if let Some(mut m) = app.messages.row_data(i) {
                     m.frames = f.clone();
                     m.frame_ms = ms;
                     app.messages.set_row_data(i, m);
@@ -2068,26 +2095,66 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             }
             (f, ms)
         });
+        let img = picture.as_ref().map(to_image);
+        // a still one is kept whole, to open again at once
+        if let Some(i) = img.as_ref().filter(|_| !more) {
+            with_net(|n| n.pics.keep_still(event, i.clone()));
+        }
         if waiting && s.get_show_image() {
-            // the still first, then the frames
-            if let Some(p) = &picture {
-                s.set_viewer_image(to_image(p));
+            if let (Some(p), Some(i)) = (&picture, img) {
+                s.set_viewer_image(i);
                 s.set_viewer_w(p.width as i32);
                 s.set_viewer_h(p.height as i32);
+                // its sharp first frame while the frames are decoded, not the timeline's
+                // small ones stretched
+                if more {
+                    s.set_viewer_frames(ModelRc::default());
+                }
             }
-            if let Some((f, ms)) = sharp {
+            if picture.is_none() {
+                // the frames, or (none to be had) the timeline's back
+                let (f, ms) = sharp.unwrap_or_else(|| rows(app).first().and_then(|&i| app.messages.row_data(i)).map(|m| (m.frames, m.frame_ms)).unwrap_or_default());
                 s.set_viewer_frames(f);
                 s.set_viewer_frame_ms(ms);
             }
             if picture.is_none() && animation.is_none() && !error.is_empty() {
                 toast(ui, &format!("Couldn't load the full image: {error}"));
             }
-            // done: the frames came (or none will), or it's a still
-            if animation.is_some() || picture.is_none() || s.get_viewer_frames().row_count() <= 1 {
+            if !more {
                 s.set_viewer_loading(false);
             }
         }
         return;
+    }
+    // a moving one's frames, after its still
+    if picture.is_none() && with_net(|n| n.pics.stepping.remove(event)).unwrap_or(false) {
+        let anim = animation.map(|a| {
+            let (ms, frames) = anim_frames(&a);
+            (model(frames), ms as i32)
+        });
+        // kept, unless the viewer's sharper ones are already (or it went meanwhile)
+        let anim = anim.filter(|(f, ms)| {
+            with_net(|n| {
+                let ok = !n.pics.sharp.contains(event) && n.pics.frames(event, f.clone(), *ms);
+                n.pics.trim();
+                ok
+            })
+            .unwrap_or(false)
+        });
+        for i in rows(app) {
+            if let Some(mut m) = app.messages.row_data(i) {
+                m.frames_loading = false;
+                if let Some((f, ms)) = &anim {
+                    m.frames = f.clone();
+                    m.frame_ms = *ms;
+                }
+                app.messages.set_row_data(i, m);
+            }
+        }
+        return;
+    }
+    if more {
+        with_net(|n| n.pics.stepping.insert(event.to_string()));
     }
     let img = picture.as_ref().map(to_image);
     let anim = animation.map(|a| {
@@ -2114,6 +2181,7 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             Some(im) => {
                 m.image = im.clone();
                 m.image_ready = true;
+                m.frames_loading = more;
                 if no_size {
                     let kind = match m.media_kind.as_str() {
                         "video" => MediaKind::Video,
@@ -2147,6 +2215,7 @@ pub fn fill_pictures(v: &mut [Message]) {
             if let Some(i) = n.pics.thumbs.get(m.id.as_str()) {
                 m.image = i.clone();
                 m.image_ready = true;
+                m.frames_loading = n.pics.stepping.contains(m.id.as_str());
             }
             if let Some((f, ms)) = n.pics.anims.get(m.id.as_str()) {
                 m.frames = f.clone();
@@ -2163,8 +2232,16 @@ pub fn open_image(app: &mut App, ui: &AppWindow, mi: usize) {
     if m.media_kind.is_empty() {
         return;
     }
-    // a moving one opened before plays its sharp frames already (the timeline's now)
-    if with_net(|n| n.pics.sharp.contains(m.id.as_str())).unwrap_or(false) {
+    // opened before: a moving one plays its sharp frames already (the timeline's now), a
+    // still one is kept whole
+    let (sharp, still) = with_net(|n| (n.pics.sharp.contains(m.id.as_str()), n.pics.stills.iter().find(|(k, _)| k == m.id.as_str()).map(|(_, i)| i.clone()))).unwrap_or_default();
+    if sharp || still.is_some() {
+        if let Some(i) = still {
+            let s = st(ui);
+            s.set_viewer_w(i.size().width as i32);
+            s.set_viewer_h(i.size().height as i32);
+            s.set_viewer_image(i);
+        }
         with_net(|n| {
             n.pics.viewer = None;
             n.viewer_avatar = None;
@@ -2335,9 +2412,8 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
             // decoded off the UI thread (a moving one takes a moment): the small one shows
             // and plays meanwhile
             std::thread::spawn(move || {
-                let moving = core::media::is_animated(&bytes);
                 // the still at once, then a moving one's sharper frames
-                let show = move |still: Option<core::media::Picture>, anim: Option<core::media::Animation>, error: Option<String>| {
+                let show = move |still: Option<core::media::Picture>, anim: Option<core::media::Animation>, more: bool, error: Option<String>| {
                     let name = name.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         let ui = crate::ui();
@@ -2349,6 +2425,10 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
                         }
                         if let Some(p) = &still {
                             s.set_viewer_image(to_image(p));
+                            // its sharp first frame while the frames are decoded
+                            if more {
+                                s.set_viewer_frames(ModelRc::default());
+                            }
                         }
                         if let Some(a) = anim.filter(|a| a.frames.len() > 1) {
                             let (ms, frames) = anim_frames(&a);
@@ -2358,14 +2438,14 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
                         if let Some(e) = &error {
                             toast(&ui, &format!("Couldn't show the picture: {e}"));
                         }
-                        if still.is_none() || !moving {
+                        if !more {
                             s.set_viewer_loading(false);
                         }
                     });
                 };
                 let shown = show.clone();
-                if let Err(e) = core::media::for_viewer(&bytes, move |p, a| shown(p, a, None)) {
-                    show(None, None, Some(e));
+                if let Err(e) = core::media::in_steps(&bytes, 4096, true, move |p, a, more| shown(p, a, more, None)) {
+                    show(None, None, false, Some(e));
                 }
             });
         }
