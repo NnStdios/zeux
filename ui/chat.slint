@@ -1883,13 +1883,17 @@ export component ChatPanel inherits Rectangle {
     property <bool> split: AppState.composer-island;
     // where the message box begins (the chat's island ends a gap above it, split)
     property <length> box-top: cbox.y + composer.y;
+    // (their shadows are in the app's layer under all the islands)
+    changed box-top => { AppState.chat-box-top = self.box-top; }
     chat-bg := Glass {
+        shade: false;
         x: 0;
         y: 0;
         width: root.width;
         height: root.split ? root.box-top - 10px : root.height;
     }
     if root.split: Glass {
+        shade: false;
         x: 0;
         y: root.box-top;
         width: root.width;
@@ -2200,6 +2204,7 @@ export component ChatPanel inherits Rectangle {
         }
     }
     init => {
+        AppState.chat-box-top = self.box-top;
         if (AppState.focus-composer > 0 || AppState.pane == "composer") {
             input.focus();
         }
@@ -2304,7 +2309,7 @@ export component ChatPanel inherits Rectangle {
         AppState.open-threads(thb.absolute-position.x + thb.width, thb.absolute-position.y + thb.height + 6px);
     }
     // a key in the vim command line (no text field in the way): same as in the box
-    // (no clip here: it would cut the island's shadow; the timeline clips its own list)
+    // (no clip here: the timeline clips its own list)
     VerticalLayout {
         // header: a keyboard pane too (Ctrl+k from the timeline): h / l along its buttons and
         // the search, Enter presses, / searches, j back to the timeline

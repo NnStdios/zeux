@@ -134,6 +134,9 @@ export component Glass inherits Rectangle {
     // which popover this is (app.slint's list of open ones uses the same names)
     in property <string> hole-key;
     in property <length> radius: Theme.r-lg;
+    // its own outer shadow; off for the app's islands, whose shadows lie in one layer under
+    // them all (app.slint), so one's never falls on another's edge or outline
+    in property <bool> shade: true;
     property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
     // xray through a hole in the app: nothing but the tint
     property <bool> hole: popup && root.covers-app && Theme.xray-dialog && (Theme.shot-on || Theme.capturing-lower);
@@ -186,7 +189,7 @@ export component Glass inherits Rectangle {
     // the whole panel and would darken a see-through one from inside, or show through a
     // popover that is a hole in the xray snapshot. An island that clips its content would clip
     // this too: the place that holds it draws one.
-    if (elevated ? Theme.shadow-popups : Theme.shadow-islands) && !root.clip: Shade {
+    if (elevated ? Theme.shadow-popups : Theme.shadow-islands) && root.shade && !root.clip: Shade {
         r: root.r-clip;
     }
     // clicks on a popover's empty space stay in it (they don't reach the scrim and close it)

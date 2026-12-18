@@ -87,6 +87,9 @@ export component AppWindow inherits Window {
         || AppState.show-threads || AppState.show-forward;
     property <bool> home-overview: home && AppState.home-page == "overview";
     property <bool> home-friends: home && AppState.home-page == "friends";
+    // the island right of the sidebar: Home's overview or friends, or a server's page; else a chat
+    property <bool> paged: root.home-overview || root.home-friends || (!root.home && AppState.server-home);
+    property <bool> members-shown: AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
     // a right-click menu covers the app as the other menus do, but not over the picture viewer:
     // a snapshot taken then holds the viewer's dimming, and the viewer dims it again on top
     property <bool> ctx-covers: AppState.show-ctx-menu && !AppState.show-image;
@@ -261,6 +264,8 @@ export component AppWindow inherits Window {
             // profile, the search, Home's inbox and Settings, Enter opens, j goes back down.
             // A click on it selects it, its cursor on what was clicked (shell.slint).
             top := FocusScope {
+                // over the islands' shadows (they reach up into it), its outline too
+                z: 1;
                 // a left press in it selects it (AppState.island-press)
                 property <int> lp: AppState.left-release;
                 changed lp => { AppState.island-press("top", self.absolute-position, self.width, self.height); }
@@ -314,6 +319,21 @@ export component AppWindow inherits Window {
             }
             Rectangle {
             visible: !root.hole;
+            // every island's shadow, in one layer under them all: one island's shadow never
+            // falls on another's edge or outline (the islands draw none of their own)
+            if Theme.shadow-islands: shadows := Rectangle {
+                property <length> r: Theme.corner-eq(Theme.r-lg);
+                property <length> h: parent.height - 10px;
+                // the island right of the sidebar, and the message box's under a chat's
+                property <length> mx: side.x + side.width + 10px;
+                property <length> mw: parent.width - 10px - self.mx - (root.members-shown ? Theme.members-w + 10px : 0px);
+                property <bool> split: !root.paged && AppState.composer-island;
+                Shade { x: rail.x; y: 0; width: rail.width; height: parent.h; r: parent.r; }
+                Shade { x: side.x; y: 0; width: side.width; height: parent.h; r: parent.r; }
+                Shade { x: parent.mx; y: 0; width: parent.mw; height: parent.split ? AppState.chat-box-top - 10px : parent.h; r: parent.r; }
+                if shadows.split: Shade { x: parent.mx; y: AppState.chat-box-top; width: parent.mw; height: parent.h - AppState.chat-box-top; r: parent.r; }
+                if root.members-shown: Shade { x: parent.width - 10px - Theme.members-w; y: 0; width: Theme.members-w; height: parent.h; r: parent.r; }
+            }
             HorizontalLayout {
                 padding: 10px;
                 padding-top: 0px;
@@ -387,6 +407,7 @@ export component AppWindow inherits Window {
                         return accept;
                     }
                     Rail {
+                        shade: false;
                         empty-clicked => { rail.focus(); }
                     }
                     // the whole island shows it's the pane (as the sidebar does), the cursor
@@ -458,16 +479,12 @@ export component AppWindow inherits Window {
                     TouchArea {
                         clicked => { side.focus(); }
                     }
-// its shadow (the sidebar clips its own)
-                    if Theme.shadow-islands: Shade {
-                        r: Theme.corner-eq(Theme.r-lg);
-                    }
                     if root.home: HomeSidebar { }
                     if !root.home: ChannelSidebar { }
                     if AppState.pane == "sidebar": IslandRing { }
                 }
                 // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
-                if root.home-overview || root.home-friends || (!root.home && AppState.server-home): page := FocusScope {
+                if root.paged: page := FocusScope {
                     // a left press in it selects it (AppState.island-press)
                     property <int> lp: AppState.left-release;
                     changed lp => { AppState.island-press("page", self.absolute-position, self.width, self.height); }
@@ -517,10 +534,6 @@ export component AppWindow inherits Window {
                     TouchArea {
                         clicked => { page.focus(); }
                     }
-// its shadow (the pages clip their own)
-                    if Theme.shadow-islands: Shade {
-                        r: Theme.corner-eq(Theme.r-lg);
-                    }
                     if root.home-overview: HomeDashboard {
                         width: parent.width;
                         height: parent.height;
@@ -535,13 +548,9 @@ export component AppWindow inherits Window {
                     }
                     if AppState.pane == "page": IslandRing { }
                 }
-                if !root.home-overview && !root.home-friends && !(!root.home && AppState.server-home): ChatPanel { horizontal-stretch: 1; }
-                // with its shadow round it (the panel clips its own)
-                if AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home): Rectangle {
+                if !root.paged: ChatPanel { horizontal-stretch: 1; }
+                if root.members-shown: Rectangle {
                     width: Theme.members-w;
-                    if Theme.shadow-islands: Shade {
-                        r: Theme.corner-eq(Theme.r-lg);
-                    }
                     MembersPanel {
                         width: parent.width;
                         height: parent.height;
