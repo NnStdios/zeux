@@ -1,7 +1,8 @@
 //! Snapshots of the app behind popovers. Slint has no backdrop filter and can't cut holes,
 //! so we take a snapshot of the window without popovers and let them draw it:
 //!
-//! - `popup_style = "blur"`: blurred on the CPU, shown behind a popover's tint.
+//! - `popup_style = "blur"`: blurred on the CPU, shown behind a popover's tint. Not with our
+//!   OpenGL renderer (`Theme.punch`): there a popover blurs the live app under it on the GPU.
 //! - xray on a see-through window, while a popover is open: the live app is hidden and drawn
 //!   from the snapshot instead (without the window background and title bar), all of it but a
 //!   hole under each open popover, cut along its corners. So every popover shows the real
@@ -211,7 +212,8 @@ fn wanted(ui: &AppWindow) -> Option<Kind> {
     let t = ui.global::<Theme>();
     if t.get_xray_dialog() {
         Some(Kind::Xray)
-    } else if t.get_popup_style() == "blur" && t.get_popup_blur() > 0.0 {
+    } else if t.get_popup_style() == "blur" && t.get_popup_blur() > 0.0 && !t.get_punch() {
+        // (where the renderer blurs on the GPU, a popover blurs the live app itself: Glass)
         Some(Kind::Blur)
     } else {
         None

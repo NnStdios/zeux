@@ -149,12 +149,15 @@ export component Glass inherits Rectangle {
     // its hole isn't cut yet (the snapshot is a frame away): show nothing rather than a
     // stand-in background that then turns see-through
     property <bool> waiting: popup && root.covers-app && Theme.xray-dialog && !Theme.shot-on && !Theme.shot-failed;
-    property <bool> blurred: popup && !root.hole && Theme.popup-style == "blur" && Theme.backdrop-on;
+    // blur where the renderer does it on the GPU: the live app under it, blurred
+    property <bool> live-blur: popup && !root.hole && Theme.popup-style == "blur" && Theme.punch && Theme.popup-blur > 0;
+    // else a blurred snapshot of it (src/backdrop.rs)
+    property <bool> blurred: popup && !root.hole && Theme.popup-style == "blur" && Theme.backdrop-on && !Theme.punch;
     // xray: a copy of the window background (lined up with the real one), not the app
-    property <bool> xray-fill: popup && !root.hole && (Theme.popup-style == "xray"
+    property <bool> xray-fill: popup && !root.hole && !root.live-blur && (Theme.popup-style == "xray"
         || (Theme.popup-style == "blur" && !Theme.backdrop-on));
     property <color> tint: Theme.popup-tint.with-alpha(Theme.popup-alpha);
-    property <bool> layered: root.blurred || root.xray-fill || root.hole;
+    property <bool> layered: root.blurred || root.live-blur || root.xray-fill || root.hole;
     property <color> body: popup ? (root.layered ? transparent : root.tint) : (strong ? Theme.glass-strong : Theme.glass);
     property <color> edge: popup ? Theme.popup-border : Theme.glass-border;
     // clips and shadows can only be round: the round corner closest to the drawn one
@@ -182,7 +185,7 @@ export component Glass inherits Rectangle {
     changed radius => { root.report(); }
     init => {
         root.report();
-        if (root.popup && Theme.popup-style == "blur") {
+        if (root.popup && Theme.popup-style == "blur" && !Theme.punch) {
             Theme.backdrop-wanted();
         }
     }
@@ -200,12 +203,18 @@ export component Glass inherits Rectangle {
         // negative: a hole, not a blur (vendor/i-slint-renderer-femtovg)
         backdrop-blur: -1px;
     }
+    // the blur style's popover over the live app: a Gaussian as wide as the snapshot's box
+    // blur of that radius in its 3 passes (the passes don't apply)
+    if root.live-blur: Rectangle {
+        border-radius: root.r-clip;
+        backdrop-blur: Theme.popup-blur * 1px;
+    }
     // clicks on a popover's empty space stay in it (they don't reach the scrim and close it)
     if popup: TouchArea { }
     if root.layered: Rectangle {
         border-radius: root.r-clip;
         clip: true;
-        if !root.hole && !root.punch: Rectangle { background: Theme.bg; }
+        if !root.hole && !root.punch && !root.live-blur: Rectangle { background: Theme.bg; }
         if root.xray-fill: Aurora {
             x: -root.ax;
             y: -root.ay;

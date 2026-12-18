@@ -1259,7 +1259,7 @@ component AppearancePage inherits VerticalLayout {
                     title: "Background";
                     theme-key: "popup_style";
                     desc: Theme.popup-style == "xray" ? "Xray: settings, menus and cards show the window's own background, not the app. Live and free. On a translucent window, Settings is see-through to the desktop while the app around it stays."
-                        : Theme.popup-style == "blur" ? "Blur: a blurred snapshot of the app. Not live (it is taken when a popover opens) and it costs a little each time."
+                        : Theme.popup-style == "blur" ? (Theme.punch ? "Blur: the app under a popover, blurred as it is, live (on the GPU)." : "Blur: a blurred snapshot of the app. Not live (it is taken when a popover opens) and it costs a little each time.")
                         : "Solid: the app itself shows under the tint.";
                     Options {
                         options: ["xray", "blur", "solid"];
@@ -1300,8 +1300,8 @@ component AppearancePage inherits VerticalLayout {
                             }
                         }
                     }
-                    Divider { }
-                    SettingRow {
+                    if !Theme.punch: Divider { }
+                    if !Theme.punch: SettingRow {
                         title: "Blur passes";
                         theme-key: "popup_blur_passes";
                         desc: Theme.popup-blur-passes + (Theme.popup-blur-passes == 1 ? " pass: boxy." : " passes. More is smoother.");
