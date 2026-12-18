@@ -259,7 +259,7 @@ export component AppWindow inherits Window {
         VerticalLayout {
             // the title bar is a keyboard pane too (Ctrl+k from a pane under it): h / l along the
             // profile, the search, Home's inbox and Settings, Enter opens, j goes back down.
-            // A click on it leaves the keyboard where it was (it's mostly for dragging).
+            // A click on it selects it, its cursor on what was clicked (shell.slint).
             top := FocusScope {
                 // a left press in it selects it (AppState.island-press)
                 property <int> lp: AppState.left-release;

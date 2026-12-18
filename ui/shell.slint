@@ -101,7 +101,8 @@ export component TitleBar inherits Rectangle {
             }
             pta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { AppState.show-profile-menu = !AppState.show-profile-menu; }
+                // the title bar's cursor on what was clicked (the click selects the bar)
+                clicked => { AppState.top-cursor = 0; AppState.show-profile-menu = !AppState.show-profile-menu; }
             }
             if root.kb && AppState.top-cursor == 0: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 18px; }
         }
@@ -140,7 +141,7 @@ export component TitleBar inherits Rectangle {
             }
             sta := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { AppState.show-switcher = true; AppState.switcher-query(""); }
+                clicked => { AppState.top-cursor = 1; AppState.show-switcher = true; AppState.switcher-query(""); }
             }
             if root.kb && AppState.top-cursor == 1: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 12px; }
         }
@@ -151,13 +152,13 @@ export component TitleBar inherits Rectangle {
                 icon: Icons.inbox;
                 kb: root.kb && AppState.top-cursor == 2;
                 y: (parent.height - self.height) / 2;
-                clicked => { AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
+                clicked => { AppState.top-cursor = 2; AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
             }
             IconButton {
                 icon: Icons.settings;
                 kb: root.kb && AppState.top-cursor == 3;
                 y: (parent.height - self.height) / 2;
-                clicked => { AppState.open-settings(1); }
+                clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
             }
         }
         if AppState.system-titlebar: Rectangle { width: 6px; }
