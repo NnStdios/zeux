@@ -2105,9 +2105,9 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
                 s.set_viewer_image(i);
                 s.set_viewer_w(p.width as i32);
                 s.set_viewer_h(p.height as i32);
-                // its sharp first frame while the frames are decoded, not the timeline's
-                // small ones stretched
-                if more {
+                // a moving one: the timeline's frames play on (stretched) while the sharp
+                // ones are decoded; none there yet, its sharp first frame meanwhile
+                if more && s.get_viewer_frames().row_count() < 2 {
                     s.set_viewer_frames(ModelRc::default());
                 }
             }
@@ -2141,6 +2141,12 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             })
             .unwrap_or(false)
         });
+        // the viewer, open on it with its sharp still only, plays them until its own come
+        let waiting = with_net(|n| n.pics.viewer.as_deref() == Some(event)).unwrap_or(false);
+        if let Some((f, ms)) = anim.as_ref().filter(|_| waiting && s.get_show_image() && s.get_viewer_loading() && s.get_viewer_frames().row_count() < 2) {
+            s.set_viewer_frames(f.clone());
+            s.set_viewer_frame_ms(*ms);
+        }
         for i in rows(app) {
             if let Some(mut m) = app.messages.row_data(i) {
                 m.frames_loading = false;
