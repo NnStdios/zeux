@@ -1381,6 +1381,18 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Title bar as an island";
+                    desc: AppState.top-island ? "The title bar is an island like the others, with room round it." : "The title bar runs along the window's top edge.";
+                    off-default: AppState.top-island;
+                    reset => { AppState.top-island = false; AppState.caret-changed(); }
+                    Toggle {
+                        controlled: true;
+                        checked: AppState.top-island;
+                        toggled(on) => { AppState.top-island = on; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Icons follow the window";
                     theme-key: "icon_shape";
                     desc: Theme.icon-follow ? "Servers and platforms in the rail have the window's corners." : "Servers and platforms in the rail have their own corners (below).";

@@ -248,6 +248,8 @@ pub struct Prefs {
     /// how many recent reactions the hover toolbar offers
     pub quick_reactions: u32,
     pub composer_island: bool,
+    /// the title bar as an island like the others
+    pub top_island: bool,
     /// Desktop notifications, per kind of account, and sounds.
     pub notify_matrix: bool,
     pub notify_mumble: bool,
@@ -304,6 +306,7 @@ impl Default for Prefs {
             soft_ends: 20,
             quick_reactions: 8,
             composer_island: false,
+            top_island: false,
             notify_matrix: true,
             notify_mumble: true,
             notify_discord: false,
@@ -450,6 +453,7 @@ impl Prefs {
             put("soft_end_px", self.soft_ends.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
             put("composer_island", self.composer_island.to_string());
+            put("top_island", self.top_island.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
             put("notify_discord", self.notify_discord.to_string());
@@ -741,6 +745,7 @@ impl Prefs {
                 "soft_end_px" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
                 "quick_reactions" => self.quick_reactions = u.unwrap_or(self.quick_reactions).clamp(1, 16),
                 "composer_island" => self.composer_island = b,
+                "top_island" => self.top_island = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),

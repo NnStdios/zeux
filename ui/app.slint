@@ -269,7 +269,7 @@ export component AppWindow inherits Window {
                 // a left press in it selects it (AppState.island-press)
                 property <int> lp: AppState.left-release;
                 changed lp => { AppState.island-press("top", self.absolute-position, self.width, self.height); }
-                height: 46px;
+                height: AppState.top-island ? 66px : 46px;
                 visible: !Theme.capture-shell;
                 focus-on-click: false;
                 property <int> tick: AppState.pane-tick;
@@ -328,6 +328,8 @@ export component AppWindow inherits Window {
                 property <length> mx: side.x + side.width + 10px;
                 property <length> mw: parent.width - 10px - self.mx - (root.members-shown ? Theme.members-w + 10px : 0px);
                 property <bool> split: !root.paged && AppState.composer-island;
+                // the title bar's, as an island: above this layer, 10 px from the window's edges
+                if AppState.top-island: Shade { x: 10px; y: -56px; width: parent.width - 20px; height: 46px; r: parent.r; }
                 Shade { x: rail.x; y: 0; width: rail.width; height: parent.h; r: parent.r; }
                 Shade { x: side.x; y: 0; width: side.width; height: parent.h; r: parent.r; }
                 Shade { x: parent.mx; y: 0; width: parent.mw; height: parent.split ? AppState.chat-box-top - 10px : parent.h; r: parent.r; }

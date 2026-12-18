@@ -1803,6 +1803,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.soft_ends = s.get_soft_ends().round().clamp(0.0, 200.0) as u32;
     p.quick_reactions = s.get_quick_reactions().clamp(1, 16) as u32;
     p.composer_island = s.get_composer_island();
+    p.top_island = s.get_top_island();
     p.notify_matrix = s.get_notify_matrix();
     p.notify_mumble = s.get_notify_mumble();
     p.notify_discord = s.get_notify_discord();
@@ -1972,6 +1973,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_soft_ends(p.soft_ends as f32);
         s.set_quick_reactions(p.quick_reactions as i32);
         s.set_composer_island(p.composer_island);
+        s.set_top_island(p.top_island);
         s.set_wheel_lines(crate::wheel::lines());
         s.set_notify_matrix(p.notify_matrix);
         s.set_notify_mumble(p.notify_mumble);

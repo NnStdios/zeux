@@ -700,6 +700,8 @@ export global AppState {
     in-out property <bool> show-members: true;
     // the message box as its own island under the chat's, not inside it (Settings, Appearance)
     in-out property <bool> composer-island: false;
+    // the title bar as an island like the others, not the window's top edge (Settings, Appearance)
+    in-out property <bool> top-island: false;
     // where that island begins in the chat (its shadow is drawn under all the islands)
     in-out property <length> chat-box-top;
     in-out property <bool> show-settings;

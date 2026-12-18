@@ -33,7 +33,9 @@ component KbRing inherits Rectangle {
 // profile, the search, Home's inbox and Settings.
 export component TitleBar inherits Rectangle {
     property <bool> kb: AppState.pane == "top";
-    height: 46px;
+    // an island like the others (Settings): 10 px round it, the gap under it its own
+    property <length> m: AppState.top-island ? 10px : 0px;
+    height: 46px + 2 * root.m;
     // drag + double-click maximize (underneath everything); with the system's title bar the
     // OS does that, and this bar is just a toolbar
     if !AppState.system-titlebar && AppState.titlebar-drag: TouchArea {
@@ -44,136 +46,153 @@ export component TitleBar inherits Rectangle {
         }
         double-clicked => { AppState.window-maximize(); }
     }
-    HorizontalLayout {
-        padding-left: 14px;
-        spacing: 10px;
-        // logo + name
+    // the island (its shadow is in app.slint's layer of them); the bar's buttons in its corners
+    // keep to its rounding
+    if AppState.top-island: Glass {
+        x: root.m;
+        y: root.m;
+        width: root.width - 2 * root.m;
+        height: 46px;
+        shade: false;
+    }
+    Rectangle {
+        x: root.m;
+        y: root.m;
+        width: root.width - 2 * root.m;
+        height: 46px;
+        clip: AppState.top-island;
+        border-radius: AppState.top-island ? Theme.corner-eq(Theme.r-lg) : 0px;
         HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            Image {
-                source: Icons.logo;
-                width: 22px;
-                height: 22px;
-                y: (parent.height - self.height) / 2;
-            }
-            Text {
-                text: "Zeux";
-                font-size: Theme.fs-md;
-                font-weight: 750;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-        }
-        // profile chip
-        Rectangle {
-            width: pl.preferred-width;
-            height: 30px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 15px;
-            background: pta.has-hover || AppState.show-profile-menu ? Theme.hover-strong : Theme.hover;
-            border-width: 1px;
-            border-color: Theme.glass-border;
-            pl := HorizontalLayout {
-                padding-left: 4px;
-                padding-right: 10px;
-                spacing: 7px;
-                Avatar {
-                    size: 22px;
-                    y: (parent.height - self.height) / 2;
-                    initials: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].initials : "";
-                    tone: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].color : Theme.accent;
-                }
-                Text {
-                    text: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].name : "";
-                    color: Theme.text;
-                    font-size: Theme.fs-sm;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-                Image {
-                    source: Icons.chevron-down;
-                    width: 14px;
-                    height: 14px;
-                    y: (parent.height - self.height) / 2;
-                    colorize: Theme.text-muted;
-                }
-            }
-            pta := TouchArea {
-                mouse-cursor: pointer;
-                // the title bar's cursor on what was clicked (the click selects the bar)
-                clicked => { AppState.top-cursor = 0; AppState.show-profile-menu = !AppState.show-profile-menu; }
-            }
-            if root.kb && AppState.top-cursor == 0: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 18px; }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        // global search / quick switcher
-        Rectangle {
-            min-width: 240px;
-            max-width: 460px;
-            horizontal-stretch: 3;
-            height: 30px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 9px;
-            background: sta.has-hover ? Theme.hover-strong : Theme.hover;
-            border-width: 1px;
-            border-color: Theme.glass-border;
+            padding-left: 14px;
+            spacing: 10px;
+            // logo + name
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
                 spacing: 8px;
+                alignment: start;
                 Image {
-                    source: Icons.search;
-                    width: 14px;
-                    height: 14px;
+                    source: Icons.logo;
+                    width: 22px;
+                    height: 22px;
                     y: (parent.height - self.height) / 2;
-                    colorize: Theme.text-faint;
                 }
                 Text {
-                    text: "Jump to any room, channel, person…";
-                    horizontal-stretch: 1;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-sm;
+                    text: "Zeux";
+                    font-size: Theme.fs-md;
+                    font-weight: 750;
+                    color: Theme.text;
                     vertical-alignment: center;
-                    overflow: elide;
                 }
-                Kbd { text: AppState.vim-enabled ? "Ctrl /" : "Ctrl K"; y: (parent.height - self.height) / 2; }
             }
-            sta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { AppState.top-cursor = 1; AppState.show-switcher = true; AppState.switcher-query(""); }
-            }
-            if root.kb && AppState.top-cursor == 1: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 12px; }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        HorizontalLayout {
-            spacing: 2px;
-            IconButton {
-                icon: Icons.inbox;
-                kb: root.kb && AppState.top-cursor == 2;
+            // profile chip
+            Rectangle {
+                width: pl.preferred-width;
+                height: 30px;
                 y: (parent.height - self.height) / 2;
-                clicked => { AppState.top-cursor = 2; AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
+                border-radius: 15px;
+                background: pta.has-hover || AppState.show-profile-menu ? Theme.hover-strong : Theme.hover;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                pl := HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 10px;
+                    spacing: 7px;
+                    Avatar {
+                        size: 22px;
+                        y: (parent.height - self.height) / 2;
+                        initials: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].initials : "";
+                        tone: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].color : Theme.accent;
+                    }
+                    Text {
+                        text: AppState.profiles.length > 0 ? AppState.profiles[AppState.active-profile].name : "";
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    Image {
+                        source: Icons.chevron-down;
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.text-muted;
+                    }
+                }
+                pta := TouchArea {
+                    mouse-cursor: pointer;
+                    // the title bar's cursor on what was clicked (the click selects the bar)
+                    clicked => { AppState.top-cursor = 0; AppState.show-profile-menu = !AppState.show-profile-menu; }
+                }
+                if root.kb && AppState.top-cursor == 0: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 18px; }
             }
-            IconButton {
-                icon: Icons.settings;
-                kb: root.kb && AppState.top-cursor == 3;
+            Rectangle { horizontal-stretch: 1; }
+            // global search / quick switcher
+            Rectangle {
+                min-width: 240px;
+                max-width: 460px;
+                horizontal-stretch: 3;
+                height: 30px;
                 y: (parent.height - self.height) / 2;
-                clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
+                border-radius: 9px;
+                background: sta.has-hover ? Theme.hover-strong : Theme.hover;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Image {
+                        source: Icons.search;
+                        width: 14px;
+                        height: 14px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.text-faint;
+                    }
+                    Text {
+                        text: "Jump to any room, channel, person…";
+                        horizontal-stretch: 1;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Kbd { text: AppState.vim-enabled ? "Ctrl /" : "Ctrl K"; y: (parent.height - self.height) / 2; }
+                }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.top-cursor = 1; AppState.show-switcher = true; AppState.switcher-query(""); }
+                }
+                if root.kb && AppState.top-cursor == 1: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 12px; }
             }
-        }
-        if AppState.system-titlebar: Rectangle { width: 6px; }
-        if !AppState.system-titlebar: HorizontalLayout {
-            WindowButton { icon: Icons.minimize; clicked => { AppState.window-minimize(); } }
-            WindowButton { icon: Icons.maximize; clicked => { AppState.window-maximize(); } }
-            WindowButton { icon: Icons.close; close: true; clicked => { AppState.window-close(); } }
+            Rectangle { horizontal-stretch: 1; }
+            HorizontalLayout {
+                spacing: 2px;
+                IconButton {
+                    icon: Icons.inbox;
+                    kb: root.kb && AppState.top-cursor == 2;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { AppState.top-cursor = 2; AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
+                }
+                IconButton {
+                    icon: Icons.settings;
+                    kb: root.kb && AppState.top-cursor == 3;
+                    y: (parent.height - self.height) / 2;
+                    clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
+                }
+            }
+            if AppState.system-titlebar: Rectangle { width: 6px; }
+            if !AppState.system-titlebar: HorizontalLayout {
+                WindowButton { icon: Icons.minimize; clicked => { AppState.window-minimize(); } }
+                WindowButton { icon: Icons.maximize; clicked => { AppState.window-maximize(); } }
+                WindowButton { icon: Icons.close; close: true; clicked => { AppState.window-close(); } }
+            }
         }
     }
-    // the keyboard on the title bar: it is outlined as the islands are
+    // the keyboard on the title bar: it is outlined as the islands are (an island: round it)
     if root.kb: IslandRing {
-        x: 4px;
-        y: 4px;
-        width: root.width - 8px;
-        height: root.height - 6px;
+        x: AppState.top-island ? root.m : 4px;
+        y: AppState.top-island ? root.m : 4px;
+        width: root.width - (AppState.top-island ? 2 * root.m : 8px);
+        height: AppState.top-island ? 46px : root.height - 6px;
     }
 }
 
