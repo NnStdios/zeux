@@ -100,6 +100,11 @@ demo = []
 # one Slint asks for: raise both together.
 [patch.crates-io]
 parley = { path = "vendor/parley" }
+# Slint's OpenGL renderer with one change, in vendor/i-slint-renderer-femtovg/itemrenderer.rs
+# (blur_backdrop): a negative `backdrop-blur` clears what is under it to see-through. Xray
+# popovers on a translucent window cut their hole that way, so the app behind them stays live.
+# Same version as slint: raise both together.
+i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 
 [build-dependencies]
 slint-build = "1.19.1"

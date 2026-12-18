@@ -557,7 +557,7 @@ export component UserProfileCard inherits Glass {
                             height: 132px;
                             border-radius: 66px;
                             // see-through to the desktop: no disc behind the avatar
-                            background: Theme.xray-dialog ? transparent : Theme.popup;
+                            background: Theme.xray-dialog || Theme.xray-punch ? transparent : Theme.popup;
                             Avatar {
                                 size: 118px;
                                 initials: root.u.initials;

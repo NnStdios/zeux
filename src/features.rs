@@ -2483,6 +2483,8 @@ pub fn wire(win: &AppWindow) {
     s.on_caret_changed(|| {
         let ui = ui();
         bump_rev(&ui);
+        // where the snapshot stands in for the app (no hole cutting): it shows the change
+        crate::backdrop::request_soon(&ui);
         save_soon(&ui);
     });
     s.on_caret_differs(|key, _| caret_differs(&ui(), &key));

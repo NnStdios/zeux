@@ -95,13 +95,14 @@ export component AppWindow inherits Window {
     property <bool> ctx-covers: AppState.show-ctx-menu && !AppState.show-image;
     // xray popovers on a see-through window: around a dialog or menu that covers the app, the
     // app becomes a still snapshot with a hole where it is, so it shows the real window
-    // background (on an opaque window they draw that background themselves)
+    // background (on an opaque window they draw that background themselves). Not where the
+    // renderer cuts holes itself (Theme.punch): each popover clears its own, the app stays live.
     property <bool> xray-dialog: (AppState.show-settings || AppState.show-add-account
             || AppState.show-profile-menu || AppState.show-user-menu || root.ctx-covers || AppState.show-user
             || AppState.show-switcher || AppState.show-stream-picker
             || AppState.show-account || AppState.show-new-chat || AppState.show-upload || AppState.show-prompt
             || AppState.show-pins || AppState.show-threads || AppState.show-forward)
-        && Theme.popup-style == "xray" && Theme.translucent;
+        && Theme.popup-style == "xray" && Theme.translucent && !Theme.punch;
     property <bool> hole: root.xray-dialog && ((Theme.shot-on && !Theme.capturing) || Theme.capturing-lower);
     // the covering popovers that are open (their Glass `hole-key`s): each has a hole
     property <string> open-holes: (AppState.show-settings ? "settings," : "") + (AppState.show-add-account ? "add-account," : "")

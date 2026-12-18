@@ -69,6 +69,10 @@ export global Theme {
     // app.slint): the app around it becomes a still snapshot with a hole where the dialog is,
     // so the dialog shows the real window background and the rest of the app stays in place
     in-out property <bool> xray-dialog;
+    // the renderer can clear a hole under a popover (our patched OpenGL one, set by Rust): an
+    // xray popover on a see-through window cuts its own, and the app stays live around it
+    in-out property <bool> punch;
+    out property <bool> xray-punch: punch && popup-style == "xray" && translucent;
     // that snapshot (the app without its background, title bar and popovers) and its size
     in-out property <image> shot;
     in-out property <length> shot-width;

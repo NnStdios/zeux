@@ -138,6 +138,9 @@ export component Glass inherits Rectangle {
     // them all (app.slint), so one's never falls on another's edge or outline
     in property <bool> shade: true;
     property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
+    // xray on a see-through window where the renderer cuts holes: it clears what is under it
+    // (the live app) and draws the window background there itself
+    property <bool> punch: popup && root.covers-app && Theme.xray-punch;
     // xray through a hole in the app: nothing but the tint
     property <bool> hole: popup && root.covers-app && Theme.xray-dialog && (Theme.shot-on || Theme.capturing-lower);
     property <bool> top: root.hole-key == Theme.xray-top;
@@ -192,12 +195,17 @@ export component Glass inherits Rectangle {
     if (elevated ? Theme.shadow-popups : Theme.shadow-islands) && root.shade && !root.clip: Shade {
         r: root.r-clip;
     }
+    if root.punch: Rectangle {
+        border-radius: root.r-clip;
+        // negative: a hole, not a blur (vendor/i-slint-renderer-femtovg)
+        backdrop-blur: -1px;
+    }
     // clicks on a popover's empty space stay in it (they don't reach the scrim and close it)
     if popup: TouchArea { }
     if root.layered: Rectangle {
         border-radius: root.r-clip;
         clip: true;
-        if !root.hole: Rectangle { background: Theme.bg; }
+        if !root.hole && !root.punch: Rectangle { background: Theme.bg; }
         if root.xray-fill: Aurora {
             x: -root.ax;
             y: -root.ay;

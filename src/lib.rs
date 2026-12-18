@@ -1256,6 +1256,7 @@ pub fn run(launch: Launch) {
     }));
     {
         let rn = renderer_name.clone();
+        let punch_ui = ui.as_weak();
         let _ = ui.window().set_rendering_notifier(move |state, api| {
             if tracing {
                 trace(since_start(), &format!("notifier {state:?}"));
@@ -1265,6 +1266,12 @@ pub fn run(launch: Launch) {
                     slint::GraphicsAPI::NativeOpenGL { .. } => "FemtoVG · OpenGL",
                     _ => "GPU",
                 });
+                // our patched FemtoVG cuts xray holes itself (vendor/i-slint-renderer-femtovg)
+                if matches!(api, slint::GraphicsAPI::NativeOpenGL { .. }) && !cfg!(feature = "skia") {
+                    if let Some(ui) = punch_ui.upgrade() {
+                        ui.global::<Theme>().set_punch(true);
+                    }
+                }
             }
         });
     }
