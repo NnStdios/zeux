@@ -3334,9 +3334,12 @@ fn jump_on(app: &mut App, ui: &AppWindow) {
         s.set_jump_tick(s.get_jump_tick() + 1);
         return;
     }
-    if s.get_history_start() || tries >= 40 {
+    // Discord: a few pages only, not a run of history requests the client never makes (it
+    // asks once, around the message)
+    let discord = chat_protocol(app) == "discord";
+    if s.get_history_start() || tries >= if discord { 4 } else { 40 } {
         with_net(|n| n.jump = None);
-        toast(ui, "Couldn't find that message in the chat's history");
+        toast(ui, if discord && !s.get_history_start() { "That message is further back: scroll up to it, or open it in Discord" } else { "Couldn't find that message in the chat's history" });
         return;
     }
     with_net(|n| {

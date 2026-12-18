@@ -14,7 +14,7 @@
 
 use crate::cdn;
 use crate::gateway::{ConnectError, Ended, Gateway, Incoming, after_close, subscribe};
-use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, READ_MESSAGE_HISTORY, SEND_MESSAGES, State, Timeline, days_since_epoch};
+use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, READ_MESSAGE_HISTORY, State, Timeline, days_since_epoch};
 use crate::profile::ORIGIN;
 use crate::rest::{Rest, RestError, jitter_ms};
 use crate::safety::SafetyLog;
@@ -40,6 +40,8 @@ enum Done {
     Sent { channel: String, nonce: String, result: Result<Value, RestError> },
     /// A write whose failure the user should hear about (`what`: "edit", "delete", ...).
     Wrote { what: &'static str, result: Result<Value, RestError> },
+    /// The pinned messages of a channel (`room`: the key the app asked with).
+    Pins { channel: String, room: String, result: Result<Value, RestError> },
 }
 
 /// Discord's limit for a message's text without Nitro.
@@ -76,6 +78,8 @@ struct Online {
     /// Links the app asked a card for before Discord sent one (it unfurls a link a moment
     /// after the message): the card goes out when it comes.
     asked: HashSet<String>,
+    /// The thread on screen: its channel and the app's key for it ("{room}\u{1e}{thread}").
+    thread_key: Option<(String, String)>,
 }
 
 /// How long a connection must last before its reconnect counter starts over.
@@ -115,6 +119,7 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
         fetches: Arc::new(Semaphore::new(4)),
         typed: None,
         asked: HashSet::new(),
+        thread_key: None,
     };
     let mut failures = 0u32;
     let mut resume = false;
@@ -405,9 +410,22 @@ impl Online {
         }
     }
 
+    /// The app's key for a channel: a thread's is its room's and its own.
+    fn key_of(&self, channel: &str) -> String {
+        match &self.thread_key {
+            Some((c, key)) if c == channel => key.clone(),
+            _ => channel.to_string(),
+        }
+    }
+
+    /// The channel an app key names (a thread's own id for a thread's key).
+    fn channel_of(room: &str) -> String {
+        zeux_core::split_thread(room).1.unwrap_or(room).to_string()
+    }
+
     fn send_timeline(&self, room: &str) {
         let Some(tl) = self.st.as_ref().and_then(|s| s.timelines.get(room)) else { return };
-        self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: room.to_string(), messages: tl.msgs.iter().map(|m| m.info.clone()).collect(), at_start: tl.at_start });
+        self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: self.key_of(room), messages: tl.msgs.iter().map(|m| m.info.clone()).collect(), at_start: tl.at_start });
     }
 
     /// A link's card from Discord's embed, its picture through Discord's proxy at the card's
@@ -439,14 +457,16 @@ impl Online {
 
     fn send_members(&self, room: &str) {
         let Some(st) = &self.st else { return };
-        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.to_string(), members: st.members(room) });
+        // a thread shows its channel's member list
+        let list = st.chan(room).filter(|(_, c)| c.is_thread()).and_then(|(_, c)| c.parent.clone()).unwrap_or_else(|| room.to_string());
+        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: self.key_of(room), members: st.members(&list) });
     }
 
     fn send_typing(&self) {
         let Some(room) = &self.open else { return };
         let mut names: Vec<String> = self.typing.keys().cloned().collect();
         names.sort();
-        self.ctx.send(Event::Typing { account: self.ctx.id.clone(), room: room.clone(), names });
+        self.ctx.send(Event::Typing { account: self.ctx.id.clone(), room: self.key_of(room), names });
     }
 
     /// The page the client would be on for a channel (the requests' Referer).
@@ -496,7 +516,9 @@ impl Online {
         if let Some((g, c)) = st.chan(room) {
             kind = c.kind;
             can_read = g.permissions(&st.me.id, c) & READ_MESSAGE_HISTORY != 0;
-            let key = (g.id.clone(), c.id.clone());
+            // a thread: the subscription of the channel it's in (as when it's opened from there)
+            let sub = if c.is_thread() { c.parent.clone().unwrap_or_else(|| c.id.clone()) } else { c.id.clone() };
+            let key = (g.id.clone(), sub);
             if self.subscribed.as_ref() != Some(&key) && !c.is_voice() {
                 let v = subscribe(&key.0, &key.1);
                 if self.gw.send(&v).await.is_ok() {
@@ -585,6 +607,21 @@ impl Online {
                 self.ctx.notice(&format!("Discord didn't take the message: {e}"));
                 None
             }
+            Done::Pins { channel, room, result } => {
+                let v = match result {
+                    Ok(v) => v,
+                    Err(RestError::Stop(why)) => return Some(why),
+                    Err(e) => {
+                        self.ctx.notice(&format!("Couldn't load the pinned messages: {e}"));
+                        Value::Null
+                    }
+                };
+                let st = self.st.as_mut()?;
+                let messages = v.get("items").and_then(Value::as_array).map(|items| items.iter().filter_map(|i| i.get("message")).map(|m| st.message(m).info).collect()).unwrap_or_default();
+                let _ = channel; // a pin's message is kept with the others, not in the timeline
+                self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room, messages, loading: false });
+                None
+            }
             Done::Messages { channel, older, result } => {
                 if self.loading.as_deref() == Some(channel.as_str()) {
                     self.loading = None;
@@ -628,12 +665,13 @@ impl Online {
 
     /// A command from the UI. false: the account is gone.
     async fn command(&mut self, cmd: AccountCommand) -> bool {
+        let cmd = self.to_channels(cmd);
         match cmd {
             AccountCommand::Logout => {
                 self.logout().await;
                 return false;
             }
-            AccountCommand::Open { room } => self.open_room(&room, false).await,
+            AccountCommand::Open { room } => self.open_key(&room).await,
             AccountCommand::Close => {
                 self.focused = false;
                 self.ack_at = None;
@@ -712,8 +750,12 @@ impl Online {
                     }
                 }
             }
-            AccountCommand::Pins { room } => self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room, messages: Vec::new(), loading: false }),
-            AccountCommand::Threads { room } => self.ctx.send(Event::Threads { account: self.ctx.id.clone(), room, messages: Vec::new(), loading: false }),
+            AccountCommand::Pins { room } => self.pins(&room),
+            AccountCommand::Threads { room } => {
+                // the active threads Discord already sent (READY, THREAD_* events): nothing is asked
+                let messages = self.st.as_ref().map(|s| s.threads_of(&room).into_iter().map(|c| s.thread_row(c)).collect()).unwrap_or_default();
+                self.ctx.send(Event::Threads { account: self.ctx.id.clone(), room: self.key_of(&room), messages, loading: false });
+            }
             AccountCommand::Typing { room, typing } => self.typing_now(&room, typing),
             AccountCommand::Send { room, text, reply_to } => self.send_text(&room, &text, reply_to.as_deref()),
             AccountCommand::SendFile { room, path, reply_to } => self.send_file(&room, &path, reply_to.as_deref()),
@@ -726,6 +768,70 @@ impl Online {
             _ => {}
         }
         true
+    }
+
+    /// The app's room keys made channel ids (a thread's key names its own channel).
+    fn to_channels(&self, cmd: AccountCommand) -> AccountCommand {
+        use AccountCommand as C;
+        let ch = |r: String| Self::channel_of(&r);
+        // the message a thread started from lives in the thread's channel: what's done to it
+        // goes there
+        let parent = |room: String, event: &str| {
+            let c = Self::channel_of(&room);
+            self.st.as_ref().and_then(|s| s.chan(&c)).filter(|(_, t)| t.is_thread() && t.id == event).and_then(|(_, t)| t.parent.clone()).unwrap_or(c)
+        };
+        match cmd {
+            C::React { room, event, key } => C::React { room: parent(room, &event), event, key },
+            C::Edit { room, event, text } => C::Edit { room: parent(room, &event), event, text },
+            C::Redact { room, event } => C::Redact { room: parent(room, &event), event },
+            C::LoadOlder { room } => C::LoadOlder { room: ch(room) },
+            C::Media { room, event, full, max_side } => C::Media { room: ch(room), event, full, max_side },
+            C::SaveMedia { room, event, path, then } => C::SaveMedia { room: ch(room), event, path, then },
+            C::StreamUrl { room, event, path } => C::StreamUrl { room: ch(room), event, path },
+            C::Pins { room } => C::Pins { room: ch(room) },
+            C::Typing { room, typing } => C::Typing { room: ch(room), typing },
+            C::Send { room, text, reply_to } => C::Send { room: ch(room), text, reply_to },
+            C::SendFile { room, path, reply_to } => C::SendFile { room: ch(room), path, reply_to },
+            other => other,
+        }
+    }
+
+    /// The app opened a room, or a thread in it.
+    async fn open_key(&mut self, key: &str) {
+        let Some(thread) = zeux_core::split_thread(key).1 else {
+            self.thread_key = None;
+            return self.open_room(key, false).await;
+        };
+        let known = self.st.as_ref().is_some_and(|s| s.chan(thread).is_some_and(|(_, c)| c.is_thread()));
+        if !known {
+            // a message without a thread: starting one is for the Discord app
+            self.ctx.notice("Start threads in the Discord app for now (low-risk mode).");
+            self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: key.to_string(), messages: Vec::new(), at_start: true });
+            return;
+        }
+        self.thread_key = Some((thread.to_string(), key.to_string()));
+        self.open_room(thread, false).await;
+    }
+
+    /// The pins panel: the channel's pinned messages, asked when the panel opens (the newest
+    /// pins first, one page of 50, Discord's default).
+    fn pins(&mut self, channel: &str) {
+        let Some(st) = &self.st else { return };
+        if st.chan(channel).is_none() && st.dm(channel).is_none() {
+            return;
+        }
+        if st.perms(channel) & READ_MESSAGE_HISTORY == 0 {
+            self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room: self.key_of(channel), messages: Vec::new(), loading: false });
+            return;
+        }
+        let (path, referer, tx, room) = (format!("/channels/{channel}/messages/pins"), self.referer(channel), self.done_tx.clone(), self.key_of(channel));
+        let channel = channel.to_string();
+        self.spawn_rest(|rest| {
+            tokio::spawn(async move {
+                let result = rest.get(&path, &referer).await;
+                let _ = tx.send(Done::Pins { channel, room, result });
+            })
+        });
     }
 
     fn save(&self, url: String, path: String, then: AfterSave) {
@@ -808,7 +914,13 @@ impl Online {
         } else if st.dm(room).is_none() {
             return false;
         }
-        let need = SEND_MESSAGES | also;
+        if let Some((_, c)) = st.chan(room).filter(|(_, c)| c.is_thread()) {
+            if c.archived || c.locked {
+                self.ctx.notice("This thread is archived or locked: write in the Discord app");
+                return false;
+            }
+        }
+        let need = st.send_perm(room) | also;
         if st.perms(room) & need != need {
             self.ctx.notice("You can't send that in this channel");
             return false;
@@ -836,7 +948,7 @@ impl Online {
         }
         let st = self.st.as_ref().unwrap();
         let ok = match st.chan(room) {
-            Some((_, c)) => !c.is_voice() && st.perms(room) & SEND_MESSAGES != 0,
+            Some((_, c)) => !c.is_voice() && !c.archived && st.perms(room) & st.send_perm(room) != 0,
             None => st.dm(room).is_some(),
         };
         if !ok {
@@ -860,6 +972,9 @@ impl Online {
             self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
             return;
         }
+        // a reply to a thread's first message is the thread itself: it goes without the
+        // reference (that message lives in the thread's channel)
+        let reply_to = reply_to.filter(|r| *r != room);
         let reply = match reply_to {
             Some(r) => match self.sent_msg(room, r) {
                 Some(_) => Some(r.to_string()),
@@ -933,6 +1048,7 @@ impl Online {
             return;
         }
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+        let reply_to = reply_to.filter(|r| *r != room);
         let reply = match reply_to {
             Some(r) => match self.sent_msg(room, r) {
                 Some(_) => Some(r.to_string()),

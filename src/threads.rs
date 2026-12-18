@@ -1,7 +1,8 @@
 //! Threads: the list of a chat's threads (the header's thread button), and a thread opened in
 //! the chat's place: its first message and its replies, where what you send goes. Matrix (a
 //! thread is a room key of its own, see `zeux_core::THREAD`, so it opens, loads and sends like
-//! a room) and the demo (its threads live here).
+//! a room; on Discord a thread's id is its first message's, so the same key opens it) and the
+//! demo (its threads live here).
 
 use super::*;
 
@@ -35,6 +36,10 @@ pub fn open(app: &mut App, ui: &AppWindow, mi: usize) {
     }
     if backend::chat_protocol(app) == "mumble" {
         features::toast(ui, "Mumble has no threads");
+        return;
+    }
+    if backend::chat_protocol(app) == "discord" && m.thread_count == 0 {
+        features::toast(ui, "Start threads in the Discord app for now (low-risk mode)");
         return;
     }
     show(app, ui, m);

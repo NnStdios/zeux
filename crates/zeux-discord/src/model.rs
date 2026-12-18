@@ -20,6 +20,7 @@ pub const ADD_REACTIONS: u64 = 1 << 6;
 pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const MANAGE_MESSAGES: u64 = 1 << 13;
 pub const ATTACH_FILES: u64 = 1 << 15;
+pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
 
 // channel types
 pub const GUILD_TEXT: u8 = 0;
@@ -28,6 +29,9 @@ pub const GUILD_VOICE: u8 = 2;
 pub const GROUP_DM: u8 = 3;
 pub const GUILD_CATEGORY: u8 = 4;
 pub const GUILD_NEWS: u8 = 5;
+pub const ANNOUNCEMENT_THREAD: u8 = 10;
+pub const PUBLIC_THREAD: u8 = 11;
+pub const PRIVATE_THREAD: u8 = 12;
 pub const GUILD_STAGE: u8 = 13;
 pub const GUILD_FORUM: u8 = 15;
 pub const GUILD_MEDIA: u8 = 16;
@@ -140,6 +144,12 @@ pub struct Chan {
     pub parent: Option<String>,
     pub overwrites: Vec<Overwrite>,
     pub last: u64,
+    /// A thread: archived (no longer in the active list), locked (only moderators write).
+    pub archived: bool,
+    pub locked: bool,
+    /// A thread: who started it and how many messages it has.
+    pub owner: String,
+    pub count: u32,
 }
 
 impl Chan {
@@ -164,7 +174,15 @@ impl Chan {
                 })
                 .collect(),
             last: sf(v.get("last_message_id")),
+            archived: v.pointer("/thread_metadata/archived").and_then(Value::as_bool).unwrap_or(false),
+            locked: v.pointer("/thread_metadata/locked").and_then(Value::as_bool).unwrap_or(false),
+            owner: id_of(v, "owner_id"),
+            count: v.get("message_count").and_then(Value::as_u64).unwrap_or(0) as u32,
         }
+    }
+
+    pub fn is_thread(&self) -> bool {
+        matches!(self.kind, ANNOUNCEMENT_THREAD | PUBLIC_THREAD | PRIVATE_THREAD)
     }
 
     pub fn is_voice(&self) -> bool {
@@ -252,6 +270,8 @@ impl Guild {
         };
         guild.set_roles(arr(g, "roles"));
         guild.channels = arr(g, "channels").iter().map(Chan::from_json).collect();
+        // the active threads you can see, kept with the channels (not listed in the sidebar)
+        guild.channels.extend(arr(g, "threads").iter().map(Chan::from_json).filter(|c| c.is_thread() && !c.parent.is_none()));
         guild.voice = arr(g, "voice_states").iter().filter_map(voice_of).collect();
         guild.emojis = arr(g, "emojis").iter().filter_map(GuildEmoji::from_json).collect();
         let member = member.or_else(|| arr(g, "members").iter().find(|m| member_user(m) == me));
@@ -268,6 +288,11 @@ impl Guild {
     /// What `me` may do in a channel (docs.discord.food, Permissions: base, then the
     /// @everyone, role and member overwrites).
     pub fn permissions(&self, me: &str, ch: &Chan) -> u64 {
+        // a thread has no overwrites of its own: its channel's apply
+        let ch = match ch.parent.as_ref().filter(|_| ch.is_thread()) {
+            Some(p) => self.channels.iter().find(|c| c.id == *p).unwrap_or(ch),
+            None => ch,
+        };
         if !self.owner.is_empty() && self.owner == me {
             return u64::MAX;
         }
@@ -299,6 +324,23 @@ impl Guild {
 
     pub fn can_view(&self, me: &str, ch: &Chan) -> bool {
         self.permissions(me, ch) & VIEW_CHANNEL != 0
+    }
+
+    /// A thread, new or changed (from READY, a THREAD_* event, a message that started one):
+    /// what it already had and a partial object doesn't say is kept.
+    pub fn upsert_thread(&mut self, c: Chan) {
+        if !c.is_thread() || c.parent.is_none() || c.id.is_empty() {
+            return;
+        }
+        match self.channels.iter_mut().find(|x| x.id == c.id) {
+            Some(x) => {
+                let (last, count) = (x.last.max(c.last), x.count.max(c.count));
+                *x = c;
+                x.last = last;
+                x.count = count;
+            }
+            None => self.channels.push(c),
+        }
     }
 
     pub fn icon_url(&self) -> String {
@@ -827,6 +869,39 @@ impl State {
         self.timelines.get(channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == id))
     }
 
+    /// The channel's active threads, the latest first.
+    pub fn threads_of(&self, channel: &str) -> Vec<&Chan> {
+        let Some(g) = self.guild_of(channel) else { return Vec::new() };
+        let mut v: Vec<&Chan> = g.channels.iter().filter(|c| c.is_thread() && !c.archived && c.parent.as_deref() == Some(channel) && g.can_view(&self.me.id, c)).collect();
+        v.sort_by_key(|c| std::cmp::Reverse(c.last.max(sf_str(&c.id))));
+        v
+    }
+
+    /// A thread as a row of the thread list: its name as the text, who started it, its count.
+    pub fn thread_row(&self, c: &Chan) -> MessageInfo {
+        let ts = ts_of(sf_str(&c.id));
+        MessageInfo {
+            id: c.id.clone(),
+            sender_id: c.owner.clone(),
+            sender: if c.owner.is_empty() { String::new() } else { self.user_name(&c.owner) },
+            sender_avatar: self.users.get(&c.owner).map(User::avatar_url).unwrap_or_default(),
+            ts_ms: ts,
+            text: c.name.clone(),
+            own: c.owner == self.me.id,
+            thread_count: c.count,
+            thread_ts_ms: if c.last != 0 { ts_of(c.last) } else { ts },
+            ..Default::default()
+        }
+    }
+
+    /// The permission sending needs: in a thread, Send Messages in Threads.
+    pub fn send_perm(&self, channel: &str) -> u64 {
+        match self.chan(channel) {
+            Some((_, c)) if c.is_thread() => SEND_MESSAGES_IN_THREADS,
+            _ => SEND_MESSAGES,
+        }
+    }
+
     /// Our permissions in a channel (all of them in DMs).
     pub fn perms(&self, channel: &str) -> u64 {
         match self.chan(channel) {
@@ -837,6 +912,13 @@ impl State {
 
     /// A message from the API or the gateway.
     pub fn message(&mut self, m: &Value) -> Msg {
+        // a thread's first message stands for the one it started from: shown as that message
+        // (its id is the thread's), as the client shows it
+        if m.get("type").and_then(Value::as_u64) == Some(21) {
+            if let Some(r) = m.get("referenced_message").filter(|r| r.is_object() && r.get("type").and_then(Value::as_u64) != Some(21)) {
+                return self.message(r);
+            }
+        }
         let guild = s(m, "guild_id").or_else(|| self.guild_of(&id_of(m, "channel_id")).map(|g| g.id.clone()));
         let author = m.get("author").and_then(User::from_json).unwrap_or_default();
         if !author.id.is_empty() && author.id != self.me.id {
@@ -953,11 +1035,20 @@ impl State {
             pinned: m.get("pinned").and_then(Value::as_bool).unwrap_or(false),
             thread_count: m.pointer("/thread/message_count").and_then(Value::as_u64).unwrap_or(0) as u32,
             thread_latest: String::new(),
-            thread_ts_ms: 0,
+            thread_ts_ms: match sf(m.pointer("/thread/last_message_id")) {
+                0 => 0,
+                last => ts_of(last),
+            },
             emoji_pics: emoji_only(content),
             id,
         };
         self.note_embeds(m, &info.link);
+        // the thread it started: known from here on, so it opens like the others
+        if let (Some(t), Some(gid)) = (m.get("thread").filter(|t| t.is_object()), guild.as_ref()) {
+            if let Some(g) = self.guilds.iter_mut().find(|g| g.id == *gid) {
+                g.upsert_thread(Chan::from_json(t));
+            }
+        }
         let raw = if tags { content.to_string() } else { String::new() };
         Msg { info, attach, tags, raw }
     }
@@ -1125,6 +1216,7 @@ impl State {
                 let channel = id_of(d, "channel_id");
                 let msg = self.message(d);
                 let id = sf_str(&msg.info.id);
+                let msg_ts = msg.info.ts_ms;
                 self.set_last(&channel, id);
                 let is_dm = self.dm(&channel).is_some();
                 if msg.info.own {
@@ -1142,9 +1234,53 @@ impl State {
                     if !tl.msgs.iter().any(|m| m.info.id == msg.info.id) {
                         tl.msgs.push(msg);
                     }
-                    ch.timeline = Some(channel);
+                    ch.timeline = Some(channel.clone());
+                }
+                // a thread's message: its count, and the line under the message that started it
+                let ts = msg_ts;
+                if let Some(parent) = self.chan_mut(&channel).filter(|c| c.is_thread()).map(|c| {
+                    c.count += 1;
+                    c.parent.clone().unwrap_or_default()
+                }) {
+                    if let Some(m) = self.timelines.get_mut(&parent).and_then(|tl| tl.msgs.iter_mut().find(|m| m.info.id == channel)) {
+                        m.info.thread_count += 1;
+                        m.info.thread_ts_ms = ts;
+                        if ch.timeline.is_none() {
+                            ch.timeline = Some(parent);
+                        }
+                    }
                 }
                 ch.sidebar = true;
+            }
+            "THREAD_CREATE" | "THREAD_UPDATE" => {
+                let gid = id_of(d, "guild_id");
+                if let Some(g) = self.guilds.iter_mut().find(|g| g.id == gid) {
+                    g.upsert_thread(Chan::from_json(d));
+                }
+            }
+            "THREAD_DELETE" => {
+                let id = id_of(d, "id");
+                for g in self.guilds.iter_mut() {
+                    g.channels.retain(|c| !(c.is_thread() && c.id == id));
+                }
+            }
+            "THREAD_LIST_SYNC" => {
+                // all active threads of these channels (of the server when none are named):
+                // the ones not in it were archived
+                let gid = id_of(d, "guild_id");
+                let parents: Vec<String> = arr(d, "channel_ids").iter().filter_map(|c| c.as_str().map(str::to_string)).collect();
+                let threads: Vec<Chan> = arr(d, "threads").iter().map(Chan::from_json).collect();
+                if let Some(g) = self.guilds.iter_mut().find(|g| g.id == gid) {
+                    for c in g.channels.iter_mut().filter(|c| c.is_thread()) {
+                        let synced = parents.is_empty() || c.parent.as_ref().is_some_and(|p| parents.contains(p));
+                        if synced && !threads.iter().any(|t| t.id == c.id) {
+                            c.archived = true;
+                        }
+                    }
+                    for t in threads {
+                        g.upsert_thread(t);
+                    }
+                }
             }
             "MESSAGE_UPDATE" => {
                 let channel = id_of(d, "channel_id");
@@ -1707,6 +1843,47 @@ mod tests {
         st.supplemental(&json!({"merged_presences": {"friends": [{"user_id": "201", "status": "idle", "activities": [{"type": 4, "state": "brb"}]}]}}));
         let dm = &st.dm_list()[0];
         assert_eq!((dm.presence.as_str(), dm.status.as_str()), ("idle", "brb"));
+    }
+
+    #[test]
+    fn threads_are_channels_of_their_own() {
+        let mut st = State::from_ready(&ready());
+        let t = |id: &str, parent: &str, last: &str| json!({"id": id, "type": 11, "guild_id": "100", "parent_id": parent, "owner_id": "201",
+            "name": format!("thread {id}"), "message_count": 3, "last_message_id": last, "thread_metadata": {"archived": false, "locked": false}});
+        st.apply("THREAD_CREATE", &t("1250000000000000000", "110", "1260000000000000000"));
+        st.apply("THREAD_CREATE", &t("1251000000000000000", "110", "1270000000000000000"));
+        st.apply("THREAD_CREATE", &t("1252000000000000000", "112", "1270000000000000000"));
+        // not in the sidebar, the latest first, only the channel's
+        assert!(st.servers()[0].channels.iter().all(|c| !c.name.starts_with("thread")));
+        let ids: Vec<&str> = st.threads_of("110").iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["1251000000000000000", "1250000000000000000"]);
+        // a thread in a channel you can't see stays hidden; permissions are the channel's
+        assert!(st.threads_of("112").is_empty());
+        assert_eq!(st.perms("1250000000000000000"), st.perms("110"));
+        assert_eq!(st.send_perm("1250000000000000000"), SEND_MESSAGES_IN_THREADS);
+        assert_eq!(st.send_perm("110"), SEND_MESSAGES);
+        let row = st.thread_row(st.threads_of("110")[0]);
+        assert_eq!((row.text.as_str(), row.thread_count), ("thread 1251000000000000000", 3));
+        // a message in a thread counts, and its first message (in the channel) shows it
+        st.timelines.insert("110".into(), Timeline::default());
+        st.apply("MESSAGE_CREATE", &json!({"id": "1250000000000000000", "channel_id": "110", "guild_id": "100", "type": 0, "content": "start",
+            "author": {"id": "201", "username": "friend1"}, "thread": t("1250000000000000000", "110", "1260000000000000000")}));
+        let c = st.apply("MESSAGE_CREATE", &json!({"id": "1280000000000000000", "channel_id": "1250000000000000000", "guild_id": "100", "type": 0,
+            "content": "reply", "author": {"id": "202", "username": "friend2"}}));
+        assert_eq!(c.timeline.as_deref(), Some("110"));
+        assert_eq!(st.timelines["110"].msgs[0].info.thread_count, 4);
+        assert_eq!(st.chan("1250000000000000000").unwrap().1.count, 4);
+        // a sync of the channel's active threads: the one missing was archived
+        st.apply("THREAD_LIST_SYNC", &json!({"guild_id": "100", "channel_ids": ["110"], "threads": [t("1250000000000000000", "110", "1280000000000000000")]}));
+        assert_eq!(st.threads_of("110").len(), 1);
+        st.apply("THREAD_DELETE", &json!({"id": "1250000000000000000", "guild_id": "100", "parent_id": "110", "type": 11}));
+        assert!(st.threads_of("110").is_empty());
+        // a thread's first message shows the message it started from
+        let starter = json!({"id": "1290000000000000000", "channel_id": "1251000000000000000", "guild_id": "100", "type": 21, "content": "",
+            "author": {"id": "201", "username": "friend1"},
+            "referenced_message": {"id": "1251000000000000000", "channel_id": "110", "type": 0, "content": "the start", "author": {"id": "201", "username": "friend1"}}});
+        let m = st.message(&starter);
+        assert_eq!((m.info.id.as_str(), m.info.text.as_str()), ("1251000000000000000", "the start"));
     }
 
     #[test]
