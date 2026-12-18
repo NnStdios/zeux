@@ -1004,6 +1004,21 @@ pub fn shutdown() {
     drop(net);
 }
 
+/// Where an account's room is in the real profile: a DM or a server's channel.
+pub fn target_of(app: &App, account: &str, room: &str) -> Option<Target> {
+    if let Some(i) = with_net(|n| n.dm_keys.iter().position(|(a, r)| a == account && r == room)).flatten() {
+        return Some(Target::Dm(i));
+    }
+    let p = app.profiles.first()?;
+    p.workspaces.iter().enumerate().skip(1).find_map(|(ws, w)| {
+        w.servers.iter().enumerate().find_map(|(server, sd)| {
+            (sd.server.id.split(SEP).next() == Some(account))
+                .then(|| sd.channels.iter().position(|c| c.id == room).map(|channel| Target::Channel { ws, server, channel }))
+                .flatten()
+        })
+    })
+}
+
 /// The open profile is the real one.
 pub fn is_real(app: &App) -> bool {
     app.p == 0 && with_net(|n| n.real).unwrap_or(false)
@@ -1141,6 +1156,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if st(ui).get_notify_popups() {
                     let mut notes = notes;
                     for n in notes.iter_mut() {
+                        n.account = account.clone();
                         n.picture = note_picture(&account, &n.avatar);
                     }
                     crate::notify::show(notes);

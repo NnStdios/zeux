@@ -14,9 +14,10 @@ use zeux_core::{DmInfo, ServerInfo};
 pub struct Note {
     pub title: String,
     pub body: String,
-    /// for opening the chat from a click on the notification (not wired up yet)
-    #[allow(dead_code)]
+    /// the chat a click on it opens: the account's room
     pub room: String,
+    /// (set before it's shown)
+    pub account: String,
     /// the picture's address: the person's for a DM, the server's icon for a mention
     pub avatar: String,
     /// that picture as a file, beside the text (set before it's shown, when it's here)
@@ -53,6 +54,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 body: if text && !said.is_empty() { short(said, 300) } else { count },
                 room: d.room.clone(),
                 avatar: d.avatar.clone(),
+                account: String::new(),
                 picture: None,
             });
         }
@@ -73,6 +75,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     },
                     room: ch.id.clone(),
                     avatar: s.avatar.clone(),
+                    account: String::new(),
                     picture: None,
                 });
             }
@@ -127,6 +130,8 @@ fn short(t: &str, max: usize) -> String {
 }
 
 /// Shows them (off the UI thread: the desktop's notification service can take a moment).
+/// A click on one opens its chat and brings the window up: each waits for that on a thread
+/// of its own, until it's clicked or goes away.
 pub fn show(notes: Vec<Note>) {
     if notes.is_empty() {
         return;
@@ -143,10 +148,29 @@ pub fn show(notes: Vec<Note>) {
                 // a file:// URI, as the notification spec asks
                 x.image_path(&format!("file://{p}"));
             }
-            if let Err(e) = x.show() {
-                eprintln!("zeux: couldn't show a notification: {e}");
-                return;
+            #[cfg(all(unix, not(target_os = "macos")))]
+            x.action("default", "Open");
+            let shown = match x.show() {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("zeux: couldn't show a notification: {e}");
+                    return;
+                }
+            };
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let (account, room) = (n.account, n.room);
+                std::thread::spawn(move || {
+                    shown.wait_for_action(|action| {
+                        // (a click, not "__closed")
+                        if action == "default" {
+                            let _ = slint::invoke_from_event_loop(move || crate::open_room(&account, &room));
+                        }
+                    });
+                });
             }
+            #[cfg(not(all(unix, not(target_os = "macos"))))]
+            drop(shown);
         }
     });
 }

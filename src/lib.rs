@@ -785,6 +785,20 @@ fn store_drafts(app: &mut App, ui: &AppWindow) {
     }
 }
 
+/// A notification was clicked: its chat opens (in the real profile) and the window comes up.
+fn open_room(account: &str, room: &str) {
+    with_app(|app, ui| {
+        if let Some(t) = backend::target_of(app, account, room).filter(|_| backend::is_real(app)) {
+            open_target(app, ui, t);
+        }
+        use slint::winit_030::WinitWindowAccessor;
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+    })
+}
+
 fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
     match t {
         Target::Dm(i) => open_dm(app, ui, i),
