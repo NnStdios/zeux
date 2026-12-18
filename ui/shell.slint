@@ -115,10 +115,6 @@ component SearchPill inherits Rectangle {
 // Home's inbox and Settings, then the window's own buttons (unless the system draws them)
 component TopActions inherits HorizontalLayout {
     in property <bool> kb;
-    // in an island: as much room before the first button's icon as after the last's (the
-    // window's buttons are 46 px wide round a 16 px icon, the others 32 round 18)
-    in property <bool> island;
-    padding-left: root.island ? 8px : 0px;
     HorizontalLayout {
         spacing: 2px;
         IconButton {
@@ -134,7 +130,7 @@ component TopActions inherits HorizontalLayout {
             clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
         }
     }
-    if AppState.system-titlebar: Rectangle { width: root.island ? 8px : 6px; }
+    if AppState.system-titlebar: Rectangle { width: 6px; }
     if !AppState.system-titlebar: HorizontalLayout {
         WindowButton { icon: Icons.minimize; clicked => { AppState.window-minimize(); } }
         WindowButton { icon: Icons.maximize; clicked => { AppState.window-maximize(); } }
@@ -206,8 +202,15 @@ export component TitleBar inherits Rectangle {
     property <length> gap: 10px;
     property <length> h: AppState.top-h;
     out property <length> left-w: lrow.preferred-width;
-    out property <length> right-w: rrow.preferred-width;
+    // on the right, each its own island: Home's inbox and Settings (squares), then the
+    // window's buttons (unless the system draws them)
+    out property <length> sq: root.h;
+    out property <length> win-w: AppState.system-titlebar ? 0px : 3 * 46px;
+    out property <length> right-w: 2 * root.sq + root.gap + (root.win-w > 0 ? root.gap + root.win-w : 0px);
     out property <length> right-x: root.width - root.m - root.right-w;
+    out property <length> inbox-x: root.right-x;
+    out property <length> settings-x: root.inbox-x + root.sq + root.gap;
+    out property <length> win-x: root.settings-x + root.sq + root.gap;
     property <length> room: root.right-x - (root.m + root.left-w) - 2 * root.gap;
     out property <length> mid-w: max(0px, min(460px, root.room));
     // in the middle of the window, unless that would run into a side island
@@ -257,15 +260,14 @@ export component TitleBar inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
         TopActions { kb: root.kb; }
     }
-    // the islands (their shadows are in app.slint's layer of them); the bar's buttons in the
-    // right one's corners keep to its rounding
+    // the islands, one for each thing on the bar (their shadows are in app.slint's layer of
+    // them)
     if AppState.top-island: Glass {
         x: root.m;
         y: root.m;
         width: root.left-w;
         height: root.h;
         shade: false;
-        edged: false;
     }
     // Notifications while Zeux is on screen (AppState.notice-on): the search island grows
     // into them for a moment, over what is under it, and back. By chat, the latest on top,
@@ -289,7 +291,6 @@ export component TitleBar inherits Rectangle {
         animate x, y, width, height { duration: 420ms; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
         lift: root.mid-lifted;
         shade: root.mid-lifted;
-        edged: false;
         visible: AppState.top-island && root.mid-w > 0;
         SearchPill {
             island: true;
@@ -328,17 +329,48 @@ export component TitleBar inherits Rectangle {
             }
         }
     }
+    // (a button that is its island: its hover in the island's shape)
     if AppState.top-island: Glass {
-        x: root.right-x;
+        x: root.inbox-x;
         y: root.m;
-        width: root.right-w;
+        width: root.sq;
         height: root.h;
         shade: false;
-        edged: false;
+        IconButton {
+            icon: Icons.inbox;
+            size: root.sq;
+            border-radius: Theme.corner-eq(Theme.r-lg);
+            clicked => { AppState.top-cursor = 2; AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
+        }
+    }
+    if AppState.top-island: Glass {
+        x: root.settings-x;
+        y: root.m;
+        width: root.sq;
+        height: root.h;
+        shade: false;
+        IconButton {
+            icon: Icons.settings;
+            size: root.sq;
+            border-radius: Theme.corner-eq(Theme.r-lg);
+            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
+        }
+    }
+    // the window's buttons: in their island's corners they keep to its rounding
+    if AppState.top-island && root.win-w > 0: Glass {
+        x: root.win-x;
+        y: root.m;
+        width: root.win-w;
+        height: root.h;
+        shade: false;
         Rectangle {
             clip: true;
             border-radius: Theme.corner-eq(Theme.r-lg);
-            TopActions { island: true; kb: root.kb; width: parent.width; height: parent.height; }
+            HorizontalLayout {
+                WindowButton { icon: Icons.minimize; clicked => { AppState.window-minimize(); } }
+                WindowButton { icon: Icons.maximize; clicked => { AppState.window-maximize(); } }
+                WindowButton { icon: Icons.close; close: true; clicked => { AppState.window-close(); } }
+            }
         }
     }
     // their contents: laid out whether shown or not, so the islands know their widths
@@ -350,17 +382,22 @@ export component TitleBar inherits Rectangle {
         // (no logo: it is Home's, just under it)
         ProfileChip { island: true; kb: root.kb && AppState.top-cursor == 0; }
     }
-    rrow := TopActions { island: true; visible: false; height: root.h; }
-    // the keyboard on the title bar: it is outlined as the islands are (as islands: each)
+    // the keyboard on the title bar: it is outlined as the islands are (as islands: the one
+    // its cursor is on, each being an island of its own)
     if root.kb && !AppState.top-island: IslandRing {
         x: 4px;
         y: 4px;
         width: root.width - 8px;
         height: root.height - 6px;
     }
-    if root.kb && AppState.top-island: IslandRing { x: root.m; y: root.m; width: root.left-w; height: root.h; selected: AppState.top-cursor == 0; }
-    if root.kb && AppState.top-island && root.mid-w > 0: IslandRing { x: mid.x; y: mid.y; width: mid.width; height: mid.height; selected: AppState.top-cursor == 1; }
-    if root.kb && AppState.top-island: IslandRing { x: root.right-x; y: root.m; width: root.right-w; height: root.h; }
+    property <length> ring-x: AppState.top-cursor == 0 ? root.m : AppState.top-cursor == 1 ? mid.x : AppState.top-cursor == 2 ? root.inbox-x : root.settings-x;
+    property <length> ring-w: AppState.top-cursor == 0 ? root.left-w : AppState.top-cursor == 1 ? mid.width : root.sq;
+    if root.kb && AppState.top-island && (AppState.top-cursor != 1 || root.mid-w > 0): IslandRing {
+        x: root.ring-x;
+        y: AppState.top-cursor == 1 ? mid.y : root.m;
+        width: root.ring-w;
+        height: AppState.top-cursor == 1 ? mid.height : root.h;
+    }
 }
 
 // Home or a platform: a square like the servers. Home opens Home; a platform toggles its filter.

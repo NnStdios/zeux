@@ -334,7 +334,9 @@ export component AppWindow inherits Window {
                 // the title bar's, as an island: above this layer, 10 px from the window's edges
                 if AppState.top-island: Shade { x: 10px; y: -10px - AppState.top-h; width: tb.left-w; height: AppState.top-h; r: parent.r; }
                 if AppState.top-island && tb.mid-w > 0 && !tb.mid-lifted: Shade { x: tb.mid-x; y: -10px - AppState.top-h; width: tb.mid-w; height: AppState.top-h; r: parent.r; }
-                if AppState.top-island: Shade { x: tb.right-x; y: -10px - AppState.top-h; width: tb.right-w; height: AppState.top-h; r: parent.r; }
+                if AppState.top-island: Shade { x: tb.inbox-x; y: -10px - AppState.top-h; width: tb.sq; height: AppState.top-h; r: parent.r; }
+                if AppState.top-island: Shade { x: tb.settings-x; y: -10px - AppState.top-h; width: tb.sq; height: AppState.top-h; r: parent.r; }
+                if AppState.top-island && tb.win-w > 0: Shade { x: tb.win-x; y: -10px - AppState.top-h; width: tb.win-w; height: AppState.top-h; r: parent.r; }
                 Shade { x: rail.x; y: 0; width: rail.width; height: parent.h; r: parent.r; }
                 Shade { x: side.x; y: 0; width: side.width; height: parent.h; r: parent.r; }
                 Shade { x: parent.mx; y: 0; width: parent.mw; height: parent.split ? AppState.chat-box-top - 10px : parent.h; r: parent.r; }
