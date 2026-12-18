@@ -423,7 +423,9 @@ pub enum Event {
     ChatFailed { account: String, error: String },
     /// The picture of a message's attachment (`full`: the whole image, for the viewer; else
     /// the size the timeline shows). `None`: it couldn't be had (`error` says why). A moving
-    /// one comes in two (`media::in_steps`): its still with `more`, then its frames alone.
+    /// one comes in two (`media::in_steps`): its still with `more` (and maybe a one-frame
+    /// animation, the still at its frames' likely size, to show until they come), then its
+    /// frames alone.
     Media { account: String, event: String, full: bool, picture: Option<media::Picture>, animation: Option<media::Animation>, more: bool, error: String },
     /// A picture asked for with `AccountCommand::Avatar` (`None`: there's none to be had).
     /// `animation`: its frames, when it moves (a GIF or animated WebP).

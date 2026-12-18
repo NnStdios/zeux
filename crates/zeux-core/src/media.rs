@@ -320,8 +320,10 @@ pub fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Op
 }
 
 /// A picture in two steps, so something shows at once: `send` gets its still, at most
-/// `max_side` on its longer side, with `more` when it moves; then its frames (no picture with
-/// them, `more` false; `None` if they couldn't be had), within [`VIEWER_BUDGET`] when `full`
+/// `max_side` on its longer side, with `more` when it moves (and, for the timeline when its
+/// frames will likely be smaller, an animation of one frame: the still at their size, to show
+/// until they come); then its frames (no picture with them, `more` false; `None` if they
+/// couldn't be had), within [`VIEWER_BUDGET`] when `full`
 /// (the picture viewer's), else [`ANIMATION_BUDGET`]. Decoding them all takes seconds for a
 /// long one. `Err`: the still couldn't be decoded, and nothing was sent.
 pub fn in_steps(bytes: &[u8], max_side: u32, full: bool, mut send: impl FnMut(Option<Picture>, Option<Animation>, bool)) -> Result<(), String> {
@@ -329,12 +331,91 @@ pub fn in_steps(bytes: &[u8], max_side: u32, full: bool, mut send: impl FnMut(Op
     // the frames at the still's size at most (a bigger side would only shrink them in name)
     let side = still.width.max(still.height);
     let moving = is_animated(bytes);
-    send(Some(still), None, moving);
+    // the timeline's frames may come smaller than the still (a long one's, to fit the
+    // budget): the still at their size with it, so a sharp still doesn't turn soft as they
+    // start (the sharp one is still the picture's, to compare their size with)
+    let low = (moving && !full).then(|| frame_count(bytes)).flatten().map(|n| likely_side(n, still.width, still.height, ANIMATION_BUDGET)).filter(|&s| s + 2 < side);
+    match low {
+        Some(s) => {
+            let small = shrink(still.clone(), s);
+            send(Some(still), Some(Animation { frames: vec![small], delays: vec![0] }), true);
+        }
+        None => send(Some(still), None, moving),
+    }
     if moving {
         let budget = if full { VIEWER_BUDGET } else { ANIMATION_BUDGET };
         send(None, decode_animation_within(bytes, side, budget).filter(|a| a.frames.len() > 1), false);
     }
     Ok(())
+}
+
+/// How many frames a GIF or an animated WebP has, from its blocks (nothing decoded);
+/// `None` for another kind, or one that doesn't read.
+fn frame_count(b: &[u8]) -> Option<usize> {
+    match sniff(b)? {
+        "image/gif" => {
+            // the header and the screen descriptor, then its colour table
+            let packed = *b.get(10)?;
+            let mut i = 13 + if packed & 0x80 != 0 { 3 << ((packed & 7) + 1) } else { 0 };
+            // a run of sub-blocks, each its length then its bytes, up to an empty one
+            let skip = |mut i: usize| -> Option<usize> {
+                loop {
+                    let n = *b.get(i)? as usize;
+                    i += 1 + n;
+                    if n == 0 {
+                        return Some(i);
+                    }
+                }
+            };
+            let mut n = 0;
+            loop {
+                match *b.get(i)? {
+                    0x21 => i = skip(i + 2)?,
+                    0x2C => {
+                        n += 1;
+                        let packed = *b.get(i + 9)?;
+                        i += 10 + if packed & 0x80 != 0 { 3 << ((packed & 7) + 1) } else { 0 };
+                        // (the LZW code size, then the data)
+                        i = skip(i + 1)?;
+                    }
+                    0x3B => return Some(n),
+                    _ => return (n > 0).then_some(n),
+                }
+            }
+        }
+        "image/webp" => {
+            let (mut i, mut n) = (12usize, 0);
+            while i + 8 <= b.len() {
+                let len = u32::from_le_bytes(b[i + 4..i + 8].try_into().ok()?) as usize;
+                n += usize::from(&b[i..i + 4] == b"ANMF");
+                i += 8 + len + (len & 1);
+            }
+            (n > 0).then_some(n)
+        }
+        _ => None,
+    }
+}
+
+/// The side [`keep_within`] likely scales `n` frames of `w`×`h` to within `budget`: smaller
+/// by quarters down to a third, as it does (without its halving of fast ones first, so at
+/// most as large as it).
+fn likely_side(n: usize, w: u32, h: u32, budget: usize) -> u32 {
+    let side = w.max(h).max(1);
+    let floor = (side / 3).max(96.min(side));
+    let bytes = |s: u32| {
+        let k = f64::from(s) / f64::from(side);
+        let (fw, fh) = ((f64::from(w) * k).round().max(1.0), (f64::from(h) * k).round().max(1.0));
+        n as f64 * fw * fh * 4.0
+    };
+    let mut s = side;
+    while bytes(s) > budget as f64 {
+        let smaller = s * 3 / 4;
+        if smaller < floor || smaller == 0 {
+            break;
+        }
+        s = smaller;
+    }
+    s
 }
 
 /// A GIF's, WebP's or JPEG XL's frames, if it moves.
@@ -536,6 +617,25 @@ mod tests {
         in_steps(&png(4, 4), 4096, true, |p, a, more| got.push((p.is_some(), a.is_some(), more))).unwrap();
         assert_eq!(got, vec![(true, false, false)]);
         assert!(in_steps(b"nope", 4096, true, |_, _, _| panic!()).is_err());
+        assert_eq!(frame_count(&out), Some(6));
+        assert_eq!(frame_count(&png(4, 4)), None);
+        // a long one: its still comes with a copy at its frames' size, which they then have
+        let long = {
+            let mut out = Vec::new();
+            let mut enc = GifEncoder::new(&mut out);
+            for k in 0..40u8 {
+                let img = image::RgbaImage::from_fn(400, 200, |x, _| image::Rgba([k * 6, x as u8, 0, 255]));
+                enc.encode_frame(image::Frame::from_parts(img, 0, 0, image::Delay::from_numer_denom_ms(80, 1))).unwrap();
+            }
+            drop(enc);
+            out
+        };
+        assert_eq!(frame_count(&long), Some(40));
+        let side = likely_side(40, 400, 200, 4 << 20);
+        assert!(side < 400 && side >= 133, "{side}");
+        let a = decode_animation_within(&long, 400, 4 << 20).unwrap();
+        assert!(a.frames[0].width >= side, "{} {side}", a.frames[0].width);
+        assert_eq!(likely_side(6, 40, 20, ANIMATION_BUDGET), 40);
     }
 
     /// Files named in ZEUX_ANIM (comma-separated): how long they take and what they become.

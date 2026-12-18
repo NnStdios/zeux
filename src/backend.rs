@@ -193,7 +193,7 @@ fn refill(v: &mut [Message], pics: &Pics) {
     for m in v.iter_mut() {
         if m.has_image && !m.image_ready {
             if let Some(img) = pics.thumbs.get(m.id.as_str()) {
-                m.image = img.clone();
+                m.image = pics.lows.get(m.id.as_str()).unwrap_or(img).clone();
                 m.image_ready = true;
                 m.frames_loading = pics.coming(m.id.as_str());
                 if let Some((f, ms)) = pics.anims.get(m.id.as_str()) {
@@ -233,6 +233,9 @@ struct Pics {
     sharp: HashSet<String>,
     /// moving ones whose still is here and whose frames are still being decoded
     stepping: HashSet<String>,
+    /// those of them whose frames will be smaller than the still: the still at their size,
+    /// shown until they come (a sharp still doesn't turn soft as they start)
+    lows: HashMap<String, Image>,
     /// moving ones whose sharp frames (the viewer's) are being fetched for the chat
     sharpening: HashSet<String>,
     /// still pictures the viewer had whole, the latest last: opened again, nothing is fetched
@@ -537,6 +540,7 @@ impl Pics {
                 self.bytes = self.bytes.saturating_sub(b);
                 self.asked.remove(&old);
                 self.sharp.remove(&old);
+                self.lows.remove(&old);
             }
         }
     }
@@ -2186,6 +2190,12 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
     }
     // a moving one's frames, after its still
     if picture.is_none() && with_net(|n| n.pics.stepping.remove(event)).unwrap_or(false) {
+        // the sharp still again under them (and in their place if they didn't come)
+        let still = with_net(|n| {
+            n.pics.lows.remove(event);
+            n.pics.thumbs.get(event).cloned()
+        })
+        .flatten();
         let anim = animation.map(|a| {
             let (ms, frames) = anim_frames(&a);
             (model(frames), ms as i32)
@@ -2215,6 +2225,9 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         for &i in &shown {
             if let Some(mut m) = app.messages.row_data(i) {
                 m.frames_loading = coming;
+                if let Some(im) = &still {
+                    m.image = im.clone();
+                }
                 if let Some((f, ms)) = &anim {
                     m.frames = f.clone();
                     m.frame_ms = *ms;
@@ -2228,6 +2241,14 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         with_net(|n| n.pics.stepping.insert(event.to_string()));
     }
     let img = picture.as_ref().map(to_image);
+    // with `more`, one frame is no animation: the still at its frames' size, until they come
+    let (low, animation) = match animation {
+        Some(a) if more && a.frames.len() == 1 => (a.frames.into_iter().next().map(|p| to_image(&p)), None),
+        a => (None, a),
+    };
+    if let Some(l) = low.as_ref().filter(|_| img.is_some()) {
+        with_net(|n| n.pics.lows.insert(event.to_string(), l.clone()));
+    }
     let anim = animation.map(|a| {
         let (ms, frames) = anim_frames(&a);
         (model(frames), ms as i32)
@@ -2250,7 +2271,7 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         }
         match &img {
             Some(im) => {
-                m.image = im.clone();
+                m.image = low.as_ref().unwrap_or(im).clone();
                 m.image_ready = true;
                 m.frames_loading = more;
                 if no_size {
@@ -2316,7 +2337,7 @@ pub fn fill_pictures(v: &mut [Message]) {
     with_net(|n| {
         for m in v.iter_mut().filter(|m| m.has_image && !m.image_ready && !m.media_kind.is_empty()) {
             if let Some(i) = n.pics.thumbs.get(m.id.as_str()) {
-                m.image = i.clone();
+                m.image = n.pics.lows.get(m.id.as_str()).unwrap_or(i).clone();
                 m.image_ready = true;
                 m.frames_loading = n.pics.coming(m.id.as_str());
             }
