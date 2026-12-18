@@ -32,18 +32,19 @@ component KbRing inherits Rectangle {
 // The profile chip: who you are now; a click opens the profiles.
 component ProfileChip inherits Rectangle {
     in property <bool> kb;
-    // in an island: a part of it, like the buttons beside it (no edge, no fill of its own)
+    // as an island it is the whole island, as the search is (no edge, no fill of its own; the
+    // keyboard's ring is the island's)
     in property <bool> island;
     width: pl.preferred-width;
-    height: 30px;
-    border-radius: 15px;
+    height: root.island ? AppState.top-h : 30px;
+    border-radius: root.island ? Theme.corner-eq(Theme.r-lg) : 15px;
     background: pta.has-hover || AppState.show-profile-menu ? Theme.hover-strong : (root.island ? transparent : Theme.hover);
     animate background { duration: Theme.anim; easing: Motion.ease; }
     border-width: root.island ? 0px : 1px;
     border-color: Theme.glass-border;
     pl := HorizontalLayout {
-        padding-left: 4px;
-        padding-right: 10px;
+        padding-left: root.island ? 8px : 4px;
+        padding-right: root.island ? 12px : 10px;
         spacing: 7px;
         Avatar {
             size: 22px;
@@ -71,7 +72,7 @@ component ProfileChip inherits Rectangle {
         // the title bar's cursor on what was clicked (the click selects the bar)
         clicked => { AppState.top-cursor = 0; AppState.show-profile-menu = !AppState.show-profile-menu; }
     }
-    if root.kb: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 18px; }
+    if root.kb && !root.island: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 18px; }
 }
 
 // The global search (the quick switcher). As an island it is the whole island, so it has no
@@ -109,7 +110,6 @@ component SearchPill inherits Rectangle {
         clicked => { AppState.top-cursor = 1; AppState.show-switcher = true; AppState.switcher-query(""); }
     }
     if root.kb && !root.island: KbRing { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px; border-radius: 12px; }
-    if root.kb && root.island: KbRing { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-radius: max(0px, Theme.corner-eq(Theme.r-lg) - 3px); }
 }
 
 // Home's inbox and Settings, then the window's own buttons (unless the system draws them)
@@ -211,6 +211,7 @@ export component TitleBar inherits Rectangle {
         width: root.left-w;
         height: root.h;
         shade: false;
+        edged: false;
     }
     // Notifications while Zeux is in front (AppState.notice-on): the search island grows
     // into them for a moment, over what is under it, and back. The newest on top, larger;
@@ -236,6 +237,7 @@ export component TitleBar inherits Rectangle {
         animate x, y, width, height { duration: 420ms; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
         lift: root.mid-lifted;
         shade: root.mid-lifted;
+        edged: false;
         visible: AppState.top-island && root.mid-w > 0;
         SearchPill {
             island: true;
@@ -368,6 +370,7 @@ export component TitleBar inherits Rectangle {
         width: root.right-w;
         height: root.h;
         shade: false;
+        edged: false;
         Rectangle {
             clip: true;
             border-radius: Theme.corner-eq(Theme.r-lg);
@@ -380,16 +383,8 @@ export component TitleBar inherits Rectangle {
         y: root.m;
         height: root.h;
         visible: AppState.top-island;
-        padding-left: 12px;
-        padding-right: 2px;
-        spacing: 10px;
-        Image {
-            source: Icons.logo;
-            width: 22px;
-            height: 22px;
-            y: (parent.height - self.height) / 2;
-        }
-        ProfileChip { island: true; kb: root.kb && AppState.top-cursor == 0; y: (parent.height - self.height) / 2; }
+        // (no logo: it is Home's, just under it)
+        ProfileChip { island: true; kb: root.kb && AppState.top-cursor == 0; }
     }
     rrow := TopActions { island: true; visible: false; height: root.h; }
     // the keyboard on the title bar: it is outlined as the islands are (as islands: each)
@@ -399,8 +394,8 @@ export component TitleBar inherits Rectangle {
         width: root.width - 8px;
         height: root.height - 6px;
     }
-    if root.kb && AppState.top-island: IslandRing { x: root.m; y: root.m; width: root.left-w; height: root.h; }
-    if root.kb && AppState.top-island && root.mid-w > 0: IslandRing { x: mid.x; y: mid.y; width: mid.width; height: mid.height; }
+    if root.kb && AppState.top-island: IslandRing { x: root.m; y: root.m; width: root.left-w; height: root.h; selected: AppState.top-cursor == 0; }
+    if root.kb && AppState.top-island && root.mid-w > 0: IslandRing { x: mid.x; y: mid.y; width: mid.width; height: mid.height; selected: AppState.top-cursor == 1; }
     if root.kb && AppState.top-island: IslandRing { x: root.right-x; y: root.m; width: root.right-w; height: root.h; }
 }
 

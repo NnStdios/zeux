@@ -140,6 +140,9 @@ export component Glass inherits Rectangle {
     // an island over other islands for a moment (the title bar's notification): under it the
     // window background, as under any island, not what it covers
     in property <bool> lift;
+    // its edge line (the title bar's islands have none: the glass alone)
+    in property <bool> edged: true;
+    property <length> line: root.edged ? Theme.border-w : 0px;
     property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
     // xray on a see-through window where the renderer cuts holes: it clears what is under it
     // (the live app) and draws the window background there itself
@@ -171,7 +174,7 @@ export component Glass inherits Rectangle {
     background: root.round ? root.body : transparent;
     // a layered panel draws its edge over its fill (below), so the line lies on the same tint
     // as an island's does, not on whatever is behind the window
-    border-width: root.round && !root.layered ? Theme.border-w : 0px;
+    border-width: root.round && !root.layered ? root.line : 0px;
     border-color: root.edge;
     border-radius: root.r-clip;
     // out of the snapshot the app keeps of itself: see-through, not hidden (a hidden panel
@@ -235,7 +238,7 @@ export component Glass inherits Rectangle {
         }
         if root.round: Rectangle { background: root.face; }
     }
-    if root.layered && root.round: Rectangle {
+    if root.layered && root.round && root.edged: Rectangle {
         border-radius: root.r-clip;
         border-width: Theme.border-w;
         border-color: root.edge;
@@ -250,8 +253,8 @@ export component Glass inherits Rectangle {
         // the coordinates as they are: a fitted path is shrunk and moved to make room for its stroke
         fit: preserve;
         fill: root.face;
-        stroke: Theme.border-w > 0 ? root.edge : transparent;
-        stroke-width: Theme.border-w;
+        stroke: root.line > 0 ? root.edge : transparent;
+        stroke-width: root.line;
         commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, Theme.border-w / 2px);
     }
     Rectangle {
@@ -266,7 +269,7 @@ export component Glass inherits Rectangle {
     if elevated ? Theme.inner-shadow-popups : Theme.inner-shadow-islands: Shade {
         inner: true;
         r: root.r-clip;
-        inset: Theme.border-w;
+        inset: root.line;
     }
 }
 
@@ -327,11 +330,16 @@ export component SelectFlash inherits Rectangle {
 // on the island's edge, not inside it.
 export component IslandRing inherits Rectangle {
     in property <length> radius: Theme.r-lg;
-    in property <color> tone: Theme.accent.with-alpha(0.55);
+    // the keyboard is on the island itself (it is one thing, like the title bar's profile or
+    // search): the keyboard's ring, as strong as any, in the island's shape
+    in property <bool> selected;
+    in property <color> tone: root.selected ? Theme.accent : Theme.accent.with-alpha(0.55);
+    property <length> line: root.selected ? max(2px, Theme.ring-line) : Theme.ring-line;
     property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
     border-radius: root.round ? Theme.corner-eq(root.radius) : 0px;
-    border-width: root.round ? Theme.ring-line : 0px;
+    border-width: root.round ? root.line : 0px;
     border-color: root.tone;
+    if root.selected && root.round: SelectFlash { on: true; border-radius: root.border-radius; }
     if !root.round: Path {
         width: root.width;
         height: root.height;
@@ -342,8 +350,8 @@ export component IslandRing inherits Rectangle {
         fit: preserve;
         fill: transparent;
         stroke: root.tone;
-        stroke-width: Theme.ring-line;
-        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, Theme.ring-line / 2px);
+        stroke-width: root.line;
+        commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, root.line / 2px);
     }
 }
 
