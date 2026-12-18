@@ -147,8 +147,9 @@ fn pending_row(f: &PendingUpload) -> PendingFile {
     }
 }
 
-/// How much the timeline's pictures may take (decoded, in RAM) before the oldest go.
-const PIC_BUDGET: usize = 96 << 20;
+/// How much the timeline's pictures may take (decoded, in RAM) before the oldest go (a
+/// moving one opened in the viewer keeps its sharper frames, up to 96 MB: see `sharpen`).
+const PIC_BUDGET: usize = 256 << 20;
 /// Link previews and cloud cards kept (each may hold a picture); the oldest go first.
 const LINKS_KEPT: usize = 160;
 /// Blurhash stand-ins kept (32 px each, quick to make again).
@@ -225,6 +226,8 @@ struct Pics {
     names: HashMap<String, (String, String)>,
     /// the event whose whole picture the viewer waits for
     viewer: Option<String>,
+    /// moving ones whose frames are the viewer's (sharper): opened again, nothing is fetched
+    sharp: HashSet<String>,
     /// link previews by URL (`None`: the page has none)
     previews: HashMap<String, Option<Preview>>,
     asked_links: HashSet<String>,
@@ -454,11 +457,26 @@ impl Pics {
         }
     }
 
+    /// A moving picture's frames from the viewer replace the timeline's: it plays sharp in
+    /// the chat too, and opens again at once. Seen now: the last to go.
+    fn sharpen(&mut self, id: &str, frames: ModelRc<Image>, ms: i32) {
+        if !self.thumbs.contains_key(id) {
+            return;
+        }
+        if let Some((f, _)) = self.anims.remove(id) {
+            self.bytes = self.bytes.saturating_sub(f.iter().map(|i| px(&i)).sum::<usize>());
+        }
+        self.bytes += frames.iter().map(|i| px(&i)).sum::<usize>();
+        self.anims.insert(id.to_string(), (frames, ms));
+        self.sharp.insert(id.to_string());
+        if let Some(at) = self.order.iter().position(|o| o == id) {
+            self.order.remove(at);
+            self.order.push_back(id.to_string());
+        }
+        self.trim();
+    }
+
     fn keep(&mut self, id: &str, img: Image, anim: Option<(ModelRc<Image>, i32)>) {
-        let px = |i: &Image| {
-            let s = i.size();
-            (s.width * s.height * 4) as usize
-        };
         let mut bytes = px(&img);
         if let Some((f, _)) = &anim {
             bytes += f.iter().map(|i| px(&i)).sum::<usize>();
@@ -470,6 +488,11 @@ impl Pics {
         if let Some(a) = anim {
             self.anims.insert(id.to_string(), a);
         }
+        self.trim();
+    }
+
+    /// Over the budget: the oldest go (asked for again if they show up again).
+    fn trim(&mut self) {
         while self.bytes > PIC_BUDGET && self.order.len() > 1 {
             let Some(old) = self.order.pop_front() else { break };
             if let Some(i) = self.thumbs.remove(&old) {
@@ -478,11 +501,17 @@ impl Pics {
                     b += f.iter().map(|i| px(&i)).sum::<usize>();
                 }
                 self.bytes = self.bytes.saturating_sub(b);
-                // asked again if it shows up again
                 self.asked.remove(&old);
+                self.sharp.remove(&old);
             }
         }
     }
+}
+
+/// What a decoded picture takes in RAM.
+fn px(i: &Image) -> usize {
+    let s = i.size();
+    (s.width * s.height * 4) as usize
 }
 
 // ------------------------------------------------------------------ avatars
@@ -2018,17 +2047,31 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
     let s = st(ui);
     if full {
         let waiting = with_net(|n| n.pics.viewer.as_deref() == Some(event)).unwrap_or(false);
+        // a moving one's own frames (sharper than the timeline's): the timeline keeps them
+        // too, so it plays sharp there and opens again at once
+        let sharp = animation.as_ref().map(|a| {
+            let (ms, frames) = anim_frames(a);
+            let (f, ms) = (model(frames), ms as i32);
+            with_net(|n| n.pics.sharpen(event, f.clone(), ms));
+            for i in 0..app.messages.row_count() {
+                if let Some(mut m) = app.messages.row_data(i).filter(|m| m.id.as_str() == event) {
+                    m.frames = f.clone();
+                    m.frame_ms = ms;
+                    app.messages.set_row_data(i, m);
+                }
+            }
+            (f, ms)
+        });
         if waiting && s.get_show_image() {
-            // the still first, then a moving one's own frames (sharper than the timeline's)
+            // the still first, then the frames
             if let Some(p) = &picture {
                 s.set_viewer_image(to_image(p));
                 s.set_viewer_w(p.width as i32);
                 s.set_viewer_h(p.height as i32);
             }
-            if let Some(a) = &animation {
-                let (ms, frames) = anim_frames(a);
-                s.set_viewer_frames(model(frames));
-                s.set_viewer_frame_ms(ms as i32);
+            if let Some((f, ms)) = sharp {
+                s.set_viewer_frames(f);
+                s.set_viewer_frame_ms(ms);
             }
             if picture.is_none() && animation.is_none() && !error.is_empty() {
                 toast(ui, &format!("Couldn't load the full image: {error}"));
@@ -2112,6 +2155,14 @@ pub fn open_image(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some((account, room)) = open_key(app) else { return };
     let Some(m) = app.messages.row_data(mi) else { return };
     if m.media_kind.is_empty() {
+        return;
+    }
+    // a moving one opened before plays its sharp frames already (the timeline's now)
+    if with_net(|n| n.pics.sharp.contains(m.id.as_str())).unwrap_or(false) {
+        with_net(|n| {
+            n.pics.viewer = None;
+            n.viewer_avatar = None;
+        });
         return;
     }
     st(ui).set_viewer_loading(true);

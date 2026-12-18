@@ -67,7 +67,8 @@ export component AppWindow inherits Window {
     changed pane-now => { self.freshen(); }
     changed chat-now => { self.freshen(); }
     changed server-now => { self.freshen(); }
-    // the viewer closed: its moving picture's frames (up to 24 MB) aren't kept
+    // the viewer closed: it lets go of its moving picture's frames (up to 96 MB; a chat's
+    // stay with the timeline, within its budget)
     property <bool> viewing: AppState.show-image;
     changed viewing => { if (!self.viewing) { AppState.viewer-frames = []; AppState.viewer-loading = false; } }
     fresh-end := Timer {

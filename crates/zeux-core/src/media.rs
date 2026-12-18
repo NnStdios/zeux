@@ -281,8 +281,9 @@ fn shrink(p: Picture, side: u32) -> Picture {
     }
 }
 
-/// How much one animation's frames may take, decoded.
-const ANIMATION_BUDGET: usize = 24 << 20;
+/// How much one animation's frames may take, decoded (a 512 px, 60 fps profile picture of 300
+/// frames: 315 px at 30 fps).
+const ANIMATION_BUDGET: usize = 64 << 20;
 /// The one in the picture viewer: a single animation on screen, and its memory goes when
 /// the viewer closes.
 pub const VIEWER_BUDGET: usize = 96 << 20;
