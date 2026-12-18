@@ -1609,8 +1609,17 @@ async fn session(
                             continue;
                         };
                         tokio::task::spawn_blocking(move || {
-                            let side = if full { 4096 } else { max_side };
-                            let anim = if full { None } else { media::decode_animation(&bytes, side) };
+                            if full {
+                                // the still, then its own sharper frames when it moves
+                                let (ev2, id2, event2) = (ev.clone(), id.clone(), event.clone());
+                                let send = move |picture, animation| ev2.send(Event::Media { account: id2.clone(), event: event2.clone(), full, picture, animation, error: String::new() });
+                                if let Err(error) = media::for_viewer(&bytes, send) {
+                                    ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error });
+                                }
+                                return;
+                            }
+                            let anim = media::decode_animation(&bytes, max_side);
+                            let side = max_side;
                             let (picture, animation, error) = match anim {
                                 Some(a) => (Some(a.frames[0].clone()), Some(a), String::new()),
                                 None => match media::decode(&bytes, side) {

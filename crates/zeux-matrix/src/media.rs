@@ -282,23 +282,17 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
     }
 }
 
-/// The attachment's picture, scaled to `max_side` (the timeline) or whole (the viewer), and
-/// for the timeline its frames if it is animated. `Ok(None)`: it has none (a video without a
-/// poster).
-pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) -> Result<Option<(Picture, Option<zm::Animation>)>, String> {
+/// The attachment's picture, scaled to `max_side`, for the timeline, and its frames if it is
+/// animated. `Ok(None)`: it has none (a video without a poster).
+pub async fn picture(client: &Client, c: &Content, max_side: u32) -> Result<Option<(Picture, Option<zm::Animation>)>, String> {
     let mut last = String::new();
-    for req in picture_requests(c, full, max_side) {
-        // the timeline's pictures stay in the SDK's media cache; the viewer's big ones don't
-        let cache = !full;
-        match client.media().get_media_content(&req, cache).await {
+    for req in picture_requests(c, false, max_side) {
+        // the timeline's pictures stay in the SDK's media cache
+        match client.media().get_media_content(&req, true).await {
             Ok(bytes) => {
-                let side = if full { 4096 } else { max_side };
-                let r = tokio::task::spawn_blocking(move || {
-                    let anim = if full { None } else { zm::decode_animation(&bytes, side) };
-                    match anim {
-                        Some(a) => Ok((a.frames[0].clone(), Some(a))),
-                        None => zm::decode(&bytes, side).map(|p| (p, None)),
-                    }
+                let r = tokio::task::spawn_blocking(move || match zm::decode_animation(&bytes, max_side) {
+                    Some(a) => Ok((a.frames[0].clone(), Some(a))),
+                    None => zm::decode(&bytes, max_side).map(|p| (p, None)),
                 })
                 .await;
                 match r {
@@ -311,6 +305,34 @@ pub async fn picture(client: &Client, c: &Content, full: bool, max_side: u32) ->
         }
     }
     if last.is_empty() { Ok(None) } else { Err(last) }
+}
+
+/// The attachment whole, for the viewer: `send` gets its still, then its frames when it moves
+/// ([`zm::for_viewer`]). `Ok(false)`: it has no picture (a video without a poster).
+pub async fn whole<F: FnMut(Option<Picture>, Option<zm::Animation>) + Send + 'static>(client: &Client, c: &Content, mut send: F) -> Result<bool, String> {
+    let mut last = String::new();
+    for req in picture_requests(c, true, 4096) {
+        // the viewer's big ones stay out of the SDK's media cache
+        match client.media().get_media_content(&req, false).await {
+            Ok(bytes) => {
+                let r = tokio::task::spawn_blocking(move || {
+                    let r = zm::for_viewer(&bytes, &mut send);
+                    (r, send)
+                })
+                .await;
+                match r {
+                    Ok((Ok(()), _)) => return Ok(true),
+                    Ok((Err(e), s)) => {
+                        last = format!("can't show it: {e}");
+                        send = s;
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    if last.is_empty() { Ok(false) } else { Err(last) }
 }
 
 /// A profile picture or room icon, small: the server's square thumbnail, else the file.

@@ -1093,6 +1093,9 @@ export global AppState {
     // a moving picture's frames (the timeline's, or a profile picture's), over viewer-image
     in-out property <[image]> viewer-frames;
     in-out property <int> viewer-frame-ms;
+    // the whole picture, or a moving one's sharper frames, still on the way (a small spinner
+    // by the close button; what shows meanwhile is the smaller one)
+    in-out property <bool> viewer-loading;
     in-out property <string> viewer-title;
     // the size the picture is shown at (0: the image's own): the whole one's, known before it
     // comes, so the timeline's small one is stretched to it and doesn't grow when it lands

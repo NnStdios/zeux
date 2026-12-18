@@ -710,6 +710,21 @@ impl Online {
                 tokio::spawn(async move {
                     let _turn = sem.acquire().await;
                     let side = if full { 4096 } else { max_side.max(64) };
+                    if full {
+                        // the still, then its own sharper frames when it moves
+                        let error = match cdn::get(&client, &p, &url).await {
+                            Ok(bytes) => {
+                                let (ev, id, event) = (ev.clone(), id.clone(), event.clone());
+                                let send = move |picture, animation| ev.send(Event::Media { account: id.clone(), event: event.clone(), full, picture, animation, error: String::new() });
+                                tokio::task::spawn_blocking(move || zeux_core::media::for_viewer(&bytes, send).err()).await.unwrap_or_else(|_| Some("couldn't decode".into()))
+                            }
+                            Err(e) => Some(e),
+                        };
+                        if let Some(error) = error {
+                            ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error });
+                        }
+                        return;
+                    }
                     let (picture, animation, error) = match cdn::get(&client, &p, &url).await {
                         Ok(bytes) => tokio::task::spawn_blocking(move || {
                             let anim = zeux_core::media::decode_animation(&bytes, side).filter(|a| a.frames.len() > 1);

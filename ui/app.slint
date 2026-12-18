@@ -69,7 +69,7 @@ export component AppWindow inherits Window {
     changed server-now => { self.freshen(); }
     // the viewer closed: its moving picture's frames (up to 24 MB) aren't kept
     property <bool> viewing: AppState.show-image;
-    changed viewing => { if (!self.viewing) { AppState.viewer-frames = []; } }
+    changed viewing => { if (!self.viewing) { AppState.viewer-frames = []; AppState.viewer-loading = false; } }
     fresh-end := Timer {
         interval: 150ms;
         running: false;

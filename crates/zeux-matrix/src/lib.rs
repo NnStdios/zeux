@@ -847,7 +847,17 @@ impl Account {
                 let (client, ev, id, sem) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.fetches.clone());
                 tokio::spawn(async move {
                     let _turn = sem.acquire().await;
-                    let r = media::picture(&client, &c, full, max_side).await;
+                    if full {
+                        let (ev2, id2, event2) = (ev.clone(), id.clone(), event.clone());
+                        let send = move |picture, animation| ev2.send(Event::Media { account: id2.clone(), event: event2.clone(), full, picture, animation, error: String::new() });
+                        match media::whole(&client, &c, send).await {
+                            Ok(true) => {}
+                            Ok(false) => ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error: String::new() }),
+                            Err(e) => ev.send(Event::Media { account: id, event, full, picture: None, animation: None, error: short_err(&e) }),
+                        }
+                        return;
+                    }
+                    let r = media::picture(&client, &c, max_side).await;
                     let (picture, animation, error) = match r {
                         Ok(Some((p, a))) => (Some(p), a, String::new()),
                         Ok(None) => (None, None, String::new()),

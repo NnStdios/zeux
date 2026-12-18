@@ -318,6 +318,21 @@ pub fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Op
     })
 }
 
+/// A file whole, for the picture viewer: `send` gets its still first (shown at once), then,
+/// when it moves, its own frames within [`VIEWER_BUDGET`] (no picture with them; `None` if
+/// they couldn't be had), sharper than the timeline's, which play meanwhile. `Err`: the
+/// still couldn't be decoded, and nothing was sent.
+pub fn for_viewer(bytes: &[u8], mut send: impl FnMut(Option<Picture>, Option<Animation>)) -> Result<(), String> {
+    let still = decode(bytes, 4096)?;
+    // the frames at the still's size at most (a bigger side would only shrink them in name)
+    let side = still.width.max(still.height);
+    send(Some(still), None);
+    if is_animated(bytes) {
+        send(None, decode_animation_within(bytes, side, VIEWER_BUDGET).filter(|a| a.frames.len() > 1));
+    }
+    Ok(())
+}
+
 /// A GIF's, WebP's or JPEG XL's frames, if it moves.
 fn frames_of(bytes: &[u8]) -> Option<Box<dyn Iterator<Item = image::ImageResult<image::Frame>> + '_>> {
     use image::AnimationDecoder;
@@ -506,6 +521,14 @@ mod tests {
         assert_eq!(a.ticks(), (80, vec![0, 1, 2, 3, 4, 5]));
         assert!(decode_animation(&png(4, 4), 20).is_none());
         assert!(is_animated(&out));
+        // the viewer: the still, then frames at its own size
+        let mut got = vec![];
+        for_viewer(&out, |p, a| got.push((p.map(|p| p.width), a.map(|a| (a.frames.len(), a.frames[0].width))))).unwrap();
+        assert_eq!(got, vec![(Some(40), None), (None, Some((6, 40)))]);
+        let mut got = vec![];
+        for_viewer(&png(4, 4), |p, a| got.push((p.is_some(), a.is_some()))).unwrap();
+        assert_eq!(got, vec![(true, false)]);
+        assert!(for_viewer(b"nope", |_, _| panic!()).is_err());
     }
 
     /// Files named in ZEUX_ANIM (comma-separated): how long they take and what they become.
@@ -513,11 +536,17 @@ mod tests {
     fn real_animations() {
         for path in std::env::var("ZEUX_ANIM").unwrap_or_default().split(',').filter(|p| !p.is_empty()) {
             let bytes = std::fs::read(path).unwrap();
-            for (side, budget) in [(128, ANIMATION_BUDGET), (512, VIEWER_BUDGET)] {
+            for (side, budget) in [(128, ANIMATION_BUDGET), (560, ANIMATION_BUDGET), (512, VIEWER_BUDGET)] {
                 let t = std::time::Instant::now();
                 let a = decode_animation_within(&bytes, side, budget).unwrap();
                 let fps = 1000 * a.delays.len() as u64 / u64::from(a.delays.iter().sum::<u32>());
                 eprintln!("{path} {side}: {} frames of {} px, {fps} fps, {:?}", a.frames.len(), a.frames[0].width, t.elapsed());
+                // ZEUX_ANIM_DUMP: a folder for each one's first frame, to compare by eye
+                if let Ok(dir) = std::env::var("ZEUX_ANIM_DUMP") {
+                    let f = &a.frames[0];
+                    let name = format!("{dir}/{}-{side}.png", path.replace('/', "_"));
+                    image::RgbaImage::from_raw(f.width, f.height, f.rgba.to_vec()).unwrap().save(name).unwrap();
+                }
             }
         }
     }

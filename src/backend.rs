@@ -1195,6 +1195,10 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if then == AfterSave::Play && path.is_empty() {
                     st(ui).set_media_fetching("".into());
                 }
+                // a profile picture that couldn't be fetched: nothing more comes for the viewer
+                if then == AfterSave::Toast && with_net(|n| n.avatar_after.remove(&path)).flatten().is_some_and(|w| w.0 == "view") {
+                    st(ui).set_viewer_loading(false);
+                }
                 match then {
                     AfterSave::Copy => copy_file(ui, &path),
                     AfterSave::View => avatar_fetched(ui, &path),
@@ -2015,14 +2019,23 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
     if full {
         let waiting = with_net(|n| n.pics.viewer.as_deref() == Some(event)).unwrap_or(false);
         if waiting && s.get_show_image() {
-            match &picture {
-                Some(p) => {
-                    s.set_viewer_image(to_image(p));
-                    s.set_viewer_w(p.width as i32);
-                    s.set_viewer_h(p.height as i32);
-                }
-                None if !error.is_empty() => toast(ui, &format!("Couldn't load the full image: {error}")),
-                None => {}
+            // the still first, then a moving one's own frames (sharper than the timeline's)
+            if let Some(p) = &picture {
+                s.set_viewer_image(to_image(p));
+                s.set_viewer_w(p.width as i32);
+                s.set_viewer_h(p.height as i32);
+            }
+            if let Some(a) = &animation {
+                let (ms, frames) = anim_frames(a);
+                s.set_viewer_frames(model(frames));
+                s.set_viewer_frame_ms(ms as i32);
+            }
+            if picture.is_none() && animation.is_none() && !error.is_empty() {
+                toast(ui, &format!("Couldn't load the full image: {error}"));
+            }
+            // done: the frames came (or none will), or it's a still
+            if animation.is_some() || picture.is_none() || s.get_viewer_frames().row_count() <= 1 {
+                s.set_viewer_loading(false);
             }
         }
         return;
@@ -2101,7 +2114,7 @@ pub fn open_image(app: &mut App, ui: &AppWindow, mi: usize) {
     if m.media_kind.is_empty() {
         return;
     }
-    let _ = ui;
+    st(ui).set_viewer_loading(true);
     with_net(|n| {
         n.pics.viewer = Some(m.id.to_string());
         n.viewer_avatar = None;
@@ -2235,6 +2248,7 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
         s.set_viewer_w(0);
         s.set_viewer_h(0);
         s.set_viewer_has_link(false);
+        s.set_viewer_loading(true);
         s.set_show_image(true);
         with_net(|n| {
             n.pics.viewer = None;
@@ -2264,28 +2278,38 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
             // decoded off the UI thread (a moving one takes a moment): the small one shows
             // and plays meanwhile
             std::thread::spawn(move || {
-                let still = core::media::decode(&bytes, 4096);
-                // a moving one's frames, sharper than the small ones (a profile picture is
-                // seldom bigger than this; the frames' memory budget holds anyway)
-                let anim = core::media::decode_animation_within(&bytes, 512, core::media::VIEWER_BUDGET).filter(|a| a.frames.len() > 1);
-                let _ = slint::invoke_from_event_loop(move || {
-                    let ui = crate::ui();
-                    let s = st(&ui);
-                    // still the picture on screen
-                    let same = with_net(|n| n.viewer_avatar.as_ref().is_some_and(|v| v.1 == name)).unwrap_or(false);
-                    if !s.get_show_image() || !same {
-                        return;
-                    }
-                    match still {
-                        Ok(p) => s.set_viewer_image(to_image(&p)),
-                        Err(e) => toast(&ui, &format!("Couldn't show the picture: {e}")),
-                    }
-                    if let Some(a) = anim {
-                        let (ms, frames) = anim_frames(&a);
-                        s.set_viewer_frames(model(frames));
-                        s.set_viewer_frame_ms(ms as i32);
-                    }
-                });
+                let moving = core::media::is_animated(&bytes);
+                // the still at once, then a moving one's sharper frames
+                let show = move |still: Option<core::media::Picture>, anim: Option<core::media::Animation>, error: Option<String>| {
+                    let name = name.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let ui = crate::ui();
+                        let s = st(&ui);
+                        // still the picture on screen
+                        let same = with_net(|n| n.viewer_avatar.as_ref().is_some_and(|v| v.1 == name)).unwrap_or(false);
+                        if !s.get_show_image() || !same {
+                            return;
+                        }
+                        if let Some(p) = &still {
+                            s.set_viewer_image(to_image(p));
+                        }
+                        if let Some(a) = anim.filter(|a| a.frames.len() > 1) {
+                            let (ms, frames) = anim_frames(&a);
+                            s.set_viewer_frames(model(frames));
+                            s.set_viewer_frame_ms(ms as i32);
+                        }
+                        if let Some(e) = &error {
+                            toast(&ui, &format!("Couldn't show the picture: {e}"));
+                        }
+                        if still.is_none() || !moving {
+                            s.set_viewer_loading(false);
+                        }
+                    });
+                };
+                let shown = show.clone();
+                if let Err(e) = core::media::for_viewer(&bytes, move |p, a| shown(p, a, None)) {
+                    show(None, None, Some(e));
+                }
             });
         }
         "copy" => copy_file(ui, path),
