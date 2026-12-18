@@ -44,8 +44,11 @@ export component AppWindow inherits Window {
     // (AppState.pane-fresh, for a moment)
     property <string> pane-now: AppState.pane;
     property <int> chat-now: AppState.chat-tick;
-    // another server opened: its row in the same place as the last one's still flashes
-    property <string> server-now: AppState.active-workspace + "/" + AppState.active-server;
+    // another server opened: its row in the same place as the last one's still flashes. By
+    // its id, not its place in the rail: a folder opened or closed above it moves it, and
+    // that opens nothing.
+    property <string> server-now: AppState.active-workspace + "/"
+        + (AppState.active-server >= 0 && AppState.active-server < AppState.servers.length ? AppState.servers[AppState.active-server].id : "");
     function freshen() {
         AppState.pane-fresh = true;
         AppState.flash-at = animation-tick();
