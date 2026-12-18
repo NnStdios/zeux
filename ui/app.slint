@@ -585,8 +585,9 @@ export component AppWindow inherits Window {
             dismiss => { AppState.show-profile-menu = false; }
         }
         if AppState.show-profile-menu: ProfileMenu {
-            // under the profile chip
-            x: AppState.top-island ? 56px : 96px;
+            // under the profile chip (as an island: its right edge at the island's, so it opens
+            // away from the search and the notifications that grow out of it)
+            x: AppState.top-island ? max(10px, tb.left-x + tb.left-w - self.width) : 96px;
             y: AppState.top-island ? AppState.top-bar - 6px : AppState.top-bar - 2px;
         }
         if AppState.show-stream-picker: Scrim {
