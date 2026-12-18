@@ -138,86 +138,175 @@ fn short(t: &str, max: usize) -> String {
     }
 }
 
-/// What the title bar's island shows: the newest first, each with when its time is up.
+/// One chat in the title bar's island: what it is, and its newest messages (the latest last),
+/// each with when its time is up.
+struct Group {
+    account: String,
+    room: String,
+    title: String,
+    avatar: String,
+    name: String,
+    mention: bool,
+    lines: Vec<(String, std::time::Instant)>,
+}
+
+/// What the title bar's island shows: its chats, the latest first.
 #[derive(Default)]
 struct Island {
-    rows: Vec<(Note, std::time::Instant)>,
+    groups: Vec<Group>,
     /// it's closing (shrinking back into the search): a new one starts afresh
     closing: bool,
+    /// the pointer is on it: it stays
+    held: bool,
 }
 
 thread_local! {
     static ISLAND: std::cell::RefCell<Island> = std::cell::RefCell::new(Island::default());
+    /// when its time is up (Slint's Timer element restarts only when its interval changes,
+    /// not when it's turned off and on again: a new one just before the end went with it)
+    static CLOCK: slint::Timer = slint::Timer::default();
 }
 
 /// How long a notification takes to read: a moment plus a little per character, within the
 /// range set (Settings → Notifications).
-fn read_time(n: &Note, min_ms: u64, max_ms: u64) -> std::time::Duration {
-    let chars = (n.title.chars().count() + n.body.chars().count()) as u64;
-    std::time::Duration::from_millis((1200 + 45 * chars).clamp(min_ms, max_ms.max(min_ms)))
+fn read_time(text: &str, min_ms: u64, max_ms: u64) -> std::time::Duration {
+    let chars = text.chars().count() as u64;
+    std::time::Duration::from_millis((2000 + 60 * chars).clamp(min_ms, max_ms.max(min_ms)))
 }
 
-/// With Zeux in front: they show in the title bar's search island, the newest on top, as many
-/// as Settings says. It stays until the longest of those shown has had its time: a short one
-/// after a long one adds nothing, but has its own at least.
+fn range(s: &crate::AppState) -> (u64, u64) {
+    (s.get_notify_min_ms().max(0) as u64, s.get_notify_max_ms().max(0) as u64)
+}
+
+impl Island {
+    /// A new one: its chat goes on top with it (its messages before it kept, the newest
+    /// `per_chat`; only the latest without the text, whose lines only count), the chats past
+    /// `chats` go.
+    fn add(&mut self, n: Note, until: std::time::Instant, chats: usize, per_chat: usize) {
+        let at = self.groups.iter().position(|g| g.account == n.account && g.room == n.room);
+        let mut g = match at {
+            Some(i) => self.groups.remove(i),
+            None => Group {
+                account: n.account.clone(),
+                room: n.room.clone(),
+                title: String::new(),
+                avatar: String::new(),
+                name: String::new(),
+                mention: n.mention,
+                lines: Vec::new(),
+            },
+        };
+        // (a DM's title has its count: its messages are under it here)
+        g.title = if n.mention { n.title } else { n.name.clone() };
+        (g.avatar, g.name, g.mention) = (n.avatar, n.name, n.mention);
+        g.lines.push((n.body, until));
+        let keep = per_chat.max(1);
+        if g.lines.len() > keep {
+            g.lines.drain(..g.lines.len() - keep);
+        }
+        self.groups.insert(0, g);
+        self.groups.truncate(chats.max(1));
+    }
+
+    /// When the last of those it shows has had its time.
+    fn until(&self) -> Option<std::time::Instant> {
+        self.groups.iter().flat_map(|g| g.lines.iter().map(|l| l.1)).max()
+    }
+}
+
+/// With Zeux in front: they show in the title bar's search island, by chat, the latest on top,
+/// as many as Settings says. It stays until the longest of those shown has had its time: a
+/// short one after a long one adds nothing, but has its own at least.
 pub fn island(ui: &crate::AppWindow, notes: Vec<Note>) {
     if notes.is_empty() {
         return;
     }
     let s = crate::st(ui);
-    let (min, max) = (s.get_notify_min_ms().max(0) as u64, s.get_notify_max_ms().max(0) as u64);
-    let keep = s.get_notify_rows().clamp(1, 8) as usize;
+    let (min, max) = range(&s);
+    let chats = s.get_notify_rows().clamp(1, 8) as usize;
+    // without their text, a chat's messages say only how many: the latest is all of it
+    let per_chat = if s.get_notify_text() { s.get_notify_per_chat().clamp(1, 6) as usize } else { 1 };
     let now = std::time::Instant::now();
     ISLAND.with(|i| {
         let mut i = i.borrow_mut();
         if i.closing {
-            i.rows.clear();
+            i.groups.clear();
             i.closing = false;
         }
         for n in notes {
-            let t = now + read_time(&n, min, max);
-            i.rows.insert(0, (n, t));
+            let t = now + read_time(&format!("{}{}", n.title, n.body), min, max);
+            i.add(n, t, chats, per_chat);
         }
-        i.rows.truncate(keep);
     });
     put(ui);
 }
 
-/// The island as it stands: shown for as long as its longest still needs.
+/// The island as it stands: shown, and closing when its longest has had its time (not while
+/// the pointer holds it).
 fn put(ui: &crate::AppWindow) {
     let s = crate::st(ui);
-    let now = std::time::Instant::now();
-    let (rows, left) = ISLAND.with(|i| {
+    let (rows, until, held) = ISLAND.with(|i| {
         let i = i.borrow();
         let rows: Vec<crate::Notice> = i
-            .rows
+            .groups
             .iter()
-            .map(|(n, _)| crate::Notice {
-                title: n.title.clone().into(),
-                body: n.body.clone().into(),
-                avatar: crate::backend::avatar_key(&n.account, &n.avatar),
-                initials: crate::backend::initials(&n.name),
-                tone: crate::backend::person_color(&n.room),
-                square: n.mention,
+            .map(|g| crate::Notice {
+                title: g.title.clone().into(),
+                lines: std::rc::Rc::new(slint::VecModel::from(g.lines.iter().map(|l| slint::SharedString::from(l.0.as_str())).collect::<Vec<_>>())).into(),
+                avatar: crate::backend::avatar_key(&g.account, &g.avatar),
+                initials: crate::backend::initials(&g.name),
+                tone: crate::backend::person_color(&g.room),
+                square: g.mention,
             })
             .collect();
-        let left = i.rows.iter().map(|(_, t)| t.saturating_duration_since(now)).max().unwrap_or_default();
-        (rows, left)
+        (rows, i.until(), i.held)
     });
-    if rows.is_empty() {
+    let Some(until) = until else {
         away(ui);
         return;
-    }
+    };
     s.set_notices(std::rc::Rc::new(slint::VecModel::from(rows)).into());
-    // (at least the shortest more: one whose time ran out under the pointer)
-    s.set_notice_ms((left.as_millis() as i32).max(s.get_notify_min_ms()));
     s.set_notice_on(true);
-    s.set_notice_tick(s.get_notice_tick() + 1);
+    if held {
+        CLOCK.with(|c| c.stop());
+    } else {
+        let w = ui.as_weak();
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        CLOCK.with(|c| {
+            c.start(slint::TimerMode::SingleShot, left, move || {
+                if let Some(ui) = w.upgrade() {
+                    away(&ui);
+                }
+            })
+        });
+    }
+}
+
+/// The pointer is on the island (it holds it), or left it: then it stays at least the
+/// shortest time more.
+pub fn hover(ui: &crate::AppWindow, on: bool) {
+    let s = crate::st(ui);
+    let min = std::time::Duration::from_millis(range(&s).0);
+    let live = ISLAND.with(|i| {
+        let mut i = i.borrow_mut();
+        i.held = on;
+        if !on {
+            let at = std::time::Instant::now() + min;
+            for l in i.groups.iter_mut().flat_map(|g| g.lines.iter_mut()) {
+                l.1 = l.1.max(at);
+            }
+        }
+        !i.closing && !i.groups.is_empty()
+    });
+    if live && s.get_notice_on() {
+        put(ui);
+    }
 }
 
 /// Its time is up, or it was put away: it shrinks back into the search, and what it showed
 /// goes once it has.
 pub fn away(ui: &crate::AppWindow) {
+    CLOCK.with(|c| c.stop());
     let s = crate::st(ui);
     if !s.get_notice_on() {
         return;
@@ -231,7 +320,7 @@ pub fn away(ui: &crate::AppWindow) {
             let mut i = i.borrow_mut();
             let c = i.closing;
             if c {
-                i.rows.clear();
+                i.groups.clear();
                 i.closing = false;
             }
             c
@@ -242,10 +331,10 @@ pub fn away(ui: &crate::AppWindow) {
     });
 }
 
-/// The island's `i`-th notification was clicked: its chat opens (and with it, its
-/// notifications go: `seen`).
+/// The island's `i`-th chat was clicked: it opens (and with it, its notifications go:
+/// `seen`).
 pub fn island_open(i: i32) {
-    let at = ISLAND.with(|x| x.borrow().rows.get(i.max(0) as usize).map(|(n, _)| (n.account.clone(), n.room.clone())));
+    let at = ISLAND.with(|x| x.borrow().groups.get(i.max(0) as usize).map(|g| (g.account.clone(), g.room.clone())));
     if let Some((account, room)) = at {
         crate::open_room(&account, &room);
     }
@@ -261,9 +350,9 @@ pub fn seen(ui: &crate::AppWindow, account: &str, room: &str) {
         if i.closing {
             return false;
         }
-        let before = i.rows.len();
-        i.rows.retain(|(n, _)| !(n.account == account && base(&n.room) == room));
-        i.rows.len() != before
+        let before = i.groups.len();
+        i.groups.retain(|g| !(g.account == account && base(&g.room) == room));
+        i.groups.len() != before
     });
     if changed {
         put(ui);
@@ -376,23 +465,44 @@ mod tests {
         assert_eq!(short("abcdef", 3), "abc…");
     }
 
-    #[test]
-    fn read_time_follows_the_text() {
-        let note = |body: &str| Note {
-            title: "A".into(),
+    fn note(account: &str, room: &str, body: &str) -> Note {
+        Note {
+            title: room.to_uppercase(),
             body: body.into(),
-            room: String::new(),
-            account: String::new(),
+            room: room.into(),
+            account: account.into(),
             avatar: String::new(),
             picture: None,
-            name: String::new(),
+            name: room.to_uppercase(),
             mention: false,
-        };
-        let ms = |n: &Note| read_time(n, 2000, 5000).as_millis();
-        assert_eq!(ms(&note("hi")), 2000);
-        assert_eq!(ms(&note(&"word ".repeat(200))), 5000);
-        let mid = ms(&note(&"x".repeat(50)));
-        assert!(mid > 2000 && mid < 5000);
+        }
+    }
+
+    #[test]
+    fn read_time_follows_the_text() {
+        let ms = |t: &str| read_time(t, 4000, 10000).as_millis();
+        assert_eq!(ms("hi"), 4000);
+        assert_eq!(ms(&"word ".repeat(200)), 10000);
+        let mid = ms(&"x".repeat(80));
+        assert!(mid > 4000 && mid < 10000);
+    }
+
+    #[test]
+    fn island_groups_by_chat() {
+        let t = std::time::Instant::now();
+        let mut i = Island::default();
+        for (room, body) in [("a", "1"), ("a", "2"), ("b", "x"), ("a", "3"), ("a", "4")] {
+            i.add(note("acc", room, body), t, 3, 3);
+        }
+        let shown: Vec<(&str, Vec<&str>)> = i.groups.iter().map(|g| (g.room.as_str(), g.lines.iter().map(|l| l.0.as_str()).collect())).collect();
+        // the latest chat on top, its newest three; the other chat kept under it
+        assert_eq!(shown, [("a", vec!["2", "3", "4"]), ("b", vec!["x"])]);
+        // as many chats as set: the oldest goes
+        i.add(note("acc", "c", "y"), t, 2, 3);
+        assert_eq!(i.groups.iter().map(|g| g.room.as_str()).collect::<Vec<_>>(), ["c", "a"]);
+        // another account's chat of the same name is another chat
+        i.add(note("other", "c", "z"), t, 3, 3);
+        assert_eq!(i.groups.len(), 3);
     }
 
     #[test]

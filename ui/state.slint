@@ -4,9 +4,11 @@
 // an entry of the font list in Settings
 // A notification in the title bar's island: who or where it is from, the picture's address
 // (avatar-of), its text; square: a server's (a mention), not a person's
+// The title bar's notifications from one chat: what it is, and its newest messages (the
+// latest last).
 export struct Notice {
     title: string,
-    body: string,
+    lines: [string],
     avatar: string,
     initials: string,
     tone: color,
@@ -805,21 +807,23 @@ export global AppState {
     // with Zeux in front and the title bar as islands: the search island grows into a
     // notification for a moment (a click opens its chat)
     in-out property <bool> notify-island: true;
-    // how many it shows at once (the newest first), and how long it stays: as long as the
-    // longest of them takes to read (its text's length), within this range
+    // how many chats it shows at once (the latest first), how many of each one's messages,
+    // and how long it stays: as long as the longest of them takes to read (its text's
+    // length), within this range
     in-out property <int> notify-rows: 3;
-    in-out property <int> notify-min-ms: 2000;
-    in-out property <int> notify-max-ms: 5000;
-    // those notifications (src/notify.rs), the newest first: shown while notice-on, for
-    // notice-ms more after each change (a new one bumps notice-tick)
+    in-out property <int> notify-per-chat: 3;
+    in-out property <int> notify-min-ms: 4000;
+    in-out property <int> notify-max-ms: 10000;
+    // those notifications (src/notify.rs), by chat, the latest first: shown while notice-on
+    // (src/notify.rs keeps the time)
     in-out property <[Notice]> notices;
     in-out property <bool> notice-on;
-    in-out property <int> notice-tick;
-    in-out property <int> notice-ms: 3000;
-    // the `i`-th was clicked: its chat opens (and its notifications go)
+    // the `i`-th chat was clicked: it opens (and its notifications go)
     callback notice-open(int);
-    // its time is up, or it was dismissed: it closes
+    // it was dismissed: it closes
     callback notice-away();
+    // the pointer is on it (it holds it) or left it
+    callback notice-hover(bool);
     // Whether the OS can blur behind the window (Windows 11 22H2+). Set by Rust.
     in-out property <bool> system-blur-supported: false;
 

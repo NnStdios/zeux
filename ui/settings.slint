@@ -2171,8 +2171,8 @@ component NotificationsPage inherits VerticalLayout {
             SettingRow { title: "In the title bar"; desc: AppState.notify-island ? "While Zeux is in front, the search island grows into each new message for a moment (with the title bar as islands), every one, whatever Once per chat says. A click opens its chat." : "While Zeux is in front, nothing shows (as the desktop's are only for when it's not)."; Toggle { checked <=> AppState.notify-island; toggled => { AppState.caret-changed(); } } }
             if AppState.notify-island: Divider { }
             if AppState.notify-island: SettingRow {
-                title: "At once";
-                desc: AppState.notify-rows == 1 ? "The title bar shows only the newest." : "The title bar shows the newest " + AppState.notify-rows + ", the latest on top.";
+                title: "Chats at once";
+                desc: AppState.notify-rows == 1 ? "The title bar shows only the latest chat's." : "The title bar shows the latest " + AppState.notify-rows + " chats', the latest on top.";
                 off-default: AppState.notify-rows != 3;
                 reset => { AppState.notify-rows = 3; AppState.caret-changed(); }
                 NumSlider {
@@ -2183,13 +2183,25 @@ component NotificationsPage inherits VerticalLayout {
             }
             if AppState.notify-island: Divider { }
             if AppState.notify-island: SettingRow {
+                title: "Messages per chat";
+                desc: AppState.notify-per-chat == 1 ? "Only a chat's newest message." : "A chat's newest " + AppState.notify-per-chat + " messages, together under its name.";
+                off-default: AppState.notify-per-chat != 3;
+                reset => { AppState.notify-per-chat = 3; AppState.caret-changed(); }
+                NumSlider {
+                    value: AppState.notify-per-chat;
+                    soft-min: 1; soft-max: 5; hard-min: 1; hard-max: 6; step: 1;
+                    changed(v) => { AppState.notify-per-chat = round(v); AppState.caret-changed(); }
+                }
+            }
+            if AppState.notify-island: Divider { }
+            if AppState.notify-island: SettingRow {
                 title: "Shortest time";
                 desc: "Each one stays at least this long, however short it is (the pointer on it holds it).";
-                off-default: AppState.notify-min-ms != 2000;
-                reset => { AppState.notify-min-ms = 2000; AppState.caret-changed(); }
+                off-default: AppState.notify-min-ms != 4000;
+                reset => { AppState.notify-min-ms = 4000; AppState.notify-max-ms = max(AppState.notify-max-ms, 4000); AppState.caret-changed(); }
                 NumSlider {
                     value: AppState.notify-min-ms / 1000;
-                    soft-min: 0.5; soft-max: 6; hard-min: 0.5; hard-max: 60; step: 0.5; decimals: 1; unit: "s";
+                    soft-min: 0.5; soft-max: 10; hard-min: 0.5; hard-max: 60; step: 0.5; decimals: 1; unit: "s";
                     changed(v) => {
                         AppState.notify-min-ms = round(v * 1000);
                         AppState.notify-max-ms = max(AppState.notify-max-ms, AppState.notify-min-ms);
@@ -2201,11 +2213,11 @@ component NotificationsPage inherits VerticalLayout {
             if AppState.notify-island: SettingRow {
                 title: "Longest time";
                 desc: "A long one stays as long as it takes to read, up to this. The island stays as long as the longest of those it shows.";
-                off-default: AppState.notify-max-ms != 5000;
-                reset => { AppState.notify-max-ms = 5000; AppState.caret-changed(); }
+                off-default: AppState.notify-max-ms != 10000;
+                reset => { AppState.notify-max-ms = 10000; AppState.notify-min-ms = min(AppState.notify-min-ms, 10000); AppState.caret-changed(); }
                 NumSlider {
                     value: AppState.notify-max-ms / 1000;
-                    soft-min: 1; soft-max: 15; hard-min: 0.5; hard-max: 60; step: 0.5; decimals: 1; unit: "s";
+                    soft-min: 1; soft-max: 20; hard-min: 0.5; hard-max: 60; step: 0.5; decimals: 1; unit: "s";
                     changed(v) => {
                         AppState.notify-max-ms = round(v * 1000);
                         AppState.notify-min-ms = min(AppState.notify-min-ms, AppState.notify-max-ms);
