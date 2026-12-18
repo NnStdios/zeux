@@ -98,6 +98,8 @@ pub struct ChannelInfo {
     pub topic: String,
     pub unread: bool,
     pub mentions: u32,
+    /// Its latest message as "Who: what", for the inbox before it's opened ("": not known).
+    pub preview: String,
     /// When the last message came (0: unknown).
     pub ts_ms: u64,
     /// No unread marks or notifications (Matrix: the account's push rules).

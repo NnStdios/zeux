@@ -1550,7 +1550,13 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                         kind: if ch.mentions > 0 { "mention" } else { "unread" }.into(),
                         title: ch.name.clone().into(),
                         context: si.name.clone().into(),
-                        preview: last.as_ref().map(|m| format!("{}: {}", m.author, one_line(&m.text))).unwrap_or_else(|| unread_text(ch.mentions)).into(),
+                        // the latest message kept here, else the room list's, else that there's something
+                        preview: match &last {
+                            Some(m) => format!("{}: {}", m.author, one_line(&m.text)),
+                            None if !ch.preview.trim().is_empty() => one_line(&ch.preview),
+                            None => unread_text(ch.mentions),
+                        }
+                        .into(),
                         time: if ch.ts_ms > 0 { core::time::short(ch.ts_ms).into() } else { last.map(|m| m.time).unwrap_or_default() },
                         // the room's own icon, else its space's
                         avatar: avatar_key(&acc.id, if ch.avatar.is_empty() { &si.avatar } else { &ch.avatar }),

@@ -756,6 +756,7 @@ impl State {
             topic: c.topic.clone(),
             unread: !voice && self.unread(c, g.joined_ms),
             mentions: self.read.get(&c.id).map(|r| r.mentions).unwrap_or(0),
+            preview: String::new(),
             ts_ms: ts_of(c.last),
             muted,
             mentions_only,

@@ -507,6 +507,7 @@ impl World {
                 topic: html_to_text(&c.description).lines().next().unwrap_or("").to_string(),
                 unread: unread && !self.muted.contains(&id),
                 mentions,
+                preview: String::new(),
                 ts_ms: self.history.get(&id).and_then(|h| h.last()).map(|m| m.ts_ms).unwrap_or(0),
                 muted: self.muted.contains(&id),
                 mentions_only: false,

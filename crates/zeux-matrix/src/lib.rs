@@ -1872,6 +1872,7 @@ struct RoomRow {
     topic: String,
     unread: bool,
     mentions: u32,
+    preview: String,
     ts_ms: u64,
     muted: bool,
     mentions_only: bool,
@@ -2048,6 +2049,26 @@ fn latest_text(room: &Room) -> String {
     preview_of(&c.msgtype)
 }
 
+/// A room's latest message as "Who: what" (its sender's name in the room), for the inbox
+/// before the room is opened. Empty when [`latest_text`] has nothing.
+async fn latest_line(room: &Room) -> String {
+    use matrix_sdk::latest_events::LatestEventValue;
+    let text = latest_text(room);
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    let sender = match std::ops::Deref::deref(room).latest_event() {
+        LatestEventValue::Remote(e) => e.raw().get_field::<OwnedUserId>("sender").ok().flatten(),
+        _ => None,
+    };
+    let Some(sender) = sender else { return text };
+    let name = match room.get_member_no_sync(&sender).await {
+        Ok(Some(m)) => m.display_name().map(str::to_string).unwrap_or_else(|| sender.localpart().to_string()),
+        _ => sender.localpart().to_string(),
+    };
+    format!("{name}: {text}")
+}
+
 fn preview_of(t: &MessageType) -> String {
     let media = |caption: Option<&str>, name: &Option<String>, body: &str| caption.map(str::to_string).unwrap_or_else(|| name.clone().unwrap_or_else(|| body.to_string()));
     let text = match t {
@@ -2176,6 +2197,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 topic: room.topic().unwrap_or_default(),
                 unread,
                 mentions,
+                preview: if is_space { String::new() } else { latest_line(&room).await },
                 ts_ms: room_ts(&room, seen),
                 muted,
                 mentions_only,
@@ -2207,6 +2229,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
         topic: r.topic.clone(),
         unread: r.unread,
         mentions: r.mentions,
+        preview: r.preview.clone(),
         ts_ms: r.ts_ms,
         muted: r.muted,
         mentions_only: r.mentions_only,
@@ -2263,6 +2286,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                     topic: String::new(),
                     unread: false,
                     mentions: 0,
+                    preview: String::new(),
                     ts_ms: 0,
                     muted: false,
                     mentions_only: false,

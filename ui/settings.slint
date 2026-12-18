@@ -2148,7 +2148,7 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Once per chat"; desc: AppState.notify-first ? "Only a chat's first new message: nothing more from it while that waits unread." : "Every new message, however many come."; Toggle { checked <=> AppState.notify-first; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Message text"; desc: AppState.notify-text ? "A direct message's notification shows what it says." : "A direct message's notification shows only who it's from, not what it says."; Toggle { checked <=> AppState.notify-text; toggled => { AppState.caret-changed(); } } }
+            SettingRow { title: "Message text"; desc: AppState.notify-text ? "A direct message's or a mention's notification shows what it says." : "A direct message's or a mention's notification shows only who it's from, not what it says."; Toggle { checked <=> AppState.notify-text; toggled => { AppState.caret-changed(); } } }
             Divider { }
             SettingRow { title: "Voice sounds"; desc: "A short sound when you mute, unmute, deafen or undeafen"; Toggle { checked <=> AppState.notify-sounds; toggled => { AppState.caret-changed(); } } }
         }

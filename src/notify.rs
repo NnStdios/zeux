@@ -26,7 +26,7 @@ pub struct Note {
 /// How the notifications read (Settings → Notifications).
 #[derive(Clone, Copy)]
 pub struct Opts {
-    /// a DM's shows its text
+    /// a DM's or a mention's shows its text
     pub text: bool,
     /// only a chat's first new message, not more while it waits unread
     pub first_only: bool,
@@ -61,9 +61,16 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
         for ch in s.channels.iter().filter(|c| !c.muted && c.mentions > 0) {
             let before = old_servers.iter().flat_map(|o| o.channels.iter()).find(|o| o.id == ch.id).map(|o| o.mentions).unwrap_or(0);
             if ch.mentions > before && !(o.first_only && before > 0) {
+                let said = ch.preview.trim();
                 v.push(Note {
                     title: format!("{} · {}", ch.name, s.name),
-                    body: if ch.mentions == 1 { "You were mentioned".into() } else { format!("{} mentions", ch.mentions) },
+                    body: if text && !said.is_empty() {
+                        short(said, 300)
+                    } else if ch.mentions == 1 {
+                        "You were mentioned".into()
+                    } else {
+                        format!("{} mentions", ch.mentions)
+                    },
                     room: ch.id.clone(),
                     avatar: s.avatar.clone(),
                     picture: None,
@@ -202,5 +209,15 @@ mod tests {
         let n = changes(Some((&[], &d0)), &[], &[d1], Opts { text: false, first_only: false });
         assert_eq!((n[0].title.as_str(), n[0].body.as_str()), ("A", "2 new messages"));
         assert_eq!(short("abcdef", 3), "abc…");
+    }
+
+    #[test]
+    fn mention_text_or_not() {
+        let mut s1 = server(1);
+        s1.channels[0].preview = "Ana: @me look at this".into();
+        let n = changes(Some((&[server(0)], &[])), std::slice::from_ref(&s1), &[], ALL);
+        assert_eq!(n[0].body, "Ana: @me look at this");
+        let n = changes(Some((&[server(0)], &[])), &[s1], &[], Opts { text: false, first_only: false });
+        assert_eq!(n[0].body, "You were mentioned");
     }
 }
