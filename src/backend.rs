@@ -195,7 +195,7 @@ fn refill(v: &mut [Message], pics: &Pics) {
             if let Some(img) = pics.thumbs.get(m.id.as_str()) {
                 m.image = img.clone();
                 m.image_ready = true;
-                m.frames_loading = pics.stepping.contains(m.id.as_str());
+                m.frames_loading = pics.coming(m.id.as_str());
                 if let Some((f, ms)) = pics.anims.get(m.id.as_str()) {
                     m.frames = f.clone();
                     m.frame_ms = *ms;
@@ -481,6 +481,11 @@ impl Pics {
 
     /// A moving picture's frames from the viewer replace the timeline's: it plays sharp in
     /// the chat too, and opens again at once. Seen now: the last to go.
+    /// More of its frames are on the way: the timeline's (`stepping`) or the sharp ones.
+    fn coming(&self, id: &str) -> bool {
+        self.stepping.contains(id) || self.sharpening.contains(id)
+    }
+
     fn sharpen(&mut self, id: &str, frames: ModelRc<Image>, ms: i32) {
         if !self.frames(id, frames, ms) {
             return;
@@ -2140,6 +2145,14 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         if !more {
             with_net(|n| n.pics.sharpening.remove(event));
         }
+        // the ring in its corner while sharper frames are still coming
+        let coming = with_net(|n| n.pics.coming(event)).unwrap_or(false);
+        for i in rows(app) {
+            if let Some(mut m) = app.messages.row_data(i).filter(|m| m.frames_loading != coming) {
+                m.frames_loading = coming;
+                app.messages.set_row_data(i, m);
+            }
+        }
         let img = picture.as_ref().map(to_image);
         // a still one is kept whole, to open again at once
         if let Some(i) = img.as_ref().filter(|_| !more) {
@@ -2193,19 +2206,21 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             s.set_viewer_frame_ms(*ms);
         }
         let shown = rows(app);
+        // it plays; now its sharp frames (the viewer's), which then play in their place (its
+        // ring stays until they do)
+        if let Some((f, _)) = anim.as_ref().filter(|_| !shown.is_empty()) {
+            sharpen_in_chat(app, event, f);
+        }
+        let coming = with_net(|n| n.pics.coming(event)).unwrap_or(false);
         for &i in &shown {
             if let Some(mut m) = app.messages.row_data(i) {
-                m.frames_loading = false;
+                m.frames_loading = coming;
                 if let Some((f, ms)) = &anim {
                     m.frames = f.clone();
                     m.frame_ms = *ms;
                 }
                 app.messages.set_row_data(i, m);
             }
-        }
-        // it plays; now its sharp frames (the viewer's), which then play in their place
-        if let Some((f, _)) = anim.as_ref().filter(|_| !shown.is_empty()) {
-            sharpen_in_chat(app, event, f);
         }
         return;
     }
@@ -2303,7 +2318,7 @@ pub fn fill_pictures(v: &mut [Message]) {
             if let Some(i) = n.pics.thumbs.get(m.id.as_str()) {
                 m.image = i.clone();
                 m.image_ready = true;
-                m.frames_loading = n.pics.stepping.contains(m.id.as_str());
+                m.frames_loading = n.pics.coming(m.id.as_str());
             }
             if let Some((f, ms)) = n.pics.anims.get(m.id.as_str()) {
                 m.frames = f.clone();
