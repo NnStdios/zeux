@@ -239,8 +239,20 @@ fn jxl_frames(bytes: &[u8]) -> Option<Box<dyn Iterator<Item = image::ImageResult
         return None;
     }
     let err = |e: String| image::ImageError::IoError(std::io::Error::other(e));
-    Some(Box::new((0..n).map(move |i| {
-        let r = img.render_frame(i).map_err(|e| err(e.to_string()))?;
+    // rendering (one frame after the other: a frame can build on the one before) runs on its
+    // own thread, beside the conversion of the frame before
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    std::thread::spawn(move || {
+        for i in 0..n {
+            let r = img.render_frame(i).map_err(|e| e.to_string());
+            let failed = r.is_err();
+            if tx.send(r).is_err() || failed {
+                return;
+            }
+        }
+    });
+    Some(Box::new(rx.into_iter().map(move |r| {
+        let r = r.map_err(err)?;
         let ms = u32::try_from(u64::from(r.duration()) * 1000 * den / num).unwrap_or(u32::MAX);
         let mut st = r.stream();
         let (w, h, c) = (st.width(), st.height(), st.channels() as usize);
@@ -289,8 +301,27 @@ pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
 
 /// [`decode_animation`] with its own memory budget, such as [`VIEWER_BUDGET`].
 pub fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Option<Animation> {
+    if !matches!(sniff(bytes)?, "image/gif" | "image/webp" | "image/jxl") {
+        return None;
+    }
+    // the frames are decoded on a thread of their own, beside their scaling here
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        s.spawn(move || {
+            for f in frames_of(bytes).into_iter().flatten().take(1000) {
+                if tx.send(f).is_err() {
+                    return;
+                }
+            }
+        });
+        keep_within(rx.into_iter(), max_side, budget)
+    })
+}
+
+/// A GIF's, WebP's or JPEG XL's frames, if it moves.
+fn frames_of(bytes: &[u8]) -> Option<Box<dyn Iterator<Item = image::ImageResult<image::Frame>> + '_>> {
     use image::AnimationDecoder;
-    let frames: Box<dyn Iterator<Item = image::ImageResult<image::Frame>>> = match sniff(bytes)? {
+    Some(match sniff(bytes)? {
         "image/gif" => Box::new(image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames()),
         "image/webp" => {
             let d = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
@@ -301,7 +332,11 @@ pub fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Op
         }
         "image/jxl" => jxl_frames(bytes)?,
         _ => return None,
-    };
+    })
+}
+
+/// The frames scaled and, over the budget, made smaller or fewer (see [`decode_animation`]).
+fn keep_within(frames: impl Iterator<Item = image::ImageResult<image::Frame>>, max_side: u32, budget: usize) -> Option<Animation> {
     let mut kept: Vec<Picture> = Vec::new();
     let mut delays: Vec<u32> = Vec::new();
     let mut bytes_used = 0usize;
@@ -310,7 +345,7 @@ pub fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Op
     let mut floor = (max_side / 3).max(96.min(max_side));
     // keep every `step`-th frame; doubled whenever the frames kept so far are over the budget
     let mut step = 1usize;
-    for (i, f) in frames.take(1000).enumerate() {
+    for (i, f) in frames.enumerate() {
         let f = f.ok()?;
         let (n, d) = f.delay().numer_denom_ms();
         // browsers show 0 to 10 ms delays as 100 ms (a GIF's next step is 20 ms)
