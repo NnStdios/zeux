@@ -538,7 +538,7 @@ component MessageRow inherits Rectangle {
                             if m.image-ready: Image {
                                 width: parent.width;
                                 height: parent.height;
-                                source: m.frames.length > 1 ? m.frames[mod(floor(Theme.clock / (max(20, m.frame-ms) * 1ms)), m.frames.length)] : m.image;
+                                source: m.frames.length > 1 ? m.frames[mod(floor(Theme.clock / (max(10, m.frame-ms) * 1ms)), m.frames.length)] : m.image;
                                 image-fit: m.media-kind == "sticker" ? contain : cover;
                             }
                             if !m.image-ready && m.has-blur: Image {

@@ -75,6 +75,19 @@ pub fn sniff(b: &[u8]) -> Option<&'static str> {
     })
 }
 
+/// Whether the file is a picture that moves: a GIF with more than one frame, an animated
+/// WebP or an animated JPEG XL. Reads only the headers.
+pub fn is_animated(b: &[u8]) -> bool {
+    match sniff(b) {
+        // more than one graphic control extension
+        Some("image/gif") => b.windows(3).filter(|w| *w == [0x00, 0x21, 0xF9]).count() > 1,
+        // the VP8X chunk's animation flag
+        Some("image/webp") => b.len() > 20 && &b[12..16] == b"VP8X" && b[20] & 0x02 != 0,
+        Some("image/jxl") => jxl_oxide::JxlImage::read_with_defaults(Cursor::new(b)).is_ok_and(|i| i.image_header().metadata.animation.is_some() && i.num_loaded_keyframes() > 1),
+        _ => false,
+    }
+}
+
 /// The type a file name suggests, for files the first bytes don't tell.
 pub fn mime_of_name(name: &str) -> &'static str {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -198,10 +211,10 @@ impl Animation {
     /// The frames on an even clock, for a player that shows one frame per tick: the tick's
     /// length and which frame each tick shows (a frame that shows longer takes several ticks).
     pub fn ticks(&self) -> (u32, Vec<usize>) {
-        let shortest = self.delays.iter().copied().min().unwrap_or(100).max(20);
+        let shortest = self.delays.iter().copied().min().unwrap_or(100).max(MIN_FRAME_MS);
         let total: u64 = self.delays.iter().map(|&d| u64::from(d)).sum();
         // at most 2000 ticks: a longer animation gets longer ticks
-        let tick = shortest.max(u32::try_from(total / 2000).unwrap_or(u32::MAX)).max(20);
+        let tick = shortest.max(u32::try_from(total / 2000).unwrap_or(u32::MAX)).max(MIN_FRAME_MS);
         let mut v = Vec::new();
         let mut owed = 0u64;
         for (i, &d) in self.delays.iter().enumerate() {
@@ -258,17 +271,24 @@ fn shrink(p: Picture, side: u32) -> Picture {
 
 /// How much one animation's frames may take, decoded.
 const ANIMATION_BUDGET: usize = 24 << 20;
+/// The one in the picture viewer: a single animation on screen, and its memory goes when
+/// the viewer closes.
+pub const VIEWER_BUDGET: usize = 96 << 20;
+/// The shortest a frame shows (a 60 fps animation's 16.7 ms frames play at their speed).
+pub const MIN_FRAME_MS: u32 = 10;
 
 /// A GIF's, an animated WebP's or an animated JPEG XL's frames, scaled to `max_side`; `None`
 /// if it isn't animated.
-/// To stay within a memory budget the frames get smaller first (down to a third of
-/// `max_side`), and only then are frames dropped evenly (each kept one showing longer): a
-/// long animation plays smoothly a little softer, not sharp and choppy.
+/// To stay within a memory budget, an animation faster than 50 fps first plays at half its
+/// frame rate (the eye hardly tells), then the frames get smaller (down to a third of
+/// `max_side`), and only then are more frames dropped evenly (each kept one showing longer):
+/// a long animation plays smoothly a little softer, not sharp and choppy.
 pub fn decode_animation(bytes: &[u8], max_side: u32) -> Option<Animation> {
     decode_animation_within(bytes, max_side, ANIMATION_BUDGET)
 }
 
-fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Option<Animation> {
+/// [`decode_animation`] with its own memory budget, such as [`VIEWER_BUDGET`].
+pub fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Option<Animation> {
     use image::AnimationDecoder;
     let frames: Box<dyn Iterator<Item = image::ImageResult<image::Frame>>> = match sniff(bytes)? {
         "image/gif" => Box::new(image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames()),
@@ -293,9 +313,9 @@ fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Option
     for (i, f) in frames.take(1000).enumerate() {
         let f = f.ok()?;
         let (n, d) = f.delay().numer_denom_ms();
-        // browsers show 0 and 10 ms delays as 100 ms, and nothing shorter than 20 ms
+        // browsers show 0 to 10 ms delays as 100 ms (a GIF's next step is 20 ms)
         let raw = if d == 0 { 0 } else { n / d };
-        let ms = if raw <= 10 { 100 } else { raw.max(20) };
+        let ms = if raw <= 10 { 100 } else { raw };
         if i % step != 0 {
             // a frame left out: the one before it shows for its time too
             if let Some(last) = delays.last_mut() {
@@ -308,13 +328,15 @@ fn decode_animation_within(bytes: &[u8], max_side: u32, budget: usize) -> Option
         bytes_used += p.rgba.len();
         kept.push(p);
         while bytes_used > budget && kept.len() > 2 {
+            // above 50 fps: half the frames, before any get smaller
+            let fast = delays.iter().map(|&d| u64::from(d)).sum::<u64>() < 20 * delays.len() as u64;
             // smaller frames while that's allowed (max_side 0, as they are: from their own size)
             let now = if side == 0 { kept[0].width.max(kept[0].height) } else { side };
             if max_side == 0 && floor == 0 {
                 floor = (now / 3).max(96.min(now));
             }
             let smaller = now * 3 / 4;
-            if smaller >= floor && smaller > 0 {
+            if !fast && smaller >= floor && smaller > 0 {
                 side = smaller;
                 kept = kept.into_iter().map(|p| shrink(p, side)).collect();
                 bytes_used = kept.iter().map(|p| p.rgba.len()).sum();
@@ -448,12 +470,28 @@ mod tests {
         assert_eq!(a.delays, vec![80; 6]);
         assert_eq!(a.ticks(), (80, vec![0, 1, 2, 3, 4, 5]));
         assert!(decode_animation(&png(4, 4), 20).is_none());
+        assert!(is_animated(&out));
+    }
+
+    /// Files named in ZEUX_ANIM (comma-separated): how long they take and what they become.
+    #[test]
+    fn real_animations() {
+        for path in std::env::var("ZEUX_ANIM").unwrap_or_default().split(',').filter(|p| !p.is_empty()) {
+            let bytes = std::fs::read(path).unwrap();
+            for (side, budget) in [(128, ANIMATION_BUDGET), (512, VIEWER_BUDGET)] {
+                let t = std::time::Instant::now();
+                let a = decode_animation_within(&bytes, side, budget).unwrap();
+                let fps = 1000 * a.delays.len() as u64 / u64::from(a.delays.iter().sum::<u32>());
+                eprintln!("{path} {side}: {} frames of {} px, {fps} fps, {:?}", a.frames.len(), a.frames[0].width, t.elapsed());
+            }
+        }
     }
 
     #[test]
     fn animated_jxl() {
         // cjxl of a 16 px GIF: red, green, blue, yellow, 80 ms each
         const JXL: &[u8] = &[0xff, 0x0a, 0x43, 0x04, 0x01, 0x08, 0x28, 0x2e, 0x09, 0x08, 0x00, 0x22, 0x00, 0x00, 0x38, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xf6, 0x7f, 0x08, 0x09, 0x73, 0x36, 0xfd, 0x01, 0x08, 0x00, 0x22, 0x00, 0x00, 0x38, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xf6, 0x7f, 0x4c, 0x9c, 0x6a, 0x36, 0xfd, 0x01, 0x08, 0x00, 0x22, 0x00, 0x00, 0x38, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xf6, 0x7f, 0x56, 0xdc, 0x5f, 0x36, 0xfd, 0x01, 0x08, 0x00, 0x22, 0x04, 0x00, 0x44, 0x00, 0x4b, 0x18, 0x8b, 0x15, 0x80, 0x5d, 0xea, 0x7f, 0x08, 0x09, 0x77, 0x02, 0x08, 0xe1, 0xfc, 0xfd, 0x01];
+        assert!(is_animated(JXL) && !is_animated(&png(4, 4)));
         let a = decode_animation(JXL, 64).unwrap();
         assert_eq!(a.frames.len(), 4);
         assert_eq!((a.frames[0].width, a.frames[0].height), (16, 16));

@@ -2267,7 +2267,7 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
                 let still = core::media::decode(&bytes, 4096);
                 // a moving one's frames, sharper than the small ones (a profile picture is
                 // seldom bigger than this; the frames' memory budget holds anyway)
-                let anim = core::media::decode_animation(&bytes, 512).filter(|a| a.frames.len() > 1);
+                let anim = core::media::decode_animation_within(&bytes, 512, core::media::VIEWER_BUDGET).filter(|a| a.frames.len() > 1);
                 let _ = slint::invoke_from_event_loop(move || {
                     let ui = crate::ui();
                     let s = st(&ui);
