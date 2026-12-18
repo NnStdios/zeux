@@ -200,7 +200,11 @@ pub fn suggest_order(app: &mut App, ui: &AppWindow, account: &str, items: &[zeux
 }
 
 pub fn set_active_rail(app: &App, ui: &AppWindow) {
-    st(ui).set_active_server(rail_pos(app).map_or(-1, |i| i as i32));
+    let pos = rail_pos(app);
+    st(ui).set_active_server(pos.map_or(-1, |i| i as i32));
+    // the server itself, wherever it sits: a folder closed round it moves its row onto the
+    // folder's, and that opens nothing
+    st(ui).set_active_server_id(pos.map_or_else(String::new, |_| format!("{}/{}", app.ws, app.server)).into());
     // where you are decides whose bar the sidebar's foot shows
     crate::backend::show_me(app, ui);
 }

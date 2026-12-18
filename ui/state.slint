@@ -568,6 +568,8 @@ export global AppState {
     in-out property <string> active-kind: "home";
     in-out property <[Server]> servers;
     in-out property <int> active-server: -1;
+    // the open server as workspace/server (not its rail row), "" for none
+    in-out property <string> active-server-id;
     in-out property <[Channel]> channels;
     in-out property <int> active-channel: -1;
     in-out property <string> home-page: "overview";  // overview | dm | friends
