@@ -213,7 +213,7 @@ struct Line {
     stale: bool,
 }
 
-/// What the title bar's island shows: its chats, the latest first.
+/// What the title bar's island shows: its chats, in the order they came.
 #[derive(Default)]
 struct Island {
     groups: Vec<Group>,
@@ -242,23 +242,27 @@ fn range(s: &crate::AppState) -> (u64, u64) {
 }
 
 impl Island {
-    /// A new one: its chat goes on top with it (its messages before it kept, the newest
-    /// `per_chat`; only the latest without the text, whose lines only count), the chats past
-    /// `chats` go.
+    /// A new one: under its chat's other messages (the newest `per_chat` kept; only the
+    /// latest without the text, whose lines only count), or a chat of its own under the
+    /// others. A chat keeps its place: past `chats`, the one longest without a new one goes.
+    /// (A line's `until` is when it came plus its reading time: the latest still says it.)
     fn add(&mut self, n: Note, until: std::time::Instant, chats: usize, per_chat: usize) {
         let stale = !n.fresh;
         let at = self.groups.iter().position(|g| g.account == n.account && g.room == n.room);
-        let mut g = match at {
-            Some(i) => self.groups.remove(i),
-            None => Group {
+        let g = match at {
+            Some(i) => &mut self.groups[i],
+            None => {
+                self.groups.push(Group {
                 account: n.account.clone(),
                 room: n.room.clone(),
                 title: String::new(),
                 avatar: String::new(),
                 name: String::new(),
-                mention: n.mention,
-                lines: Vec::new(),
-            },
+                    mention: n.mention,
+                    lines: Vec::new(),
+                });
+                self.groups.last_mut().unwrap()
+            }
         };
         // (a DM's title has its count: its messages are under it here)
         g.title = if n.mention { n.title } else { n.name.clone() };
@@ -268,8 +272,11 @@ impl Island {
         if g.lines.len() > keep {
             g.lines.drain(..g.lines.len() - keep);
         }
-        self.groups.insert(0, g);
-        self.groups.truncate(chats.max(1));
+        while self.groups.len() > chats.max(1) {
+            let last = |g: &Group| g.lines.iter().map(|l| l.until).max();
+            let Some(old) = (0..self.groups.len()).min_by_key(|&i| last(&self.groups[i])) else { break };
+            self.groups.remove(old);
+        }
     }
 
     /// When the last of those it shows has had its time.
@@ -302,8 +309,8 @@ impl Island {
     }
 }
 
-/// With Zeux in front: they show in the title bar's search island, by chat, the latest on top,
-/// as many as Settings says. It stays until the longest of those shown has had its time: a
+/// With Zeux in front: they show in the title bar's search island, by chat, the first to come on
+/// top, as many as Settings says. It stays until the longest of those shown has had its time: a
 /// short one after a long one adds nothing, but has its own at least.
 pub fn island(ui: &crate::AppWindow, notes: Vec<Note>) {
     if notes.is_empty() {
@@ -594,15 +601,16 @@ mod tests {
     fn island_groups_by_chat() {
         let t = std::time::Instant::now();
         let mut i = Island::default();
-        for (room, body) in [("a", "1"), ("a", "2"), ("b", "x"), ("a", "3"), ("a", "4")] {
-            i.add(note("acc", room, body), t, 3, 3);
+        let at = |s: u64| t + std::time::Duration::from_secs(s);
+        for (s, (room, body)) in [("a", "1"), ("a", "2"), ("b", "x"), ("a", "3"), ("a", "4")].into_iter().enumerate() {
+            i.add(note("acc", room, body), at(s as u64), 3, 3);
         }
         let shown: Vec<(&str, Vec<&str>)> = i.groups.iter().map(|g| (g.room.as_str(), g.lines.iter().map(|l| l.text.as_str()).collect())).collect();
-        // the latest chat on top, its newest three; the other chat kept under it
+        // the first chat on top, its newest three; the next under it, where it came
         assert_eq!(shown, [("a", vec!["2", "3", "4"]), ("b", vec!["x"])]);
-        // as many chats as set: the oldest goes
-        i.add(note("acc", "c", "y"), t, 2, 3);
-        assert_eq!(i.groups.iter().map(|g| g.room.as_str()).collect::<Vec<_>>(), ["c", "a"]);
+        // as many chats as set: the one longest without a new message goes
+        i.add(note("acc", "c", "y"), at(10), 2, 3);
+        assert_eq!(i.groups.iter().map(|g| g.room.as_str()).collect::<Vec<_>>(), ["a", "c"]);
         // another account's chat of the same name is another chat
         i.add(note("other", "c", "z"), t, 3, 3);
         assert_eq!(i.groups.len(), 3);

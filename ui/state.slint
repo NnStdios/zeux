@@ -807,14 +807,14 @@ export global AppState {
     // with Zeux in front and the title bar as islands: the search island grows into a
     // notification for a moment (a click opens its chat)
     in-out property <bool> notify-island: true;
-    // how many chats it shows at once (the latest first), how many of each one's messages,
+    // how many chats it shows at once (the latest), how many of each one's messages,
     // and how long it stays: as long as the longest of them takes to read (its text's
     // length), within this range
     in-out property <int> notify-rows: 3;
     in-out property <int> notify-per-chat: 3;
     in-out property <int> notify-min-ms: 4000;
     in-out property <int> notify-max-ms: 10000;
-    // those notifications (src/notify.rs), by chat, the latest first: shown while notice-on
+    // those notifications (src/notify.rs), by chat, in the order they came: shown while notice-on
     // (src/notify.rs keeps the time)
     in-out property <[Notice]> notices;
     in-out property <bool> notice-on;

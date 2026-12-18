@@ -184,7 +184,7 @@ component NoticeChat inherits Rectangle {
             }
             for l[j] in root.n.lines: Text {
                 text: l;
-                color: j == root.n.lines.length - 1 ? Theme.text-muted : Theme.text-faint;
+                color: Theme.text-muted;
                 font-size: Theme.fs-sm;
                 overflow: elide;
             }
@@ -274,8 +274,8 @@ export component TitleBar inherits Rectangle {
         shade: false;
     }
     // Notifications while Zeux is on screen (AppState.notice-on): the search island grows
-    // into them for a moment, over what is under it, and back. By chat, the latest on top,
-    // each with its newest messages. A click opens the chat clicked, a right click puts them
+    // into them for a moment, over what is under it, and back. By chat, in the order they
+    // came (a chat keeps its place), each with its newest messages. A click opens the chat clicked, a right click puts them
     // away; they stay while the pointer is on them.
     property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0;
     property <length> first-h: root.h + 34px;
@@ -318,8 +318,8 @@ export component TitleBar inherits Rectangle {
                         AppState.notice-away();
                     }
                 }
-                // (each chat a row of its own, sized by what it holds; under the first, the
-                // others as they came)
+                // (each chat a row of its own, sized by what it holds; the first to come on
+                // top, the others under it as they came)
                 ncol := VerticalLayout {
                     alignment: center;
                     padding: 4px;

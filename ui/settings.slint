@@ -2172,7 +2172,7 @@ component NotificationsPage inherits VerticalLayout {
             if AppState.notify-island: Divider { }
             if AppState.notify-island: SettingRow {
                 title: "Chats at once";
-                desc: AppState.notify-rows == 1 ? "The title bar shows only the latest chat's." : "The title bar shows the latest " + AppState.notify-rows + " chats', the latest on top.";
+                desc: AppState.notify-rows == 1 ? "The title bar shows only the latest chat's." : "The title bar shows the latest " + AppState.notify-rows + " chats', each keeping its place.";
                 off-default: AppState.notify-rows != 3;
                 reset => { AppState.notify-rows = 3; AppState.caret-changed(); }
                 NumSlider {
