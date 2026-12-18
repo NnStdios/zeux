@@ -1818,6 +1818,9 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.notify_sound = s.get_notify_sound();
     p.notify_first = s.get_notify_first();
     p.notify_island = s.get_notify_island();
+    p.notify_rows = s.get_notify_rows().clamp(1, 8) as u32;
+    p.notify_min_ms = s.get_notify_min_ms().clamp(500, 60000) as u32;
+    p.notify_max_ms = s.get_notify_max_ms().clamp(500, 60000) as u32;
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1991,6 +1994,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_sound(p.notify_sound);
         s.set_notify_first(p.notify_first);
         s.set_notify_island(p.notify_island);
+        s.set_notify_rows(p.notify_rows as i32);
+        s.set_notify_min_ms(p.notify_min_ms as i32);
+        s.set_notify_max_ms(p.notify_max_ms as i32);
         crate::player::list_config_dirs(ui);
         load_shown(app, p);
         refresh_workspaces(app, ui);

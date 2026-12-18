@@ -1155,7 +1155,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     if focused && !(st(ui).get_top_island() && st(ui).get_notify_island()) {
                         return vec![];
                     }
-                    let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() };
+                    // (the island shows every one: it's in the title bar for a moment, not a
+                    // pop-up that piles up)
+                    let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() && !focused };
                     let mut v = crate::notify::changes(old, &servers, &dms, o);
                     if focused {
                         v.retain(|x| n.open.as_ref() != Some(&(account.clone(), x.room.clone())));
@@ -2876,6 +2878,8 @@ pub fn open_members(app: &App) -> Option<Vec<Member>> {
 /// its room isn't (its new messages stay unread). Same account: its `Open` replaces the room.
 fn set_open(key: &(String, String)) {
     let old = with_net(|n| n.open.replace(key.clone())).flatten();
+    // what the title bar's island showed for it is seen
+    crate::notify::seen(&crate::ui(), &key.0, &key.1);
     if let Some(old) = old.filter(|o| o.0 != key.0) {
         account_cmd(&old.0, AccountCommand::Close);
     }

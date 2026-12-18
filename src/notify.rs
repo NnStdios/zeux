@@ -8,6 +8,7 @@
 //! default) a chat says something only for its first new message: not again while what came
 //! before still waits unread, so a busy chat can't flood you.
 
+use slint::ComponentHandle;
 use zeux_core::{DmInfo, ServerInfo};
 
 /// One notification: its title, its text, and the room it's about.
@@ -137,56 +138,135 @@ fn short(t: &str, max: usize) -> String {
     }
 }
 
-thread_local! {
-    /// Those waiting for the title bar's island (it shows one at a time), and the chat of the
-    /// one it shows
-    static WAITING: std::cell::RefCell<std::collections::VecDeque<Note>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
-    static SHOWN: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+/// What the title bar's island shows: the newest first, each with when its time is up.
+#[derive(Default)]
+struct Island {
+    rows: Vec<(Note, std::time::Instant)>,
+    /// it's closing (shrinking back into the search): a new one starts afresh
+    closing: bool,
 }
 
-/// The most that wait for the island: older ones beyond it are dropped (they wait unread in
-/// their chats anyway).
-const WAIT_MAX: usize = 6;
+thread_local! {
+    static ISLAND: std::cell::RefCell<Island> = std::cell::RefCell::new(Island::default());
+}
 
-/// With Zeux in front: they show in the title bar's search island, one after another.
+/// How long a notification takes to read: a moment plus a little per character, within the
+/// range set (Settings → Notifications).
+fn read_time(n: &Note, min_ms: u64, max_ms: u64) -> std::time::Duration {
+    let chars = (n.title.chars().count() + n.body.chars().count()) as u64;
+    std::time::Duration::from_millis((1200 + 45 * chars).clamp(min_ms, max_ms.max(min_ms)))
+}
+
+/// With Zeux in front: they show in the title bar's search island, the newest on top, as many
+/// as Settings says. It stays until the longest of those shown has had its time: a short one
+/// after a long one adds nothing, but has its own at least.
 pub fn island(ui: &crate::AppWindow, notes: Vec<Note>) {
     if notes.is_empty() {
         return;
     }
-    WAITING.with(|w| {
-        let mut w = w.borrow_mut();
-        w.extend(notes);
-        while w.len() > WAIT_MAX {
-            w.pop_front();
+    let s = crate::st(ui);
+    let (min, max) = (s.get_notify_min_ms().max(0) as u64, s.get_notify_max_ms().max(0) as u64);
+    let keep = s.get_notify_rows().clamp(1, 8) as usize;
+    let now = std::time::Instant::now();
+    ISLAND.with(|i| {
+        let mut i = i.borrow_mut();
+        if i.closing {
+            i.rows.clear();
+            i.closing = false;
         }
+        for n in notes {
+            let t = now + read_time(&n, min, max);
+            i.rows.insert(0, (n, t));
+        }
+        i.rows.truncate(keep);
     });
-    if !crate::st(ui).get_notice_on() {
-        island_next(ui);
-    }
+    put(ui);
 }
 
-/// The island's notification is gone: the next one, if any waits.
-pub fn island_next(ui: &crate::AppWindow) {
-    let Some(n) = WAITING.with(|w| w.borrow_mut().pop_front()) else {
-        SHOWN.with(|s| *s.borrow_mut() = None);
-        return;
-    };
+/// The island as it stands: shown for as long as its longest still needs.
+fn put(ui: &crate::AppWindow) {
     let s = crate::st(ui);
-    s.set_notice_title(n.title.into());
-    s.set_notice_body(n.body.into());
-    s.set_notice_avatar(crate::backend::avatar_key(&n.account, &n.avatar));
-    s.set_notice_initials(crate::backend::initials(&n.name));
-    s.set_notice_tone(crate::backend::person_color(&n.room));
-    s.set_notice_square(n.mention);
-    SHOWN.with(|x| *x.borrow_mut() = Some((n.account, n.room)));
+    let now = std::time::Instant::now();
+    let (rows, left) = ISLAND.with(|i| {
+        let i = i.borrow();
+        let rows: Vec<crate::Notice> = i
+            .rows
+            .iter()
+            .map(|(n, _)| crate::Notice {
+                title: n.title.clone().into(),
+                body: n.body.clone().into(),
+                avatar: crate::backend::avatar_key(&n.account, &n.avatar),
+                initials: crate::backend::initials(&n.name),
+                tone: crate::backend::person_color(&n.room),
+                square: n.mention,
+            })
+            .collect();
+        let left = i.rows.iter().map(|(_, t)| t.saturating_duration_since(now)).max().unwrap_or_default();
+        (rows, left)
+    });
+    if rows.is_empty() {
+        away(ui);
+        return;
+    }
+    s.set_notices(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+    // (at least the shortest more: one whose time ran out under the pointer)
+    s.set_notice_ms((left.as_millis() as i32).max(s.get_notify_min_ms()));
     s.set_notice_on(true);
     s.set_notice_tick(s.get_notice_tick() + 1);
 }
 
-/// The island's notification was clicked: its chat opens.
-pub fn island_open() {
-    if let Some((account, room)) = SHOWN.with(|s| s.borrow().clone()) {
+/// Its time is up, or it was put away: it shrinks back into the search, and what it showed
+/// goes once it has.
+pub fn away(ui: &crate::AppWindow) {
+    let s = crate::st(ui);
+    if !s.get_notice_on() {
+        return;
+    }
+    s.set_notice_on(false);
+    ISLAND.with(|i| i.borrow_mut().closing = true);
+    let w = ui.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(480), move || {
+        let Some(ui) = w.upgrade() else { return };
+        let gone = ISLAND.with(|i| {
+            let mut i = i.borrow_mut();
+            let c = i.closing;
+            if c {
+                i.rows.clear();
+                i.closing = false;
+            }
+            c
+        });
+        if gone {
+            crate::st(&ui).set_notices(slint::ModelRc::default());
+        }
+    });
+}
+
+/// The island's `i`-th notification was clicked: its chat opens (and with it, its
+/// notifications go: `seen`).
+pub fn island_open(i: i32) {
+    let at = ISLAND.with(|x| x.borrow().rows.get(i.max(0) as usize).map(|(n, _)| (n.account.clone(), n.room.clone())));
+    if let Some((account, room)) = at {
         crate::open_room(&account, &room);
+    }
+}
+
+/// The account's chat `room` is on screen: its notifications leave the island (and the island
+/// closes if they were all it showed).
+pub fn seen(ui: &crate::AppWindow, account: &str, room: &str) {
+    let base = |r: &str| zeux_core::split_thread(r).0.to_string();
+    let room = base(room);
+    let changed = ISLAND.with(|i| {
+        let mut i = i.borrow_mut();
+        if i.closing {
+            return false;
+        }
+        let before = i.rows.len();
+        i.rows.retain(|(n, _)| !(n.account == account && base(&n.room) == room));
+        i.rows.len() != before
+    });
+    if changed {
+        put(ui);
     }
 }
 
@@ -294,6 +374,25 @@ mod tests {
         let n = changes(Some((&[], &d0)), &[], &[d1], Opts { text: false, first_only: false });
         assert_eq!((n[0].title.as_str(), n[0].body.as_str()), ("A", "2 new messages"));
         assert_eq!(short("abcdef", 3), "abc…");
+    }
+
+    #[test]
+    fn read_time_follows_the_text() {
+        let note = |body: &str| Note {
+            title: "A".into(),
+            body: body.into(),
+            room: String::new(),
+            account: String::new(),
+            avatar: String::new(),
+            picture: None,
+            name: String::new(),
+            mention: false,
+        };
+        let ms = |n: &Note| read_time(n, 2000, 5000).as_millis();
+        assert_eq!(ms(&note("hi")), 2000);
+        assert_eq!(ms(&note(&"word ".repeat(200))), 5000);
+        let mid = ms(&note(&"x".repeat(50)));
+        assert!(mid > 2000 && mid < 5000);
     }
 
     #[test]

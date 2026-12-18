@@ -265,6 +265,10 @@ pub struct Prefs {
     pub notify_first: bool,
     /// with Zeux in front, the title bar's search island shows a notification (as islands)
     pub notify_island: bool,
+    /// how many it shows at once, and the range of how long (ms)
+    pub notify_rows: u32,
+    pub notify_min_ms: u32,
+    pub notify_max_ms: u32,
     pub theme: ThemePrefs,
 }
 
@@ -321,6 +325,9 @@ impl Default for Prefs {
             notify_sound: true,
             notify_first: true,
             notify_island: true,
+            notify_rows: 3,
+            notify_min_ms: 2000,
+            notify_max_ms: 5000,
             theme: ThemePrefs::default(),
         }
     }
@@ -470,6 +477,9 @@ impl Prefs {
             put("notify_sound", self.notify_sound.to_string());
             put("notify_first", self.notify_first.to_string());
             put("notify_island", self.notify_island.to_string());
+            put("notify_rows", self.notify_rows.to_string());
+            put("notify_min_ms", self.notify_min_ms.to_string());
+            put("notify_max_ms", self.notify_max_ms.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -739,6 +749,9 @@ impl Prefs {
                 "notify_sound" => self.notify_sound = b,
                 "notify_first" => self.notify_first = b,
                 "notify_island" => self.notify_island = b,
+                "notify_rows" => self.notify_rows = u.unwrap_or(self.notify_rows).clamp(1, 8),
+                "notify_min_ms" => self.notify_min_ms = u.unwrap_or(self.notify_min_ms).clamp(500, 60000),
+                "notify_max_ms" => self.notify_max_ms = u.unwrap_or(self.notify_max_ms).clamp(500, 60000),
                 // "player_links" is left behind: a clicked link opens in the system's app, an
                 // embed's picture plays in the player
                 // "scroll_speed" (times Slint's 60 px) is left behind: a notch is the desktop's
