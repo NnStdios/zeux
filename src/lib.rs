@@ -2061,6 +2061,7 @@ fn wire_callbacks(win: &AppWindow) {
     // the title bar's notification: a click opens its chat; gone, the next one
     s.on_notice_open(notify::island_open);
     s.on_notice_away(|| notify::away(&ui()));
+    s.on_notice_dismiss(|i| notify::island_dismiss(&ui(), i));
     s.on_notice_hover(|on| notify::hover(&ui(), on));
     s.on_toggle_category(|vi| {
         with_app(|app, ui| {

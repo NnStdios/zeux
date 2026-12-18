@@ -822,6 +822,8 @@ export global AppState {
     callback notice-open(int);
     // it was dismissed: it closes
     callback notice-away();
+    // the `i`-th chat's were dismissed (a middle click): they go, the others stay
+    callback notice-dismiss(int);
     // the pointer is on it (it holds it) or left it
     callback notice-hover(bool);
     // Whether the OS can blur behind the window (Windows 11 22H2+). Set by Rust.

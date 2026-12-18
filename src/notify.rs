@@ -444,6 +444,23 @@ pub fn island_open(i: i32) {
     }
 }
 
+/// The island's `i`-th chat was dismissed (a middle click): it goes, the others stay (the
+/// island closes if it was all it showed).
+pub fn island_dismiss(ui: &crate::AppWindow, i: i32) {
+    let gone = ISLAND.with(|x| {
+        let mut x = x.borrow_mut();
+        let at = i.max(0) as usize;
+        if x.closing || at >= x.groups.len() {
+            return false;
+        }
+        x.groups.remove(at);
+        true
+    });
+    if gone {
+        put(ui);
+    }
+}
+
 /// The account's chat `room` is on screen: its notifications leave the island (and the island
 /// closes if they were all it showed).
 pub fn seen(ui: &crate::AppWindow, account: &str, room: &str) {

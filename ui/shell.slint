@@ -139,11 +139,13 @@ component TopActions inherits HorizontalLayout {
 }
 
 // A chat in the title bar's notification: its picture, its name, its newest messages under
-// it (the latest last, brighter). A click opens it, a right click puts them all away.
+// it (the latest last). A click opens it, a right click puts them all away, a middle click
+// just this chat's.
 component NoticeChat inherits Rectangle {
     in property <Notice> n;
     callback open();
     callback away();
+    callback dismiss();
     background: gta.has-hover ? Theme.hover : transparent;
     border-radius: Theme.corner-eq(Theme.r-lg) - 4px;
     animate background { duration: 120ms; }
@@ -153,6 +155,8 @@ component NoticeChat inherits Rectangle {
         pointer-event(e) => {
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
                 root.away();
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) {
+                root.dismiss();
             }
         }
     }
@@ -275,8 +279,9 @@ export component TitleBar inherits Rectangle {
     }
     // Notifications while Zeux is on screen (AppState.notice-on): the search island grows
     // into them for a moment, over what is under it, and back. By chat, in the order they
-    // came (a chat keeps its place), each with its newest messages. A click opens the chat clicked, a right click puts them
-    // away; they stay while the pointer is on them.
+    // came (a chat keeps its place), each with its newest messages. A click opens the chat
+    // clicked, a right click puts them away, a middle click that chat's; they stay while the
+    // pointer is on them.
     // (not while the profile's menu is open under its island: they'd meet, in a narrow window)
     property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0 && !AppState.show-profile-menu;
     property <length> first-h: root.h + 34px;
@@ -329,6 +334,7 @@ export component TitleBar inherits Rectangle {
                         n: n;
                         open => { AppState.notice-open(i); }
                         away => { AppState.notice-away(); }
+                        dismiss => { AppState.notice-dismiss(i); }
                     }
                 }
             }
