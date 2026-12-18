@@ -558,6 +558,10 @@ struct Avatars {
     sizes: HashMap<String, usize>,
     tick: u64,
     bytes: usize,
+    /// the tick at the last two redraws of them all (`avatar-rev`): one read after the older
+    /// is on screen, so it stays whatever the budget says (dropped, it was asked for again at
+    /// once, came back, pushed another one out: they took turns going still)
+    rev_ticks: [u64; 2],
 }
 
 impl Avatars {
@@ -574,7 +578,9 @@ impl Avatars {
         if self.bytes <= AVATAR_BUDGET {
             return;
         }
-        let mut by_age: Vec<(u64, String)> = self.used.iter().filter(|(k, _)| k.as_str() != keep).map(|(k, t)| (*t, k.clone())).collect();
+        let shown = self.rev_ticks[0];
+        let mut by_age: Vec<(u64, String)> =
+            self.used.iter().filter(|(k, t)| k.as_str() != keep && **t <= shown).map(|(k, t)| (*t, k.clone())).collect();
         by_age.sort_unstable();
         for (_, k) in by_age {
             if self.bytes <= AVATAR_BUDGET / 4 * 3 {
@@ -810,7 +816,11 @@ fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::med
         // a batch of them redraws once
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(120), move || {
-            AVATARS.with(|a| a.borrow_mut().bumping = false);
+            AVATARS.with(|a| {
+                let mut a = a.borrow_mut();
+                a.bumping = false;
+                a.rev_ticks = [a.rev_ticks[1], a.tick];
+            });
             if let Some(ui) = weak.upgrade() {
                 let s = st(&ui);
                 s.set_avatar_rev(s.get_avatar_rev().wrapping_add(1));
