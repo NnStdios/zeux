@@ -233,6 +233,8 @@ struct Pics {
     sharp: HashSet<String>,
     /// moving ones whose still is here and whose frames are still being decoded
     stepping: HashSet<String>,
+    /// moving ones whose sharp frames (the viewer's) are being fetched for the chat
+    sharpening: HashSet<String>,
     /// still pictures the viewer had whole, the latest last: opened again, nothing is fetched
     stills: VecDeque<(String, Image)>,
     /// link previews by URL (`None`: the page has none)
@@ -484,6 +486,7 @@ impl Pics {
             return;
         }
         self.sharp.insert(id.to_string());
+        self.sharpening.remove(id);
         if let Some(at) = self.order.iter().position(|o| o == id) {
             self.order.remove(at);
             self.order.push_back(id.to_string());
@@ -2134,6 +2137,9 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             }
             (f, ms)
         });
+        if !more {
+            with_net(|n| n.pics.sharpening.remove(event));
+        }
         let img = picture.as_ref().map(to_image);
         // a still one is kept whole, to open again at once
         if let Some(i) = img.as_ref().filter(|_| !more) {
@@ -2186,7 +2192,8 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
             s.set_viewer_frames(f.clone());
             s.set_viewer_frame_ms(*ms);
         }
-        for i in rows(app) {
+        let shown = rows(app);
+        for &i in &shown {
             if let Some(mut m) = app.messages.row_data(i) {
                 m.frames_loading = false;
                 if let Some((f, ms)) = &anim {
@@ -2195,6 +2202,10 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
                 }
                 app.messages.set_row_data(i, m);
             }
+        }
+        // it plays; now its sharp frames (the viewer's), which then play in their place
+        if let Some((f, _)) = anim.as_ref().filter(|_| !shown.is_empty()) {
+            sharpen_in_chat(app, event, f);
         }
         return;
     }
@@ -2253,6 +2264,38 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
     }
 }
 
+/// What the sharp frames take at most, all those in the chat together:
+/// past it, a moving picture plays the timeline's until it's opened.
+const SHARP_BUDGET: usize = PIC_BUDGET / 2;
+
+/// A moving picture in the open chat plays its timeline frames (made smaller or fewer to fit
+/// their budget): its sharp ones (the whole file's, as the viewer has them) are fetched and
+/// decoded meanwhile, and play in their place when they're here (`Pics::sharpen`). Not when
+/// the timeline's are as large as its still already, nor past SHARP_BUDGET.
+fn sharpen_in_chat(app: &App, event: &str, frames: &ModelRc<Image>) {
+    let Some((account, room)) = open_key(app) else { return };
+    let ask = with_net(|n| {
+        let p = &mut n.pics;
+        if p.sharp.contains(event) || p.sharpening.contains(event) || p.viewer.as_deref() == Some(event) {
+            return false;
+        }
+        let side = |i: &Image| i.size().width.max(i.size().height);
+        let (Some(still), Some(first)) = (p.thumbs.get(event), frames.row_data(0)) else { return false };
+        if side(&first) + 2 >= side(still) {
+            return false;
+        }
+        let sharp_bytes: usize = p.sharp.iter().filter_map(|id| p.anims.get(id)).map(|(f, _)| f.iter().map(|i| px(&i)).sum::<usize>()).sum();
+        if sharp_bytes >= SHARP_BUDGET {
+            return false;
+        }
+        p.sharpening.insert(event.to_string())
+    })
+    .unwrap_or(false);
+    if ask {
+        account_cmd(&account, AccountCommand::Media { room, event: event.to_string(), full: true, max_side: 4096 });
+    }
+}
+
 /// Fills in the pictures a list of messages has by now (a cached chat shown again).
 pub fn fill_pictures(v: &mut [Message]) {
     with_net(|n| {
@@ -2294,10 +2337,16 @@ pub fn open_image(app: &mut App, ui: &AppWindow, mi: usize) {
         return;
     }
     st(ui).set_viewer_loading(true);
-    with_net(|n| {
+    // its sharp frames on the way for the chat already: the viewer has them as they come
+    let coming = with_net(|n| {
         n.pics.viewer = Some(m.id.to_string());
         n.viewer_avatar = None;
-    });
+        n.pics.sharpening.contains(m.id.as_str())
+    })
+    .unwrap_or(false);
+    if coming {
+        return;
+    }
     account_cmd(&account, AccountCommand::Media { room, event: m.id.to_string(), full: true, max_side: 4096 });
 }
 
