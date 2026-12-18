@@ -255,7 +255,10 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
             }
             let size = inf.and_then(|x| x.size).map(u64::from).unwrap_or(u64::MAX);
             let mime = inf.and_then(|x| x.mimetype.as_deref()).unwrap_or("");
-            let animated = mime == "image/gif" || inf.and_then(|x| x.is_animated).unwrap_or(false);
+            // a WebP or JPEG XL nothing says is still may move (Commet doesn't say), and the
+            // server's thumbnail of it wouldn't
+            let maybe = matches!(mime, "image/gif" | "image/webp" | "image/jxl");
+            let animated = inf.and_then(|x| x.is_animated).unwrap_or(maybe);
             let mut v = vec![];
             // small ones (and those the server can't scale: JPEG XL, animations) as they are
             let whole_first = size < 600_000 || mime == "image/jxl" || animated;
@@ -407,7 +410,7 @@ pub fn prepare(bytes: &[u8], name: &str) -> Upload {
                     height: Some(UInt::from(f.height)),
                     size,
                     blurhash: (!f.blurhash.is_empty()).then_some(f.blurhash),
-                    is_animated: Some(mime == "image/gif" && is_animated_gif(bytes)),
+                    is_animated: Some(zm::is_animated(bytes)),
                 };
                 (MediaKind::Image, AttachmentInfo::Image(info))
             }
@@ -471,11 +474,6 @@ fn poster(bytes: &[u8]) -> Option<Vec<u8>> {
     let _ = std::fs::remove_dir_all(&dir);
     let out = out?;
     (out.status.success() && zm::sniff(&out.stdout) == Some("image/jpeg")).then_some(out.stdout)
-}
-
-fn is_animated_gif(b: &[u8]) -> bool {
-    // more than one image descriptor after a graphic control extension
-    b.windows(3).filter(|w| *w == [0x00, 0x21, 0xF9]).count() > 1
 }
 
 /// Uploads a file to the room on screen, through the timeline's send queue (it shows at once
