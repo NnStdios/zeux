@@ -344,7 +344,9 @@ fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
     // place from switch_draft)
     let s = st(ui);
     let again = SET_FOR.with(|k| std::mem::replace(&mut *k.borrow_mut(), app.chat_key.clone())) == app.chat_key;
-    if again && app.chat_key.is_some() && s.get_restore_from_bottom() <= 0.0 && s.get_chat_from_bottom() > 2.0 {
+    if BOTTOM_NEXT.get() {
+        s.set_restore_from_bottom(0.0);
+    } else if again && app.chat_key.is_some() && s.get_restore_from_bottom() <= 0.0 && s.get_chat_from_bottom() > 2.0 {
         s.set_restore_from_bottom(s.get_chat_from_bottom());
     }
     app.fill_images(&mut v);
@@ -627,6 +629,9 @@ thread_local! {
     static PLACES: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
     /// The chat whose messages were last put in the list (set_messages)
     static SET_FOR: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The chat opening now opens at its bottom, wherever it was left (a notification's: its
+    /// new messages are what it's opened for)
+    static BOTTOM_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What each chat had picked when it was left: the message (its id) and the pane the
     /// keyboard was on in it (timeline or message box). Coming back puts them back.
     static PICKED: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
@@ -710,6 +715,9 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
             } else {
                 p.remove(old);
             }
+        }
+        if BOTTOM_NEXT.get() {
+            p.remove(&key);
         }
         let at = p.get(&key).copied().unwrap_or(0.0);
         s.set_restore_from_bottom(at);
@@ -802,7 +810,10 @@ fn store_drafts(app: &mut App, ui: &AppWindow) {
 fn open_room(account: &str, room: &str) {
     with_app(|app, ui| {
         if let Some(t) = backend::target_of(app, account, room).filter(|_| backend::is_real(app)) {
+            // at its newest messages (the one clicked), not where it was left
+            BOTTOM_NEXT.set(true);
             open_target(app, ui, t);
+            BOTTOM_NEXT.set(false);
         }
         use slint::winit_030::WinitWindowAccessor;
         ui.window().with_winit_window(|w| {

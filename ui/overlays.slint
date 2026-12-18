@@ -2177,8 +2177,8 @@ export component PlayerView inherits Rectangle {
             if (e.text == Key.Delete && !e.modifiers.control && !e.modifiers.alt) {
                 AppState.player-ui-mode = Math.mod(AppState.player-ui-mode + 1, 3);
                 root.note = AppState.player-ui-mode == 0 ? "Controls: auto" : AppState.player-ui-mode == 1 ? "Controls: always" : "Controls: never";
-                note-timer.running = false;
-                note-timer.running = true;
+                note-timer.start();
+                note-timer.restart();
                 return accept;
             }
             if (e.text == Key.Escape) {
@@ -2199,8 +2199,8 @@ export component PlayerView inherits Rectangle {
     // the volume a key or the wheel set, for a moment (as mpv shows it)
     function say-volume() {
         root.note = AppState.player-mute ? "Volume: " + AppState.player-volume + " % (muted)" : "Volume: " + AppState.player-volume + " %";
-        note-timer.running = false;
-        note-timer.running = true;
+        note-timer.start();
+        note-timer.restart();
     }
     // around the box: the app, dimmed; a click there sends the video back into the chat (it
     // keeps playing), or closes a player that has no place there
@@ -2573,8 +2573,8 @@ export component InlinePlayer inherits Rectangle {
             let v0 = AppState.player-volume;
             if (AppState.player-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
                 if (AppState.player-volume != v0) {
-                    vol-note.running = false;
-                    vol-note.running = true;
+                    vol-note.start();
+                    vol-note.restart();
                 }
                 return accept;
             }

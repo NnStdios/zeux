@@ -1926,10 +1926,17 @@ export component ChatPanel inherits Rectangle {
             root.pinned = false;
             root.anchored = true;
             root.from-bottom = AppState.restore-from-bottom * 1px;
-            anchor-timer.running = false;
-            anchor-timer.running = true;
+            anchor-timer.start();
+            anchor-timer.restart();
             root.keep-place();
         } else {
+            // its bottom, and it stays there while its rows get measured: nothing held from
+            // the chat before (held up there, a list scrolled up pulled it back up between
+            // these ticks)
+            anchor-timer.stop();
+            root.anchored = false;
+            root.pinned = true;
+            root.from-bottom = 0px;
             list.content-y = min(0px, list.visible-height - list.content-height);
         }
     }
@@ -2171,8 +2178,10 @@ export component ChatPanel inherits Rectangle {
     property <int> prepended: AppState.prepend-tick;
     changed prepended => {
         root.anchored = true;
-        anchor-timer.running = false;
-        anchor-timer.running = true;
+        // (a Timer element restarts only when its interval changes, not when it's turned off
+        // and on again)
+        anchor-timer.start();
+        anchor-timer.restart();
         if (!root.pinned) {
             root.keep-place();
         }
