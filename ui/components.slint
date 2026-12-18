@@ -137,10 +137,13 @@ export component Glass inherits Rectangle {
     // its own outer shadow; off for the app's islands, whose shadows lie in one layer under
     // them all (app.slint), so one's never falls on another's edge or outline
     in property <bool> shade: true;
+    // an island over other islands for a moment (the title bar's notification): under it the
+    // window background, as under any island, not what it covers
+    in property <bool> lift;
     property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
     // xray on a see-through window where the renderer cuts holes: it clears what is under it
     // (the live app) and draws the window background there itself
-    property <bool> punch: popup && root.covers-app && Theme.xray-punch;
+    property <bool> punch: (popup && root.covers-app && Theme.xray-punch) || (root.lift && Theme.punch && Theme.translucent);
     // xray through a hole in the app: nothing but the tint
     property <bool> hole: popup && root.covers-app && Theme.xray-dialog && (Theme.shot-on || Theme.capturing-lower);
     property <bool> top: root.hole-key == Theme.xray-top;
@@ -154,11 +157,12 @@ export component Glass inherits Rectangle {
     // else a blurred snapshot of it (src/backdrop.rs)
     property <bool> blurred: popup && !root.hole && Theme.popup-style == "blur" && Theme.backdrop-on && !Theme.punch;
     // xray: a copy of the window background (lined up with the real one), not the app
-    property <bool> xray-fill: popup && !root.hole && !root.live-blur && (Theme.popup-style == "xray"
-        || (Theme.popup-style == "blur" && !Theme.backdrop-on));
+    property <bool> xray-fill: root.lift || (popup && !root.hole && !root.live-blur && (Theme.popup-style == "xray"
+        || (Theme.popup-style == "blur" && !Theme.backdrop-on)));
     property <color> tint: Theme.popup-tint.with-alpha(Theme.popup-alpha);
     property <bool> layered: root.blurred || root.live-blur || root.xray-fill || root.hole;
-    property <color> body: popup ? (root.layered ? transparent : root.tint) : (strong ? Theme.glass-strong : Theme.glass);
+    property <color> face: popup ? root.tint : (strong ? Theme.glass-strong : Theme.glass);
+    property <color> body: root.layered ? transparent : root.face;
     property <color> edge: popup ? Theme.popup-border : Theme.glass-border;
     // clips and shadows can only be round: the round corner closest to the drawn one
     property <length> r-clip: Theme.corner-eq(root.radius);
@@ -229,7 +233,7 @@ export component Glass inherits Rectangle {
             source: Theme.backdrop;
             image-fit: fill;
         }
-        if root.round: Rectangle { background: root.tint; }
+        if root.round: Rectangle { background: root.face; }
     }
     if root.layered && root.round: Rectangle {
         border-radius: root.r-clip;
@@ -245,7 +249,7 @@ export component Glass inherits Rectangle {
         viewbox-height: self.height / 1px;
         // the coordinates as they are: a fitted path is shrunk and moved to make room for its stroke
         fit: preserve;
-        fill: root.layered ? root.tint : root.body;
+        fill: root.face;
         stroke: Theme.border-w > 0 ? root.edge : transparent;
         stroke-width: Theme.border-w;
         commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, Theme.border-w / 2px);

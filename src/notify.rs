@@ -22,6 +22,10 @@ pub struct Note {
     pub avatar: String,
     /// that picture as a file, beside the text (set before it's shown, when it's here)
     pub picture: Option<std::path::PathBuf>,
+    /// who or where it's from (the initials until the picture is here), and whether that's a
+    /// server (a mention) rather than a person
+    pub name: String,
+    pub mention: bool,
 }
 
 /// How the notifications read (Settings → Notifications).
@@ -56,6 +60,8 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 avatar: d.avatar.clone(),
                 account: String::new(),
                 picture: None,
+                name: d.name.clone(),
+                mention: false,
             });
         }
     }
@@ -77,6 +83,8 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     avatar: s.avatar.clone(),
                     account: String::new(),
                     picture: None,
+                    name: s.name.clone(),
+                    mention: true,
                 });
             }
         }
@@ -126,6 +134,59 @@ fn short(t: &str, max: usize) -> String {
     match t.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", t[..i].trim_end()),
         None => t.to_string(),
+    }
+}
+
+thread_local! {
+    /// Those waiting for the title bar's island (it shows one at a time), and the chat of the
+    /// one it shows
+    static WAITING: std::cell::RefCell<std::collections::VecDeque<Note>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    static SHOWN: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The most that wait for the island: older ones beyond it are dropped (they wait unread in
+/// their chats anyway).
+const WAIT_MAX: usize = 6;
+
+/// With Zeux in front: they show in the title bar's search island, one after another.
+pub fn island(ui: &crate::AppWindow, notes: Vec<Note>) {
+    if notes.is_empty() {
+        return;
+    }
+    WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        w.extend(notes);
+        while w.len() > WAIT_MAX {
+            w.pop_front();
+        }
+    });
+    if !crate::st(ui).get_notice_on() {
+        island_next(ui);
+    }
+}
+
+/// The island's notification is gone: the next one, if any waits.
+pub fn island_next(ui: &crate::AppWindow) {
+    let Some(n) = WAITING.with(|w| w.borrow_mut().pop_front()) else {
+        SHOWN.with(|s| *s.borrow_mut() = None);
+        return;
+    };
+    let s = crate::st(ui);
+    s.set_notice_title(n.title.into());
+    s.set_notice_body(n.body.into());
+    s.set_notice_avatar(crate::backend::avatar_key(&n.account, &n.avatar));
+    s.set_notice_initials(crate::backend::initials(&n.name));
+    s.set_notice_tone(crate::backend::person_color(&n.room));
+    s.set_notice_square(n.mention);
+    SHOWN.with(|x| *x.borrow_mut() = Some((n.account, n.room)));
+    s.set_notice_on(true);
+    s.set_notice_tick(s.get_notice_tick() + 1);
+}
+
+/// The island's notification was clicked: its chat opens.
+pub fn island_open() {
+    if let Some((account, room)) = SHOWN.with(|s| s.borrow().clone()) {
+        crate::open_room(&account, &room);
     }
 }
 

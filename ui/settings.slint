@@ -2168,6 +2168,8 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
             Divider { }
+            SettingRow { title: "In the title bar"; desc: AppState.notify-island ? "While Zeux is in front, the search island grows into the notification for a moment (with the title bar as islands). A click opens the chat." : "While Zeux is in front, nothing shows (as the desktop's are only for when it's not)."; Toggle { checked <=> AppState.notify-island; toggled => { AppState.caret-changed(); } } }
+            Divider { }
             SettingRow { title: "Sound"; desc: "A short sound with each one (the desktop's own sound stays off)"; Toggle { checked <=> AppState.notify-sound; toggled => { AppState.caret-changed(); } } }
             Divider { }
             SettingRow { title: "Once per chat"; desc: AppState.notify-first ? "Only a chat's first new message: nothing more from it while that waits unread." : "Every new message, however many come."; Toggle { checked <=> AppState.notify-first; toggled => { AppState.caret-changed(); } } }

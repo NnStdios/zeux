@@ -1813,6 +1813,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.notify_popups = s.get_notify_popups();
     p.notify_sound = s.get_notify_sound();
     p.notify_first = s.get_notify_first();
+    p.notify_island = s.get_notify_island();
     let th = &mut p.theme;
     th.preset = app.themes.get(s.get_active_preset().max(0) as usize).and_then(|t| t.name.clone());
     let o = |k: &str| app.x.overrides.contains(k);
@@ -1985,6 +1986,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_popups(p.notify_popups);
         s.set_notify_sound(p.notify_sound);
         s.set_notify_first(p.notify_first);
+        s.set_notify_island(p.notify_island);
         crate::player::list_config_dirs(ui);
         load_shown(app, p);
         refresh_workspaces(app, ui);

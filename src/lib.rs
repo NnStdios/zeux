@@ -2040,6 +2040,9 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
+    // the title bar's notification: a click opens its chat; gone, the next one
+    s.on_notice_open(notify::island_open);
+    s.on_notice_done(|| notify::island_next(&ui()));
     s.on_toggle_category(|vi| {
         with_app(|app, ui| {
             let Some(&real) = app.visible.get(vi as usize) else { return };

@@ -789,6 +789,23 @@ export global AppState {
     in-out property <bool> notify-popups: true;
     in-out property <bool> notify-sound: true;
     in-out property <bool> notify-first: true;
+    // with Zeux in front and the title bar as islands: the search island grows into a
+    // notification for a moment (a click opens its chat)
+    in-out property <bool> notify-island: true;
+    // that notification (src/notify.rs): shown while notice-on, a new one bumps notice-tick.
+    // Who or where it is from, the picture's address (avatar-of), its text.
+    in-out property <bool> notice-on;
+    in-out property <int> notice-tick;
+    in-out property <string> notice-title;
+    in-out property <string> notice-body;
+    in-out property <string> notice-avatar;
+    in-out property <string> notice-initials;
+    in-out property <color> notice-tone: #8b7bff;
+    // a server's (a mention), not a person's
+    in-out property <bool> notice-square;
+    callback notice-open();
+    // it is gone (by itself, clicked or dismissed): the next one, if more came
+    callback notice-done();
     // Whether the OS can blur behind the window (Windows 11 22H2+). Set by Rust.
     in-out property <bool> system-blur-supported: false;
 

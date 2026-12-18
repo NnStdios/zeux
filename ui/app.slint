@@ -334,7 +334,7 @@ export component AppWindow inherits Window {
                 property <bool> split: !root.paged && AppState.composer-island;
                 // the title bar's, as an island: above this layer, 10 px from the window's edges
                 if AppState.top-island: Shade { x: 10px; y: -10px - AppState.top-h; width: tb.left-w; height: AppState.top-h; r: parent.r; }
-                if AppState.top-island && tb.mid-w > 0: Shade { x: tb.mid-x; y: -10px - AppState.top-h; width: tb.mid-w; height: AppState.top-h; r: parent.r; }
+                if AppState.top-island && tb.mid-w > 0 && !tb.mid-lifted: Shade { x: tb.mid-x; y: -10px - AppState.top-h; width: tb.mid-w; height: AppState.top-h; r: parent.r; }
                 if AppState.top-island: Shade { x: tb.right-x; y: -10px - AppState.top-h; width: tb.right-w; height: AppState.top-h; r: parent.r; }
                 Shade { x: rail.x; y: 0; width: rail.width; height: parent.h; r: parent.r; }
                 Shade { x: side.x; y: 0; width: side.width; height: parent.h; r: parent.r; }

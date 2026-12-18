@@ -910,11 +910,11 @@ pub fn reactors(who: &str) -> Vec<crate::Reactor> {
     })
 }
 
-fn person_color(id: &str) -> Color {
+pub(crate) fn person_color(id: &str) -> Color {
     c(PEOPLE_COLORS[hash(id) % PEOPLE_COLORS.len()])
 }
 
-fn initials(name: &str) -> SharedString {
+pub(crate) fn initials(name: &str) -> SharedString {
     let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '-' || c == '_').filter(|w| !w.is_empty()).collect();
     let pick = |w: &str| w.trim_start_matches(['#', '@', '!']).chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     match words.as_slice() {
@@ -1136,8 +1136,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
             }
             Event::Servers { account, mut servers, mut dms } => {
-                // what's new since its last list: a notification (none while Zeux has the
-                // focus: it's in front of you; nor from an account whose kind is turned off)
+                // what's new since its last list: a notification (nor from an account whose
+                // kind is turned off). While Zeux has the focus it's in front of you: not the
+                // desktop's, but the title bar's island, and nothing for the chat on screen.
                 let focused = ui.global::<crate::Theme>().get_focused();
                 let on = |p: &str| match p {
                     "matrix" => st(ui).get_notify_matrix(),
@@ -1151,22 +1152,32 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                         return vec![];
                     }
                     let old = n.servers.get(&account).zip(n.dms.get(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
-                    if focused {
+                    if focused && !(st(ui).get_top_island() && st(ui).get_notify_island()) {
                         return vec![];
                     }
                     let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() };
-                    crate::notify::changes(old, &servers, &dms, o)
+                    let mut v = crate::notify::changes(old, &servers, &dms, o);
+                    if focused {
+                        v.retain(|x| n.open.as_ref() != Some(&(account.clone(), x.room.clone())));
+                    }
+                    v
                 })
                 .unwrap_or_default();
+                let mut notes = notes;
+                for n in notes.iter_mut() {
+                    n.account = account.clone();
+                }
+                if focused {
+                    crate::notify::island(ui, notes);
+                    notes = Vec::new();
+                }
                 // the pop-up and the sound each have their own setting
                 if !notes.is_empty() && st(ui).get_notify_sound() {
                     let out = st(ui).get_output_device().to_string();
                     zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
                 }
                 if st(ui).get_notify_popups() {
-                    let mut notes = notes;
                     for n in notes.iter_mut() {
-                        n.account = account.clone();
                         n.picture = note_picture(&account, &n.avatar);
                     }
                     crate::notify::show(notes);

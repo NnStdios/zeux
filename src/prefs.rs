@@ -263,6 +263,8 @@ pub struct Prefs {
     pub notify_popups: bool,
     pub notify_sound: bool,
     pub notify_first: bool,
+    /// with Zeux in front, the title bar's search island shows a notification (as islands)
+    pub notify_island: bool,
     pub theme: ThemePrefs,
 }
 
@@ -318,6 +320,7 @@ impl Default for Prefs {
             notify_popups: true,
             notify_sound: true,
             notify_first: true,
+            notify_island: true,
             theme: ThemePrefs::default(),
         }
     }
@@ -466,6 +469,7 @@ impl Prefs {
             put("notify_popups", self.notify_popups.to_string());
             put("notify_sound", self.notify_sound.to_string());
             put("notify_first", self.notify_first.to_string());
+            put("notify_island", self.notify_island.to_string());
         }
         if s.theme {
             let t = &self.theme;
@@ -734,6 +738,7 @@ impl Prefs {
                 "notify_popups" => self.notify_popups = b,
                 "notify_sound" => self.notify_sound = b,
                 "notify_first" => self.notify_first = b,
+                "notify_island" => self.notify_island = b,
                 // "player_links" is left behind: a clicked link opens in the system's app, an
                 // embed's picture plays in the player
                 // "scroll_speed" (times Slint's 60 px) is left behind: a notch is the desktop's
