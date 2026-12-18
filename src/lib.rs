@@ -2290,6 +2290,12 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_message_action(|mi, what| with_app(|app, ui| menus::message_action(app, ui, mi.max(0) as usize, &what)));
     s.on_message_key(|mi, key| with_app(|app, ui| menus::message_key(app, ui, mi.max(0) as usize, &key)));
     s.on_inbox_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
+    s.on_inbox_read(|i| {
+        with_app(|app, ui| {
+            let rows: Vec<usize> = if i >= 0 { vec![i as usize] } else { st(ui).get_inbox_rows().iter().map(|r| r.max(0) as usize).collect() };
+            menus::inbox_read(app, ui, &rows);
+        })
+    });
     s.on_voice_settings_changed(|| with_app(backend::voice_settings_changed));
     s.on_list_devices(|| with_app(|_, ui| backend::list_devices(ui)));
     s.on_start_stream(|src| {

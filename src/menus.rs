@@ -826,6 +826,13 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
     }
 }
 
+/// The inbox's rows `rows` (indices into it), marked read: its button on a row, or its
+/// header's for all it shows.
+pub fn inbox_read(app: &mut App, ui: &AppWindow, rows: &[usize]) {
+    let chats: Vec<Chat> = rows.iter().flat_map(|&i| chats_of(app, "inbox", i).0).collect();
+    mark_read(app, ui, &chats);
+}
+
 fn mark_read(app: &mut App, ui: &AppWindow, chats: &[Chat]) {
     let mut rooms = Vec::new();
     {

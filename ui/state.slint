@@ -853,6 +853,8 @@ export global AppState {
     callback open-favorite(int);
     callback open-inbox(int);
     callback inbox-menu(int, length, length);
+    // the inbox's `i`-th row, or (-1) every row it shows, marked read
+    callback inbox-read(int);
     in-out property <string> home-filter;   // "" | mentions | matrix | mumble
     callback home-filter-changed();
     callback join-live(int);

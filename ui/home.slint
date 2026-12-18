@@ -62,6 +62,8 @@ component InboxRow inherits Rectangle {
     SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     callback clicked();
     callback menu(length, length);
+    // its button: marked read
+    callback read();
     height: 64px;
     border-radius: Theme.r-md;
     background: ta.has-hover ? Theme.hover : transparent;
@@ -126,12 +128,15 @@ component InboxRow inherits Rectangle {
                 overflow: elide;
             }
         }
-        if item.unread: Rectangle {
-            width: 8px;
-            height: 8px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 4px;
-            background: Theme.accent;
+        // the unread mark, where the button to mark it read comes with the pointer
+        Rectangle {
+            width: 28px;
+            if item.unread && !rb.visible: Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: Theme.accent;
+            }
         }
     }
     ta := TouchArea {
@@ -142,6 +147,16 @@ component InboxRow inherits Rectangle {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
+    }
+    // over the row's TouchArea, so it takes the click
+    rb := IconButton {
+        x: parent.width - 12px - self.width;
+        y: (parent.height - self.height) / 2;
+        size: 28px;
+        icon-size: 16px;
+        icon: Icons.check;
+        visible: item.unread && (ta.has-hover || self.hovered);
+        clicked => { root.read(); }
     }
 }
 
@@ -494,6 +509,35 @@ export component HomeDashboard inherits Glass {
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                         }
+                        // every row it shows, read
+                        if AppState.inbox-rows.length > 0: Rectangle {
+                            width: rl.preferred-width + 14px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: rta.has-hover ? Theme.hover-strong : Theme.hover;
+                            animate background { duration: Theme.anim; easing: Motion.ease; }
+                            rl := HorizontalLayout {
+                                x: 7px;
+                                spacing: 5px;
+                                Image {
+                                    source: Icons.check;
+                                    width: 12px;
+                                    height: 12px;
+                                    y: (parent.height - self.height) / 2;
+                                    colorize: rta.has-hover ? Theme.text : Theme.text-muted;
+                                }
+                                Text {
+                                    text: "Mark all read";
+                                    color: rta.has-hover ? Theme.text : Theme.text-muted;
+                                    font-size: Theme.fs-xs;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            rta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.inbox-read(-1); }
+                            }
+                        }
                     }
                     // only the rows on screen are made (an inbox can hold hundreds), and the
                     // same ones show other entries as it scrolls; each is 64px, 2px apart
@@ -519,6 +563,7 @@ export component HomeDashboard inherits Glass {
                             cursor: AppState.pane == "page" && AppState.page-cursor == self.i;
                             clicked => { AppState.open-inbox(self.i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
                             menu(x, y) => { AppState.inbox-menu(self.i, x, y); }
+                            read => { AppState.inbox-read(self.i); }
                         }
                         if ibox.n == 0: Text {
                             x: 6px;
