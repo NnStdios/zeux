@@ -702,6 +702,11 @@ export global AppState {
     in-out property <bool> composer-island: false;
     // the title bar as an island like the others, not the window's top edge (Settings, Appearance)
     in-out property <bool> top-island: false;
+    // the title bar's height (or, as an island, its islands'), in px (Settings, Appearance)
+    in-out property <float> top-size: 40;
+    out property <length> top-h: clamp(root.top-size, 32, 64) * 1px;
+    // all of it: as islands, with the room round them
+    out property <length> top-bar: root.top-island ? root.top-h + 20px : root.top-h;
     // where that island begins in the chat (its shadow is drawn under all the islands)
     in-out property <length> chat-box-top;
     in-out property <bool> show-settings;

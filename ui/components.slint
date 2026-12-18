@@ -2046,7 +2046,7 @@ export component Scrim inherits Rectangle {
     visible: !Theme.capturing && !Theme.capturing-lower;
     // the title bar stays the window's while something is open over it: drag it, double-click
     // it, and its buttons (that corner has nothing of the scrim's, so they get the click) work
-    property <length> bar: AppState.system-titlebar ? 0px : AppState.top-island ? 66px : 46px;
+    property <length> bar: AppState.system-titlebar ? 0px : AppState.top-bar;
     // where the window's buttons are (an island's are 10 px in)
     property <length> corner: AppState.top-island ? 150px : 140px;
     TouchArea {

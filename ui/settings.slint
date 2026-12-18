@@ -1393,6 +1393,18 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Title bar height";
+                    desc: AppState.top-island ? "How tall the title bar's islands are." : "How tall the title bar is.";
+                    off-default: abs(AppState.top-size - 40) > 0.5;
+                    reset => { AppState.top-size = 40; AppState.caret-changed(); }
+                    NumSlider {
+                        value: AppState.top-size;
+                        soft-min: 32; soft-max: 56; hard-min: 32; hard-max: 64; step: 1; unit: "px";
+                        changed(v) => { AppState.top-size = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Icons follow the window";
                     theme-key: "icon_shape";
                     desc: Theme.icon-follow ? "Servers and platforms in the rail have the window's corners." : "Servers and platforms in the rail have their own corners (below).";
