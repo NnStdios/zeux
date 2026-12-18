@@ -203,18 +203,22 @@ export component TitleBar inherits Rectangle {
     property <length> h: AppState.top-h;
     out property <length> left-w: lrow.preferred-width;
     // on the right, each its own island: Home's inbox and Settings (squares), then the
-    // window's buttons (unless the system draws them)
+    // window's buttons (unless the system draws them), which keep to the window's corner
     out property <length> sq: root.h;
     out property <length> win-w: AppState.system-titlebar ? 0px : 3 * 46px;
-    out property <length> right-w: 2 * root.sq + root.gap + (root.win-w > 0 ? root.gap + root.win-w : 0px);
-    out property <length> right-x: root.width - root.m - root.right-w;
-    out property <length> inbox-x: root.right-x;
-    out property <length> settings-x: root.inbox-x + root.sq + root.gap;
-    out property <length> win-x: root.settings-x + root.sq + root.gap;
-    property <length> room: root.right-x - (root.m + root.left-w) - 2 * root.gap;
+    out property <length> win-x: root.width - root.m - root.win-w;
+    property <length> r-end: root.win-w > 0 ? root.win-x - root.gap : root.width - root.m;
+    property <length> acts-w: 2 * root.sq + root.gap;
+    property <length> room: root.r-end - root.acts-w - root.gap - (root.m + root.left-w + root.gap);
     out property <length> mid-w: max(0px, min(460px, root.room));
     // in the middle of the window, unless that would run into a side island
-    out property <length> mid-x: clamp((root.width - root.mid-w) / 2, root.m + root.left-w + root.gap, root.right-x - root.gap - root.mid-w);
+    out property <length> mid-x: clamp((root.width - root.mid-w) / 2, root.m + root.left-w + root.gap, root.r-end - root.acts-w - root.gap - root.mid-w);
+    // three parts, the search in the middle: what is on each side sits in the middle of
+    // the room it has there, not at the window's edge
+    out property <length> left-x: root.m + max(0px, (root.mid-x - root.gap - root.m - root.left-w) / 2);
+    property <length> r-start: root.mid-x + root.mid-w + root.gap;
+    out property <length> inbox-x: root.r-start + max(0px, (root.r-end - root.r-start - root.acts-w) / 2);
+    out property <length> settings-x: root.inbox-x + root.sq + root.gap;
     height: root.h + 2 * root.m;
     // drag + double-click maximize (underneath everything); with the system's title bar the
     // OS does that, and this bar is just a toolbar
@@ -263,7 +267,7 @@ export component TitleBar inherits Rectangle {
     // the islands, one for each thing on the bar (their shadows are in app.slint's layer of
     // them)
     if AppState.top-island: Glass {
-        x: root.m;
+        x: root.left-x;
         y: root.m;
         width: root.left-w;
         height: root.h;
@@ -275,8 +279,8 @@ export component TitleBar inherits Rectangle {
     // away; they stay while the pointer is on them.
     property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0;
     property <length> first-h: root.h + 34px;
-    property <length> nw: root.notice ? min(root.mid-w + 40px, root.room + 2 * root.gap - 12px) : root.mid-w;
-    property <length> nx: root.notice ? max(root.m + root.left-w + 6px, min(root.right-x - 6px - root.nw, root.mid-x - (root.nw - root.mid-w) / 2)) : root.mid-x;
+    property <length> nw: root.notice ? min(root.mid-w + 40px, root.inbox-x - root.left-x - root.left-w - 12px) : root.mid-w;
+    property <length> nx: root.notice ? max(root.left-x + root.left-w + 6px, min(root.inbox-x - 6px - root.nw, root.mid-x - (root.nw - root.mid-w) / 2)) : root.mid-x;
     // (it grows mostly down, a little up)
     property <length> ny: root.notice ? root.m - 4px : root.m;
     property <length> nh: root.notice ? max(root.first-h, ncol.preferred-height) : root.h;
@@ -375,7 +379,7 @@ export component TitleBar inherits Rectangle {
     }
     // their contents: laid out whether shown or not, so the islands know their widths
     lrow := HorizontalLayout {
-        x: root.m;
+        x: root.left-x;
         y: root.m;
         height: root.h;
         visible: AppState.top-island;
@@ -390,7 +394,7 @@ export component TitleBar inherits Rectangle {
         width: root.width - 8px;
         height: root.height - 6px;
     }
-    property <length> ring-x: AppState.top-cursor == 0 ? root.m : AppState.top-cursor == 1 ? mid.x : AppState.top-cursor == 2 ? root.inbox-x : root.settings-x;
+    property <length> ring-x: AppState.top-cursor == 0 ? root.left-x : AppState.top-cursor == 1 ? mid.x : AppState.top-cursor == 2 ? root.inbox-x : root.settings-x;
     property <length> ring-w: AppState.top-cursor == 0 ? root.left-w : AppState.top-cursor == 1 ? mid.width : root.sq;
     if root.kb && AppState.top-island && (AppState.top-cursor != 1 || root.mid-w > 0): IslandRing {
         x: root.ring-x;
