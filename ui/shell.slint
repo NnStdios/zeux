@@ -1,7 +1,7 @@
 // Zeux: window shell: title bar, workspace/server rail, profile menu.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Workspace, Server, DmItem } from "state.slint";
+import { AppState, Workspace, Server, DmItem, Notice } from "state.slint";
 import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll, IslandRing, SelectFlash } from "components.slint";
 
 component WindowButton inherits Rectangle {
@@ -142,6 +142,60 @@ component TopActions inherits HorizontalLayout {
     }
 }
 
+// A chat in the title bar's notification: its picture, its name, its newest messages under
+// it (the latest last, brighter). A click opens it, a right click puts them all away.
+component NoticeChat inherits Rectangle {
+    in property <Notice> n;
+    callback open();
+    callback away();
+    background: gta.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.corner-eq(Theme.r-lg) - 4px;
+    animate background { duration: 120ms; }
+    gta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                root.away();
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            Avatar {
+                size: 30px;
+                url: root.n.avatar;
+                initials: root.n.initials;
+                tone: root.n.tone;
+                square: root.n.square;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.n.title;
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                font-weight: 650;
+                overflow: elide;
+            }
+            for l[j] in root.n.lines: Text {
+                text: l;
+                color: j == root.n.lines.length - 1 ? Theme.text-muted : Theme.text-faint;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 // The title bar, a keyboard pane too ("top"): its cursor (AppState.top-cursor) walks the
 // profile, the search, Home's inbox and Settings.
 export component TitleBar inherits Rectangle {
@@ -213,10 +267,10 @@ export component TitleBar inherits Rectangle {
         shade: false;
         edged: false;
     }
-    // Notifications while Zeux is in front (AppState.notice-on): the search island grows
+    // Notifications while Zeux is on screen (AppState.notice-on): the search island grows
     // into them for a moment, over what is under it, and back. By chat, the latest on top,
-    // larger, each with its newest messages. A click opens the chat clicked, a right click
-    // puts them away; they stay while the pointer is on them.
+    // each with its newest messages. A click opens the chat clicked, a right click puts them
+    // away; they stay while the pointer is on them.
     property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0;
     property <length> first-h: root.h + 34px;
     property <length> nw: root.notice ? min(root.mid-w + 40px, root.room + 2 * root.gap - 12px) : root.mid-w;
@@ -259,95 +313,16 @@ export component TitleBar inherits Rectangle {
                         AppState.notice-away();
                     }
                 }
+                // (each chat a row of its own, sized by what it holds; under the first, the
+                // others as they came)
                 ncol := VerticalLayout {
-                    alignment: start;
-                    padding-bottom: AppState.notices.length > 1 ? 6px : 0px;
-                    for n[i] in AppState.notices: Rectangle {
-                        min-height: i == 0 ? root.first-h : 0px;
-                        background: gta.has-hover ? Theme.hover : transparent;
-                        border-radius: i == 0 ? 0px : Theme.r-sm;
-                        animate background { duration: 120ms; }
-                        gta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { AppState.notice-open(i); }
-                            pointer-event(e) => {
-                                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
-                                    AppState.notice-away();
-                                }
-                            }
-                        }
-                        // the latest chat: its picture large, its name, its messages
-                        if i == 0: HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 16px;
-                            padding-top: 10px;
-                            padding-bottom: 10px;
-                            spacing: 12px;
-                            VerticalLayout {
-                                alignment: center;
-                                Avatar {
-                                    size: 38px;
-                                    url: n.avatar;
-                                    initials: n.initials;
-                                    tone: n.tone;
-                                    square: n.square;
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                spacing: 2px;
-                                Text {
-                                    text: n.title;
-                                    color: Theme.text;
-                                    font-size: Theme.fs-sm;
-                                    font-weight: 650;
-                                    overflow: elide;
-                                }
-                                for l[j] in n.lines: Text {
-                                    text: l;
-                                    color: j == n.lines.length - 1 ? Theme.text-muted : Theme.text-faint;
-                                    font-size: Theme.fs-sm;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-                        // the ones before: a small picture, the name and the newest message on
-                        // a line, the messages before that under it
-                        if i > 0: HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 16px;
-                            padding-top: 5px;
-                            padding-bottom: 5px;
-                            spacing: 8px;
-                            VerticalLayout {
-                                alignment: start;
-                                Avatar {
-                                    size: 20px;
-                                    url: n.avatar;
-                                    initials: n.initials;
-                                    tone: n.tone;
-                                    square: n.square;
-                                }
-                            }
-                            VerticalLayout {
-                                spacing: 2px;
-                                Text {
-                                    text: n.title;
-                                    height: 20px;
-                                    color: Theme.text;
-                                    font-size: Theme.fs-sm;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                for l[j] in n.lines: Text {
-                                    text: l;
-                                    color: j == n.lines.length - 1 ? Theme.text-muted : Theme.text-faint;
-                                    font-size: Theme.fs-sm;
-                                    overflow: elide;
-                                }
-                            }
-                        }
+                    alignment: center;
+                    padding: 4px;
+                    spacing: 2px;
+                    for n[i] in AppState.notices: NoticeChat {
+                        n: n;
+                        open => { AppState.notice-open(i); }
+                        away => { AppState.notice-away(); }
                     }
                 }
             }

@@ -2166,9 +2166,9 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Discord"; desc: "Mentions and DMs only"; Toggle { checked <=> AppState.notify-discord; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
+            SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one, while Zeux hasn't the focus"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "In the title bar"; desc: AppState.notify-island ? "While Zeux is in front, the search island grows into each new message for a moment (with the title bar as islands), every one, whatever Once per chat says. A click opens its chat." : "While Zeux is in front, nothing shows (as the desktop's are only for when it's not)."; Toggle { checked <=> AppState.notify-island; toggled => { AppState.caret-changed(); } } }
+            SettingRow { title: "In the title bar"; desc: AppState.notify-island ? "While Zeux is on screen, focused or not, the search island grows into each new message for a moment (with the title bar as islands), by chat, every one, whatever Once per chat says. A click opens its chat." : "While Zeux has the focus, nothing shows (the desktop's pop-ups are only for when it hasn't)."; Toggle { checked <=> AppState.notify-island; toggled => { AppState.caret-changed(); } } }
             if AppState.notify-island: Divider { }
             if AppState.notify-island: SettingRow {
                 title: "Chats at once";

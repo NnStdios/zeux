@@ -12,6 +12,7 @@ use slint::ComponentHandle;
 use zeux_core::{DmInfo, ServerInfo};
 
 /// One notification: its title, its text, and the room it's about.
+#[derive(Clone)]
 pub struct Note {
     pub title: String,
     pub body: String,
@@ -27,6 +28,17 @@ pub struct Note {
     /// server (a mention) rather than a person
     pub name: String,
     pub mention: bool,
+    /// a pop-up says it too ("Once per chat" quiets a chat's next ones while it waits unread;
+    /// the title bar's island shows every one)
+    pub popup: bool,
+    /// its text is the new message's: the chat's last line changed with it, or the text isn't
+    /// shown. Not yet: Matrix counts a message a moment before its room's last line is it, so
+    /// the text is the one before (it waits for the line: `late`)
+    pub fresh: bool,
+    /// no new message, but the chat's last line caught up with one counted before: what it
+    /// said before (the text a note waiting for it has), and whether it may be a line of its
+    /// own (a DM's; a room's last line needn't be the mention)
+    pub late: Option<(String, bool)>,
 }
 
 /// How the notifications read (Settings → Notifications).
@@ -45,14 +57,32 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
     let mut v = Vec::new();
     for d in dms.iter().filter(|d| !d.muted) {
         let before = old_dms.iter().find(|o| o.room == d.room);
-        let (unread, mentions) = before.map(|o| (o.unread, o.mentions)).unwrap_or((0, 0));
+        let (unread, mentions, was) = before.map(|o| (o.unread, o.mentions, o.preview.trim())).unwrap_or((0, 0, ""));
         // something it would have said something for already waits unread
         let waited = mentions > 0 || (unread > 0 && !d.mentions_only);
+        let said = d.preview.trim();
+        let moved = !said.is_empty() && said != was;
         // "Only @mentions": the rest wait in the list without a notification
-        if (d.mentions > mentions || (d.unread > unread && !d.mentions_only)) && !(o.first_only && waited) {
+        let new = d.mentions > mentions || (d.unread > unread && !d.mentions_only);
+        // its last line caught up with a message counted before, while it waits unread
+        if !new && text && moved && before.is_some() && (d.mentions > 0 || (d.unread > 0 && !d.mentions_only)) {
+            v.push(Note {
+                title: d.name.clone(),
+                body: short(said, 300),
+                room: d.room.clone(),
+                avatar: d.avatar.clone(),
+                account: String::new(),
+                picture: None,
+                name: d.name.clone(),
+                mention: false,
+                popup: false,
+                fresh: true,
+                late: Some((short(was, 300), !d.mentions_only)),
+            });
+        }
+        if new {
             let n = d.unread.max(1);
             let count = if n == 1 { "New message".to_string() } else { format!("{n} new messages") };
-            let said = d.preview.trim();
             v.push(Note {
                 // with its text: the count beside the name once there are several
                 title: if text && !said.is_empty() && n > 1 { format!("{} ({n})", d.name) } else { d.name.clone() },
@@ -63,14 +93,34 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 picture: None,
                 name: d.name.clone(),
                 mention: false,
+                popup: !(o.first_only && waited),
+                fresh: !text || said.is_empty() || moved,
+                late: None,
             });
         }
     }
     for s in servers {
         for ch in s.channels.iter().filter(|c| !c.muted && c.mentions > 0) {
-            let before = old_servers.iter().flat_map(|o| o.channels.iter()).find(|o| o.id == ch.id).map(|o| o.mentions).unwrap_or(0);
-            if ch.mentions > before && !(o.first_only && before > 0) {
-                let said = ch.preview.trim();
+            let old = old_servers.iter().flat_map(|o| o.channels.iter()).find(|o| o.id == ch.id);
+            let (before, was) = old.map(|o| (o.mentions, o.preview.trim())).unwrap_or((0, ""));
+            let said = ch.preview.trim();
+            let moved = !said.is_empty() && said != was;
+            if ch.mentions <= before && text && moved && old.is_some() {
+                v.push(Note {
+                    title: format!("{} · {}", ch.name, s.name),
+                    body: short(said, 300),
+                    room: ch.id.clone(),
+                    avatar: s.avatar.clone(),
+                    account: String::new(),
+                    picture: None,
+                    name: s.name.clone(),
+                    mention: true,
+                    popup: false,
+                    fresh: true,
+                    late: Some((short(was, 300), false)),
+                });
+            }
+            if ch.mentions > before {
                 v.push(Note {
                     title: format!("{} · {}", ch.name, s.name),
                     body: if text && !said.is_empty() {
@@ -86,6 +136,9 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     picture: None,
                     name: s.name.clone(),
                     mention: true,
+                    popup: !(o.first_only && before > 0),
+                    fresh: !text || said.is_empty() || moved,
+                    late: None,
                 });
             }
         }
@@ -147,7 +200,17 @@ struct Group {
     avatar: String,
     name: String,
     mention: bool,
-    lines: Vec<(String, std::time::Instant)>,
+    lines: Vec<Line>,
+}
+
+/// One message of a chat in the island.
+struct Line {
+    text: String,
+    /// when its time is up
+    until: std::time::Instant,
+    /// its text may be the message before's (its chat's last line didn't catch up in time):
+    /// the line, when it does, takes its place
+    stale: bool,
 }
 
 /// What the title bar's island shows: its chats, the latest first.
@@ -183,6 +246,7 @@ impl Island {
     /// `per_chat`; only the latest without the text, whose lines only count), the chats past
     /// `chats` go.
     fn add(&mut self, n: Note, until: std::time::Instant, chats: usize, per_chat: usize) {
+        let stale = !n.fresh;
         let at = self.groups.iter().position(|g| g.account == n.account && g.room == n.room);
         let mut g = match at {
             Some(i) => self.groups.remove(i),
@@ -199,7 +263,7 @@ impl Island {
         // (a DM's title has its count: its messages are under it here)
         g.title = if n.mention { n.title } else { n.name.clone() };
         (g.avatar, g.name, g.mention) = (n.avatar, n.name, n.mention);
-        g.lines.push((n.body, until));
+        g.lines.push(Line { text: n.body, until, stale });
         let keep = per_chat.max(1);
         if g.lines.len() > keep {
             g.lines.drain(..g.lines.len() - keep);
@@ -210,7 +274,31 @@ impl Island {
 
     /// When the last of those it shows has had its time.
     fn until(&self) -> Option<std::time::Instant> {
-        self.groups.iter().flat_map(|g| g.lines.iter().map(|l| l.1)).max()
+        self.groups.iter().flat_map(|g| g.lines.iter().map(|l| l.until)).max()
+    }
+
+    /// The chat's last line caught up (`n.late`): it puts right the line shown with the text
+    /// before, or (a DM's) is a message of its own, unless it's shown already. `false`: it
+    /// changes nothing here.
+    fn late(&mut self, n: Note, until: std::time::Instant, chats: usize, per_chat: usize) -> bool {
+        let Some((was, adds)) = n.late.clone() else { return false };
+        let g = self.groups.iter_mut().find(|g| g.account == n.account && g.room == n.room);
+        if let Some(g) = g {
+            if g.lines.iter().any(|l| l.text == n.body && !l.stale) {
+                return false;
+            }
+            if let Some(l) = g.lines.iter_mut().rev().find(|l| l.stale && l.text == was) {
+                l.text = n.body;
+                l.stale = false;
+                l.until = l.until.max(until);
+                return true;
+            }
+        }
+        if !adds {
+            return false;
+        }
+        self.add(n, until, chats, per_chat);
+        true
     }
 }
 
@@ -227,18 +315,27 @@ pub fn island(ui: &crate::AppWindow, notes: Vec<Note>) {
     // without their text, a chat's messages say only how many: the latest is all of it
     let per_chat = if s.get_notify_text() { s.get_notify_per_chat().clamp(1, 6) as usize } else { 1 };
     let now = std::time::Instant::now();
-    ISLAND.with(|i| {
+    let changed = ISLAND.with(|i| {
         let mut i = i.borrow_mut();
-        if i.closing {
+        if i.closing && notes.iter().any(|n| n.late.is_none()) {
             i.groups.clear();
             i.closing = false;
         }
+        let mut changed = false;
         for n in notes {
             let t = now + read_time(&format!("{}{}", n.title, n.body), min, max);
-            i.add(n, t, chats, per_chat);
+            if n.late.is_some() {
+                changed |= i.late(n, t, chats, per_chat);
+            } else {
+                i.add(n, t, chats, per_chat);
+                changed = true;
+            }
         }
+        changed
     });
-    put(ui);
+    if changed {
+        put(ui);
+    }
 }
 
 /// The island as it stands: shown, and closing when its longest has had its time (not while
@@ -252,7 +349,7 @@ fn put(ui: &crate::AppWindow) {
             .iter()
             .map(|g| crate::Notice {
                 title: g.title.clone().into(),
-                lines: std::rc::Rc::new(slint::VecModel::from(g.lines.iter().map(|l| slint::SharedString::from(l.0.as_str())).collect::<Vec<_>>())).into(),
+                lines: std::rc::Rc::new(slint::VecModel::from(g.lines.iter().map(|l| slint::SharedString::from(l.text.as_str())).collect::<Vec<_>>())).into(),
                 avatar: crate::backend::avatar_key(&g.account, &g.avatar),
                 initials: crate::backend::initials(&g.name),
                 tone: crate::backend::person_color(&g.room),
@@ -293,7 +390,7 @@ pub fn hover(ui: &crate::AppWindow, on: bool) {
         if !on {
             let at = std::time::Instant::now() + min;
             for l in i.groups.iter_mut().flat_map(|g| g.lines.iter_mut()) {
-                l.1 = l.1.max(at);
+                l.until = l.until.max(at);
             }
         }
         !i.closing && !i.groups.is_empty()
@@ -431,12 +528,15 @@ mod tests {
     fn once_per_chat_until_read() {
         let (s1, d1) = (vec![server(1)], vec![dm("a", 1, false)]);
         let (s2, d2) = (vec![server(2)], vec![dm("a", 2, false)]);
-        // the second message while the first waits: quiet; every one without the setting
-        assert!(changes(Some((&s1, &d1)), &s2, &d2, FIRST).is_empty());
-        assert_eq!(changes(Some((&s1, &d1)), &s2, &d2, ALL).len(), 2);
+        let popups = |n: Vec<Note>| n.iter().filter(|n| n.popup).count();
+        // the second message while the first waits: no pop-up (the island has it); every one
+        // without the setting
+        assert_eq!(changes(Some((&s1, &d1)), &s2, &d2, FIRST).len(), 2);
+        assert_eq!(popups(changes(Some((&s1, &d1)), &s2, &d2, FIRST)), 0);
+        assert_eq!(popups(changes(Some((&s1, &d1)), &s2, &d2, ALL)), 2);
         // read, then a new one: it says so again
         let (s0, d0) = (vec![server(0)], vec![dm("a", 0, false)]);
-        assert_eq!(changes(Some((&s0, &d0)), &s1, &d1, FIRST).len(), 2);
+        assert_eq!(popups(changes(Some((&s0, &d0)), &s1, &d1, FIRST)), 2);
     }
 
     #[test]
@@ -475,6 +575,9 @@ mod tests {
             picture: None,
             name: room.to_uppercase(),
             mention: false,
+            popup: true,
+            fresh: true,
+            late: None,
         }
     }
 
@@ -494,7 +597,7 @@ mod tests {
         for (room, body) in [("a", "1"), ("a", "2"), ("b", "x"), ("a", "3"), ("a", "4")] {
             i.add(note("acc", room, body), t, 3, 3);
         }
-        let shown: Vec<(&str, Vec<&str>)> = i.groups.iter().map(|g| (g.room.as_str(), g.lines.iter().map(|l| l.0.as_str()).collect())).collect();
+        let shown: Vec<(&str, Vec<&str>)> = i.groups.iter().map(|g| (g.room.as_str(), g.lines.iter().map(|l| l.text.as_str()).collect())).collect();
         // the latest chat on top, its newest three; the other chat kept under it
         assert_eq!(shown, [("a", vec!["2", "3", "4"]), ("b", vec!["x"])]);
         // as many chats as set: the oldest goes
@@ -503,6 +606,44 @@ mod tests {
         // another account's chat of the same name is another chat
         i.add(note("other", "c", "z"), t, 3, 3);
         assert_eq!(i.groups.len(), 3);
+    }
+
+    #[test]
+    fn a_late_last_line_puts_its_message_right() {
+        let mut d0 = dm("a", 0, false);
+        d0.preview = "before".into();
+        // counted, its last line still the one before: not fresh
+        let mut d1 = dm("a", 1, false);
+        d1.preview = "before".into();
+        let n = changes(Some((&[], std::slice::from_ref(&d0))), &[], std::slice::from_ref(&d1), ALL);
+        assert!(n.len() == 1 && !n[0].fresh && n[0].late.is_none());
+        // the line catches up: a late one, with what it said before
+        let mut d2 = dm("a", 1, false);
+        d2.preview = "hello".into();
+        let late = changes(Some((&[], std::slice::from_ref(&d1))), &[], std::slice::from_ref(&d2), ALL);
+        assert!(late.len() == 1 && late[0].late == Some(("before".into(), true)) && !late[0].popup);
+        // in the island: the stale line takes it
+        let t = std::time::Instant::now();
+        let mut i = Island::default();
+        let mut stale = note("", "a", "before");
+        stale.fresh = false;
+        i.add(stale, t, 3, 3);
+        let mut l = note("", "a", "hello");
+        l.late = Some(("before".into(), true));
+        assert!(i.late(l, t, 3, 3));
+        assert_eq!(i.groups[0].lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["hello"]);
+        // again: shown already, nothing; a newer one counted with an older line: its own
+        let mut l = note("", "a", "hello");
+        l.late = Some(("before".into(), true));
+        assert!(!i.late(l, t, 3, 3));
+        let mut l = note("", "a", "third");
+        l.late = Some(("hello".into(), true));
+        assert!(i.late(l, t, 3, 3));
+        assert_eq!(i.groups[0].lines.len(), 2);
+        // a room's line that isn't a mention: nothing
+        let mut l = note("", "r", "chatter");
+        l.late = Some(("x".into(), false));
+        assert!(!i.late(l, t, 3, 3));
     }
 
     #[test]

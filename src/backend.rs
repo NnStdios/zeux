@@ -681,6 +681,89 @@ fn corner_coverage(x: f32, y: f32, side: f32, r: f32, power: f32) -> f32 {
     ((1.0 - norm) * r + 0.5).clamp(0.0, 1.0)
 }
 
+thread_local! {
+    /// Notifications whose text is the message before's (`Note::fresh`), each waiting a
+    /// moment for its chat's last line to catch up, by (account, room)
+    static HELD: RefCell<HashMap<(String, String), crate::notify::Note>> = RefCell::new(HashMap::new());
+}
+
+/// How long a notification waits for its chat's last line (Matrix's comes about 120 ms after
+/// the count).
+const HOLD_MS: u64 = 600;
+
+/// New notifications from a room list: out now, or (their text not caught up yet) when it
+/// has, or after HOLD_MS with what there is. A chat's last line catching up (`Note::late`)
+/// puts its held one right, or the line it's on in the island.
+fn notes_in(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
+    let mut now = Vec::new();
+    for n in notes {
+        let key = (n.account.clone(), n.room.clone());
+        if let Some((was, _)) = n.late.clone() {
+            match HELD.with(|h| h.borrow_mut().remove(&key)) {
+                Some(mut held) if held.body == was => {
+                    held.body = n.body;
+                    held.fresh = true;
+                    now.push(held);
+                }
+                // (another message since: the line is its own)
+                Some(held) => {
+                    now.push(held);
+                    now.push(n);
+                }
+                None => now.push(n),
+            }
+            continue;
+        }
+        // a newer one: the one held goes out first, as it is
+        if let Some(held) = HELD.with(|h| h.borrow_mut().remove(&key)) {
+            now.push(held);
+        }
+        if n.fresh {
+            now.push(n);
+            continue;
+        }
+        HELD.with(|h| h.borrow_mut().insert(key.clone(), n));
+        let w = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(HOLD_MS), move || {
+            let (Some(ui), Some(n)) = (w.upgrade(), HELD.with(|h| h.borrow_mut().remove(&key))) else { return };
+            notes_out(&ui, vec![n]);
+        });
+    }
+    notes_out(ui, now);
+}
+
+/// Notifications out: in the title bar's island while Zeux is on screen (not for the chat on
+/// screen while it has the focus: that one's read), and while it hasn't the focus, the
+/// desktop's pop-ups and the sound too (those Once per chat lets through; nor for a late line,
+/// whose message had its pop-up).
+fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
+    if notes.is_empty() {
+        return;
+    }
+    let s = st(ui);
+    let focused = ui.global::<crate::Theme>().get_focused();
+    if s.get_top_island() && s.get_notify_island() && !ui.window().is_minimized() {
+        let open = with_net(|n| n.open.clone()).flatten();
+        let shown = notes.iter().filter(|x| !(focused && open.as_ref() == Some(&(x.account.clone(), x.room.clone())))).cloned().collect();
+        crate::notify::island(ui, shown);
+    }
+    if focused {
+        return;
+    }
+    let mut pops: Vec<crate::notify::Note> = notes.into_iter().filter(|n| n.popup && n.late.is_none()).collect();
+    // the pop-up and the sound each have their own setting
+    if !pops.is_empty() && s.get_notify_sound() {
+        let out = s.get_output_device().to_string();
+        zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
+    }
+    if s.get_notify_popups() {
+        for n in pops.iter_mut() {
+            n.picture = note_picture(&n.account, &n.avatar);
+        }
+        crate::notify::show(pops);
+    }
+}
+
 /// A notification's picture as a file, if it's here (a moving one: its still frame).
 fn note_picture(account: &str, url: &str) -> Option<std::path::PathBuf> {
     let key = avatar_key(account, url);
@@ -1149,8 +1232,8 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             }
             Event::Servers { account, mut servers, mut dms } => {
                 // what's new since its last list: a notification (nor from an account whose
-                // kind is turned off). While Zeux has the focus it's in front of you: not the
-                // desktop's, but the title bar's island, and nothing for the chat on screen.
+                // kind is turned off), out at once, or (its text not caught up yet) a moment
+                // later (`notes_out`)
                 let focused = ui.global::<crate::Theme>().get_focused();
                 let on = |p: &str| match p {
                     "matrix" => st(ui).get_notify_matrix(),
@@ -1164,38 +1247,15 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                         return vec![];
                     }
                     let old = n.servers.get(&account).zip(n.dms.get(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
-                    if focused && !(st(ui).get_top_island() && st(ui).get_notify_island()) {
-                        return vec![];
-                    }
-                    // (the island shows every one: it's in the title bar for a moment, not a
-                    // pop-up that piles up)
-                    let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() && !focused };
-                    let mut v = crate::notify::changes(old, &servers, &dms, o);
-                    if focused {
-                        v.retain(|x| n.open.as_ref() != Some(&(account.clone(), x.room.clone())));
-                    }
-                    v
+                    let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() };
+                    crate::notify::changes(old, &servers, &dms, o)
                 })
                 .unwrap_or_default();
                 let mut notes = notes;
                 for n in notes.iter_mut() {
                     n.account = account.clone();
                 }
-                if focused {
-                    crate::notify::island(ui, notes);
-                    notes = Vec::new();
-                }
-                // the pop-up and the sound each have their own setting
-                if !notes.is_empty() && st(ui).get_notify_sound() {
-                    let out = st(ui).get_output_device().to_string();
-                    zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
-                }
-                if st(ui).get_notify_popups() {
-                    for n in notes.iter_mut() {
-                        n.picture = note_picture(&account, &n.avatar);
-                    }
-                    crate::notify::show(notes);
-                }
+                notes_in(ui, notes);
                 with_net(|n| {
                     // the chat on screen is read, whatever the server's count says (its receipt
                     // may still be on the way); not with Zeux in the background, where it
