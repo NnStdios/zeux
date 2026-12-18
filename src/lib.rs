@@ -1571,6 +1571,13 @@ fn memtest(file: String) {
                 }
                 // a file on disk, in the player
                 "play" => player::play_file(ui, &v),
+                // a notification in the title bar's island (`notice:room|name|text`)
+                "notice" => {
+                    let mut it = v.splitn(3, '|').map(str::to_string);
+                    let (room, name, body) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default());
+                    let n = notify::Note { title: name.clone(), body, room, account: "test".into(), avatar: String::new(), picture: None, name, mention: false, popup: false, fresh: true, late: None };
+                    notify::island(ui, vec![n]);
+                }
                 "view" => {
                     let v = v.clone();
                     slint::Timer::single_shot(Duration::ZERO, move || apply_start_view(&v));
