@@ -703,7 +703,7 @@ export global AppState {
     // the message box as its own island under the chat's, not inside it (Settings, Appearance)
     in-out property <bool> composer-island: false;
     // the title bar as an island like the others, not the window's top edge (Settings, Appearance)
-    in-out property <bool> top-island: false;
+    in-out property <bool> top-island: true;
     // the title bar's height (or, as an island, its islands'), in px (Settings, Appearance)
     in-out property <float> top-size: 40;
     out property <length> top-h: clamp(root.top-size, 32, 64) * 1px;

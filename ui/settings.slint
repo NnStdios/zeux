@@ -1383,8 +1383,8 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Title bar as an island";
                     desc: AppState.top-island ? "The title bar is an island like the others, with room round it." : "The title bar runs along the window's top edge.";
-                    off-default: AppState.top-island;
-                    reset => { AppState.top-island = false; AppState.caret-changed(); }
+                    off-default: !AppState.top-island;
+                    reset => { AppState.top-island = true; AppState.caret-changed(); }
                     Toggle {
                         controlled: true;
                         checked: AppState.top-island;

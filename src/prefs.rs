@@ -310,7 +310,7 @@ impl Default for Prefs {
             soft_ends: 20,
             quick_reactions: 8,
             composer_island: false,
-            top_island: false,
+            top_island: true,
             top_size: 40,
             notify_matrix: true,
             notify_mumble: true,
