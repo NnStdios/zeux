@@ -339,10 +339,18 @@ fn refresh_channel_rows(app: &App) {
 }
 
 fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
+    // the open chat's messages again (the cache's, then the server's, often seconds later):
+    // the list stays where it was scrolled to, not the bottom (a chat opened now has its
+    // place from switch_draft)
+    let s = st(ui);
+    let again = SET_FOR.with(|k| std::mem::replace(&mut *k.borrow_mut(), app.chat_key.clone())) == app.chat_key;
+    if again && app.chat_key.is_some() && s.get_restore_from_bottom() <= 0.0 && s.get_chat_from_bottom() > 2.0 {
+        s.set_restore_from_bottom(s.get_chat_from_bottom());
+    }
     app.fill_images(&mut v);
     backend::fill_pictures(&mut v);
     app.messages.set_vec(v);
-    st(ui).set_messages(ModelRc::from(app.messages.clone()));
+    s.set_messages(ModelRc::from(app.messages.clone()));
     features::messages_changed(app, ui);
     bump_scroll();
 }
@@ -617,6 +625,8 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
 thread_local! {
     /// Where each chat was left, as a distance from its bottom (only chats scrolled up far).
     static PLACES: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+    /// The chat whose messages were last put in the list (set_messages)
+    static SET_FOR: RefCell<Option<String>> = const { RefCell::new(None) };
     /// What each chat had picked when it was left: the message (its id) and the pane the
     /// keyboard was on in it (timeline or message box). Coming back puts them back.
     static PICKED: RefCell<HashMap<String, (String, String)>> = RefCell::new(HashMap::new());
@@ -701,7 +711,10 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
                 p.remove(old);
             }
         }
-        s.set_restore_from_bottom(p.get(&key).copied().unwrap_or(0.0));
+        let at = p.get(&key).copied().unwrap_or(0.0);
+        s.set_restore_from_bottom(at);
+        // (until the list says where it is: not the chat being left's)
+        s.set_chat_from_bottom(at);
     });
     // the message picked in the chat being left, and the pane, if it is one of the chat's;
     // the chat coming picks its own again when the timeline takes the keyboard

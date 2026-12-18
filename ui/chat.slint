@@ -1938,7 +1938,8 @@ export component ChatPanel inherits Rectangle {
     // isn't interrupted
     property <int> follow: AppState.follow-tick;
     changed follow => {
-        if (list.content-height - list.visible-height + list.content-y <= 240px) {
+        // (held in place: by where it is held, the rows round it may not be measured yet)
+        if ((root.anchored ? root.from-bottom : list.content-height - list.visible-height + list.content-y) <= 240px) {
             list.content-y = min(0px, list.visible-height - list.content-height);
             root.pinned = true;
         }
@@ -1975,7 +1976,9 @@ export component ChatPanel inherits Rectangle {
     // unpin a list that is really at the bottom, leaving the last message cut off
     property <length> fitted: 0px;
     changed list-y => {
-        if (list.content-height == root.fitted) {
+        // held in place, it moves only by keep-place (a scroll by hand lets go first): a row
+        // not measured yet putting it at the bottom for a moment doesn't pin it there
+        if (list.content-height == root.fitted && !root.anchored) {
             root.pinned = list.content-y <= list.visible-height - list.content-height + 2px;
         }
         if (!root.anchored) {
@@ -2182,6 +2185,7 @@ export component ChatPanel inherits Rectangle {
             root.anchored = false;
             AppState.restore-from-bottom = 0;
             root.from-bottom = list.content-height - list.visible-height + list.content-y;
+            root.pinned = list.content-y <= list.visible-height - list.content-height + 2px;
             // still near the top (a short page of history): ask for more
             root.want-older();
         }
