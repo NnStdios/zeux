@@ -363,6 +363,9 @@ fn typing_for(server: &str, channel: &str) -> &'static str {
 // ------------------------------------------------------------------ navigation
 fn apply_profile(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
+    // what this profile showed last
+    let prefs = app.x.prefs.clone();
+    features::load_shown(app, &prefs);
     let p = app.prof();
     s.set_active_profile(app.p as i32);
     let me_handle = p.accounts.first().map(|a| a.handle.clone()).unwrap_or_default();

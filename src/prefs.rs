@@ -167,6 +167,21 @@ pub struct ThemePrefs {
     pub translucent: Option<bool>,
 }
 
+/// What one profile shows: the rail's platform filters and, on top of them, the account
+/// filter (empty: all).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    /// Protocols shown in the rail.
+    pub filters: Vec<String>,
+    /// Accounts shown (their handles).
+    pub accounts: Vec<String>,
+}
+
+/// A comma-separated list.
+fn list(v: &str) -> Vec<String> {
+    v.split(',').filter(|x| !x.is_empty()).map(String::from).collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub vim: bool,
@@ -179,10 +194,8 @@ pub struct Prefs {
     pub system_titlebar: bool,
     /// Drag the window by Zeux's title bar (off for tiling window managers).
     pub titlebar_drag: bool,
-    /// Protocols shown in the rail (empty: all).
-    pub filters: Vec<String>,
-    /// Accounts shown (their handles; empty: all), on top of the protocol filters.
-    pub accounts_shown: Vec<String>,
+    /// What each profile shows, by the profile's name (a profile not here shows everything).
+    pub shown: std::collections::BTreeMap<String, Shown>,
     /// A preview card under messages with a link (the homeserver fetches the page).
     pub link_previews: bool,
     /// Cloud share links: 0 plain, 1 looked up when clicked, 2 at once.
@@ -258,8 +271,7 @@ impl Default for Prefs {
             caret: Caret::default(),
             system_titlebar: false,
             titlebar_drag: true,
-            filters: Vec::new(),
-            accounts_shown: Vec::new(),
+            shown: Default::default(),
             link_previews: true,
             cloud_links: 1,
             cloud_hosts: String::new(),
@@ -400,8 +412,10 @@ impl Prefs {
         if s.layout {
             put("titlebar", if self.system_titlebar { "system" } else { "zeux" }.into());
             put("titlebar_drag", self.titlebar_drag.to_string());
-            put("filters", self.filters.join(","));
-            put("accounts_shown", self.accounts_shown.join(","));
+            for (name, v) in &self.shown {
+                put(&format!("shown.{name}.filters"), v.filters.join(","));
+                put(&format!("shown.{name}.accounts"), v.accounts.join(","));
+            }
             put("link_previews", self.link_previews.to_string());
             put("cloud_links", self.cloud_links.to_string());
             put("cloud_hosts", self.cloud_hosts.clone());
@@ -558,7 +572,7 @@ impl Prefs {
                 Some((g, key)) => (Some(g), key.to_string()),
                 None => (None, k.clone()),
             };
-            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "theme.gradient" | "theme.shadow" | "theme.shadow_inner" | "filters" | "accounts_shown" | "status_msg" | "presence");
+            let text_only = matches!(group, Some("macro")) || matches!(k.as_str(), "theme.preset" | "theme.font" | "theme.accent" | "theme.gradient" | "theme.shadow" | "theme.shadow_inner" | "status_msg" | "presence") || matches!(group, Some("shown"));
             let val = if text_only {
                 Value::String(v)
             } else if v == "true" || v == "false" {
@@ -653,8 +667,19 @@ impl Prefs {
                 "titlebar" => self.system_titlebar = v == "system",
                 // was "profile_click", when the profile was the default
                 "titlebar_drag" => self.titlebar_drag = b,
-                "filters" => self.filters = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
-                "accounts_shown" => self.accounts_shown = v.split(',').filter(|x| !x.is_empty()).map(String::from).collect(),
+                // before each profile had its own, one set for all: the real profile's
+                "filters" => self.shown.entry("Me".into()).or_default().filters = list(&v),
+                "accounts_shown" => self.shown.entry("Me".into()).or_default().accounts = list(&v),
+                _ if k.starts_with("shown.") => {
+                    if let Some((name, what)) = k["shown.".len()..].rsplit_once('.') {
+                        let e = self.shown.entry(name.to_string()).or_default();
+                        match what {
+                            "filters" => e.filters = list(&v),
+                            "accounts" => e.accounts = list(&v),
+                            _ => {}
+                        }
+                    }
+                }
                 "link_previews" => self.link_previews = b,
                 "cloud_links" => self.cloud_links = v.parse::<i32>().unwrap_or(1).clamp(0, 2),
                 "cloud_hosts" => self.cloud_hosts = v.clone(),
@@ -1233,7 +1258,8 @@ mod tests {
         p.macros = vec![('a', "ciwhi<Esc>\nx=1".into())];
         p.caret.vfx = "railgun".into();
         p.theme.preset = Some("Frost".into());
-        p.filters = vec!["matrix".into(), "discord".into()];
+        p.shown.insert("Me".into(), Shown { filters: vec!["matrix".into(), "discord".into()], accounts: vec!["@nn:matrix.org".into()] });
+        p.shown.insert("Work.bots".into(), Shown { filters: vec!["mumble".into()], accounts: vec![] });
         let mut q = Prefs::default();
         q.merge_text(&p.to_text());
         assert_eq!(p, q);
@@ -1262,7 +1288,7 @@ mod tests {
         p.theme.font_size = Some(16.0);
         p.theme.selection = Some("#56d8f559".into());
         p.theme.mention = Some("#7dd3fc".into());
-        p.filters = vec!["matrix".into()];
+        p.shown.insert("Me".into(), Shown { filters: vec!["matrix".into()], accounts: vec![] });
         let text = p.to_toml();
         // typed values in [tables], text stays text
         assert!(text.contains("[caret]") && text.contains("opacity = 0.8") && text.contains("blink_ms = 800"), "{text}");
@@ -1276,6 +1302,10 @@ mod tests {
         r.merge_toml("# mine\nvim = true\n[caret]\nblink_ms = 500 # faster\nshape = 'block'\n").unwrap();
         assert!(r.vim && r.caret.blink_ms == 500 && r.caret.shape == "block");
         assert!(Prefs::default().merge_toml("[caret\nx = ").is_err());
+        // from before each profile had its own: the real profile's
+        let mut r = Prefs::default();
+        r.merge_toml("filters = \"matrix,discord\"\naccounts_shown = \"\"\n").unwrap();
+        assert_eq!(r.shown.get("Me").map(|v| v.filters.len()), Some(2));
     }
 
     #[test]

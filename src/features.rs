@@ -4,14 +4,15 @@
 //! for the app, macros, the user's vimrc), and settings: persistence, share codes and the cursor.
 
 use super::*;
-use crate::prefs::{Caret as CaretPrefs, Prefs, Sections};
+use crate::prefs::{Caret as CaretPrefs, Prefs, Sections, Shown};
 
 type PersonPrefs = crate::people::Person;
 
 /// Lives in `App::x`.
 #[derive(Default)]
 pub struct State {
-    /// Protocols shown in the rail (empty: all).
+    /// The open profile's picks (prefs' `shown` keeps each profile's): protocols shown in the
+    /// rail (empty: all).
     pub filters: Vec<String>,
     /// Accounts shown (handles; empty: all), on top of `filters`.
     pub accounts_shown: Vec<String>,
@@ -47,8 +48,9 @@ pub struct State {
 impl State {
     pub fn new(p: &Prefs) -> Self {
         State {
-            filters: p.filters.clone(),
-            accounts_shown: p.accounts_shown.clone(),
+            // the real profile's, which opens first
+            filters: p.shown.get("Me").map(|v| v.filters.clone()).unwrap_or_default(),
+            accounts_shown: p.shown.get("Me").map(|v| v.accounts.clone()).unwrap_or_default(),
             prefs: p.clone(),
             startup_theme: p.theme.preset.clone(),
             order: crate::rail::load(),
@@ -331,6 +333,14 @@ pub fn toggle_account(app: &mut App, ui: &AppWindow, handle: &str) {
         }
     }
     filters_changed(app, ui);
+}
+
+/// The open profile's picks, as `p` keeps them, become the filters in use (each profile
+/// shows what it showed last, across restarts too).
+pub fn load_shown(app: &mut App, p: &Prefs) {
+    let v = p.shown.get(app.prof().profile.name.as_str()).cloned().unwrap_or_default();
+    app.x.filters = v.filters;
+    app.x.accounts_shown = v.accounts;
 }
 
 pub fn filters_changed(app: &mut App, ui: &AppWindow) {
@@ -1753,8 +1763,14 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.caret = caret_from_ui(ui);
     p.system_titlebar = s.get_system_titlebar();
     p.titlebar_drag = s.get_titlebar_drag();
-    p.filters = app.x.filters.clone();
-    p.accounts_shown = app.x.accounts_shown.clone();
+    // the open profile's picks (the others' are as they were saved)
+    let here = Shown { filters: app.x.filters.clone(), accounts: app.x.accounts_shown.clone() };
+    let name = app.prof().profile.name.to_string();
+    if here == Shown::default() {
+        p.shown.remove(&name);
+    } else {
+        p.shown.insert(name, here);
+    }
     p.link_previews = s.get_link_previews();
     p.cloud_links = s.get_cloud_links();
     p.cloud_hosts = s.get_cloud_hosts().to_string();
@@ -1966,8 +1982,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_sound(p.notify_sound);
         s.set_notify_first(p.notify_first);
         crate::player::list_config_dirs(ui);
-        app.x.filters = p.filters.clone();
-        app.x.accounts_shown = p.accounts_shown.clone();
+        load_shown(app, p);
         refresh_workspaces(app, ui);
         refresh_rail(app, ui);
     }
