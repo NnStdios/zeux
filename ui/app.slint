@@ -92,6 +92,13 @@ export component AppWindow inherits Window {
     // the island right of the sidebar: Home's overview or friends, or a server's page; else a chat
     property <bool> paged: root.home-overview || root.home-friends || (!root.home && AppState.server-home);
     property <bool> members-shown: AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
+    // across the window: the middle of each thing on the title bar, and where each column of
+    // panes starts and ends (the rail, the sidebar, the chat or page, the member list). Ctrl+j
+    // / k between the bar and the panes go to what is under or over (features::pane_move).
+    out property <[length]> top-cs: [tb.c0, tb.c1, tb.c2, tb.c3];
+    out property <[length]> pane-cols: [rail.x, rail.x + rail.width, side.x, side.x + side.width,
+        side.x + side.width + 10px, root.width - 10px - (root.members-shown ? Theme.members-w + 10px : 0px),
+        root.width - 10px - Theme.members-w, root.width - 10px];
     // a right-click menu covers the app as the other menus do, but not over the picture viewer:
     // a snapshot taken then holds the viewer's dimming, and the viewer dims it again on top
     property <bool> ctx-covers: AppState.show-ctx-menu && !AppState.show-image;
@@ -264,7 +271,7 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             // the title bar is a keyboard pane too (Ctrl+k from a pane under it): h / l along the
-            // profile, the search, Home's inbox and Settings, Enter opens, j goes back down.
+            // profile, the search, Home's inbox and Settings, Enter opens, j to the pane under.
             // A click on it selects it, its cursor on what was clicked (shell.slint).
             top := FocusScope {
                 // over the islands' shadows (they reach up into it), its outline too

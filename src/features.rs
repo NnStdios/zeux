@@ -676,11 +676,10 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let cur = s.get_pane().to_string();
     // into the chat from beside it: the pane of it you left (the message picked stays)
     let back_in = crate::chat_pane(app);
-    // where the title bar was entered from: j takes you back there
-    thread_local! {
-        static BACK: RefCell<String> = const { RefCell::new(String::new()) };
-    }
-    let back = BACK.with(|b| b.borrow().clone());
+    // the title bar and the panes under it: by where they are across the window
+    let cols = pane_cols(ui, members);
+    let cs: Vec<f32> = ui.get_top_cs().iter().collect();
+    let under = cs.get(s.get_top_cursor().max(0) as usize).map_or("main", |&c| col_at(&cols, c));
     let next = match (cur.as_str(), dir) {
         // an overlay closed: the keyboard back where it was (the message box at first)
         ("rail" | "sidebar" | "timeline" | "members" | "page" | "top" | "header", "refocus") => cur.as_str(),
@@ -690,7 +689,8 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
             s.set_top_cursor(c.clamp(0, 3));
             return;
         }
-        ("top", "j") => if back.is_empty() { "sidebar" } else { back.as_str() },
+        // j: the pane under the thing its cursor is on (a chat from its header down)
+        ("top", "j") => if under == "main" { "header" } else { under },
         ("top", "next") => "rail",
         // the chat's header: over the timeline, under the title bar
         ("header", "k") => "top",
@@ -726,8 +726,15 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
         n => n,
     };
     let next = if !chat && !page && matches!(next, "timeline" | "composer" | "header") { "sidebar" } else { next };
+    // into the title bar from under it: its cursor on the thing over the pane left
     if next == "top" && cur != "top" {
-        BACK.with(|b| *b.borrow_mut() = cur.clone());
+        let col = match cur.as_str() {
+            "rail" | "sidebar" | "members" => cur.as_str(),
+            _ => "main",
+        };
+        if let Some(&(_, a, b)) = cols.iter().find(|c| c.0 == col) {
+            s.set_top_cursor(top_over(&cs, a, b) as i32);
+        }
     }
     // the timeline remembers the message picked in it; out of the chat, it remembers which of
     // its panes you were on
@@ -736,6 +743,34 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     }
     s.set_pane(next.into());
     s.set_pane_tick(s.get_pane_tick() + 1);
+}
+
+/// The columns of panes across the window, each from where it starts to where it ends
+/// (app.slint's pane-cols): the rail, the sidebar, the chat or page, and the member list when
+/// it is up.
+fn pane_cols(ui: &AppWindow, members: bool) -> Vec<(&'static str, f32, f32)> {
+    let v: Vec<f32> = ui.get_pane_cols().iter().collect();
+    let names = ["rail", "sidebar", "main", "members"];
+    let n = if members { 4 } else { 3 };
+    (0..n).filter(|&i| v.len() >= 2 * i + 2).map(|i| (names[i], v[2 * i], v[2 * i + 1])).collect()
+}
+
+/// How far a point across the window is from a column (0 in it).
+fn off(x: f32, a: f32, b: f32) -> f32 {
+    (a - x).max(x - b).max(0.0)
+}
+
+/// The column a point across the window is in, or the nearest one.
+fn col_at(cols: &[(&'static str, f32, f32)], x: f32) -> &'static str {
+    cols.iter().min_by(|p, q| off(x, p.1, p.2).total_cmp(&off(x, q.1, q.2))).map_or("main", |c| c.0)
+}
+
+/// The thing on the title bar over a column (from `a` to `b`): of those over it, the nearest
+/// its middle; with none over it, the nearest one.
+fn top_over(cs: &[f32], a: f32, b: f32) -> usize {
+    let mid = (a + b) / 2.0;
+    let key = |c: f32| (off(c, a, b), (c - mid).abs());
+    (0..cs.len()).min_by(|&i, &j| key(cs[i]).partial_cmp(&key(cs[j])).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(1)
 }
 
 /// Rows of the sidebar list (DMs at Home, channels elsewhere).
@@ -2717,4 +2752,29 @@ pub fn wire(win: &AppWindow) {
             if what.is_empty() { "That code holds no settings.".into() } else { format!("Imported: {}.", what.join(", ")).into() }
         })
     });
+}
+
+#[cfg(test)]
+mod pane_tests {
+    use super::{col_at, top_over};
+
+    const COLS: [(&str, f32, f32); 4] = [("rail", 10.0, 84.0), ("sidebar", 94.0, 334.0), ("main", 344.0, 1180.0), ("members", 1190.0, 1430.0)];
+
+    #[test]
+    fn a_point_is_in_the_column_under_it_or_the_nearest() {
+        assert_eq!(col_at(&COLS, 50.0), "rail");
+        assert_eq!(col_at(&COLS, 340.0), "main");
+        assert_eq!(col_at(&COLS, 700.0), "main");
+        assert_eq!(col_at(&COLS, 1435.0), "members");
+        assert_eq!(col_at(&COLS[..3], 1300.0), "main");
+    }
+
+    #[test]
+    fn the_title_bar_thing_over_a_column() {
+        // the profile, the search, the inbox, Settings
+        let cs = [387.0, 720.0, 1000.0, 1046.0];
+        assert_eq!(top_over(&cs, 10.0, 84.0), 0);
+        assert_eq!(top_over(&cs, 344.0, 1180.0), 1);
+        assert_eq!(top_over(&cs, 1190.0, 1430.0), 3);
+    }
 }
