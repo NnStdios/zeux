@@ -59,11 +59,11 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
     let mut v = Vec::new();
     for d in dms.iter().filter(|d| !d.muted) {
         let before = old_dms.iter().find(|o| o.room == d.room);
-        let (unread, mentions, was) = before.map(|o| (o.unread, o.mentions, o.preview.trim())).unwrap_or((0, 0, ""));
+        let (unread, mentions, was, was_event) = before.map(|o| (o.unread, o.mentions, o.preview.trim(), o.last_event.as_str())).unwrap_or((0, 0, "", ""));
         // something it would have said something for already waits unread
         let waited = mentions > 0 || (unread > 0 && !d.mentions_only);
         let said = d.preview.trim();
-        let moved = !said.is_empty() && said != was;
+        let moved = moved_on(said, was, &d.last_event, was_event);
         // "Only @mentions": the rest wait in the list without a notification
         let new = d.mentions > mentions || (d.unread > unread && !d.mentions_only);
         // its last line caught up with a message counted before, while it waits unread
@@ -108,9 +108,10 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
         // a mention, or (the bell's "All messages") any message
         for ch in s.channels.iter().filter(|c| !c.muted && (c.mentions > 0 || (c.unread && !c.mentions_only))) {
             let old = old_servers.iter().flat_map(|o| o.channels.iter()).find(|o| o.id == ch.id);
-            let (before, was_unread, was_ts, was) = old.map(|o| (o.mentions, o.unread, o.ts_ms, o.preview.trim())).unwrap_or((0, false, 0, ""));
+            let (before, was_unread, was_ts, was, was_event) =
+                old.map(|o| (o.mentions, o.unread, o.ts_ms, o.preview.trim(), o.last_event.as_str())).unwrap_or((0, false, 0, "", ""));
             let said = ch.preview.trim();
-            let moved = !said.is_empty() && said != was;
+            let moved = moved_on(said, was, &ch.last_event, was_event);
             // a message since, in a room every message of which notifies (its time moved on
             // while it's unread: a count it hasn't)
             let message = !ch.mentions_only && ch.unread && old.is_some() && ch.ts_ms > was_ts;
@@ -158,6 +159,15 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
         }
     }
     v
+}
+
+/// The chat's last line is another message: by its ID where there is one (the same text twice
+/// is two messages), else by its text.
+fn moved_on(said: &str, was: &str, event: &str, was_event: &str) -> bool {
+    if event.is_empty() && was_event.is_empty() {
+        return !said.is_empty() && said != was;
+    }
+    !event.is_empty() && event != was_event
 }
 
 /// A picture as a round PNG for a notification, in Zeux's cache (one file per picture,
@@ -309,7 +319,9 @@ impl Island {
         let Some((was, adds)) = n.late.clone() else { return false };
         let g = self.groups.iter_mut().find(|g| g.account == n.account && g.room == n.room);
         if let Some(g) = g {
-            if g.lines.iter().any(|l| l.text == n.body && !l.stale) {
+            // (by its ID where there is one: the same text twice is two messages)
+            let shown = |l: &Line| if n.event.is_empty() { l.text == n.body } else { l.event == n.event };
+            if g.lines.iter().any(|l| shown(l) && !l.stale) {
                 return false;
             }
             if let Some(l) = g.lines.iter_mut().rev().find(|l| l.stale && l.text == was) {
@@ -790,6 +802,21 @@ mod tests {
         assert!(changes(Some((&room(true, 2, false), &[])), &room(true, 3, false), &[], FIRST).iter().all(|n| !n.popup));
         // only mentions: the rest wait unread
         assert!(changes(Some((&room(false, 1, true), &[])), &room(true, 2, true), &[], ALL).is_empty());
+    }
+
+    #[test]
+    fn the_same_text_twice_is_two_messages() {
+        let mut d1 = dm("a", 1, false);
+        (d1.preview, d1.last_event) = ("e".into(), "$1".into());
+        let mut d2 = dm("a", 2, false);
+        (d2.preview, d2.last_event) = ("e".into(), "$2".into());
+        let n = changes(Some((&[], std::slice::from_ref(&d1))), &[], std::slice::from_ref(&d2), ALL);
+        assert!(n.len() == 1 && n[0].fresh && n[0].event == "$2");
+        // counted first, its line after: the line still catches up
+        let mut d3 = d1.clone();
+        d3.unread = 2;
+        let n = changes(Some((&[], std::slice::from_ref(&d3))), &[], std::slice::from_ref(&d2), ALL);
+        assert!(n.len() == 1 && n[0].late.is_some() && n[0].event == "$2");
     }
 
     #[test]
