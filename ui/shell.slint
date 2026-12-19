@@ -115,9 +115,11 @@ component SearchPill inherits Rectangle {
 // Home's inbox and Settings, then the window's own buttons (unless the system draws them)
 component TopActions inherits HorizontalLayout {
     in property <bool> kb;
-    // the middle of each button, across the bar (TitleBar's c2, c3)
-    out property <length> inbox-c: btns.x + ib.x + ib.width / 2;
-    out property <length> settings-c: btns.x + sb.x + sb.width / 2;
+    // where each button starts, across the bar (TitleBar's l2, l3), and how wide it is
+    out property <length> inbox-l: btns.x + ib.x;
+    out property <length> settings-l: btns.x + sb.x;
+    out property <length> inbox-w: ib.width;
+    out property <length> settings-w: sb.width;
     btns := HorizontalLayout {
         spacing: 2px;
         ib := IconButton {
@@ -226,12 +228,16 @@ export component TitleBar inherits Rectangle {
     out property <length> left-x: max(root.m, root.mid-x - root.dock - root.left-w);
     out property <length> inbox-x: min(root.r-end - root.acts-w, root.mid-x + root.mid-w + root.dock);
     out property <length> settings-x: root.inbox-x + root.sq + root.gap;
-    // the middle of each thing its cursor walks (0 to 3), across the window: Ctrl+j / k
-    // between the bar and the panes under it go by them (app.slint's top-cs)
-    out property <length> c0: AppState.top-island ? root.left-x + root.left-w / 2 : brow.x + bchip.x + bchip.width / 2;
-    out property <length> c1: AppState.top-island ? root.mid-x + root.mid-w / 2 : brow.x + bpill.x + bpill.width / 2;
-    out property <length> c2: AppState.top-island ? root.inbox-x + root.sq / 2 : brow.x + bacts.x + bacts.inbox-c;
-    out property <length> c3: AppState.top-island ? root.settings-x + root.sq / 2 : brow.x + bacts.x + bacts.settings-c;
+    // where each thing its cursor walks (0 to 3) starts across the window, and how wide it
+    // is: Ctrl+j / k between the bar and the panes under it go by them (app.slint's top-spans)
+    out property <length> l0: AppState.top-island ? root.left-x : brow.x + bchip.x;
+    out property <length> l1: AppState.top-island ? root.mid-x : brow.x + bpill.x;
+    out property <length> l2: AppState.top-island ? root.inbox-x : brow.x + bacts.x + bacts.inbox-l;
+    out property <length> l3: AppState.top-island ? root.settings-x : brow.x + bacts.x + bacts.settings-l;
+    out property <length> w0: AppState.top-island ? root.left-w : bchip.width;
+    out property <length> w1: AppState.top-island ? root.mid-w : bpill.width;
+    out property <length> w2: AppState.top-island ? root.sq : bacts.inbox-w;
+    out property <length> w3: AppState.top-island ? root.sq : bacts.settings-w;
     height: root.h + 2 * root.m;
     // drag + double-click maximize (underneath everything); with the system's title bar the
     // OS does that, and this bar is just a toolbar

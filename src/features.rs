@@ -678,8 +678,11 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let back_in = crate::chat_pane(app);
     // the title bar and the panes under it: by where they are across the window
     let cols = pane_cols(ui, members);
-    let cs: Vec<f32> = ui.get_top_cs().iter().collect();
-    let under = cs.get(s.get_top_cursor().max(0) as usize).map_or("main", |&c| col_at(&cols, c));
+    let tops = top_spans(ui);
+    let under = tops.get(s.get_top_cursor().max(0) as usize).map_or("main", |&t| {
+        let spans: Vec<(f32, f32)> = cols.iter().map(|c| (c.1, c.2)).collect();
+        best_match(&spans, t).map_or("main", |i| cols[i].0)
+    });
     let next = match (cur.as_str(), dir) {
         // an overlay closed: the keyboard back where it was (the message box at first)
         ("rail" | "sidebar" | "timeline" | "members" | "page" | "top" | "header", "refocus") => cur.as_str(),
@@ -733,7 +736,7 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
             _ => "main",
         };
         if let Some(&(_, a, b)) = cols.iter().find(|c| c.0 == col) {
-            s.set_top_cursor(top_over(&cs, a, b) as i32);
+            s.set_top_cursor(best_match(&tops, (a, b)).unwrap_or(1) as i32);
         }
     }
     // the timeline remembers the message picked in it; out of the chat, it remembers which of
@@ -755,22 +758,27 @@ fn pane_cols(ui: &AppWindow, members: bool) -> Vec<(&'static str, f32, f32)> {
     (0..n).filter(|&i| v.len() >= 2 * i + 2).map(|i| (names[i], v[2 * i], v[2 * i + 1])).collect()
 }
 
-/// How far a point across the window is from a column (0 in it).
-fn off(x: f32, a: f32, b: f32) -> f32 {
-    (a - x).max(x - b).max(0.0)
+/// Where each thing on the title bar starts and ends across the window (app.slint's
+/// top-spans): the profile, the search, the inbox, Settings.
+fn top_spans(ui: &AppWindow) -> Vec<(f32, f32)> {
+    let v: Vec<f32> = ui.get_top_spans().iter().collect();
+    v.chunks_exact(2).map(|p| (p[0], p[0] + p[1])).collect()
 }
 
-/// The column a point across the window is in, or the nearest one.
-fn col_at(cols: &[(&'static str, f32, f32)], x: f32) -> &'static str {
-    cols.iter().min_by(|p, q| off(x, p.1, p.2).total_cmp(&off(x, q.1, q.2))).map_or("main", |c| c.0)
-}
-
-/// The thing on the title bar over a column (from `a` to `b`): of those over it, the nearest
-/// its middle; with none over it, the nearest one.
-fn top_over(cs: &[f32], a: f32, b: f32) -> usize {
-    let mid = (a + b) / 2.0;
-    let key = |c: f32| (off(c, a, b), (c - mid).abs());
-    (0..cs.len()).min_by(|&i, &j| key(cs[i]).partial_cmp(&key(cs[j])).unwrap_or(std::cmp::Ordering::Equal)).unwrap_or(1)
+/// Of the spans across the window in `cands`, the one that most goes with `to` (the thing
+/// above or under it): by how much of each the two share (the part of the candidate over it,
+/// and of it under the candidate, added), so a small thing wholly over a pane and a wide one
+/// over most of it both count; even, the one whose middle is nearer; with none sharing any,
+/// the nearest.
+fn best_match(cands: &[(f32, f32)], to: (f32, f32)) -> Option<usize> {
+    let share = |(a, b): (f32, f32)| {
+        let o = (b.min(to.1) - a.max(to.0)).max(0.0);
+        o / (b - a).max(1.0) + o / (to.1 - to.0).max(1.0)
+    };
+    let gap = |(a, b): (f32, f32)| (to.0 - b).max(a - to.1).max(0.0);
+    let mid = |(a, b): (f32, f32)| (a + b) / 2.0;
+    let key = |c: (f32, f32)| (-share(c), gap(c), (mid(c) - mid(to)).abs());
+    (0..cands.len()).min_by(|&i, &j| key(cands[i]).partial_cmp(&key(cands[j])).unwrap_or(std::cmp::Ordering::Equal))
 }
 
 /// Rows of the sidebar list (DMs at Home, channels elsewhere).
@@ -2756,25 +2764,31 @@ pub fn wire(win: &AppWindow) {
 
 #[cfg(test)]
 mod pane_tests {
-    use super::{col_at, top_over};
+    use super::best_match;
 
-    const COLS: [(&str, f32, f32); 4] = [("rail", 10.0, 84.0), ("sidebar", 94.0, 334.0), ("main", 344.0, 1180.0), ("members", 1190.0, 1430.0)];
+    // a 2560 px window: the rail, the sidebar, the chat or page, the member list
+    const COLS: [(f32, f32); 4] = [(10.0, 84.0), (94.0, 334.0), (344.0, 2300.0), (2310.0, 2550.0)];
+    // the profile, the search, the inbox, Settings (the islands kept to the search, mid-window)
+    const TOPS: [(f32, f32); 4] = [(960.0, 1022.0), (1050.0, 1510.0), (1538.0, 1578.0), (1584.0, 1624.0)];
 
     #[test]
-    fn a_point_is_in_the_column_under_it_or_the_nearest() {
-        assert_eq!(col_at(&COLS, 50.0), "rail");
-        assert_eq!(col_at(&COLS, 340.0), "main");
-        assert_eq!(col_at(&COLS, 700.0), "main");
-        assert_eq!(col_at(&COLS, 1435.0), "members");
-        assert_eq!(col_at(&COLS[..3], 1300.0), "main");
+    fn up_goes_to_what_is_most_over_the_pane() {
+        // nothing over the rail: the nearest
+        assert_eq!(best_match(&TOPS, COLS[0]), Some(0));
+        // the search, not the inbox (whose middle is nearer the page's)
+        assert_eq!(best_match(&TOPS, COLS[2]), Some(1));
+        // a small window: Settings wholly over the member list, the search over part of it
+        let tops = [(300.0, 362.0), (390.0, 1250.0), (1278.0, 1318.0), (1324.0, 1364.0)];
+        assert_eq!(best_match(&tops, (1230.0, 1470.0)), Some(3));
     }
 
     #[test]
-    fn the_title_bar_thing_over_a_column() {
-        // the profile, the search, the inbox, Settings
-        let cs = [387.0, 720.0, 1000.0, 1046.0];
-        assert_eq!(top_over(&cs, 10.0, 84.0), 0);
-        assert_eq!(top_over(&cs, 344.0, 1180.0), 1);
-        assert_eq!(top_over(&cs, 1190.0, 1430.0), 3);
+    fn down_goes_to_the_pane_most_under_it() {
+        assert_eq!(best_match(&COLS, TOPS[1]), Some(2));
+        assert_eq!(best_match(&COLS, (2400.0, 2440.0)), Some(3));
+        // across two panes: the one with more of it
+        assert_eq!(best_match(&COLS, (2280.0, 2320.0)), Some(2));
+        // over none: the nearest
+        assert_eq!(best_match(&COLS[..3], (2400.0, 2440.0)), Some(2));
     }
 }

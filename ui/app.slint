@@ -92,10 +92,11 @@ export component AppWindow inherits Window {
     // the island right of the sidebar: Home's overview or friends, or a server's page; else a chat
     property <bool> paged: root.home-overview || root.home-friends || (!root.home && AppState.server-home);
     property <bool> members-shown: AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
-    // across the window: the middle of each thing on the title bar, and where each column of
-    // panes starts and ends (the rail, the sidebar, the chat or page, the member list). Ctrl+j
-    // / k between the bar and the panes go to what is under or over (features::pane_move).
-    out property <[length]> top-cs: [tb.c0, tb.c1, tb.c2, tb.c3];
+    // across the window: where each thing on the title bar starts and how wide it is, and
+    // where each column of panes starts and ends (the rail, the sidebar, the chat or page, the
+    // member list). Ctrl+j / k between the bar and the panes go to what is most under or over
+    // (features::pane_move).
+    out property <[length]> top-spans: [tb.l0, tb.w0, tb.l1, tb.w1, tb.l2, tb.w2, tb.l3, tb.w3];
     out property <[length]> pane-cols: [rail.x, rail.x + rail.width, side.x, side.x + side.width,
         side.x + side.width + 10px, root.width - 10px - (root.members-shown ? Theme.members-w + 10px : 0px),
         root.width - 10px - Theme.members-w, root.width - 10px];
