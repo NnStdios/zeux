@@ -33,7 +33,9 @@ export component AppWindow inherits Window {
     background: Theme.translucent ? transparent : Theme.bg;
     preferred-width: 1440px;
     preferred-height: 900px;
-    min-width: 1060px;
+    // the rail, the sidebar and a chat beside them (the member list steps aside before this:
+    // Theme.members-fit)
+    min-width: 900px;
     min-height: 660px;
     default-font-family: Theme.font-family;
     default-font-size: Theme.font-size;
@@ -93,7 +95,7 @@ export component AppWindow inherits Window {
     changed home-overview => { AppState.inbox-on-screen(self.home-overview); }
     // the island right of the sidebar: Home's overview or friends, or a server's page; else a chat
     property <bool> paged: root.home-overview || root.home-friends || (!root.home && AppState.server-home);
-    property <bool> members-shown: AppState.show-members && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
+    property <bool> members-shown: AppState.show-members && Theme.members-fit && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
     // across the window: where each thing on the title bar starts and how wide it is, and
     // where each column of panes starts and ends (the rail, the sidebar, the chat or page, the
     // member list). Ctrl+j / k between the bar and the panes go to what is most under or over

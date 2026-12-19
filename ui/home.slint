@@ -414,6 +414,11 @@ component FavoritesSection inherits VerticalLayout {
 export component HomeDashboard inherits Glass {
     clip: true;
     property <bool> wide: self.width >= 1250px;
+    // too narrow for the favorites beside the inbox (a window tiled to half a 1080p screen):
+    // they go under it
+    property <bool> narrow: self.width < 740px;
+    // too narrow for a stat per platform as well: only the totals
+    property <bool> few-stats: self.width < 960px;
     property <string> filter: AppState.home-filter;
     changed filter => { AppState.home-filter-changed(); }
     hfl := SoftScroll {
@@ -448,16 +453,19 @@ export component HomeDashboard inherits Glass {
                     clicked => { AppState.home-filter = AppState.home-filter == "mentions" ? "" : "mentions"; }
                 }
                 // per platform, with two or more: what's new on each (click: only that one)
-                for ws in AppState.workspaces: HorizontalLayout {
-                    if ws.kind != "home" && ws.accounts > 0 && AppState.rail-ws.length > 2: Stat {
-                        value: ws.name;
-                        label: ws.unread-chats == 0 && ws.mentions == 0 ? "all read" : (ws.unread-chats > 0 ? "\{ws.unread-chats} unread" : "") + (ws.unread-chats > 0 && ws.mentions > 0 ? " · " : "") + (ws.mentions > 0 ? "\{ws.mentions} @" : "");
-                        tone: Theme.proto(ws.kind);
-                        icon: Icons.proto(ws.kind);
-                        has-icon: true;
-                        dim: ws.unread-chats == 0 && ws.mentions == 0 && AppState.home-filter != ws.kind;
-                        selected: AppState.home-filter == ws.kind;
-                        clicked => { AppState.home-filter = AppState.home-filter == ws.kind ? "" : ws.kind; }
+                if !root.few-stats: HorizontalLayout {
+                    spacing: 8px;
+                    for ws in AppState.workspaces: HorizontalLayout {
+                        if ws.kind != "home" && ws.accounts > 0 && AppState.rail-ws.length > 2: Stat {
+                            value: ws.name;
+                            label: ws.unread-chats == 0 && ws.mentions == 0 ? "all read" : (ws.unread-chats > 0 ? "\{ws.unread-chats} unread" : "") + (ws.unread-chats > 0 && ws.mentions > 0 ? " · " : "") + (ws.mentions > 0 ? "\{ws.mentions} @" : "");
+                            tone: Theme.proto(ws.kind);
+                            icon: Icons.proto(ws.kind);
+                            has-icon: true;
+                            dim: ws.unread-chats == 0 && ws.mentions == 0 && AppState.home-filter != ws.kind;
+                            selected: AppState.home-filter == ws.kind;
+                            clicked => { AppState.home-filter = AppState.home-filter == ws.kind ? "" : ws.kind; }
+                        }
                     }
                 }
             }
@@ -601,7 +609,7 @@ export component HomeDashboard inherits Glass {
                     }
                 }
                 // favorites, then what's happening; side by side when there's room
-                VerticalLayout {
+                if !root.narrow: VerticalLayout {
                     horizontal-stretch: 2;
                     min-width: 260px;
                     max-width: 380px;
@@ -617,6 +625,8 @@ export component HomeDashboard inherits Glass {
                     max-width: 300px;
                 }
             }
+            if root.narrow: FavoritesSection { }
+            if root.narrow: ActivitySection { }
         }
     }
 }

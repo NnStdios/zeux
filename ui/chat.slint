@@ -2511,7 +2511,7 @@ export component ChatPanel inherits Rectangle {
                     }
                     IconButton {
                         icon: Icons.users;
-                        active: AppState.show-members;
+                        active: AppState.show-members && Theme.members-fit;
                         kb: head.has-focus && AppState.head-cursor == 3;
                         y: (parent.height - self.height) / 2;
                         clicked => { AppState.show-members = !AppState.show-members; }

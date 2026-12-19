@@ -697,7 +697,7 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     let home = s.get_active_kind() == "home";
     let chat = !home || s.get_home_page() == "dm";
     // the member list is up: a server's chat, or a group chat at Home (as app.slint shows it)
-    let members = s.get_show_members() && if home { s.get_home_page() == "dm" && s.get_members().row_count() > 0 } else { !s.get_server_home() };
+    let members = s.get_show_members() && ui.global::<Theme>().get_members_fit() && if home { s.get_home_page() == "dm" && s.get_members().row_count() > 0 } else { !s.get_server_home() };
     // Home's overview or a server's page instead of a chat
     let page = (home && matches!(s.get_home_page().as_str(), "overview" | "friends")) || (!home && s.get_server_home());
     let cur = s.get_pane().to_string();
