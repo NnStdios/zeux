@@ -279,13 +279,19 @@ export component SelectFlash inherits Rectangle {
     // what the keyboard is on: it flashes when it gets it with a pane (AppState.pane-fresh)
     in property <bool> on;
     property <bool> lit: root.on && AppState.pane-fresh;
+    // the keyboard came here with a click in it: no flash, the pointer is on it already
+    function clicked-in() -> bool {
+        return AppState.by-pointer
+            && AppState.press-x >= self.absolute-position.x && AppState.press-x < self.absolute-position.x + self.width
+            && AppState.press-y >= self.absolute-position.y && AppState.press-y < self.absolute-position.y + self.height;
+    }
     changed lit => {
-        if (self.lit) {
+        if (self.lit && !self.clicked-in()) {
             self.start-at(AppState.flash-at);
         }
     }
     init => {
-        if (root.on && AppState.flash-live) {
+        if (root.on && AppState.flash-live && !self.clicked-in()) {
             self.start-at(AppState.flash-at);
         }
     }

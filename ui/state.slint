@@ -1038,6 +1038,9 @@ export global AppState {
     in-out property <int> field-seen;
     in-out property <int> press-tick;
     in-out property <bool> text-kept;
+    // the last input was a left press, not a key: what the keyboard went to under the pointer
+    // doesn't flash (SelectFlash), the user is looking at it already
+    in-out property <bool> by-pointer;
     public function island-press(p: string, at: Point, w: length, h: length) {
         if (self.overlay || self.pane-tick != self.press-tick) {
             return;

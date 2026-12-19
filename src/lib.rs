@@ -1415,6 +1415,9 @@ pub fn run(launch: Launch) {
                 || matches!(ev, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
             {
                 if let Some(ui) = weak.upgrade() {
+                    if matches!(ev, WindowEvent::KeyboardInput { .. }) {
+                        st(&ui).set_by_pointer(false);
+                    }
                     keyboard_back(&ui);
                 }
             }
@@ -1750,6 +1753,7 @@ fn note_press(ui: &AppWindow, x: f32, y: f32) {
     s.set_press_y(y);
     s.set_field_seen(s.get_field_tick());
     s.set_press_tick(s.get_pane_tick());
+    s.set_by_pointer(true);
 }
 
 /// A left press: counted in AppState.left-press once Slint has handled it. A message's text
