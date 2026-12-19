@@ -356,10 +356,13 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
 }
 
 /// Updates only the channel rows that are visible (e.g. the voice users).
+/// Nothing when no server is open (home, the DMs): a voice chat goes on talking there.
 fn refresh_channel_rows(app: &App) {
-    let sd = &app.profiles[app.p].workspaces[app.ws].servers[app.server];
+    let Some(sd) = app.profiles.get(app.p).and_then(|p| p.workspaces.get(app.ws)).and_then(|w| w.servers.get(app.server)) else { return };
     for (vi, &ri) in app.visible.iter().enumerate() {
-        app.channels.set_row_data(vi, sd.channels[ri].to_ui());
+        if let Some(ch) = sd.channels.get(ri) {
+            app.channels.set_row_data(vi, ch.to_ui());
+        }
     }
 }
 
