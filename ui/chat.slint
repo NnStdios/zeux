@@ -9,6 +9,7 @@ import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 export component ReactionChip inherits Rectangle {
     in property <Reaction> r;
     callback clicked();
+    out property <bool> hovered: ta.has-hover;
     // who reacted (the first three by their pictures), and on hover, by name
     property <[Reactor]> who: r.who == "" ? [] : AppState.reactors(r.who, AppState.members-rev);
     property <string> names: who.length == 0 ? ""

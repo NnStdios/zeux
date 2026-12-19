@@ -153,8 +153,14 @@ component NoticeMessage inherits Rectangle {
     callback dismiss();
     callback react(string);
     callback menu(length, length);
+    // the pointer is on it (its reactions too: how many of them it's on, which can't go wrong
+    // whatever order they say they're left and entered in)
+    property <int> on-chips;
+    out property <bool> hovered: lta.has-hover || root.on-chips > 0;
     lta := TouchArea {
         mouse-cursor: pointer;
+        // on it, so on none of its reactions (one taken away under the pointer said nothing)
+        changed has-hover => { if (self.has-hover) { root.on-chips = 0; } }
         clicked => { root.open(); }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
@@ -180,6 +186,7 @@ component NoticeMessage inherits Rectangle {
             for r in root.l.reactions: ReactionChip {
                 r: r;
                 clicked => { root.react(r.emoji); }
+                changed hovered => { root.on-chips = max(0, root.on-chips + (self.hovered ? 1 : -1)); }
             }
         }
     }
@@ -194,11 +201,15 @@ component NoticeChat inherits Rectangle {
     callback dismiss();
     callback react(int, string);
     callback menu(int, length, length);
-    background: gta.has-hover ? Theme.hover : transparent;
+    // the pointer anywhere on it, its messages too (how many it's on, as a message counts its
+    // reactions)
+    property <int> on-lines;
+    background: gta.has-hover || root.on-lines > 0 ? Theme.hover : transparent;
     border-radius: Theme.corner-eq(Theme.r-lg) - 4px;
     animate background { duration: 120ms; }
     gta := TouchArea {
         mouse-cursor: pointer;
+        changed has-hover => { if (self.has-hover) { root.on-lines = 0; } }
         clicked => { root.open(); }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
@@ -240,6 +251,7 @@ component NoticeChat inherits Rectangle {
                 dismiss => { root.dismiss(); }
                 react(k) => { root.react(j, k); }
                 menu(x, y) => { root.menu(j, x, y); }
+                changed hovered => { root.on-lines = max(0, root.on-lines + (self.hovered ? 1 : -1)); }
             }
         }
     }
