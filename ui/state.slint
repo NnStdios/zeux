@@ -1025,21 +1025,25 @@ export global AppState {
     // button): each island asks with its place in the window when left-release counts one.
     // Not over a dialog or menu, nor when the click already sent the keyboard on (a chat
     // opened: its message box). A search field the press
-    // put the keyboard in keeps it.
+    // put the keyboard in keeps it, and so does a message's text the press selected in (to
+    // copy it: the text's selection ends when it loses the keyboard).
     // press-x / press-y: where it was; field-seen, press-tick: field-tick and pane-tick then
-    // (set before Slint handles the press, src/lib.rs).
+    // (set before Slint handles the press, src/lib.rs); text-kept: the press selected text
+    // (set after Slint handled the release).
     in-out property <length> press-x;
     in-out property <length> press-y;
     in-out property <int> field-tick;
     in-out property <int> field-seen;
     in-out property <int> press-tick;
+    in-out property <bool> text-kept;
     public function island-press(p: string, at: Point, w: length, h: length) {
         if (self.overlay || self.pane-tick != self.press-tick) {
             return;
         }
         if (self.press-x >= at.x && self.press-x < at.x + w && self.press-y >= at.y && self.press-y < at.y + h) {
-            if (self.field-tick != self.field-seen) {
-                // a search field has the keyboard: the island lights, the field keeps it
+            if (self.field-tick != self.field-seen || self.text-kept) {
+                // a search field or the selected text has the keyboard: the island lights, it
+                // keeps the keyboard (keys it doesn't take go on to the island)
                 self.pane = p;
             } else {
                 self.focus-pane(p);

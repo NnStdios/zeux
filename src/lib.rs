@@ -1766,11 +1766,17 @@ fn left_press_after(weak: slint::Weak<AppWindow>) {
 /// A left release: counted in AppState.left-release once Slint has handled it, so a click
 /// that sent the keyboard somewhere (a server opened: its message box) has done so before
 /// the island pressed in is selected (AppState.island-press). Not at the press: the island
-/// would light until the release, and then the one the click went to.
+/// would light until the release, and then the one the click went to. A press that selected
+/// text (a message's) leaves the keyboard in it, or the selection would end at once.
 fn left_release_after(weak: slint::Weak<AppWindow>) {
     Timer::single_shot(Duration::ZERO, move || {
         if let Some(ui) = weak.upgrade() {
             let s = st(&ui);
+            let focus = i_slint_core::window::WindowInner::from_pub(ui.window()).focus_item.borrow().upgrade();
+            let selected = focus
+                .and_then(|f| f.downcast::<i_slint_core::items::StyledTextItem>())
+                .is_some_and(|t| t.as_pin_ref().has_selection());
+            s.set_text_kept(selected);
             s.set_left_release(s.get_left_release().wrapping_add(1));
         }
     });
