@@ -305,11 +305,17 @@ export component TitleBar inherits Rectangle {
     // its shadow again)
     out property <bool> mid-lifted: AppState.top-island && mid.height > root.h + 0.5px;
     mid := Glass {
-        x: root.nx;
-        y: root.ny;
-        width: root.nw;
-        height: root.nh;
-        animate x, y, width, height { duration: 420ms; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
+        // its place, and how far a notice moves it from there: only that moves in time (as
+        // the window is resized it keeps to its place, as its shade under it does)
+        property <length> dx: root.nx - root.mid-x;
+        property <length> dy: root.ny - root.m;
+        property <length> dw: root.nw - root.mid-w;
+        property <length> dh: root.nh - root.h;
+        animate dx, dy, dw, dh { duration: 420ms; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
+        x: root.mid-x + self.dx;
+        y: root.m + self.dy;
+        width: root.mid-w + self.dw;
+        height: root.h + self.dh;
         lift: root.mid-lifted;
         shade: root.mid-lifted;
         visible: AppState.top-island && root.mid-w > 0;
