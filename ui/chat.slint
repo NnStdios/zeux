@@ -3103,7 +3103,7 @@ export component ChatPanel inherits Rectangle {
                                         return accept;
                                     }
                                     // the `:name` popup: arrows (Tab, Ctrl+N/P) pick, Enter puts
-                                    // the emoji in, Escape closes it (and goes on to vim)
+                                    // the emoji in, Escape closes it
                                     if (root.completing && !e.modifiers.alt) {
                                         let n = AppState.emoji-hits.length;
                                         // (Shift+Tab comes as Tab with Shift held on most systems, as
@@ -3120,11 +3120,11 @@ export component ChatPanel inherits Rectangle {
                                             root.apply-emoji(AppState.emoji-hit);
                                             return accept;
                                         }
+                                        // (only that: you stay where you were typing, as
+                                        // typed, `:o` and all)
                                         if (e.text == Key.Escape) {
                                             AppState.emoji-hits = [];
-                                            if (!AppState.vim-enabled) {
-                                                return accept;
-                                            }
+                                            return accept;
                                         }
                                     }
                                     // a menu or dialog over the app: Esc closes it, not vim's mode
