@@ -854,6 +854,7 @@ fn inb(protocol: &str, kind: &str, who: &str, context: &str, preview: &str, time
             account: s(account),
             account_color: c(ac),
             hidden: false,
+            ..Default::default()
         },
         t,
     )

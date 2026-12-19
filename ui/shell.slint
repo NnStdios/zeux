@@ -145,11 +145,15 @@ component TopActions inherits HorizontalLayout {
     }
 }
 
-// A message in a title bar notification: its text, and its reactions under it (a click on
-// one toggles yours), as the chat shows them. A click opens its chat, a right click its menu
-// (reactions, and the chat's message menu's lines for it), a middle click puts its chat's away.
-component NoticeMessage inherits Rectangle {
+// A message in a title bar notification, or Home's inbox: its text, and its reactions under it
+// (beside it: `inline`, the inbox's rows keep their height), a click on one toggling yours, as
+// the chat shows them. A click opens its chat, a right click its menu (reactions, and the
+// chat's message menu's lines for it), a middle click puts its chat's away.
+export component NoticeMessage inherits Rectangle {
     in property <NoticeLine> l;
+    in property <bool> inline;
+    in property <length> font-size: Theme.fs-md;
+    in property <color> ink: Theme.text.with-alpha(0.92);
     callback open();
     callback dismiss();
     callback react(string);
@@ -171,12 +175,28 @@ component NoticeMessage inherits Rectangle {
             }
         }
     }
-    VerticalLayout {
+    if root.inline: HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: root.l.text;
+            color: root.ink;
+            font-size: root.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        for r in root.l.reactions: ReactionChip {
+            r: r;
+            clicked => { root.react(r.emoji); }
+            changed hovered => { root.on-chips = max(0, root.on-chips + (self.hovered ? 1 : -1)); }
+        }
+    }
+    if !root.inline: VerticalLayout {
         spacing: 4px;
         Text {
             text: root.l.text;
-            color: Theme.text.with-alpha(0.92);
-            font-size: Theme.fs-md;
+            color: root.ink;
+            font-size: root.font-size;
             overflow: elide;
         }
         if root.l.reactions.length > 0: HorizontalLayout {

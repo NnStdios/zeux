@@ -434,8 +434,10 @@ fn notice_items(p: &crate::notify::Picked) -> Vec<MenuItem> {
     v.push(divider());
     v.push(icon(item("nt:open", "Open chat"), "eye"));
     v.push(icon(item("nt:read", "Mark as read"), "check"));
-    v.push(icon(item("nt:dismiss", "Dismiss"), "x"));
-    v.push(icon(item("nt:away", "Dismiss all"), "x"));
+    if p.island {
+        v.push(icon(item("nt:dismiss", "Dismiss"), "x"));
+        v.push(icon(item("nt:away", "Dismiss all"), "x"));
+    }
     if v.first().is_some_and(|m| m.id.is_empty()) {
         v.remove(0);
     }

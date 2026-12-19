@@ -355,6 +355,21 @@ pub fn filters_changed(app: &mut App, ui: &AppWindow) {
     store_prefs(app, ui);
 }
 
+thread_local! {
+    /// Home's inbox is on screen (`AppState.inbox-on-screen`)
+    static INBOX_UP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Home's inbox came on screen or went: its first rows' messages are followed while it's
+/// there (their reactions).
+pub fn inbox_shown(app: &mut App, ui: &AppWindow, on: bool) {
+    INBOX_UP.with(|x| x.set(on));
+    refresh_home(app, ui);
+}
+
+/// How many of the inbox's first rows have their messages followed while it's on screen.
+const INBOX_FOLLOWED: usize = 10;
+
 /// Home's lists: the inbox and the activity (what the filters leave out is hidden, the indices
 /// stay), the favorites, and the friends.
 pub fn refresh_home(app: &mut App, ui: &AppWindow) {
@@ -363,7 +378,19 @@ pub fn refresh_home(app: &mut App, ui: &AppWindow) {
     // the account filter, and the stat picked above the list (mentions, one platform)
     let f = s.get_home_filter().to_string();
     let picked = |i: &InboxItem| f.is_empty() || (f == "mentions" && i.kind == "mention") || i.protocol.as_str() == f;
-    let inbox: Vec<InboxItem> = p.inbox.iter().map(|(i, _)| InboxItem { hidden: !picked(i) || !shown(app, &i.protocol, &i.account), ..i.clone() }).collect();
+    // each row's message as its chat has it now: its reactions, when it's followed
+    let keys: Vec<Option<(String, String)>> = (0..p.inbox.len()).map(|i| backend::inbox_key(app, i)).collect();
+    let now = |i: &InboxItem, k: &Option<(String, String)>| match k {
+        Some((account, _)) if !i.event.is_empty() => crate::notify::inbox_msg(account, &i.event).map(|m| m.reactions).unwrap_or_else(|| i.reactions.clone()),
+        _ => i.reactions.clone(),
+    };
+    let inbox: Vec<InboxItem> = p.inbox.iter().zip(&keys).map(|((i, _), k)| InboxItem { hidden: !picked(i) || !shown(app, &i.protocol, &i.account), reactions: now(i, k), ..i.clone() }).collect();
+    let want: Vec<(String, String, String)> = if INBOX_UP.with(|x| x.get()) {
+        inbox.iter().zip(&keys).filter(|(i, _)| !i.hidden && i.social && !i.event.is_empty()).filter_map(|(i, k)| k.clone().map(|(a, r)| (a, r, i.event.to_string()))).take(INBOX_FOLLOWED).collect()
+    } else {
+        vec![]
+    };
+    crate::notify::inbox_watch(want);
     // nothing left to show: the list says so, not an empty box
     s.set_inbox_shown(inbox.iter().filter(|i| !i.hidden).count() as i32);
     s.set_inbox_held(p.inbox.iter().filter(|(i, _)| picked(i) && !shown(app, &i.protocol, &i.account)).count() as i32);

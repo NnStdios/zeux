@@ -277,6 +277,9 @@ export struct InboxItem {
     account: string,
     account-color: color,
     hidden: bool,         // the rail's platform / account filters leave it out
+    event: string,        // its latest message's ID ("": none known, the preview is just text)
+    reactions: [Reaction], // that message's
+    social: bool,         // it can have reactions and replies (not Mumble)
 }
 
 export struct DmItem {
@@ -873,6 +876,11 @@ export global AppState {
     callback open-favorite(int);
     callback open-inbox(int);
     callback inbox-menu(int, length, length);
+    // an inbox row's message: a reaction toggled, its menu (a notification's); the inbox on
+    // screen or not (its messages are followed while it is, for their reactions)
+    callback inbox-react(int, string);
+    callback inbox-line-menu(int, length, length);
+    callback inbox-on-screen(bool);
     // the inbox's `i`-th row, or (-1) every row it shows, marked read
     callback inbox-read(int);
     in-out property <string> home-filter;   // "" | mentions | matrix | mumble

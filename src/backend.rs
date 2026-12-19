@@ -1329,7 +1329,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::Watched { account, messages, .. } => {
                 let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
                 fill_pictures(&mut rows);
-                crate::notify::watched(ui, &account, rows);
+                if crate::notify::watched(ui, &account, rows) {
+                    crate::features::refresh_home(app, ui);
+                }
             }
             Event::Threads { account, room, messages, loading } => {
                 if room_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
@@ -1710,7 +1712,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                             None => unread_text(ch.mentions),
                         }
                         .into(),
-                        time: if ch.ts_ms > 0 { core::time::short(ch.ts_ms).into() } else { last.map(|m| m.time).unwrap_or_default() },
+                        time: if ch.ts_ms > 0 { core::time::short(ch.ts_ms).into() } else { last.as_ref().map(|m| m.time.clone()).unwrap_or_default() },
                         // the room's own icon, else its space's
                         avatar: avatar_key(&acc.id, if ch.avatar.is_empty() { &si.avatar } else { &ch.avatar }),
                         initials: sd.server.initials.clone(),
@@ -1719,6 +1721,9 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                         account: acc.handle.clone().into(),
                         account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
                         hidden: false,
+                        event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| ch.last_event.clone()).into(),
+                        reactions: last.as_ref().map(|m| m.reactions.clone()).unwrap_or_default(),
+                        social: acc.protocol != "mumble",
                     },
                     Target::Channel { ws, server, channel: ci },
                 ));
@@ -1776,6 +1781,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
         });
         if d.unread > 0 || d.mentions > 0 {
             let it = &p.dms.last().unwrap().item;
+            let last = n.latest_kept(&key, d.ts_ms);
             inbox.push((
                 d.ts_ms,
                 InboxItem {
@@ -1792,6 +1798,9 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                     account: acc.handle.clone().into(),
                     account_color: ac,
                     hidden: false,
+                    event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| d.last_event.clone()).into(),
+                    reactions: last.as_ref().map(|m| m.reactions.clone()).unwrap_or_default(),
+                    social: acc.protocol != "mumble",
                 },
                 Target::Dm(p.dms.len() - 1),
             ));
@@ -3582,6 +3591,27 @@ pub fn edit(app: &mut App, id: &str, text: &str) {
 pub fn chat_protocol(app: &App) -> &'static str {
     let Some((account, _)) = open_key(app) else { return "" };
     with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten().unwrap_or("")
+}
+
+/// Home's inbox row `i`'s latest message, as a notification's is picked (its menu, its
+/// reactions): the one its chat keeps, else the one followed for the inbox.
+pub fn inbox_picked(app: &App, i: usize) -> Option<crate::notify::Picked> {
+    let (item, t) = app.prof().inbox.get(i)?;
+    if item.event.is_empty() || !is_real(app) {
+        return None;
+    }
+    let (account, room) = target_key(app, *t)?;
+    let kept = with_net(|n| n.msgs.get(&(account.clone(), room.clone())).and_then(|v| v.iter().rev().find(|m| m.id == item.event).cloned())).flatten();
+    let msg = kept.or_else(|| crate::notify::inbox_msg(&account, &item.event));
+    Some(crate::notify::Picked { island: false, text: item.preview.to_string(), event: item.event.to_string(), msg, account, room })
+}
+
+/// (account, room) of Home's inbox row `i`.
+pub fn inbox_key(app: &App, i: usize) -> Option<(String, String)> {
+    if !is_real(app) {
+        return None;
+    }
+    target_key(app, app.prof().inbox.get(i)?.1)
 }
 
 /// A chat of the profile → (account, room) of a real one.

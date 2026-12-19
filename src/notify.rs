@@ -512,7 +512,7 @@ pub fn away(ui: &crate::AppWindow) {
 /// open (then it waits for them, and stays the shortest time more).
 fn time_up(ui: &crate::AppWindow) {
     let s = crate::st(ui);
-    let busy = PICKED.with(|p| p.borrow().is_some()) && (s.get_react_for() == crate::NOTICE_REACT || s.get_show_ctx_menu());
+    let busy = PICKED.with(|p| p.borrow().as_ref().is_some_and(|p| p.island)) && (s.get_react_for() == crate::NOTICE_REACT || s.get_show_ctx_menu());
     if !busy {
         away(ui);
         return;
@@ -531,15 +531,19 @@ fn time_up(ui: &crate::AppWindow) {
 thread_local! {
     /// The messages followed for the island, by (account, room): what the accounts were told.
     static WATCHING: RefCell<std::collections::HashMap<(String, String), Vec<String>>> = RefCell::new(Default::default());
-    /// The message a menu or the reaction picker opened from the island is about.
+    /// The message a menu or the reaction picker opened from the island (or Home's inbox) is
+    /// about.
     static PICKED: RefCell<Option<Picked>> = const { RefCell::new(None) };
+    /// Home's inbox, while it's on screen: the messages of its first rows, (account, room,
+    /// ID), followed as the island's are; and those messages as their chats have them now.
+    static INBOX: RefCell<(Vec<(String, String, String)>, std::collections::HashMap<(String, String), crate::Message>)> = RefCell::new(Default::default());
 }
 use std::cell::RefCell;
 
-/// The accounts follow the messages the island shows (their reactions), and stop following
-/// those it doesn't any more.
+/// The accounts follow the messages the island and Home's inbox show (their reactions), and
+/// stop following those they don't any more.
 fn watch() {
-    let want: std::collections::HashMap<(String, String), Vec<String>> = ISLAND.with(|i| {
+    let mut want: std::collections::HashMap<(String, String), Vec<String>> = ISLAND.with(|i| {
         let i = i.borrow();
         let mut w = std::collections::HashMap::new();
         for g in i.groups.iter().filter(|_| !i.closing) {
@@ -549,6 +553,14 @@ fn watch() {
             }
         }
         w
+    });
+    INBOX.with(|x| {
+        for (account, room, event) in &x.borrow().0 {
+            let ev = want.entry((account.clone(), room.clone())).or_default();
+            if !ev.contains(event) {
+                ev.push(event.clone());
+            }
+        }
     });
     WATCHING.with(|w| {
         let mut w = w.borrow_mut();
@@ -572,7 +584,19 @@ fn watch() {
 
 /// The account's followed messages in `room`, as they are now (`Event::Watched`): the island
 /// shows their reactions.
-pub fn watched(ui: &crate::AppWindow, account: &str, msgs: Vec<crate::Message>) {
+/// `true`: Home's inbox shows one of them (it's shown again).
+pub fn watched(ui: &crate::AppWindow, account: &str, msgs: Vec<crate::Message>) -> bool {
+    let inbox = INBOX.with(|x| {
+        let mut x = x.borrow_mut();
+        let mut changed = false;
+        for m in &msgs {
+            if x.0.iter().any(|w| w.0 == account && w.2 == m.id.as_str()) {
+                x.1.insert((account.to_string(), m.id.to_string()), m.clone());
+                changed = true;
+            }
+        }
+        changed
+    });
     let changed = ISLAND.with(|i| {
         let mut i = i.borrow_mut();
         let shown = |i: &Island, id: &str| i.groups.iter().any(|g| g.account == account && g.lines.iter().any(|l| l.event == id));
@@ -588,12 +612,36 @@ pub fn watched(ui: &crate::AppWindow, account: &str, msgs: Vec<crate::Message>) 
     if changed && crate::st(ui).get_notice_on() {
         put(ui);
     }
+    inbox
+}
+
+/// Home's inbox on screen follows these messages (account, room, ID); none: it isn't.
+pub fn inbox_watch(want: Vec<(String, String, String)>) {
+    let same = INBOX.with(|x| {
+        let mut x = x.borrow_mut();
+        if x.0 == want {
+            return true;
+        }
+        x.1.retain(|k, _| want.iter().any(|w| w.0 == k.0 && w.2 == k.1));
+        x.0 = want;
+        false
+    });
+    if !same {
+        watch();
+    }
+}
+
+/// An inbox message as its chat has it now, if it's followed and its account said.
+pub fn inbox_msg(account: &str, event: &str) -> Option<crate::Message> {
+    INBOX.with(|x| x.borrow().1.get(&(account.to_string(), event.to_string())).cloned())
 }
 
 /// A message the island shows: where it is, its ID and text, and the message itself once its
 /// account has said what it is (`watched`).
 #[derive(Clone)]
 pub struct Picked {
+    /// the island's (not Home's inbox's): its menu can put it away
+    pub island: bool,
     pub account: String,
     pub room: String,
     pub event: String,
@@ -608,6 +656,7 @@ pub fn line_at(chat: i32, line: i32) -> Option<Picked> {
         let g = i.groups.get(usize::try_from(chat).ok()?)?;
         let l = if line < 0 { g.lines.last()? } else { g.lines.get(line as usize)? };
         Some(Picked {
+            island: true,
             account: g.account.clone(),
             room: g.room.clone(),
             event: l.event.clone(),

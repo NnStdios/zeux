@@ -2374,6 +2374,32 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_message_action(|mi, what| with_app(|app, ui| menus::message_action(app, ui, mi.max(0) as usize, &what)));
     s.on_message_key(|mi, key| with_app(|app, ui| menus::message_key(app, ui, mi.max(0) as usize, &key)));
     s.on_inbox_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
+    // an inbox row's message: as a notification's (its reactions, its menu)
+    s.on_inbox_react(|i, key| {
+        with_app(|app, ui| {
+            if let Some(p) = backend::inbox_picked(app, i.max(0) as usize) {
+                notice_react(app, ui, &p, &key);
+            }
+        })
+    });
+    s.on_inbox_line_menu(|i, x, y| {
+        with_app(|app, ui| match backend::inbox_picked(app, i.max(0) as usize) {
+            Some(p) => {
+                notify::pick(Some(p));
+                menus::open(app, ui, "notice", 0, x, y);
+            }
+            None => menus::open(app, ui, "inbox", i, x, y),
+        })
+    });
+    s.on_inbox_on_screen(|on| with_app(|app, ui| features::inbox_shown(app, ui, on)));
+    // (the window may open on Home's overview: nothing changes to say so)
+    Timer::single_shot(Duration::ZERO, || {
+        let ui = ui();
+        let s = st(&ui);
+        if s.get_active_kind() == "home" && s.get_home_page() == "overview" {
+            s.invoke_inbox_on_screen(true);
+        }
+    });
     s.on_inbox_read(|i| {
         with_app(|app, ui| {
             let rows: Vec<usize> = if i >= 0 { vec![i as usize] } else { st(ui).get_inbox_rows().iter().map(|r| r.max(0) as usize).collect() };

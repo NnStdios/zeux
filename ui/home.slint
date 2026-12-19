@@ -3,6 +3,7 @@ import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, InboxItem, LiveItem, FavItem, Friend } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented, SoftScroll, SelectFlash } from "components.slint";
+import { NoticeMessage } from "shell.slint";
 
 // one count on Home's stats row: "3 unread", "Matrix 1 account · 2 @"
 component Stat inherits Rectangle {
@@ -62,12 +63,28 @@ component InboxRow inherits Rectangle {
     SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     callback clicked();
     callback menu(length, length);
+    // its message: a reaction on it toggled, its menu (as a notification's)
+    callback react(string);
+    callback line-menu(length, length);
     // its button: marked read
     callback read();
     height: 64px;
     border-radius: Theme.r-md;
-    background: ta.has-hover ? Theme.hover : transparent;
+    // the pointer on the row, its message (which takes its own clicks) or its button
+    property <bool> line-hover;
+    property <bool> hot: ta.has-hover || (root.line-hover && item.event != "") || rb.hovered;
+    background: root.hot ? Theme.hover : transparent;
     animate background { duration: Theme.anim; easing: Motion.ease; }
+    // under its message, so the message's reactions and menu get theirs
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 12px;
@@ -121,11 +138,22 @@ component InboxRow inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
-            Text {
+            // its latest message, as a notification shows it (its reactions; its menu)
+            if item.event == "": Text {
                 text: item.preview;
                 color: Theme.text-muted;
                 font-size: Theme.fs-sm;
                 overflow: elide;
+            }
+            if item.event != "": NoticeMessage {
+                l: { text: item.preview, reactions: item.reactions, social: item.social };
+                inline: true;
+                font-size: Theme.fs-sm;
+                ink: Theme.text-muted;
+                open => { root.clicked(); }
+                react(k) => { root.react(k); }
+                menu(x, y) => { root.line-menu(x, y); }
+                changed hovered => { root.line-hover = self.hovered; }
             }
         }
         // the unread mark, where the button to mark it read comes with the pointer
@@ -139,23 +167,14 @@ component InboxRow inherits Rectangle {
             }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-    }
-    // over the row's TouchArea, so it takes the click
+    // over the row and its message, so it takes the click
     rb := IconButton {
         x: parent.width - 12px - self.width;
         y: (parent.height - self.height) / 2;
         size: 28px;
         icon-size: 16px;
         icon: Icons.check;
-        visible: item.unread && (ta.has-hover || self.hovered);
+        visible: item.unread && root.hot;
         clicked => { root.read(); }
     }
 }
@@ -563,6 +582,8 @@ export component HomeDashboard inherits Glass {
                             cursor: AppState.pane == "page" && AppState.page-cursor == self.i;
                             clicked => { AppState.open-inbox(self.i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
                             menu(x, y) => { AppState.inbox-menu(self.i, x, y); }
+                            react(k) => { AppState.inbox-react(self.i, k); }
+                            line-menu(x, y) => { AppState.inbox-line-menu(self.i, x, y); }
                             read => { AppState.inbox-read(self.i); }
                         }
                         if ibox.n == 0: Text {
