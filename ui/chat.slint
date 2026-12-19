@@ -121,10 +121,10 @@ component MessageRow inherits Rectangle {
     property <bool> bar-hover;
     // reactions and replies (Mumble has neither)
     property <bool> social: AppState.server-protocol != "mumble";
-    height: lay.preferred-height;
-    background: root.selected ? Theme.accent.with-alpha(0.10)
-        : m.hit ? Theme.warning.with-alpha(0.10)
-        : m.mentions-me ? Theme.mention.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
+    // the day's divider stands above the message, outside its hover and highlight
+    property <length> div-h: round(Theme.fs-xs * 1.5 / 1px) * 1px;
+    property <length> top: m.day-divider != "" ? 14px + root.div-h + 4px : 0px;
+    height: root.top + lay.preferred-height;
     // where the picked message is in the window: its keys open the menu and the reactions there
     property <length> ax: self.absolute-position.x;
     property <length> ay: self.absolute-position.y;
@@ -164,13 +164,58 @@ component MessageRow inherits Rectangle {
         }
         self.flash-now();
     }
-    fl := SelectFlash { on: root.selected; }
+    if m.day-divider != "": HorizontalLayout {
+        x: 18px;
+        y: 14px;
+        width: root.width - 36px;
+        height: root.div-h;
+        spacing: 12px;
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+        Text {
+            text: m.day-divider;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+    }
+    Rectangle {
+        y: root.top;
+        height: root.height - root.top;
+        background: root.selected ? Theme.accent.with-alpha(0.10)
+            : m.hit ? Theme.warning.with-alpha(0.10)
+            : m.mentions-me ? Theme.mention.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
+    }
+    fl := SelectFlash {
+        on: root.selected;
+        y: root.top;
+        height: root.height - root.top;
+    }
     if m.mentions-me || root.selected: Rectangle {
         x: 0;
+        y: root.top;
         width: 3px;
+        height: root.height - root.top;
         background: root.selected ? Theme.accent : Theme.mention;
     }
     ta := TouchArea {
+        y: root.top;
+        height: root.height - root.top;
         clicked => { root.picked(); }
         // a left press anywhere on the message, its text too (which takes the press itself, to
         // select): the message becomes the timeline's
@@ -197,31 +242,9 @@ component MessageRow inherits Rectangle {
         lay := VerticalLayout {
             padding-left: 18px;
             padding-right: 18px;
-            padding-top: m.day-divider != "" ? 14px : (m.grouped ? 1px : (Theme.compact ? 6px : 12px));
+            padding-top: m.day-divider != "" ? 6px : (m.grouped ? 1px : (Theme.compact ? 6px : 12px));
             padding-bottom: 2px;
             spacing: 0px;
-            if m.day-divider != "": HorizontalLayout {
-                padding-bottom: 10px;
-                spacing: 12px;
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 1px;
-                    y: (parent.height - 1px) / 2;
-                    background: Theme.divider;
-                }
-                Text {
-                    text: m.day-divider;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-xs;
-                    font-weight: 650;
-                }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 1px;
-                    y: (parent.height - 1px) / 2;
-                    background: Theme.divider;
-                }
-            }
             if m.system: HorizontalLayout {
                 spacing: 10px;
                 padding-left: 12px;
@@ -1118,7 +1141,7 @@ component MessageRow inherits Rectangle {
             // (it can stand outside the message: while the pointer is on it, it stays)
             init => { root.bar-hover = false; }
             x: parent.width - self.width - 20px;
-            y: min(m.day-divider != "" ? 34px : 2px, root.height - self.height - 2px);
+            y: min(2px, ta.height - self.height - 2px);
             width: tl.preferred-width;
             height: 34px;
             border-radius: Theme.r-sm + 2px;
