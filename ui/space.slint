@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, RoomCard } from "state.slint";
-import { Glass, Badge, Chip, SectionLabel, Button, SoftScroll, SelectFlash } from "components.slint";
+import { Glass, Avatar, Badge, Chip, SectionLabel, Button, SoftScroll, SelectFlash } from "components.slint";
 
 component RoomRow inherits Rectangle {
     in property <RoomCard> room;
@@ -18,17 +18,23 @@ component RoomRow inherits Rectangle {
         padding-left: 12px;
         padding-right: 14px;
         spacing: 12px;
-        Rectangle {
+        pic := Rectangle {
             width: 34px;
             height: 34px;
             y: (parent.height - self.height) / 2;
             border-radius: Theme.r-sm + 2px;
-            background: Theme.hover;
-            Image {
+            // the room's own picture once it's here, else what kind it is
+            property <bool> pictured: room.avatar != "" && AppState.avatar-of(room.avatar, AppState.avatar-rev).width > 0;
+            background: self.pictured ? transparent : Theme.hover;
+            if !pic.pictured: Image {
                 source: room.kind == "voice" ? Icons.volume : Icons.hash;
                 width: 17px;
                 height: 17px;
                 colorize: room.unread ? Theme.text : Theme.text-faint;
+            }
+            if pic.pictured: Avatar {
+                size: 34px;
+                url: room.avatar;
             }
         }
         VerticalLayout {

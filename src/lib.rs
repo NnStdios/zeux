@@ -525,6 +525,7 @@ fn server_rooms(sd: &mock::ServerData) -> Vec<RoomCard> {
                     name: c.name.clone().into(),
                     topic: c.topic.lines().next().unwrap_or("").into(),
                     kind: c.kind.into(),
+                    avatar: c.avatar.clone().into(),
                     unread: c.unread,
                     mentions: c.mentions,
                     muted: c.muted,

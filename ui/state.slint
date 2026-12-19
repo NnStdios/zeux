@@ -86,6 +86,7 @@ export struct Channel {
     name: string,
     kind: string,         // "category" | "text" | "voice" | "announce" | "rules"
     topic: string,
+    avatar: string,       // its own picture (a Matrix room's, AppState.avatar-of), "" for none
     unread: bool,
     mentions: int,
     muted: bool,
@@ -153,6 +154,7 @@ export struct RoomCard {
     name: string,
     topic: string,
     kind: string,
+    avatar: string,       // its own picture (AppState.avatar-of), "" for none
     unread: bool,
     mentions: int,
     muted: bool,

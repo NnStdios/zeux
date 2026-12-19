@@ -136,12 +136,24 @@ component ChannelRow inherits VerticalLayout {
             padding-left: 10px + root.indent;
             padding-right: 8px;
             spacing: 8px;
-            Image {
-                source: ch.kind == "voice" ? Icons.volume : ch.kind == "announce" ? Icons.megaphone : ch.kind == "rules" ? Icons.shield : Icons.hash;
+            // the room's own picture once it's here (a Matrix room's), else what kind it is
+            kind := Rectangle {
                 width: 17px;
                 height: 17px;
                 y: (parent.height - self.height) / 2;
-                colorize: root.selected || ch.unread ? Theme.text : Theme.text-faint;
+                property <bool> pictured: ch.avatar != "" && AppState.avatar-of(ch.avatar, AppState.avatar-rev).width > 0;
+                if !kind.pictured: Image {
+                    source: ch.kind == "voice" ? Icons.volume : ch.kind == "announce" ? Icons.megaphone : ch.kind == "rules" ? Icons.shield : Icons.hash;
+                    width: 17px;
+                    height: 17px;
+                    colorize: root.selected || ch.unread ? Theme.text : Theme.text-faint;
+                }
+                if kind.pictured: Avatar {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 20px;
+                    url: ch.avatar;
+                }
             }
             Text {
                 text: ch.name;
