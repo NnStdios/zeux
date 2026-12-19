@@ -243,6 +243,15 @@ fn put_draft(ui: &AppWindow, text: &str) {
 /// A reaction was added: it goes first in the recent ones.
 /// A reaction on a message in the title bar's notifications: yours toggled (and, put on, it's
 /// one you used).
+/// A reaction picked on a desktop notification (its action): it goes on the message, and is
+/// one you used.
+fn react_from_popup(account: &str, room: &str, event: &str, key: &str) {
+    with_app(|app, ui| {
+        reacted(app, ui, key);
+        backend::react_to(account, room, event, key);
+    })
+}
+
 pub(crate) fn notice_react(app: &mut App, ui: &AppWindow, p: &notify::Picked, key: &str) {
     if p.event.is_empty() {
         return;

@@ -761,7 +761,10 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
         for n in pops.iter_mut() {
             n.picture = note_picture(&n.account, &n.avatar);
         }
-        crate::notify::show(pops);
+        // your first few recent reactions, as its actions (the desktop's menu of them)
+        let n = s.get_quick_reactions().clamp(0, 4) as usize;
+        let keys: Vec<String> = s.get_recent_reactions().iter().take(n).map(|k| k.to_string()).collect();
+        crate::notify::show(pops, keys);
     }
 }
 

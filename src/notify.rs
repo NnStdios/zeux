@@ -666,12 +666,15 @@ pub fn seen(ui: &crate::AppWindow, account: &str, room: &str) {
 }
 
 /// Shows them (off the UI thread: the desktop's notification service can take a moment).
-/// A click on one opens its chat and brings the window up: each waits for that on a thread
-/// of its own, until it's clicked or goes away.
-pub fn show(notes: Vec<Note>) {
+/// A click on one opens its chat and brings the window up; one whose message is known has
+/// `reactions` as actions too (dunst lists them in its context menu), each putting that
+/// reaction on it. Each waits for that on a thread of its own, until it's used or goes away.
+pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
     if notes.is_empty() {
         return;
     }
+    // (actions are Linux's and the BSDs' only)
+    let _ = &reactions;
     std::thread::spawn(move || {
         for n in notes {
             let mut x = notify_rust::Notification::new();
@@ -686,6 +689,12 @@ pub fn show(notes: Vec<Note>) {
             }
             #[cfg(all(unix, not(target_os = "macos")))]
             x.action("default", "Open");
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if !n.event.is_empty() {
+                for k in &reactions {
+                    x.action(&format!("react:{k}"), k);
+                }
+            }
             let shown = match x.show() {
                 Ok(h) => h,
                 Err(e) => {
@@ -695,12 +704,15 @@ pub fn show(notes: Vec<Note>) {
             };
             #[cfg(all(unix, not(target_os = "macos")))]
             {
-                let (account, room) = (n.account, n.room);
+                let (account, room, event) = (n.account, n.room, n.event);
                 std::thread::spawn(move || {
                     shown.wait_for_action(|action| {
                         // (a click, not "__closed")
                         if action == "default" {
                             let _ = slint::invoke_from_event_loop(move || crate::open_room(&account, &room));
+                        } else if let Some(k) = action.strip_prefix("react:") {
+                            let k = k.to_string();
+                            let _ = slint::invoke_from_event_loop(move || crate::react_from_popup(&account, &room, &event, &k));
                         }
                     });
                 });
