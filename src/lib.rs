@@ -2677,20 +2677,23 @@ fn wire_callbacks(win: &AppWindow) {
             .map(|(_, name)| emoji::completions(&name))
             .unwrap_or_default()
             .into_iter()
-            .map(|(emoji, code)| EmojiHit { emoji, code })
+            .map(|(emoji, code)| EmojiHit { emoji, code, about: "".into() })
             .collect();
-        // `@name`: the chat's people, the latest authors first, then the member list
+        // `@name`: the chat's people, the latest authors first, then the member list; then who
+        // else `@` reaches there, as its platform has it (`@room`, `@everyone`, `@here`, roles)
         if hits.is_empty() {
             if let Some((_, q)) = emoji::mention_completing(&text, cursor) {
                 let msgs = s.get_messages();
                 let mut names: Vec<String> = (0..msgs.row_count()).rev().filter_map(|i| msgs.row_data(i)).filter(|m| !m.system).map(|m| m.author.to_string()).collect();
                 names.extend(s.get_members().iter().map(|m| m.name.to_string()));
                 names.retain(|n| !n.trim().is_empty());
-                hits = emoji::mention_completions(&q, &names).into_iter().map(|n| EmojiHit { emoji: "@".into(), code: n.into() }).collect();
+                let groups: Vec<(String, String)> = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(backend::mention_groups))).unwrap_or_default().into_iter().map(|g| (g.name, g.about)).collect();
+                hits = emoji::mention_completions(&q, &names, &groups).into_iter().map(|(n, about)| EmojiHit { emoji: "@".into(), code: n.into(), about: about.into() }).collect();
             }
         }
         let old = s.get_emoji_hits();
-        if old.row_count() != hits.len() || old.iter().zip(&hits).any(|(a, b)| a.emoji != b.emoji) {
+        // (a mention's emoji is always "@": its name tells it apart)
+        if old.row_count() != hits.len() || old.iter().zip(&hits).any(|(a, b)| a != *b) {
             s.set_emoji_hit(0);
             s.set_emoji_hits(model(hits));
         }

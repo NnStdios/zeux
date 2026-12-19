@@ -142,25 +142,22 @@ pub fn mention_completing(text: &str, cursor: usize) -> Option<(usize, String)> 
     Some((at, name.to_string()))
 }
 
-/// What the `@name` popup lists from the chat's people (`names`, the most likely first): names
-/// starting with what was typed, then ones with a word starting with it; at most eight.
-pub fn mention_completions(query: &str, names: &[String]) -> Vec<String> {
+/// What the `@name` popup lists: the chat's people (`names`, the most likely first) and who
+/// else `@` reaches there (`groups`, with what each notifies: `@room`, `@everyone`, roles).
+/// Names starting with what was typed, then ones with a word starting with it, people before
+/// groups in each; at most eight, each with its note ("" for a person).
+pub fn mention_completions(query: &str, names: &[String], groups: &[(String, String)]) -> Vec<(String, String)> {
     let q = query.to_lowercase();
-    let mut first = Vec::new();
-    let mut then = Vec::new();
-    for n in names {
-        let l = n.to_lowercase();
-        if l.starts_with(&q) {
-            first.push(n.clone());
-        } else if l.split([' ', '_', '.', '-']).any(|w| w.starts_with(&q)) {
-            then.push(n.clone());
-        }
-    }
-    first.extend(then);
+    let starts = |n: &str| n.to_lowercase().starts_with(&q);
+    let word = |n: &str| n.to_lowercase().split([' ', '_', '.', '-']).any(|w| w.starts_with(&q));
+    let people = names.iter().map(|n| (n.clone(), String::new()));
+    let all: Vec<(String, String)> = people.chain(groups.iter().cloned()).collect();
+    let mut out: Vec<(String, String)> = all.iter().filter(|(n, _)| starts(n)).cloned().collect();
+    out.extend(all.iter().filter(|(n, _)| !starts(n) && word(n)).cloned());
     let mut seen = std::collections::HashSet::new();
-    first.retain(|n| seen.insert(n.clone()));
-    first.truncate(8);
-    first
+    out.retain(|(n, _)| seen.insert(n.clone()));
+    out.truncate(8);
+    out
 }
 
 /// What the `:name` popup lists: the emoji and the shortcode each is typed as.
@@ -178,6 +175,15 @@ pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentions_list_people_then_groups() {
+        let names = vec!["Rob".to_string(), "Ana Rose".to_string(), "Rob".to_string()];
+        let groups = vec![("room".to_string(), "Notifies everyone in the room".to_string())];
+        let got: Vec<String> = mention_completions("ro", &names, &groups).into_iter().map(|x| x.0).collect();
+        assert_eq!(got, ["Rob", "room", "Ana Rose"]);
+        assert_eq!(mention_completions("roo", &names, &groups)[0].1, "Notifies everyone in the room");
+    }
 
     #[test]
     fn completes_a_name_after_a_colon_outside_code() {

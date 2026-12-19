@@ -3452,6 +3452,15 @@ export component ChatPanel inherits Rectangle {
                         font-size: Theme.fs-sm;
                         vertical-alignment: center;
                         overflow: elide;
+                        horizontal-stretch: h.about == "" ? 1 : 0;
+                    }
+                    // who an `@everyone`, `@room` or role notifies
+                    if h.about != "": Text {
+                        text: h.about;
+                        color: Theme.text-faint;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                        overflow: elide;
                         horizontal-stretch: 1;
                     }
                     if i == AppState.emoji-hit: Text {

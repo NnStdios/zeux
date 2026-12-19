@@ -20,7 +20,7 @@ use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation};
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::events::space::parent::SpaceParentEventContent;
-use matrix_sdk::ruma::events::StateEventType;
+use matrix_sdk::ruma::events::{Mentions, StateEventType};
 use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::presence::PresenceState;
@@ -668,6 +668,7 @@ impl Account {
             }
             AccountCommand::Send { room, text, reply_to } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
+                let mentions = self.mentions_of(&room, &text).await;
                 let ctx_events = self.ctx.events.clone();
                 let id = self.ctx.id.clone();
                 let (before, done) = self.send_turn();
@@ -678,9 +679,10 @@ impl Account {
                         let _ = b.await;
                     }
                     let _done = done;
+                    let content = with_mentions(RoomMessageEventContentWithoutRelation::text_markdown(&text), mentions);
                     let r = match reply_to.and_then(|e| OwnedEventId::try_from(e).ok()) {
-                        Some(ev) => t.send_reply(RoomMessageEventContentWithoutRelation::text_markdown(&text), ev).await.map(|_| ()),
-                        None => t.send(RoomMessageEventContent::text_markdown(&text).into()).await.map(|_| ()),
+                        Some(ev) => t.send_reply(content, ev).await.map(|_| ()),
+                        None => t.send(content.with_relation(None).into()).await.map(|_| ()),
                     };
                     if let Err(e) = r {
                         ctx_events.send(Event::Notice { account: id, text: format!("Not sent: {e}") });
@@ -707,9 +709,11 @@ impl Account {
             AccountCommand::Edit { room, event, text } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let Some(item) = item_id(&event) else { return };
+                let mentions = self.mentions_of(&room, &text).await;
                 let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
                 tokio::spawn(async move {
-                    let content = EditedContent::RoomMessage(RoomMessageEventContentWithoutRelation::text_markdown(&text));
+                    // (only those it newly names are notified: the SDK leaves out the old ones)
+                    let content = EditedContent::RoomMessage(with_mentions(RoomMessageEventContentWithoutRelation::text_markdown(&text), mentions));
                     if let Err(e) = t.edit(&item, content).await {
                         ev.send(Event::Notice { account: id, text: format!("Couldn't edit the message: {}", short_err(&e.to_string())) });
                     }
@@ -1317,6 +1321,38 @@ impl Account {
         self.open = Some(o);
     }
 
+    /// Who a message names, for its `m.mentions`: the room's members it writes as `@name` (their
+    /// display name or their ID), and `@room`. With `m.mentions` set the servers notify only
+    /// those (a reply's already names who it answers), so it has to name them all. `None`:
+    /// nobody, the text alone then says who is notified (the legacy push rules).
+    async fn mentions_of(&self, room: &str, text: &str) -> Option<Mentions> {
+        if !text.contains('@') {
+            return None;
+        }
+        let r = OwnedRoomId::try_from(split_thread(room).0).ok().and_then(|id| self.client.get_room(&id))?;
+        let members = r.members_no_sync(RoomMemberships::JOIN).await.unwrap_or_default();
+        // "room", then each member by name and by ID; a name two of them share names neither
+        let mut names: Vec<(String, Option<OwnedUserId>)> = vec![("room".into(), None)];
+        for m in &members {
+            let id = m.user_id().to_owned();
+            for n in [m.name().to_string(), id.as_str().trim_start_matches('@').to_string()] {
+                match names.iter_mut().find(|(x, _)| x.eq_ignore_ascii_case(&n)) {
+                    Some((_, who)) if who.as_ref() != Some(&id) => *who = None,
+                    Some(_) => {}
+                    None => names.push((n, Some(id.clone()))),
+                }
+            }
+        }
+        let refs: Vec<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
+        let found = zeux_core::mentioned(text, &refs);
+        if found.is_empty() {
+            return None;
+        }
+        let mut m = Mentions::with_user_ids(found.iter().filter_map(|&i| names[i].1.clone()));
+        m.room = found.contains(&0);
+        (m.room || !m.user_ids.is_empty()).then_some(m)
+    }
+
     async fn publish_members(&self, room: &Room) {
         let Ok(members) = room.members_no_sync(RoomMemberships::JOIN).await else { return };
         let mut v: Vec<(i64, MemberInfo)> = members
@@ -1341,7 +1377,12 @@ impl Account {
         }
         v.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
         v.truncate(500);
-        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect() });
+        // `@room`, for those its power levels let notify the whole room
+        let mut groups = Vec::new();
+        if room.power_levels_or_default().await.user_can_trigger_room_notification(&self.me) {
+            groups.push(zeux_core::GroupMention { name: "room".into(), about: "Notifies everyone in the room".into() });
+        }
+        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect(), groups });
     }
 
     /// Some clients (Commet among them) accept a DM invite without adding the room to
@@ -1535,6 +1576,14 @@ fn open_file(path: &str) -> std::io::Result<()> {
 fn short_err(e: &str) -> String {
     let e = e.lines().next().unwrap_or(e);
     if e.chars().count() > 120 { format!("{}…", e.chars().take(120).collect::<String>()) } else { e.to_string() }
+}
+
+/// A message's content with its `m.mentions`, if it names anyone (`Account::mentions_of`).
+fn with_mentions(c: RoomMessageEventContentWithoutRelation, m: Option<Mentions>) -> RoomMessageEventContentWithoutRelation {
+    match m {
+        Some(m) => c.add_mentions(m),
+        None => c,
+    }
 }
 
 fn item_id(id: &str) -> Option<TimelineEventItemId> {

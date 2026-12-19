@@ -43,6 +43,8 @@ struct Net {
     /// later (a message since, in a chat not open), and then what's kept is not its latest.
     msgs_ts: HashMap<(String, String), u64>,
     members: HashMap<(String, String), Vec<Member>>,
+    /// Who else `@` reaches in each room (`core::GroupMention`), from its members' event.
+    groups: HashMap<(String, String), Vec<core::GroupMention>>,
     e2ee: HashMap<String, core::E2eeStatus>,
     /// The chat on screen, if it is a real one.
     open: Option<(String, String)>,
@@ -1060,6 +1062,7 @@ pub fn start(app: &mut App) {
             msgs: HashMap::new(),
             msgs_ts: HashMap::new(),
             members: HashMap::new(),
+            groups: HashMap::new(),
             e2ee: HashMap::new(),
             open: None,
             older_asked: None,
@@ -1306,7 +1309,10 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     jump_on(app, ui);
                 }
             }
-            Event::Members { account, room, members } => members_in(app, ui, &account, &room, members),
+            Event::Members { account, room, members, groups } => {
+                with_net(|n| n.groups.insert((account.clone(), room.clone()), groups));
+                members_in(app, ui, &account, &room, members)
+            }
             Event::Pins { account, room, messages, loading } => {
                 if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
                     let s = st(ui);
@@ -3086,6 +3092,12 @@ fn open_key(app: &App) -> Option<(String, String)> {
 }
 
 /// The room on screen: (account, room), without the thread open in it.
+/// Who else `@` reaches in the open chat beside its people: `@room`, `@everyone`, roles
+/// (`core::GroupMention`), as its account says. None in the demo.
+pub fn mention_groups(app: &App) -> Vec<core::GroupMention> {
+    room_key(app).and_then(|k| with_net(|n| n.groups.get(&k).cloned()).flatten()).unwrap_or_default()
+}
+
 fn room_key(app: &App) -> Option<(String, String)> {
     if !is_real(app) {
         return None;

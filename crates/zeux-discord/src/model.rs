@@ -21,6 +21,8 @@ pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const MANAGE_MESSAGES: u64 = 1 << 13;
 pub const ATTACH_FILES: u64 = 1 << 15;
 pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+/// `@everyone`, `@here` and every role notify (else only the mentionable roles).
+pub const MENTION_EVERYONE: u64 = 1 << 17;
 
 // channel types
 pub const GUILD_TEXT: u8 = 0;
@@ -207,6 +209,21 @@ pub struct Voice {
 pub struct Role {
     pub name: String,
     pub perms: u64,
+    /// Anyone may `@` it (else only those who may mention everyone).
+    pub mentionable: bool,
+    /// Its place in the server's list (higher: above).
+    pub position: i64,
+}
+
+impl Role {
+    fn from_json(r: &Value) -> Role {
+        Role {
+            name: s(r, "name").unwrap_or_default(),
+            perms: perms(r.get("permissions")),
+            mentionable: r.get("mentionable").and_then(Value::as_bool).unwrap_or(false),
+            position: r.get("position").and_then(Value::as_i64).unwrap_or(0),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -282,7 +299,7 @@ impl Guild {
     }
 
     fn set_roles(&mut self, roles: &[Value]) {
-        self.roles = roles.iter().map(|r| (id_of(r, "id"), Role { name: s(r, "name").unwrap_or_default(), perms: perms(r.get("permissions")) })).collect();
+        self.roles = roles.iter().map(|r| (id_of(r, "id"), Role::from_json(r))).collect();
     }
 
     /// What `me` may do in a channel (docs.discord.food, Permissions: base, then the
@@ -1108,11 +1125,35 @@ impl State {
         out
     }
 
+    /// The roles you may `@` in a channel, the top of the server's list first: the mentionable
+    /// ones, or all of them where you may mention everyone. Not @everyone's own.
+    fn mentionable_roles(&self, channel: &str) -> Vec<(&String, &Role)> {
+        let Some((g, c)) = self.chan(channel) else { return Vec::new() };
+        let all = g.permissions(&self.me.id, c) & MENTION_EVERYONE != 0;
+        let mut v: Vec<(&String, &Role)> = g.roles.iter().filter(|(id, r)| **id != g.id && !r.name.is_empty() && (all || r.mentionable)).collect();
+        v.sort_by(|a, b| b.1.position.cmp(&a.1.position).then_with(|| a.1.name.cmp(&b.1.name)));
+        v
+    }
+
+    /// Who `@` reaches in a channel beside its people (`GroupMention`): `@everyone` and
+    /// `@here` where you may mention everyone, then the roles you may mention. None in a DM.
+    pub fn mention_groups(&self, channel: &str) -> Vec<zeux_core::GroupMention> {
+        let Some((g, c)) = self.chan(channel) else { return Vec::new() };
+        let mut v = Vec::new();
+        if g.permissions(&self.me.id, c) & MENTION_EVERYONE != 0 {
+            v.push(zeux_core::GroupMention { name: "everyone".into(), about: "Notifies everyone who can see the channel".into() });
+            v.push(zeux_core::GroupMention { name: "here".into(), about: "Notifies everyone online who can see it".into() });
+        }
+        v.extend(self.mentionable_roles(channel).into_iter().map(|(_, r)| zeux_core::GroupMention { name: r.name.clone(), about: "Notifies everyone with this role".into() }));
+        v
+    }
+
     /// Text typed in Zeux as the client sends it: `@name`, `#channel` and `:emoji:` that match
     /// someone in the channel, one of its server's channels or one of its server's own emoji
     /// become `<@id>`, `<#id>` and `<:name:id>`, as when you send them from the client without
-    /// picking them from its list. A name two people share, `@everyone`, `@here`, roles and
-    /// anything inside backticks stay as typed. `raw`: the text of the message being edited,
+    /// picking them from its list; so do the roles you may mention (`mention_groups`), as
+    /// `<@&id>`. A name two people share, `@everyone`, `@here` (the server reads those as
+    /// written) and anything inside backticks stay as typed. `raw`: the text of the message being edited,
     /// whose own tags are put back where their written form still is.
     pub fn encode(&self, channel: &str, text: &str, raw: &str) -> String {
         let mut pairs: Vec<(String, String)> = Vec::new();
@@ -1177,6 +1218,9 @@ impl State {
             }
         }
         if let Some(g) = g {
+            for (id, r) in self.mentionable_roles(channel) {
+                add(&mut pairs, format!("@{}", r.name), format!("<@&{id}>"));
+            }
             for c in &g.channels {
                 let seen = g.permissions(&self.me.id, c) & VIEW_CHANNEL != 0;
                 if seen && c.kind != GUILD_CATEGORY && !c.name.is_empty() {
@@ -1450,7 +1494,7 @@ impl State {
                 if let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) {
                     match d.get("role") {
                         Some(r) => {
-                            g.roles.insert(id_of(r, "id"), Role { name: s(r, "name").unwrap_or_default(), perms: perms(r.get("permissions")) });
+                            g.roles.insert(id_of(r, "id"), Role::from_json(r));
                         }
                         None => {
                             g.roles.remove(&id_of(d, "role_id"));
@@ -1955,6 +1999,25 @@ mod tests {
         let raw = "hi <@&301> at <t:1700000000:R>";
         let written = st.render(raw, Some(&st.guilds[0]), &HashMap::new());
         assert_eq!(st.encode("110", &format!("{written}!"), raw), format!("{raw}!"));
+    }
+
+    #[test]
+    fn roles_and_everyone_by_permission() {
+        let mut st = State::from_ready(&ready());
+        let names = |st: &State| st.mention_groups("110").into_iter().map(|g| g.name).collect::<Vec<_>>();
+        // without Mention Everyone: only a mentionable role, as `<@&id>`
+        assert!(names(&st).is_empty());
+        assert_eq!(st.encode("110", "@Mods hi", ""), "@Mods hi");
+        st.guilds[0].roles.get_mut("301").unwrap().mentionable = true;
+        assert_eq!(names(&st), ["Mods"]);
+        assert_eq!(st.encode("110", "@Mods hi", ""), "<@&301> hi");
+        // with it: @everyone and @here too (sent as written), and every role
+        st.guilds[0].roles.get_mut("301").unwrap().mentionable = false;
+        st.guilds[0].roles.get_mut("100").unwrap().perms |= MENTION_EVERYONE;
+        assert_eq!(names(&st), ["everyone", "here", "Mods"]);
+        assert_eq!(st.encode("110", "@everyone @Mods", ""), "@everyone <@&301>");
+        // none in a DM
+        assert!(st.mention_groups(&st.dms[0].id.clone()).is_empty());
     }
 
     #[test]

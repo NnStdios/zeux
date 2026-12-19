@@ -383,6 +383,51 @@ pub struct MemberInfo {
     pub status: String,
 }
 
+/// Who else `@` reaches in a room, beside its people: the whole room (Matrix `@room`), everyone
+/// or everyone online (Discord `@everyone`, `@here`), or a role (Discord). Only those the
+/// account may notify there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroupMention {
+    /// As typed after the `@`: "room", "everyone", a role's name.
+    pub name: String,
+    /// Who it notifies, as the completion popup says it.
+    pub about: String,
+}
+
+/// Where `@name` is written in `text` for each of `names` (without their `@`), as a mention: at
+/// the start or after a space or an opening bracket or quote, and ending where the word does,
+/// outside code. The longest name wins where two start alike ("@Ana Maria" over "@Ana").
+/// The indices of the names found, in `names`' order.
+pub fn mentioned(text: &str, names: &[&str]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..names.len()).filter(|&i| !names[i].is_empty()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(names[i].len()));
+    let mut found = Vec::new();
+    // code (between backticks) says nothing
+    for part in text.split('`').step_by(2) {
+        let lower = part.to_lowercase();
+        // what a longer name took
+        let mut taken: Vec<std::ops::Range<usize>> = Vec::new();
+        for &i in &order {
+            let want = format!("@{}", names[i].to_lowercase());
+            let mut from = 0;
+            while let Some(at) = lower[from..].find(&want).map(|x| x + from) {
+                let end = at + want.len();
+                from = at + 1;
+                let starts = lower[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '"' | '\''));
+                let ends = lower[end..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+                if starts && ends && !taken.iter().any(|r| r.start < end && at < r.end) {
+                    taken.push(at..end);
+                    if !found.contains(&i) {
+                        found.push(i);
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// A place in an account's own order of its servers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OrderItem {
@@ -409,7 +454,8 @@ pub enum Event {
     /// The newest messages of an open room, oldest first, replacing what was there.
     /// `at_start`: there is nothing older.
     Timeline { account: String, room: String, messages: Vec<MessageInfo>, at_start: bool },
-    Members { account: String, room: String, members: Vec<MemberInfo> },
+    /// A room's people, and who else `@` reaches there (`groups`).
+    Members { account: String, room: String, members: Vec<MemberInfo>, groups: Vec<GroupMention> },
     /// A room's pinned messages, the latest first (`AccountCommand::Pins`); sent again as more
     /// of them load (`loading`: some are still on the way).
     Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
@@ -980,6 +1026,17 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentions_found_as_written() {
+        let names = ["room", "Ana", "Ana Maria", "bob"];
+        let at = |t: &str| mentioned(t, &names);
+        assert_eq!(at("@room look"), vec![0]);
+        assert_eq!(at("hi @Ana Maria and (@BOB)"), vec![2, 3]);
+        assert_eq!(at("@Ana, @Ana Maria"), vec![1, 2]);
+        // in a word, a longer word, or code: not a mention
+        assert_eq!(at("a@room @roomy `@bob` @Anabel"), Vec::<usize>::new());
+    }
 
     #[test]
     fn links() {

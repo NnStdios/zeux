@@ -459,7 +459,7 @@ impl Online {
         let Some(st) = &self.st else { return };
         // a thread shows its channel's member list
         let list = st.chan(room).filter(|(_, c)| c.is_thread()).and_then(|(_, c)| c.parent.clone()).unwrap_or_else(|| room.to_string());
-        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: self.key_of(room), members: st.members(&list) });
+        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: self.key_of(room), members: st.members(&list), groups: st.mention_groups(room) });
     }
 
     fn send_typing(&self) {

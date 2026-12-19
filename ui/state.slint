@@ -397,6 +397,8 @@ export struct ThemePreset {
 export struct EmojiHit {
     emoji: string,
     code: string,
+    // what it does, said after it (an `@everyone`: who it notifies); "" for none
+    about: string,
 }
 
 // the draft once a `:name` was turned into its emoji: the caret after it (a byte offset)
