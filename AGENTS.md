@@ -21,11 +21,9 @@ Notes for anyone (people and coding agents) changing this repository.
 
 ## Files
 
-- Some files use CRLF line endings (`src/lib.rs`, `ui/chat.slint`, `ui/state.slint`,
-  `ui/theme.slint`, `docs/PLAN.md` and others). Keep each file's line endings as they are:
-  an edit that rewrites a whole file with other line endings makes every line show as
-  changed. On Windows, a script that writes files must not let text mode turn LF into CRLF
-  (Python: `newline=''`).
+- Text files use LF line endings, and `.gitattributes` keeps them that way (`* text=auto
+  eol=lf`); only the PowerShell scripts (`*.ps1`) are CRLF. Write files with LF: on Windows,
+  a script that writes files must not let text mode turn LF into CRLF (Python: `newline=''`).
 - `docs/PLAN.md` holds the plan and the TODO list (section 11.1).
 
 ## Privacy and secrets
