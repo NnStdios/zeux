@@ -919,7 +919,34 @@ export component ContextMenu inherits Glass {
         for item in AppState.ctx-menu-items: VerticalLayout {
             if item.label == "": Divider { }
             if item.id == "person-volume": PersonVolume { }
-            if item.label != "" && item.id != "person-volume": Rectangle {
+            // your recent reactions in a row (Settings → Quick reactions, the first few): a
+            // click picks the line's hint with the emoji after it
+            if item.id == "quick-react": HorizontalLayout {
+                padding-left: 3px;
+                padding-right: 3px;
+                spacing: 2px;
+                alignment: start;
+                for e[qi] in AppState.recent-reactions: Rectangle {
+                    visible: qi < min(6, AppState.quick-reactions);
+                    width: self.visible ? 32px : 0px;
+                    height: 32px;
+                    border-radius: Theme.r-sm;
+                    background: qta.has-hover ? Theme.hover-strong : transparent;
+                    Text {
+                        text: e;
+                        font-family: Theme.emoji-family;
+                        font-size: 18px;
+                    }
+                    qta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            AppState.show-ctx-menu = false;
+                            AppState.ctx-menu-pick(item.hint + e);
+                        }
+                    }
+                }
+            }
+            if item.label != "" && item.id != "person-volume" && item.id != "quick-react": Rectangle {
                 height: 30px;
                 border-radius: Theme.r-sm;
                 background: cta.has-hover ? (item.danger ? Theme.danger.with-alpha(0.16) : Theme.hover-strong) : transparent;

@@ -2,19 +2,6 @@
 // The backend fills these models and implements these callbacks. src/mock.rs shows what the data looks like.
 
 // an entry of the font list in Settings
-// A notification in the title bar's island: who or where it is from, the picture's address
-// (avatar-of), its text; square: a server's (a mention), not a person's
-// The title bar's notifications from one chat: what it is, and its newest messages (the
-// latest last).
-export struct Notice {
-    title: string,
-    lines: [string],
-    avatar: string,
-    initials: string,
-    tone: color,
-    square: bool,
-}
-
 export struct FontEntry {
     // "system" for the desktop's font
     name: string,
@@ -114,6 +101,26 @@ export struct Reaction {
     count: int,
     mine: bool,
     who: string,          // who reacted: user ids, one a line, first first (AppState.reactors)
+}
+
+// A message in the title bar's notifications: its text, its reactions (once its account has
+// said), and whether it can have them (its message is known).
+export struct NoticeLine {
+    text: string,
+    reactions: [Reaction],
+    social: bool,
+}
+
+// The title bar's notifications from one chat: what it is (the picture's address for
+// avatar-of; square: a server's, a mention, not a person's), and its newest messages (the
+// latest last).
+export struct Notice {
+    title: string,
+    lines: [NoticeLine],
+    avatar: string,
+    initials: string,
+    tone: color,
+    square: bool,
 }
 
 // someone who reacted, as the open chat's member list knows them
@@ -733,7 +740,8 @@ export global AppState {
     in-out property <[string]> recent-reactions: ["💀", "👍", "☝️", "👀", "😭", "😂", "🔥", "👎"];
     // how many of the recent reactions the hover toolbar on a message offers (Settings)
     in-out property <int> quick-reactions: 8;
-    // the reaction picker: for message `react-for` (-1: closed), its corner at (x, y) in the window
+    // the reaction picker: for message `react-for` (-1: closed; 1048576: a notification's,
+    // NOTICE_REACT in src/lib.rs), its corner at (x, y) in the window
     in-out property <int> react-for: -1;
     in-out property <length> react-x;
     in-out property <length> react-y;
@@ -826,6 +834,10 @@ export global AppState {
     callback notice-dismiss(int);
     // the pointer is on it (it holds it) or left it
     callback notice-hover(bool);
+    // the `i`-th chat's `j`-th message (-1: its latest): your reaction toggled; its menu
+    // opened at (x, y) in the window
+    callback notice-react(int, int, string);
+    callback notice-menu(int, int, length, length);
     // Whether the OS can blur behind the window (Windows 11 22H2+). Set by Rust.
     in-out property <bool> system-blur-supported: false;
 

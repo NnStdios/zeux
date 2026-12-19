@@ -100,6 +100,8 @@ pub struct ChannelInfo {
     pub mentions: u32,
     /// Its latest message as "Who: what", for the inbox before it's opened ("": not known).
     pub preview: String,
+    /// That message's ID ("": not known): a notification of it can show and change its reactions.
+    pub last_event: String,
     /// When the last message came (0: unknown).
     pub ts_ms: u64,
     /// No unread marks or notifications (Matrix: the account's push rules).
@@ -139,6 +141,8 @@ pub struct DmInfo {
     pub avatar: String,
     pub user: String,
     pub preview: String,
+    /// The ID of the message `preview` is ("": not known).
+    pub last_event: String,
     pub ts_ms: u64,
     pub unread: u32,
     pub mentions: u32,
@@ -412,6 +416,9 @@ pub enum Event {
     /// A room's threads, each as its first message, the latest active first
     /// (`AccountCommand::Threads`); `loading`: more are on the way.
     Threads { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
+    /// Messages followed for a notification (`AccountCommand::Watch`): as they are now (their
+    /// reactions), sent again as they change. Only those found.
+    Watched { account: String, room: String, messages: Vec<MessageInfo> },
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
     /// Where an account's encryption stands, or a step of setting it up / verifying.
@@ -604,6 +611,10 @@ pub enum AccountCommand {
     Pin { room: String, event: String, pin: bool },
     /// The room's pinned messages (answered with `Event::Pins`).
     Pins { room: String },
+    /// Follow these messages of a room (a notification shows them): `Event::Watched` says
+    /// what they are and their reactions, again as those change, and `React` finds them
+    /// without the room open. Replaces what was followed in the room; none: stop.
+    Watch { room: String, events: Vec<String> },
     /// The room's threads (answered with `Event::Threads`). A thread itself opens as a room:
     /// `Open` with its key (see [`THREAD`]), and what is sent there goes into the thread.
     Threads { room: String },

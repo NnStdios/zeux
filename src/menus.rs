@@ -405,6 +405,93 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     v
 }
 
+/// The menu of a message in the title bar's notifications: what its menu in the chat has that
+/// works without the chat open, and its notification's own.
+fn notice_items(p: &crate::notify::Picked) -> Vec<MenuItem> {
+    let mut v = Vec::new();
+    let text = p.msg.as_ref().map(|m| m.text.to_string()).unwrap_or_else(|| p.text.clone());
+    if !p.event.is_empty() {
+        // (the menu draws this line as the row of them)
+        v.push(MenuItem { hint: "nt:react-with:".into(), ..item("quick-react", "-") });
+        v.push(icon(item("nt:react", "Add reaction…"), "smile"));
+        if p.msg.is_some() {
+            v.push(icon(item("nt:reply", "Reply"), "reply"));
+        }
+        v.push(divider());
+    }
+    if !text.is_empty() {
+        v.push(icon(item("nt:copy", "Copy text"), "copy"));
+    }
+    let links = links_in(&text);
+    for (i, l) in links.iter().enumerate() {
+        let hint = if links.len() > 1 { site_of(l) } else { String::new() };
+        v.push(MenuItem { hint: hint.into(), ..icon(item(&format!("nt:copy-link:{i}"), "Copy link"), "link") });
+    }
+    if !p.event.is_empty() {
+        v.push(icon(item("nt:link", "Copy message link"), "link"));
+        v.push(icon(item("nt:copy-id", "Copy message ID"), "hash"));
+    }
+    v.push(divider());
+    v.push(icon(item("nt:open", "Open chat"), "eye"));
+    v.push(icon(item("nt:read", "Mark as read"), "check"));
+    v.push(icon(item("nt:dismiss", "Dismiss"), "x"));
+    v.push(icon(item("nt:away", "Dismiss all"), "x"));
+    if v.first().is_some_and(|m| m.id.is_empty()) {
+        v.remove(0);
+    }
+    v
+}
+
+/// A pick in a notification message's menu.
+fn notice_pick(app: &mut App, ui: &AppWindow, what: &str) {
+    let s = st(ui);
+    let Some(p) = crate::notify::picked() else { return };
+    let text = p.msg.as_ref().map(|m| m.text.to_string()).unwrap_or_else(|| p.text.clone());
+    match what {
+        "react" => {
+            // the picker opens where the menu was, and the notification waits for it
+            s.set_react_x(s.get_ctx_menu_x() + 340.0);
+            s.set_react_y(s.get_ctx_menu_y());
+            s.set_react_for(crate::NOTICE_REACT);
+            return;
+        }
+        _ if what.starts_with("react-with:") => {
+            crate::notice_react(app, ui, &p, &what[11..]);
+            // (it stays a moment, its reaction on it)
+        }
+        "reply" => {
+            if let Some(m) = &p.msg {
+                crate::reply_from_notice(app, ui, &p.account, &p.room, &p.event, &m.author, &m.text);
+            }
+        }
+        "copy" => features::copy_text(ui, &text),
+        "link" => features::copy_text(ui, &backend::message_link(&p.account, &p.room, &p.event)),
+        "copy-id" => features::copy_text(ui, &p.event),
+        "open" => {
+            crate::open_chat_of(app, ui, &p.account, &p.room);
+        }
+        "read" => {
+            if let Some(t) = backend::target_of(app, &p.account, &p.room) {
+                let c = match t {
+                    mock::Target::Dm(i) => Chat::Dm(i),
+                    mock::Target::Channel { ws, server, channel } => Chat::Channel { ws, server, channel },
+                };
+                mark_read(app, ui, &[c]);
+            }
+            crate::notify::dismiss_chat(ui, &p.account, &p.room);
+        }
+        "dismiss" => crate::notify::dismiss_chat(ui, &p.account, &p.room),
+        "away" => crate::notify::away(ui),
+        _ if what.starts_with("copy-link:") => {
+            if let Some(l) = what[10..].parse::<usize>().ok().and_then(|i| links_in(&text).into_iter().nth(i)) {
+                features::copy_text(ui, &l);
+            }
+        }
+        _ => {}
+    }
+    crate::notify::pick(None);
+}
+
 /// Your name's menu: which accounts are shown (those on the platforms the rail shows).
 fn account_items(app: &App) -> Vec<MenuItem> {
     let listed = features::listed_accounts(app);
@@ -447,7 +534,15 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
     let mut items = Vec::new();
     let mut title = String::new();
     let mut chats = Vec::new();
+    // (only a notification's menu is about the message `notify::picked` has)
+    if what != "notice" {
+        crate::notify::pick(None);
+    }
     match what {
+        "notice" => {
+            let Some(p) = crate::notify::picked() else { return };
+            items = notice_items(&p);
+        }
         "me" => {
             title = s.get_me_name().to_string();
             items = me_items(app, ui);
@@ -670,6 +765,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         }
         "voice-settings" => open_settings(ui, 2),
         _ if id.starts_with("msg:") => message_pick(app, ui, &id[4..]),
+        _ if id.starts_with("nt:") => notice_pick(app, ui, &id[3..]),
         "rail:rename" => {
             if let Some(&(features::FOLDER, f)) = app.x.rail.get(OPEN_ROW.with(|o| o.get())) {
                 features::ask_folder_name(app, ui, f as u32);

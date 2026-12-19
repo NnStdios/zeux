@@ -18,6 +18,8 @@ pub struct Note {
     pub body: String,
     /// the chat a click on it opens: the account's room
     pub room: String,
+    /// the message's ID ("": not known), for its reactions
+    pub event: String,
     /// (set before it's shown)
     pub account: String,
     /// the picture's address: the person's for a DM, the server's icon for a mention
@@ -70,6 +72,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 title: d.name.clone(),
                 body: short(said, 300),
                 room: d.room.clone(),
+                event: d.last_event.clone(),
                 avatar: d.avatar.clone(),
                 account: String::new(),
                 picture: None,
@@ -88,6 +91,8 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 title: if text && !said.is_empty() && n > 1 { format!("{} ({n})", d.name) } else { d.name.clone() },
                 body: if text && !said.is_empty() { short(said, 300) } else { count },
                 room: d.room.clone(),
+                // (the message before's, until its last line catches up)
+                event: if moved { d.last_event.clone() } else { String::new() },
                 avatar: d.avatar.clone(),
                 account: String::new(),
                 picture: None,
@@ -110,6 +115,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     title: format!("{} · {}", ch.name, s.name),
                     body: short(said, 300),
                     room: ch.id.clone(),
+                    event: ch.last_event.clone(),
                     avatar: s.avatar.clone(),
                     account: String::new(),
                     picture: None,
@@ -131,6 +137,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                         format!("{} mentions", ch.mentions)
                     },
                     room: ch.id.clone(),
+                    event: if moved { ch.last_event.clone() } else { String::new() },
                     avatar: s.avatar.clone(),
                     account: String::new(),
                     picture: None,
@@ -206,6 +213,8 @@ struct Group {
 /// One message of a chat in the island.
 struct Line {
     text: String,
+    /// the message's ID ("": not known)
+    event: String,
     /// when its time is up
     until: std::time::Instant,
     /// its text may be the message before's (its chat's last line didn't catch up in time):
@@ -221,6 +230,8 @@ struct Island {
     closing: bool,
     /// the pointer is on it: it stays
     held: bool,
+    /// the messages it shows, as their chats have them now (their reactions), by account and ID
+    msgs: std::collections::HashMap<(String, String), crate::Message>,
 }
 
 thread_local! {
@@ -267,7 +278,7 @@ impl Island {
         // (a DM's title has its count: its messages are under it here)
         g.title = if n.mention { n.title } else { n.name.clone() };
         (g.avatar, g.name, g.mention) = (n.avatar, n.name, n.mention);
-        g.lines.push(Line { text: n.body, until, stale });
+        g.lines.push(Line { text: n.body, event: n.event, until, stale });
         let keep = per_chat.max(1);
         if g.lines.len() > keep {
             g.lines.drain(..g.lines.len() - keep);
@@ -296,6 +307,7 @@ impl Island {
             }
             if let Some(l) = g.lines.iter_mut().rev().find(|l| l.stale && l.text == was) {
                 l.text = n.body;
+                l.event = n.event;
                 l.stale = false;
                 l.until = l.until.max(until);
                 return true;
@@ -356,7 +368,16 @@ fn put(ui: &crate::AppWindow) {
             .iter()
             .map(|g| crate::Notice {
                 title: g.title.clone().into(),
-                lines: std::rc::Rc::new(slint::VecModel::from(g.lines.iter().map(|l| slint::SharedString::from(l.text.as_str())).collect::<Vec<_>>())).into(),
+                lines: crate::mock::model(
+                    g.lines
+                        .iter()
+                        .map(|l| crate::NoticeLine {
+                            text: l.text.as_str().into(),
+                            reactions: i.msgs.get(&(g.account.clone(), l.event.clone())).map(|m| m.reactions.clone()).unwrap_or_default(),
+                            social: !l.event.is_empty(),
+                        })
+                        .collect(),
+                ),
                 avatar: crate::backend::avatar_key(&g.account, &g.avatar),
                 initials: crate::backend::initials(&g.name),
                 tone: crate::backend::person_color(&g.room),
@@ -369,8 +390,9 @@ fn put(ui: &crate::AppWindow) {
         away(ui);
         return;
     };
-    s.set_notices(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+    show_rows(&s, rows);
     s.set_notice_on(true);
+    watch();
     if held {
         CLOCK.with(|c| c.stop());
     } else {
@@ -379,11 +401,42 @@ fn put(ui: &crate::AppWindow) {
         CLOCK.with(|c| {
             c.start(slint::TimerMode::SingleShot, left, move || {
                 if let Some(ui) = w.upgrade() {
-                    away(&ui);
+                    time_up(&ui);
                 }
             })
         });
     }
+}
+
+/// Its chats on screen: what's there changed in place when they're as many (and a chat's
+/// messages too), so what the pointer is on keeps its hover (its quick reactions).
+fn show_rows(s: &crate::AppState, rows: Vec<crate::Notice>) {
+    use slint::Model;
+    let old = s.get_notices();
+    let Some(vm) = old.as_any().downcast_ref::<slint::VecModel<crate::Notice>>().filter(|vm| vm.row_count() == rows.len()) else {
+        s.set_notices(std::rc::Rc::new(slint::VecModel::from(rows)).into());
+        return;
+    };
+    for (i, mut n) in rows.into_iter().enumerate() {
+        let Some(was) = vm.row_data(i) else { continue };
+        if let Some(lm) = was.lines.as_any().downcast_ref::<slint::VecModel<crate::NoticeLine>>().filter(|lm| lm.row_count() == n.lines.row_count()) {
+            for (j, l) in n.lines.iter().enumerate() {
+                let same = lm.row_data(j).is_some_and(|o| o.text == l.text && o.social == l.social && same_reactions(&o.reactions, &l.reactions));
+                if !same {
+                    lm.set_row_data(j, l);
+                }
+            }
+            n.lines = was.lines.clone();
+        }
+        if was != n {
+            vm.set_row_data(i, n);
+        }
+    }
+}
+
+fn same_reactions(a: &slint::ModelRc<crate::Reaction>, b: &slint::ModelRc<crate::Reaction>) -> bool {
+    use slint::Model;
+    a.row_count() == b.row_count() && a.iter().zip(b.iter()).all(|(x, y)| x == y)
 }
 
 /// The pointer is on the island (it holds it), or left it: then it stays at least the
@@ -431,8 +484,132 @@ pub fn away(ui: &crate::AppWindow) {
         });
         if gone {
             crate::st(&ui).set_notices(slint::ModelRc::default());
+            watch();
         }
     });
+}
+
+/// Its time is up: it goes, unless a menu or the reaction picker for one of its messages is
+/// open (then it waits for them, and stays the shortest time more).
+fn time_up(ui: &crate::AppWindow) {
+    let s = crate::st(ui);
+    let busy = PICKED.with(|p| p.borrow().is_some()) && (s.get_react_for() == crate::NOTICE_REACT || s.get_show_ctx_menu());
+    if !busy {
+        away(ui);
+        return;
+    }
+    let w = ui.as_weak();
+    let min = std::time::Duration::from_millis(range(&s).0.max(1000));
+    CLOCK.with(|c| {
+        c.start(slint::TimerMode::SingleShot, min, move || {
+            if let Some(ui) = w.upgrade() {
+                time_up(&ui);
+            }
+        })
+    });
+}
+
+thread_local! {
+    /// The messages followed for the island, by (account, room): what the accounts were told.
+    static WATCHING: RefCell<std::collections::HashMap<(String, String), Vec<String>>> = RefCell::new(Default::default());
+    /// The message a menu or the reaction picker opened from the island is about.
+    static PICKED: RefCell<Option<Picked>> = const { RefCell::new(None) };
+}
+use std::cell::RefCell;
+
+/// The accounts follow the messages the island shows (their reactions), and stop following
+/// those it doesn't any more.
+fn watch() {
+    let want: std::collections::HashMap<(String, String), Vec<String>> = ISLAND.with(|i| {
+        let i = i.borrow();
+        let mut w = std::collections::HashMap::new();
+        for g in i.groups.iter().filter(|_| !i.closing) {
+            let ev: Vec<String> = g.lines.iter().map(|l| l.event.clone()).filter(|e| !e.is_empty()).collect();
+            if !ev.is_empty() {
+                w.insert((g.account.clone(), g.room.clone()), ev);
+            }
+        }
+        w
+    });
+    WATCHING.with(|w| {
+        let mut w = w.borrow_mut();
+        for (k, _) in w.iter().filter(|(k, _)| !want.contains_key(*k)) {
+            crate::backend::watch(&k.0, &k.1, vec![]);
+        }
+        for (k, ev) in &want {
+            if w.get(k) != Some(ev) {
+                crate::backend::watch(&k.0, &k.1, ev.clone());
+            }
+        }
+        *w = want;
+    });
+    // what is no longer shown is forgotten
+    ISLAND.with(|i| {
+        let mut i = i.borrow_mut();
+        let keep: std::collections::HashSet<(String, String)> = i.groups.iter().flat_map(|g| g.lines.iter().map(|l| (g.account.clone(), l.event.clone()))).collect();
+        i.msgs.retain(|k, _| keep.contains(k));
+    });
+}
+
+/// The account's followed messages in `room`, as they are now (`Event::Watched`): the island
+/// shows their reactions.
+pub fn watched(ui: &crate::AppWindow, account: &str, msgs: Vec<crate::Message>) {
+    let changed = ISLAND.with(|i| {
+        let mut i = i.borrow_mut();
+        let shown = |i: &Island, id: &str| i.groups.iter().any(|g| g.account == account && g.lines.iter().any(|l| l.event == id));
+        let mut changed = false;
+        for m in msgs {
+            if shown(&i, m.id.as_str()) {
+                i.msgs.insert((account.to_string(), m.id.to_string()), m);
+                changed = true;
+            }
+        }
+        changed && !i.closing
+    });
+    if changed && crate::st(ui).get_notice_on() {
+        put(ui);
+    }
+}
+
+/// A message the island shows: where it is, its ID and text, and the message itself once its
+/// account has said what it is (`watched`).
+#[derive(Clone)]
+pub struct Picked {
+    pub account: String,
+    pub room: String,
+    pub event: String,
+    pub text: String,
+    pub msg: Option<crate::Message>,
+}
+
+/// The island's `chat`-th chat's `line`-th message (-1: its latest).
+pub fn line_at(chat: i32, line: i32) -> Option<Picked> {
+    ISLAND.with(|i| {
+        let i = i.borrow();
+        let g = i.groups.get(usize::try_from(chat).ok()?)?;
+        let l = if line < 0 { g.lines.last()? } else { g.lines.get(line as usize)? };
+        Some(Picked {
+            account: g.account.clone(),
+            room: g.room.clone(),
+            event: l.event.clone(),
+            text: l.text.clone(),
+            msg: i.msgs.get(&(g.account.clone(), l.event.clone())).cloned(),
+        })
+    })
+}
+
+/// A menu or the reaction picker opens for this message (`None`: they closed).
+pub fn pick(p: Option<Picked>) {
+    PICKED.with(|x| *x.borrow_mut() = p);
+}
+
+pub fn picked() -> Option<Picked> {
+    PICKED.with(|x| x.borrow().clone())
+}
+
+/// Whether the message has your reaction `key`.
+pub fn reacted(p: &Picked, key: &str) -> bool {
+    p.msg.as_ref().is_some_and(|m| slint::Model::iter(&m.reactions).any(|r| r.emoji == key && r.mine))
 }
 
 /// The island's `i`-th chat was clicked: it opens (and with it, its notifications go:
@@ -458,6 +635,14 @@ pub fn island_dismiss(ui: &crate::AppWindow, i: i32) {
     });
     if gone {
         put(ui);
+    }
+}
+
+/// The account's chat `room` was dismissed from its menu: it goes, the others stay.
+pub fn dismiss_chat(ui: &crate::AppWindow, account: &str, room: &str) {
+    let at = ISLAND.with(|x| x.borrow().groups.iter().position(|g| g.account == account && g.room == room));
+    if let Some(i) = at {
+        island_dismiss(ui, i as i32);
     }
 }
 
@@ -594,6 +779,7 @@ mod tests {
             title: room.to_uppercase(),
             body: body.into(),
             room: room.into(),
+            event: String::new(),
             account: account.into(),
             avatar: String::new(),
             picture: None,

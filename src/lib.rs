@@ -152,6 +152,10 @@ fn show_reactions(app: &App, s: &AppState) {
     s.set_recent_reactions(model(all));
 }
 
+/// The reaction picker's `react-for` when it's for a message in the title bar's notifications
+/// (`notify::picked`), not one in the open chat.
+pub const NOTICE_REACT: i32 = 1 << 20;
+
 /// Reply to message `mi`: the composer shows what it answers.
 pub(crate) fn reply_to(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
@@ -237,6 +241,18 @@ fn put_draft(ui: &AppWindow, text: &str) {
 }
 
 /// A reaction was added: it goes first in the recent ones.
+/// A reaction on a message in the title bar's notifications: yours toggled (and, put on, it's
+/// one you used).
+pub(crate) fn notice_react(app: &mut App, ui: &AppWindow, p: &notify::Picked, key: &str) {
+    if p.event.is_empty() {
+        return;
+    }
+    if !notify::reacted(p, key) {
+        reacted(app, ui, key);
+    }
+    backend::react_to(&p.account, &p.room, &p.event, key);
+}
+
 fn reacted(app: &mut App, ui: &AppWindow, key: &str) {
     recent::used(&mut app.recent_reactions, key);
     show_reactions(app, &st(ui));
@@ -809,18 +825,36 @@ fn store_drafts(app: &mut App, ui: &AppWindow) {
 /// A notification was clicked: its chat opens (in the real profile) and the window comes up.
 fn open_room(account: &str, room: &str) {
     with_app(|app, ui| {
-        if let Some(t) = backend::target_of(app, account, room).filter(|_| backend::is_real(app)) {
-            // at its newest messages (the one clicked), not where it was left
-            BOTTOM_NEXT.set(true);
-            open_target(app, ui, t);
-            BOTTOM_NEXT.set(false);
-        }
+        open_chat_of(app, ui, account, room);
         use slint::winit_030::WinitWindowAccessor;
         ui.window().with_winit_window(|w| {
             w.set_minimized(false);
             w.focus_window();
         });
     })
+}
+
+/// The account's chat `room` opens, at its newest messages. `false`: it isn't there.
+pub(crate) fn open_chat_of(app: &mut App, ui: &AppWindow, account: &str, room: &str) -> bool {
+    let Some(t) = backend::target_of(app, account, room).filter(|_| backend::is_real(app)) else { return false };
+    // at its newest messages (the one clicked), not where it was left
+    BOTTOM_NEXT.set(true);
+    open_target(app, ui, t);
+    BOTTOM_NEXT.set(false);
+    true
+}
+
+/// Reply, from a notification, to the account's message `event` in `room` (by `author`): its
+/// chat opens with the message box answering it.
+pub(crate) fn reply_from_notice(app: &mut App, ui: &AppWindow, account: &str, room: &str, event: &str, author: &str, text: &str) {
+    if !open_chat_of(app, ui, account, room) {
+        return;
+    }
+    let text = if text.is_empty() { "attachment".to_string() } else { text.to_string() };
+    backend::set_reply(event);
+    app.reply = Some((author.to_string(), text));
+    st(ui).set_reply_to(author.into());
+    features::pane_move(app, ui, "composer");
 }
 
 fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
@@ -1571,12 +1605,19 @@ fn memtest(file: String) {
                 }
                 // a file on disk, in the player
                 "play" => player::play_file(ui, &v),
-                // a notification in the title bar's island (`notice:room|name|text`)
+                // a notification in the title bar's island (`notice:room|name|text`), and with a
+                // message ID, that message with a reaction (`notice:room|name|text|id|✅`)
                 "notice" => {
-                    let mut it = v.splitn(3, '|').map(str::to_string);
+                    let mut it = v.splitn(5, '|').map(str::to_string);
                     let (room, name, body) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default());
-                    let n = notify::Note { title: name.clone(), body, room, account: "test".into(), avatar: String::new(), picture: None, name, mention: false, popup: false, fresh: true, late: None };
+                    let (event, key) = (it.next().unwrap_or_default(), it.next().unwrap_or_default());
+                    let n = notify::Note { title: name.clone(), body: body.clone(), room, event: event.clone(), account: "test".into(), avatar: String::new(), picture: None, name: name.clone(), mention: false, popup: false, fresh: true, late: None };
                     notify::island(ui, vec![n]);
+                    if !event.is_empty() {
+                        let reactions = if key.is_empty() { vec![] } else { vec![Reaction { emoji: key.into(), pic: "".into(), count: 1, mine: false, who: "".into() }] };
+                        let m = Message { id: event.into(), author: name.into(), text: body.into(), reactions: model(reactions), ..Default::default() };
+                        notify::watched(ui, "test", vec![m]);
+                    }
                 }
                 "view" => {
                     let v = v.clone();
@@ -2063,6 +2104,20 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_notice_away(|| notify::away(&ui()));
     s.on_notice_dismiss(|i| notify::island_dismiss(&ui(), i));
     s.on_notice_hover(|on| notify::hover(&ui(), on));
+    s.on_notice_react(|i, j, key| {
+        with_app(|app, ui| {
+            if let Some(p) = notify::line_at(i, j) {
+                notice_react(app, ui, &p, &key);
+            }
+        })
+    });
+    s.on_notice_menu(|i, j, x, y| {
+        with_app(|app, ui| {
+            let Some(p) = notify::line_at(i, j) else { return };
+            notify::pick(Some(p));
+            menus::open(app, ui, "notice", 0, x, y);
+        })
+    });
     s.on_toggle_category(|vi| {
         with_app(|app, ui| {
             let Some(&real) = app.visible.get(vi as usize) else { return };
@@ -2200,6 +2255,12 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_quick_react(|mi, emoji| {
         with_app(|app, ui| {
+            if mi == NOTICE_REACT {
+                if let Some(p) = notify::picked() {
+                    notice_react(app, ui, &p, &emoji);
+                }
+                return;
+            }
             // already yours: the toolbar and the picker take it back, like clicking its chip
             let mine = app.messages.row_data(mi as usize).is_some_and(|m| m.reactions.iter().any(|r| r.emoji == emoji && r.mine));
             if !mine {

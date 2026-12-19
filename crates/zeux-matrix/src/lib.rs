@@ -348,6 +348,22 @@ struct Account {
     /// When each room last got a message, from the syncs this run: the chat list moves a
     /// room up the moment its message arrives, not once matrix-sdk has worked it out.
     last_msg: HashMap<OwnedRoomId, u64>,
+    /// Rooms with messages a notification shows (`AccountCommand::Watch`): their timeline,
+    /// which messages, and the task that tells what they are as they change.
+    watched: HashMap<String, Watching>,
+}
+
+/// A room followed for a notification's messages.
+struct Watching {
+    timeline: Arc<Timeline>,
+    events: tokio::sync::watch::Sender<Vec<String>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 /// Where "turned off" is kept.
@@ -359,7 +375,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -750,6 +766,22 @@ impl Account {
                 };
                 let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
                 tokio::spawn(pinned(r, room, ev, id, me));
+            }
+            AccountCommand::Watch { room, events } => {
+                if events.is_empty() {
+                    self.watched.remove(&room);
+                    return;
+                }
+                if let Some(w) = self.watched.get(&room) {
+                    w.events.send_replace(events);
+                    return;
+                }
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let Ok(t) = build_timeline(&r, split_thread(&room).1).await else { return };
+                let t = Arc::new(t);
+                let (tx, rx) = tokio::sync::watch::channel(events);
+                let task = tokio::spawn(watch_messages(t.clone(), room.clone(), rx, self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone()));
+                self.watched.insert(room, Watching { timeline: t, events: tx, task });
             }
             AccountCommand::Threads { room } => {
                 let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else {
@@ -1150,6 +1182,9 @@ impl Account {
     async fn timeline_for(&self, room: &str) -> Option<Arc<Timeline>> {
         if let Some(o) = self.open.as_ref().filter(|o| o.key == room) {
             return Some(o.timeline.clone());
+        }
+        if let Some(w) = self.watched.get(room) {
+            return Some(w.timeline.clone());
         }
         let (id, thread) = split_thread(room);
         let r = self.client.get_room(&OwnedRoomId::try_from(id).ok()?)?;
@@ -1817,6 +1852,52 @@ async fn pinned(r: Room, room: String, ev: Events, account: String, me: OwnedUse
     send(&items, false);
 }
 
+/// A notification's messages (`AccountCommand::Watch`): what they are, with their reactions,
+/// sent as they change (an older one loaded if it isn't there), until it's told to stop or
+/// half an hour has gone.
+async fn watch_messages(t: Arc<Timeline>, room: String, mut want: tokio::sync::watch::Receiver<Vec<String>>, ev: Events, account: String, me: OwnedUserId) {
+    let (mut items, stream) = t.subscribe().await;
+    let mut stream = std::pin::pin!(stream);
+    let end = tokio::time::Instant::now() + Duration::from_secs(30 * 60);
+    let mut last: Option<Vec<MessageInfo>> = None;
+    let mut paged = false;
+    loop {
+        let ids = want.borrow_and_update().clone();
+        let found: Vec<MessageInfo> = {
+            let who = Me { id: &me, name: "", own: items.iter().filter_map(|i| i.as_event()).filter(|e| e.is_own()).filter_map(|e| e.event_id()).collect() };
+            items.iter().filter_map(|i| i.as_event()).filter(|e| e.event_id().is_some_and(|id| ids.iter().any(|w| w == id.as_str()))).filter_map(|e| message(e, &who)).collect()
+        };
+        if last.as_ref() != Some(&found) {
+            ev.send(Event::Watched { account: account.clone(), room: room.clone(), messages: found.clone() });
+            last = Some(found.clone());
+        }
+        if !paged && found.len() < ids.len() {
+            paged = true;
+            let t = t.clone();
+            tokio::spawn(async move {
+                let _ = t.paginate_backwards(20).await;
+            });
+        }
+        tokio::select! {
+            d = stream.next() => match d {
+                Some(diffs) => {
+                    for d in diffs {
+                        d.apply(&mut items);
+                    }
+                }
+                None => break,
+            },
+            r = want.changed() => {
+                if r.is_err() {
+                    break;
+                }
+                paged = false;
+            }
+            _ = tokio::time::sleep_until(end) => break,
+        }
+    }
+}
+
 // ------------------------------------------------------------------ room list
 
 /// Presence and status message by user id, as the server last sent them (some send none).
@@ -1865,6 +1946,7 @@ struct RoomRow {
     unread: bool,
     mentions: u32,
     preview: String,
+    last_event: String,
     ts_ms: u64,
     muted: bool,
     mentions_only: bool,
@@ -2041,6 +2123,15 @@ fn latest_text(room: &Room) -> String {
     preview_of(&c.msgtype)
 }
 
+/// The ID of the message [`latest_text`] says ("" when it says nothing).
+fn latest_id(room: &Room) -> String {
+    use matrix_sdk::latest_events::LatestEventValue;
+    match std::ops::Deref::deref(room).latest_event() {
+        LatestEventValue::Remote(e) if !latest_text(room).is_empty() => e.event_id().map(|i| i.to_string()).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
 /// A room's latest message as "Who: what" (its sender's name in the room), for the inbox
 /// before the room is opened. Empty when [`latest_text`] has nothing.
 async fn latest_line(room: &Room) -> String {
@@ -2166,6 +2257,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 avatar,
                 user,
                 preview: latest_text(&room),
+                last_event: latest_id(&room),
                 ts_ms: room_ts(&room, seen),
                 unread: if muted { 0 } else { (counts.notification_count as u32).max(u32::from(unread)) },
                 mentions,
@@ -2190,6 +2282,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 unread,
                 mentions,
                 preview: if is_space { String::new() } else { latest_line(&room).await },
+                last_event: if is_space { String::new() } else { latest_id(&room) },
                 ts_ms: room_ts(&room, seen),
                 muted,
                 mentions_only,
@@ -2222,6 +2315,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
         unread: r.unread,
         mentions: r.mentions,
         preview: r.preview.clone(),
+        last_event: r.last_event.clone(),
         ts_ms: r.ts_ms,
         muted: r.muted,
         mentions_only: r.mentions_only,
@@ -2279,6 +2373,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                     unread: false,
                     mentions: 0,
                     preview: String::new(),
+                    last_event: String::new(),
                     ts_ms: 0,
                     muted: false,
                     mentions_only: false,

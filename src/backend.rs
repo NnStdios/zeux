@@ -702,6 +702,7 @@ fn notes_in(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
             match HELD.with(|h| h.borrow_mut().remove(&key)) {
                 Some(mut held) if held.body == was => {
                     held.body = n.body;
+                    held.event = n.event;
                     held.fresh = true;
                     now.push(held);
                 }
@@ -1315,6 +1316,11 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     s.set_pins(model(rows));
                     s.set_pins_loading(loading);
                 }
+            }
+            Event::Watched { account, messages, .. } => {
+                let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
+                fill_pictures(&mut rows);
+                crate::notify::watched(ui, &account, rows);
             }
             Event::Threads { account, room, messages, loading } => {
                 if room_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
@@ -2668,13 +2674,18 @@ pub fn copy_link(app: &mut App, ui: &AppWindow, mi: usize) {
         m.embed_url.to_string()
     } else {
         let Some((account, room)) = open_key(app) else { return };
-        let via = account.rsplit_once(':').map(|x| x.1.to_string()).unwrap_or_default();
-        format!("https://matrix.to/#/{room}/{}?via={via}", m.id)
+        message_link(&account, &room, &m.id)
     };
     match crate::features::clipboard(|c| c.set_text(link)) {
         Ok(()) => toast(ui, "Link copied"),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
     }
+}
+
+/// A link to the account's message `event` in `room` that opens in any Matrix app (matrix.to).
+pub fn message_link(account: &str, room: &str, event: &str) -> String {
+    let via = account.rsplit_once(':').map(|x| x.1).unwrap_or_default();
+    format!("https://matrix.to/#/{room}/{event}?via={via}")
 }
 
 /// The viewer's link: to the message whose picture is on screen.
@@ -3716,6 +3727,16 @@ pub fn react(app: &mut App, mi: usize, key: &str) -> bool {
     let Some(m) = app.messages.row_data(mi) else { return true };
     account_cmd(&account, AccountCommand::React { room, event: m.id.to_string(), key: key.to_string() });
     true
+}
+
+/// Follow these messages of the account's `room` for a notification (none: stop).
+pub fn watch(account: &str, room: &str, events: Vec<String>) {
+    account_cmd(account, AccountCommand::Watch { room: room.to_string(), events });
+}
+
+/// A reaction on a message a notification shows: yours toggled.
+pub fn react_to(account: &str, room: &str, event: &str, key: &str) {
+    account_cmd(account, AccountCommand::React { room: room.to_string(), event: event.to_string(), key: key.to_string() });
 }
 
 /// Mumble: move into channel `real` of the open server. `true`: handled.

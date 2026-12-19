@@ -6,7 +6,7 @@ import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, Pending
 import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
-component ReactionChip inherits Rectangle {
+export component ReactionChip inherits Rectangle {
     in property <Reaction> r;
     callback clicked();
     // who reacted (the first three by their pictures), and on hover, by name

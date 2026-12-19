@@ -1,7 +1,8 @@
 // Zeux: window shell: title bar, workspace/server rail, profile menu.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Workspace, Server, DmItem, Notice } from "state.slint";
+import { AppState, Workspace, Server, DmItem, Notice, NoticeLine } from "state.slint";
+import { ReactionChip } from "chat.slint";
 import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll, IslandRing, SelectFlash } from "components.slint";
 
 component WindowButton inherits Rectangle {
@@ -143,14 +144,56 @@ component TopActions inherits HorizontalLayout {
     }
 }
 
+// A message in a title bar notification: its text, and its reactions under it (a click on
+// one toggles yours), as the chat shows them. A click opens its chat, a right click its menu
+// (reactions, and the chat's message menu's lines for it), a middle click puts its chat's away.
+component NoticeMessage inherits Rectangle {
+    in property <NoticeLine> l;
+    callback open();
+    callback dismiss();
+    callback react(string);
+    callback menu(length, length);
+    lta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) {
+                root.dismiss();
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: 4px;
+        Text {
+            text: root.l.text;
+            color: Theme.text.with-alpha(0.92);
+            font-size: Theme.fs-md;
+            overflow: elide;
+        }
+        if root.l.reactions.length > 0: HorizontalLayout {
+            alignment: start;
+            spacing: 6px;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            for r in root.l.reactions: ReactionChip {
+                r: r;
+                clicked => { root.react(r.emoji); }
+            }
+        }
+    }
+}
+
 // A chat in the title bar's notification: its picture, its name, its newest messages under
-// it (the latest last). A click opens it, a right click puts them all away, a middle click
-// just this chat's.
+// it (the latest last). A click opens it, a right click on its name the menu of its latest
+// message, a middle click puts this chat's away.
 component NoticeChat inherits Rectangle {
     in property <Notice> n;
     callback open();
-    callback away();
     callback dismiss();
+    callback react(int, string);
+    callback menu(int, length, length);
     background: gta.has-hover ? Theme.hover : transparent;
     border-radius: Theme.corner-eq(Theme.r-lg) - 4px;
     animate background { duration: 120ms; }
@@ -159,7 +202,7 @@ component NoticeChat inherits Rectangle {
         clicked => { root.open(); }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
-                root.away();
+                root.menu(-1, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) {
                 root.dismiss();
             }
@@ -187,15 +230,16 @@ component NoticeChat inherits Rectangle {
             Text {
                 text: root.n.title;
                 color: Theme.text;
-                font-size: Theme.fs-sm;
+                font-size: Theme.fs-md;
                 font-weight: 650;
                 overflow: elide;
             }
-            for l[j] in root.n.lines: Text {
-                text: l;
-                color: Theme.text-muted;
-                font-size: Theme.fs-sm;
-                overflow: elide;
+            for l[j] in root.n.lines: NoticeMessage {
+                l: l;
+                open => { root.open(); }
+                dismiss => { root.dismiss(); }
+                react(k) => { root.react(j, k); }
+                menu(x, y) => { root.menu(j, x, y); }
             }
         }
     }
@@ -296,9 +340,10 @@ export component TitleBar inherits Rectangle {
     }
     // Notifications while Zeux is on screen (AppState.notice-on): the search island grows
     // into them for a moment, over what is under it, and back. By chat, in the order they
-    // came (a chat keeps its place), each with its newest messages. A click opens the chat
-    // clicked, a right click puts them away, a middle click that chat's; they stay while the
-    // pointer is on them.
+    // came (a chat keeps its place), each with its newest messages and their reactions. A
+    // click opens the chat clicked, a right click a message's menu (on the island's edge: it
+    // puts them away), a middle click puts that chat's away; they stay while the pointer is
+    // on them, or a menu or the reaction picker for one of them is open.
     // (not while the profile's menu is open under its island: they'd meet, in a narrow window)
     property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0 && !AppState.show-profile-menu;
     property <length> first-h: root.h + 34px;
@@ -356,8 +401,9 @@ export component TitleBar inherits Rectangle {
                     for n[i] in AppState.notices: NoticeChat {
                         n: n;
                         open => { AppState.notice-open(i); }
-                        away => { AppState.notice-away(); }
                         dismiss => { AppState.notice-dismiss(i); }
+                        react(j, k) => { AppState.notice-react(i, j, k); }
+                        menu(j, x, y) => { AppState.notice-menu(i, j, x, y); }
                     }
                 }
             }
