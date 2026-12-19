@@ -2285,7 +2285,9 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 last_event: if is_space { String::new() } else { latest_id(&room) },
                 ts_ms: room_ts(&room, seen),
                 muted,
-                mentions_only,
+                // a room's every message notifies only when it was set to (the bell's "All
+                // messages"); by default only mentions do, as a DM's every message does
+                mentions_only: !muted && mode != Some(RoomNotificationMode::AllMessages),
                 is_space,
                 children,
             },

@@ -105,14 +105,21 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
         }
     }
     for s in servers {
-        for ch in s.channels.iter().filter(|c| !c.muted && c.mentions > 0) {
+        // a mention, or (the bell's "All messages") any message
+        for ch in s.channels.iter().filter(|c| !c.muted && (c.mentions > 0 || (c.unread && !c.mentions_only))) {
             let old = old_servers.iter().flat_map(|o| o.channels.iter()).find(|o| o.id == ch.id);
-            let (before, was) = old.map(|o| (o.mentions, o.preview.trim())).unwrap_or((0, ""));
+            let (before, was_unread, was_ts, was) = old.map(|o| (o.mentions, o.unread, o.ts_ms, o.preview.trim())).unwrap_or((0, false, 0, ""));
             let said = ch.preview.trim();
             let moved = !said.is_empty() && said != was;
-            if ch.mentions <= before && text && moved && old.is_some() {
+            // a message since, in a room every message of which notifies (its time moved on
+            // while it's unread: a count it hasn't)
+            let message = !ch.mentions_only && ch.unread && old.is_some() && ch.ts_ms > was_ts;
+            let new = ch.mentions > before || message;
+            let waited = before > 0 || (was_unread && !ch.mentions_only);
+            let title = format!("{} · {}", ch.name, s.name);
+            if !new && text && moved && old.is_some() {
                 v.push(Note {
-                    title: format!("{} · {}", ch.name, s.name),
+                    title: title.clone(),
                     body: short(said, 300),
                     room: ch.id.clone(),
                     event: ch.last_event.clone(),
@@ -123,18 +130,18 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     mention: true,
                     popup: false,
                     fresh: true,
-                    late: Some((short(was, 300), false)),
+                    late: Some((short(was, 300), !ch.mentions_only)),
                 });
             }
-            if ch.mentions > before {
+            if new {
                 v.push(Note {
-                    title: format!("{} · {}", ch.name, s.name),
+                    title,
                     body: if text && !said.is_empty() {
                         short(said, 300)
-                    } else if ch.mentions == 1 {
-                        "You were mentioned".into()
+                    } else if ch.mentions > before {
+                        if ch.mentions == 1 { "You were mentioned".into() } else { format!("{} mentions", ch.mentions) }
                     } else {
-                        format!("{} mentions", ch.mentions)
+                        "New message".into()
                     },
                     room: ch.id.clone(),
                     event: if moved { ch.last_event.clone() } else { String::new() },
@@ -143,7 +150,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     picture: None,
                     name: s.name.clone(),
                     mention: true,
-                    popup: !(o.first_only && before > 0),
+                    popup: !(o.first_only && waited),
                     fresh: !text || said.is_empty() || moved,
                     late: None,
                 });
@@ -766,6 +773,23 @@ mod tests {
         let notes = changes(Some((&s0, &d0)), &[server(1)], &[dm("a", 1, false), dm("b", 5, true)], ALL);
         let titles: Vec<&str> = notes.iter().map(|n| n.title.as_str()).collect();
         assert_eq!(titles, ["A", "general · Space"]);
+    }
+
+    #[test]
+    fn room_on_all_messages() {
+        let room = |unread: bool, ts_ms: u64, mentions_only: bool| {
+            let mut s = server(0);
+            s.channels[0].unread = unread;
+            s.channels[0].ts_ms = ts_ms;
+            s.channels[0].mentions_only = mentions_only;
+            vec![s]
+        };
+        // every message, the second too while the first waits
+        assert_eq!(changes(Some((&room(false, 1, false), &[])), &room(true, 2, false), &[], ALL).len(), 1);
+        assert_eq!(changes(Some((&room(true, 2, false), &[])), &room(true, 3, false), &[], ALL).len(), 1);
+        assert!(changes(Some((&room(true, 2, false), &[])), &room(true, 3, false), &[], FIRST).iter().all(|n| !n.popup));
+        // only mentions: the rest wait unread
+        assert!(changes(Some((&room(false, 1, true), &[])), &room(true, 2, true), &[], ALL).is_empty());
     }
 
     #[test]
