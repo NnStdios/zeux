@@ -1852,6 +1852,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.composer_island = s.get_composer_island();
     p.top_island = s.get_top_island();
     p.top_size = s.get_top_size().round().clamp(32.0, 64.0) as u32;
+    p.search_centered = s.get_search_centered();
     p.notify_matrix = s.get_notify_matrix();
     p.notify_mumble = s.get_notify_mumble();
     p.notify_discord = s.get_notify_discord();
@@ -2028,6 +2029,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_composer_island(p.composer_island);
         s.set_top_island(p.top_island);
         s.set_top_size(p.top_size as f32);
+        s.set_search_centered(p.search_centered);
         s.set_wheel_lines(crate::wheel::lines());
         s.set_notify_matrix(p.notify_matrix);
         s.set_notify_mumble(p.notify_mumble);

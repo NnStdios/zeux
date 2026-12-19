@@ -1405,6 +1405,19 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Search opens";
+                    desc: AppState.search-centered ? "In the middle of the window, over a dimmed app." : "Out of the title bar's search, which grows into it. Notifications don't pop up there while it's open.";
+                    off-default: AppState.search-centered;
+                    reset => { AppState.search-centered = false; AppState.caret-changed(); }
+                    Segmented {
+                        width: 240px;
+                        options: ["In the title bar", "In the middle"];
+                        selected: AppState.search-centered ? 1 : 0;
+                        picked(i) => { AppState.search-centered = i == 1; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Icons follow the window";
                     theme-key: "icon_shape";
                     desc: Theme.icon-follow ? "Servers and platforms in the rail have the window's corners." : "Servers and platforms in the rail have their own corners (below).";

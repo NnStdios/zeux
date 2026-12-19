@@ -3,6 +3,7 @@ import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Workspace, Server, DmItem, Notice, NoticeLine } from "state.slint";
 import { ReactionChip } from "chat.slint";
+import { SwitcherBody } from "overlays.slint";
 import { Aurora, Glass, Avatar, IconButton, Badge, Kbd, Divider, SectionLabel, Chip, IconShape, SoftScroll, IslandRing, SelectFlash } from "components.slint";
 
 component WindowButton inherits Rectangle {
@@ -260,6 +261,8 @@ component NoticeChat inherits Rectangle {
 // The title bar, a keyboard pane too ("top"): its cursor (AppState.top-cursor) walks the
 // profile, the search, Home's inbox and Settings.
 export component TitleBar inherits Rectangle {
+    // the window's height: the search grown out of the bar keeps inside it
+    in property <length> win-h;
     property <bool> kb: AppState.pane == "top";
     // as islands like the others (Settings): three of them, 10 px round them, the gap under
     // them their own. Where they are (app.slint draws their shadows).
@@ -332,6 +335,8 @@ export component TitleBar inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
         bpill := SearchPill {
             kb: root.kb && AppState.top-cursor == 1;
+            // (the search grown out of it is over it)
+            opacity: root.seek ? 0 : 1;
             min-width: 240px;
             max-width: 460px;
             horizontal-stretch: 3;
@@ -357,39 +362,80 @@ export component TitleBar inherits Rectangle {
     // puts them away), a middle click puts that chat's away; they stay while the pointer is
     // on them, or a menu or the reaction picker for one of them is open.
     // (not while the profile's menu is open under its island: they'd meet, in a narrow window)
-    property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0 && !AppState.show-profile-menu;
+    // The search (the quick switcher) grows out of it the same way, down and wider, its field
+    // where the search was; the notifications wait (unless it opens in the middle of the
+    // window: AppState.search-centered). Without islands it grows out of the bar's search.
+    property <bool> seek: AppState.show-switcher && !AppState.search-centered;
+    property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0 && !AppState.show-profile-menu && !root.seek;
+    // where the search is: its island, or the bar's pill
+    property <length> bx: AppState.top-island ? root.mid-x : root.l1;
+    property <length> by: AppState.top-island ? root.m : (root.h - 30px) / 2;
+    property <length> bw: AppState.top-island ? root.mid-w : root.w1;
+    property <length> bh: AppState.top-island ? root.h : 30px;
     property <length> first-h: root.h + 34px;
-    property <length> nw: root.notice ? min(root.mid-w + 40px, root.inbox-x - root.left-x - root.left-w - 12px) : root.mid-w;
-    property <length> nx: root.notice ? max(root.left-x + root.left-w + 6px, min(root.inbox-x - 6px - root.nw, root.mid-x - (root.nw - root.mid-w) / 2)) : root.mid-x;
-    // (it grows mostly down, a little up)
-    property <length> ny: root.notice ? root.m - 4px : root.m;
-    property <length> nh: root.notice ? max(root.first-h, ncol.preferred-height) : root.h;
-    // over the islands under it, until it's back in its place (then app.slint's layer has
-    // its shadow again)
-    out property <bool> mid-lifted: AppState.top-island && mid.height > root.h + 0.5px;
+    // between the islands on either side (or the window's edges)
+    property <length> lo: AppState.top-island ? root.left-x + root.left-w + 6px : 8px;
+    property <length> hi: AppState.top-island ? root.inbox-x - 6px : root.width - 8px;
+    property <length> sw: min(max(root.bw + 40px, 600px), root.hi - root.lo);
+    property <length> nw: root.seek ? root.sw : root.notice ? min(root.mid-w + 40px, root.inbox-x - root.left-x - root.left-w - 12px) : root.bw;
+    property <length> nx: root.seek || root.notice ? max(root.lo, min(root.hi - root.nw, root.bx - (root.nw - root.bw) / 2)) : root.bx;
+    // (a notice grows mostly down, a little up)
+    property <length> ny: root.notice ? root.m - 4px : root.by;
+    property <length> nh: root.seek ? min(sbody.preferred-height, root.win-h - root.by - 16px) : root.notice ? max(root.first-h, ncol.preferred-height) : root.bh;
+    // out of its place, over the islands under it, until it's back (then app.slint's layer
+    // has its shadow again)
+    property <bool> grown: mid.height > root.bh + 0.5px || mid.width > root.bw + 0.5px;
+    out property <bool> mid-lifted: AppState.top-island && root.grown;
+    // a press off the search puts it away; over the panes it takes the click too (the bar's
+    // other islands get theirs)
+    if root.seek: TouchArea {
+        height: root.win-h;
+    }
+    property <int> lp: AppState.left-press;
+    changed lp => {
+        if (root.seek && !(AppState.press-x >= mid.absolute-position.x && AppState.press-x < mid.absolute-position.x + mid.width
+                && AppState.press-y >= mid.absolute-position.y && AppState.press-y < mid.absolute-position.y + mid.height)) {
+            AppState.show-switcher = false;
+        }
+    }
     mid := Glass {
         // its place, and how far a notice moves it from there: only that moves in time (as
         // the window is resized it keeps to its place, as its shade under it does)
-        property <length> dx: root.nx - root.mid-x;
-        property <length> dy: root.ny - root.m;
-        property <length> dw: root.nw - root.mid-w;
-        property <length> dh: root.nh - root.h;
+        property <length> dx: root.nx - root.bx;
+        property <length> dy: root.ny - root.by;
+        property <length> dw: root.nw - root.bw;
+        property <length> dh: root.nh - root.bh;
         animate dx, dy, dw, dh { duration: 420ms; easing: cubic-bezier(0.3, 1.35, 0.5, 1); }
-        x: root.mid-x + self.dx;
-        y: root.m + self.dy;
-        width: root.mid-w + self.dw;
-        height: root.h + self.dh;
-        lift: root.mid-lifted;
-        shade: root.mid-lifted;
-        visible: AppState.top-island && root.mid-w > 0;
-        SearchPill {
+        x: root.bx + self.dx;
+        y: root.by + self.dy;
+        width: root.bw + self.dw;
+        height: root.bh + self.dh;
+        lift: root.grown;
+        shade: root.grown;
+        visible: (AppState.top-island && root.mid-w > 0) || root.seek || root.grown;
+        if AppState.top-island: SearchPill {
             island: true;
             kb: root.kb && AppState.top-cursor == 1;
             y: (parent.height - self.height) / 2;
             height: root.h;
-            opacity: root.mid-lifted ? 0 : 1;
+            opacity: root.grown ? 0 : 1;
             animate opacity { duration: 160ms; }
             visible: self.opacity > 0.01;
+        }
+        // the search, its field where the search was
+        Rectangle {
+            clip: true;
+            visible: root.seek;
+            sbody := SwitcherBody {
+                open: root.seek;
+                y: 0;
+                height: self.preferred-height;
+                padding: (root.bh - self.field-h) / 2;
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-bottom: 8px;
+                field-h: max(34px, root.bh - 8px);
+            }
         }
         Rectangle {
             opacity: root.notice ? 1 : 0;

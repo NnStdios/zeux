@@ -5,118 +5,138 @@ import { AppState, UserProfile, UserConnection } from "state.slint";
 import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, Spinner } from "components.slint";
 import { SecretField } from "account.slint";
 
+// The quick switcher's field, its rows and its keys: in a dialog in the middle of the window
+// (QuickSwitcher), or in the title bar's search island grown out for it (shell.slint).
+export component SwitcherBody inherits VerticalLayout {
+    // the field's height: in the title bar, the height of the search it grew out of
+    in property <length> field-h: 44px;
+    // shown: the field takes the keyboard, empty (the title bar's is there all along)
+    in property <bool> open: true;
+    property <string> query;
+    init => {
+        if (self.open) {
+            field.focus();
+        }
+    }
+    changed open => {
+        if (self.open) {
+            self.query = "";
+            field.focus();
+        }
+    }
+    spacing: 8px;
+    keys := FocusScope {
+        height: root.field-h;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                AppState.show-switcher = false;
+                return accept;
+            }
+            if (e.text == Key.DownArrow) {
+                AppState.switcher-index = min(AppState.switcher-items.length - 1, AppState.switcher-index + 1);
+                return accept;
+            }
+            if (e.text == Key.UpArrow) {
+                AppState.switcher-index = max(0, AppState.switcher-index - 1);
+                return accept;
+            }
+            return reject;
+        }
+        field := SearchField {
+            height: root.field-h;
+            placeholder: "Where to? Rooms, channels, people, servers, settings…";
+            text <=> root.query;
+            edited(t) => { AppState.switcher-query(t); }
+            accepted => { AppState.switcher-pick(AppState.switcher-index); }
+            escape => { AppState.show-switcher = false; }
+            arrows-out: true;
+            arrow(a) => {
+                if (a == "down" || a == "tab") {
+                    AppState.switcher-index = min(AppState.switcher-items.length - 1, AppState.switcher-index + 1);
+                } else if (a == "up" || a == "backtab") {
+                    AppState.switcher-index = max(0, AppState.switcher-index - 1);
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        padding-left: 4px;
+        SectionLabel { text: root.query == "" ? "RECENT & UNREAD · ALL PROTOCOLS" : "RESULTS"; }
+    }
+    for it[i] in AppState.switcher-items: Rectangle {
+        height: 44px;
+        border-radius: Theme.r-sm + 2px;
+        background: i == AppState.switcher-index ? Theme.accent.with-alpha(0.16) : (ita.has-hover ? Theme.hover : transparent);
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 12px;
+            spacing: 12px;
+            if it.kind == "dm": Avatar {
+                size: 28px;
+                y: (parent.height - self.height) / 2;
+                initials: it.initials;
+                tone: it.color;
+            }
+            if it.kind != "dm": Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.r-sm;
+                background: Theme.proto(it.protocol).with-alpha(0.18);
+                Image {
+                    source: it.kind == "voice" ? Icons.volume : it.kind == "server" ? Icons.proto(it.protocol) : Icons.hash;
+                    width: 15px;
+                    height: 15px;
+                    colorize: Theme.proto(it.protocol);
+                }
+            }
+            Text {
+                text: it.label;
+                color: Theme.text;
+                font-weight: it.unread ? 700 : 550;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+            Text {
+                text: it.context;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Chip {
+                y: (parent.height - self.height) / 2;
+                text: Theme.proto-name(it.protocol);
+                tone: Theme.proto(it.protocol);
+            }
+        }
+        ita := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { AppState.switcher-pick(i); }
+        }
+    }
+    Divider { }
+    HorizontalLayout {
+        spacing: 14px;
+        padding-left: 4px;
+        HorizontalLayout { spacing: 6px; Kbd { text: "↑↓"; } Text { text: "navigate"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
+        HorizontalLayout { spacing: 6px; Kbd { text: "Enter"; } Text { text: "open"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
+        HorizontalLayout { spacing: 6px; Kbd { text: "Esc"; } Text { text: "close"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+// The quick switcher in the middle of the window (AppState.search-centered)
 export component QuickSwitcher inherits Glass {
     popup: true;
     hole-key: "switcher";
     covers-app: true;
     width: 640px;
     height: ql.preferred-height;
-    property <string> query;
-    init => { field.focus(); }
-    ql := VerticalLayout {
+    ql := SwitcherBody {
         padding: 12px;
-        spacing: 8px;
-        keys := FocusScope {
-            height: 44px;
-            key-pressed(e) => {
-                if (e.text == Key.Escape) {
-                    AppState.show-switcher = false;
-                    return accept;
-                }
-                if (e.text == Key.DownArrow) {
-                    AppState.switcher-index = min(AppState.switcher-items.length - 1, AppState.switcher-index + 1);
-                    return accept;
-                }
-                if (e.text == Key.UpArrow) {
-                    AppState.switcher-index = max(0, AppState.switcher-index - 1);
-                    return accept;
-                }
-                return reject;
-            }
-            field := SearchField {
-                height: 44px;
-                placeholder: "Where to? Rooms, channels, people, servers, settings…";
-                text <=> root.query;
-                edited(t) => { AppState.switcher-query(t); }
-                accepted => { AppState.switcher-pick(AppState.switcher-index); }
-                escape => { AppState.show-switcher = false; }
-                arrows-out: true;
-                arrow(a) => {
-                    if (a == "down" || a == "tab") {
-                        AppState.switcher-index = min(AppState.switcher-items.length - 1, AppState.switcher-index + 1);
-                    } else if (a == "up" || a == "backtab") {
-                        AppState.switcher-index = max(0, AppState.switcher-index - 1);
-                    }
-                }
-            }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            padding-left: 4px;
-            SectionLabel { text: root.query == "" ? "RECENT & UNREAD · ALL PROTOCOLS" : "RESULTS"; }
-        }
-        for it[i] in AppState.switcher-items: Rectangle {
-            height: 44px;
-            border-radius: Theme.r-sm + 2px;
-            background: i == AppState.switcher-index ? Theme.accent.with-alpha(0.16) : (ita.has-hover ? Theme.hover : transparent);
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 12px;
-                spacing: 12px;
-                if it.kind == "dm": Avatar {
-                    size: 28px;
-                    y: (parent.height - self.height) / 2;
-                    initials: it.initials;
-                    tone: it.color;
-                }
-                if it.kind != "dm": Rectangle {
-                    width: 28px;
-                    height: 28px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: Theme.r-sm;
-                    background: Theme.proto(it.protocol).with-alpha(0.18);
-                    Image {
-                        source: it.kind == "voice" ? Icons.volume : it.kind == "server" ? Icons.proto(it.protocol) : Icons.hash;
-                        width: 15px;
-                        height: 15px;
-                        colorize: Theme.proto(it.protocol);
-                    }
-                }
-                Text {
-                    text: it.label;
-                    color: Theme.text;
-                    font-weight: it.unread ? 700 : 550;
-                    font-size: Theme.fs-sm;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: it.context;
-                    color: Theme.text-faint;
-                    font-size: Theme.fs-xs;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-                Chip {
-                    y: (parent.height - self.height) / 2;
-                    text: Theme.proto-name(it.protocol);
-                    tone: Theme.proto(it.protocol);
-                }
-            }
-            ita := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { AppState.switcher-pick(i); }
-            }
-        }
-        Divider { }
-        HorizontalLayout {
-            spacing: 14px;
-            padding-left: 4px;
-            HorizontalLayout { spacing: 6px; Kbd { text: "↑↓"; } Text { text: "navigate"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
-            HorizontalLayout { spacing: 6px; Kbd { text: "Enter"; } Text { text: "open"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
-            HorizontalLayout { spacing: 6px; Kbd { text: "Esc"; } Text { text: "close"; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; } }
-            Rectangle { horizontal-stretch: 1; }
-        }
     }
 }
 

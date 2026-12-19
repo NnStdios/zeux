@@ -252,6 +252,9 @@ pub struct Prefs {
     pub top_island: bool,
     /// the title bar's height (as an island: its islands'), px
     pub top_size: u32,
+    /// the search (the quick switcher) opens in the middle of the window, not out of the
+    /// title bar's search
+    pub search_centered: bool,
     /// Desktop notifications, per kind of account, and sounds.
     pub notify_matrix: bool,
     pub notify_mumble: bool,
@@ -318,6 +321,7 @@ impl Default for Prefs {
             composer_island: false,
             top_island: true,
             top_size: 40,
+            search_centered: false,
             notify_matrix: true,
             notify_mumble: true,
             notify_discord: false,
@@ -471,6 +475,7 @@ impl Prefs {
             put("composer_island", self.composer_island.to_string());
             put("top_island", self.top_island.to_string());
             put("top_size", self.top_size.to_string());
+            put("search_centered", self.search_centered.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
             put("notify_discord", self.notify_discord.to_string());
@@ -774,6 +779,7 @@ impl Prefs {
                 "composer_island" => self.composer_island = b,
                 "top_island" => self.top_island = b,
                 "top_size" => self.top_size = u.unwrap_or(self.top_size).clamp(32, 64),
+                "search_centered" => self.search_centered = b,
                 "caret.smooth" => c.smooth = b,
                 "caret.shape" => c.shape = v.clone(),
                 "caret.normal_shape" => c.normal_shape = v.clone(),

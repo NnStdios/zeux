@@ -109,7 +109,7 @@ export component AppWindow inherits Window {
     // renderer cuts holes itself (Theme.punch): each popover clears its own, the app stays live.
     property <bool> xray-dialog: (AppState.show-settings || AppState.show-add-account
             || AppState.show-profile-menu || AppState.show-user-menu || root.ctx-covers || AppState.show-user
-            || AppState.show-switcher || AppState.show-stream-picker
+            || AppState.switcher-dialog || AppState.show-stream-picker
             || AppState.show-account || AppState.show-new-chat || AppState.show-upload || AppState.show-prompt
             || AppState.show-pins || AppState.show-threads || AppState.show-forward)
         && Theme.popup-style == "xray" && Theme.translucent && !Theme.punch;
@@ -118,7 +118,7 @@ export component AppWindow inherits Window {
     property <string> open-holes: (AppState.show-settings ? "settings," : "") + (AppState.show-add-account ? "add-account," : "")
         + (AppState.show-profile-menu ? "profile-menu," : "") + (AppState.show-user-menu ? "user-menu," : "")
         + (root.ctx-covers ? "ctx-menu," : "") + (AppState.show-user ? "user," : "")
-        + (AppState.show-switcher ? "switcher," : "") + (AppState.show-stream-picker ? "stream-picker," : "")
+        + (AppState.switcher-dialog ? "switcher," : "") + (AppState.show-stream-picker ? "stream-picker," : "")
         + (AppState.show-account ? "account," : "") + (AppState.show-new-chat ? "new-chat," : "")
         + (AppState.show-upload ? "upload," : "") + (AppState.show-prompt ? "prompt," : "")
         + (AppState.show-pins ? "pins," : "") + (AppState.show-threads ? "threads," : "") + (AppState.show-forward ? "forward," : "");
@@ -326,7 +326,7 @@ export component AppWindow inherits Window {
                     }
                     return accept;
                 }
-                tb := TitleBar { }
+                tb := TitleBar { win-h: root.height; }
             }
             Rectangle {
             visible: !root.hole;
@@ -655,7 +655,7 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 3;
         }
-        if AppState.show-switcher: Scrim {
+        if AppState.switcher-dialog: Scrim {
             dismiss => { AppState.show-switcher = false; }
         }
         if AppState.show-forward: Scrim {
@@ -666,7 +666,7 @@ export component AppWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: max(24px, (parent.height - 760px) / 2);
         }
-        if AppState.show-switcher: QuickSwitcher {
+        if AppState.switcher-dialog: QuickSwitcher {
             x: (parent.width - self.width) / 2;
             y: 90px;
         }

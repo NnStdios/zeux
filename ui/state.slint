@@ -767,7 +767,11 @@ export global AppState {
     // the draft with the `:name` before the caret replaced by row `i`'s emoji
     callback emoji-complete-apply(string, int, int) -> EmojiApplied;
     in-out property <bool> show-gif;
+    // the quick switcher: it grows out of the title bar's search, or (Settings, Appearance) is
+    // a dialog in the middle of the window
     in-out property <bool> show-switcher;
+    in-out property <bool> search-centered;
+    out property <bool> switcher-dialog: root.show-switcher && root.search-centered;
     in-out property <bool> show-profile-menu;
     in-out property <bool> show-stream-picker;
     in-out property <bool> show-add-account;
