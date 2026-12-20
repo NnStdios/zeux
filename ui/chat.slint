@@ -2331,7 +2331,8 @@ export component ChatPanel inherits Rectangle {
     }
     // Jump to present: the list to its newest message, and held at the bottom there while the
     // rows on the way get measured (setting content-y alone left it short of the bottom, where
-    // the list guessed it to be). G and End in the timeline, Ctrl+End in the chat.
+    // the list guessed it to be). G, End and Ctrl+End in the timeline (in the message box
+    // they keep to the text).
     function to-present() {
         root.gliding = false;
         root.glide-left = 0px;
@@ -3237,12 +3238,6 @@ export component ChatPanel inherits Rectangle {
                                         && (!AppState.vim-enabled ? e.text == Key.UpArrow
                                             : AppState.vim-mode == "normal" && AppState.vim-pending == "" && (e.text == Key.UpArrow || e.text == "k"))
                                         && AppState.edit-step(-1)) {
-                                        return accept;
-                                    }
-                                    // Ctrl+End: jump to present (the chat's newest message), with
-                                    // Vim too
-                                    if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && e.text == Key.End) {
-                                        root.to-present();
                                         return accept;
                                     }
                                     // PgUp / PgDn scroll the chat, as in other chat apps (with Vim
