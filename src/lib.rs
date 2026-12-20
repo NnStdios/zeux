@@ -550,6 +550,9 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     let s = st(ui);
     threads::leave(app, ui);
     app.dm = None;
+    // another chat's rows: the messages selected by a drag aren't these
+    s.set_msel_from(-1);
+    s.set_msel_to(-1);
     s.set_home_page("overview".into());
     s.set_server_home(false);
     s.set_show_emoji(false);
@@ -615,6 +618,8 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
 fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     let s = st(ui);
     threads::leave(app, ui);
+    s.set_msel_from(-1);
+    s.set_msel_to(-1);
     if app.ws != 0 {
         app.ws = 0;
         s.set_active_workspace(0);
@@ -1389,6 +1394,10 @@ pub fn run(launch: Launch) {
             // where the pointer is, for the island a left press selects (AppState.island-press)
             if let WindowEvent::CursorMoved { position, .. } = ev {
                 pointer.set((position.x as f32, position.y as f32));
+                if let Some(ui) = weak.upgrade() {
+                    let k = ui.window().scale_factor().max(0.1);
+                    drag_moved(&ui, position.y as f32 / k);
+                }
             }
             if let WindowEvent::MouseInput {
                 state: slint::winit_030::winit::event::ElementState::Pressed,
@@ -1400,6 +1409,7 @@ pub fn run(launch: Launch) {
                     let (x, y) = pointer.get();
                     let k = ui.window().scale_factor().max(0.1);
                     note_press(&ui, x / k, y / k);
+                    drag_pressed(&ui, y / k);
                 }
                 left_press_after(weak.clone());
             }
@@ -1409,6 +1419,9 @@ pub fn run(launch: Launch) {
                 ..
             } = ev
             {
+                if let Some(ui) = weak.upgrade() {
+                    st(&ui).set_left_down(false);
+                }
                 left_release_after(weak.clone());
             }
             if matches!(ev, WindowEvent::Focused(true))
@@ -1747,6 +1760,72 @@ fn keyboard_back(ui: &AppWindow) {
 
 /// A left press about to reach Slint: where it is (logical px) and whether a search field has
 /// the keyboard yet (AppState.island-press).
+/// A left press: messages selected before are let go of (one in a message starts a selection
+/// again, AppState.msel-from), and a drag begins.
+fn drag_pressed(ui: &AppWindow, y: f32) {
+    let s = st(ui);
+    s.set_msel_from(-1);
+    s.set_msel_to(-1);
+    s.set_drag_y(y);
+    s.set_left_down(true);
+}
+
+/// The pointer moved: while the left button is down, the messages it's over join the selection.
+fn drag_moved(ui: &AppWindow, y: f32) {
+    let s = st(ui);
+    if s.get_left_down() {
+        s.set_drag_y(y);
+    }
+}
+
+/// The messages selected by a drag across them, as text: each author's name and time over
+/// what they wrote (a run of theirs under one name), as other clients copy them.
+pub(crate) fn copy_messages(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    let (a, b) = (s.get_msel_from(), s.get_msel_to());
+    if a < 0 || b < 0 {
+        return;
+    }
+    let (a, b) = (a.min(b) as usize, a.max(b) as usize);
+    let mut out = String::new();
+    let mut last = String::new();
+    for i in a..=b {
+        let Some(m) = app.messages.row_data(i) else { continue };
+        let body = if !m.text.is_empty() {
+            m.text.to_string()
+        } else if !m.file_name.is_empty() {
+            format!("[{}]", m.file_name)
+        } else if m.has_image {
+            "[picture]".to_string()
+        } else {
+            continue;
+        };
+        if m.system {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&body);
+            out.push('\n');
+            last.clear();
+            continue;
+        }
+        if m.author.as_str() != last || !m.grouped {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("{} — {}\n", m.author, m.time));
+            last = m.author.to_string();
+        }
+        out.push_str(&body);
+        out.push('\n');
+    }
+    let n = b - a + 1;
+    match features::clipboard(|c| c.set_text(out.trim_end().to_string())) {
+        Ok(()) => features::toast(ui, &format!("Copied {n} messages")),
+        Err(e) => features::toast(ui, &format!("Couldn't copy: {e}")),
+    }
+}
+
 fn note_press(ui: &AppWindow, x: f32, y: f32) {
     let s = st(ui);
     s.set_press_x(x);
@@ -1822,12 +1901,16 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             w.dispatch_event(WindowEvent::WindowActiveChanged(true));
             ui.global::<CaretFx>().set_window_active(true);
         }
-        "move" => w.dispatch_event(WindowEvent::PointerMoved { position: at() }),
+        "move" => {
+            w.dispatch_event(WindowEvent::PointerMoved { position: at() });
+            drag_moved(ui, at().y);
+        }
         // a press and a release on their own (a drag: down, moves, up)
         "down" => {
             let position = at();
             w.dispatch_event(WindowEvent::PointerMoved { position });
             note_press(ui, position.x, position.y);
+            drag_pressed(ui, position.y);
             left_press_after(ui.as_weak());
             w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
         }
@@ -1835,6 +1918,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             let position = at();
             w.dispatch_event(WindowEvent::PointerMoved { position });
             w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+            st(ui).set_left_down(false);
             left_release_after(ui.as_weak());
         }
         "click" | "rclick" => {
@@ -1846,11 +1930,13 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                 right_press_after(ui.as_weak());
             } else {
                 note_press(ui, position.x, position.y);
+                drag_pressed(ui, position.y);
                 left_press_after(ui.as_weak());
             }
             w.dispatch_event(WindowEvent::PointerPressed { position, button });
             w.dispatch_event(WindowEvent::PointerReleased { position, button });
             if k == "click" {
+                st(ui).set_left_down(false);
                 left_release_after(ui.as_weak());
             }
         }
@@ -2624,6 +2710,7 @@ fn wire_callbacks(win: &AppWindow) {
             backend::play_media(app, ui, i.max(0) as usize);
         })
     });
+    s.on_copy_messages(|| with_app(|app, ui| copy_messages(app, ui)));
     s.on_copy_media(|i| {
         with_app(|app, ui| {
             if !backend::save_media(app, ui, i.max(0) as usize, zeux_core::AfterSave::Copy) {

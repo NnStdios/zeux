@@ -128,6 +128,15 @@ component MessageRow inherits Rectangle {
     // where the picked message is in the window: its keys open the menu and the reactions there
     property <length> ax: self.absolute-position.x;
     property <length> ay: self.absolute-position.y;
+    // in a selection of several messages (a drag from one into others): highlighted whole
+    property <bool> in-msel: AppState.msel && root.index >= min(AppState.msel-from, AppState.msel-to) && root.index <= max(AppState.msel-from, AppState.msel-to);
+    // a drag that began in a message is over this one: the selection reaches it
+    property <bool> drag-over: AppState.left-down && AppState.msel-from >= 0 && AppState.drag-y >= root.ay + root.top && AppState.drag-y < root.ay + root.height;
+    changed drag-over => {
+        if (self.drag-over) {
+            AppState.msel-to = root.index;
+        }
+    }
     function report() {
         if (self.selected) {
             AppState.pick-x = self.ax;
@@ -197,7 +206,8 @@ component MessageRow inherits Rectangle {
     Rectangle {
         y: root.top;
         height: root.height - root.top;
-        background: root.selected ? Theme.accent.with-alpha(0.10)
+        background: root.in-msel ? Theme.selection(Theme.accent)
+            : root.selected ? Theme.accent.with-alpha(0.10)
             : m.hit ? Theme.warning.with-alpha(0.10)
             : m.mentions-me ? Theme.mention.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
     }
@@ -223,6 +233,11 @@ component MessageRow inherits Rectangle {
         changed left-press => {
             if (self.has-hover && !m.system && !AppState.overlay) {
                 root.text-pressed();
+            }
+            // where a drag over several messages starts (src/lib.rs ended the last one)
+            if (self.has-hover && !AppState.overlay) {
+                AppState.msel-from = root.index;
+                AppState.msel-to = root.index;
             }
         }
         scroll-event(e) => {
@@ -428,7 +443,7 @@ component MessageRow inherits Rectangle {
                             // `v` in the timeline: the keyboard's selection (src/visual.rs)
                             property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
                             // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
-                            selection-background-color: self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
+                            selection-background-color: root.in-msel ? transparent : self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
                             property <int> vis-start: AppState.vis-start;
                             property <int> vis-end: AppState.vis-end;
                             init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
@@ -476,7 +491,7 @@ component MessageRow inherits Rectangle {
                                 // `v` in the timeline: the keyboard's selection (src/visual.rs)
                                 property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
                                 // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
-                                selection-background-color: self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
+                                selection-background-color: root.in-msel ? transparent : self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
                                 property <int> vis-start: AppState.vis-start;
                                 property <int> vis-end: AppState.vis-end;
                                 init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
