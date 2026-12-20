@@ -2467,15 +2467,8 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
-    s.on_inbox_line_menu(|i, x, y| {
-        with_app(|app, ui| match backend::inbox_picked(app, i.max(0) as usize) {
-            Some(p) => {
-                notify::pick(Some(p));
-                menus::open(app, ui, "notice", 0, x, y);
-            }
-            None => menus::open(app, ui, "inbox", i, x, y),
-        })
-    });
+    // (the row's menu: its message's when it has one)
+    s.on_inbox_line_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
     s.on_inbox_on_screen(|on| with_app(|app, ui| features::inbox_shown(app, ui, on)));
     // (the window may open on Home's overview: nothing changes to say so)
     Timer::single_shot(Duration::ZERO, || {

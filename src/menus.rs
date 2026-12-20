@@ -632,44 +632,54 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 return;
             }
             title = t;
-            // a DM: the person first, then the chat, then their volume
-            if what == "dm" {
-                items.push(icon(item("profile", "Profile"), "user"));
-                items.push(divider());
-            }
-            let unread = c.iter().any(|&c| is_unread(app, c));
-            items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), icon: "check".into(), ..Default::default() });
-            // a whole platform or everything: muting all of it is never what you want. What is
-            // muted is the chat's notifications (the person's voice: the volume line's button)
-            if what != "workspace" {
+            // Home's inbox: its whole row's menu is its latest message's, as a notification's
+            // (reactions, reply, copy, open, mark read), and the chat's mute
+            let notice = if what == "inbox" { backend::inbox_picked(app, i.max(0) as usize) } else { None };
+            if let Some(p) = notice {
+                items = notice_items(&p);
+                crate::notify::pick(Some(p));
                 let muted = c.iter().all(|&c| is_muted(app, c));
-                let label = match (what, muted) {
-                    ("server" | "this-server", false) => "Mute every room",
-                    ("server" | "this-server", true) => "Unmute every room",
-                    (_, false) => "Mute chat",
-                    (_, true) => "Unmute chat",
-                };
-                items.push(icon(item(if muted { "unmute" } else { "mute" }, label), if muted { "bell" } else { "bell-off" }));
-            }
-            if what == "dm" {
-                // their volume, as in their own menu: the menu draws this line as its slider,
-                // which sets the person in AppState.user
-                if !title.is_empty() {
-                    let u = features::profile_for(app, ui, &title);
-                    if !u.is_me {
-                        app.x.user = title.clone();
-                        s.set_user(u);
-                        items.push(divider());
-                        items.push(item("person-volume", "Volume"));
+                items.push(icon(item(if muted { "unmute" } else { "mute" }, if muted { "Unmute chat" } else { "Mute chat" }), if muted { "bell" } else { "bell-off" }));
+            } else {
+                // a DM: the person first, then the chat, then their volume
+                if what == "dm" {
+                    items.push(icon(item("profile", "Profile"), "user"));
+                    items.push(divider());
+                }
+                let unread = c.iter().any(|&c| is_unread(app, c));
+                items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), icon: "check".into(), ..Default::default() });
+                // a whole platform or everything: muting all of it is never what you want. What is
+                // muted is the chat's notifications (the person's voice: the volume line's button)
+                if what != "workspace" {
+                    let muted = c.iter().all(|&c| is_muted(app, c));
+                    let label = match (what, muted) {
+                        ("server" | "this-server", false) => "Mute every room",
+                        ("server" | "this-server", true) => "Unmute every room",
+                        (_, false) => "Mute chat",
+                        (_, true) => "Unmute chat",
+                    };
+                    items.push(icon(item(if muted { "unmute" } else { "mute" }, label), if muted { "bell" } else { "bell-off" }));
+                }
+                if what == "dm" {
+                    // their volume, as in their own menu: the menu draws this line as its slider,
+                    // which sets the person in AppState.user
+                    if !title.is_empty() {
+                        let u = features::profile_for(app, ui, &title);
+                        if !u.is_me {
+                            app.x.user = title.clone();
+                            s.set_user(u);
+                            items.push(divider());
+                            items.push(item("person-volume", "Volume"));
+                        }
                     }
                 }
+                if !link.is_empty() {
+                    items.push(divider());
+                    items.extend(link);
+                }
+                items.extend(pics);
+                items.extend(order);
             }
-            if !link.is_empty() {
-                items.push(divider());
-                items.extend(link);
-            }
-            items.extend(pics);
-            items.extend(order);
             chats = c;
         }
     }
