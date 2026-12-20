@@ -3205,9 +3205,13 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
         if !above.is_empty() {
             app.fill_images(&mut above);
             fill_pictures(&mut above);
-            for (i, m) in above.into_iter().enumerate() {
-                app.messages.insert(i, m);
-            }
+            // (put in above the first row on screen, even when that is the chat's first: the
+            // list keeps what is shown where it is, also scrolled to the top)
+            i_slint_core::model::keep_rows_on_insert(|| {
+                for (i, m) in above.into_iter().enumerate() {
+                    app.messages.insert(i, m);
+                }
+            });
             let s = st(ui);
             // the rows that were there moved down by k: what points at them moves with them
             if s.get_cursor_msg() >= 0 {

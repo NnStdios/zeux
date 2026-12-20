@@ -2233,13 +2233,15 @@ export component ChatPanel inherits Rectangle {
             root.keep-place();
         }
     }
-    // Older messages: asked for when the view comes near the top, and put in above without
-    // moving what's on screen. The list keeps its distance from the bottom while they come in
-    // and their rows get measured (until a scroll by hand, or a moment after the last ones).
+    // Older messages: asked for a couple of screens before the view reaches the top, and put in
+    // above without moving what's on screen: the list itself keeps the rows shown where they
+    // are (src/backend.rs show_messages, `keep_rows_on_insert`), also at its very top.
+    // `anchored`: a chat opened again where it was left, held at its distance from the bottom
+    // while its rows get measured (until a scroll by hand, or a moment after).
     property <length> from-bottom;
     property <bool> anchored;
     function want-older() {
-        if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -600px) {
+        if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -max(600px, 2 * list.visible-height)) {
             AppState.load-older();
         }
     }
@@ -2248,14 +2250,16 @@ export component ChatPanel inherits Rectangle {
     }
     property <int> prepended: AppState.prepend-tick;
     changed prepended => {
-        root.anchored = true;
-        // (a Timer element restarts only when its interval changes, not when it's turned off
-        // and on again)
-        anchor-timer.start();
-        anchor-timer.restart();
-        if (!root.pinned) {
+        // nothing to move: the list kept the rows on screen where they were. Measured from the
+        // bottom (by estimated row heights, which change as rows get measured) the place would
+        // swing back and forth. Held for a chat opened again: still held.
+        if (root.anchored && !root.pinned) {
             root.keep-place();
         }
+        // a moment later: still near the top (a short page), more. (A Timer element restarts
+        // only when its interval changes, not when it's turned off and on again.)
+        anchor-timer.start();
+        anchor-timer.restart();
     }
     anchor-timer := Timer {
         interval: 800ms;
