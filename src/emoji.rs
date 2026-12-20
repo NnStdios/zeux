@@ -58,42 +58,53 @@ pub fn with_recent(cats: &[EmojiCategory], recent: Vec<SharedString>, name: &str
     std::iter::once(first).chain(cats.iter().map(|c| EmojiCategory { start: c.start + n, rows: c.rows + rows, ..c.clone() })).collect()
 }
 
-/// Emoji whose name or shortcode has every word of `q`, best first (a name or shortcode that
-/// starts with it before one that only contains it).
-pub fn search(q: &str) -> Vec<SharedString> {
-    let q = q.trim().trim_matches(':').to_lowercase();
+/// Emoji matching `q`, best first, each with the shortcode it matched by (its first, when its
+/// name matched better). Ranked as the quick switcher ranks chats (`fold::rank`): letters side
+/// by side before spread out, at the start before inside, and among those the shortest name
+/// first, so `:facep` puts facepalm (`facepalm`) before the fist (`facepunch`), and a whole
+/// shortcode typed out puts its emoji first.
+fn ranked(q: &str) -> Vec<(&'static emojis::Emoji, &'static str)> {
+    let q = q.trim().trim_matches(':').to_lowercase().replace('_', " ");
     if q.is_empty() {
         return vec![];
     }
     // an emoji typed or pasted in finds itself
     if let Some(e) = emojis::get(q.trim()) {
-        return vec![e.as_str().into()];
+        return vec![(e, e.shortcode().unwrap_or(""))];
     }
-    let words: Vec<&str> = q.split([' ', '_']).filter(|w| !w.is_empty()).collect();
-    let mut hits: Vec<(u8, &'static emojis::Emoji)> = emojis::iter()
+    // (score, length of what matched, the emoji's place, the emoji, the shortcode shown)
+    let mut hits: Vec<(i32, usize, usize, &'static emojis::Emoji, &'static str)> = emojis::iter()
         .filter(|e| shown(e))
-        .filter_map(|e| {
-            let name = e.name().to_lowercase();
-            let codes: Vec<&str> = e.shortcodes().collect();
-            let has = |w: &str| name.contains(w) || codes.iter().any(|c| c.contains(w));
-            if !words.iter().all(|w| has(w)) {
-                return None;
-            }
-            let score = if codes.iter().any(|c| *c == q.replace(' ', "_")) || name == q {
-                0
-            } else if codes.iter().any(|c| c.starts_with(words[0])) || name.starts_with(words[0]) {
-                1
-            } else if name.split(' ').any(|w| w.starts_with(words[0])) {
-                2
-            } else {
-                3
+        .enumerate()
+        .filter_map(|(at, e)| {
+            let first = e.shortcode().unwrap_or("");
+            let mut best: Option<(i32, usize, &'static str)> = None;
+            let mut take = |score: i32, len: usize, code: &'static str| {
+                if best.is_none_or(|(s, l, _)| score > s || (score == s && len < l)) {
+                    best = Some((score, len, code));
+                }
             };
-            Some((score, e))
+            for c in e.shortcodes() {
+                let spaced = c.replace('_', " ");
+                if let Some(r) = crate::fold::rank(&spaced, &q) {
+                    take(r + if spaced == q { 1000 } else { 0 }, c.len(), c);
+                }
+            }
+            let name = e.name().to_lowercase();
+            if let Some(r) = crate::fold::rank(&name, &q) {
+                take(r + if name == q { 1000 } else { 0 }, name.len(), first);
+            }
+            best.map(|(s, l, c)| (s, l, at, e, c))
         })
         .collect();
-    hits.sort_by_key(|h| h.0);
+    hits.sort_by_key(|h| (std::cmp::Reverse(h.0), h.1, h.2));
     hits.truncate(180);
-    hits.into_iter().map(|(_, e)| e.as_str().into()).collect()
+    hits.into_iter().map(|h| (h.3, h.4)).collect()
+}
+
+/// Emoji matching `q`, best first (the picker's search).
+pub fn search(q: &str) -> Vec<SharedString> {
+    ranked(q).into_iter().map(|(e, _)| e.as_str().into()).collect()
 }
 
 /// The `:name` being typed before the caret (a letter or more after the colon, the colon at
@@ -162,13 +173,10 @@ pub fn mention_completions(query: &str, names: &[String], groups: &[(String, Str
 
 /// What the `:name` popup lists: the emoji and the shortcode each is typed as.
 pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
-    search(name)
+    ranked(name)
         .into_iter()
         .take(8)
-        .map(|e| {
-            let code = emojis::get(&e).and_then(|x| x.shortcode()).map(|c| format!(":{c}:")).unwrap_or_default();
-            (e, code.into())
-        })
+        .map(|(e, code)| (e.as_str().into(), if code.is_empty() { SharedString::new() } else { format!(":{code}:").into() }))
         .collect()
 }
 
@@ -212,5 +220,11 @@ mod tests {
         assert!(search("thumbs").iter().any(|s| s.as_str() == "👍"));
         assert!(search("").is_empty());
         assert!(search("zzzqqq").is_empty());
+        // the closest shortcode first, and the one it matched by shown
+        let first = |q: &str| completions(q).first().map(|x| x.1.to_string());
+        assert_eq!(first("facep").as_deref(), Some(":facepalm:"));
+        assert_eq!(first("facepalm").as_deref(), Some(":facepalm:"));
+        assert_eq!(first("joy").as_deref(), Some(":joy:"));
+        assert_eq!(first("thumbsup").as_deref(), Some(":thumbsup:"));
     }
 }
