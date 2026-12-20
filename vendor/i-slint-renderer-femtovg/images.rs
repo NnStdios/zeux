@@ -365,7 +365,10 @@ pub fn base_image_flags(
 ) -> femtovg::ImageFlags {
     (match scaling {
         ImageRendering::Pixelated => femtovg::ImageFlags::NEAREST,
-        ImageRendering::Smooth | _ => femtovg::ImageFlags::empty(),
+        // Zeux: mipmapped, so a picture drawn much smaller than it is (a 96 px room icon at
+        // 20 px, a photo in a chat) is averaged, not sampled at a few of its pixels (jagged,
+        // sparkling as it moves)
+        ImageRendering::Smooth | _ => femtovg::ImageFlags::GENERATE_MIPMAPS,
     } | match tiling.0 {
         ImageTiling::Repeat | ImageTiling::Round => femtovg::ImageFlags::REPEAT_X,
         ImageTiling::None | _ => femtovg::ImageFlags::empty(),
