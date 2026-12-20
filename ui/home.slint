@@ -1,7 +1,7 @@
 // Zeux: Home workspace. The shared view of all protocols and accounts.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, InboxItem, LiveItem, FavItem, Friend } from "state.slint";
+import { AppState, InboxItem, InboxSlot, LiveItem, FavItem, Friend } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented, SoftScroll, SelectFlash } from "components.slint";
 import { NoticeMessage } from "shell.slint";
 
@@ -55,29 +55,38 @@ component Stat inherits Rectangle {
     }
 }
 
+// A chat in Home's inbox, laid out as a notification (shell.slint's NoticeChat): its picture,
+// its name (where, which account, when), and its newest messages under it, each with its
+// reactions under it. As high as the inbox says (ibox: `pad`, `head-h`, a `line-h` for each
+// message and a `react-h` for each with reactions), so it can place its rows without making them.
 component InboxRow inherits Rectangle {
     in property <InboxItem> item;
     in property <bool> cursor;
+    in property <length> pad;
+    in property <length> head-h;
+    in property <length> line-h;
+    in property <length> react-h;
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
     SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     callback clicked();
     callback menu(length, length);
-    // its message: a reaction on it toggled, its menu (as a notification's)
-    callback react(string);
-    callback line-menu(length, length);
+    // its `j`-th message: a reaction on it toggled, its menu (as a notification's)
+    callback react(int, string);
+    callback line-menu(int, length, length);
     // its button: marked read
     callback read();
-    height: 64px;
     border-radius: Theme.r-md;
-    // the pointer on the row, its message (which takes its own clicks) or its button
-    property <bool> line-hover;
-    property <bool> hot: ta.has-hover || (root.line-hover && item.event != "") || rb.hovered;
+    // the pointer on the row, one of its messages (which take their own clicks: how many it's
+    // on, as a notification counts them) or its button
+    property <int> on-lines;
+    property <bool> hot: ta.has-hover || root.on-lines > 0 || rb.hovered;
     background: root.hot ? Theme.hover : transparent;
     animate background { duration: Theme.anim; easing: Motion.ease; }
-    // under its message, so the message's reactions and menu get theirs
+    // under its messages, so their reactions and menus get theirs
     ta := TouchArea {
         mouse-cursor: pointer;
+        changed has-hover => { if (self.has-hover) { root.on-lines = 0; } }
         clicked => { root.clicked(); }
         pointer-event(e) => {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
@@ -88,27 +97,32 @@ component InboxRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 12px;
+        padding-top: root.pad;
+        padding-bottom: root.pad;
         spacing: 12px;
-        Avatar {
-            size: 40px;
-            y: (parent.height - self.height) / 2;
-            url: item.avatar;
-            initials: item.initials;
-            tone: item.color;
-            protocol: item.protocol;
-            ring: Theme.popup;
+        VerticalLayout {
+            alignment: start;
+            Avatar {
+                size: 40px;
+                url: item.avatar;
+                initials: item.initials;
+                tone: item.color;
+                protocol: item.protocol;
+                ring: Theme.popup;
+            }
         }
         VerticalLayout {
-            alignment: center;
+            alignment: start;
             horizontal-stretch: 1;
-            spacing: 2px;
             HorizontalLayout {
+                height: root.head-h;
                 spacing: 8px;
                 Text {
                     text: item.title;
                     color: Theme.text;
                     font-weight: item.unread ? 700 : 550;
                     font-size: Theme.fs-sm;
+                    vertical-alignment: center;
                 }
                 Text {
                     text: item.context;
@@ -138,22 +152,20 @@ component InboxRow inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
-            // its latest message, as a notification shows it (its reactions; its menu)
-            if item.event == "": Text {
-                text: item.preview;
-                color: Theme.text-muted;
-                font-size: Theme.fs-sm;
-                overflow: elide;
-            }
-            if item.event != "": NoticeMessage {
-                l: { text: item.preview, reactions: item.reactions, social: item.social };
-                inline: true;
-                font-size: Theme.fs-sm;
-                ink: Theme.text-muted;
-                open => { root.clicked(); }
-                react(k) => { root.react(k); }
-                menu(x, y) => { root.line-menu(x, y); }
-                changed hovered => { root.line-hover = self.hovered; }
+            // its newest messages, as a notification shows them (their reactions; their menus)
+            for l[j] in item.lines: Rectangle {
+                height: root.line-h + (l.reactions.length > 0 ? root.react-h : 0px);
+                NoticeMessage {
+                    y: 0;
+                    height: parent.height;
+                    l: l;
+                    font-size: Theme.fs-sm;
+                    ink: Theme.text-muted;
+                    open => { root.clicked(); }
+                    react(k) => { root.react(j, k); }
+                    menu(x, y) => { root.line-menu(j, x, y); }
+                    changed hovered => { root.on-lines = max(0, root.on-lines + (self.hovered ? 1 : -1)); }
+                }
             }
         }
         // the unread mark, where the button to mark it read comes with the pointer
@@ -167,7 +179,7 @@ component InboxRow inherits Rectangle {
             }
         }
     }
-    // over the row and its message, so it takes the click
+    // over the row and its messages, so it takes the click
     rb := IconButton {
         x: parent.width - 12px - self.width;
         y: (parent.height - self.height) / 2;
@@ -567,31 +579,47 @@ export component HomeDashboard inherits Glass {
                         }
                     }
                     // only the rows on screen are made (an inbox can hold hundreds), and the
-                    // same ones show other entries as it scrolls; each is 64px, 2px apart
+                    // same ones show other entries as it scrolls. A row is `base` high (its
+                    // name, and the gap under it), and a `line` more for each of its messages
+                    // and a `react` for each with reactions: where each one is comes from how
+                    // many the rows above it have (AppState.inbox-rows)
                     ibox := Rectangle {
-                        property <length> step: 66px;
+                        property <length> pad: 9px;
+                        property <length> head: round(Theme.fs-sm * 1.5 / 1px) * 1px;
+                        property <length> line: round(Theme.fs-sm * 1.4 / 1px) * 1px + 4px;
+                        property <length> react: 40px;
+                        property <length> gap: 2px;
+                        property <length> base: 2 * self.pad + self.head + self.gap;
                         property <int> n: AppState.inbox-rows.length;
+                        property <InboxSlot> last: self.n > 0 ? AppState.inbox-rows[self.n - 1] : { i: 0, lines: 0, reacts: 0, n: 0, r: 0 };
+                        property <length> rows-h: self.n * self.base + (self.last.lines + self.last.n) * self.line + (self.last.reacts + self.last.r) * self.react - self.gap;
                         // how far the view's top is below the list's
                         property <length> top: -hfl.content-y - hrow.y - ivl.y - self.y;
-                        property <int> first: max(0, floor((self.top - 6px) / self.step) - 2);
-                        property <int> count: max(0, min(self.n - self.first, ceil(hfl.height / self.step) + 5));
-                        height: self.n == 0 ? 64px + 12px : self.n * self.step - 2px + 12px;
+                        property <int> first: max(0, AppState.inbox-first(AppState.inbox-rows, self.top - 6px, self.base, self.line, self.react) - 2);
+                        property <int> count: max(0, min(self.n - self.first, ceil(hfl.height / self.base) + 5));
+                        height: self.n == 0 ? 64px + 12px : self.rows-h + 12px;
                         border-radius: Theme.r-lg;
                         background: Theme.glass;
                         border-width: 1px;
                         border-color: Theme.glass-border;
                         for j in ibox.count: InboxRow {
                             property <int> k: ibox.first + j;
-                            property <int> i: AppState.inbox-rows[self.k];
+                            property <InboxSlot> slot: AppState.inbox-rows[self.k];
+                            property <int> i: self.slot.i;
                             x: 6px;
-                            y: 6px + self.k * ibox.step;
+                            y: 6px + self.k * ibox.base + self.slot.lines * ibox.line + self.slot.reacts * ibox.react;
                             width: parent.width - 12px;
+                            height: ibox.base - ibox.gap + self.slot.n * ibox.line + self.slot.r * ibox.react;
+                            pad: ibox.pad;
+                            head-h: ibox.head;
+                            line-h: ibox.line;
+                            react-h: ibox.react;
                             item: AppState.inbox[self.i];
                             cursor: AppState.pane == "page" && AppState.page-cursor == self.i;
                             clicked => { AppState.open-inbox(self.i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }
                             menu(x, y) => { AppState.inbox-menu(self.i, x, y); }
-                            react(k) => { AppState.inbox-react(self.i, k); }
-                            line-menu(x, y) => { AppState.inbox-line-menu(self.i, x, y); }
+                            react(l, k) => { AppState.inbox-react(self.i, l, k); }
+                            line-menu(l, x, y) => { AppState.inbox-line-menu(self.i, l, x, y); }
                             read => { AppState.inbox-read(self.i); }
                         }
                         if ibox.n == 0: Text {

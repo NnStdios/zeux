@@ -86,11 +86,19 @@ impl Net {
     /// The latest message kept of a chat, if it is still its latest by the room list's time
     /// (`ts_ms`, 0: unknown).
     fn latest_kept(&self, key: &(String, String), ts_ms: u64) -> Option<Message> {
+        self.newest_kept(key, ts_ms, 1).pop()
+    }
+
+    /// The chat's newest `n` messages kept here (not the room's notices), the latest last, if
+    /// what's kept is up to its latest (`ts_ms`).
+    fn newest_kept(&self, key: &(String, String), ts_ms: u64, n: usize) -> Vec<Message> {
         let kept = self.msgs_ts.get(key).copied().unwrap_or(0);
         if ts_ms > kept {
-            return None;
+            return vec![];
         }
-        self.msgs.get(key)?.iter().rev().find(|m| !m.system).cloned()
+        let mut v: Vec<Message> = self.msgs.get(key).into_iter().flatten().rev().filter(|m| !m.system).take(n).cloned().collect();
+        v.reverse();
+        v
     }
 }
 
@@ -1660,6 +1668,35 @@ fn dm_preview(fresh: Option<&Message>, d: &core::DmInfo, kept: Option<&Message>)
     kept.map(|m| one_line(&m.text)).unwrap_or_default()
 }
 
+/// How many of a chat's newest messages Home's inbox shows (as many as a notification does,
+/// unless Settings says otherwise there).
+const INBOX_LINES: usize = 3;
+
+/// A chat's newest messages as Home's inbox shows them, the latest last (`who`: with their
+/// author's name, not in a DM); none kept: the preview, as its latest.
+fn inbox_lines(msgs: &[Message], who: bool, social: bool, preview: &str, event: &str) -> Vec<crate::NoticeLine> {
+    if msgs.is_empty() {
+        return vec![crate::NoticeLine { text: preview.into(), event: event.into(), social: social && !event.is_empty(), ..Default::default() }];
+    }
+    msgs.iter()
+        .map(|m| {
+            let body = if !m.text.is_empty() {
+                one_line(&m.text)
+            } else if !m.file_name.is_empty() {
+                m.file_name.to_string()
+            } else {
+                "a picture".to_string()
+            };
+            crate::NoticeLine {
+                text: if who { format!("{}: {body}", m.author) } else { body }.into(),
+                reactions: m.reactions.clone(),
+                social,
+                event: m.id.clone(),
+            }
+        })
+        .collect()
+}
+
 fn unread_text(mentions: u32) -> String {
     match mentions {
         0 => "New messages".into(),
@@ -1698,7 +1735,8 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
             for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {
-                let last = n.latest_kept(&(acc.id.clone(), ch.id.clone()), ch.ts_ms);
+                let newest = n.newest_kept(&(acc.id.clone(), ch.id.clone()), ch.ts_ms, INBOX_LINES);
+                let last = newest.last().cloned();
                 inbox.push((
                     ch.ts_ms,
                     InboxItem {
@@ -1723,7 +1761,11 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                         account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
                         hidden: false,
                         event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| ch.last_event.clone()).into(),
-                        reactions: last.as_ref().map(|m| m.reactions.clone()).unwrap_or_default(),
+                        lines: model(inbox_lines(&newest, true, acc.protocol != "mumble", &match &last {
+                            Some(m) => format!("{}: {}", m.author, one_line(&m.text)),
+                            None if !ch.preview.trim().is_empty() => one_line(&ch.preview),
+                            None => unread_text(ch.mentions),
+                        }, &ch.last_event)),
                         social: acc.protocol != "mumble",
                     },
                     Target::Channel { ws, server, channel: ci },
@@ -1782,7 +1824,10 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
         });
         if d.unread > 0 || d.mentions > 0 {
             let it = &p.dms.last().unwrap().item;
-            let last = n.latest_kept(&key, d.ts_ms);
+            // as many as are unread, up to the inbox's lines
+            let newest = n.newest_kept(&key, d.ts_ms, (d.unread as usize).clamp(1, INBOX_LINES));
+            let last = newest.last().cloned();
+            let preview = if it.preview.is_empty() { unread_text(d.mentions) } else { it.preview.to_string() };
             inbox.push((
                 d.ts_ms,
                 InboxItem {
@@ -1790,7 +1835,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                     kind: if d.mentions > 0 { "mention" } else { "dm" }.into(),
                     title: it.name.clone(),
                     context: "Direct message".into(),
-                    preview: if it.preview.is_empty() { unread_text(d.mentions).into() } else { it.preview.clone() },
+                    preview: preview.clone().into(),
                     time: it.time.clone(),
                     avatar: it.avatar.clone(),
                     initials: it.initials.clone(),
@@ -1800,7 +1845,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
                     account_color: ac,
                     hidden: false,
                     event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| d.last_event.clone()).into(),
-                    reactions: last.as_ref().map(|m| m.reactions.clone()).unwrap_or_default(),
+                    lines: model(inbox_lines(&newest, false, acc.protocol != "mumble", &preview, &d.last_event)),
                     social: acc.protocol != "mumble",
                 },
                 Target::Dm(p.dms.len() - 1),
@@ -3601,15 +3646,21 @@ pub fn chat_protocol(app: &App) -> &'static str {
 
 /// Home's inbox row `i`'s latest message, as a notification's is picked (its menu, its
 /// reactions): the one its chat keeps, else the one followed for the inbox.
-pub fn inbox_picked(app: &App, i: usize) -> Option<crate::notify::Picked> {
+pub fn inbox_picked(app: &App, i: usize, line: Option<usize>) -> Option<crate::notify::Picked> {
     let (item, t) = app.prof().inbox.get(i)?;
-    if item.event.is_empty() || !is_real(app) {
+    // its `line`-th message, else its latest
+    let l = line.and_then(|j| item.lines.row_data(j));
+    let (event, text) = match &l {
+        Some(l) => (l.event.to_string(), l.text.to_string()),
+        None => (item.event.to_string(), item.preview.to_string()),
+    };
+    if event.is_empty() || !is_real(app) {
         return None;
     }
     let (account, room) = target_key(app, *t)?;
-    let kept = with_net(|n| n.msgs.get(&(account.clone(), room.clone())).and_then(|v| v.iter().rev().find(|m| m.id == item.event).cloned())).flatten();
-    let msg = kept.or_else(|| crate::notify::inbox_msg(&account, &item.event));
-    Some(crate::notify::Picked { island: false, text: item.preview.to_string(), event: item.event.to_string(), msg, account, room })
+    let kept = with_net(|n| n.msgs.get(&(account.clone(), room.clone())).and_then(|v| v.iter().rev().find(|m| m.id == event).cloned())).flatten();
+    let msg = kept.or_else(|| crate::notify::inbox_msg(&account, &event));
+    Some(crate::notify::Picked { island: false, text, event, msg, account, room })
 }
 
 /// (account, room) of Home's inbox row `i`.

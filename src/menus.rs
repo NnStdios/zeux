@@ -532,6 +532,18 @@ fn proto_name(p: &str) -> &'static str {
     }
 }
 
+thread_local! {
+    /// The message of an inbox row its menu is for (`open_inbox_line`; none: its latest).
+    static INBOX_LINE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The menu of inbox row `i`'s `j`-th message.
+pub fn open_inbox_line(app: &mut App, ui: &AppWindow, i: i32, j: i32, x: f32, y: f32) {
+    INBOX_LINE.with(|l| l.set(usize::try_from(j).ok()));
+    open(app, ui, "inbox", i, x, y);
+    INBOX_LINE.with(|l| l.set(None));
+}
+
 pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
     let s = st(ui);
     s.set_ctx_menu_up(false);
@@ -633,7 +645,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             title = t;
             // Home's inbox: its whole row's menu is its latest message's, as a notification's
             // (reactions, reply, copy, open, mark read), and the chat's mute
-            let notice = if what == "inbox" { backend::inbox_picked(app, i.max(0) as usize) } else { None };
+            let notice = if what == "inbox" { backend::inbox_picked(app, i.max(0) as usize, INBOX_LINE.with(|l| l.take())) } else { None };
             if let Some(p) = notice {
                 items = notice_items(&p);
                 crate::notify::pick(Some(p));

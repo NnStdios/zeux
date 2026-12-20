@@ -378,15 +378,33 @@ pub fn refresh_home(app: &mut App, ui: &AppWindow) {
     // the account filter, and the stat picked above the list (mentions, one platform)
     let f = s.get_home_filter().to_string();
     let picked = |i: &InboxItem| f.is_empty() || (f == "mentions" && i.kind == "mention") || i.protocol.as_str() == f;
-    // each row's message as its chat has it now: its reactions, when it's followed
+    // each row's messages as their chat has them now: their reactions, when they're followed;
+    // a row has one at least (the preview, if it has none)
     let keys: Vec<Option<(String, String)>> = (0..p.inbox.len()).map(|i| backend::inbox_key(app, i)).collect();
-    let now = |i: &InboxItem, k: &Option<(String, String)>| match k {
-        Some((account, _)) if !i.event.is_empty() => crate::notify::inbox_msg(account, &i.event).map(|m| m.reactions).unwrap_or_else(|| i.reactions.clone()),
-        _ => i.reactions.clone(),
+    let now = |i: &InboxItem, k: &Option<(String, String)>| -> Vec<crate::NoticeLine> {
+        let mut v: Vec<crate::NoticeLine> = i.lines.iter().collect();
+        if v.is_empty() {
+            v.push(crate::NoticeLine { text: i.preview.clone(), ..Default::default() });
+        }
+        if let Some((account, _)) = k {
+            for l in v.iter_mut().filter(|l| !l.event.is_empty()) {
+                if let Some(m) = crate::notify::inbox_msg(account, &l.event) {
+                    l.reactions = m.reactions;
+                }
+            }
+        }
+        v
     };
-    let inbox: Vec<InboxItem> = p.inbox.iter().zip(&keys).map(|((i, _), k)| InboxItem { hidden: !picked(i) || !shown(app, &i.protocol, &i.account), reactions: now(i, k), ..i.clone() }).collect();
+    let inbox: Vec<InboxItem> = p.inbox.iter().zip(&keys).map(|((i, _), k)| InboxItem { hidden: !picked(i) || !shown(app, &i.protocol, &i.account), lines: model(now(i, k)), ..i.clone() }).collect();
     let want: Vec<(String, String, String)> = if INBOX_UP.with(|x| x.get()) {
-        inbox.iter().zip(&keys).filter(|(i, _)| !i.hidden && i.social && !i.event.is_empty()).filter_map(|(i, k)| k.clone().map(|(a, r)| (a, r, i.event.to_string()))).take(INBOX_FOLLOWED).collect()
+        inbox
+            .iter()
+            .zip(&keys)
+            .filter(|(i, _)| !i.hidden && i.social)
+            .filter_map(|(i, k)| k.clone().map(|k| (i, k)))
+            .take(INBOX_FOLLOWED)
+            .flat_map(|(i, (a, r))| i.lines.iter().filter(|l| !l.event.is_empty()).map(move |l| (a.clone(), r.clone(), l.event.to_string())))
+            .collect()
     } else {
         vec![]
     };
@@ -399,7 +417,22 @@ pub fn refresh_home(app: &mut App, ui: &AppWindow) {
         mock::Target::Dm(d) => p.dms.get(d).map(|d| d.account.clone()).unwrap_or_default(),
     };
     let live: Vec<LiveItem> = p.live.iter().map(|(l, t)| LiveItem { hidden: !shown(app, &l.protocol, &account_of(t)), ..l.clone() }).collect();
-    s.set_inbox_rows(model(inbox.iter().enumerate().filter(|(_, i)| !i.hidden).map(|(n, _)| n as i32).collect()));
+    // the rows shown, each with how many lines (and lines with reactions) are above it
+    let (mut lines, mut reacts) = (0, 0);
+    let slots: Vec<crate::InboxSlot> = inbox
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| !i.hidden)
+        .map(|(n, i)| {
+            let own = i.lines.row_count() as i32;
+            let r = i.lines.iter().filter(|l| l.reactions.row_count() > 0).count() as i32;
+            let slot = crate::InboxSlot { i: n as i32, lines, reacts, n: own, r };
+            lines += own;
+            reacts += r;
+            slot
+        })
+        .collect();
+    s.set_inbox_rows(model(slots));
     s.set_inbox(model(inbox));
     s.set_live(model(live));
     s.set_favorites(model(p.favorites.iter().map(|(f, _)| f.clone()).collect()));

@@ -394,6 +394,7 @@ fn put(ui: &crate::AppWindow) {
                             text: l.text.as_str().into(),
                             reactions: i.msgs.get(&(g.account.clone(), l.event.clone())).map(|m| m.reactions.clone()).unwrap_or_default(),
                             social: !l.event.is_empty(),
+                            event: l.event.as_str().into(),
                         })
                         .collect(),
                 ),

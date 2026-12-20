@@ -110,6 +110,7 @@ export struct NoticeLine {
     text: string,
     reactions: [Reaction],
     social: bool,
+    event: string,        // its message's ID ("": not known)
 }
 
 // The title bar's notifications from one chat: what it is (the picture's address for
@@ -280,8 +281,22 @@ export struct InboxItem {
     account-color: color,
     hidden: bool,         // the rail's platform / account filters leave it out
     event: string,        // its latest message's ID ("": none known, the preview is just text)
-    reactions: [Reaction], // that message's
+    // its newest messages (up to 3, the latest last), each with its reactions, as a
+    // notification shows them; none: the preview is the line
+    lines: [NoticeLine],
     social: bool,         // it can have reactions and replies (not Mumble)
+}
+
+// A row of Home's inbox (src/features.rs refresh_home): its entry in AppState.inbox, and how
+// many message lines, and lines with reactions under them, the rows above it have (a row's
+// height is from those: home.slint's InboxRow)
+export struct InboxSlot {
+    i: int,
+    lines: int,
+    reacts: int,
+    // its own
+    n: int,
+    r: int,
 }
 
 export struct DmItem {
@@ -658,8 +673,11 @@ export global AppState {
     in-out property <[Member]> members;
     in-out property <int> member-count;
     in-out property <[InboxItem]> inbox;
-    /// the inbox's rows the filters leave, as indices into it, in order
-    in-out property <[int]> inbox-rows;
+    /// the inbox's rows the filters leave, in order
+    in-out property <[InboxSlot]> inbox-rows;
+    // the first of `rows` on screen, the view's top `top` below the list's, a row `base` high
+    // and each line and line with reactions in it `line` and `react` more
+    pure callback inbox-first(rows: [InboxSlot], top: length, base: length, line: length, react: length) -> int;
     /// the inbox rows the filters leave, and those only the account filter hides
     in-out property <int> inbox-shown;
     in-out property <int> inbox-held;
@@ -882,8 +900,9 @@ export global AppState {
     callback inbox-menu(int, length, length);
     // an inbox row's message: a reaction toggled, its menu (a notification's); the inbox on
     // screen or not (its messages are followed while it is, for their reactions)
-    callback inbox-react(int, string);
-    callback inbox-line-menu(int, length, length);
+    // (row, line)
+    callback inbox-react(int, int, string);
+    callback inbox-line-menu(int, int, length, length);
     callback inbox-on-screen(bool);
     // the inbox's `i`-th row, or (-1) every row it shows, marked read
     callback inbox-read(int);

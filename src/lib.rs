@@ -2459,15 +2459,20 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_message_key(|mi, key| with_app(|app, ui| menus::message_key(app, ui, mi.max(0) as usize, &key)));
     s.on_inbox_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
     // an inbox row's message: as a notification's (its reactions, its menu)
-    s.on_inbox_react(|i, key| {
+    s.on_inbox_react(|i, j, key| {
         with_app(|app, ui| {
-            if let Some(p) = backend::inbox_picked(app, i.max(0) as usize) {
+            if let Some(p) = backend::inbox_picked(app, i.max(0) as usize, usize::try_from(j).ok()) {
                 notice_react(app, ui, &p, &key);
             }
         })
     });
     // (the row's menu: its message's when it has one)
-    s.on_inbox_line_menu(|i, x, y| with_app(|app, ui| menus::open(app, ui, "inbox", i, x, y)));
+    s.on_inbox_line_menu(|i, j, x, y| with_app(|app, ui| menus::open_inbox_line(app, ui, i, j, x, y)));
+    // the first inbox row at `top` (ui/home.slint's ibox), the latest above it
+    s.on_inbox_first(|rows, top, base, line, react| {
+        let ys: Vec<f32> = rows.iter().enumerate().map(|(k, r)| k as f32 * base + r.lines as f32 * line + r.reacts as f32 * react).collect();
+        ys.partition_point(|&y| y <= top).saturating_sub(1) as i32
+    });
     s.on_inbox_on_screen(|on| with_app(|app, ui| features::inbox_shown(app, ui, on)));
     // (the window may open on Home's overview: nothing changes to say so)
     Timer::single_shot(Duration::ZERO, || {
@@ -2479,7 +2484,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_inbox_read(|i| {
         with_app(|app, ui| {
-            let rows: Vec<usize> = if i >= 0 { vec![i as usize] } else { st(ui).get_inbox_rows().iter().map(|r| r.max(0) as usize).collect() };
+            let rows: Vec<usize> = if i >= 0 { vec![i as usize] } else { st(ui).get_inbox_rows().iter().map(|r| r.i.max(0) as usize).collect() };
             menus::inbox_read(app, ui, &rows);
         })
     });

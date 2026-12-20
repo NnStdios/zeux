@@ -723,7 +723,7 @@ pub fn personal_profile() -> ProfileData {
         dm("mila", "matrix", "sending you the file", "16:20", 0, "@trowe:tchncs.de", ACC_B, &[("mila", "sending you the file"), ("mila", "")]),
     ];
 
-    let inbox = vec![
+    let mut inbox = vec![
         inb("matrix", "mention", "ferris_fan", "in #general · Rust Lang", "@trowe you asked about matrix-rust-sdk: sliding sync is native now…", "10:02", true, "@trowe:matrix.org", ACC_A, Target::Channel { ws: 1, server: 0, channel: 4 }),
         inb("matrix", "mention", "jelena", "in #general · Kafeterija", "@trowe you coming? did you bring that HDMI cable?", "18:11", true, "@trowe:tchncs.de", ACC_B, Target::Channel { ws: 1, server: 3, channel: 1 }),
         inb("discord", "reply", "filip", "replied in #general · Game Night", "@trowe isn't that your new client? the stream looks crazy sharp", "18:45", true, "trowe", ACC_D, Target::Channel { ws: 3, server: 0, channel: 4 }),
@@ -732,6 +732,19 @@ pub fn personal_profile() -> ProfileData {
         inb("matrix", "dm", "ana", "direct message", "see you at 9 😄", "20:31", true, "@trowe:tchncs.de", ACC_B, Target::Dm(0)),
         inb("matrix", "reply", "lifetimes_lena", "invited you to #rust-gui-wg", "Working group for native Rust GUI toolkits", "09:12", false, "@trowe:matrix.org", ACC_A, Target::Channel { ws: 1, server: 0, channel: 6 }),
     ];
+    // a chat's newest messages, as a notification shows them (the rest show their preview)
+    let line = |t: &str, r: &[(&str, i32, bool)]| NoticeLine {
+        text: s(t),
+        reactions: model(r.iter().map(|(e, n, mine)| Reaction { emoji: s(e), pic: "".into(), count: *n, mine: *mine, who: "".into() }).collect()),
+        social: false,
+        event: s(""),
+    };
+    // (not the first: its chat is the one the demo opens, so it's read)
+    inbox[1].0.lines = model(vec![
+        line("marko: who's coming tonight?", &[]),
+        line("ana: me! bringing snacks", &[("👍", 3, false), ("🎉", 1, true)]),
+        line(&format!("jelena: {}", inbox[1].0.preview), &[]),
+    ]);
 
     let live = vec![
         (LiveItem { protocol: s("mumble"), server: s("Kafana Voice"), channel: s("CS2 — Team A"), streaming: s(""), users: model(vec![vu("jelena", true, false, false, false), vu("nikola", false, false, false, false), vu("luka", true, false, false, false)]), color: c(0xf59e0b), joinable: true, hidden: false }, Target::Channel { ws: 2, server: 0, channel: 2 }),
