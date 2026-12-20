@@ -182,6 +182,8 @@ export struct Message {
     edited: bool,
     mentions-me: bool,
     pending: bool,
+    // how much of its file is up, while it's sent (0 to 1)
+    uploaded: float,
     reply-author: string,
     reply-text: string,
     has-image: bool,
@@ -826,10 +828,10 @@ export global AppState {
     // with Zeux in front and the title bar as islands: the search island grows into a
     // notification for a moment (a click opens its chat)
     in-out property <bool> notify-island: true;
-    // how many chats it shows at once (the latest), how many of each one's messages,
-    // and how long it stays: as long as the longest of them takes to read (its text's
     // only while Zeux has the focus
     in-out property <bool> notify-island-focused;
+    // how many chats it shows at once (the latest), how many of each one's messages,
+    // and how long it stays: as long as the longest of them takes to read (its text's
     // length), within this range
     in-out property <int> notify-rows: 3;
     in-out property <int> notify-per-chat: 3;

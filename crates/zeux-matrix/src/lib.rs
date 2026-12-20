@@ -406,6 +406,8 @@ impl Account {
             self.status = Status::Offline("turned off".into());
         }
         self.announce();
+        // how much of a file is up, on its message while it goes (matrix.org takes a while)
+        self.client.send_queue().enable_upload_progress(true);
         // what the store has, before the network answers
         self.publish_rooms().await;
         let mut sessions = self.client.subscribe_to_session_changes();
@@ -1686,7 +1688,12 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
         ..Default::default()
     };
     match e.send_state() {
-        Some(EventSendState::NotSentYet { .. }) => m.pending = true,
+        Some(EventSendState::NotSentYet { progress }) => {
+            m.pending = true;
+            if let Some(p) = progress {
+                m.uploaded = p.progress.current as f32 / p.progress.total.max(1) as f32;
+            }
+        }
         Some(EventSendState::SendingFailed { .. }) => m.failed = true,
         _ => {}
     }

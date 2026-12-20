@@ -1035,6 +1035,7 @@ impl State {
             kind: msg_kind,
             edited: m.get("edited_timestamp").is_some_and(|e| !e.is_null()),
             pending: false,
+            uploaded: 0.0,
             failed: false,
             mentions_me: m.get("mention_everyone").and_then(Value::as_bool).unwrap_or(false) || arr(m, "mentions").iter().any(|u| id_of(u, "id") == *me),
             reply_author,

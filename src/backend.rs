@@ -1993,6 +1993,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             thread_time: if m.thread_ts_ms > 0 { core::time::short(m.thread_ts_ms).into() } else { "".into() },
             mentions_me: m.mentions_me,
             pending: m.pending,
+            uploaded: m.uploaded,
             reply_author: m.reply_author.clone().into(),
             reply_text: m.reply_text.clone().into(),
             file_name: m.file_name.clone().into(),

@@ -231,6 +231,8 @@ pub struct MessageInfo {
     pub own: bool,
     pub edited: bool,
     pub pending: bool,
+    /// While it's sent with a file: how much of it is up (0 to 1).
+    pub uploaded: f32,
     pub failed: bool,
     pub mentions_me: bool,
     pub reply_author: String,

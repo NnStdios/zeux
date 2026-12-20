@@ -643,6 +643,27 @@ component MessageRow inherits Rectangle {
                                 border-radius: Theme.r-md;
                                 clip: true;
                             }
+                            // being sent: how much of it is up, along its foot
+                            if m.pending && m.own: Rectangle {
+                                y: parent.height - self.height;
+                                height: 26px;
+                                background: #00000090;
+                                Rectangle {
+                                    x: 0;
+                                    y: parent.height - self.height;
+                                    width: parent.width * clamp(m.uploaded, 0, 1);
+                                    height: 3px;
+                                    background: Theme.accent;
+                                    animate width { duration: 200ms; }
+                                }
+                                Text {
+                                    x: 10px;
+                                    text: m.uploaded > 0 ? "Uploading · " + round(m.uploaded * 100) + "%" : "Uploading…";
+                                    color: #ffffffd8;
+                                    font-size: Theme.fs-xs;
+                                    vertical-alignment: center;
+                                }
+                            }
                             // save, copy a link, copy: over the picture while the row is hovered
                             if ta.has-hover && m.image-w >= 110px && m.media-kind != "" && !(AppState.show-player && AppState.player-inline && AppState.player-msg-id == m.id): Rectangle {
                                 x: parent.width - self.width - 6px;
@@ -736,7 +757,8 @@ component MessageRow inherits Rectangle {
                                         overflow: elide;
                                     }
                                     if !fc.audio: Text {
-                                        text: m.file-size + (m.zeux-cloud ? " · Zeux Cloud · no size limit" : "");
+                                        text: m.pending && m.own ? "Uploading" + (m.uploaded > 0 ? " · " + round(m.uploaded * 100) + "%" : "…") + " of " + m.file-size
+                                            : m.file-size + (m.zeux-cloud ? " · Zeux Cloud · no size limit" : "");
                                         color: Theme.text-faint;
                                         font-size: Theme.fs-xs;
                                     }
