@@ -1,5 +1,5 @@
 // Zeux: chat panel: timeline (virtualized), composer, emoji/GIF pickers, member list.
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
@@ -206,7 +206,7 @@ component MessageRow inherits Rectangle {
     Rectangle {
         y: root.top;
         height: root.height - root.top;
-        background: root.in-msel ? Theme.selection(Theme.accent)
+        background: root.in-msel ? Theme.accent.with-alpha(0.13)
             : root.selected ? Theme.accent.with-alpha(0.10)
             : m.hit ? Theme.warning.with-alpha(0.10)
             : m.mentions-me ? Theme.mention.with-alpha(0.07) : (ta.has-hover && !m.system ? Theme.hover : transparent);
@@ -216,12 +216,12 @@ component MessageRow inherits Rectangle {
         y: root.top;
         height: root.height - root.top;
     }
-    if m.mentions-me || root.selected: Rectangle {
+    if m.mentions-me || root.selected || root.in-msel: Rectangle {
         x: 0;
         y: root.top;
         width: 3px;
         height: root.height - root.top;
-        background: root.selected ? Theme.accent : Theme.mention;
+        background: root.selected || root.in-msel ? Theme.accent : Theme.mention;
     }
     ta := TouchArea {
         y: root.top;
@@ -443,6 +443,11 @@ component MessageRow inherits Rectangle {
                             // `v` in the timeline: the keyboard's selection (src/visual.rs)
                             property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
                             // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
+                            // several messages picked: the press's text selection doesn't show (its text would
+                            // be the style's selected ink), the rows' tint does
+                            selection-foreground-color: root.in-msel ? self.default-color : Palette.selection-foreground;
+                            changed in-msel => { if (self.in-msel) { self.clear-selection(); } }
+                            property <bool> in-msel: root.in-msel;
                             selection-background-color: root.in-msel ? transparent : self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
                             property <int> vis-start: AppState.vis-start;
                             property <int> vis-end: AppState.vis-end;
@@ -491,7 +496,12 @@ component MessageRow inherits Rectangle {
                                 // `v` in the timeline: the keyboard's selection (src/visual.rs)
                                 property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
                                 // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
-                                selection-background-color: root.in-msel ? transparent : self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
+                                // several messages picked: the press's text selection doesn't show (its text would
+                            // be the style's selected ink), the rows' tint does
+                            selection-foreground-color: root.in-msel ? self.default-color : Palette.selection-foreground;
+                            changed in-msel => { if (self.in-msel) { self.clear-selection(); } }
+                            property <bool> in-msel: root.in-msel;
+                            selection-background-color: root.in-msel ? transparent : self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
                                 property <int> vis-start: AppState.vis-start;
                                 property <int> vis-end: AppState.vis-end;
                                 init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
