@@ -246,14 +246,21 @@ impl ChangeTracker {
     /// Run one round of pending change handlers.
     /// Returns `true` if any handler was executed.
     pub fn run_change_handlers_once() -> bool {
+        Self::run_change_handlers_counted() > 0
+    }
+
+    /// Zeux: as `run_change_handlers_once`, saying how many handlers ran.
+    pub fn run_change_handlers_counted() -> usize {
         CHANGED_NODES.with(|list| {
             if list.is_empty() {
-                return false;
+                return 0;
             }
             let old_list = DependencyListHead::default();
             let old_list = core::pin::pin!(old_list);
             DependencyListHead::swap(list.as_ref(), old_list.as_ref());
+            let mut n = 0;
             while let Some(node) = old_list.take_head() {
+                n += 1;
                 unsafe {
                     ((*addr_of!((*node).vtable)).evaluate)(
                         node as *mut BindingHolder,
@@ -261,7 +268,7 @@ impl ChangeTracker {
                     );
                 }
             }
-            true
+            n
         })
     }
 

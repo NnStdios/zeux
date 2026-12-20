@@ -861,6 +861,9 @@ impl WindowInner {
     pub fn ensure_tree_instantiated(&self) {
         // Instantiation runs first so that ListView's ensure_updated_listview
         // sees the model property before any change handler can reset it.
+        // Zeux: what each round did, for the warning: whether it made items (a repeater's rows,
+        // a conditional), and how many change handlers ran
+        let mut rounds = alloc::string::String::new();
         for _ in 0..10 {
             let mut changed = false;
             if let Some(component) = self.try_component() {
@@ -872,12 +875,16 @@ impl WindowInner {
             for overlay in self.overlays.borrow().iter() {
                 changed |= crate::item_tree::ensure_item_tree_instantiated(overlay);
             }
-            changed |= crate::properties::ChangeTracker::run_change_handlers_once();
-            if !changed {
+            let handlers = crate::properties::ChangeTracker::run_change_handlers_counted();
+            if !changed && handlers == 0 {
                 return;
             }
+            use core::fmt::Write;
+            let _ = write!(rounds, " {}{handlers}", if changed { "items+" } else { "" });
         }
-        crate::debug_log!("Slint: long callback/instantiation chain detected");
+        crate::debug_log!(
+            "Slint: long callback/instantiation chain detected (each round: items made, change handlers run:{rounds})"
+        );
     }
 
     /// When this window is a native popup, the window that lists it in its active popups.
