@@ -175,35 +175,36 @@ export component NoticeMessage inherits Rectangle {
             }
         }
     }
-    if root.inline: HorizontalLayout {
+    // one layout, there whichever way it's shown: a layout behind an `if` doesn't give the
+    // message its height, and the lines of a notification were drawn over each other
+    min-height: lay.min-height;
+    preferred-height: lay.preferred-height;
+    lay := HorizontalLayout {
         spacing: 8px;
-        Text {
-            text: root.l.text;
-            color: root.ink;
-            font-size: root.font-size;
-            vertical-alignment: center;
-            overflow: elide;
+        VerticalLayout {
+            alignment: root.inline ? LayoutAlignment.center : LayoutAlignment.start;
+            spacing: 4px;
             horizontal-stretch: 1;
+            Text {
+                text: root.l.text;
+                color: root.ink;
+                font-size: root.font-size;
+                overflow: elide;
+            }
+            if !root.inline && root.l.reactions.length > 0: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                for r in root.l.reactions: ReactionChip {
+                    r: r;
+                    clicked => { root.react(r.emoji); }
+                    changed hovered => { root.on-chips = max(0, root.on-chips + (self.hovered ? 1 : -1)); }
+                }
+            }
         }
-        for r in root.l.reactions: ReactionChip {
-            r: r;
-            clicked => { root.react(r.emoji); }
-            changed hovered => { root.on-chips = max(0, root.on-chips + (self.hovered ? 1 : -1)); }
-        }
-    }
-    if !root.inline: VerticalLayout {
-        spacing: 4px;
-        Text {
-            text: root.l.text;
-            color: root.ink;
-            font-size: root.font-size;
-            overflow: elide;
-        }
-        if root.l.reactions.length > 0: HorizontalLayout {
-            alignment: start;
-            spacing: 6px;
-            padding-top: 2px;
-            padding-bottom: 2px;
+        if root.inline: HorizontalLayout {
+            spacing: 8px;
             for r in root.l.reactions: ReactionChip {
                 r: r;
                 clicked => { root.react(r.emoji); }
