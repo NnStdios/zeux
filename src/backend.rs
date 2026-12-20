@@ -735,8 +735,9 @@ fn notes_in(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
     notes_out(ui, now);
 }
 
-/// Notifications out: in the title bar's island while Zeux is on screen (not for the chat on
-/// screen while it has the focus: that one's read), and while it hasn't the focus, the
+/// Notifications out: in the title bar's island while Zeux is on screen (or only while it has
+/// the focus, as set; not for the chat on screen while it has the focus: that one's read),
+/// and while it hasn't the focus, the
 /// desktop's pop-ups and the sound too (those Once per chat lets through; nor for a late line,
 /// whose message had its pop-up).
 fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
@@ -745,7 +746,7 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
     }
     let s = st(ui);
     let focused = ui.global::<crate::Theme>().get_focused();
-    if s.get_top_island() && s.get_notify_island() && !ui.window().is_minimized() {
+    if s.get_top_island() && s.get_notify_island() && (focused || !s.get_notify_island_focused()) && !ui.window().is_minimized() {
         let open = with_net(|n| n.open.clone()).flatten();
         let shown = notes.iter().filter(|x| !(focused && open.as_ref() == Some(&(x.account.clone(), x.room.clone())))).cloned().collect();
         crate::notify::island(ui, shown);

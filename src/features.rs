@@ -1889,6 +1889,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.notify_sound = s.get_notify_sound();
     p.notify_first = s.get_notify_first();
     p.notify_island = s.get_notify_island();
+    p.notify_island_focused = s.get_notify_island_focused();
     p.notify_rows = s.get_notify_rows().clamp(1, 8) as u32;
     p.notify_per_chat = s.get_notify_per_chat().clamp(1, 6) as u32;
     p.notify_min_ms = s.get_notify_min_ms().clamp(500, 60000) as u32;
@@ -2067,6 +2068,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_sound(p.notify_sound);
         s.set_notify_first(p.notify_first);
         s.set_notify_island(p.notify_island);
+        s.set_notify_island_focused(p.notify_island_focused);
         s.set_notify_rows(p.notify_rows as i32);
         s.set_notify_per_chat(p.notify_per_chat as i32);
         s.set_notify_min_ms(p.notify_min_ms as i32);

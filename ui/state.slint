@@ -828,6 +828,8 @@ export global AppState {
     in-out property <bool> notify-island: true;
     // how many chats it shows at once (the latest), how many of each one's messages,
     // and how long it stays: as long as the longest of them takes to read (its text's
+    // only while Zeux has the focus
+    in-out property <bool> notify-island-focused;
     // length), within this range
     in-out property <int> notify-rows: 3;
     in-out property <int> notify-per-chat: 3;

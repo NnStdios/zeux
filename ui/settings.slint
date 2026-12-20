@@ -2181,7 +2181,23 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one, while Zeux hasn't the focus"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "In the title bar"; desc: AppState.notify-island ? "While Zeux is on screen, focused or not, the search island grows into each new message for a moment (with the title bar as islands), by chat, every one, whatever Once per chat says. A click opens its chat." : "While Zeux has the focus, nothing shows (the desktop's pop-ups are only for when it hasn't)."; Toggle { checked <=> AppState.notify-island; toggled => { AppState.caret-changed(); } } }
+            SettingRow {
+                title: "In the title bar";
+                desc: !AppState.notify-island ? "While Zeux has the focus, nothing shows (the desktop's pop-ups are only for when it hasn't)."
+                    : (AppState.notify-island-focused ? "While Zeux has the focus" : "While Zeux is on screen, focused or not,")
+                    + " the search island grows into each new message for a moment (with the title bar as islands), by chat, every one, whatever Once per chat says. A click opens its chat."
+                    + (AppState.notify-island-focused ? " In the background it doesn't (nothing drawn for it), and the desktop's pop-ups say it." : "");
+                Segmented {
+                    width: 300px;
+                    options: ["Off", "While focused", "Always"];
+                    selected: !AppState.notify-island ? 0 : AppState.notify-island-focused ? 1 : 2;
+                    picked(i) => {
+                        AppState.notify-island = i > 0;
+                        AppState.notify-island-focused = i == 1;
+                        AppState.caret-changed();
+                    }
+                }
+            }
             if AppState.notify-island: Divider { }
             if AppState.notify-island: SettingRow {
                 title: "Chats at once";

@@ -268,6 +268,9 @@ pub struct Prefs {
     pub notify_first: bool,
     /// with Zeux in front, the title bar's search island shows a notification (as islands)
     pub notify_island: bool,
+    /// only while Zeux has the focus (the grow is drawn for every message, a cost when it's
+    /// in the background); then the desktop's pop-ups say it
+    pub notify_island_focused: bool,
     /// how many chats it shows at once, how many messages of each, and the range of how
     /// long (ms)
     pub notify_rows: u32,
@@ -331,6 +334,7 @@ impl Default for Prefs {
             notify_sound: true,
             notify_first: true,
             notify_island: true,
+            notify_island_focused: false,
             notify_rows: 3,
             notify_per_chat: 3,
             notify_min_ms: 4000,
@@ -485,6 +489,7 @@ impl Prefs {
             put("notify_sound", self.notify_sound.to_string());
             put("notify_first", self.notify_first.to_string());
             put("notify_island", self.notify_island.to_string());
+            put("notify_island_focused", self.notify_island_focused.to_string());
             put("notify_rows", self.notify_rows.to_string());
             put("notify_per_chat", self.notify_per_chat.to_string());
             put("notify_min_ms", self.notify_min_ms.to_string());
@@ -758,6 +763,7 @@ impl Prefs {
                 "notify_sound" => self.notify_sound = b,
                 "notify_first" => self.notify_first = b,
                 "notify_island" => self.notify_island = b,
+                "notify_island_focused" => self.notify_island_focused = b,
                 "notify_rows" => self.notify_rows = u.unwrap_or(self.notify_rows).clamp(1, 8),
                 "notify_per_chat" => self.notify_per_chat = u.unwrap_or(self.notify_per_chat).clamp(1, 6),
                 "notify_min_ms" => self.notify_min_ms = u.unwrap_or(self.notify_min_ms).clamp(500, 60000),
