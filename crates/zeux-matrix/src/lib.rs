@@ -355,7 +355,8 @@ struct Account {
 
 /// A room followed for a notification's messages.
 struct Watching {
-    timeline: Arc<Timeline>,
+    /// Built in the task, not in the account's loop (it can ask the server things).
+    timeline: Arc<std::sync::OnceLock<Arc<Timeline>>>,
     events: tokio::sync::watch::Sender<Vec<String>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -414,7 +415,7 @@ impl Account {
         let mut pres_rx = zeux_core::watch_presence();
         let mut pres = pres_rx.borrow_and_update().clone();
         tokio::spawn(push_presence(self.client.clone(), pres.clone()));
-        let mut sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
+        let mut sync = (!self.off).then(|| Syncing::start(&client, &pres));
         let mut first = true;
         // a room's latest message, unread count or read state changed after the sync that
         // brought it (matrix-sdk works those out in the background, after `sync.next()`):
@@ -423,9 +424,6 @@ impl Account {
         let mut room_info = self.client.room_info_notable_update_receiver();
         let mut room_info_open = true;
         let mut republish: Option<Pin<Box<tokio::time::Sleep>>> = None;
-        // after a failed sync: the next one waits, but the loop doesn't (a switch in Settings,
-        // sign-out and the rest are still heard while it waits)
-        let mut backoff: Option<Pin<Box<tokio::time::Sleep>>> = None;
         // verification requests from the account's other sessions
         let (req_tx, mut req_rx) = mpsc::unbounded_channel();
         self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent, client: Client| {
@@ -441,7 +439,6 @@ impl Account {
         let mut verified_st = enc.verification_state();
         let mut recovery_st = Box::pin(enc.recovery().state_stream());
         let mut backup_st = Box::pin(enc.backups().state_stream());
-        let mut failures = 0u32;
         let (fetched_tx, mut fetched_rx) = mpsc::unbounded_channel::<String>();
         {
             // the display name and key recovery don't hold up the first sync
@@ -478,15 +475,14 @@ impl Account {
                         }
                         pres = p;
                         // the sync says it too, on every request: a new one says the new state
-                        if restart {
-                            sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
+                        if restart && sync.is_some() {
+                            sync = Some(Syncing::start(&client, &pres));
                         }
                     }
                 }
-                r = sync.next(), if !self.off && backoff.is_none() => {
+                r = async { sync.as_mut().expect("sync").rx.recv().await }, if sync.is_some() => {
                     match r {
                         Some(Ok(resp)) => {
-                            failures = 0;
                             self.set_status(Status::Connected);
                             self.note_messages(&resp);
                             self.publish_rooms().await;
@@ -516,13 +512,11 @@ impl Account {
                             }
                         }
                         Some(Err(e)) => {
-                            failures += 1;
-                            if let Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken(_)) = e.client_api_error_kind() {
+                            if signed_out(&e) {
                                 self.set_status(Status::Offline("signed out by the server".into()));
                                 break;
                             }
                             self.set_status(Status::Offline(short_err(&e.to_string())));
-                            backoff = Some(Box::pin(tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60)))));
                         }
                         None => break,
                     }
@@ -577,9 +571,6 @@ impl Account {
                         republish = Some(Box::pin(tokio::time::sleep(Duration::from_millis(120))));
                     }
                 }
-                () = async { backoff.as_mut().expect("backoff").await }, if backoff.is_some() => {
-                    backoff = None;
-                }
                 () = async { republish.as_mut().expect("republish").await }, if republish.is_some() => {
                     republish = None;
                     self.publish_rooms().await;
@@ -600,12 +591,11 @@ impl Account {
                             self.off = !on;
                             if on {
                                 let _ = std::fs::remove_file(off_path(&self.ctx.dir));
-                                sync = Box::pin(client.sync_stream(sync_settings(&pres)).await);
-                                failures = 0;
-                                backoff = None;
+                                sync = Some(Syncing::start(&client, &pres));
                                 self.set_status(Status::Connecting);
                             } else {
                                 let _ = std::fs::write(off_path(&self.ctx.dir), b"");
+                                sync = None;
                                 self.set_status(Status::Offline("turned off".into()));
                             }
                             self.announce();
@@ -781,11 +771,15 @@ impl Account {
                     return;
                 }
                 let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
-                let Ok(t) = build_timeline(&r, split_thread(&room).1).await else { return };
-                let t = Arc::new(t);
                 let (tx, rx) = tokio::sync::watch::channel(events);
-                let task = tokio::spawn(watch_messages(t.clone(), room.clone(), rx, self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone()));
-                self.watched.insert(room, Watching { timeline: t, events: tx, task });
+                let cell = Arc::new(std::sync::OnceLock::new());
+                let (c, key, ev, id, me) = (cell.clone(), room.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
+                let task = tokio::spawn(async move {
+                    let Ok(t) = build_timeline(&r, split_thread(&key).1).await else { return };
+                    let t = c.get_or_init(|| Arc::new(t)).clone();
+                    watch_messages(t, key, rx, ev, id, me).await;
+                });
+                self.watched.insert(room, Watching { timeline: cell, events: tx, task });
             }
             AccountCommand::Threads { room } => {
                 let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else {
@@ -1187,8 +1181,8 @@ impl Account {
         if let Some(o) = self.open.as_ref().filter(|o| o.key == room) {
             return Some(o.timeline.clone());
         }
-        if let Some(w) = self.watched.get(room) {
-            return Some(w.timeline.clone());
+        if let Some(t) = self.watched.get(room).and_then(|w| w.timeline.get()) {
+            return Some(t.clone());
         }
         let (id, thread) = split_thread(room);
         let r = self.client.get_room(&OwnedRoomId::try_from(id).ok()?)?;
@@ -2100,6 +2094,54 @@ fn presence_state(p: &zeux_core::Presence) -> PresenceState {
         "invisible" => PresenceState::Offline,
         _ => PresenceState::Online,
     }
+}
+
+/// The sync, in a task of its own, its responses handed to the account's loop one at a time.
+///
+/// Not polled from the loop's `select!`: matrix-sdk holds the state store's and the event
+/// cache's locks while it takes a response in, so a sync stopped halfway there (the loop
+/// went to a command instead) kept them, and the command waited on them for ever when it
+/// needed them (a timeline built for a notification or an open room, a member list). The
+/// account stopped there: no chats, no syncs, the same unread messages again and again.
+struct Syncing {
+    rx: mpsc::Receiver<matrix_sdk::Result<matrix_sdk::sync::SyncResponse>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Syncing {
+    fn start(client: &Client, p: &zeux_core::Presence) -> Syncing {
+        let (tx, rx) = mpsc::channel(1);
+        let (client, settings) = (client.clone(), sync_settings(p));
+        let task = tokio::spawn(async move {
+            let mut sync = std::pin::pin!(client.sync_stream(settings).await);
+            let mut failures = 0u32;
+            while let Some(r) = sync.next().await {
+                let (failed, out) = match &r {
+                    Ok(_) => (false, false),
+                    Err(e) => (true, signed_out(e)),
+                };
+                if tx.send(r).await.is_err() || out {
+                    return;
+                }
+                // after a failed sync the next one waits a while
+                failures = if failed { failures + 1 } else { 0 };
+                if failed {
+                    tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60))).await;
+                }
+            }
+        });
+        Syncing { rx, task }
+    }
+}
+
+impl Drop for Syncing {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn signed_out(e: &matrix_sdk::Error) -> bool {
+    matches!(e.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken(_)))
 }
 
 fn sync_settings(p: &zeux_core::Presence) -> SyncSettings {
