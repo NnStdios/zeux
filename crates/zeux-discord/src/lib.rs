@@ -16,13 +16,14 @@
 //! - [`cdn`]: avatars, server icons and attachments from Discord's CDN.
 //! - [`account`]: a signed-in account at work: the gateway and the user's commands.
 //!
-//! Signing in (QR code, or a token the user pastes) and out, reading (phases 1–3), and
+//! Signing in (only with the QR code, which gives Zeux a sign-in of its own: a token copied
+//! from another client looks stolen to Discord) and out, reading (phases 1–3), and
 //! writing (Phase 4), which stays off until the user turns it on in Settings after the
 //! read-only trial (Gate B): [`set_writing`].
 
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
-use zeux_core::{AccountCommand, AccountInfo, BoxFuture, Connector, Ctx, Event, LoginRequest, Secret, Start, Status};
+use zeux_core::{AccountCommand, AccountInfo, BoxFuture, Connector, Ctx, Event, LoginRequest, Start, Status};
 
 pub mod account;
 pub mod build_number;
@@ -37,7 +38,7 @@ pub mod safety;
 pub mod store;
 
 use profile::{Build, Host, ORIGIN, Profile};
-use rest::{Rest, RestError};
+use rest::Rest;
 use safety::SafetyLog;
 use store::SavedUser;
 
@@ -67,8 +68,7 @@ impl Connector for DiscordConnector {
 async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) {
     let log = Arc::new(SafetyLog::new(&ctx.dir));
     match start {
-        Start::Login(LoginRequest::DiscordQr) => login(ctx, None, rx, log).await,
-        Start::Login(LoginRequest::DiscordToken { token }) => login(ctx, Some(token), rx, log).await,
+        Start::Login(LoginRequest::DiscordQr) => login(ctx, rx, log).await,
         Start::Login(_) => {
             ctx.send(Event::LoginFailed { protocol: "discord", error: "not a Discord sign-in".into() });
             ctx.forget();
@@ -123,41 +123,29 @@ fn fail(ctx: &Ctx, error: String) {
     ctx.forget();
 }
 
-async fn login(ctx: Ctx, pasted: Option<Secret>, mut rx: mpsc::UnboundedReceiver<AccountCommand>, log: Arc<SafetyLog>) {
-    let pasted = match pasted.map(|t| clean_token(&t.0)) {
-        Some(Err(e)) => return fail(&ctx, e.into()),
-        Some(Ok(t)) => Some(t),
-        None => None,
-    };
+async fn login(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<AccountCommand>, log: Arc<SafetyLog>) {
     let rest = match connect_rest(&ctx, &log).await {
         Ok(r) => r,
         Err(e) => return fail(&ctx, e),
     };
-    let from_qr = pasted.is_none();
-    let token = match pasted {
-        Some(t) => t,
-        None => match remote_auth::sign_in(&ctx, &rest, &log, &mut rx).await {
-            remote_auth::Outcome::Token(t) => t,
-            remote_auth::Outcome::Failed(e) => return fail(&ctx, e),
-            remote_auth::Outcome::Cancelled => {
-                log.note("sign-in cancelled");
-                return ctx.forget();
-            }
-        },
+    let token = match remote_auth::sign_in(&ctx, &rest, &log, &mut rx).await {
+        remote_auth::Outcome::Token(t) => t,
+        remote_auth::Outcome::Failed(e) => return fail(&ctx, e),
+        remote_auth::Outcome::Cancelled => {
+            log.note("sign-in cancelled");
+            return ctx.forget();
+        }
     };
     rest.set_token(Some(token.clone()));
     let me = match rest.get("/users/@me", &format!("{ORIGIN}/channels/@me")).await {
         Ok(v) => SavedUser::from_json(&v),
-        Err(RestError::Stop(_)) if !from_qr && rest.stopped().is_some_and(|w| w.contains("(401)")) => {
-            return fail(&ctx, "Discord didn't accept that token. Copy it again from your signed-in Discord, or use the QR code.".into());
-        }
         Err(e) => return fail(&ctx, e.to_string()),
     };
     let Some(me) = me else { return fail(&ctx, "Discord's answer about the account couldn't be read.".into()) };
     if let Err(e) = store::save_token(&ctx.dir, &token).and_then(|_| store::save_user(&ctx.dir, &me)) {
         return fail(&ctx, format!("couldn't save the sign-in ({e})"));
     }
-    log.note(if from_qr { "signed in (QR)" } else { "signed in (token)" });
+    log.note("signed in (QR)");
     ctx.send(Event::Account(account_info(&ctx, Some(&me), Status::Connecting)));
     ctx.send(Event::LoggedIn { account: ctx.id.clone() });
     account::run(ctx, Arc::new(rest), token, me, rx, log).await;
@@ -211,33 +199,9 @@ pub(crate) fn account_info(ctx: &Ctx, user: Option<&SavedUser>, status: Status) 
     }
 }
 
-/// A pasted token without the quotes and spaces copying tends to bring along.
-fn clean_token(t: &str) -> Result<Secret, &'static str> {
-    let t = t.trim().trim_matches(['"', '\'']).trim();
-    if t.is_empty() {
-        return Err("Paste a token, or leave the field empty to use the QR code.");
-    }
-    if t.starts_with("Bot ") || t.starts_with("Bearer ") {
-        return Err("That's not a user token. Zeux signs in as you, not as a bot or an app.");
-    }
-    if t.len() < 50 || t.contains(char::is_whitespace) || t.matches('.').count() != 2 {
-        return Err("That doesn't look like a Discord token.");
-    }
-    Ok(Secret(t.to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tokens_are_cleaned() {
-        let good = "MTIzNDU2Nzg5MDEyMzQ1Njc4OQ.GaBcDe.abcdefghijklmnopqrstuvwxyz0123456789AB";
-        assert_eq!(clean_token(&format!("  \"{good}\"\n")).unwrap().0, good);
-        assert!(clean_token("Bot abc.def.ghi").is_err());
-        assert!(clean_token("hello").is_err());
-        assert!(clean_token("").is_err());
-    }
 
     #[test]
     fn one_launch_id_per_start() {

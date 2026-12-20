@@ -4096,20 +4096,12 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
             let (host, port) = if server.trim().is_empty() { (String::new(), 0) } else { split_host(server.trim()) };
             LoginRequest::Mumble { host, port, user: user.to_string(), password: password.to_string(), cert: extra.to_string(), cert_password: String::new() }
         }
-        // a token pasted from the user's own signed-in client, else the QR code
+        // only with the QR code: a sign-in of Zeux's own
         "discord" => {
             s.set_discord_step("waiting".into());
             DISCORD_CANCEL.set(false);
-            match password.trim() {
-                "" => {
-                    s.set_discord_text("Connecting to Discord…".into());
-                    LoginRequest::DiscordQr
-                }
-                token => {
-                    s.set_discord_text("Checking the token…".into());
-                    LoginRequest::DiscordToken { token: core::Secret(token.to_string()) }
-                }
-            }
+            s.set_discord_text("Connecting to Discord…".into());
+            LoginRequest::DiscordQr
         }
         _ => return,
     };

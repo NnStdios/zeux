@@ -172,8 +172,6 @@ export component AddAccountModal inherits Glass {
     property <string> handle;
     property <string> server;
     property <string> password;
-    // Discord: a token pasted instead of the QR code
-    property <string> token;
     // Matrix: a recovery key; Mumble: a certificate file to use
     property <string> extra;
     // the homeserver Zeux filled in from the user name (replaced while the user doesn't change it)
@@ -375,7 +373,7 @@ export component AddAccountModal inherits Glass {
                         colorize: Theme.warning;
                     }
                     Text {
-                        text: "Discord's Terms of Service don't allow third-party clients. In low-risk mode Zeux behaves like the official app and does only what you do (no automation, no captcha solving, Discord's own rate limits), so the risk is low, but not zero. Try it on a secondary account first.";
+                        text: "Discord's Terms of Service don't allow third-party clients. In low-risk mode Zeux behaves like the official app and does only what you do (no automation, no captcha solving, Discord's own rate limits), but Discord can still sign you out everywhere, limit the account or ban it. Don't use your main account.";
                         color: Theme.text-muted;
                         font-size: Theme.fs-xs;
                         wrap: word-wrap;
@@ -422,11 +420,6 @@ export component AddAccountModal inherits Glass {
                     }
                 }
             }
-            if AppState.discord-step == "": VerticalLayout {
-                spacing: 6px;
-                Text { text: "Or a token from your own signed-in Discord (fallback)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
-                SecretField { placeholder: "Leave empty to use the QR code"; mono: true; text <=> root.token; }
-            }
         }
         if AppState.login-error != "": Text {
             text: AppState.login-error;
@@ -446,7 +439,7 @@ export component AddAccountModal inherits Glass {
                 }
             }
             Button {
-                text: root.p == "discord" && (AppState.discord-step == "qr" || AppState.discord-step == "scanned") ? "Waiting for your phone…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : root.p == "discord" && root.token != "" ? "Sign in with token" : "Connect";
+                text: root.p == "discord" && (AppState.discord-step == "qr" || AppState.discord-step == "scanned") ? "Waiting for your phone…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
                 enabled: !AppState.login-busy;
                 clicked => {
                     if (root.server-step) {
@@ -455,7 +448,7 @@ export component AddAccountModal inherits Glass {
                         AppState.add-account(root.p, root.handle);
                         AppState.show-add-account = false;
                     } else if (root.p == "discord") {
-                        AppState.connect-account(root.p, "", "", root.token, "");
+                        AppState.connect-account(root.p, "", "", "", "");
                     } else {
                         AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra);
                     }

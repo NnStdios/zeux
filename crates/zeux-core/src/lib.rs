@@ -603,8 +603,6 @@ pub enum LoginRequest {
     /// reports each step with `Event::LoginProgress`, then `LoggedIn` or `LoginFailed`; to
     /// cancel, send `AccountCommand::Logout` to the account those steps name.
     DiscordQr,
-    /// Discord with a token the user copied from their own signed-in client (the fallback).
-    DiscordToken { token: Secret },
 }
 
 impl LoginRequest {
@@ -612,7 +610,7 @@ impl LoginRequest {
         match self {
             LoginRequest::Matrix { .. } => "matrix",
             LoginRequest::Mumble { .. } => "mumble",
-            LoginRequest::DiscordQr | LoginRequest::DiscordToken { .. } => "discord",
+            LoginRequest::DiscordQr => "discord",
         }
     }
 }
@@ -1104,10 +1102,9 @@ mod tests {
 
     #[test]
     fn secrets_stay_out_of_debug() {
-        let req = LoginRequest::DiscordToken { token: Secret("mfa.abc123".into()) };
-        let shown = format!("{req:?}");
+        let shown = format!("{:?}", Secret("mfa.abc123".into()));
         assert!(!shown.contains("abc123"), "{shown}");
-        assert_eq!(req.protocol(), "discord");
+        assert_eq!(LoginRequest::DiscordQr.protocol(), "discord");
     }
 
     #[test]
