@@ -342,10 +342,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     let Some(m) = app.messages.row_data(mi) else { return vec![] };
     let social = st(ui).get_server_protocol().as_str() != "mumble";
     let mut v = Vec::new();
-    // one of several messages selected by a drag: copy them all, first
-    let (a, b) = (st(ui).get_msel_from(), st(ui).get_msel_to());
-    if a >= 0 && b >= 0 && a != b && (a.min(b)..=a.max(b)).contains(&(mi as i32)) {
-        let n = a.abs_diff(b) + 1;
+    // in text selected by a drag across messages: copy it with their names, first
+    if let Some((a, b, _)) = crate::cross_messages().filter(|(a, b, _)| a != b && (*a..=*b).contains(&mi)) {
+        let n = b - a + 1;
         v.push(MenuItem { hint: "Ctrl+C".into(), ..icon(item("msg:copy-msgs", &format!("Copy {n} messages")), "copy") });
         v.push(divider());
     }
@@ -919,7 +918,9 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             s.set_react_for(mi as i32);
         }
         "copy" => features::copy_text(ui, &m.text),
-        "copy-msgs" => crate::copy_messages(app, ui),
+        "copy-msgs" => {
+            crate::copy_messages(app, ui);
+        }
         "link" => backend::copy_link(app, ui, mi),
         "open" => backend::play_media(app, ui, mi),
         "copy-media" => {

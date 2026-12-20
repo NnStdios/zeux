@@ -442,6 +442,9 @@ impl Item for StyledTextItem {
             return KeyEventResult::EventIgnored;
         }
         match event.shortcut() {
+            // Zeux: a selection across texts is copied by the app (src/lib.rs copy_messages)
+            #[cfg(feature = "shared-parley")]
+            Some(StandardShortcut::Copy) if cross_selection::active() => KeyEventResult::EventIgnored,
             Some(StandardShortcut::Copy) => {
                 self.copy_clipboard(window_adapter, Clipboard::DefaultClipboard);
                 KeyEventResult::EventAccepted
@@ -471,7 +474,13 @@ impl Item for StyledTextItem {
                 }
             }
             FocusEvent::FocusOut(reason) => {
-                if !matches!(reason, FocusReason::WindowActivation | FocusReason::PopupActivation) {
+                // Zeux: a selection across texts stays when the focus goes (a menu opened over
+                // it takes the keyboard, and copies it), until a press or the app lets go of it
+                #[cfg(feature = "shared-parley")]
+                let across = cross_selection::active();
+                #[cfg(not(feature = "shared-parley"))]
+                let across = false;
+                if !across && !matches!(reason, FocusReason::WindowActivation | FocusReason::PopupActivation) {
                     self.clear_selection();
                 }
                 FocusEventResult::FocusAccepted
@@ -667,6 +676,8 @@ impl StyledTextItem {
                 let styled = self.text();
                 let offset = crate::styled_text::clamp_byte_offset(&styled, offset as i32);
                 let unit = SelectionUnit::for_click_count(*click_count);
+                // Zeux: a press lets go of a selection that ran across texts
+                cross_selection::clear();
                 self.mouse_selection.set(Some(unit).into());
                 *cursor = selectable_text_cursor(find_link(position).is_some());
                 // As in a `TextInput`, the press takes the focus, which clears the selection
@@ -704,6 +715,8 @@ impl StyledTextItem {
                     let (anchor, focus) = selection_by_unit(&styled, anchor, offset, unit);
                     set(anchor, focus);
                 }
+                // Zeux: out of this text, on into the others of its list
+                cross_selection::extend(self, self_rc, *position, window_adapter);
                 Some(InputEventResult::GrabMouse)
             }
             MouseEvent::Released { position, button: PointerEventButton::Left, .. } => {
@@ -2945,5 +2958,154 @@ mod selection_tests {
         assert_eq!(ordered_selection("café", 9, -1), (0, 5));
         assert_eq!(ordered_selection("café", 4, 4), (5, 5));
         assert_eq!(ordered_selection("café", 2, 1), (1, 2));
+    }
+}
+
+/// Zeux: a mouse selection that leaves its text goes on into the other selectable texts of the
+/// list it is in (the nearest `Flickable` around it), as in a browser: the texts between are
+/// selected whole, the one under the pointer up to it. The texts' order is the item tree's (a
+/// `ListView`'s rows in order). The others never get the focus: `clear` lets go of them all.
+#[cfg(feature = "shared-parley")]
+pub mod cross_selection {
+    use super::StyledTextItem;
+    use crate::accessibility::AccessibleStringProperty;
+    use crate::item_tree::{ItemRc, ItemWeak, ParentItemTraversalMode};
+    use crate::lengths::{LogicalPoint, LogicalRect};
+    use crate::window::{WindowAdapter, WindowInner};
+    use crate::SharedString;
+    use alloc::rc::Rc;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+    use core::cell::RefCell;
+    use core::ops::ControlFlow;
+    use core::pin::Pin;
+
+    // the texts selected, in order, the one the press was in among them
+    crate::thread_local!(static CROSS: RefCell<Vec<ItemWeak>> = const { RefCell::new(Vec::new()) });
+
+    fn each(items: &[ItemWeak], f: impl Fn(&ItemRc, Pin<&StyledTextItem>)) {
+        for w in items {
+            if let Some(it) = w.upgrade() {
+                if let Some(t) = it.downcast::<StyledTextItem>() {
+                    f(&it, t.as_pin_ref());
+                }
+            }
+        }
+    }
+
+    /// Lets go of a selection across texts, the first text's own part too.
+    pub fn clear() {
+        let items = CROSS.with(|c| core::mem::take(&mut *c.borrow_mut()));
+        each(&items, |_, t| t.clear_selection());
+    }
+
+    /// Whether a selection runs across texts.
+    pub fn active() -> bool {
+        CROSS.with(|c| !c.borrow().is_empty())
+    }
+
+    /// The texts selected, in order: each one's `accessible-id`, what of it is selected (as
+    /// plain text), and whether that is all of it.
+    pub fn pieces() -> Vec<(SharedString, String, bool)> {
+        let items = CROSS.with(|c| c.borrow().clone());
+        let out = RefCell::new(Vec::new());
+        each(&items, |it, t| {
+            let Some(r) = t.selection_range() else { return };
+            let styled = t.text();
+            let raw = crate::styled_text::get_raw_text(&styled);
+            let id = it.accessible_string_property(AccessibleStringProperty::Id).unwrap_or_default();
+            out.borrow_mut().push((id, String::from(&raw[r.clone()]), r.start == 0 && r.end == raw.len()));
+        });
+        out.into_inner()
+    }
+
+    fn window_rect(it: &ItemRc) -> LogicalRect {
+        let g = it.geometry();
+        LogicalRect::new(it.map_to_window(g.origin), g.size)
+    }
+
+    /// The mouse selection of `origin` moved to `position` (in its own coordinates).
+    pub(super) fn extend(
+        origin: Pin<&StyledTextItem>,
+        origin_rc: &ItemRc,
+        position: LogicalPoint,
+        window_adapter: &Rc<dyn WindowAdapter>,
+    ) {
+        let mut list = origin_rc.parent_item(ParentItemTraversalMode::StopAtPopups);
+        while let Some(l) = &list {
+            if l.downcast::<crate::items::Flickable>().is_some() {
+                break;
+            }
+            list = l.parent_item(ParentItemTraversalMode::StopAtPopups);
+        }
+        let Some(list) = list else { return };
+        let p = origin_rc.map_to_window(origin_rc.geometry().origin + position.to_vector());
+        let mut texts: Vec<(ItemRc, LogicalRect)> = Vec::new();
+        list.visit_descendants_impl(&mut |it: &ItemRc| {
+            if it.downcast::<StyledTextItem>().is_some_and(|t| t.as_pin_ref().selectable()) {
+                texts.push((it.clone(), window_rect(it)));
+            }
+            ControlFlow::<()>::Continue(())
+        });
+        let Some(ia) = texts.iter().position(|(t, _)| t == origin_rc) else { return };
+        let renderer = window_adapter.renderer();
+        let scale =
+            crate::lengths::ScaleFactor::new(WindowInner::from_pub(window_adapter.window()).scale_factor());
+        let len = |t: Pin<&StyledTextItem>| crate::styled_text::raw_text_len(&t.text()) as i32;
+        let offset_at = |it: &ItemRc, t: Pin<&StyledTextItem>, r: &LogicalRect| {
+            let local = LogicalPoint::new(p.x - r.origin.x, p.y - r.origin.y);
+            crate::textlayout::sharedparley::byte_offset_under_cursor(
+                scale,
+                t,
+                it,
+                r.size,
+                local * scale,
+                window_adapter.window(),
+                renderer.text_layout_cache(),
+            )
+            .map_or(0, |o| o as i32)
+        };
+        // the last text starting above the pointer (going down), the first ending below it
+        // (going up)
+        let below = texts.iter().rposition(|(_, r)| r.min_y() <= p.y).filter(|&t| t > ia);
+        let above = texts.iter().position(|(_, r)| r.max_y() > p.y).filter(|&t| t < ia);
+        let mut sel: Vec<(usize, i32, i32)> = Vec::new();
+        let anchor = origin.anchor_position_byte_offset();
+        if let Some(t) = below {
+            sel.push((ia, anchor, len(origin)));
+            for k in ia + 1..t {
+                let x = texts[k].0.downcast::<StyledTextItem>().unwrap();
+                sel.push((k, 0, len(x.as_pin_ref())));
+            }
+            let (it, r) = &texts[t];
+            let x = it.downcast::<StyledTextItem>().unwrap();
+            let x = x.as_pin_ref();
+            sel.push((t, 0, if p.y < r.max_y() { offset_at(it, x, r) } else { len(x) }));
+        } else if let Some(t) = above {
+            let (it, r) = &texts[t];
+            let x = it.downcast::<StyledTextItem>().unwrap();
+            let x = x.as_pin_ref();
+            sel.push((t, len(x), if p.y >= r.min_y() { offset_at(it, x, r) } else { 0 }));
+            for k in t + 1..ia {
+                let x = texts[k].0.downcast::<StyledTextItem>().unwrap();
+                sel.push((k, len(x.as_pin_ref()), 0));
+            }
+            sel.push((ia, anchor, 0));
+        }
+        // the texts no longer in it let go; the one the press was in keeps its own part
+        let old = CROSS.with(|c| core::mem::take(&mut *c.borrow_mut()));
+        each(&old, |it, t| {
+            if it != origin_rc && !sel.iter().any(|(k, ..)| &texts[*k].0 == it) {
+                t.clear_selection();
+            }
+        });
+        if sel.is_empty() {
+            return;
+        }
+        for (k, a, f) in &sel {
+            let x = texts[*k].0.downcast::<StyledTextItem>().unwrap();
+            x.as_pin_ref().set_selection_offsets(*a, *f);
+        }
+        CROSS.with(|c| *c.borrow_mut() = sel.iter().map(|(k, ..)| texts[*k].0.downgrade()).collect());
     }
 }

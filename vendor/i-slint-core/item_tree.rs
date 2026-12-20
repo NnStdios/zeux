@@ -1081,7 +1081,7 @@ impl ItemRc {
 
     /// Visit the children of this element and call the visitor to each of them, until the visitor returns [`ControlFlow::Break`].
     /// When the visitor breaks, the function returns the value. If it doesn't break, the function returns None.
-    fn visit_descendants_impl<R>(
+    pub(crate) fn visit_descendants_impl<R>(
         &self,
         visitor: &mut impl FnMut(&ItemRc) -> ControlFlow<R>,
     ) -> Option<R> {

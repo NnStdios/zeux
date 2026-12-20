@@ -1052,16 +1052,12 @@ export global AppState {
     // (set after Slint handled the release).
     in-out property <length> press-x;
     in-out property <length> press-y;
-    // a left drag (src/lib.rs): the button is down, and where the pointer is (y, in the window).
-    // A press in a message dragged into others selects them whole, from msel-from (where it
-    // was pressed) to msel-to (where it is): copied with their names and times (Ctrl+C, the
-    // menu). A press anywhere ends it, Esc too.
-    in-out property <bool> left-down;
-    in-out property <length> drag-y;
-    in-out property <int> msel-from: -1;
-    in-out property <int> msel-to: -1;
-    out property <bool> msel: root.msel-from >= 0 && root.msel-to >= 0 && root.msel-from != root.msel-to;
-    callback copy-messages();
+    // a drag selected text across messages (set at the release, src/lib.rs): copied with
+    // their names and times (Ctrl+C, the menu; false: nothing was). A press anywhere ends it,
+    // Esc too (let-go-messages).
+    in-out property <bool> cross-sel;
+    callback copy-messages() -> bool;
+    callback let-go-messages();
     in-out property <int> field-tick;
     in-out property <int> field-seen;
     in-out property <int> press-tick;

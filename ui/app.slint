@@ -205,15 +205,14 @@ export component AppWindow inherits Window {
                 AppState.pane-move(e.text);
                 return accept;
             }
-            // messages selected by a drag across them: Ctrl+C copies them (not the text's own
-            // selection in the first), Esc lets go of them
-            if (AppState.msel && e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == "c" || e.text == "C")) {
-                AppState.copy-messages();
+            // text selected by a drag across messages: Ctrl+C copies it with their names (not
+            // only the first text's part), Esc lets go of it
+            if (AppState.cross-sel && e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == "c" || e.text == "C")
+                && AppState.copy-messages()) {
                 return accept;
             }
-            if (AppState.msel && e.text == Key.Escape && !AppState.show-ctx-menu) {
-                AppState.msel-from = -1;
-                AppState.msel-to = -1;
+            if (AppState.cross-sel && e.text == Key.Escape && !AppState.show-ctx-menu) {
+                AppState.let-go-messages();
                 return accept;
             }
             // a right-click menu sits on top of everything: Esc closes it first, wherever the
