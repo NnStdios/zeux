@@ -395,6 +395,14 @@ pub struct Dm {
     pub last: u64,
 }
 
+impl Dm {
+    /// A DM with one person where nobody has written yet. Its first message is for the
+    /// official app: Discord's anti-spam watches those closely.
+    pub fn unstarted(&self) -> bool {
+        self.kind == 1 && self.last == 0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReadState {
     pub last_read: u64,
@@ -1850,6 +1858,20 @@ mod tests {
     /// A made-up READY in the shape the capabilities give (no real account's data).
     fn ready() -> Value {
         serde_json::from_str(include_str!("../tests/ready.json")).unwrap()
+    }
+
+    #[test]
+    fn a_dm_starts_with_its_first_message() {
+        let mut st = State::from_ready(&ready());
+        assert!(!st.dm("400").unwrap().unstarted());
+        st.apply("CHANNEL_CREATE", &json!({"id": "410", "type": 1, "recipient_ids": ["202"], "last_message_id": null}));
+        assert!(st.dm("410").unwrap().unstarted());
+        st.apply("CHANNEL_CREATE", &json!({"id": "411", "type": 3, "recipient_ids": ["201", "202"], "last_message_id": null}));
+        assert!(!st.dm("411").unwrap().unstarted());
+        // written to from the official app
+        st.apply("MESSAGE_CREATE", &json!({"id": "1260000000000000000", "channel_id": "410", "type": 0, "content": "hi",
+            "timestamp": "2026-12-20T12:00:00.000000+00:00", "author": {"id": "200", "username": "me"}}));
+        assert!(!st.dm("410").unwrap().unstarted());
     }
 
     #[test]

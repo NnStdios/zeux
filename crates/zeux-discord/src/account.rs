@@ -924,8 +924,12 @@ impl Online {
                 self.ctx.notice("Send to this channel in the Discord app");
                 return false;
             }
-        } else if st.dm(room).is_none() {
-            return false;
+        } else {
+            let Some(d) = st.dm(room) else { return false };
+            if d.unstarted() {
+                self.ctx.notice("Send this person the first message in the Discord app: Discord may take one from Zeux for spam");
+                return false;
+            }
         }
         if let Some((_, c)) = st.chan(room).filter(|(_, c)| c.is_thread()) {
             if c.archived || c.locked {
@@ -962,7 +966,7 @@ impl Online {
         let st = self.st.as_ref().unwrap();
         let ok = match st.chan(room) {
             Some((_, c)) => !c.is_voice() && !c.archived && st.perms(room) & st.send_perm(room) != 0,
-            None => st.dm(room).is_some(),
+            None => st.dm(room).is_some_and(|d| !d.unstarted()),
         };
         if !ok {
             return;
