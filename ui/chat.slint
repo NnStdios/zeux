@@ -2127,7 +2127,11 @@ export component ChatPanel inherits Rectangle {
         let same = root.gliding && (root.glide-left < 0px) == (d < 0px);
         let base = !root.gliding ? 0px
             : same ? root.glide-left : max(lowest - y, min(-y, root.glide-left));
-        let all = base + d;
+        // up, before the chat's first message is in: no further than the top is now. Older
+        // messages come in above it, and a glide aimed past it went on into them, to the top
+        // again, which asked for more: on up to the chat's first message. (Down, and up to
+        // the real top, it eases into the end wherever that turns out to be.)
+        let all = d > 0px && !AppState.history-start ? min(base + d, max(0px, -y)) : base + d;
         if (abs(max(lowest - y, min(-y, all))) < 0.5px) {
             // at the end already: with soft ends the band takes it
             root.gliding = false;
