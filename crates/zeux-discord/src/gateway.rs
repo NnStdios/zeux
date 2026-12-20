@@ -136,13 +136,26 @@ pub enum Ended {
     Slow,
     /// Don't connect again; the text says why, for the user.
     Stop(String),
+    /// Discord ended this sign-in: the token is dead, so it's forgotten and never sent again.
+    Revoked,
+}
+
+/// What the user reads after [`Ended::Revoked`].
+pub const REVOKED: &str = "Discord ended this account's sign-in. Zeux stopped and won't try again. Open the official Discord app first and look for an email, a warning or a password reset. Don't add the account again until that's clear.";
+
+/// What Discord wants the user to do before going on (a new password, a verified email or
+/// phone, new terms), from READY or USER_REQUIRED_ACTION_UPDATE. That's for the official app.
+pub fn required_action<'a>(t: &str, d: &'a Value) -> Option<&'a str> {
+    matches!(t, "READY" | "USER_REQUIRED_ACTION_UPDATE").then(|| d.get("required_action").and_then(Value::as_str)).flatten().filter(|a| !a.is_empty())
 }
 
 /// What to do after Discord closed the connection with `code` (docs.discord.food, Gateway
 /// close event codes).
 pub fn after_close(code: u16) -> Ended {
     match code {
-        4004 => Ended::Stop("Discord signed this account out. Remove it and add it again to sign in.".into()),
+        // 4003 after a sign-in that worked: Discord ended the session from its side. The official
+        // client resumes and identifies once more, only to get 4004; Zeux takes the first no.
+        4003 | 4004 => Ended::Revoked,
         4010..=4014 => Ended::Stop(format!("Discord refused the connection (close {code}). Zeux stopped this account; please report it.")),
         4007 | 4009 => Ended::Identify,
         4008 => Ended::Slow,
@@ -450,8 +463,19 @@ mod tests {
     }
 
     #[test]
+    fn required_actions() {
+        let d = serde_json::json!({"required_action": "UPDATE_PASSWORD"});
+        assert_eq!(required_action("READY", &d), Some("UPDATE_PASSWORD"));
+        assert_eq!(required_action("USER_REQUIRED_ACTION_UPDATE", &d), Some("UPDATE_PASSWORD"));
+        assert_eq!(required_action("MESSAGE_CREATE", &d), None);
+        assert_eq!(required_action("READY", &serde_json::json!({"required_action": null})), None);
+        assert_eq!(required_action("READY", &serde_json::json!({})), None);
+    }
+
+    #[test]
     fn close_codes() {
-        assert!(matches!(after_close(4004), Ended::Stop(_)));
+        assert_eq!(after_close(4004), Ended::Revoked);
+        assert_eq!(after_close(4003), Ended::Revoked);
         assert_eq!(after_close(4009), Ended::Identify);
         assert_eq!(after_close(4000), Ended::Resume);
         assert_eq!(after_close(1006), Ended::Resume);

@@ -13,7 +13,7 @@
 //! doesn't go out.
 
 use crate::cdn;
-use crate::gateway::{ConnectError, Ended, Gateway, Incoming, after_close, subscribe};
+use crate::gateway::{ConnectError, Ended, Gateway, Incoming, REVOKED, after_close, required_action, subscribe};
 use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, READ_MESSAGE_HISTORY, State, Timeline, days_since_epoch};
 use crate::profile::ORIGIN;
 use crate::rest::{Rest, RestError, jitter_ms};
@@ -160,6 +160,14 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
                 o.stopped(&mut rx).await;
                 return;
             }
+            Ended::Revoked => {
+                // gone from the disk too, so a restart doesn't send it once more
+                store::delete_token(&o.ctx.dir);
+                o.log.note("stopped: Discord ended this sign-in; its token is deleted");
+                o.status(Status::Offline(REVOKED.into()));
+                o.stopped(&mut rx).await;
+                return;
+            }
             Ended::Identify => {
                 o.gw.forget_session();
                 resume = false;
@@ -264,7 +272,13 @@ impl Online {
                             self.log.gateway(&format!("invalid session (resumable: {resumable})"));
                             return Some(if resumable { Ended::Resume } else { Ended::Identify });
                         }
-                        Ok(Incoming::Dispatch(t, d)) => self.dispatch(&t, d).await,
+                        Ok(Incoming::Dispatch(t, d)) => {
+                            if let Some(action) = required_action(&t, &d) {
+                                self.log.note(&format!("Discord asks for {action}"));
+                                return Some(Ended::Stop(format!("Discord wants something done on this account first ({action}). Zeux stopped: do it in the official Discord app, then restart Zeux.")));
+                            }
+                            self.dispatch(&t, d).await
+                        }
                         Ok(Incoming::Nothing) => {}
                     }
                 }
