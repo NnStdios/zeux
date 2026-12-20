@@ -2317,6 +2317,19 @@ export component ChatPanel inherits Rectangle {
         }
         root.reveal-dir = 0;
     }
+    // Jump to present: the list to its newest message, and held at the bottom there while the
+    // rows on the way get measured (setting content-y alone left it short of the bottom, where
+    // the list guessed it to be). G and End in the timeline, Ctrl+End in the chat.
+    function to-present() {
+        root.gliding = false;
+        root.glide-left = 0px;
+        root.reveal-dir = 0;
+        root.anchored = false;
+        AppState.restore-from-bottom = 0;
+        root.pinned = true;
+        root.from-bottom = 0px;
+        list.content-y = min(0px, list.visible-height - list.content-height);
+    }
     function select-msg(i: int) {
         let n = AppState.messages.length;
         if (n == 0) {
@@ -2690,6 +2703,9 @@ export component ChatPanel inherits Rectangle {
                     if (e.modifiers.control) {
                         if (e.text == "w") {
                             root.tl-w = true;
+                        } else if (e.text == Key.End) {
+                            root.select-msg(AppState.messages.length - 1);
+                            root.to-present();
                         } else if (e.text == "v" || e.text == "q") {
                             // a block selection in its text, from its cursor
                             AppState.visual-start(AppState.cursor-msg, "block");
@@ -2725,6 +2741,7 @@ export component ChatPanel inherits Rectangle {
                         }
                     } else if (e.text == "G" || e.text == Key.End) {
                         root.select-msg(AppState.messages.length - 1);
+                        root.to-present();
                     } else if (e.text == Key.Home) {
                         root.select-msg(0);
                     } else if (e.text == Key.PageDown) {
@@ -3208,6 +3225,12 @@ export component ChatPanel inherits Rectangle {
                                         && (!AppState.vim-enabled ? e.text == Key.UpArrow
                                             : AppState.vim-mode == "normal" && AppState.vim-pending == "" && (e.text == Key.UpArrow || e.text == "k"))
                                         && AppState.edit-step(-1)) {
+                                        return accept;
+                                    }
+                                    // Ctrl+End: jump to present (the chat's newest message), with
+                                    // Vim too
+                                    if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && e.text == Key.End) {
+                                        root.to-present();
                                         return accept;
                                     }
                                     // PgUp / PgDn scroll the chat, as in other chat apps (with Vim
