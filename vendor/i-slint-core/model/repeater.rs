@@ -684,7 +684,9 @@ impl RepeaterInner {
         // before it do, so what is on screen stays where it is
         let at_first = index == self.layout_state.offset && super::KEEP_ROWS.with(|k| k.get());
         if index < self.layout_state.offset || at_first {
-            if index + count <= self.layout_state.offset {
+            // (at the first shown row, all of them go above it: before, with the list at its
+            // very top, offset 0, they were made the shown rows, and the view showed the oldest)
+            if index + count <= self.layout_state.offset || at_first {
                 // Entirely before the visible range: shift the offset.
                 self.layout_state.offset += count;
                 for c in self.instances.iter_mut() {
