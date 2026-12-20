@@ -346,17 +346,24 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         Rectangle {
                             width: at.preferred-width;
-                            at := Text {
-                                text: m.author;
-                                color: m.role-color == transparent ? Theme.text : (Theme.dark ? m.role-color : m.role-color.darker(0.45));
-                                font-weight: 650;
-                                font-size: Theme.fs-md;
+                            // the name and the time are selectable text, as the message's, so a drag
+                            // across messages shows them selected as it copies them (src/lib.rs
+                            // copy_messages): `zeux-head:<row>`. A press on the name opens the user.
+                            at := StyledText {
+                                text: @markdown("**\{m.author}**");
+                                default-color: m.role-color == transparent ? Theme.text : (Theme.dark ? m.role-color : m.role-color.darker(0.45));
+                                default-font-size: Theme.fs-md;
+                                selectable: true;
+                                selection-background-color: Theme.selection(Theme.accent);
+                                accessible-role: text;
+                                accessible-label: m.author;
+                                accessible-id: "zeux-head:" + root.index;
                             }
                             // underline on hover, like a link
                             if nta.has-hover: Rectangle {
                                 y: at.preferred-height - 1px;
                                 height: 1px;
-                                background: at.color;
+                                background: at.default-color;
                             }
                             nta := TouchArea {
                                 mouse-cursor: pointer;
@@ -374,11 +381,16 @@ component MessageRow inherits Rectangle {
                             solid: true;
                             height: 16px;
                         }
-                        Text {
-                            text: m.time;
-                            color: Theme.text-faint;
-                            font-size: Theme.fs-xs;
+                        StyledText {
+                            text: @markdown("\{m.time}");
+                            default-color: Theme.text-faint;
+                            default-font-size: Theme.fs-xs;
                             vertical-alignment: center;
+                            selectable: true;
+                            selection-background-color: Theme.selection(Theme.accent);
+                            accessible-role: text;
+                            accessible-label: m.time;
+                            accessible-id: "zeux-head:" + root.index;
                         }
                     }
                     if m.text != "" && m.blocks.length == 0 && !m.jumbo && m.emoji-pics.length == 0: Text {

@@ -1764,30 +1764,46 @@ pub(crate) fn let_go_messages(ui: &AppWindow) {
 
 /// The text selected by a drag across messages: the first and the last message it is in,
 /// and what of each message's texts is selected (whether all of the text), by message.
-pub(crate) fn cross_messages() -> Option<(usize, usize, std::collections::BTreeMap<usize, Vec<(String, bool)>>)> {
-    let mut by = std::collections::BTreeMap::<usize, Vec<(String, bool)>>::new();
+pub(crate) fn cross_messages() -> Option<(usize, usize, std::collections::BTreeMap<usize, CrossRow>)> {
+    let mut by = std::collections::BTreeMap::<usize, CrossRow>::new();
     for (id, text, whole) in i_slint_core::items::cross_selection::pieces() {
-        // (ui/chat.slint: each message's texts are `zeux-msg:<row>`)
-        let Some(i) = id.strip_prefix("zeux-msg:").and_then(|i| i.parse().ok()) else { continue };
-        by.entry(i).or_default().push((text, whole));
+        // (ui/chat.slint: each message's texts are `zeux-msg:<row>`, its name and time
+        // `zeux-head:<row>`)
+        if let Some(i) = id.strip_prefix("zeux-msg:").and_then(|i| i.parse().ok()) {
+            by.entry(i).or_default().body.push((text, whole));
+        } else if let Some(i) = id.strip_prefix("zeux-head:").and_then(|i| i.parse().ok()) {
+            by.entry(i).or_default().head.push(text);
+        }
     }
     let (&a, &b) = (by.keys().next()?, by.keys().next_back()?);
     Some((a, b, by))
 }
 
-/// The text selected by a drag across messages, as text: each author's name and time over
-/// what of theirs is selected (a run of theirs under one name), as other clients copy it. A
-/// message selected whole is copied whole (its code blocks, files and pictures too). False
-/// when nothing is selected across messages.
+/// What a drag across messages selected of one: of its name and time, and of its texts (each
+/// with whether all of it).
+#[derive(Default)]
+pub(crate) struct CrossRow {
+    head: Vec<String>,
+    body: Vec<(String, bool)>,
+}
+
+/// The text selected by a drag across messages, as text: what is shown selected, each name and
+/// time selected over the message's text, as other clients copy it. A message selected whole
+/// is copied whole (its code blocks, files and pictures too). False when nothing is selected
+/// across messages.
 pub(crate) fn copy_messages(app: &App, ui: &AppWindow) -> bool {
     let Some((a, b, by)) = cross_messages() else { return false };
+    let none = CrossRow::default();
     let mut out = String::new();
-    let mut last = String::new();
     for i in a..=b {
         let Some(m) = app.messages.row_data(i) else { continue };
-        let part = by.get(&i).filter(|p| p.iter().any(|(_, whole)| !whole));
-        let body = if let Some(p) = part {
-            p.iter().map(|(t, _)| t.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+        let r = by.get(&i).unwrap_or(&none);
+        let part = r.body.iter().any(|(_, whole)| !whole);
+        // (a message between the ends without text, a picture, is selected whole too)
+        let body = if part {
+            r.body.iter().map(|(t, _)| t.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+        } else if r.body.is_empty() && (i == a || i == b) {
+            String::new()
         } else if !m.text.is_empty() {
             m.text.to_string()
         } else if !m.file_name.is_empty() {
@@ -1795,29 +1811,20 @@ pub(crate) fn copy_messages(app: &App, ui: &AppWindow) -> bool {
         } else if m.has_image {
             "[picture]".to_string()
         } else {
-            continue;
+            String::new()
         };
-        if body.is_empty() {
-            continue;
-        }
-        if m.system {
+        let head = r.head.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" — ");
+        if !head.is_empty() {
             if !out.is_empty() {
                 out.push('\n');
             }
+            out.push_str(&head);
+            out.push('\n');
+        }
+        if !body.is_empty() {
             out.push_str(&body);
             out.push('\n');
-            last.clear();
-            continue;
         }
-        if m.author.as_str() != last || !m.grouped {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&format!("{} — {}\n", m.author, m.time));
-            last = m.author.to_string();
-        }
-        out.push_str(&body);
-        out.push('\n');
     }
     let n = b - a + 1;
     match features::clipboard(|c| c.set_text(out.trim_end().to_string())) {
