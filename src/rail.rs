@@ -129,7 +129,8 @@ impl Order {
         let mut rows = Vec::new();
         for it in &self.items {
             match it {
-                Item::Server { server } if is_shown(server) => rows.push(Row::Server { id: server.clone(), folder: None, last: false }),
+                // in a folder too (a file from before moves kept both): only the folder has it
+                Item::Server { server } if is_shown(server) && self.folder_of(server).is_none() => rows.push(Row::Server { id: server.clone(), folder: None, last: false }),
                 Item::Server { .. } => {}
                 Item::Folder(f) => {
                     let members: Vec<String> = f.servers.iter().filter(|s| is_shown(s)).cloned().collect();
@@ -492,6 +493,18 @@ mod tests {
         assert_eq!(o.folder(1).unwrap().name, "Work");
         // placed now: a later order from the account changes nothing
         assert!(!o.suggest(p, &[Suggested::Server("!a".into())]));
+    }
+
+    #[test]
+    fn a_server_in_a_folder_and_outside_shows_once() {
+        let mut o = Order::default();
+        o.items.push(Item::Server { server: "a".into() });
+        o.items.push(Item::Folder(Folder { folder: 1, name: String::new(), open: true, servers: ids(&["a", "b"]) }));
+        assert_eq!(flat(&o.arrange(&ids(&["a", "b"]))), flat(&[
+            Row::Folder { id: 1, open: true, members: ids(&["a", "b"]) },
+            Row::Server { id: "a".into(), folder: Some(1), last: false },
+            Row::Server { id: "b".into(), folder: Some(1), last: true },
+        ]));
     }
 
     #[test]

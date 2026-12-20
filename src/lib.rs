@@ -577,10 +577,9 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     let msgs = ch.messages.clone();
     ch.loaded = true;
     if was_unread {
-        let srv = server_ui(&app.profiles[p].workspaces[ws].servers[sv]);
-        if let Some(pos) = features::rail_pos(app) {
-            app.servers.set_row_data(pos, srv);
-        }
+        // the rail again, not its row: in a closed folder the row is the folder's (it became
+        // the server's icon, outside the folder), and the folder's dot is its servers'
+        features::refresh_rail(app, ui);
         // read: it leaves the inbox
         app.profiles[p].inbox.retain(|(_, t)| !matches!(*t, mock::Target::Channel { ws: w, server: s, channel: c } if (w, s, c) == (ws, sv, real)));
         refresh_workspaces(app, ui);
