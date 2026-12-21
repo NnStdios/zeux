@@ -314,6 +314,39 @@ struct Player {
     h: H,
     shared: Arc<Shared>,
     threads: Vec<std::thread::JoinHandle<()>>,
+    /// what it plays, to load it again (Retry)
+    src: Source,
+    /// it was loaded again on its own once already (after an error)
+    retried: bool,
+}
+
+/// What `start_with` was asked to play.
+#[derive(Clone)]
+struct Source {
+    what: String,
+    header: String,
+    title: String,
+    message: i32,
+    ytdl: bool,
+}
+
+impl Source {
+    /// A download's growing `.part` (`appending://…`) and the whole file it becomes.
+    fn part(&self) -> Option<(&str, &str)> {
+        let part = self.what.strip_prefix("appending://")?;
+        Some((part, part.strip_suffix(".part")?))
+    }
+
+    /// What to load again: the whole file once a download is done (its part may be gone).
+    fn again(&self) -> Source {
+        let mut s = self.clone();
+        if let Some((_, whole)) = self.part() {
+            if std::fs::metadata(whole).is_ok_and(|m| m.len() > 0) {
+                s.what = whole.to_string();
+            }
+        }
+        s
+    }
 }
 
 thread_local! {
@@ -377,6 +410,20 @@ fn post(shared: &Arc<Shared>) {
             st.set_player_cached(status.cached as f32);
         }
         if dirty & D_ERR != 0 {
+            // a download's part that went before mpv opened it: the whole file is there now
+            let again = !status.error.is_empty()
+                && PLAYER.with(|p| {
+                    p.borrow_mut().as_mut().is_some_and(|p| {
+                        let go = !p.retried && p.src.again().what != p.src.what;
+                        p.retried |= go;
+                        go
+                    })
+                });
+            if again {
+                log_line("the download is whole: playing that");
+                retry(&ui);
+                return;
+            }
             st.set_player_error(status.error.clone().into());
         }
         if dirty & D_LOADED != 0 {
@@ -818,6 +865,7 @@ fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) ->
 fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32, ytdl: bool) -> bool {
     let Some(a) = api() else { return false };
     close(ui);
+    let src = Source { what: what.into(), header: header.into(), title: title.into(), message, ytdl };
     let h = H(unsafe { (a.create)() });
     if h.0.is_null() {
         return false;
@@ -963,8 +1011,26 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_cached(0.0);
     st.set_player_audio_only(audio || sound);
     st.set_show_player(true);
-    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads }));
+    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false }));
     true
+}
+
+/// Loads what's playing again, from the start (after an error: Retry).
+fn retry(ui: &AppWindow) {
+    let Some((src, retried)) = PLAYER.with(|p| p.borrow().as_ref().map(|p| (p.src.again(), p.retried))) else { return };
+    let st = ui.global::<AppState>();
+    // where it was: in the chat or the big player
+    let (inline, in_chat) = (st.get_player_inline(), st.get_player_in_chat());
+    st.set_player_in_chat(inline);
+    let ok = start_with(ui, &src.what, &src.header, &src.title, src.message, src.ytdl);
+    st.set_player_in_chat(in_chat);
+    if ok {
+        PLAYER.with(|p| {
+            if let Some(p) = p.borrow_mut().as_mut() {
+                p.retried = retried;
+            }
+        });
+    }
 }
 
 fn is_audio(what: &str) -> bool {
@@ -1094,7 +1160,7 @@ pub fn close(ui: &AppWindow) {
     st.invoke_caret_changed();
     let Some(a) = api() else { return };
     std::thread::spawn(move || {
-        let Player { h, shared, threads, .. } = p;
+        let Player { h, shared, threads, src, .. } = p;
         shared.quit.store(true, Ordering::Release);
         if let Ok(mut w) = shared.wake.lock() {
             *w = true;
@@ -1110,6 +1176,12 @@ pub fn close(ui: &AppWindow) {
             let _ = t.join();
         }
         unsafe { (a.terminate_destroy)(h.0) };
+        // a download's part it played from, once the whole file is in the cache
+        if let Some((part, whole)) = src.part() {
+            if std::fs::metadata(whole).is_ok_and(|m| m.len() > 0) {
+                let _ = std::fs::remove_file(part);
+            }
+        }
     });
 }
 
@@ -1123,7 +1195,8 @@ fn with_player(f: impl FnOnce(&'static Api, H, &Arc<Shared>)) {
 }
 
 /// The controls: "pause", "seek" (to a fraction), "seek-by" (seconds), "volume" (0–150),
-/// "mute", "speed", "loop" (the file over and over, or not), "fullscreen", "mode" (0 a box, 1 the whole window), "escape" (a step
+/// "mute", "speed", "loop" (the file over and over, or not), "fullscreen", "mode" (0 a box, 1 the whole window), "retry" (load it
+/// again; "pause" does it too while it couldn't be played), "escape" (a step
 /// back: fullscreen, then the whole window, then into the chat if it can play there, else closed),
 /// "close".
 pub fn command(ui: &AppWindow, what: &str, v: f32) {
@@ -1131,6 +1204,15 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
     match what {
         "close" => {
             close(ui);
+            return;
+        }
+        // it couldn't be played: play (the button, a click on the picture) tries again
+        "retry" => {
+            retry(ui);
+            return;
+        }
+        "pause" if !st.get_player_error().is_empty() => {
+            retry(ui);
             return;
         }
         "inline" => {

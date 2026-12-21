@@ -739,6 +739,7 @@ component MessageRow inherits Rectangle {
                                     Image {
                                         visible: !fc.waiting;
                                         source: m.media-kind != "audio" ? (m.zeux-cloud ? Icons.cloud : Icons.file)
+                                            : fc.playing && AppState.player-error != "" ? Icons.refresh
                                             : fc.playing && AppState.player-ended ? Icons.rotate-ccw
                                             : fc.playing && !AppState.player-paused ? Icons.pause : Icons.play;
                                         width: 20px;

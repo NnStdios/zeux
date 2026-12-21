@@ -2301,10 +2301,21 @@ export component PlayerView inherits Rectangle {
             color: #ffffffaa;
             font-size: Theme.fs-sm;
         }
-        if AppState.player-error != "": Text {
-            text: AppState.player-error;
-            color: #ffffffcc;
-            font-size: Theme.fs-md;
+        if AppState.player-error != "": VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            Text {
+                horizontal-alignment: center;
+                text: AppState.player-error;
+                color: #ffffffcc;
+                font-size: Theme.fs-md;
+            }
+            Text {
+                horizontal-alignment: center;
+                text: "Click to try again";
+                color: #ffffff80;
+                font-size: Theme.fs-sm;
+            }
         }
         ta := TouchArea {
             mouse-cursor: root.ui-on ? default : none;
@@ -2417,7 +2428,14 @@ export component PlayerView inherits Rectangle {
                             y: (parent.height - self.height) / 2;
                             border-radius: 18px;
                             background: pp.has-hover ? #ffffff26 : #ffffff14;
-                            if AppState.player-paused: Path {
+                            // it couldn't be played: try again
+                            if AppState.player-error != "": Image {
+                                source: Icons.refresh;
+                                width: 16px;
+                                height: 16px;
+                                colorize: #ffffff;
+                            }
+                            if AppState.player-error == "" && AppState.player-paused: Path {
                                 width: 13px;
                                 height: 14px;
                                 x: (parent.width - self.width) / 2 + 1px;
@@ -2425,7 +2443,7 @@ export component PlayerView inherits Rectangle {
                                 fill: #ffffff;
                                 stroke-width: 0px;
                             }
-                            if !AppState.player-paused: Path {
+                            if AppState.player-error == "" && !AppState.player-paused: Path {
                                 width: 12px;
                                 height: 14px;
                                 commands: "M 0 0 L 4 0 L 4 14 L 0 14 Z M 8 0 L 12 0 L 12 14 L 8 14 Z";
@@ -2653,13 +2671,24 @@ export component InlinePlayer inherits Rectangle {
             font-size: Theme.fs-sm;
         }
     }
-    if AppState.player-error != "": Text {
+    if AppState.player-error != "": VerticalLayout {
         width: parent.width - 24px;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-        text: AppState.player-error;
-        color: #ffffffcc;
-        font-size: Theme.fs-sm;
+        x: 12px;
+        alignment: center;
+        spacing: 4px;
+        Text {
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            text: AppState.player-error;
+            color: #ffffffcc;
+            font-size: Theme.fs-sm;
+        }
+        Text {
+            horizontal-alignment: center;
+            text: "Click to try again";
+            color: #ffffff80;
+            font-size: Theme.fs-xs;
+        }
     }
     if vol-note.running: Rectangle {
         x: (parent.width - self.width) / 2;
@@ -2717,7 +2746,7 @@ export component InlinePlayer inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
-                        icon: AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
+                        icon: AppState.player-error != "" ? Icons.refresh : AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
                     }
@@ -2813,7 +2842,7 @@ export component InlinePlayer inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     size: 28px;
                     icon-size: 14px;
-                    icon: AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
+                    icon: AppState.player-error != "" ? Icons.refresh : AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
                     tint: #ffffffe0;
                     clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
                 }
