@@ -284,6 +284,36 @@ Reference: Discord Userdoccers, https://docs.discord.food (read the relevant pag
 - **Extension points:** message actions, composer buttons, slash commands, panels in the right panel, embed renderers, themes, sounds.
 - Hot reload during development and a "Plugin store" (UI only in the prototype).
 
+### 9.1 Platforms as plugins (protocol plugins)
+
+UI extensions above are WASM; a **platform** (a messaging protocol) is a plugin of its own
+kind: a separate program Zeux starts, so a platform that needs a heavy backend (a browser, a
+big SDK, its own crypto store) costs nothing to those who don't enable it, and a plugin can be
+written in any language.
+
+- **The contract is what Zeux has already**: `zeux-core`'s `Connector` trait, `AccountCommand`
+  (what the app asks: send, edit, react, join voice, fetch media…) and `Event` (what comes
+  back: rooms, messages, typing, voice state…). Matrix, Mumble and Discord are connectors in
+  the app today; a plugin is the same connector in another process.
+- **Wire**: the commands and events serialized (serde; JSON lines first, a binary encoding
+  later if it matters) over the plugin's stdin/stdout, every message with the protocol
+  version; one process per protocol, its accounts multiplexed by account id. Media goes by
+  path in Zeux's cache (as it does now), not through the pipe.
+- **Manifest** (`plugin.toml` next to the executable): name, protocol id, version, the wire
+  version it speaks, its colour and icon, the login methods it offers, and **capabilities**
+  (reactions, edits, replies, threads, typing, read markers, voice, video, screenshare, calls,
+  E2EE, spaces/servers, DMs…). The UI hides what a platform can't do from these, not from the
+  protocol's name.
+- **SDK**: a `zeux-plugin` crate: implement `Connector` as the built-in ones do, then
+  `zeux_plugin::serve(MyConnector)` in `main`. In Zeux, `ProcessConnector` implements
+  `Connector` by starting the plugin and relaying both ways (restarted on a crash, its stderr
+  in `logs/`).
+- **Voice is the hard part**: audio frames through a pipe add latency. Either the plugin sends
+  and receives encoded Opus over a local socket or shared memory while zeux-voice keeps the
+  devices, DSP and mixing, or voice stays in-process for the first version.
+- The built-in three stay in-process until the wire is proven; then each can move behind it
+  (or stay built in behind a cargo feature).
+
 ---
 
 ## 10. Architecture (for the backend developer)
@@ -462,6 +492,20 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - ~~**Scrolling up still ran on to the chat's first message**~~ (nn, Dec 20): done in code, not tried with a real chat. Round 24's vendored change didn't do what it said at the very top: rows put in at the first shown row went above it only when they all came before it, which at the top (row 0) they never do, so they became the shown rows, the view showed the oldest, asked for more, and so on. Under `keep_rows_on_insert` they now all go above it (vendor/i-slint-core model/repeater.rs `row_added`).
 - ~~**A drag across messages didn't show the names and times selected**~~ (nn, Dec 20, though they were copied): done in code. The name and the time are selectable text (`zeux-head:<row>`), selected by the drag as the texts are, and the copy is what is shown selected: a name and time only when selected (the first message's, above where the drag began, no longer). The name is bold (a StyledText has no weight 650).
 - ~~**Home's inbox laid out as the notifications**~~: done in code, seen in the demo. Each chat shows its newest messages kept (up to 3; a DM as many as are unread), each with its reactions under it and its own menu, as the title bar's notification does; one line, the preview, when none are kept. Rows differ in height: the inbox places them from how many lines and lines with reactions the rows above have (`InboxSlot`, `AppState.inbox-first`).
+
+### Round 25 (nn, Dec 21)
+- ~~**A video failed the first time ("This file can't be played (loading failed)")**~~: done in code, not tried with a real account. An encrypted Matrix video plays from its download's `.part` from the first megabyte; a short one was whole, and its part deleted, before mpv (still starting) opened it. The part stays a minute and the player takes it away when it closes; if it's gone anyway, the player plays the whole file, once on its own.
+- ~~**Retry**~~: done in code. While a file couldn't be played, play (the bottom-left button, a retry icon then) and a click on the picture load it again ("Click to try again" under the error).
+- ~~**A click on empty space in the inline player's bar paused it**~~: done in code.
+- ~~**mpv's keys did nothing after a click on the player**~~: done in code, not tried on the PC. The left release selected the island under the pointer, which took the keyboard; a click on the player keeps it (the big player always, the chat's player counts as a field). Esc in the chat's player gives the keys back to the chat (it used to close the video; the video plays on).
+- ~~**Fullscreen from the chat came back to the box over the app**~~: done in code. Fullscreen, or the whole window (now also a button in the chat's player: maximize, not the screen), made from the chat goes back into it, by the same button, restore or Esc (`"expand"`, `Player::back`).
+- **Platforms as plugins** (§9.1), in steps:
+  1. `AccountCommand` and `Event` serializable (serde) and versioned; a `Capabilities` struct each `Connector` gives, and the UI reading it instead of checking protocol names.
+  2. `ProcessConnector` in zeux-core: starts a plugin program, relays commands and events over stdin/stdout as JSON lines, restarts it after a crash, logs its stderr.
+  3. The `zeux-plugin` SDK crate (`serve(connector)`), and the manifest (`plugin.toml`): found in `plugins/` in Zeux's folder.
+  4. A first plugin to prove it, a small protocol not built in yet (IRC or XMPP), in `examples/` or its own crate.
+  5. Settings → Plugins: the platforms found, on/off, their version and capabilities; Add account offers the enabled ones.
+  6. Voice for plugins (Opus over a local socket or shared memory, zeux-voice keeping the devices); until then a plugin's voice capability is off.
 
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
