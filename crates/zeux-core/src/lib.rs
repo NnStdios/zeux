@@ -657,6 +657,9 @@ pub struct VoiceConfig {
     /// 0 (only loud speech opens the mic) – 1 (almost anything does).
     pub sensitivity: f32,
     pub noise_suppression: bool,
+    /// Brings your voice to about the same loudness (in Zeux only: the system's microphone volume
+    /// stays as it is).
+    pub auto_gain: bool,
     /// Device names, "" for the system's default.
     pub input: String,
     pub output: String,
@@ -664,7 +667,7 @@ pub struct VoiceConfig {
 
 impl Default for VoiceConfig {
     fn default() -> Self {
-        VoiceConfig { ptt: false, sensitivity: 0.42, noise_suppression: true, input: String::new(), output: String::new() }
+        VoiceConfig { ptt: false, sensitivity: 0.42, noise_suppression: true, auto_gain: false, input: String::new(), output: String::new() }
     }
 }
 

@@ -17,7 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod agc;
 mod opus;
+use agc::Agc;
 pub use opus::{Decoder, Encoder};
 
 /// The microphone level of the running engine (dBFS × −100), `u32::MAX` when none runs.
@@ -101,6 +103,8 @@ pub struct Settings {
     /// 0 (only loud speech opens the mic) – 1 (almost anything does).
     pub sensitivity: f32,
     pub noise_suppression: bool,
+    /// Brings your voice to about the same loudness, however far the microphone is (`Agc`).
+    pub auto_gain: bool,
     /// Opus bitrate in bit/s (the server's limit is applied by the caller).
     pub bitrate: i32,
     /// Device names; `None` for the system default.
@@ -110,7 +114,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ptt: false, sensitivity: 0.42, noise_suppression: true, bitrate: 48_000, input: None, output: None }
+        Settings { ptt: false, sensitivity: 0.42, noise_suppression: true, auto_gain: false, bitrate: 48_000, input: None, output: None }
     }
 }
 
@@ -389,6 +393,7 @@ fn capture(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Vec<f32>>, in_rate
     let mut sending = false;
     let mut hold_until = Instant::now();
     let mut voice_prob = 0f32;
+    let mut agc = Agc::default();
     loop {
         let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(c) => c,
@@ -433,6 +438,11 @@ fn capture(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Vec<f32>>, in_rate
                 hold_until = now + Duration::from_millis(if settings.ptt { 120 } else { 300 });
             }
             let send = !blocked && (open || now < hold_until);
+            if settings.auto_gain {
+                // it learns only from speech: raising the pauses would raise the room's noise
+                let speech = open && level > -55.0 && (!settings.noise_suppression || voice_prob > 0.35);
+                agc.run(&mut frame, speech.then_some(level));
+            }
             if send || sending {
                 if enc.as_ref().is_none_or(|(_, b)| *b != settings.bitrate) {
                     enc = Encoder::new(settings.bitrate).ok().map(|e| (e, settings.bitrate));

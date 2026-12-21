@@ -219,6 +219,8 @@ pub struct Prefs {
     pub voice_ptt_key: u32,
     pub voice_sensitivity: f32,
     pub voice_noise: bool,
+    /// Automatic microphone gain.
+    pub voice_gain: bool,
     pub voice_input: String,
     pub voice_output: String,
     /// What attachments are turned into before sending (each file can change it).
@@ -303,6 +305,7 @@ impl Default for Prefs {
             voice_ptt_key: 5,
             voice_sensitivity: 0.42,
             voice_noise: true,
+            voice_gain: false,
             voice_input: String::new(),
             voice_output: String::new(),
             upload_mp4: false,
@@ -457,6 +460,7 @@ impl Prefs {
                 put("voice_ptt_key", self.voice_ptt_key.to_string());
                 put("voice_sensitivity", self.voice_sensitivity.to_string());
                 put("voice_noise", self.voice_noise.to_string());
+                put("voice_gain", self.voice_gain.to_string());
                 put("voice_input", self.voice_input.clone());
                 put("voice_output", self.voice_output.clone());
             }
@@ -737,6 +741,7 @@ impl Prefs {
                     }
                 }
                 "voice_noise" => self.voice_noise = b,
+                "voice_gain" => self.voice_gain = b,
                 "voice_input" => self.voice_input = v.clone(),
                 "voice_output" => self.voice_output = v.clone(),
                 "upload_mp4" => self.upload_mp4 = b,

@@ -2128,6 +2128,12 @@ component VoicePage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
+                title: "Automatic gain";
+                desc: "Keeps your voice about as loud, near the microphone or far from it. Only in Zeux: the system's microphone volume stays as it is.";
+                Toggle { checked <=> AppState.auto-gain; toggled => { AppState.voice-settings-changed(); } }
+            }
+            Divider { }
+            SettingRow {
                 title: "Push to talk";
                 desc: AppState.ptt-binding ? "Press the key or mouse button to use (Esc cancels)." : "Works while Zeux is in the background too. Click the key to change it.";
                 HorizontalLayout {
