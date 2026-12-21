@@ -318,6 +318,9 @@ struct Player {
     src: Source,
     /// it was loaded again on its own once already (after an error)
     retried: bool,
+    /// made bigger from the chat ("expand"): the mode it had then; leaving fullscreen, or the
+    /// whole window, goes back into the chat
+    back: Option<i32>,
 }
 
 /// What `start_with` was asked to play.
@@ -401,6 +404,10 @@ fn post(shared: &Arc<Shared>) {
         if dirty & D_FS != 0 && status.fullscreen != st.get_player_fullscreen() {
             st.set_player_fullscreen(status.fullscreen);
             ui.window().set_fullscreen(status.fullscreen);
+            // fullscreen straight from the chat: back into it
+            if !status.fullscreen && back().is_some_and(|m| m == st.get_player_mode()) {
+                go_back(&ui);
+            }
         }
         if dirty & D_END != 0 {
             st.set_player_ended(status.ended);
@@ -1011,8 +1018,29 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_cached(0.0);
     st.set_player_audio_only(audio || sound);
     st.set_show_player(true);
-    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false }));
+    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false, back: None }));
     true
+}
+
+/// The mode the player had when it was made bigger from the chat (`Player::back`).
+fn back() -> Option<i32> {
+    PLAYER.with(|p| p.borrow().as_ref().and_then(|p| p.back))
+}
+
+fn set_back(b: Option<i32>) {
+    PLAYER.with(|p| {
+        if let Some(p) = p.borrow_mut().as_mut() {
+            p.back = b;
+        }
+    });
+}
+
+/// Back into the chat, in the mode it had before it was made bigger.
+fn go_back(ui: &AppWindow) {
+    let Some(mode) = back() else { return };
+    set_back(None);
+    set_mode(ui, mode);
+    ui.global::<AppState>().set_player_inline(true);
 }
 
 /// Loads what's playing again, from the start (after an error: Retry).
@@ -1196,7 +1224,8 @@ fn with_player(f: impl FnOnce(&'static Api, H, &Arc<Shared>)) {
 
 /// The controls: "pause", "seek" (to a fraction), "seek-by" (seconds), "volume" (0–150),
 /// "mute", "speed", "loop" (the file over and over, or not), "fullscreen", "mode" (0 a box, 1 the whole window), "retry" (load it
-/// again; "pause" does it too while it couldn't be played), "escape" (a step
+/// again; "pause" does it too while it couldn't be played), "expand" (from the chat: 1 the
+/// whole window, 2 fullscreen, and back into the chat after), "escape" (a step
 /// back: fullscreen, then the whole window, then into the chat if it can play there, else closed),
 /// "close".
 pub fn command(ui: &AppWindow, what: &str, v: f32) {
@@ -1216,16 +1245,35 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
             return;
         }
         "inline" => {
+            set_back(None);
             if st.get_player_fullscreen() {
                 command(ui, "fullscreen", 0.0);
             }
             st.set_player_inline(v > 0.5 && st.get_player_can_inline());
             return;
         }
+        // from the chat: 1 the whole window, 2 fullscreen; going back from it goes into the chat
+        "expand" => {
+            if st.get_player_inline() && !st.get_player_fullscreen() {
+                set_back(Some(st.get_player_mode()));
+                st.set_player_inline(false);
+            }
+            if v.round() as i32 == 1 {
+                set_mode(ui, 1);
+            } else if !st.get_player_fullscreen() {
+                command(ui, "fullscreen", 0.0);
+            }
+            return;
+        }
         "escape" => {
             if st.get_player_fullscreen() {
                 command(ui, "fullscreen", 0.0);
-                set_mode(ui, 0);
+                // (from the chat: back into it, once it's left fullscreen)
+                if back().is_none() {
+                    set_mode(ui, 0);
+                }
+            } else if back().is_some() {
+                go_back(ui);
             } else if st.get_player_mode() != 0 {
                 set_mode(ui, 0);
             } else if st.get_player_can_inline() {
@@ -1239,6 +1287,11 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
         "mode" => {
             if st.get_player_fullscreen() {
                 command(ui, "fullscreen", 0.0);
+            }
+            // the whole window made from the chat: restore goes back into it
+            if v.round() as i32 == 0 && back().is_some() {
+                go_back(ui);
+                return;
             }
             set_mode(ui, v.round() as i32);
             return;

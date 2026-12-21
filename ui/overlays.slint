@@ -2823,16 +2823,22 @@ export component InlinePlayer inherits Rectangle {
                         tint: #ffffffe0;
                         clicked => { AppState.player-cmd("inline", 0); }
                     }
+                    // the whole window, not the screen; back into the chat after
+                    IconButton {
+                        y: (parent.height - self.height) / 2;
+                        size: 28px;
+                        icon-size: 14px;
+                        icon: Icons.maximize;
+                        tint: #ffffffe0;
+                        clicked => { AppState.player-cmd("expand", 1); }
+                    }
                     IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
                         icon: Icons.fullscreen;
                         tint: #ffffffe0;
-                        clicked => {
-                            AppState.player-cmd("inline", 0);
-                            AppState.player-cmd("fullscreen", 0);
-                        }
+                        clicked => { AppState.player-cmd("expand", 2); }
                     }
                 }
             }
@@ -2887,16 +2893,21 @@ export component InlinePlayer inherits Rectangle {
                     tint: #ffffffe0;
                     clicked => { AppState.copy-link(AppState.player-message); }
                 }
+                if root.width >= 240px: IconButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.maximize;
+                    tint: #ffffffe0;
+                    clicked => { AppState.player-cmd("expand", 1); }
+                }
                 IconButton {
                     y: (parent.height - self.height) / 2;
                     size: 28px;
                     icon-size: 14px;
                     icon: Icons.fullscreen;
                     tint: #ffffffe0;
-                    clicked => {
-                        AppState.player-cmd("inline", 0);
-                        AppState.player-cmd("fullscreen", 0);
-                    }
+                    clicked => { AppState.player-cmd("expand", 2); }
                 }
             }
         }
