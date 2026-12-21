@@ -204,7 +204,7 @@ pub struct Prefs {
     pub cloud_hosts: String,
     /// The last message under each chat's name in the sidebar.
     pub chat_previews: bool,
-    /// What others are told (zeux_core::Presence): "online" | "idle" | "invisible", a status
+    /// What others are told (zeux_core::Presence): "online" | "idle" | "dnd" | "invisible", a status
     /// message, private read receipts, typing notifications. Only on this machine.
     pub presence: String,
     pub status_msg: String,
@@ -720,7 +720,7 @@ impl Prefs {
                 "cloud_links" => self.cloud_links = v.parse::<i32>().unwrap_or(1).clamp(0, 2),
                 "cloud_hosts" => self.cloud_hosts = v.clone(),
                 "chat_previews" => self.chat_previews = b,
-                "presence" if matches!(v.as_str(), "online" | "idle" | "invisible") => self.presence = v.clone(),
+                "presence" if matches!(v.as_str(), "online" | "idle" | "dnd" | "invisible") => self.presence = v.clone(),
                 "status_msg" => self.status_msg = v.clone(),
                 "private_receipts" => self.private_receipts = b,
                 "send_typing" => self.send_typing = b,

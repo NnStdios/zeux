@@ -604,12 +604,12 @@ component AccountsPage inherits VerticalLayout {
             padding-bottom: 4px;
             SettingRow {
                 title: "Show me as";
-                desc: AppState.presence-state == "invisible" ? "Invisible: you look offline to everyone, and no status message shows. You can still do everything." : AppState.presence-state == "idle" ? "Away, on every account that has presence (Matrix)." : "Online, on every account that has presence (Matrix). Also in your picture's menu.";
+                desc: AppState.presence-state == "invisible" ? "Invisible: you look offline to everyone, and no status message shows. You can still do everything." : AppState.presence-state == "idle" ? "Away, on every account that has presence (Matrix)." : AppState.presence-state == "dnd" ? "Do not disturb: no notifications and no sounds for messages; the inbox and the badges still count them. Matrix has no such state, others see you online." : "Online, on every account that has presence (Matrix). Also in your picture's menu.";
                 off-default: AppState.presence-state != "online";
                 reset => { AppState.presence-state = "online"; AppState.privacy-changed(); }
                 Options {
-                    options: ["online", "idle", "invisible"];
-                    labels: ["Online", "Away", "Invisible"];
+                    options: ["online", "idle", "dnd", "invisible"];
+                    labels: ["Online", "Away", "Do not disturb", "Invisible"];
                     value: AppState.presence-state;
                     picked(v) => { AppState.presence-state = v; AppState.privacy-changed(); }
                 }

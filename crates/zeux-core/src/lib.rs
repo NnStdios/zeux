@@ -793,7 +793,8 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
 /// Privacy). Adapters read it when they start and follow it as it changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Presence {
-    /// "online", "idle" or "invisible" (others see you offline).
+    /// "online", "idle", "dnd" (no notifications here; the network sees you online if it has
+    /// no such state) or "invisible" (others see you offline).
     pub state: String,
     /// Your status message ("" for none).
     pub status: String,

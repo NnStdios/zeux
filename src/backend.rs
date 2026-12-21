@@ -749,10 +749,11 @@ fn notes_in(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
 /// desktop's pop-ups and the sound too (those Once per chat lets through; nor for a late line,
 /// whose message had its pop-up).
 fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
-    if notes.is_empty() {
+    let s = st(ui);
+    // do not disturb: nothing pops up and nothing sounds (the inbox and the badges still say)
+    if notes.is_empty() || s.get_presence_state() == "dnd" {
         return;
     }
-    let s = st(ui);
     let focused = ui.global::<crate::Theme>().get_focused();
     if s.get_top_island() && s.get_notify_island() && (focused || !s.get_notify_island_focused()) && !ui.window().is_minimized() {
         let open = with_net(|n| n.open.clone()).flatten();

@@ -272,7 +272,7 @@ pub fn open_up(app: &mut App, ui: &AppWindow, what: &str, x: f32, y: f32) {
 fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
     let now = st(ui).get_presence_state();
     let mut items = vec![item("profile-me", "View profile"), divider()];
-    for (id, label, hint) in [("online", "Online", ""), ("idle", "Away", ""), ("invisible", "Invisible", "look offline")] {
+    for (id, label, hint) in [("online", "Online", ""), ("idle", "Away", ""), ("dnd", "Do not disturb", "no notifications"), ("invisible", "Invisible", "look offline")] {
         items.push(MenuItem { checked: now.as_str() == id, keep: true, hint: hint.into(), ..item(&format!("pres:{id}"), label) });
     }
     items.push(divider());
