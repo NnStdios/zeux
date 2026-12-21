@@ -416,14 +416,30 @@ export component NewChatDialog inherits Glass {
     }
 }
 
-// One line of text: a folder's name. AppState.prompt-done gets what was typed.
+// One line of text (a folder's name), or a yes or no. AppState.prompt-done gets what was typed.
 export component PromptDialog inherits Glass {
     popup: true;
     hole-key: "prompt";
     covers-app: true;
     width: 400px;
     height: pl.preferred-height;
-    init => { f.focus(); }
+    init => {
+        if (AppState.prompt-confirm) {
+            yes.focus();
+        }
+    }
+    // a yes or no: Enter is yes (Esc closes it, as every dialog)
+    yes := FocusScope {
+        width: 0;
+        height: 0;
+        key-pressed(e) => {
+            if (AppState.prompt-confirm && e.text == Key.Return) {
+                AppState.prompt-done("");
+                return accept;
+            }
+            return reject;
+        }
+    }
     pl := VerticalLayout {
         padding: 20px;
         spacing: 12px;
@@ -440,7 +456,16 @@ export component PromptDialog inherits Glass {
                 clicked => { AppState.show-prompt = false; }
             }
         }
-        f := SecretField {
+        if AppState.prompt-body != "": Text {
+            text: AppState.prompt-body;
+            color: Theme.text-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+            max-height: 160px;
+            overflow: elide;
+        }
+        if !AppState.prompt-confirm: f := SecretField {
+            init => { self.focus(); }
             secret: false;
             placeholder: AppState.prompt-placeholder;
             text <=> AppState.prompt-text;
@@ -452,6 +477,7 @@ export component PromptDialog inherits Glass {
             Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-prompt = false; } }
             Button {
                 text: AppState.prompt-action;
+                kind: AppState.prompt-danger ? "danger" : "primary";
                 clicked => { AppState.prompt-done(AppState.prompt-text); }
             }
         }

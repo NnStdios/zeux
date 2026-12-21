@@ -128,28 +128,55 @@ pub fn rail_edit(app: &mut App, ui: &AppWindow, i: usize, what: &str) {
     refresh_rail(app, ui);
 }
 
+type Answer = Box<dyn FnOnce(&mut App, &AppWindow, &str)>;
+
 thread_local! {
-    /// The folder the name dialog is for.
-    static NAMING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// What the small dialog's answer goes to.
+    static ASKING: RefCell<Option<Answer>> = const { RefCell::new(None) };
 }
 
-pub fn ask_folder_name(app: &App, ui: &AppWindow, folder: u32) {
-    NAMING.with(|n| n.set(folder));
+/// The small dialog: one line of text, or a yes or no.
+#[derive(Default)]
+pub struct Ask<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub placeholder: &'a str,
+    pub text: &'a str,
+    pub action: &'a str,
+    /// Only a yes or no, no text.
+    pub confirm: bool,
+    /// Its button is red: what it does can't be undone.
+    pub danger: bool,
+}
+
+/// Opens it; `then` gets what was typed ("" for a yes), or nothing at all if it's closed.
+pub fn ask(ui: &AppWindow, a: Ask, then: impl FnOnce(&mut App, &AppWindow, &str) + 'static) {
+    ASKING.with(|p| *p.borrow_mut() = Some(Box::new(then)));
     let s = st(ui);
-    let name = app.x.order.folder(folder).map(|f| f.name.clone()).unwrap_or_default();
-    s.set_prompt_title("Folder name".into());
-    s.set_prompt_placeholder("Games, Work, Friends…".into());
-    s.set_prompt_action("Save".into());
-    s.set_prompt_text(name.into());
+    s.set_prompt_title(a.title.into());
+    s.set_prompt_body(a.body.into());
+    s.set_prompt_placeholder(a.placeholder.into());
+    s.set_prompt_text(a.text.into());
+    s.set_prompt_action(a.action.into());
+    s.set_prompt_confirm(a.confirm);
+    s.set_prompt_danger(a.danger);
     s.set_show_prompt(true);
 }
 
+pub fn ask_folder_name(app: &App, ui: &AppWindow, folder: u32) {
+    let name = app.x.order.folder(folder).map(|f| f.name.clone()).unwrap_or_default();
+    ask(ui, Ask { title: "Folder name", placeholder: "Games, Work, Friends…", action: "Save", text: &name, ..Default::default() }, move |app, ui, text| {
+        app.x.order.rename(folder, text);
+        crate::rail::save(&app.x.order);
+        refresh_rail(app, ui);
+    });
+}
+
 pub fn prompt_done(app: &mut App, ui: &AppWindow, text: &str) {
-    let f = NAMING.with(|n| n.get());
-    app.x.order.rename(f, text);
-    crate::rail::save(&app.x.order);
     st(ui).set_show_prompt(false);
-    refresh_rail(app, ui);
+    if let Some(then) = ASKING.with(|p| p.borrow_mut().take()) {
+        then(app, ui, text);
+    }
 }
 
 /// A dragged rail row let go at `at` (the row under the pointer, and how far down it).

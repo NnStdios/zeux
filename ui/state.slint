@@ -883,8 +883,13 @@ export global AppState {
     in-out property <int> rail-drag: -1;
     in-out property <float> rail-drag-at;
     callback rail-drop(int, float);
-    // a small dialog asking for one line of text (a folder's name)
+    // a small dialog asking for one line of text (a folder's name), or only yes or no
+    // (prompt-confirm: no text field; prompt-danger: its button is red); prompt-body: what it
+    // says under the title
     in-out property <bool> show-prompt;
+    in-out property <bool> prompt-confirm;
+    in-out property <bool> prompt-danger;
+    in-out property <string> prompt-body;
     in-out property <string> prompt-title;
     in-out property <string> prompt-text;
     in-out property <string> prompt-placeholder;

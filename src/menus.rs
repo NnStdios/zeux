@@ -941,7 +941,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
         "save" => {
             backend::save_media(app, ui, mi, zeux_core::AfterSave::Toast);
         }
-        "delete" => backend::redact(app, mi),
+        "delete" => backend::ask_redact(app, ui, mi),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
         "forward" => crate::forward::open(app, ui, mi),
         "thread" => crate::threads::open(app, ui, mi),

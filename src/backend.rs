@@ -3623,10 +3623,26 @@ pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
 }
 
 /// Delete message `mi` (Matrix: a redaction).
-pub fn redact(app: &mut App, mi: usize) {
+/// Deletes a message for everyone, once the dialog that shows it is answered.
+pub fn ask_redact(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some((account, room)) = open_key(app) else { return };
     let Some(m) = app.messages.row_data(mi) else { return };
-    account_cmd(&account, AccountCommand::Redact { room, event: m.id.to_string() });
+    let event = m.id.to_string();
+    let what = if !m.text.trim().is_empty() {
+        m.text.to_string()
+    } else if !m.file_name.is_empty() {
+        m.file_name.to_string()
+    } else {
+        String::new()
+    };
+    let what = what.trim();
+    let body = match (m.own, what.is_empty()) {
+        (true, true) => "It goes for everyone in the chat. This can't be undone.".to_string(),
+        (true, false) => format!("{what}\n\nIt goes for everyone in the chat. This can't be undone."),
+        (false, _) => format!("{}: {what}\n\nIt goes for everyone in the chat. This can't be undone.", m.author),
+    };
+    let ask = features::Ask { title: "Delete this message?", body: &body, action: "Delete", confirm: true, danger: true, ..Default::default() };
+    features::ask(ui, ask, move |_, _, _| account_cmd(&account, AccountCommand::Redact { room, event }));
 }
 
 /// Saves an edit of message `id` (yours) in the open chat, if its text changed.
