@@ -924,6 +924,9 @@ export global AppState {
     // there was one); stop editing, what was typed before back in the box
     callback edit-message(int);
     // Ctrl+Shift+↑ / ↓: edit your message before (-1) / after (1) the one edited (src/lib.rs)
+    // Alt+↑ / ↓: the chat before / after the open one in the sidebar; unread: the next one
+    // with something new (Alt+Shift+↓)
+    callback chat-step(int, bool);
     callback edit-step(int) -> bool;
     callback cancel-edit();
     callback join-voice(int);

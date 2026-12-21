@@ -188,6 +188,20 @@ export component AppWindow inherits Window {
                 AppState.edit-step(e.text == Key.UpArrow || e.text == "k" || e.text == "K" ? -1 : 1);
                 return accept;
             }
+            // Alt+↑ / ↓: the chat before / after in the sidebar; with Shift, the next unread one
+            if (e.modifiers.alt && !e.modifiers.control && !e.modifiers.meta && !root.modal && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
+                AppState.chat-step(e.text == Key.UpArrow ? -1 : 1, e.modifiers.shift);
+                return accept;
+            }
+            // Ctrl+Shift+M / D: mute, deafen, from anywhere
+            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta && (e.text == "m" || e.text == "M")) {
+                AppState.toggle-mute();
+                return accept;
+            }
+            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta && (e.text == "d" || e.text == "D")) {
+                AppState.toggle-deafen();
+                return accept;
+            }
             // Ctrl+1 Home, Ctrl+2…9 the rail's servers in order, from anywhere (typing too)
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal
                 && e.text.character-count == 1 && e.text.is-float() && e.text != "0") {

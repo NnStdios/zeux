@@ -230,6 +230,69 @@ fn edit_step(app: &mut App, ui: &AppWindow, dir: i32) -> bool {
     true
 }
 
+/// Alt+↑ / ↓: the chat before or after the open one in the sidebar, round its ends; `unread`:
+/// the next one with something new (muted ones left out). In Home the DMs, else the open
+/// server's rooms; for `unread` those in closed categories too.
+fn chat_step(app: &mut App, ui: &AppWindow, dir: i32, unread: bool) {
+    let home = app.ws == 0;
+    let (list, at): (Vec<usize>, Option<usize>) = if home {
+        let dms = &app.prof().dms;
+        let rows = app.x.dm_rows.iter().copied();
+        (rows.filter(|&i| !unread || dms[i].mentions > 0 || (dms[i].item.unread > 0 && !dms[i].item.muted)).collect(), app.dm)
+    } else {
+        let Some(sd) = app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)) else { return };
+        let on_page = st(ui).get_server_home();
+        let ok = |i: &usize| {
+            let c = &sd.channels[*i];
+            c.kind != "category" && (c.kind != "voice" || sd.server.protocol == "mumble") && (!unread || c.mentions > 0 || (c.unread && !c.muted))
+        };
+        let list = if unread { (0..sd.channels.len()).filter(ok).collect() } else { app.visible.iter().copied().filter(ok).collect() };
+        (list, (!on_page).then_some(app.channel))
+    };
+    let place = |i: usize| if home { app.x.dm_rows.iter().position(|&r| r == i) } else { Some(i) };
+    let Some(to) = step_to(&list, at, dir, place) else { return };
+    if home {
+        open_dm(app, ui, to);
+    } else {
+        select_channel(app, ui, to);
+    }
+    features::pane_move(app, ui, "composer");
+}
+
+/// The entry of `list` after (`dir` > 0) or before `at`, round the ends; `at` needn't be in it.
+/// `place` is where an entry stands in the order shown.
+fn step_to(list: &[usize], at: Option<usize>, dir: i32, place: impl Fn(usize) -> Option<usize>) -> Option<usize> {
+    let Some(here) = at.and_then(&place) else { return if dir > 0 { list.first() } else { list.last() }.copied() };
+    let next = if dir > 0 {
+        list.iter().find(|&&i| place(i) > Some(here)).or(list.first())
+    } else {
+        list.iter().rev().find(|&&i| place(i) < Some(here)).or(list.last())
+    };
+    next.copied().filter(|&i| Some(i) != at)
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::step_to;
+
+    #[test]
+    fn steps_round_the_list() {
+        let all = [1, 2, 5, 7];
+        let id = |i| Some(i);
+        assert_eq!(step_to(&all, Some(2), 1, id), Some(5));
+        assert_eq!(step_to(&all, Some(2), -1, id), Some(1));
+        assert_eq!((step_to(&all, Some(7), 1, id), step_to(&all, Some(1), -1, id)), (Some(1), Some(7)));
+        // from one that isn't in it (a read room, looking for unread ones), and from none
+        assert_eq!((step_to(&all, Some(3), 1, id), step_to(&all, Some(3), -1, id)), (Some(5), Some(2)));
+        assert_eq!((step_to(&all, None, 1, id), step_to(&all, None, -1, id)), (Some(1), Some(7)));
+        assert_eq!((step_to(&[4], Some(4), 1, id), step_to(&[], Some(4), 1, id)), (None, None));
+        // the DMs are shown in another order than they are kept in
+        let shown = [3, 1, 2];
+        let place = |i| shown.iter().position(|&r| r == i);
+        assert_eq!((step_to(&shown, Some(3), 1, place), step_to(&shown, Some(3), -1, place)), (Some(1), Some(2)));
+    }
+}
+
 /// Puts `text` in the message box, the caret after it.
 fn put_draft(ui: &AppWindow, text: &str) {
     let s = st(ui);
@@ -1985,6 +2048,15 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                     w.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
                     return;
                 }
+                // alt-up / alt-down, with Shift: alt-shift-up / alt-shift-down
+                c if c.starts_with("alt-") => {
+                    let shift = c.contains("shift-");
+                    let held: Vec<Key> = if shift { vec![Key::Alt, Key::Shift] } else { vec![Key::Alt] };
+                    held.iter().for_each(|&k| w.dispatch_event(WindowEvent::KeyPressed { text: k.into() }));
+                    key(if c.ends_with("up") { Key::UpArrow } else { Key::DownArrow }.into());
+                    held.iter().rev().for_each(|&k| w.dispatch_event(WindowEvent::KeyReleased { text: k.into() }));
+                    return;
+                }
                 // one character as typed (j, k, G)
                 c if c.chars().count() == 1 => {
                     key(c.into());
@@ -2418,6 +2490,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_pin_jump(|i| with_app(|app, ui| backend::pin_jump(app, ui, i.max(0) as usize)));
     s.on_pin_remove(|i| with_app(|app, ui| backend::pin_remove(app, ui, i.max(0) as usize)));
     s.on_edit_step(|d| with_app(|app, ui| edit_step(app, ui, d)));
+    s.on_chat_step(|d, unread| with_app(|app, ui| chat_step(app, ui, d, unread)));
     s.on_cancel_edit(|| with_app(end_edit));
 
     s.on_join_voice(|vi| {
