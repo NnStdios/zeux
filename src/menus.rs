@@ -378,6 +378,10 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         let hint = if links.len() > 1 { site_of(l) } else { String::new() };
         v.push(MenuItem { hint: hint.into(), ..icon(item(&format!("msg:copy-link:{i}"), "Copy link"), "link") });
     }
+    for (i, l) in links.iter().enumerate() {
+        let hint = if links.len() > 1 { site_of(l) } else { "Shift+click".into() };
+        v.push(MenuItem { hint: hint.into(), ..icon(item(&format!("msg:private:{i}"), "Open in a private window"), "lock") });
+    }
     if social && backend::real_chat(app) && !m.pending {
         v.push(icon(item("msg:link", "Copy message link"), "link"));
     }
@@ -949,6 +953,11 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
         _ if what.starts_with("copy-link:") => {
             if let Some(l) = what[10..].parse::<usize>().ok().and_then(|i| links_in(&m.text).into_iter().nth(i)) {
                 features::copy_text(ui, &l);
+            }
+        }
+        _ if what.starts_with("private:") => {
+            if let Some(l) = what[8..].parse::<usize>().ok().and_then(|i| links_in(&m.text).into_iter().nth(i)) {
+                backend::open_link_private(ui, &l);
             }
         }
         _ => {}

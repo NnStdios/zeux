@@ -687,7 +687,11 @@ impl StyledTextItem {
                     true,
                     FocusReason::PointerClick,
                 );
-                let anchor = if window_adapter.window().0.context().modifiers().get().shift() {
+                // Zeux: with nothing selected, a Shift-click on a link is a click on it (it opens in
+                // a private window), not a selection from the text's start
+                let extends = window_adapter.window().0.context().modifiers().get().shift()
+                    && (self.has_selection() || find_link(position).is_none());
+                let anchor = if extends {
                     crate::styled_text::clamp_byte_offset(
                         &styled,
                         self.anchor_position_byte_offset(),

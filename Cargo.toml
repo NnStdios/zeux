@@ -107,8 +107,8 @@ parley = { path = "vendor/parley" }
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # Slint's core with one change, in vendor/i-slint-core/model/repeater.rs (row_added) and
 # model.rs (`keep_rows_on_insert`): older messages put in at the top of a chat scrolled to its
-# top go above what is on screen instead of pushing it down. Same version as slint: raise both
-# together.
+# top go above what is on screen instead of pushing it down. And in items/text.rs, a Shift+click
+# on a link with nothing selected is a click on it. Same version as slint: raise both together.
 i-slint-core = { path = "vendor/i-slint-core" }
 
 [build-dependencies]

@@ -4,6 +4,7 @@
 
 mod backdrop;
 mod backend;
+mod browser;
 mod caret;
 mod drafts;
 mod easing;
@@ -96,6 +97,8 @@ struct App {
 }
 
 thread_local! {
+    /// Shift is held down (from the window's events).
+    static SHIFT_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static UI: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
 }
@@ -1452,6 +1455,10 @@ pub fn run(launch: Launch) {
             {
                 right_press_after(weak.clone());
             }
+            // Shift, for a click that means another thing with it (a link)
+            if let WindowEvent::ModifiersChanged(m) = ev {
+                SHIFT_HELD.set(m.state().shift_key());
+            }
             // where the pointer is, for the island a left press selects (AppState.island-press)
             if let WindowEvent::CursorMoved { position, .. } = ev {
                 pointer.set((position.x as f32, position.y as f32));
@@ -2764,7 +2771,14 @@ fn wire_callbacks(win: &AppWindow) {
     // a video or audio link plays in the player when that's on (and it can), else the browser
     // a link clicked (its embed's title too): the system's app for it, a video's as well; only
     // an embed's picture or play button plays it here
-    s.on_open_link(|url| backend::open_link(&url));
+    // (with Shift held: in the browser's private window)
+    s.on_open_link(|url| {
+        if SHIFT_HELD.get() {
+            backend::open_link_private(&ui(), &url);
+        } else {
+            backend::open_link(&url);
+        }
+    });
     // an embed's picture or play button: in the player
     s.on_play_embed(|i| {
         let ui = ui();

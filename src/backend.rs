@@ -2232,6 +2232,14 @@ pub fn open_link(url: &str) {
     shell_open(url);
 }
 
+/// Opens a web link in the browser's private window, or says why it can't: never in an
+/// ordinary one instead, which is what was asked not to happen.
+pub fn open_link_private(ui: &AppWindow, url: &str) {
+    if !crate::browser::open_private(url) {
+        features::toast(ui, "Zeux doesn't know your browser's private window: the link wasn't opened");
+    }
+}
+
 /// Opens a web link or a file the way the system does (the default browser, the file's app).
 /// On Windows through ShellExecute: `explorer <link>` opened a File Explorer window instead
 /// of the browser for some links (it splits its argument at commas, among other things).
