@@ -268,6 +268,17 @@ pub fn open_up(app: &mut App, ui: &AppWindow, what: &str, x: f32, y: f32) {
     st(ui).set_ctx_menu_up(true);
 }
 
+/// What a menu's "settings" line opens: the space's, or its one room's.
+fn settings_at(what: &str, chats: &[Chat], server: Option<(usize, usize)>) -> Option<backend::SettingsAt> {
+    use backend::SettingsAt;
+    match (what, chats) {
+        ("server" | "this-server", _) => server.map(|(ws, sv)| SettingsAt::Space(ws, sv)),
+        ("channel" | "room", &[Chat::Channel { ws, server, channel }]) => Some(SettingsAt::Room(ws, server, channel)),
+        ("dm", &[Chat::Dm(i)]) => Some(SettingsAt::Dm(i)),
+        _ => None,
+    }
+}
+
 /// Your picture's menu: your profile, your addresses to copy, accounts, settings.
 fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
     let now = st(ui).get_presence_state();
@@ -692,6 +703,12 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     items.push(divider());
                     items.extend(link);
                 }
+                // a Matrix room's or space's settings
+                if let Some(to) = settings_at(what, &c, at).filter(|&to| backend::has_settings(app, to)) {
+                    let label = if matches!(to, backend::SettingsAt::Space(..)) { "Space settings…" } else { "Room settings…" };
+                    items.push(divider());
+                    items.push(icon(item("room-settings", label), "settings"));
+                }
                 // the order of its rooms (a Matrix space's)
                 if let Some(now) = at.and_then(|(ws, sv)| backend::order_of(app, ws, sv)) {
                     items.push(divider());
@@ -816,6 +833,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         "link-connect" | "link-disconnect" | "link-remove" => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::server_link(app, ui, ws, sv, &id[5..]);
+            }
+        }
+        "room-settings" => {
+            if let Some(to) = settings_at(&what, &chats, OPEN_SERVER.with(|o| o.get())) {
+                backend::open_room_settings(app, ui, to);
             }
         }
         _ if id.starts_with("rooms:") => {

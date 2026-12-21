@@ -12,6 +12,7 @@
 
 mod e2ee;
 mod media;
+mod room;
 mod search;
 
 use futures_util::StreamExt;
@@ -853,6 +854,24 @@ impl Account {
                         Ok(room) => Event::ChatReady { account: id, room },
                         Err(error) => Event::ChatFailed { account: id, error },
                     });
+                });
+            }
+            AccountCommand::RoomSettings { room } => {
+                let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
+                tokio::spawn(async move {
+                    ev.send(Event::RoomSettings { account: id, settings: room::settings(&r, &me).await });
+                });
+            }
+            AccountCommand::ChangeRoom { room, change } => {
+                let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let (person, error) = match room::change(&r, change.clone()).await {
+                        Ok(p) => (p, None),
+                        Err(e) => (None, Some(e)),
+                    };
+                    ev.send(Event::RoomChanged { account: id, room, change, error, person });
                 });
             }
             AccountCommand::Browse { server } => {

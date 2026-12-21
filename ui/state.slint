@@ -393,6 +393,44 @@ export struct Account {
     off: bool,            // turned off: not connecting (Settings → Accounts)
 }
 
+// a Matrix room's or space's settings (its dialog); can-…: what you may change there
+export struct RoomInfo {
+    shown: string,
+    name: string,
+    topic: string,
+    account: string,
+    avatar: string,
+    initials: string,
+    color: color,
+    space: bool,
+    encrypted: bool,
+    join: string,       // invite | ask | space | public
+    history: string,    // joined | invited | shared | world
+    level: int,         // yours
+    loading: bool,
+    can-name: bool,
+    can-topic: bool,
+    can-picture: bool,
+    can-join: bool,
+    can-history: bool,
+    can-encrypt: bool,
+    can-levels: bool,
+    can-invite: bool,
+}
+export struct RoomPerm {
+    key: string,
+    label: string,
+    level: int,
+}
+export struct RoomRole {
+    id: string,
+    name: string,
+    avatar: string,
+    initials: string,
+    color: color,
+    level: int,
+    me: bool,
+}
 export struct Profile {
     name: string,
     description: string,
@@ -1140,7 +1178,16 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward;
+        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room;
+    // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
+    // role (by their id, or a name typed)
+    in-out property <bool> show-room;
+    in-out property <RoomInfo> room;
+    in-out property <[RoomPerm]> room-perms;
+    in-out property <[RoomRole]> room-people;
+    callback room-set(what: string, value: string);
+    callback room-permission(what: string, level: int);
+    callback room-role(who: string, level: int);
     // Forward: message forward-msg to the chats picked in forward-targets (the ones the search
     // shows; forward-picked counts all picked), with an optional message
     in-out property <bool> show-forward;

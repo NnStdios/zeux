@@ -174,6 +174,95 @@ pub enum JoinHow {
     Invite,
 }
 
+/// A room's or a space's settings (`AccountCommand::RoomSettings`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RoomSettings {
+    pub room: String,
+    /// The name it was given ("": none), and what it's called either way.
+    pub name: String,
+    pub shown: String,
+    pub topic: String,
+    pub avatar: String,
+    pub space: bool,
+    pub encrypted: bool,
+    /// Who can join: "invite", "ask", "space" (its space's members) or "public".
+    pub join: String,
+    /// What a new member can read: "joined", "invited" (from then on), "shared" or "world"
+    /// (everyone, without joining).
+    pub history: String,
+    /// The level each action needs, by its name ("say", "kick", "name", "roles" …).
+    pub levels: Vec<(String, i64)>,
+    /// Those with a level of their own, the highest first.
+    pub people: Vec<RoomPerson>,
+    /// Your level.
+    pub level: i64,
+    /// What you may change: "name", "topic", "picture", "join", "history", "encrypt", "levels",
+    /// "invite".
+    pub can: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RoomPerson {
+    pub id: String,
+    pub name: String,
+    pub avatar: String,
+    /// 100 an admin, 50 a moderator; `i64::MAX`: made the room, and stays above everyone.
+    pub level: i64,
+    pub me: bool,
+}
+
+/// A change to a room's settings (`AccountCommand::ChangeRoom`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum RoomChange {
+    Name(String),
+    Topic(String),
+    /// A picture file, or none any more.
+    Picture(Option<String>),
+    Join(String),
+    History(String),
+    /// Turns encryption on (it can't be turned off).
+    Encrypt,
+    /// What an action needs.
+    Level { what: String, level: i64 },
+    /// Someone's level (`who`: their id, or the name they go by in the room).
+    Role { who: String, level: i64 },
+    Invite(String),
+    Leave,
+}
+
+impl RoomSettings {
+    /// As they'll be once the change is made (what the server has to say aside).
+    pub fn apply(&mut self, c: &RoomChange) {
+        match c {
+            RoomChange::Name(n) => {
+                self.name = n.clone();
+                if !n.is_empty() {
+                    self.shown = n.clone();
+                }
+            }
+            RoomChange::Topic(t) => self.topic = t.clone(),
+            RoomChange::Picture(None) => self.avatar.clear(),
+            RoomChange::Join(j) => self.join = j.clone(),
+            RoomChange::History(h) => self.history = h.clone(),
+            RoomChange::Encrypt => self.encrypted = true,
+            RoomChange::Level { what, level } => {
+                if let Some(l) = self.levels.iter_mut().find(|l| l.0 == *what) {
+                    l.1 = *level;
+                }
+            }
+            RoomChange::Role { who, level } => {
+                if let Some(p) = self.people.iter_mut().find(|p| p.id == *who) {
+                    p.level = *level;
+                    if p.me {
+                        self.level = *level;
+                    }
+                }
+            }
+            RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::Leave => {}
+        }
+    }
+}
+
 /// A room of a space that the account isn't in (`AccountCommand::Browse`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JoinableRoom {
@@ -499,6 +588,10 @@ pub enum Event {
     /// the ones already sent. `note`: how far it looked, for the user. `more`: what to pass as
     /// `from` to look further back ("": the start of the chat was reached). `done`: it stopped.
     Found { account: String, room: String, id: u32, messages: Vec<MessageInfo>, note: String, more: String, done: bool },
+    /// The answer to `AccountCommand::RoomSettings`.
+    RoomSettings { account: String, settings: RoomSettings },
+    /// A change was made, or why it wasn't. `person`: who got a role.
+    RoomChanged { account: String, room: String, change: RoomChange, error: Option<String>, person: Option<RoomPerson> },
     /// `AccountCommand::LoadNewer` came to the latest message.
     AtLatest { account: String, room: String },
     /// Messages followed for a notification (`AccountCommand::Watch`): as they are now (their
@@ -725,6 +818,10 @@ pub enum AccountCommand {
     Join { channel: String },
     /// Matrix: a DM with `@user:server` (the existing one, else a new one), or join `#alias` / `!id`.
     StartChat { target: String },
+    /// Matrix: a room's or space's settings (`Event::RoomSettings`), and changing one of them
+    /// (`Event::RoomChanged`).
+    RoomSettings { room: String },
+    ChangeRoom { room: String, change: RoomChange },
     /// Matrix: which rooms of a space (`ServerInfo::id`) aren't joined (`Event::Joinable`).
     Browse { server: String },
     /// Matrix: join one of them, or ask to be let in (`JoinHow::Ask`).

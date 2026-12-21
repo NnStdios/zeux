@@ -1,0 +1,351 @@
+// Zeux: a room's or a space's settings (Matrix): its name, topic and picture, who can join and
+// read, permissions and roles. Driven by src/backend.rs (`room_*`).
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, RoomInfo } from "state.slint";
+import { Glass, Avatar, IconButton, Chip, Button, SoftScroll, SectionLabel, Divider } from "components.slint";
+import { SecretField } from "account.slint";
+
+// One of a few values, a button each.
+component Pick inherits HorizontalLayout {
+    in property <[string]> values;
+    in property <[string]> labels;
+    in property <string> value;
+    in property <bool> enabled: true;
+    callback picked(string);
+    spacing: 4px;
+    alignment: start;
+    for v[i] in root.values: Rectangle {
+        width: t.preferred-width + 20px;
+        height: 28px;
+        border-radius: Theme.r-sm;
+        opacity: root.enabled || v == root.value ? 1 : 0.45;
+        background: v == root.value ? Theme.accent.with-alpha(0.2) : ta.has-hover && root.enabled ? Theme.hover-strong : Theme.hover;
+        border-width: 1px;
+        border-color: v == root.value ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        t := Text {
+            text: root.labels[i];
+            color: v == root.value ? Theme.accent : Theme.text-muted;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+        }
+        ta := TouchArea {
+            enabled: root.enabled && v != root.value;
+            mouse-cursor: self.enabled ? pointer : default;
+            clicked => { root.picked(v); }
+        }
+    }
+}
+
+// Who a permission needs, or what someone is: a level (0, 50, 100, or a room's own number).
+component Level inherits HorizontalLayout {
+    in property <int> level;
+    // the highest that can be given (your own)
+    in property <int> top: 100;
+    in property <bool> enabled: true;
+    in property <[string]> labels;
+    callback picked(int);
+    spacing: 4px;
+    alignment: end;
+    if root.level != 0 && root.level != 50 && root.level != 100: Chip {
+        y: (parent.height - self.height) / 2;
+        text: root.level > 100 ? "Owner" : "Level \{root.level}";
+        tone: Theme.accent;
+    }
+    for v[i] in [0, 50, 100]: Rectangle {
+        property <bool> on: v == root.level;
+        property <bool> can: root.enabled && v <= root.top;
+        width: t.preferred-width + 18px;
+        height: 26px;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.r-sm;
+        opacity: self.can || self.on ? 1 : 0.4;
+        background: self.on ? Theme.accent.with-alpha(0.2) : ta.has-hover && self.can ? Theme.hover-strong : Theme.hover;
+        border-width: 1px;
+        border-color: self.on ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        t := Text {
+            text: root.labels[i];
+            color: parent.on ? Theme.accent : Theme.text-muted;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+        }
+        ta := TouchArea {
+            enabled: parent.can && !parent.on;
+            mouse-cursor: self.enabled ? pointer : default;
+            clicked => { root.picked(v); }
+        }
+    }
+}
+
+// A line of text to change: Save shows once it's different.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <string> value;
+    in property <bool> enabled: true;
+    in property <string> action: "Save";
+    // what was typed goes away once it's sent (an address)
+    in property <bool> once: false;
+    callback save(string);
+    spacing: 5px;
+    function send() {
+        if (f.text != root.value) {
+            root.save(f.text);
+            if (root.once) {
+                f.text = "";
+            }
+        }
+    }
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.fs-xs;
+        font-weight: 650;
+    }
+    if !root.enabled: Text {
+        text: root.value == "" ? "None" : root.value;
+        color: Theme.text;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        visible: root.enabled;
+        height: root.enabled ? 34px : 0px;
+        spacing: 8px;
+        f := SecretField {
+            secret: false;
+            horizontal-stretch: 1;
+            placeholder: root.placeholder;
+            text: root.value;
+            accepted => { root.send(); }
+        }
+        if f.text != root.value: Button {
+            height: 34px;
+            text: root.action;
+            clicked => { root.send(); }
+        }
+    }
+    // it changed elsewhere (or a save failed): what it is now
+    changed value => { f.text = root.value; }
+}
+
+component Label inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.fs-xs;
+    font-weight: 650;
+}
+
+export component RoomDialog inherits Glass {
+    in property <length> max-h;
+    property <RoomInfo> r: AppState.room;
+    property <string> thing: r.space ? "space" : "room";
+    popup: true;
+    hole-key: "room";
+    covers-app: true;
+    width: 620px;
+    height: min(root.max-h, head.preferred-height + body.preferred-height + 1px);
+    VerticalLayout {
+        head := HorizontalLayout {
+            padding: 20px;
+            padding-bottom: 14px;
+            spacing: 14px;
+            Avatar {
+                size: 52px;
+                y: (parent.height - self.height) / 2;
+                initials: r.initials;
+                url: r.avatar;
+                tone: r.color;
+                square: true;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text {
+                    text: r.shown;
+                    color: Theme.text;
+                    font-size: Theme.fs-lg;
+                    font-weight: 750;
+                    overflow: elide;
+                }
+                Text {
+                    text: (r.space ? "Space settings" : "Room settings") + " · " + r.account;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+            }
+            if r.can-picture: Button {
+                y: (parent.height - self.height) / 2;
+                height: 30px;
+                kind: "secondary";
+                text: "Picture…";
+                clicked => { AppState.room-set("picture", ""); }
+            }
+            if r.can-picture && r.avatar != "": Button {
+                y: (parent.height - self.height) / 2;
+                height: 30px;
+                kind: "ghost";
+                text: "Remove it";
+                clicked => { AppState.room-set("no-picture", ""); }
+            }
+            IconButton {
+                icon: Icons.x;
+                y: (parent.height - self.height) / 2;
+                clicked => { AppState.show-room = false; }
+            }
+        }
+        Divider { }
+        SoftScroll {
+            vertical-stretch: 1;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                padding: 20px;
+                padding-top: 16px;
+                spacing: 16px;
+                if r.loading: Text {
+                    text: "Loading…";
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-sm;
+                }
+                Field {
+                    label: "Name";
+                    placeholder: r.shown;
+                    value: r.name;
+                    enabled: r.can-name;
+                    save(t) => { AppState.room-set("name", t); }
+                }
+                Field {
+                    label: "Topic";
+                    placeholder: "What it's about";
+                    value: r.topic;
+                    enabled: r.can-topic;
+                    save(t) => { AppState.room-set("topic", t); }
+                }
+                VerticalLayout {
+                    spacing: 6px;
+                    Label { text: "Who can join"; }
+                    Pick {
+                        values: ["invite", "ask", "space", "public"];
+                        labels: ["Invited people", "Anyone who asks", "Members of its space", "Anyone"];
+                        value: r.join;
+                        enabled: r.can-join;
+                        picked(v) => { AppState.room-set("join", v); }
+                    }
+                }
+                if !r.space: VerticalLayout {
+                    spacing: 6px;
+                    Label { text: "New members can read"; }
+                    Pick {
+                        values: ["joined", "invited", "shared", "world"];
+                        labels: ["Since they joined", "Since their invite", "Everything", "Non-members too"];
+                        value: r.history;
+                        enabled: r.can-history;
+                        picked(v) => { AppState.room-set("history", v); }
+                    }
+                }
+                if !r.space: HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Label { text: "Encryption"; }
+                        Text {
+                            text: r.encrypted ? "On: only the people in it can read its messages." : "Off: its server can read the messages. Once turned on, it stays on.";
+                            color: Theme.text;
+                            font-size: Theme.fs-sm;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if !r.encrypted && r.can-encrypt: Button {
+                        y: (parent.height - self.height) / 2;
+                        height: 30px;
+                        kind: "secondary";
+                        text: "Turn on…";
+                        clicked => { AppState.room-set("encrypt", ""); }
+                    }
+                }
+                if r.can-invite: Field {
+                    label: "Invite someone";
+                    placeholder: "@name:server";
+                    action: "Invite";
+                    once: true;
+                    save(t) => { AppState.room-set("invite", t); }
+                }
+                Divider { }
+                SectionLabel { text: "ROLES"; }
+                VerticalLayout {
+                    spacing: 2px;
+                    for p in AppState.room-people: HorizontalLayout {
+                        height: 40px;
+                        spacing: 10px;
+                        Avatar {
+                            size: 28px;
+                            y: (parent.height - self.height) / 2;
+                            initials: p.initials;
+                            url: p.avatar;
+                            tone: p.color;
+                        }
+                        Text {
+                            text: p.name + (p.me ? " (you)" : "");
+                            color: Theme.text;
+                            font-size: Theme.fs-sm;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Level {
+                            level: p.level;
+                            labels: ["Member", "Moderator", "Admin"];
+                            // someone as high as you can only change that themselves
+                            enabled: r.can-levels && (p.me ? p.level <= 100 : p.level < r.level);
+                            top: r.level;
+                            picked(v) => { AppState.room-role(p.id, v); }
+                        }
+                    }
+                }
+                if r.can-levels && r.level >= 50: Field {
+                    label: "Make someone a moderator";
+                    placeholder: "Their name here, or @name:server";
+                    action: "Add";
+                    once: true;
+                    save(t) => { AppState.room-role(t, 50); }
+                }
+                Divider { }
+                SectionLabel { text: "WHO CAN"; }
+                VerticalLayout {
+                    spacing: 2px;
+                    for p in AppState.room-perms: HorizontalLayout {
+                        height: 34px;
+                        spacing: 10px;
+                        Text {
+                            text: p.label;
+                            color: Theme.text;
+                            font-size: Theme.fs-sm;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Level {
+                            level: p.level;
+                            labels: ["Everyone", "Moderators", "Admins"];
+                            enabled: r.can-levels && p.level <= r.level;
+                            top: r.level;
+                            picked(v) => { AppState.room-permission(p.key, v); }
+                        }
+                    }
+                }
+                Divider { }
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        height: 32px;
+                        kind: "danger";
+                        text: "Leave the " + root.thing + "…";
+                        clicked => { AppState.room-set("leave", ""); }
+                    }
+                }
+            }
+        }
+    }
+}

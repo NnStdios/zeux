@@ -9,7 +9,7 @@
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
-use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind};
+use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind, RoomChange};
 
 /// Separates the account id from the server id in `Server.id`.
 pub const SEP: char = '\u{1f}';
@@ -88,6 +88,8 @@ struct Net {
     talking: HashMap<String, (HashSet<String>, bool)>,
     ptt_down: bool,
     binder: Option<crate::ptt::Binder>,
+    /// The room whose settings are open, by its account.
+    room: Option<(String, core::RoomSettings)>,
     /// Your profiles: which accounts each shows. The open one is `App::profiles[0]`.
     profiles: crate::profiles::Profiles,
 }
@@ -1106,6 +1108,7 @@ pub fn start(app: &mut App) {
             talking: HashMap::new(),
             ptt_down: false,
             binder: None,
+            room: None,
             profiles: crate::profiles::load(),
         })
     });
@@ -1628,6 +1631,19 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 });
                 show_joinable(app, ui);
             }
+            Event::RoomSettings { account, settings } => {
+                let mine = with_net(|n| match &mut n.room {
+                    Some((a, r)) if *a == account && r.room == settings.room => {
+                        *r = settings;
+                        true
+                    }
+                    _ => false,
+                });
+                if mine.unwrap_or(false) && st(ui).get_show_room() {
+                    show_room(ui, false);
+                }
+            }
+            Event::RoomChanged { account, room, change, error, person } => room_changed(ui, account, room, change, error, person),
             Event::JoinAnswer { account, room, text } => {
                 with_net(|n| n.joining.remove(&(account, room)));
                 toast(ui, &text);
@@ -2105,6 +2121,234 @@ pub fn order_of(app: &App, ws: usize, server: usize) -> Option<String> {
 fn matrix_server(app: &App, ws: usize, server: usize) -> Option<String> {
     let sd = is_real(app).then(|| app.profiles[0].workspaces.get(ws)?.servers.get(server))??;
     (sd.server.protocol == "matrix").then(|| sd.server.id.to_string())
+}
+
+/// The room (or space) a menu's settings line is for: its account and id. Matrix only.
+fn settings_of(app: &App, at: SettingsAt) -> Option<(String, String)> {
+    if !is_real(app) {
+        return None;
+    }
+    let (account, room) = match at {
+        SettingsAt::Space(ws, server) => {
+            let id = matrix_server(app, ws, server)?;
+            let (account, space) = id.split_once(SEP)?;
+            (account.to_string(), space.to_string())
+        }
+        SettingsAt::Room(ws, server, channel) => {
+            let id = matrix_server(app, ws, server)?;
+            let ch = app.profiles[0].workspaces[ws].servers[server].channels.get(channel)?;
+            (id.split_once(SEP)?.0.to_string(), ch.id.clone())
+        }
+        SettingsAt::Dm(i) => with_net(|n| n.dm_keys.get(i).cloned()).flatten().filter(|k| k.0.starts_with("matrix/"))?,
+    };
+    room.starts_with('!').then_some((account, room))
+}
+
+/// What a menu is on, for its settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingsAt {
+    Space(usize, usize),
+    Room(usize, usize, usize),
+    Dm(usize),
+}
+
+/// It has settings to open (the demo's Matrix rooms do, to look at).
+pub fn has_settings(app: &App, at: SettingsAt) -> bool {
+    settings_of(app, at).is_some() || demo_room(app, at).is_some()
+}
+
+fn demo_room(app: &App, at: SettingsAt) -> Option<core::RoomSettings> {
+    if !DEMO || is_real(app) {
+        return None;
+    }
+    let (ws, server) = match at {
+        SettingsAt::Space(w, s) | SettingsAt::Room(w, s, _) => (w, s),
+        SettingsAt::Dm(_) => return None,
+    };
+    let sd = app.prof().workspaces.get(ws)?.servers.get(server).filter(|sd| sd.server.protocol == "matrix")?;
+    let ch = match at {
+        SettingsAt::Room(_, _, c) => Some(sd.channels.get(c)?),
+        _ => None,
+    };
+    Some(mock::room_settings(ch.map_or(sd.server.name.as_str(), |c| &c.name), ch.map_or("", |c| &c.topic), ch.is_none()))
+}
+
+pub fn open_room_settings(app: &App, ui: &AppWindow, at: SettingsAt) {
+    if let Some(r) = demo_room(app, at) {
+        with_net(|n| n.room = Some((String::new(), r)));
+        return show_room(ui, false);
+    }
+    let Some((account, room)) = settings_of(app, at) else { return };
+    with_net(|n| n.room = Some((account.clone(), core::RoomSettings { room: room.clone(), ..Default::default() })));
+    show_room(ui, true);
+    account_cmd(&account, AccountCommand::RoomSettings { room });
+}
+
+/// A permission as the dialog says it.
+fn permission(key: &str) -> &'static str {
+    match key {
+        "say" => "Send messages",
+        "rooms" => "Add and remove rooms",
+        "invite" => "Invite people",
+        "notify" => "Notify everyone with @room",
+        "pin" => "Pin messages",
+        "redact" => "Delete others' messages",
+        "kick" => "Remove people",
+        "ban" => "Ban people",
+        "name" => "Change its name, topic and picture",
+        "roles" => "Change roles and permissions",
+        _ => "Change anything else",
+    }
+}
+
+fn show_room(ui: &AppWindow, loading: bool) {
+    let Some((account, r, handle)) = with_net(|n| {
+        let (a, r) = n.room.clone()?;
+        let handle = n.accounts.iter().find(|x| x.id == a).map(|x| x.handle.clone()).unwrap_or_else(|| "demo".into());
+        Some((a, r, handle))
+    })
+    .flatten() else {
+        return;
+    };
+    let s = st(ui);
+    let can = |w: &str| r.can.iter().any(|c| c == w);
+    // (a room's maker is above any number)
+    let level = |l: i64| l.clamp(-1000, 1000) as i32;
+    s.set_room(RoomInfo {
+        shown: r.shown.clone().into(),
+        name: r.name.clone().into(),
+        topic: r.topic.clone().into(),
+        account: handle.into(),
+        avatar: avatar_key(&account, &r.avatar),
+        initials: initials(&r.shown),
+        color: person_color(&r.room),
+        space: r.space,
+        encrypted: r.encrypted,
+        join: r.join.clone().into(),
+        history: r.history.clone().into(),
+        level: level(r.level),
+        loading,
+        can_name: can("name"),
+        can_topic: can("topic"),
+        can_picture: can("picture"),
+        can_join: can("join"),
+        can_history: can("history"),
+        can_encrypt: can("encrypt"),
+        can_levels: can("levels"),
+        can_invite: can("invite"),
+    });
+    s.set_room_perms(model(r.levels.iter().map(|(k, l)| RoomPerm { key: k.into(), label: permission(k).into(), level: level(*l) }).collect()));
+    s.set_room_people(model(
+        r.people
+            .iter()
+            .map(|p| RoomRole { id: p.id.clone().into(), name: p.name.clone().into(), avatar: avatar_key(&account, &p.avatar), initials: initials(&p.name), color: person_color(&p.id), level: level(p.level), me: p.me })
+            .collect(),
+    ));
+    s.set_show_room(true);
+}
+
+/// Something in the open room's settings was changed. What can't be undone asks first.
+pub fn room_set(ui: &AppWindow, what: &str, value: &str) {
+    let Some(r) = with_net(|n| n.room.as_ref().map(|r| r.1.clone())).flatten() else { return };
+    let v = value.trim().to_string();
+    let thing = if r.space { "space" } else { "room" };
+    let sure = |title: String, body: &str, action: &str, c: RoomChange| {
+        let a = crate::features::Ask { title: &title, body, action, confirm: true, danger: true, ..Default::default() };
+        crate::features::ask(ui, a, move |_, ui, _| change_room(ui, c));
+    };
+    match what {
+        "name" => change_room(ui, RoomChange::Name(v)),
+        "topic" => change_room(ui, RoomChange::Topic(v)),
+        "join" if v == "public" && r.join != "public" => {
+            sure(format!("Let anyone join {}?", r.shown), "Everyone on Matrix can come in, without being asked.", "Open it", RoomChange::Join(v))
+        }
+        "join" => change_room(ui, RoomChange::Join(v)),
+        "history" => change_room(ui, RoomChange::History(v)),
+        "encrypt" => sure("Turn on encryption?".into(), "New messages are readable only to those in the room. It can't be turned off again, and bots and bridges that don't support it stop working there.", "Turn on", RoomChange::Encrypt),
+        "picture" => {
+            let path = pick_file(false, "");
+            if !path.is_empty() {
+                change_room(ui, RoomChange::Picture(Some(path)));
+            }
+        }
+        "no-picture" => change_room(ui, RoomChange::Picture(None)),
+        "invite" if !v.is_empty() => change_room(ui, RoomChange::Invite(v)),
+        "leave" => {
+            // the last admin leaving leaves nobody who can change it
+            let last = r.level >= 100 && !r.people.iter().any(|p| !p.me && p.level >= 100);
+            let body = match (last, r.join == "public") {
+                (true, _) => format!("You're its only admin: after this nobody can change the {thing}'s settings. To come back you may need an invite."),
+                (_, true) => "You can join it again.".into(),
+                _ => "To come back you may need an invite.".into(),
+            };
+            sure(format!("Leave {}?", r.shown), &body, "Leave", RoomChange::Leave);
+        }
+        _ => {}
+    }
+}
+
+pub fn room_permission(ui: &AppWindow, what: &str, level: i32) {
+    change_room(ui, RoomChange::Level { what: what.into(), level: level.into() });
+}
+
+pub fn room_role(ui: &AppWindow, who: &str, level: i32) {
+    let c = RoomChange::Role { who: who.trim().into(), level: level.into() };
+    let me = with_net(|n| n.room.as_ref().and_then(|r| r.1.people.iter().find(|p| p.me).map(|p| (p.id.clone(), p.level)))).flatten();
+    if me.is_some_and(|(id, now)| id == who.trim() && i64::from(level) < now) {
+        let a = crate::features::Ask { title: "Give up your role?", body: "You can't take it back yourself: someone with a higher role has to give it to you.", action: "Give it up", confirm: true, danger: true, ..Default::default() };
+        return crate::features::ask(ui, a, move |_, ui, _| change_room(ui, c));
+    }
+    change_room(ui, c);
+}
+
+/// Shows the change at once and makes it; if it isn't taken, what is comes back.
+fn change_room(ui: &AppWindow, c: RoomChange) {
+    let to = with_net(|n| {
+        let (account, r) = n.room.as_mut()?;
+        r.apply(&c);
+        Some((account.clone(), r.room.clone()))
+    })
+    .flatten();
+    let Some((account, room)) = to else { return };
+    show_room(ui, false);
+    if account.is_empty() {
+        return toast(ui, "The demo's rooms only look changed");
+    }
+    account_cmd(&account, AccountCommand::ChangeRoom { room, change: c });
+}
+
+fn room_changed(ui: &AppWindow, account: String, room: String, change: RoomChange, error: Option<String>, person: Option<core::RoomPerson>) {
+    let s = st(ui);
+    let open = s.get_show_room() && with_net(|n| n.room.as_ref().is_some_and(|r| r.0 == account && r.1.room == room)).unwrap_or(false);
+    if let Some(e) = error {
+        toast(ui, &format!("Couldn't change it: {e}"));
+        if open {
+            account_cmd(&account, AccountCommand::RoomSettings { room });
+        }
+        return;
+    }
+    match change {
+        RoomChange::Leave => {
+            toast(ui, "You left it");
+            if open {
+                s.set_show_room(false);
+            }
+        }
+        RoomChange::Invite(who) => toast(ui, &format!("Invited {who}")),
+        RoomChange::Picture(Some(_)) => toast(ui, "The picture is changed"),
+        // someone who had no role before joins the list
+        RoomChange::Role { .. } if open => {
+            with_net(|n| {
+                if let (Some((_, r)), Some(p)) = (n.room.as_mut(), person) {
+                    r.people.retain(|x| x.id != p.id);
+                    r.people.push(p);
+                    r.people.sort_by_key(|x| std::cmp::Reverse(x.level));
+                }
+            });
+            show_room(ui, false);
+        }
+        _ => {}
+    }
 }
 
 /// Orders a server's rooms this way from now on.

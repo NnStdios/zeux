@@ -2073,6 +2073,14 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                     w.dispatch_event(WindowEvent::KeyReleased { text: Key::Shift.into() });
                     return;
                 }
+                // ctrl-shift-p: with Shift held too
+                c if c.starts_with("ctrl-shift-") => {
+                    let held = [Key::Control, Key::Shift];
+                    held.iter().for_each(|&k| w.dispatch_event(WindowEvent::KeyPressed { text: k.into() }));
+                    key(c[11..].to_uppercase().into());
+                    held.iter().rev().for_each(|&k| w.dispatch_event(WindowEvent::KeyReleased { text: k.into() }));
+                    return;
+                }
                 // ctrl-h: a letter with Control held
                 c if c.starts_with("ctrl-") => {
                     w.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
@@ -2524,6 +2532,9 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_forward_search(|q| with_app(|_, ui| forward::search(ui, &q)));
     s.on_forward_toggle(|i| with_app(|_, ui| forward::toggle(ui, i.max(0) as usize)));
     s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
+    s.on_room_set(|what, v| with_app(|_, ui| backend::room_set(ui, &what, &v)));
+    s.on_room_permission(|what, level| with_app(|_, ui| backend::room_permission(ui, &what, level)));
+    s.on_room_role(|who, level| with_app(|_, ui| backend::room_role(ui, &who, level)));
     s.on_search_all(|x, y, more| with_app(|app, ui| backend::search_all(app, ui, x, y, more)));
     s.on_found_closed(|| with_app(|app, _| backend::found_closed(app)));
     s.on_back_to_latest(|| with_app(backend::back_to_latest));

@@ -985,3 +985,26 @@ pub fn stream_sources() -> Vec<StreamSource> {
     ]
 }
 
+/// A room's (or space's) settings in the demo: you're its admin.
+pub fn room_settings(name: &str, topic: &str, space: bool) -> zeux_core::RoomSettings {
+    let person = |id: &str, name: &str, level: i64, me: bool| zeux_core::RoomPerson { id: id.into(), name: name.into(), avatar: String::new(), level, me };
+    let levels: &[(&str, i64)] = if space {
+        &[("rooms", 50), ("invite", 0), ("kick", 50), ("ban", 50), ("name", 50), ("state", 50), ("roles", 100)]
+    } else {
+        &[("say", 0), ("invite", 0), ("notify", 50), ("pin", 50), ("redact", 50), ("kick", 50), ("ban", 50), ("name", 50), ("state", 75), ("roles", 100)]
+    };
+    zeux_core::RoomSettings {
+        room: "!demo:matrix.org".into(),
+        name: name.into(),
+        shown: name.into(),
+        topic: topic.into(),
+        space,
+        join: "space".into(),
+        history: "shared".into(),
+        levels: levels.iter().map(|(k, l)| (k.to_string(), *l)).collect(),
+        people: vec![person("@lena:matrix.org", "lifetimes_lena", i64::MAX, false), person("@trowe:matrix.org", "trowe", 100, true), person("@ferris:matrix.org", "ferris_fan", 50, false)],
+        level: 100,
+        can: ["name", "topic", "picture", "join", "history", "encrypt", "levels", "invite"].map(String::from).to_vec(),
+        ..Default::default()
+    }
+}
