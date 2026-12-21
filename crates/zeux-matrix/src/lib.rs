@@ -12,6 +12,7 @@
 
 mod e2ee;
 mod media;
+mod search;
 
 use futures_util::StreamExt;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -31,7 +32,7 @@ use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, RoomPinnedEventsChange, Timeline,
-    TimelineDetails, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, VirtualTimelineItem,
+    TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, VirtualTimelineItem,
 };
 use matrix_sdk_ui::timeline::thread_list_service::{ThreadListItem, ThreadListPaginationState, ThreadListService};
 use serde::{Deserialize, Serialize};
@@ -233,6 +234,8 @@ struct Open {
     /// Messages replied to that weren't loaded, already asked for (who wrote them: a reply to
     /// you mentions you).
     asked_replies: HashSet<OwnedEventId>,
+    /// Shown around an older message (`AccountCommand::OpenAt`), not at its latest ones.
+    at: bool,
 }
 
 /// Who "you" are to a message: what a mention of you looks like.
@@ -351,6 +354,8 @@ struct Account {
     /// Rooms with messages a notification shows (`AccountCommand::Watch`): their timeline,
     /// which messages, and the task that tells what they are as they change.
     watched: HashMap<String, Watching>,
+    /// The search going on (one at a time).
+    search: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// A room followed for a notification's messages.
@@ -376,7 +381,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), search: None }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -642,7 +647,8 @@ impl Account {
 
     async fn command(&mut self, cmd: AccountCommand) {
         match cmd {
-            AccountCommand::Open { room } => self.open_room(&room).await,
+            AccountCommand::Open { room } => self.open_room(&room, None).await,
+            AccountCommand::OpenAt { room, event } => self.open_room(&room, Some(&event)).await,
             AccountCommand::Close => {
                 if let Some(o) = self.open.as_mut() {
                     o.seen = false;
@@ -797,7 +803,7 @@ impl Account {
                 if let Some(mut o) = self.open.take() {
                     let mut fetch = true;
                     if o.key == room {
-                        o.limit += 60;
+                        o.limit = o.limit.saturating_add(60);
                         fetch = o.items.len() <= o.limit;
                         o.shown.clear(); // sent again even if nothing new came
                         self.publish_timeline(&mut o);
@@ -811,6 +817,31 @@ impl Account {
                     tokio::spawn(async move {
                         let _ = t.paginate_backwards(50).await;
                     });
+                }
+            }
+            AccountCommand::LoadNewer { room } => {
+                let Some(o) = self.open.as_ref().filter(|o| o.key == room && o.at) else { return };
+                let (t, ev, id) = (o.timeline.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    if t.paginate_forwards(50).await.unwrap_or(false) {
+                        ev.send(Event::AtLatest { account: id, room });
+                    }
+                });
+            }
+            AccountCommand::Search { room, query, id, from } => {
+                if let Some(t) = self.search.take() {
+                    t.abort();
+                }
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else {
+                    self.ctx.send(Event::Found { account: self.ctx.id.clone(), room, id, messages: vec![], note: String::new(), more: String::new(), done: true });
+                    return;
+                };
+                let s = search::Searching { room: r, key: room, query, id, me: self.me.clone(), events: self.ctx.events.clone(), account: self.ctx.id.clone() };
+                self.search = Some(tokio::spawn(s.run(from)));
+            }
+            AccountCommand::StopSearch => {
+                if let Some(t) = self.search.take() {
+                    t.abort();
                 }
             }
             AccountCommand::E2ee(a) => self.e2ee(a).await,
@@ -1213,8 +1244,9 @@ impl Account {
         build_timeline(&r, thread).await.ok().map(Arc::new)
     }
 
-    async fn open_room(&mut self, room: &str) {
-        if self.open.as_ref().is_some_and(|o| o.key == room) {
+    /// Opens a room at its latest messages, or around one of them (`at`).
+    async fn open_room(&mut self, room: &str, at: Option<&str>) {
+        if at.is_none() && self.open.as_ref().is_some_and(|o| o.key == room && !o.at) {
             // shown again: send what we have (the UI may have dropped it)
             if let Some(o) = self.open.as_mut() {
                 o.seen = true;
@@ -1234,8 +1266,17 @@ impl Account {
         let (id, thread) = split_thread(room);
         let Ok(room_id) = OwnedRoomId::try_from(id) else { return };
         let Some(r) = self.client.get_room(&room_id) else { return };
-        let timeline = match build_timeline(&r, thread).await {
+        let built = match at {
+            Some(event) => build_timeline_at(&r, event).await,
+            None => build_timeline(&r, thread).await,
+        };
+        let timeline = match built {
             Ok(t) => Arc::new(t),
+            Err(e) if at.is_some() => {
+                self.ctx.notice(format!("Can't go to that message: {}", short_err(&e)));
+                self.ctx.send(Event::AtLatest { account: self.ctx.id.clone(), room: room.to_string() });
+                return;
+            }
             Err(e) => {
                 self.ctx.notice(format!("Can't open the {}: {}", if thread.is_some() { "thread" } else { "room" }, short_err(&e)));
                 return;
@@ -1243,11 +1284,15 @@ impl Account {
         };
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
-        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: SHOWN, retried: HashSet::new(), _typing: typing, seen: true, asked_replies: HashSet::new() };
+        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: if at.is_some() { usize::MAX } else { SHOWN }, retried: HashSet::new(), _typing: typing, seen: at.is_none(), asked_replies: HashSet::new(), at: at.is_some() };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
         self.publish_members(&r).await;
+        // (older messages looked at: nothing of the room is read by that)
+        if at.is_some() {
+            return;
+        }
         tokio::spawn(async move {
             if n < 40 {
                 let _ = timeline.paginate_backwards(60).await;
@@ -1643,6 +1688,13 @@ async fn build_timeline(r: &Room, thread: Option<&str>) -> Result<Timeline, Stri
     r.timeline_builder().with_focus(focus).build().await.map_err(|e| e.to_string())
 }
 
+/// The room's messages around one of them.
+async fn build_timeline_at(r: &Room, event: &str) -> Result<Timeline, String> {
+    let target = OwnedEventId::try_from(event).map_err(|e| e.to_string())?;
+    let thread_mode = TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true };
+    r.timeline_builder().with_focus(TimelineFocus::Event { target, num_context_events: 50, thread_mode }).build().await.map_err(|e| e.to_string())
+}
+
 /// A thread in the room's list: its first message, with the count and the latest reply.
 fn thread_row(t: &ThreadListItem) -> MessageInfo {
     let e = &t.root_event;
@@ -1689,6 +1741,50 @@ async fn threads(r: Room, room: String, ev: Events, account: String) {
     }
 }
 
+/// What a message of this type says: its text, or its file and caption.
+fn fill_from(m: &mut MessageInfo, kind: &MessageType) {
+    match kind {
+        MessageType::Text(t) => {
+            m.text = t.body.clone();
+            m.link = preview_link(&t.body).unwrap_or_default();
+        }
+        MessageType::Emote(t) => {
+            m.kind = MsgKind::Emote;
+            m.text = t.body.clone();
+        }
+        MessageType::Notice(t) => {
+            m.kind = MsgKind::Notice;
+            m.text = t.body.clone();
+            m.link = preview_link(&t.body).unwrap_or_default();
+        }
+        MessageType::Image(i) => {
+            m.file_name = i.filename.clone().unwrap_or_else(|| i.body.clone());
+            m.file_size = size_text(i.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+            m.text = i.caption().map(str::to_string).unwrap_or_default();
+            m.media = media::info_of(&media::Content::Msg(kind.clone()));
+        }
+        MessageType::File(f) => {
+            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
+            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+            m.text = f.caption().map(str::to_string).unwrap_or_default();
+            m.media = media::info_of(&media::Content::Msg(kind.clone()));
+        }
+        MessageType::Video(f) => {
+            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
+            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+            m.text = f.caption().map(str::to_string).unwrap_or_default();
+            m.media = media::info_of(&media::Content::Msg(kind.clone()));
+        }
+        MessageType::Audio(f) => {
+            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
+            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
+            m.text = f.caption().map(str::to_string).unwrap_or_default();
+            m.media = media::info_of(&media::Content::Msg(kind.clone()));
+        }
+        other => m.text = other.body().to_string(),
+    }
+}
+
 /// What the UI shows for one timeline event (`None`: nothing, e.g. most state events).
 fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
     let me = who.id;
@@ -1724,46 +1820,7 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
             match &ml.kind {
                 MsgLikeKind::Message(msg) => {
                     m.edited = msg.is_edited();
-                    match msg.msgtype() {
-                        MessageType::Text(t) => {
-                            m.text = t.body.clone();
-                            m.link = preview_link(&t.body).unwrap_or_default();
-                        }
-                        MessageType::Emote(t) => {
-                            m.kind = MsgKind::Emote;
-                            m.text = t.body.clone();
-                        }
-                        MessageType::Notice(t) => {
-                            m.kind = MsgKind::Notice;
-                            m.text = t.body.clone();
-                            m.link = preview_link(&t.body).unwrap_or_default();
-                        }
-                        MessageType::Image(i) => {
-                            m.file_name = i.filename.clone().unwrap_or_else(|| i.body.clone());
-                            m.file_size = size_text(i.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
-                            m.text = i.caption().map(str::to_string).unwrap_or_default();
-                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
-                        }
-                        MessageType::File(f) => {
-                            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
-                            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
-                            m.text = f.caption().map(str::to_string).unwrap_or_default();
-                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
-                        }
-                        MessageType::Video(f) => {
-                            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
-                            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
-                            m.text = f.caption().map(str::to_string).unwrap_or_default();
-                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
-                        }
-                        MessageType::Audio(f) => {
-                            m.file_name = f.filename.clone().unwrap_or_else(|| f.body.clone());
-                            m.file_size = size_text(f.info.as_ref().and_then(|x| x.size).map(u64::from).unwrap_or(0));
-                            m.text = f.caption().map(str::to_string).unwrap_or_default();
-                            m.media = media::info_of(&media::Content::Msg(msg.msgtype().clone()));
-                        }
-                        other => m.text = other.body().to_string(),
-                    }
+                    fill_from(&mut m, msg.msgtype());
                     // the message names you (its mentions, or your ID in the text): the SDK's own
                     // highlight is lost on a message decrypted after it came in, so it is
                     // worked out here too

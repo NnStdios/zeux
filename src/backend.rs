@@ -53,6 +53,10 @@ struct Net {
     /// A message to go to once older history brings it in (a pinned one): its id and how many
     /// pages were asked for.
     jump: Option<(String, u32)>,
+    /// The open chat shows older messages (`AccountCommand::OpenAt`), not its latest ones.
+    at_old: bool,
+    /// The search in the open chat: its number, what it asks for, and where it goes on from.
+    search: (u32, core::search::Search, String),
     reply_event: Option<String>,
     /// The account shown in the account dialog.
     dialog: Option<String>,
@@ -1081,6 +1085,8 @@ pub fn start(app: &mut App) {
             open: None,
             older_asked: None,
             jump: None,
+            at_old: false,
+            search: Default::default(),
             reply_event: None,
             dialog: None,
             real: false,
@@ -1340,6 +1346,33 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     fill_pictures(&mut rows);
                     s.set_pins(model(rows));
                     s.set_pins_loading(loading);
+                }
+            }
+            Event::Found { account, room, id, messages, note, more, done } => {
+                let s = st(ui);
+                let wanted = with_net(|n| n.search.0 == id).unwrap_or(false);
+                if !wanted || !s.get_show_pins() || !open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                    continue;
+                }
+                let mut rows = with_net(|n| {
+                    n.search.2 = more.clone();
+                    to_messages(&account, &messages, &mut n.pics)
+                })
+                .unwrap_or_default();
+                for (r, m) in rows.iter_mut().zip(&messages) {
+                    r.time = format!("{} at {}", core::time::day_label(m.ts_ms), core::time::clock(m.ts_ms)).into();
+                }
+                app.fill_images(&mut rows);
+                fill_pictures(&mut rows);
+                let rows: Vec<Message> = s.get_pins().iter().chain(rows).collect();
+                s.set_pins(model(rows));
+                s.set_pins_loading(!done);
+                s.set_found_note(note.into());
+                s.set_found_more(!more.is_empty());
+            }
+            Event::AtLatest { account, room } => {
+                if with_net(|n| n.at_old).unwrap_or(false) && open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                    back_to_latest(app, ui);
                 }
             }
             Event::Watched { account, messages, .. } => {
@@ -3274,7 +3307,13 @@ pub fn open_members(app: &App) -> Option<Vec<Member>> {
 /// The chat `key` is on screen now: the account of the one before, if another, hears that
 /// its room isn't (its new messages stay unread). Same account: its `Open` replaces the room.
 fn set_open(key: &(String, String)) {
-    let old = with_net(|n| n.open.replace(key.clone())).flatten();
+    // (a chat opens at its latest messages, also one left at older ones)
+    let old = with_net(|n| {
+        n.at_old = false;
+        n.open.replace(key.clone())
+    })
+    .flatten();
+    st(&crate::ui()).set_viewing_old(false);
     // what the title bar's island showed for it is seen
     crate::notify::seen(&crate::ui(), &key.0, &key.1);
     if let Some(old) = old.filter(|o| o.0 != key.0) {
@@ -3306,6 +3345,10 @@ pub fn screen_changed(app: &App, ui: &AppWindow) {
 /// it; back in front, what came meanwhile is read (an `Open` of the same room).
 pub fn focus_changed(focused: bool) {
     let Some(Some(key)) = with_net(|n| n.open.clone()) else { return };
+    // older messages are on screen: they stay, and nothing is read by looking at them
+    if with_net(|n| n.at_old).unwrap_or(false) {
+        return;
+    }
     if focused {
         account_cmd(&key.0, AccountCommand::Open { room: key.1 });
     } else {
@@ -3353,6 +3396,18 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     })
     .unwrap_or_default();
     let key = (account.to_string(), room.to_string());
+    // older messages (a pin's, a search result's): on screen only, the chat's latest are kept
+    if with_net(|n| n.at_old).unwrap_or(false) && open_key(app).as_ref() == Some(&key) {
+        // (its latest again, sent before the older ones got here: not what was asked for)
+        let wanted = with_net(|n| n.jump.clone()).flatten();
+        if wanted.is_none_or(|(id, _)| infos.iter().any(|m| m.id == id)) {
+            st(ui).set_loading(false);
+            show_messages(app, ui, msgs);
+            ask_pictures(ui, account, room, infos);
+            ask_previews(account, infos);
+        }
+        return;
+    }
     let kept = light(&msgs);
     let newest = infos.iter().filter(|m| m.kind != MsgKind::System).map(|m| m.ts_ms).max().unwrap_or(0);
     with_net(|n| {
@@ -3744,6 +3799,8 @@ pub fn typing(app: &mut App, ui: &AppWindow) {
 /// (nothing to show locally: the echo comes back).
 pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     let Some((account, room)) = open_key(app) else { return false };
+    // what's sent goes under the latest messages: show those
+    back_to_latest(app, ui);
     // sent: no longer typing
     if TYPING.with(|t| t.borrow_mut().take()).is_some() {
         account_cmd(&account, AccountCommand::Typing { room: room.clone(), typing: false });
@@ -3919,6 +3976,7 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     }
     s.set_pins_x(x);
     s.set_pins_y(y);
+    s.set_pins_found(false);
     let Some((account, room)) = open_key(app) else {
         // the demo: the chat's own pinned rows, the latest first
         let rows: Vec<Message> = app.messages.iter().filter(|m| m.pinned).collect();
@@ -3935,6 +3993,106 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     s.set_pins_loading(true);
     s.set_show_pins(true);
     account_cmd(&account, AccountCommand::Pins { room });
+}
+
+/// Searches the whole open chat for what its search box says, the results in the panel whose
+/// right edge is at x (`more`: on from where the last stretch stopped). Only Matrix chats can
+/// be looked through past what's loaded; elsewhere it's the loaded messages.
+pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
+    let s = st(ui);
+    let query = match core::search::Search::parse(&s.get_chat_search()) {
+        Ok(q) if q.is_empty() => return,
+        Ok(q) => q,
+        Err(why) => return toast(ui, &why),
+    };
+    let key = open_key(app).filter(|k| chat_protocol(app) == "matrix" && core::split_thread(&k.1).1.is_none());
+    if let (true, Some((account, room))) = (more, key.clone()) {
+        // the same search, whatever the box says by now
+        let Some((id, query, from)) = with_net(|n| n.search.clone()).filter(|q| !q.2.is_empty()) else { return };
+        s.set_pins_loading(true);
+        s.set_found_more(false);
+        return account_cmd(&account, AccountCommand::Search { room, query, id, from });
+    }
+    s.set_pins_x(x);
+    s.set_pins_y(y);
+    s.set_pins_found(true);
+    s.set_found_more(false);
+    s.set_found_note("".into());
+    s.set_pins(model(Vec::new()));
+    s.set_show_pins(true);
+    let Some((account, room)) = key else {
+        let rows: Vec<Message> = app.messages.iter().filter(|m| !m.system && query.finds(looked(m))).collect();
+        s.set_pins(model(rows.into_iter().rev().collect()));
+        s.set_pins_loading(false);
+        s.set_found_note("Only the messages loaded here were searched".into());
+        return;
+    };
+    s.set_pins_loading(true);
+    let id = with_net(|n| {
+        n.search = (n.search.0.wrapping_add(1), query.clone(), String::new());
+        n.search.0
+    });
+    account_cmd(&account, AccountCommand::Search { room, query, id: id.unwrap_or(0), from: String::new() });
+}
+
+/// A message on screen as a search sees it (when it was sent isn't kept in it).
+pub fn looked(m: &Message) -> core::search::Looked<'_> {
+    use core::MediaKind as K;
+    core::search::Looked {
+        sender: &m.author,
+        text: &m.text,
+        file_name: &m.file_name,
+        media: match m.media_kind.as_str() {
+            "image" => Some(K::Image),
+            "sticker" => Some(K::Sticker),
+            "video" => Some(K::Video),
+            "audio" => Some(K::Audio),
+            "file" => Some(K::File),
+            _ => None,
+        },
+        mentions_me: m.mentions_me,
+        own: m.own,
+        ..Default::default()
+    }
+}
+
+/// The panel closed: a search still going on has nobody to show to.
+pub fn found_closed(app: &App) {
+    if let Some((account, _)) = open_key(app) {
+        with_net(|n| n.search.0 = n.search.0.wrapping_add(1));
+        account_cmd(&account, AccountCommand::StopSearch);
+    }
+}
+
+/// From older messages back to the chat's latest ones.
+pub fn back_to_latest(app: &mut App, ui: &AppWindow) {
+    if !with_net(|n| std::mem::take(&mut n.at_old)).unwrap_or(false) {
+        return;
+    }
+    let s = st(ui);
+    s.set_viewing_old(false);
+    s.set_history_start(false);
+    let Some(key) = open_key(app) else { return };
+    let kept = with_net(|n| {
+        n.jump = None;
+        n.older_asked = None;
+        n.msgs.get(&key).cloned().map(|mut v| {
+            refill(&mut v, &n.pics);
+            v
+        })
+    });
+    crate::at_bottom(|| set_messages(app, ui, kept.flatten().unwrap_or_default()));
+    account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+}
+
+/// Older messages shown, scrolled near their end: the ones after them.
+pub fn load_newer(app: &App) {
+    let Some((account, room)) = open_key(app) else { return };
+    let busy = with_net(|n| !n.at_old || n.older_asked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3))).unwrap_or(true);
+    if !busy {
+        with_net(|n| n.older_asked = Some(std::time::Instant::now()));
+        account_cmd(&account, AccountCommand::LoadNewer { room });
+    }
 }
 
 /// Ask the open room's account for its threads (`false`: no room is open).
@@ -3956,6 +4114,17 @@ pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
         return;
     }
     with_net(|n| n.jump = Some((p.id.to_string(), 0)));
+    // Matrix: straight to it, however old it is, the messages around it in the chat's place
+    if let Some((account, room)) = open_key(app).filter(|k| chat_protocol(app) == "matrix" && core::split_thread(&k.1).1.is_none()) {
+        with_net(|n| {
+            n.at_old = true;
+            n.older_asked = None;
+        });
+        s.set_viewing_old(true);
+        s.set_history_start(false);
+        account_cmd(&account, AccountCommand::OpenAt { room, event: p.id.to_string() });
+        return;
+    }
     jump_on(app, ui);
 }
 
@@ -3977,8 +4146,12 @@ pub fn pin_remove(app: &mut App, ui: &AppWindow, i: usize) {
 }
 
 /// Another chat opened: stop looking for a message in the last one.
-pub fn forget_jump() {
-    with_net(|n| n.jump = None);
+pub fn forget_jump(ui: &AppWindow) {
+    with_net(|n| {
+        n.jump = None;
+        n.at_old = false;
+    });
+    st(ui).set_viewing_old(false);
 }
 
 /// A message to go to (`Net::jump`): select it if it's in the chat now, else ask for older
@@ -3990,6 +4163,10 @@ fn jump_on(app: &mut App, ui: &AppWindow) {
         with_net(|n| n.jump = None);
         s.set_jump_msg(i as i32);
         s.set_jump_tick(s.get_jump_tick() + 1);
+        return;
+    }
+    // (the messages around it are on their way)
+    if with_net(|n| n.at_old).unwrap_or(false) {
         return;
     }
     // Discord: a few pages only, not a run of history requests the client never makes (it

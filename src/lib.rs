@@ -10,7 +10,7 @@ mod drafts;
 mod easing;
 mod emoji;
 mod features;
-mod fold;
+use zeux_core::fold;
 mod fontchain;
 mod forward;
 mod fonts;
@@ -802,7 +802,7 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     end_edit(app, ui);
     // nor do the pinned messages, or a message being looked for
     s.set_show_pins(false);
-    backend::forget_jump();
+    backend::forget_jump(ui);
     // the place in the chat being left, and the one in the chat coming (0: its bottom)
     let left = s.get_chat_from_bottom();
     PLACES.with(|p| {
@@ -916,13 +916,18 @@ fn open_room(account: &str, room: &str) {
     })
 }
 
+/// What `f` puts on screen shows its newest messages, not where the chat was left.
+fn at_bottom(f: impl FnOnce()) {
+    BOTTOM_NEXT.set(true);
+    f();
+    BOTTOM_NEXT.set(false);
+}
+
 /// The account's chat `room` opens, at its newest messages. `false`: it isn't there.
 pub(crate) fn open_chat_of(app: &mut App, ui: &AppWindow, account: &str, room: &str) -> bool {
     let Some(t) = backend::target_of(app, account, room).filter(|_| backend::is_real(app)) else { return false };
     // at its newest messages (the one clicked), not where it was left
-    BOTTOM_NEXT.set(true);
-    open_target(app, ui, t);
-    BOTTOM_NEXT.set(false);
+    at_bottom(|| open_target(app, ui, t));
     true
 }
 
@@ -2495,6 +2500,10 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_forward_search(|q| with_app(|_, ui| forward::search(ui, &q)));
     s.on_forward_toggle(|i| with_app(|_, ui| forward::toggle(ui, i.max(0) as usize)));
     s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
+    s.on_search_all(|x, y, more| with_app(|app, ui| backend::search_all(app, ui, x, y, more)));
+    s.on_found_closed(|| with_app(|app, _| backend::found_closed(app)));
+    s.on_back_to_latest(|| with_app(backend::back_to_latest));
+    s.on_load_newer(|| with_app(|app, _| backend::load_newer(app)));
     s.on_pin_jump(|i| with_app(|app, ui| backend::pin_jump(app, ui, i.max(0) as usize)));
     s.on_pin_remove(|i| with_app(|app, ui| backend::pin_remove(app, ui, i.max(0) as usize)));
     s.on_edit_step(|d| with_app(|app, ui| edit_step(app, ui, d)));

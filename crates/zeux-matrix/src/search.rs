@@ -1,0 +1,242 @@
+//! Searching a room's whole history. The server looks (`/search`) where it can: for words, in a
+//! room that isn't encrypted. Anything else is looked through here, reading the history back
+//! page by page (decrypting what there are keys for), a stretch at a time.
+
+use crate::{fill_from, media, strip_reply_fallback};
+use matrix_sdk::Room;
+use matrix_sdk::room::MessagesOptions;
+use matrix_sdk::ruma::api::client::room::get_event_by_timestamp::v1::Request as AtRequest;
+use matrix_sdk::ruma::api::client::search::search_events::v3::{Categories, Criteria, OrderBy, Request, SearchKeys};
+use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedUserId, UInt, UserId};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use zeux_core::search::Search;
+use zeux_core::*;
+
+/// How much one stretch reads: pages of 100 messages here, or of the server's results.
+const PAGES: usize = 40;
+const SERVER_PAGES: usize = 3;
+/// It stops sooner once it has found this many.
+const ENOUGH: usize = 60;
+
+pub struct Searching {
+    pub room: Room,
+    /// The room as the UI calls it.
+    pub key: String,
+    pub query: Search,
+    pub id: u32,
+    pub me: OwnedUserId,
+    pub events: Events,
+    pub account: String,
+}
+
+/// Where the next stretch starts: the server's results or the history, by its first letter.
+const SERVER: char = 's';
+const HISTORY: char = 'h';
+
+impl Searching {
+    pub async fn run(self, from: String) {
+        let encrypted = self.room.latest_encryption_state().await.map(|e| e.is_encrypted()).unwrap_or(true);
+        let server = if from.is_empty() { !encrypted && !self.query.words.is_empty() } else { from.starts_with(SERVER) };
+        let token = from.get(1..).filter(|t| !t.is_empty()).map(str::to_string);
+        // a server that doesn't search (or not now) leaves it to us
+        if server && (self.ask_server(token.clone()).await || !from.is_empty()) {
+            return;
+        }
+        self.read_back(token).await;
+    }
+
+    fn found(&self, messages: Vec<MessageInfo>, note: String, more: String, done: bool) {
+        self.events.send(Event::Found { account: self.account.clone(), room: self.key.clone(), id: self.id, messages, note, more, done });
+    }
+
+    /// False: the server couldn't, and nothing was sent.
+    async fn ask_server(&self, mut token: Option<String>) -> bool {
+        let mut names = HashMap::new();
+        let mut seen = HashSet::new();
+        for page in 0..SERVER_PAGES {
+            let mut c = Criteria::new(self.query.words.join(" "));
+            c.keys = Some(vec![SearchKeys::ContentBody]);
+            c.order_by = Some(OrderBy::Recent);
+            c.filter.rooms = Some(vec![self.room.room_id().to_owned()]);
+            c.event_context.before_limit = UInt::from(0u32);
+            c.event_context.after_limit = UInt::from(0u32);
+            let mut categories = Categories::new();
+            categories.room_events = Some(c);
+            let mut r = Request::new(categories);
+            r.next_batch = token.take();
+            let Ok(res) = self.room.client().send(r).await else {
+                if page == 0 {
+                    return false;
+                }
+                self.found(vec![], "The server stopped answering".into(), String::new(), true);
+                return true;
+            };
+            let res = res.search_categories.room_events;
+            let mut rows = Vec::new();
+            let mut last = u64::MAX;
+            for raw in res.results.iter().filter_map(|x| x.result.as_ref()) {
+                let Some(mut m) = row(raw.json().get(), &self.me) else { continue };
+                last = last.min(m.ts_ms);
+                if seen.insert(m.id.clone()) {
+                    self.name(&mut m, &mut names).await;
+                    if self.query.allows((&m).into()) {
+                        rows.push(m);
+                    }
+                }
+            }
+            token = res.next_batch.filter(|_| last >= self.query.since_ms);
+            let end = page + 1 == SERVER_PAGES || token.is_none();
+            let more = token.as_ref().filter(|_| end).map(|t| format!("{SERVER}{t}")).unwrap_or_default();
+            self.found(rows, String::new(), more, end);
+            if end {
+                break;
+            }
+        }
+        true
+    }
+
+    /// Reads the history back from `token` (None: the latest, or where the query's days end).
+    async fn read_back(&self, mut token: Option<String>) {
+        if token.is_none() && self.query.until_ms > 0 {
+            token = self.token_at(self.query.until_ms).await;
+        }
+        let mut names = HashMap::new();
+        // (an edit comes before what it edits, reading back: that's what the message says now)
+        let mut seen = HashSet::new();
+        let (mut hits, mut locked) = (0, 0);
+        for page in 1..=PAGES {
+            let mut o = MessagesOptions::backward();
+            o.from = token.clone();
+            o.limit = UInt::from(100u32);
+            let res = match self.room.messages(o).await {
+                Ok(r) => r,
+                Err(e) => {
+                    let more = token.map(|t| format!("{HISTORY}{t}")).unwrap_or_default();
+                    self.found(vec![], format!("Stopped: {}", crate::short_err(&e.to_string())), more, true);
+                    return;
+                }
+            };
+            let mut rows = Vec::new();
+            let mut last = 0;
+            for e in &res.chunk {
+                let Some(mut m) = row(e.raw().json().get(), &self.me) else { continue };
+                last = m.ts_ms;
+                locked += usize::from(m.kind == MsgKind::Undecryptable);
+                if seen.insert(m.id.clone()) {
+                    self.name(&mut m, &mut names).await;
+                    if self.query.finds((&m).into()) {
+                        rows.push(m);
+                    }
+                }
+            }
+            hits += rows.len();
+            // (a page with no messages in it still says there are older ones by its token)
+            token = res.end.filter(|_| last == 0 || last >= self.query.since_ms);
+            let end = token.is_none() || page == PAGES || hits >= ENOUGH;
+            let mut note = if token.is_none() { String::new() } else if last > 0 { format!("Looked back to {}", time::day_label(last)) } else { "Looking…".into() };
+            if locked > 0 {
+                let l = format!("{locked} couldn't be decrypted");
+                note = if note.is_empty() { l } else { format!("{note} · {l}") };
+            }
+            let more = token.as_ref().filter(|_| end).map(|t| format!("{HISTORY}{t}")).unwrap_or_default();
+            self.found(rows, note, more, end);
+            if end {
+                return;
+            }
+        }
+    }
+
+    /// The place in the history just after the last message before this moment.
+    async fn token_at(&self, ts_ms: u64) -> Option<String> {
+        let ts = MilliSecondsSinceUnixEpoch(UInt::new(ts_ms)?);
+        let event = self.room.client().send(AtRequest::until(self.room.room_id().to_owned(), ts)).await.ok()?.event_id;
+        self.room.event_with_context(&event, true, UInt::from(1u32), None).await.ok()?.next_batch_token
+    }
+
+    /// The sender's name and picture in the room.
+    async fn name(&self, m: &mut MessageInfo, names: &mut HashMap<String, (String, String)>) {
+        if !names.contains_key(&m.sender_id) {
+            let who = match <&UserId>::try_from(m.sender_id.as_str()) {
+                Ok(id) => self.room.get_member_no_sync(id).await.ok().flatten(),
+                Err(_) => None,
+            };
+            let who = who.map(|w| (w.name().to_string(), w.avatar_url().map(|u| u.to_string()).unwrap_or_default()));
+            names.insert(m.sender_id.clone(), who.unwrap_or_else(|| (m.sender.clone(), String::new())));
+        }
+        (m.sender, m.sender_avatar) = names[&m.sender_id].clone();
+    }
+}
+
+/// An event of the history as a message; None for anything that isn't one. An edit is the
+/// message it edits, as it says it now.
+fn row(json: &str, me: &UserId) -> Option<MessageInfo> {
+    #[derive(Deserialize)]
+    struct Ev {
+        #[serde(rename = "type")]
+        kind: String,
+        event_id: String,
+        sender: OwnedUserId,
+        origin_server_ts: u64,
+        content: serde_json::Value,
+    }
+    let e: Ev = serde_json::from_str(json).ok()?;
+    let mut m = MessageInfo {
+        id: e.event_id,
+        sender: e.sender.localpart().to_string(),
+        sender_id: e.sender.to_string(),
+        ts_ms: e.origin_server_ts,
+        own: e.sender == me,
+        ..Default::default()
+    };
+    match e.kind.as_str() {
+        "m.room.message" => {
+            let relates = e.content.get("m.relates_to");
+            let content = if relates.and_then(|r| r.get("rel_type")).and_then(|t| t.as_str()) == Some("m.replace") {
+                m.id = relates?.get("event_id")?.as_str()?.to_string();
+                m.edited = true;
+                e.content.get("m.new_content")?.clone()
+            } else {
+                e.content
+            };
+            let c: RoomMessageEventContent = serde_json::from_value(content).ok()?;
+            m.mentions_me = c.mentions.as_ref().is_some_and(|x| x.room || x.user_ids.contains(me));
+            fill_from(&mut m, &c.msgtype);
+            m.text = strip_reply_fallback(&m.text).to_string();
+        }
+        "m.sticker" => {
+            let c = serde_json::from_value(e.content).ok()?;
+            m.media = media::info_of(&media::Content::Sticker(c));
+        }
+        "m.room.encrypted" => m.kind = MsgKind::Undecryptable,
+        _ => return None,
+    }
+    Some(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows() {
+        let me = matrix_sdk::ruma::user_id!("@me:x.org");
+        let ev = |kind: &str, content: serde_json::Value| {
+            row(&serde_json::json!({"type": kind, "event_id": "$1", "sender": "@ana:x.org", "origin_server_ts": 5, "content": content}).to_string(), me)
+        };
+        let m = ev("m.room.message", serde_json::json!({"msgtype": "m.text", "body": "> <@me:x.org> old\n\nnew", "m.mentions": {"user_ids": ["@me:x.org"]}})).unwrap();
+        assert_eq!((m.id.as_str(), m.sender.as_str(), m.text.as_str(), m.mentions_me, m.own, m.ts_ms), ("$1", "ana", "new", true, false, 5));
+        let m = ev(
+            "m.room.message",
+            serde_json::json!({"msgtype": "m.text", "body": "* now", "m.new_content": {"msgtype": "m.text", "body": "now"}, "m.relates_to": {"rel_type": "m.replace", "event_id": "$0"}}),
+        )
+        .unwrap();
+        assert_eq!((m.id.as_str(), m.text.as_str(), m.edited), ("$0", "now", true));
+        let m = ev("m.room.message", serde_json::json!({"msgtype": "m.file", "body": "plan.pdf", "url": "mxc://x/y"})).unwrap();
+        assert_eq!((m.file_name.as_str(), m.media.map(|x| x.kind)), ("plan.pdf", Some(MediaKind::File)));
+        assert_eq!(ev("m.room.encrypted", serde_json::json!({})).unwrap().kind, MsgKind::Undecryptable);
+        // deleted, or no message at all
+        assert!(ev("m.room.message", serde_json::json!({})).is_none() && ev("m.reaction", serde_json::json!({})).is_none());
+    }
+}

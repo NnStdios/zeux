@@ -613,12 +613,17 @@ fn open_friends(app: &mut App, ui: &AppWindow) {
 /// Marks the messages that contain `q` (text, author, file, link) and selects the newest one.
 pub fn chat_search(app: &mut App, ui: &AppWindow, q: &str) {
     let q = q.trim().to_lowercase();
+    // filters (from:, has: …) as the whole chat's search reads them; days need that search
+    let filters = zeux_core::search::Search::parse(&q).ok().filter(|f| f.filtered());
     app.x.hits.clear();
     for i in 0..app.messages.row_count() {
         let Some(mut m) = app.messages.row_data(i) else { continue };
         let hit = !q.is_empty()
             && !m.system
-            && [&m.text, &m.author, &m.file_name, &m.embed_title].iter().any(|t| crate::fold::contains(t, &q) > 0);
+            && match &filters {
+                Some(f) => f.finds(crate::backend::looked(&m)),
+                None => [&m.text, &m.author, &m.file_name, &m.embed_title].iter().any(|t| crate::fold::contains(t, &q) > 0),
+            };
         if m.hit != hit {
             m.hit = hit;
             app.messages.set_row_data(i, m);

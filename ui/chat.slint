@@ -2231,7 +2231,8 @@ export component ChatPanel inherits Rectangle {
     function fit-list() {
         root.list-gap = max(0px, list.visible-height - (list.content-height - root.list-gap));
         root.fitted = list.content-height;
-        if (root.pinned) {
+        // (older messages: more that come in after them don't pull the view along)
+        if (root.pinned && !AppState.viewing-old) {
             list.content-y = min(0px, list.visible-height - list.content-height);
         } else if (root.anchored) {
             root.keep-place();
@@ -2247,6 +2248,9 @@ export component ChatPanel inherits Rectangle {
     function want-older() {
         if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -max(600px, 2 * list.visible-height)) {
             AppState.load-older();
+        }
+        if (AppState.viewing-old && !AppState.loading && AppState.messages.length > 0 && list.content-y < list.visible-height - list.content-height + 400px) {
+            AppState.load-newer();
         }
     }
     function keep-place() {
@@ -2416,6 +2420,10 @@ export component ChatPanel inherits Rectangle {
         AppState.chat-search-open = true;
         search.grab();
     }
+    // the whole chat searched for what's in the box, the results in a panel under it
+    function search-all() {
+        AppState.search-all(search.absolute-position.x + search.width, search.absolute-position.y + search.height + 8px, false);
+    }
     // when the chat notifies you: a menu under the bell
     function open-notify() {
         AppState.open-notify(bellb.absolute-position.x, bellb.absolute-position.y + bellb.height + 6px);
@@ -2567,7 +2575,7 @@ export component ChatPanel inherits Rectangle {
                     }
                     pinb := IconButton {
                         icon: Icons.pin;
-                        active: AppState.show-pins;
+                        active: AppState.show-pins && !AppState.pins-found;
                         kb: head.has-focus && AppState.head-cursor == 1;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.open-pins(); }
@@ -2591,9 +2599,17 @@ export component ChatPanel inherits Rectangle {
                         font-size: Theme.fs-xs;
                         vertical-alignment: center;
                     }
+                    if AppState.chat-search != "": Button {
+                        text: "Whole chat";
+                        kind: "secondary";
+                        height: 28px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.search-all(); }
+                    }
                     search := SearchField {
                         island: "header";
-                        min-width: 110px;
+                        // (room for a filter or two: from:ana has:file)
+                        min-width: AppState.chat-search != "" ? 170px : 110px;
                         preferred-width: search.focused || AppState.chat-search != "" ? 220px : 170px;
                         height: 30px;
                         y: (parent.height - self.height) / 2;
@@ -2611,8 +2627,13 @@ export component ChatPanel inherits Rectangle {
                             border-color: Theme.accent;
                             SelectFlash { on: true; border-radius: parent.border-radius; }
                         }
-                        // Enter: to the next match, and back to the chat (n / N for more)
+                        // Enter: to the next match, and back to the chat (n / N for more); with
+                        // nothing in what's loaded, the whole chat
                         accepted => {
+                            if (AppState.chat-search != "" && AppState.chat-search-info == "no matches") {
+                                root.search-all();
+                                return;
+                            }
                             AppState.chat-search-step(1);
                             AppState.pane = "timeline";
                             timeline.focus();
@@ -2822,6 +2843,37 @@ export component ChatPanel inherits Rectangle {
                 SkeletonRow { w1: 90px; w2: 300px; image: true; }
                 SkeletonRow { w1: 140px; w2: 520px; }
                 SkeletonRow { w1: 80px; w2: 260px; }
+            }
+            // older messages on screen: said so, with the way back
+            if AppState.viewing-old: Rectangle {
+                x: 12px;
+                y: parent.height - self.height - 8px;
+                width: parent.width - 24px;
+                height: 42px;
+                border-radius: Theme.r-md;
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.55);
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 7px;
+                    spacing: 10px;
+                    Text {
+                        text: "You're looking at older messages";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Button {
+                        text: "Back to the latest";
+                        kind: "secondary";
+                        height: 28px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.back-to-latest(); }
+                    }
+                }
             }
             if AppState.chat-unverified: Rectangle {
                 x: 12px;

@@ -17,7 +17,9 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
 pub mod emoji;
+pub mod fold;
 pub mod media;
+pub mod search;
 pub mod time;
 
 // ------------------------------------------------------------------ model
@@ -493,6 +495,12 @@ pub enum Event {
     /// A room's threads, each as its first message, the latest active first
     /// (`AccountCommand::Threads`); `loading`: more are on the way.
     Threads { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
+    /// Messages a search found (`AccountCommand::Search`, its `id`), the latest first, after
+    /// the ones already sent. `note`: how far it looked, for the user. `more`: what to pass as
+    /// `from` to look further back ("": the start of the chat was reached). `done`: it stopped.
+    Found { account: String, room: String, id: u32, messages: Vec<MessageInfo>, note: String, more: String, done: bool },
+    /// `AccountCommand::LoadNewer` came to the latest message.
+    AtLatest { account: String, room: String },
     /// Messages followed for a notification (`AccountCommand::Watch`): as they are now (their
     /// reactions), sent again as they change. Only those found.
     Watched { account: String, room: String, messages: Vec<MessageInfo> },
@@ -703,6 +711,16 @@ pub enum AccountCommand {
     /// followed by `comment` if there is one.
     Forward { room: String, event: String, to: Vec<String>, comment: String },
     LoadOlder { room: String },
+    /// Matrix: show the open room around this message, however old (`Event::Timeline`, as an
+    /// open room's always are). `Open` goes back to its latest ones.
+    OpenAt { room: String, event: String },
+    /// The room shown that way: a few newer messages.
+    LoadNewer { room: String },
+    /// Matrix: search a room's whole history (`Event::Found` with this `id`; it replaces the
+    /// search before). `from`: "" for the latest, else where one before stopped.
+    Search { room: String, query: search::Search, id: u32, from: String },
+    /// Nobody looks at the results any more.
+    StopSearch,
     /// Mumble: move into a channel.
     Join { channel: String },
     /// Matrix: a DM with `@user:server` (the existing one, else a new one), or join `#alias` / `!id`.

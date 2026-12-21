@@ -1290,14 +1290,14 @@ export component PinsPanel inherits Glass {
             spacing: 8px;
             height: 34px;
             Image {
-                source: Icons.pin;
+                source: AppState.pins-found ? Icons.search : Icons.pin;
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.text-muted;
             }
             Text {
-                text: "Pinned messages";
+                text: AppState.pins-found ? "Found in this chat" : "Pinned messages";
                 color: Theme.text;
                 font-weight: 700;
                 font-size: Theme.fs-md;
@@ -1328,20 +1328,22 @@ export component PinsPanel inherits Glass {
             HorizontalLayout {
                 alignment: center;
                 Image {
-                    source: Icons.pin;
+                    source: AppState.pins-found ? Icons.search : Icons.pin;
                     width: 30px;
                     height: 30px;
                     colorize: Theme.text-faint;
                 }
             }
             Text {
-                text: AppState.pins-loading ? "Loading the pinned messages…" : "Nothing is pinned here yet";
+                text: AppState.pins-found ? (AppState.pins-loading ? "Searching…" : "Nothing found")
+                    : AppState.pins-loading ? "Loading the pinned messages…" : "Nothing is pinned here yet";
                 color: Theme.text;
                 font-weight: 650;
                 horizontal-alignment: center;
             }
             if !AppState.pins-loading: Text {
-                text: "Right-click a message and pick Pin message to keep it here, for everyone in the chat.";
+                text: AppState.pins-found ? "Words can be mixed with from:name, has:file (link, image, video, audio), mentions:me, before:5.2.2024, after:, on:yesterday."
+                    : "Right-click a message and pick Pin message to keep it here, for everyone in the chat.";
                 color: Theme.text-faint;
                 font-size: Theme.fs-sm;
                 wrap: word-wrap;
@@ -1354,7 +1356,8 @@ export component PinsPanel inherits Glass {
             pcol := VerticalLayout {
                 spacing: 6px;
                 for p[i] in AppState.pins: card := Rectangle {
-                    property <bool> hot: ca.has-hover || ua.has-hover;
+                    property <bool> unpin-hot;
+                    property <bool> hot: ca.has-hover || self.unpin-hot;
                     border-radius: Theme.r-sm + 2px;
                     background: card.hot ? Theme.hover-strong : Theme.hover;
                     height: cl.preferred-height;
@@ -1424,7 +1427,7 @@ export component PinsPanel inherits Glass {
                             }
                         }
                     }
-                    Rectangle {
+                    if !AppState.pins-found: Rectangle {
                         opacity: card.hot ? 1 : 0;
                         x: parent.width - self.width - 6px;
                         y: 6px;
@@ -1442,6 +1445,7 @@ export component PinsPanel inherits Glass {
                         }
                         ua := TouchArea {
                             mouse-cursor: pointer;
+                            changed has-hover => { card.unpin-hot = self.has-hover; }
                             clicked => { AppState.pin-remove(i); }
                         }
                     }
@@ -1449,10 +1453,23 @@ export component PinsPanel inherits Glass {
             }
         }
         if AppState.pins.length > 0 && AppState.pins-loading: Text {
-            text: "Loading more…";
+            text: AppState.pins-found ? "Searching…" : "Loading more…";
             color: Theme.text-faint;
             font-size: Theme.fs-xs;
             horizontal-alignment: center;
+        }
+        if AppState.pins-found && AppState.found-note != "": Text {
+            text: AppState.found-note;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        if AppState.pins-found && AppState.found-more && !AppState.pins-loading: Button {
+            text: "Search further back";
+            kind: "secondary";
+            height: 30px;
+            clicked => { AppState.search-all(0px, 0px, true); }
         }
     }
 }

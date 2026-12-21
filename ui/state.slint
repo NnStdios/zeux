@@ -1167,6 +1167,22 @@ export global AppState {
     in-out property <length> pins-x;
     in-out property <length> pins-y;
     callback open-pins(length, length);
+    // the same panel with what a search of the whole chat found (chat-search; its right edge at
+    // x), how far it looked, and whether there's more history to look through
+    in-out property <bool> pins-found;
+    in-out property <string> found-note;
+    in-out property <bool> found-more;
+    callback search-all(x: length, y: length, more: bool);
+    callback found-closed();
+    changed show-pins => {
+        if (!self.show-pins && self.pins-found) {
+            self.found-closed();
+        }
+    }
+    // the chat shows older messages (around a pinned or found one), not its latest
+    in-out property <bool> viewing-old;
+    callback back-to-latest();
+    callback load-newer();
     // go to pinned message `i` in the chat; unpin it
     callback pin-jump(int);
     callback pin-remove(int);
