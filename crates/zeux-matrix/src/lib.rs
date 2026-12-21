@@ -984,7 +984,11 @@ impl Account {
                     ev.send(Event::Saved { account: id, text, path, then });
                 });
             }
-            AccountCommand::SendFile { room, path, reply_to } => {
+            what @ (AccountCommand::SendFile { .. } | AccountCommand::SendVoice { .. }) => {
+                let (room, reply_to) = match &what {
+                    AccountCommand::SendFile { room, reply_to, .. } | AccountCommand::SendVoice { room, reply_to, .. } => (room.clone(), reply_to.clone()),
+                    _ => return,
+                };
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
                 let (before, done) = self.send_turn();
@@ -995,7 +999,12 @@ impl Account {
                     }
                     let _done = done;
                     let reply = reply_to.and_then(|e| OwnedEventId::try_from(e).ok());
-                    if let Err(e) = media::send_file(&t, &path, reply).await {
+                    let sent = match what {
+                        AccountCommand::SendVoice { file, duration_ms, waveform, .. } => media::send_voice(&t, file, duration_ms, waveform, reply).await,
+                        AccountCommand::SendFile { path, .. } => media::send_file(&t, &path, reply).await,
+                        _ => Ok(()),
+                    };
+                    if let Err(e) = sent {
                         ev.send(Event::Notice { account: id, text: format!("Not sent: {}", short_err(&e)) });
                     }
                 });
@@ -2434,6 +2443,7 @@ fn preview_of(t: &MessageType) -> String {
         MessageType::Image(i) => media(i.caption(), &i.filename, &i.body),
         MessageType::File(f) => media(f.caption(), &f.filename, &f.body),
         MessageType::Video(f) => media(f.caption(), &f.filename, &f.body),
+        MessageType::Audio(f) if f.voice.is_some() => "Voice message".into(),
         MessageType::Audio(f) => media(f.caption(), &f.filename, &f.body),
         other => other.body().to_string(),
     };

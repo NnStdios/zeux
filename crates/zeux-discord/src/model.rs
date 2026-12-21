@@ -1021,7 +1021,7 @@ impl State {
                     MediaKind::File
                 };
                 let (w, h) = (a.get("width").and_then(Value::as_u64).unwrap_or(0) as u32, a.get("height").and_then(Value::as_u64).unwrap_or(0) as u32);
-                let media = MediaInfo { kind, mime, width: w, height: h, duration_ms: 0, blurhash: String::new(), has_picture: kind == MediaKind::Image };
+                let media = MediaInfo { kind, mime, width: w, height: h, duration_ms: 0, blurhash: String::new(), has_picture: kind == MediaKind::Image, ..Default::default() };
                 let attach = Attach { url: s(a, "url").unwrap_or_default(), proxy_url: s(a, "proxy_url").unwrap_or_default(), width: w, height: h };
                 (name, human_size(a.get("size").and_then(Value::as_u64).unwrap_or(0)), Some(media), Some(attach))
             }

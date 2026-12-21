@@ -1743,7 +1743,7 @@ async fn session(
                             }
                         }
                     }
-                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Watch { .. } | AccountCommand::Threads { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::OpenAt { .. } | AccountCommand::LoadNewer { .. } | AccountCommand::Search { .. } | AccountCommand::StopSearch | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::RoomSettings { .. } | AccountCommand::ChangeRoom { .. } | AccountCommand::Browse { .. } | AccountCommand::JoinRoom { .. } | AccountCommand::AnswerInvite { .. }
+                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Watch { .. } | AccountCommand::Threads { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::OpenAt { .. } | AccountCommand::LoadNewer { .. } | AccountCommand::Search { .. } | AccountCommand::StopSearch | AccountCommand::SendVoice { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::RoomSettings { .. } | AccountCommand::ChangeRoom { .. } | AccountCommand::Browse { .. } | AccountCommand::JoinRoom { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Avatar { .. }
                     | AccountCommand::SaveAvatar { .. }
                     | AccountCommand::Preview { .. }

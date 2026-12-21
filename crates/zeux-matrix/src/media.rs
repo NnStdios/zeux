@@ -40,6 +40,7 @@ pub fn info_of(c: &Content) -> Option<MediaInfo> {
                 duration_ms: 0,
                 blurhash: inf.and_then(|x| x.blurhash.clone()).unwrap_or_default(),
                 has_picture: true,
+                ..Default::default()
             })
         }
         Content::Msg(MessageType::Video(v)) => {
@@ -52,6 +53,7 @@ pub fn info_of(c: &Content) -> Option<MediaInfo> {
                 duration_ms: inf.and_then(|x| x.duration).map(|d| d.as_millis() as u64).unwrap_or(0),
                 blurhash: inf.and_then(|x| x.blurhash.clone()).unwrap_or_default(),
                 has_picture: inf.is_some_and(|x| x.thumbnail_source.is_some()),
+                ..Default::default()
             })
         }
         Content::Msg(MessageType::Audio(a)) => {
@@ -59,7 +61,9 @@ pub fn info_of(c: &Content) -> Option<MediaInfo> {
             Some(MediaInfo {
                 kind: MediaKind::Audio,
                 mime: inf.and_then(|x| x.mimetype.clone()).unwrap_or_default(),
-                duration_ms: inf.and_then(|x| x.duration).map(|d| d.as_millis() as u64).unwrap_or(0),
+                duration_ms: inf.and_then(|x| x.duration).or(a.audio.as_ref().map(|x| x.duration)).map(|d| d.as_millis() as u64).unwrap_or(0),
+                voice: a.voice.is_some(),
+                waveform: a.audio.iter().flat_map(|x| &x.waveform).map(|v| u64::from(v.get()) as f32 / 1024.0).collect(),
                 ..Default::default()
             })
         }
@@ -76,6 +80,7 @@ pub fn info_of(c: &Content) -> Option<MediaInfo> {
             duration_ms: 0,
             blurhash: s.info.blurhash.clone().unwrap_or_default(),
             has_picture: true,
+            ..Default::default()
         }),
         _ => None,
     }
@@ -503,6 +508,20 @@ pub async fn send_file(t: &Timeline, path: &str, reply_to: Option<OwnedEventId>)
     t.send_attachment(AttachmentSource::Data { bytes, filename: name }, mime, config).use_send_queue().await.map_err(|e| e.to_string())
 }
 
+/// Sends a recorded voice message (MSC3245: `m.audio` marked as one, with its waveform), the same
+/// way as a file.
+pub async fn send_voice(t: &Timeline, file: Vec<u8>, duration_ms: u64, waveform: Vec<f32>, reply_to: Option<OwnedEventId>) -> Result<(), String> {
+    let info = AttachmentInfo::Voice(BaseAudioInfo {
+        duration: Some(std::time::Duration::from_millis(duration_ms)),
+        size: UInt::try_from(file.len() as u64).ok(),
+        waveform: Some(waveform),
+    });
+    let config = AttachmentConfig { info: Some(info), in_reply_to: reply_to, ..Default::default() };
+    let mime: mime::Mime = "audio/ogg".parse().map_err(|_| "not a type".to_string())?;
+    let source = AttachmentSource::Data { bytes: file, filename: "Voice message.ogg".into() };
+    t.send_attachment(source, mime, config).use_send_queue().await.map_err(|e| e.to_string())
+}
+
 /// The homeserver's preview of a web page (Open Graph), with its picture.
 pub async fn link_preview(client: &Client, url: &str) -> Result<Option<zeux_core::LinkPreview>, String> {
     use matrix_sdk::ruma::api::client::authenticated_media::get_media_preview;
@@ -535,6 +554,24 @@ pub async fn link_preview(client: &Client, url: &str) -> Result<Option<zeux_core
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_messages_are_read() {
+        let read = |v: serde_json::Value| info_of(&Content::Msg(serde_json::from_value::<MessageType>(v).unwrap())).unwrap();
+        // as Element sends one
+        let m = read(serde_json::json!({
+            "msgtype": "m.audio", "body": "Voice message.ogg", "url": "mxc://x.y/z",
+            "info": { "duration": 2500, "mimetype": "audio/ogg", "size": 9000 },
+            "org.matrix.msc1767.audio": { "duration": 2500, "waveform": [0, 512, 1024, 4000] },
+            "org.matrix.msc3245.voice": {}
+        }));
+        assert!(m.voice && m.kind == MediaKind::Audio);
+        assert_eq!(m.duration_ms, 2500);
+        assert_eq!(m.waveform, vec![0.0, 0.5, 1.0, 1.0]);
+        // a song isn't one
+        let m = read(serde_json::json!({ "msgtype": "m.audio", "body": "song.mp3", "url": "mxc://x.y/z" }));
+        assert!(!m.voice && m.waveform.is_empty());
+    }
 
     #[test]
     fn prepares_files() {

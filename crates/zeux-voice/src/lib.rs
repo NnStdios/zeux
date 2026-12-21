@@ -18,8 +18,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod agc;
+mod clip;
+mod ogg;
 mod opus;
 use agc::Agc;
+pub use clip::{Clip, Playing, Recorder, bars};
 pub use opus::{Decoder, Encoder};
 
 /// The microphone level of the running engine (dBFS × −100), `u32::MAX` when none runs.
@@ -89,7 +92,7 @@ pub fn play_cue(cue: Cue, output: Option<String>) {
         q.extend(cue_samples(cue, rate));
         return;
     }
-    let _ = std::thread::Builder::new().name("zeux-cue".into()).spawn(move || devices::play(cue, output));
+    let _ = std::thread::Builder::new().name("zeux-cue".into()).spawn(move || devices::play(|rate| cue_samples(cue, rate), output, &AtomicBool::new(false)));
 }
 
 /// Opus works at 48 kHz; Mumble counts in 10 ms frames.
@@ -529,13 +532,14 @@ mod devices {
         .map_err(|e| format!("speakers: {e}"))
     }
 
-    /// A cue on its own: opens the speakers for as long as it lasts.
-    pub fn play(cue: Cue, output: Option<String>) {
+    /// Samples (made for the device's rate) on their own: opens the speakers for as long as they
+    /// last, or until `stop`.
+    pub fn play(make: impl FnOnce(u32) -> Vec<f32>, output: Option<String>, stop: &AtomicBool) {
         let host = cpal::default_host();
         let Some(dev) = find(&host, &output, false) else { return };
         let Ok(cfg) = dev.default_output_config() else { return };
         let rate = cfg.sample_rate().0;
-        let samples = cue_samples(cue, rate);
+        let samples = make(rate);
         let secs = samples.len() as f32 / rate as f32;
         let q = Arc::new(Mutex::new(VecDeque::from(samples)));
         let sc: cpal::StreamConfig = cfg.config();
@@ -548,7 +552,10 @@ mod devices {
         };
         let Ok(stream) = stream else { return };
         if stream.play().is_ok() {
-            std::thread::sleep(Duration::from_secs_f32(secs + 0.15));
+            let end = Instant::now() + Duration::from_secs_f32(secs + 0.15);
+            while Instant::now() < end && !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(20).min(end.saturating_duration_since(Instant::now())));
+            }
         }
     }
 
@@ -568,25 +575,48 @@ mod devices {
         )
     }
 
+    /// The microphone, not started yet, and its rate.
+    fn open_input(host: &cpal::Host, name: &Option<String>, tx: &std::sync::mpsc::Sender<Vec<f32>>) -> Result<(cpal::Stream, u32), String> {
+        let dev = find(host, name, true).ok_or("no microphone")?;
+        let cfg = dev.default_input_config().map_err(|e| format!("microphone: {e}"))?;
+        let c: cpal::StreamConfig = cfg.config();
+        let stream = match cfg.sample_format() {
+            cpal::SampleFormat::F32 => input_stream::<f32>(&dev, &c, tx.clone()),
+            cpal::SampleFormat::I16 => input_stream::<i16>(&dev, &c, tx.clone()),
+            cpal::SampleFormat::U16 => input_stream::<u16>(&dev, &c, tx.clone()),
+            cpal::SampleFormat::I32 => input_stream::<i32>(&dev, &c, tx.clone()),
+            f => Err(format!("microphone: {f} samples aren't supported")),
+        }?;
+        Ok((stream, cfg.sample_rate().0))
+    }
+
+    /// Only the microphone, into `tx` until `stop`.
+    pub fn record(input: Option<String>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>, stop: &AtomicBool) {
+        let host = cpal::default_host();
+        let opened = open_input(&host, &input, &tx).and_then(|(s, rate)| s.play().map(|_| (s, rate)).map_err(|e| format!("microphone: {e}")));
+        match opened {
+            Ok((stream, rate)) => {
+                let _ = ready.send(Ok(rate));
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                drop(stream);
+            }
+            Err(e) => {
+                let _ = ready.send(Err(e));
+            }
+        }
+    }
+
     pub fn run(shared: Arc<Shared>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
         let host = cpal::default_host();
         let settings = shared.settings.lock().unwrap().clone();
         let open = || -> Result<(cpal::Stream, cpal::Stream, u32), String> {
-            let idev = find(&host, &settings.input, true).ok_or("no microphone")?;
+            let (istream, in_rate) = open_input(&host, &settings.input, &tx)?;
             let odev = find(&host, &settings.output, false).ok_or("no speakers or headphones")?;
-            let icfg = idev.default_input_config().map_err(|e| format!("microphone: {e}"))?;
             let ocfg = odev.default_output_config().map_err(|e| format!("speakers: {e}"))?;
-            let in_rate = icfg.sample_rate().0;
             shared.out_rate.store(ocfg.sample_rate().0, Ordering::Relaxed);
-            let ic: cpal::StreamConfig = icfg.config();
             let oc: cpal::StreamConfig = ocfg.config();
-            let istream = match icfg.sample_format() {
-                cpal::SampleFormat::F32 => input_stream::<f32>(&idev, &ic, tx.clone()),
-                cpal::SampleFormat::I16 => input_stream::<i16>(&idev, &ic, tx.clone()),
-                cpal::SampleFormat::U16 => input_stream::<u16>(&idev, &ic, tx.clone()),
-                cpal::SampleFormat::I32 => input_stream::<i32>(&idev, &ic, tx.clone()),
-                f => Err(format!("microphone: {f} samples aren't supported")),
-            }?;
             let ostream = match ocfg.sample_format() {
                 cpal::SampleFormat::F32 => output_stream::<f32>(&odev, &oc, shared.clone()),
                 cpal::SampleFormat::I16 => output_stream::<i16>(&odev, &oc, shared.clone()),
@@ -738,19 +768,40 @@ mod devices {
         (pactl("sources"), pactl("sinks"))
     }
 
-    /// A cue on its own: a playback stream for as long as it lasts.
-    pub fn play(cue: Cue, output: Option<String>) {
+    /// Samples on their own: a playback stream for as long as they last, or until `stop`.
+    pub fn play(make: impl FnOnce(u32) -> Vec<f32>, output: Option<String>, stop: &AtomicBool) {
         let Ok(lib) = load() else { return };
         let Ok(out) = lib.open(PLAYBACK, &output, "speakers") else { return };
-        let mut s = cue_samples(cue, RATE);
+        let mut s = make(RATE);
         // silence after it, so the end is played before the stream closes
         s.extend(std::iter::repeat_n(0.0, RATE as usize / 5));
         for c in s.chunks(CHUNK) {
-            if !out.write(c) {
+            if stop.load(Ordering::Relaxed) || !out.write(c) {
                 return;
             }
         }
         std::thread::sleep(Duration::from_millis(80));
+    }
+
+    /// Only the microphone, into `tx` until `stop`.
+    pub fn record(input: Option<String>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>, stop: &AtomicBool) {
+        let lib = match load() {
+            Ok(l) => l,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        let mic = match lib.open(RECORD, &input, "microphone") {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = ready.send(Err(e));
+                return;
+            }
+        };
+        let _ = ready.send(Ok(RATE));
+        let mut buf = vec![0f32; CHUNK];
+        while !stop.load(Ordering::Relaxed) && mic.read(&mut buf) && tx.send(buf.clone()).is_ok() {}
     }
 
     pub fn run(shared: Arc<Shared>, tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>) {

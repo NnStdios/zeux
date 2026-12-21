@@ -689,6 +689,32 @@ export component Toggle inherits Rectangle {
 
 // Slider: value 0..1. The knob keeps where you grabbed it (no jump), and a click elsewhere puts
 // its middle under the pointer.
+// How loud a recording is over its length; what's up to `at` (0 to 1) in the accent color.
+export component Waveform inherits Rectangle {
+    in property <[float]> bars;
+    in property <float> at;
+    in property <bool> enabled: true;
+    in property <color> rest: Theme.text-faint;
+    // a click, how far along
+    callback seek(float);
+    property <length> step: root.width / max(1, root.bars.length);
+    min-width: 80px;
+    height: 28px;
+    for b[i] in root.bars: Rectangle {
+        x: i * root.step + (root.step - self.width) / 2;
+        width: max(2px, root.step * 0.55);
+        height: max(3px, b * root.height);
+        y: (root.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: root.at > 0 && i < root.at * root.bars.length ? Theme.accent : root.rest;
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.seek(max(0, min(1, self.mouse-x / self.width))); }
+    }
+}
+
 export component FSlider inherits Rectangle {
     in-out property <float> value: 0.5;
     in property <bool> enabled: true;

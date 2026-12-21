@@ -36,6 +36,7 @@ mod theme;
 mod threads;
 mod vim;
 mod vimre;
+mod voicemsg;
 mod visual;
 mod wheel;
 
@@ -115,6 +116,7 @@ fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
         let app = a.as_mut().expect("app");
         let r = f(app, &ui);
         backend::screen_changed(app, &ui);
+        voicemsg::moved(app, &ui);
         r
     })
 }
@@ -1615,6 +1617,7 @@ pub fn run(launch: Launch) {
     }
 
     ui.run().expect("event loop");
+    voicemsg::quit();
     // the network thread ends before the process does
     backend::shutdown();
 }
@@ -2445,6 +2448,12 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_reply_to("".into());
         })
     });
+    s.on_rec_start(|| with_app(voicemsg::start));
+    s.on_rec_stop(|| voicemsg::stop(&ui()));
+    s.on_rec_discard(|| voicemsg::discard(&ui()));
+    s.on_rec_play(|| voicemsg::play(&ui()));
+    s.on_rec_seek(|f| voicemsg::seek(&ui(), f));
+    s.on_rec_send(|| with_app(voicemsg::send));
     s.on_send_gif(|i| {
         with_app(|app, ui| {
             let Some(g) = app.gifs.get(i as usize).cloned() else { return };
@@ -3072,6 +3081,17 @@ fn chrono_like_now() -> String {
     // local time is not needed for the mock: UTC+1 is enough
     let t = (secs + 3600) % 86400;
     format!("{:02}:{:02}", t / 3600, (t % 3600) / 60)
+}
+
+/// A voice message sent in the demo.
+fn demo_voice(app: &mut App, ui: &AppWindow, ms: u64, waveform: &[f32]) {
+    let mut m = mock::msg(mock::ME, &chrono_like_now(), "");
+    m.media_kind = "audio".into();
+    m.file_name = "Voice message.ogg".into();
+    m.duration = format!("{}:{:02}", ms / 60_000, ms / 1000 % 60).into();
+    m.voice = true;
+    m.waveform = model(zeux_voice::bars(waveform, voicemsg::BARS));
+    push_message(app, ui, m);
 }
 
 fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {

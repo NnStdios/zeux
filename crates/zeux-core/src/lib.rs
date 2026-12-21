@@ -335,6 +335,10 @@ pub struct MediaInfo {
     pub blurhash: String,
     /// Images: a picture can be fetched (a thumbnail, or the image itself). Videos: a poster.
     pub has_picture: bool,
+    /// Audio: it was recorded as a voice message.
+    pub voice: bool,
+    /// Audio: how loud it is over its length, each 0 to 1 (empty when the sender didn't say).
+    pub waveform: Vec<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -844,6 +848,9 @@ pub enum AccountCommand {
     SaveAvatar { url: String, path: String, then: AfterSave },
     /// Upload a file to a room (as an image, video, audio or file, by what it is).
     SendFile { room: String, path: String, reply_to: Option<String> },
+    /// A voice message: an OGG/Opus file, its length, and how loud it is over it (each 0 to 1).
+    /// Only where the protocol has them (Matrix).
+    SendVoice { room: String, file: Vec<u8>, duration_ms: u64, waveform: Vec<f32>, reply_to: Option<String> },
     /// A link's preview, fetched by the server (Matrix: the homeserver's URL previews).
     Preview { url: String },
     /// An attachment's address for streaming it (answered with `Event::StreamUrl`). An

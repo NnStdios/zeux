@@ -1356,7 +1356,7 @@ fn send(cmd: Command) {
     with_net(|n| n.hub.send(cmd));
 }
 
-fn account_cmd(account: &str, cmd: AccountCommand) {
+pub fn account_cmd(account: &str, cmd: AccountCommand) {
     send(Command::Account { account: account.to_string(), cmd });
 }
 
@@ -1928,7 +1928,7 @@ pub fn start_chat(app: &mut App, ui: &AppWindow, target: &str) {
     account_cmd(&account, AccountCommand::StartChat { target: target.to_string() });
 }
 
-fn toast(ui: &AppWindow, text: &str) {
+pub fn toast(ui: &AppWindow, text: &str) {
     let s = st(ui);
     s.set_toast(text.into());
     s.set_toast_tick(s.get_toast_tick() + 1);
@@ -2735,6 +2735,10 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
     }
     .into();
     x.duration = duration_text(md.duration_ms).into();
+    if md.voice && !md.waveform.is_empty() {
+        x.voice = true;
+        x.waveform = model(zeux_voice::bars(&md.waveform, crate::voicemsg::BARS));
+    }
     if !pictured {
         if md.kind == MediaKind::Audio && !x.duration.is_empty() {
             x.file_size = format!("{} · {}", m.file_size, x.duration).trim_start_matches(" · ").to_string().into();
@@ -3770,6 +3774,24 @@ fn on_screen(app: &App, ui: &AppWindow) -> Option<(String, String)> {
     if chat { open_key(app) } else { None }
 }
 
+/// The chat in front of you, the demo's too (no account there, and any name that tells them apart).
+pub fn chat_on_screen(app: &App, ui: &AppWindow) -> Option<(String, String)> {
+    if is_real(app) {
+        return on_screen(app, ui);
+    }
+    let s = st(ui);
+    let chat = if app.ws == 0 { s.get_home_page() == "dm" } else { !s.get_server_home() };
+    chat.then(|| (String::new(), format!("{}/{}/{}/{}/{}", app.p, app.ws, app.server, s.get_channel_name(), s.get_thread_root())))
+}
+
+/// The message being answered, once: the banner goes with it.
+pub fn reply_taken(app: &mut App, ui: &AppWindow) -> Option<String> {
+    let on = !st(ui).get_reply_to().is_empty();
+    app.reply = None;
+    st(ui).set_reply_to("".into());
+    with_net(|n| n.reply_event.take()).flatten().filter(|r| on && r.starts_with('$'))
+}
+
 /// After anything you did (lib.rs `with_app`): left the chat for a page that isn't one (Home,
 /// friends, a server's page), its account hears that it isn't on screen, so what comes into
 /// it stays unread and in the inbox. Before, the room stayed "open" to its account, and every
@@ -4695,7 +4717,7 @@ thread_local! {
     static VOICE_TIMER: slint::Timer = slint::Timer::default();
 }
 
-fn voice_config(ui: &AppWindow) -> core::VoiceConfig {
+pub fn voice_config(ui: &AppWindow) -> core::VoiceConfig {
     let s = st(ui);
     core::VoiceConfig {
         ptt: s.get_ptt(),

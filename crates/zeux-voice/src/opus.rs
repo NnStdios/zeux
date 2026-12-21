@@ -25,6 +25,13 @@ impl Encoder {
         Ok(e)
     }
 
+    /// Samples a decoder puts out before the first one encoded (the encoder looks ahead).
+    pub fn lookahead(&self) -> u16 {
+        let mut n = 0i32;
+        unsafe { op::opus_encoder_ctl!(self.0, op::OPUS_GET_LOOKAHEAD_REQUEST, &mut n) };
+        n.clamp(0, 5000) as u16
+    }
+
     /// One frame (2.5–60 ms of samples) into one packet.
     pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, String> {
         let mut out = vec![0u8; 1275];

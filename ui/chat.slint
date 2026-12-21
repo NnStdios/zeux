@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
-import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
+import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 export component ReactionChip inherits Rectangle {
@@ -722,7 +722,7 @@ component MessageRow inherits Rectangle {
                             return floor(t / 60) + ":" + (sec < 10 ? "0" : "") + sec;
                         }
                         Rectangle {
-                            width: min(fc.audio ? 560px : 400px, max(280px, root.width - 110px));
+                            width: min(fc.audio && !m.voice ? 560px : 400px, max(280px, root.width - 110px));
                             height: 64px;
                             border-radius: Theme.r-md;
                             background: Theme.glass-strong;
@@ -775,7 +775,7 @@ component MessageRow inherits Rectangle {
                                     alignment: center;
                                     horizontal-stretch: 1;
                                     spacing: 2px;
-                                    Text {
+                                    if !m.voice: Text {
                                         text: m.file-name;
                                         color: Theme.accent;
                                         font-weight: 650;
@@ -789,8 +789,20 @@ component MessageRow inherits Rectangle {
                                     }
                                     if fc.audio: HorizontalLayout {
                                         spacing: 8px;
+                                        if m.voice: Waveform {
+                                            horizontal-stretch: 1;
+                                            bars: m.waveform;
+                                            at: fc.playing && AppState.player-dur > 0 ? AppState.player-pos / AppState.player-dur : 0;
+                                            seek(v) => {
+                                                if (fc.playing) {
+                                                    AppState.player-cmd("seek", v);
+                                                } else {
+                                                    AppState.open-media(root.index);
+                                                }
+                                            }
+                                        }
                                         // before it plays, a click on the track starts it
-                                        FSlider {
+                                        if !m.voice: FSlider {
                                             horizontal-stretch: 1;
                                             // gives the volume room when it opens beside its button
                                             min-width: 80px;
@@ -807,6 +819,7 @@ component MessageRow inherits Rectangle {
                                         Text {
                                             vertical-alignment: center;
                                             text: fc.waiting ? (AppState.player-buffering && fc.playing ? "Buffering…" : "Loading…")
+                                                : m.voice ? (fc.playing ? fc.clock(AppState.player-pos) : m.duration)
                                                 : fc.playing ? fc.clock(AppState.player-pos) + (AppState.player-dur > 0 ? " / " + fc.clock(AppState.player-dur) : "")
                                                 : m.file-size;
                                             color: Theme.text-faint;
@@ -834,18 +847,18 @@ component MessageRow inherits Rectangle {
                                         y: (parent.height - self.height) / 2;
                                         clicked => { AppState.save-media(root.index); }
                                     }
-                                    if m.media-kind != "": IconButton {
+                                    if m.media-kind != "" && !m.voice: IconButton {
                                         icon: Icons.link;
                                         y: (parent.height - self.height) / 2;
                                         clicked => { AppState.copy-link(root.index); }
                                     }
-                                    if m.media-kind != "": IconButton {
+                                    if m.media-kind != "" && !m.voice: IconButton {
                                         icon: Icons.copy;
                                         y: (parent.height - self.height) / 2;
                                         clicked => { AppState.copy-media(root.index); }
                                     }
                                     // the big player (Tachytome, the keys)
-                                    if fc.audio: IconButton {
+                                    if fc.audio && !m.voice: IconButton {
                                         icon: Icons.maximize-2;
                                         y: (parent.height - self.height) / 2;
                                         clicked => {
@@ -1962,6 +1975,85 @@ export component MembersPanel inherits Glass {
     }
 }
 
+// The message box while a voice message is recorded or waits to be sent. Enter sends, Space
+// stops or plays, Esc stops, then throws it away.
+component RecordBar inherits Rectangle {
+    property <bool> done: AppState.rec-state == "done";
+    in property <int> focus-tick;
+    changed focus-tick => { keys.focus(); }
+    init => { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.alt || AppState.overlay) {
+                return reject;
+            }
+            if (e.text == Key.Return) {
+                AppState.rec-send();
+                return accept;
+            }
+            if (e.text == " " || (e.text == Key.Escape && AppState.rec-state == "on")) {
+                if (root.done) { AppState.rec-play(); } else { AppState.rec-stop(); }
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                AppState.rec-discard();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding: 7px;
+        spacing: 8px;
+        IconButton {
+            icon: Icons.x;
+            size: 36px;
+            clicked => { AppState.rec-discard(); }
+        }
+        if !root.done: Rectangle {
+            width: 10px;
+            height: 10px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 5px;
+            background: AppState.rec-state == "on" ? Theme.danger : Theme.text-faint;
+        }
+        if root.done: IconButton {
+            icon: AppState.rec-playing ? Icons.pause : Icons.play;
+            size: 36px;
+            clicked => { AppState.rec-play(); }
+        }
+        Text {
+            text: AppState.rec-state == "opening" ? "Opening the microphone…" : AppState.rec-time;
+            color: Theme.text-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            min-width: 34px;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            Waveform {
+                width: 100%;
+                bars: AppState.rec-bars;
+                at: AppState.rec-at;
+                enabled: root.done;
+                rest: root.done ? Theme.text-faint : Theme.danger;
+                seek(f) => { AppState.rec-seek(f); }
+            }
+        }
+        if !root.done: IconButton {
+            icon: Icons.stop;
+            size: 36px;
+            clicked => { AppState.rec-stop(); }
+        }
+        IconButton {
+            icon: Icons.send;
+            size: 36px;
+            filled: AppState.rec-state != "opening";
+            clicked => { AppState.rec-send(); }
+        }
+    }
+}
+
 export component ChatPanel inherits Rectangle {
     property <color> pc: Theme.proto(AppState.server-protocol);
     // the message box as its own island under the chat's (Settings: Message box), or in it
@@ -2284,7 +2376,16 @@ export component ChatPanel inherits Rectangle {
     }
     property <int> focus-tick: AppState.focus-composer;
     changed focus-tick => {
-        input.focus();
+        root.focus-box();
+    }
+    // the keyboard to the message box: its text, or the recorder in its place
+    property <int> rec-focus;
+    function focus-box() {
+        if (root.recording) {
+            root.rec-focus += 1;
+        } else {
+            input.focus();
+        }
     }
     // go to a message Rust picked (a pinned one), most likely above what is on screen
     property <int> jtick: AppState.jump-tick;
@@ -2308,7 +2409,7 @@ export component ChatPanel inherits Rectangle {
     property <int> ptick: AppState.pane-tick;
     changed ptick => {
         if (AppState.pane == "composer") {
-            input.focus();
+            root.focus-box();
         } else if (AppState.pane == "timeline") {
             timeline.focus();
         }
@@ -2378,6 +2479,13 @@ export component ChatPanel inherits Rectangle {
         }
     }
     // Stops editing a message, or else replying to one; false when there was neither.
+    // the message box is the recorder's now
+    property <bool> recording: AppState.rec-state != "" && AppState.rec-here;
+    changed recording => {
+        if (!self.recording) {
+            input.focus();
+        }
+    }
     function stop-edit-or-reply() -> bool {
         if (AppState.editing) {
             AppState.cancel-edit();
@@ -3154,7 +3262,16 @@ export component ChatPanel inherits Rectangle {
                             clicked => { AppState.reply-to = ""; }
                         }
                     }
+                    Rectangle {
+                    // a voice message being recorded or waiting to be sent, in the text's place
+                    if root.recording: RecordBar {
+                        focus-tick: root.rec-focus;
+                        width: 100%;
+                        height: 50px;
+                        y: parent.height - self.height;
+                    }
                     HorizontalLayout {
+                        visible: !root.recording;
                         padding: 7px;
                         spacing: 4px;
                         alignment: stretch;
@@ -3442,6 +3559,14 @@ export component ChatPanel inherits Rectangle {
                                 AppState.show-gif = false;
                             }
                         }
+                        // a voice message, where there are such (its place is the text's once you type)
+                        if AppState.server-protocol == "matrix" && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: IconButton {
+                            icon: Icons.mic;
+                            size: 36px;
+                            icon-size: 19px;
+                            y: parent.height - self.height - 7px;
+                            clicked => { AppState.rec-start(); }
+                        }
                         IconButton {
                             icon: Icons.send;
                             size: 36px;
@@ -3455,6 +3580,7 @@ export component ChatPanel inherits Rectangle {
                                 input.focus();
                             }
                         }
+                    }
                     }
                 }
             }
