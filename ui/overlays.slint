@@ -2618,10 +2618,17 @@ export component InlinePlayer inherits Rectangle {
     }
     changed width => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
     changed height => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
+    // a click on it takes the keyboard (the chat's island, pressed in, leaves it here); Esc
+    // gives it back to the chat, the video playing on
+    function grab-keys() {
+        keys.focus();
+        AppState.field-tick += 1;
+        AppState.pane = "timeline";
+    }
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Escape) {
-                AppState.player-cmd("close", 0);
+                AppState.focus-pane("timeline");
                 return accept;
             }
             if (e.text == Key.Delete && !e.modifiers.control && !e.modifiers.alt) {
@@ -2710,7 +2717,7 @@ export component InlinePlayer inherits Rectangle {
         changed mouse-x => { if (self.has-hover) { self.hovered(); } }
         changed mouse-y => { if (self.has-hover) { self.hovered(); } }
         clicked => {
-            keys.focus();
+            root.grab-keys();
             AppState.player-cmd("pause", 0);
         }
         double-clicked => { AppState.player-cmd("inline", 0); }
@@ -2729,6 +2736,10 @@ export component InlinePlayer inherits Rectangle {
             opacity: root.show-ui ? 1 : 0;
             animate opacity { duration: Theme.anim; }
             background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
+            // a click between the buttons does nothing (not pause)
+            TouchArea {
+                clicked => { root.grab-keys(); }
+            }
             VerticalLayout {
                 padding-left: 8px;
                 padding-right: 6px;
@@ -2748,7 +2759,7 @@ export component InlinePlayer inherits Rectangle {
                         icon-size: 14px;
                         icon: AppState.player-error != "" ? Icons.refresh : AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
                         tint: #ffffffe0;
-                        clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
+                        clicked => { AppState.player-cmd("pause", 0); root.grab-keys(); }
                     }
                     if root.with-loop: IconButton {
                         y: (parent.height - self.height) / 2;
@@ -2834,6 +2845,9 @@ export component InlinePlayer inherits Rectangle {
             opacity: root.show-ui ? 1 : 0;
             animate opacity { duration: Theme.anim; }
             background: @linear-gradient(0deg, #000000c0 0%, #00000000 100%);
+            TouchArea {
+                clicked => { root.grab-keys(); }
+            }
             HorizontalLayout {
                 padding-left: 4px;
                 padding-right: 4px;
@@ -2844,7 +2858,7 @@ export component InlinePlayer inherits Rectangle {
                     icon-size: 14px;
                     icon: AppState.player-error != "" ? Icons.refresh : AppState.player-ended ? Icons.rotate-ccw : AppState.player-paused ? Icons.play : Icons.pause;
                     tint: #ffffffe0;
-                    clicked => { AppState.player-cmd("pause", 0); keys.focus(); }
+                    clicked => { AppState.player-cmd("pause", 0); root.grab-keys(); }
                 }
                 VolumePop {
                     y: (parent.height - self.height) / 2;

@@ -1085,7 +1085,8 @@ export global AppState {
     // doesn't flash (SelectFlash), the user is looking at it already
     in-out property <bool> by-pointer;
     public function island-press(p: string, at: Point, w: length, h: length) {
-        if (self.overlay || self.pane-tick != self.press-tick) {
+        // (the big player over the islands keeps the keyboard)
+        if (self.overlay || self.pane-tick != self.press-tick || (self.show-player && (!self.player-inline || self.player-fullscreen))) {
             return;
         }
         if (self.press-x >= at.x && self.press-x < at.x + w && self.press-y >= at.y && self.press-y < at.y + h) {
