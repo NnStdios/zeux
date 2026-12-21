@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 pub mod details;
@@ -23,6 +24,7 @@ pub mod media;
 pub mod search;
 pub mod spoiler;
 pub mod time;
+pub mod wire;
 
 // ------------------------------------------------------------------ model
 
@@ -37,7 +39,11 @@ pub fn split_thread(key: &str) -> (&str, Option<&str>) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A protocol's name ("matrix"). An alias, not `&'static str` written out: serde would take a
+/// `&str` field as borrowed from the input, and the wire reads from lines that don't last.
+pub type Protocol = &'static str;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Status {
     Connecting,
     Connected,
@@ -45,11 +51,12 @@ pub enum Status {
     Offline(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccountInfo {
     /// `<protocol>/<folder>`, stable across restarts.
     pub id: String,
-    pub protocol: &'static str,
+    #[serde(deserialize_with = "wire::protocol")]
+    pub protocol: Protocol,
     /// `@user:server` on Matrix, the user name on Mumble.
     pub handle: String,
     pub display_name: String,
@@ -64,7 +71,7 @@ pub struct AccountInfo {
     pub off: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelKind {
     Category,
     #[default]
@@ -82,7 +89,8 @@ impl ChannelKind {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VoiceUserInfo {
     pub id: String,
     pub name: String,
@@ -93,7 +101,8 @@ pub struct VoiceUserInfo {
     pub is_me: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ChannelInfo {
     /// Room id on Matrix, channel id on Mumble. Categories get a made-up one.
     pub id: String,
@@ -121,7 +130,8 @@ pub struct ChannelInfo {
 }
 
 /// A Matrix space, a room group ("Other rooms") or a Mumble server.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ServerInfo {
     pub id: String,
     pub name: String,
@@ -145,7 +155,8 @@ pub struct ServerInfo {
     pub kept: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DmInfo {
     /// The room (Matrix) the conversation lives in.
     pub room: String,
@@ -173,7 +184,8 @@ pub struct DmInfo {
 }
 
 /// A friend on the service you have no DM with yet (`Event::Friends`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FriendInfo {
     pub name: String,
     /// Their picture, as `DmInfo::avatar`.
@@ -185,7 +197,7 @@ pub struct FriendInfo {
 }
 
 /// How a room you're not in lets you in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum JoinHow {
     /// Anyone, or anyone in its space.
     #[default]
@@ -197,7 +209,8 @@ pub enum JoinHow {
 }
 
 /// A room's or a space's settings (`AccountCommand::RoomSettings`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RoomSettings {
     pub room: String,
     /// The name it was given ("": none), and what it's called either way.
@@ -231,7 +244,8 @@ pub struct RoomSettings {
     pub indexed: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RoomPerson {
     pub id: String,
     pub name: String,
@@ -242,7 +256,7 @@ pub struct RoomPerson {
 }
 
 /// A change to how others see you on an account (`AccountCommand::Profile`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ProfileChange {
     /// Your display name; empty: the user name again.
     Name(String),
@@ -251,7 +265,7 @@ pub enum ProfileChange {
 }
 
 /// A change to a room's settings (`AccountCommand::ChangeRoom`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RoomChange {
     Name(String),
     Topic(String),
@@ -279,7 +293,8 @@ pub enum RoomChange {
 }
 
 /// A room or space to make (`AccountCommand::CreateRoom`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct NewRoom {
     pub name: String,
     pub topic: String,
@@ -330,7 +345,8 @@ impl RoomSettings {
 }
 
 /// A room of a space that the account isn't in (`AccountCommand::Browse`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct JoinableRoom {
     pub id: String,
     pub name: String,
@@ -344,7 +360,7 @@ pub struct JoinableRoom {
 }
 
 /// A place an account is signed in.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub id: String,
     pub name: String,
@@ -357,7 +373,7 @@ pub struct SessionInfo {
 }
 
 /// Someone found by name in the server's list of people.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FoundPerson {
     pub id: String,
     pub name: String,
@@ -365,7 +381,7 @@ pub struct FoundPerson {
 }
 
 /// An invitation to a room or a DM the account hasn't answered yet.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InviteInfo {
     pub room: String,
     /// The room's name, or for a DM the inviter's.
@@ -376,7 +392,8 @@ pub struct InviteInfo {
     pub is_direct: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReactionInfo {
     pub key: String,
     pub count: u32,
@@ -388,7 +405,7 @@ pub struct ReactionInfo {
     pub image: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MsgKind {
     #[default]
     Text,
@@ -400,7 +417,7 @@ pub enum MsgKind {
     Undecryptable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MediaKind {
     #[default]
     Image,
@@ -411,7 +428,8 @@ pub enum MediaKind {
 }
 
 /// What a message's attachment is, so the UI can lay it out before it is downloaded.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MediaInfo {
     pub kind: MediaKind,
     pub mime: String,
@@ -428,7 +446,8 @@ pub struct MediaInfo {
     pub waveform: Vec<f32>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MessageInfo {
     /// Event id, or a local id while it is being sent.
     pub id: String,
@@ -482,7 +501,8 @@ pub struct MessageInfo {
     pub poll: Option<PollInfo>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PollInfo {
     pub question: String,
     pub answers: Vec<PollAnswer>,
@@ -495,7 +515,8 @@ pub struct PollInfo {
     pub ended: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PollAnswer {
     pub id: String,
     pub text: String,
@@ -505,7 +526,8 @@ pub struct PollAnswer {
 }
 
 /// What a web page says about itself (Open Graph), for the card under a message with a link.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LinkPreview {
     pub site: String,
     pub title: String,
@@ -623,7 +645,8 @@ pub fn first_link(text: &str) -> Option<String> {
     (host.contains('.') || host.starts_with("localhost")).then(|| url.to_string())
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MemberInfo {
     pub id: String,
     pub name: String,
@@ -641,7 +664,7 @@ pub struct MemberInfo {
 /// Who else `@` reaches in a room, beside its people: the whole room (Matrix `@room`), everyone
 /// or everyone online (Discord `@everyone`, `@here`), or a role (Discord). Only those the
 /// account may notify there.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GroupMention {
     /// As typed after the `@`: "room", "everyone", a role's name.
     pub name: String,
@@ -684,21 +707,30 @@ pub fn mentioned(text: &str, names: &[&str]) -> Vec<usize> {
 }
 
 /// A place in an account's own order of its servers.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum OrderItem {
     Server(String),
     Folder { name: String, servers: Vec<String> },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
     /// An account appeared or its status changed.
     Account(AccountInfo),
     /// Signed out or its login failed: forget it.
     AccountGone(String),
-    LoginFailed { protocol: &'static str, error: String },
+    LoginFailed {
+        #[serde(deserialize_with = "wire::protocol")]
+        protocol: Protocol,
+        error: String,
+    },
     /// A login that takes steps moved on (`account`: where to send its cancel).
-    LoginProgress { account: String, protocol: &'static str, step: LoginStep },
+    LoginProgress {
+        account: String,
+        #[serde(deserialize_with = "wire::protocol")]
+        protocol: Protocol,
+        step: LoginStep,
+    },
     /// Everything an account shows in the sidebar, replacing what it showed before.
     Servers { account: String, servers: Vec<ServerInfo>, dms: Vec<DmInfo> },
     /// The account's friends without a DM (the others are in `Servers`), replacing the ones
@@ -794,7 +826,8 @@ pub enum Event {
     Voice { account: String, status: VoiceStatus },
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VoiceStatus {
     /// Microphone and speakers are connected.
     pub on: bool,
@@ -808,7 +841,7 @@ pub struct VoiceStatus {
 }
 
 /// How voice behaves; the same for every account.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VoiceConfig {
     pub ptt: bool,
     /// 0 (only loud speech opens the mic) – 1 (almost anything does).
@@ -831,7 +864,8 @@ impl Default for VoiceConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct E2eeStatus {
     /// This device is signed by the account's cross-signing key.
     pub verified: bool,
@@ -842,7 +876,7 @@ pub struct E2eeStatus {
 }
 
 /// What happens to a downloaded attachment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AfterSave {
     /// "Saved to …"
     Toast,
@@ -856,7 +890,7 @@ pub enum AfterSave {
     View,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum E2eeStep {
     /// Nothing going on: just the status.
     Idle,
@@ -877,7 +911,7 @@ pub enum E2eeStep {
     Error(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum E2eeAction {
     /// Send the current status (opens the dialog on the UI side).
     Status,
@@ -894,7 +928,7 @@ pub enum E2eeAction {
     ImportKeys { path: String, passphrase: String },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum LoginRequest {
     Matrix { homeserver: String, user: String, password: String, recovery_key: String },
     /// `cert`: a certificate to use (.p12 / .pfx / .pem), "" to make a new one. `host` ""
@@ -918,7 +952,9 @@ impl LoginRequest {
 }
 
 /// A string that must never reach a log: its `Debug` shows only that it is there.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[serde(transparent)]
 pub struct Secret(pub String);
 
 impl std::fmt::Debug for Secret {
@@ -928,7 +964,7 @@ impl std::fmt::Debug for Secret {
 }
 
 /// A step of a login that takes several (Discord's QR code), for its dialog.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LoginStep {
     /// Waiting on the server (connecting, or a fresh code after the last one ran out).
     Waiting(String),
@@ -939,7 +975,7 @@ pub enum LoginStep {
     Scanned { name: String, avatar: String },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum AccountCommand {
     /// The room is on screen: follow its timeline (and stop following the one before).
     Open { room: String },
@@ -1088,7 +1124,7 @@ pub enum AccountCommand {
     Logout,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Command {
     Login(LoginRequest),
     Account { account: String, cmd: AccountCommand },
@@ -1158,7 +1194,7 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
 
 /// What others are told about you, the same for every account (Settings → Accounts →
 /// Privacy). Adapters read it when they start and follow it as it changes.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Presence {
     /// "online", "idle", "dnd" (no notifications here; the network sees you online if it has
     /// no such state) or "invisible" (others see you offline).
@@ -1213,7 +1249,8 @@ pub enum Indexing {
 }
 
 /// How big an account's index is and how far it goes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IndexState {
     pub messages: u64,
     pub bytes: u64,
@@ -1300,6 +1337,7 @@ impl Ctx {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
 pub enum Start {
     /// The account folder exists: sign in with what is saved there.
     Restore,

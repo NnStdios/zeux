@@ -9,6 +9,8 @@ license = "MIT OR Apache-2.0"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
+# The plugin wire (src/wire.rs): one JSON message a line.
+serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Pictures in messages (src/media.rs): the common formats, JPEG XL, and blurhash placeholders.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

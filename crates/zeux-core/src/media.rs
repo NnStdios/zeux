@@ -28,6 +28,47 @@ impl PartialEq for Picture {
     }
 }
 
+/// On the wire (see [`crate::wire`]) a picture is a file: its pixels as one (`width`, `height`,
+/// `pixels`: a file of raw RGBA), or an image file to decode (`file`).
+impl serde::Serialize for Picture {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{Error, SerializeStruct};
+        let path = crate::wire::put(&self.rgba).map_err(|e| S::Error::custom(format!("can't write a picture: {e}")))?;
+        let mut st = s.serialize_struct("Picture", 3)?;
+        st.serialize_field("width", &self.width)?;
+        st.serialize_field("height", &self.height)?;
+        st.serialize_field("pixels", &path.to_string_lossy())?;
+        st.end()
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Picture {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Picture, D::Error> {
+        use serde::de::Error;
+        #[derive(serde::Deserialize)]
+        struct Wire {
+            #[serde(default)]
+            width: u32,
+            #[serde(default)]
+            height: u32,
+            #[serde(default)]
+            pixels: String,
+            #[serde(default)]
+            file: String,
+        }
+        let w = Wire::deserialize(d)?;
+        if !w.file.is_empty() {
+            let b = std::fs::read(&w.file).map_err(|e| D::Error::custom(format!("{}: {e}", w.file)))?;
+            return decode(&b, 0).map_err(D::Error::custom);
+        }
+        let rgba = crate::wire::take(&w.pixels).map_err(|e| D::Error::custom(format!("{}: {e}", w.pixels)))?;
+        if rgba.len() as u64 != u64::from(w.width) * u64::from(w.height) * 4 {
+            return Err(D::Error::custom(format!("{}: {} bytes for {}×{}", w.pixels, rgba.len(), w.width, w.height)));
+        }
+        Ok(Picture { width: w.width, height: w.height, rgba: Arc::new(rgba) })
+    }
+}
+
 impl Picture {
     fn from(img: DynamicImage) -> Picture {
         let rgba = img.into_rgba8();
@@ -250,7 +291,7 @@ pub fn profile_picture(bytes: &[u8], side: u32) -> Result<(Vec<u8>, &'static str
 }
 
 /// An animation's frames, as the timeline shows them.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Animation {
     pub frames: Vec<Picture>,
     /// How long each frame shows, in ms (the file's own delays, with browsers' rules).

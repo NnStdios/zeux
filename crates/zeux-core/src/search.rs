@@ -3,8 +3,9 @@
 
 use crate::{MediaKind, MessageInfo, MsgKind};
 use chrono::{Datelike, Days, Local, NaiveDate, TimeZone};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Has {
     Link,
     Picture,
@@ -14,7 +15,8 @@ pub enum Has {
     File,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Search {
     /// Every one of them has to be there; one in quotes can have spaces in it.
     pub words: Vec<String>,

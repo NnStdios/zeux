@@ -1,0 +1,163 @@
+//! The wire a protocol plugin speaks (PLAN §9.1): the same commands and events the built-in
+//! connectors use, as JSON, one message a line, over the plugin's stdin (to it) and stdout
+//! (from it). Every line carries the wire version (`{"v":1,"m":…}`); a line of another
+//! version is refused, not guessed at.
+//!
+//! Pictures don't go through the pipe: a [`Picture`](crate::media::Picture) is written as a
+//! file of raw pixels in the wire folder and sent as its path; the side that reads it deletes
+//! it. A plugin may instead send the path of an image file it has (`{"file":"…"}`, a PNG,
+//! JPEG, GIF, WebP or JPEG XL), and Zeux decodes it.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::{AccountCommand, Event, Presence, Start};
+
+/// The version of the wire. A change that an older side would misread raises it.
+pub const VERSION: u32 = 1;
+
+/// What Zeux tells a plugin.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum ToPlugin {
+    /// Run an account: its folder (the plugin's own, to keep its session in) and whether to
+    /// sign in with what is saved there or log in anew.
+    Start { account: String, dir: PathBuf, start: Start },
+    Command { account: String, cmd: AccountCommand },
+    /// What others are told about you, for every account; sent before the first `Start` and
+    /// whenever it changes.
+    Presence(Presence),
+}
+
+/// What a plugin tells Zeux.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum FromPlugin {
+    Event(Event),
+    /// An account's `run` returned (signed out, its login failed): it gets no more commands.
+    Ended { account: String },
+}
+
+#[derive(Serialize, Deserialize)]
+struct Line<T> {
+    v: u32,
+    m: T,
+}
+
+/// A message as one line (without its newline).
+pub fn encode<T: Serialize>(m: &T) -> Result<String, String> {
+    serde_json::to_string(&Line { v: VERSION, m }).map_err(|e| e.to_string())
+}
+
+/// A line back into its message; an error for a line of another wire version.
+pub fn decode<T: DeserializeOwned>(line: &str) -> Result<T, String> {
+    #[derive(Deserialize)]
+    struct V {
+        v: u32,
+    }
+    let v: V = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    if v.v != VERSION {
+        return Err(format!("wire version {} (Zeux speaks {VERSION})", v.v));
+    }
+    serde_json::from_str::<Line<T>>(line).map(|l| l.m).map_err(|e| e.to_string())
+}
+
+/// Where pictures wait to be read: `ZEUX_WIRE_DIR` (Zeux sets it for its plugins), else a
+/// folder in the system's temporary one.
+pub fn dir() -> PathBuf {
+    std::env::var_os("ZEUX_WIRE_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("zeux-wire"))
+}
+
+/// Writes pixels to a new file in the wire folder; its path.
+pub(crate) fn put(bytes: &[u8]) -> std::io::Result<PathBuf> {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let d = dir();
+    std::fs::create_dir_all(&d)?;
+    let p = d.join(format!("{}-{}.rgba", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&p, bytes)?;
+    Ok(p)
+}
+
+/// The file's bytes, and the file gone.
+pub(crate) fn take(path: &str) -> std::io::Result<Vec<u8>> {
+    let b = std::fs::read(path)?;
+    let _ = std::fs::remove_file(path);
+    Ok(b)
+}
+
+/// A protocol name read off the wire, kept for the rest of the run (the model holds them as
+/// `&'static str`): each distinct name is kept once.
+pub(crate) fn protocol<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let s = String::deserialize(d)?;
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = names.iter().find(|n| **n == s) {
+        return Ok(n);
+    }
+    let n: &'static str = Box::leak(s.into_boxed_str());
+    names.push(n);
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::Picture;
+    use crate::{AccountInfo, MessageInfo, Status};
+    use std::sync::Arc;
+
+    #[test]
+    fn commands_and_events_round_trip() {
+        let line = encode(&ToPlugin::Command { account: "irc/a1".into(), cmd: AccountCommand::Send { room: "#zeux".into(), text: "hi\nthere".into(), reply_to: None } }).unwrap();
+        assert!(!line.contains('\n'), "{line}");
+        assert!(line.starts_with("{\"v\":1,"), "{line}");
+        match decode::<ToPlugin>(&line).unwrap() {
+            ToPlugin::Command { account, cmd: AccountCommand::Send { room, text, reply_to } } => {
+                assert_eq!((account.as_str(), room.as_str(), text.as_str(), reply_to), ("irc/a1", "#zeux", "hi\nthere", None));
+            }
+            m => panic!("{m:?}"),
+        }
+        let info = AccountInfo {
+            id: "irc/a1".into(),
+            protocol: "irc",
+            handle: "nn".into(),
+            display_name: "nn".into(),
+            avatar: String::new(),
+            server: "irc.libera.chat".into(),
+            status: Status::Offline("gone".into()),
+            note: String::new(),
+            off: false,
+        };
+        let line = encode(&FromPlugin::Event(Event::Account(info.clone()))).unwrap();
+        match decode::<FromPlugin>(&line).unwrap() {
+            FromPlugin::Event(Event::Account(a)) => assert_eq!(a, info),
+            m => panic!("{m:?}"),
+        }
+    }
+
+    #[test]
+    fn missing_fields_take_their_defaults() {
+        let line = r##"{"v":1,"m":{"Event":{"Timeline":{"account":"irc/a1","room":"#z","messages":[{"id":"1","text":"hi"}],"at_start":true}}}}"##;
+        match decode::<FromPlugin>(line).unwrap() {
+            FromPlugin::Event(Event::Timeline { messages, .. }) => assert_eq!(messages, vec![MessageInfo { id: "1".into(), text: "hi".into(), ..Default::default() }]),
+            m => panic!("{m:?}"),
+        }
+    }
+
+    #[test]
+    fn other_versions_are_refused() {
+        assert!(decode::<FromPlugin>(r#"{"v":2,"m":{"Ended":{"account":"a"}}}"#).unwrap_err().contains("version 2"));
+    }
+
+    #[test]
+    fn pictures_go_by_file() {
+        let pic = Picture { width: 2, height: 1, rgba: Arc::new(vec![1, 2, 3, 4, 5, 6, 7, 8]) };
+        let json = serde_json::to_string(&pic).unwrap();
+        assert!(!json.contains("[1,2"), "{json}");
+        let back: Picture = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.width, back.height, back.rgba.as_slice()), (2, 1, &[1u8, 2, 3, 4, 5, 6, 7, 8][..]));
+        // read once: the file is gone
+        assert!(serde_json::from_str::<Picture>(&json).is_err());
+    }
+}
