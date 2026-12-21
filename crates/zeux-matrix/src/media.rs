@@ -198,14 +198,25 @@ async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: 
             }
         }
         drop(out);
-        // whole and checked: the cache keeps it (copied: the player may still have the part
-        // open), under its own name only once it's all there
+        // whole and checked: the cache keeps it, under its own name only once it's all there
+        // (copied: the player was handed the part)
         let tmp = format!("{path}.tmp");
         std::fs::copy(&part, &tmp).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&part);
-        if let Some(r) = ready.take() {
-            let _ = r.send(path.clone());
+        match ready.take() {
+            Some(r) => {
+                let _ = std::fs::remove_file(&part);
+                let _ = r.send(path.clone());
+            }
+            // a short file is whole before the player, still starting, has opened the part:
+            // it goes a while later (an open file reads on; the player also takes it away
+            // when it closes, where an open file can't go)
+            None => {
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(60));
+                    let _ = std::fs::remove_file(&part);
+                });
+            }
         }
         Ok(())
     });
