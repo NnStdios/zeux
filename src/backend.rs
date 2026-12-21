@@ -1643,6 +1643,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     show_room(ui, false);
                 }
             }
+            Event::CertChanged { account, server, new, .. } => cert_changed(app, ui, account, server, new),
             Event::RoomChanged { account, room, change, error, person } => room_changed(ui, account, room, change, error, person),
             Event::JoinAnswer { account, room, text } => {
                 with_net(|n| n.joining.remove(&(account, room)));
@@ -5113,6 +5114,34 @@ pub fn server_link(app: &mut App, ui: &AppWindow, ws: usize, server: usize, what
     if what == "remove" {
         toast(ui, &format!("Removed {name}"));
     }
+}
+
+/// A Mumble server answered with another certificate than the last time: asks whether to trust
+/// it when that server is open, else only says so (opening it connects, and asks).
+fn cert_changed(app: &mut App, ui: &AppWindow, account: String, server: String, new: String) {
+    let id = format!("{account}{SEP}{server}");
+    let find = |ws: usize, sv: usize| app.profiles[0].workspaces.get(ws).and_then(|w| w.servers.get(sv)).filter(|s| s.server.id == id.as_str());
+    let open = app.p == 0 && find(app.ws, app.server).is_some();
+    let name = app.profiles[0].workspaces.iter().flat_map(|w| &w.servers).find(|s| s.server.id == id.as_str()).map(|s| s.server.name.to_string());
+    let name = name.unwrap_or_else(|| "A Mumble server".into());
+    if !open || st(ui).get_show_prompt() {
+        toast(ui, &format!("{name} has a new certificate: open it to look at it"));
+        return;
+    }
+    let body = format!(
+        "Zeux didn't connect: it isn't the certificate this server had before, and nobody vouches for the new one.\n\n\
+         That's normal after the server was set up again. If you don't know that it was, ask whoever runs it: \
+         someone in between could be posing as it, and would get your password and hear you.\n\n\
+         The new one's SHA-256:\n{}",
+        grouped(&new)
+    );
+    let ask = crate::features::Ask { title: &format!("New certificate: {name}"), body: &body, action: "Trust it", confirm: true, danger: true, unasked: true, ..Default::default() };
+    crate::features::ask(ui, ask, move |_, _, _| account_cmd(&account, AccountCommand::TrustCert { server, fingerprint: new }));
+}
+
+/// A fingerprint in groups of eight, so that it can be read out and wraps.
+fn grouped(hex: &str) -> String {
+    hex.as_bytes().chunks(8).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
 }
 
 /// "host", "host:port", "mumble://host:port/…" → (host, port).

@@ -592,6 +592,9 @@ pub enum Event {
     RoomSettings { account: String, settings: RoomSettings },
     /// A change was made, or why it wasn't. `person`: who got a role.
     RoomChanged { account: String, room: String, change: RoomChange, error: Option<String>, person: Option<RoomPerson> },
+    /// Mumble: the server showed another certificate than the last time, and no CA vouches for it,
+    /// so Zeux didn't connect. SHA-256 fingerprints, in hex. `AccountCommand::TrustCert` accepts it.
+    CertChanged { account: String, server: String, old: String, new: String },
     /// `AccountCommand::LoadNewer` came to the latest message.
     AtLatest { account: String, room: String },
     /// Messages followed for a notification (`AccountCommand::Watch`): as they are now (their
@@ -855,6 +858,9 @@ pub enum AccountCommand {
     /// remembered: a server left stays unconnected at the next start. `server` "*": the whole
     /// account, on every protocol (Matrix stops and starts syncing).
     Connect { server: String, on: bool },
+    /// Mumble: this certificate of the server is its own (`Event::CertChanged`'s `new`): keep it
+    /// and connect.
+    TrustCert { server: String, fingerprint: String },
     /// Mumble: forget a saved server.
     RemoveServer { server: String },
     /// Voice: connect the microphone and speakers in the current channel, or go back to

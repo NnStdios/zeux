@@ -1041,6 +1041,7 @@ impl Account {
             | AccountCommand::ImportIdentity { .. }
             | AccountCommand::AddServer { .. }
             | AccountCommand::Connect { .. }
+            | AccountCommand::TrustCert { .. }
             | AccountCommand::RemoveServer { .. }
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }

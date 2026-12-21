@@ -433,7 +433,7 @@ export component PromptDialog inherits Glass {
         width: 0;
         height: 0;
         key-pressed(e) => {
-            if (AppState.prompt-confirm && e.text == Key.Return) {
+            if (AppState.prompt-confirm && !AppState.prompt-unasked && e.text == Key.Return) {
                 AppState.prompt-done("");
                 return accept;
             }
@@ -450,6 +450,7 @@ export component PromptDialog inherits Glass {
                 font-size: Theme.fs-lg;
                 font-weight: 750;
                 horizontal-stretch: 1;
+                overflow: elide;
             }
             IconButton {
                 icon: Icons.x;
@@ -461,7 +462,7 @@ export component PromptDialog inherits Glass {
             color: Theme.text-muted;
             font-size: Theme.fs-sm;
             wrap: word-wrap;
-            max-height: 160px;
+            max-height: 240px;
             overflow: elide;
         }
         if !AppState.prompt-confirm: f := SecretField {

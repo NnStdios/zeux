@@ -147,6 +147,9 @@ pub struct Ask<'a> {
     pub confirm: bool,
     /// Its button is red: what it does can't be undone.
     pub danger: bool,
+    /// It came up by itself: only its button says yes, so an Enter meant for something else
+    /// doesn't.
+    pub unasked: bool,
 }
 
 /// Opens it; `then` gets what was typed ("" for a yes), or nothing at all if it's closed.
@@ -160,6 +163,7 @@ pub fn ask(ui: &AppWindow, a: Ask, then: impl FnOnce(&mut App, &AppWindow, &str)
     s.set_prompt_action(a.action.into());
     s.set_prompt_confirm(a.confirm);
     s.set_prompt_danger(a.danger);
+    s.set_prompt_unasked(a.unasked);
     s.set_show_prompt(true);
 }
 

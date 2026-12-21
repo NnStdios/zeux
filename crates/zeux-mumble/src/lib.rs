@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -213,6 +214,8 @@ fn hex(b: &[u8]) -> String {
 struct Pin {
     expected: String,
     seen: Mutex<String>,
+    /// `seen` was refused: it isn't `expected`, and no CA vouches for it.
+    refused: AtomicBool,
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
 
@@ -246,6 +249,7 @@ impl rustls::client::danger::ServerCertVerifier for Pin {
             let vouched = web_verifier(&self.provider)
                 .is_some_and(|v| v.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now).is_ok());
             if !vouched {
+                self.refused.store(true, Ordering::Relaxed);
                 return Err(rustls::Error::General("the server's certificate changed since the last connection".into()));
             }
         }
@@ -675,6 +679,9 @@ enum End {
     Stop,
     /// Try again later; the text says why.
     Retry(String),
+    /// The server showed another certificate than the one kept, this one: only the user can
+    /// say whether to trust it.
+    Cert(String),
 }
 
 async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) {
@@ -811,6 +818,16 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                         voice = None;
                     }
                 }
+            }
+            AccountCommand::TrustCert { server, fingerprint } => {
+                let Some(k) = key_of(&acc, &server) else { continue };
+                // exactly this one: another in its place is refused again
+                if let Some(s) = acc.lock().unwrap().saved.servers.iter_mut().find(|s| s.key == k) {
+                    s.fingerprint = fingerprint;
+                }
+                set_auto(&ctx, &acc, k, true);
+                sessions.remove(&k);
+                start_server(&ctx, &acc, &mut sessions, k, &want);
             }
             AccountCommand::RemoveServer { server } => {
                 let Some(k) = key_of(&acc, &server) else { continue };
@@ -1030,6 +1047,16 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
                 show_offline(&ctx, &acc, key, None);
                 return;
             }
+            End::Cert(new) => {
+                // no use trying again: it waits for `AccountCommand::TrustCert`, or to be opened
+                // again (which asks again)
+                show_offline(&ctx, &acc, key, Some(("Its certificate changed", false)));
+                let s = acc.lock().unwrap().saved.servers.iter().find(|s| s.key == key).cloned();
+                if let Some(s) = s {
+                    ctx.send(Event::CertChanged { account: ctx.id.clone(), server: s.id(), old: s.fingerprint, new });
+                }
+                return;
+            }
             End::Retry(why) => {
                 // never got in: say why and stop (opening it again tries again)
                 if !ever_connected {
@@ -1106,7 +1133,7 @@ async fn session(
         Err(e) => return End::Retry(e),
     };
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let pin = Arc::new(Pin { expected: conn.fingerprint.clone(), seen: Mutex::new(String::new()), provider: provider.clone() });
+    let pin = Arc::new(Pin { expected: conn.fingerprint.clone(), seen: Mutex::new(String::new()), refused: AtomicBool::new(false), provider: provider.clone() });
     let config = match rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map(|b| b.dangerous().with_custom_certificate_verifier(pin.clone()).with_client_auth_cert(certs, key))
@@ -1125,6 +1152,7 @@ async fn session(
     let name = rustls_pki_types::ServerName::try_from(conn.host.clone()).unwrap_or_else(|_| rustls_pki_types::ServerName::try_from("mumble.invalid").expect("valid name"));
     let tls = match tokio::time::timeout(Duration::from_secs(15), tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp)).await {
         Ok(Ok(t)) => t,
+        Ok(Err(_)) if pin.refused.load(Ordering::Relaxed) => return End::Cert(pin.seen.lock().unwrap().clone()),
         Ok(Err(e)) => return End::Retry(format!("TLS: {e}")),
         Err(_) => return End::Retry("TLS: no answer".into()),
     };
@@ -1725,6 +1753,7 @@ async fn session(
                     | AccountCommand::ImportIdentity { .. }
                     | AccountCommand::AddServer { .. }
                     | AccountCommand::Connect { .. }
+                    | AccountCommand::TrustCert { .. }
                     | AccountCommand::RemoveServer { .. } => {}
                 }
             }
@@ -1780,6 +1809,27 @@ mod tests {
         assert_eq!(s.meta, "mumble://voice.example.net · 1 online");
         assert_eq!(s.channels[2].id, "4/3");
         assert_eq!(s.channels[2].users[0].id, "4/7");
+    }
+
+    #[test]
+    fn changed_certificate_is_refused_until_trusted() {
+        use rustls::client::danger::ServerCertVerifier;
+        let ck = rcgen::generate_simple_self_signed(vec!["voice.example.net".to_string()]).unwrap();
+        let cert = ck.cert.der();
+        let fp = hex(&Sha256::digest(cert.as_ref()));
+        let check = |expected: &str| {
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let pin = Pin { expected: expected.into(), seen: Mutex::new(String::new()), refused: AtomicBool::new(false), provider };
+            let name = rustls_pki_types::ServerName::try_from("voice.example.net").unwrap();
+            let ok = pin.verify_server_cert(cert, &[], &name, &[], rustls_pki_types::UnixTime::now()).is_ok();
+            assert_eq!(*pin.seen.lock().unwrap(), fp);
+            assert_eq!(pin.refused.load(Ordering::Relaxed), !ok);
+            ok
+        };
+        // the first time, and the one kept: fine; another one: not until it's the one kept
+        assert!(check(""));
+        assert!(check(&fp));
+        assert!(!check(&"ab".repeat(32)));
     }
 
     #[test]
