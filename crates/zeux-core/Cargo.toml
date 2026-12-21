@@ -6,7 +6,7 @@ description = "Zeux: the protocol-neutral model, the command/event bus and the a
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "process", "io-util"] }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 # The plugin wire (src/wire.rs): one JSON message a line.

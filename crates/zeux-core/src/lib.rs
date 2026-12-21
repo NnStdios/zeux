@@ -24,6 +24,7 @@ pub mod media;
 pub mod search;
 pub mod spoiler;
 pub mod time;
+pub mod process;
 pub mod wire;
 
 // ------------------------------------------------------------------ model

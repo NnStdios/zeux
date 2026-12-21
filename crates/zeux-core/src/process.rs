@@ -1,0 +1,448 @@
+//! A protocol plugin as a [`Connector`] (PLAN §9.1): a program Zeux starts, which gets its
+//! accounts' commands on stdin and sends their events on stdout, one [`wire`] line each.
+//!
+//! One process serves every account of its protocol. It starts with the first account and
+//! stops when the last one ends. If it exits while accounts still run, it is started again
+//! (after 1 s, doubling to a minute while it keeps failing soon after a start) and told to
+//! restore each of them; commands sent while it's down are dropped. Its stderr goes to a log
+//! file, kept from the last start.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::wire::{self, FromPlugin, ToPlugin};
+use crate::{AccountCommand, BoxFuture, Capabilities, Connector, Ctx, Event, Events, Start, Status};
+
+/// How to start a plugin.
+#[derive(Clone, Debug)]
+pub struct Plugin {
+    /// Its protocol id: account ids and folders are named after it (`irc/a…`).
+    pub protocol: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// What it can do. Voice is off whatever it says, until plugins get a voice path.
+    pub capabilities: Capabilities,
+    /// Where its stderr goes; none: Zeux's own stderr.
+    pub log: Option<PathBuf>,
+}
+
+pub struct ProcessConnector {
+    protocol: &'static str,
+    caps: Capabilities,
+    plugin: Arc<Plugin>,
+    /// The running supervisor's mailbox, once the first account has started it.
+    sup: Arc<Mutex<Option<mpsc::UnboundedSender<Msg>>>>,
+}
+
+impl ProcessConnector {
+    pub fn new(plugin: Plugin) -> Self {
+        let protocol: &'static str = Box::leak(plugin.protocol.clone().into_boxed_str());
+        let mut caps = plugin.capabilities.clone();
+        caps.voice = false;
+        caps.voice_in_every_channel = false;
+        if caps.name.is_empty() {
+            caps.name = plugin.protocol.clone();
+        }
+        ProcessConnector { protocol, caps, plugin: Arc::new(plugin), sup: Arc::new(Mutex::new(None)) }
+    }
+
+    /// The supervisor's mailbox, starting it if it isn't running.
+    fn supervisor(&self, events: &Events) -> mpsc::UnboundedSender<Msg> {
+        let mut s = self.sup.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = s.as_ref().filter(|tx| !tx.is_closed()) {
+            return tx.clone();
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        tokio::spawn(supervise(self.protocol, self.plugin.clone(), events.clone(), rx));
+        *s = Some(tx.clone());
+        tx
+    }
+}
+
+impl Connector for ProcessConnector {
+    fn protocol(&self) -> &'static str {
+        self.protocol
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.caps.clone()
+    }
+
+    fn run(&self, ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
+        let sup = self.supervisor(&ctx.events);
+        Box::pin(async move {
+            let (done_tx, mut done) = oneshot::channel();
+            if sup.send(Msg::Open { account: ctx.id.clone(), dir: ctx.dir.clone(), start, done: done_tx }).is_err() {
+                return;
+            }
+            loop {
+                tokio::select! {
+                    _ = &mut done => return,
+                    cmd = rx.recv() => match cmd {
+                        Some(cmd) => {
+                            let _ = sup.send(Msg::Command { account: ctx.id.clone(), cmd });
+                        }
+                        None => {
+                            let _ = sup.send(Msg::Close { account: ctx.id.clone() });
+                            return;
+                        }
+                    },
+                }
+            }
+        })
+    }
+}
+
+enum Msg {
+    Open { account: String, dir: PathBuf, start: Start, done: oneshot::Sender<()> },
+    Command { account: String, cmd: AccountCommand },
+    /// Zeux dropped the account (it is shutting down): the plugin isn't told, it ends with
+    /// its stdin.
+    Close { account: String },
+}
+
+struct Running {
+    /// Lines to its stdin, by a task of their own, so a plugin that is slow to read never
+    /// holds up reading what it sends.
+    stdin: mpsc::UnboundedSender<String>,
+    /// What it sent, read off its stdout; closed when it exits.
+    out: mpsc::UnboundedReceiver<Result<FromPlugin, String>>,
+    child: tokio::process::Child,
+    since: Instant,
+}
+
+impl Running {
+    fn send(&self, m: &ToPlugin) {
+        match wire::encode(m) {
+            Ok(line) => {
+                let _ = self.stdin.send(line);
+            }
+            Err(e) => eprintln!("zeux plugin: can't encode a message: {e}"),
+        }
+    }
+}
+
+fn start(plugin: &Plugin) -> std::io::Result<Running> {
+    let mut cmd = tokio::process::Command::new(&plugin.program);
+    cmd.args(&plugin.args).env("ZEUX_WIRE_DIR", wire::dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
+    if let Some(log) = &plugin.log {
+        if let Some(d) = log.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        match std::fs::File::create(log) {
+            Ok(f) => {
+                cmd.stderr(f);
+            }
+            Err(e) => eprintln!("zeux plugin {}: can't write {}: {e}", plugin.protocol, log.display()),
+        }
+    }
+    let mut child = cmd.spawn()?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(std::io::Error::other("no pipes"));
+    };
+    let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(mut line) = in_rx.recv().await {
+            line.push('\n');
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+    let (out_tx, out) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if line.trim().is_empty() {
+                continue;
+            }
+            if out_tx.send(wire::decode::<FromPlugin>(&line)).is_err() {
+                break;
+            }
+        }
+    });
+    Ok(Running { stdin: in_tx, out, child, since: Instant::now() })
+}
+
+/// Runs the plugin for as long as it has accounts.
+async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, mut rx: mpsc::UnboundedReceiver<Msg>) {
+    let mut accounts: HashMap<String, (PathBuf, oneshot::Sender<()>)> = HashMap::new();
+    let mut presence = crate::watch_presence();
+    let mut wait = Duration::from_secs(1);
+    let mut first: Vec<(String, Start)> = Vec::new();
+    let notice = |account: &str, text: String| events.send(Event::Notice { account: account.into(), text });
+    // the accounts it was asked for, while it isn't running; told to restore when it is
+    let take = |m: Msg, accounts: &mut HashMap<String, (PathBuf, oneshot::Sender<()>)>, first: &mut Vec<(String, Start)>| match m {
+        Msg::Open { account, dir, start, done } => {
+            accounts.insert(account.clone(), (dir, done));
+            first.push((account, start));
+        }
+        Msg::Close { account } => {
+            accounts.remove(&account);
+            first.retain(|(a, _)| *a != account);
+        }
+        Msg::Command { .. } => {}
+    };
+    loop {
+        if accounts.is_empty() {
+            match rx.recv().await {
+                Some(m) => take(m, &mut accounts, &mut first),
+                None => return,
+            }
+            continue;
+        }
+        let mut p = match start(&plugin) {
+            Ok(p) => p,
+            Err(e) => {
+                let text = format!("can't start {}: {e}", plugin.program.display());
+                for (account, start) in first.drain(..) {
+                    if let Start::Login(_) = start {
+                        events.send(Event::LoginFailed { protocol, error: text.clone() });
+                    }
+                    if let Some((dir, done)) = accounts.remove(&account) {
+                        let _ = done.send(());
+                        // a login's new folder holds nothing yet
+                        if let Start::Login(_) = start {
+                            let _ = std::fs::remove_dir_all(&dir);
+                            events.send(Event::AccountGone(account));
+                        } else {
+                            events.send(Event::Account(offline(&account, protocol, &text)));
+                        }
+                    }
+                }
+                for (account, (_, done)) in accounts.drain() {
+                    let _ = done.send(());
+                    events.send(Event::Account(offline(&account, protocol, &text)));
+                }
+                eprintln!("zeux plugin {protocol}: {text}");
+                continue;
+            }
+        };
+        p.send(&ToPlugin::Presence(presence.borrow_and_update().clone()));
+        // those asked for since the last start as they were asked, the others restored
+        let mut told: Vec<String> = Vec::new();
+        for (account, start) in first.drain(..) {
+            if let Some((dir, _)) = accounts.get(&account) {
+                p.send(&ToPlugin::Start { account: account.clone(), dir: dir.clone(), start });
+                told.push(account);
+            }
+        }
+        for (account, (dir, _)) in &accounts {
+            if !told.contains(account) {
+                p.send(&ToPlugin::Start { account: account.clone(), dir: dir.clone(), start: Start::Restore });
+            }
+        }
+        // until it exits, or has no accounts left
+        let ended = loop {
+            tokio::select! {
+                m = rx.recv() => match m {
+                    Some(Msg::Open { account, dir, start, done }) => {
+                        p.send(&ToPlugin::Start { account: account.clone(), dir: dir.clone(), start });
+                        accounts.insert(account, (dir, done));
+                    }
+                    Some(Msg::Command { account, cmd }) => {
+                        if accounts.contains_key(&account) {
+                            p.send(&ToPlugin::Command { account, cmd });
+                        }
+                    }
+                    Some(Msg::Close { account }) => {
+                        accounts.remove(&account);
+                        if accounts.is_empty() {
+                            break false;
+                        }
+                    }
+                    None => break false,
+                },
+                changed = presence.changed() => {
+                    if changed.is_ok() {
+                        p.send(&ToPlugin::Presence(presence.borrow_and_update().clone()));
+                    }
+                }
+                m = p.out.recv() => match m {
+                    Some(Ok(FromPlugin::Event(e))) => events.send(e),
+                    Some(Ok(FromPlugin::Ended { account })) => {
+                        if let Some((_, done)) = accounts.remove(&account) {
+                            let _ = done.send(());
+                        }
+                        if accounts.is_empty() {
+                            break false;
+                        }
+                    }
+                    Some(Err(e)) => eprintln!("zeux plugin {protocol}: a line it sent: {e}"),
+                    None => break true,
+                },
+            }
+        };
+        if !ended {
+            // no accounts left: closing its stdin tells it to end; a moment, then it's killed
+            drop(p.stdin);
+            if tokio::time::timeout(Duration::from_secs(3), p.child.wait()).await.is_err() {
+                let _ = p.child.kill().await;
+            }
+            if rx.is_closed() && accounts.is_empty() {
+                return;
+            }
+            continue;
+        }
+        let status = p.child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+        if p.since.elapsed() > Duration::from_secs(60) {
+            wait = Duration::from_secs(1);
+        }
+        let log = plugin.log.as_deref().map(|l| format!(" (its log: {})", l.display())).unwrap_or_default();
+        eprintln!("zeux plugin {protocol}: stopped, {status}; starting it again in {}s{log}", wait.as_secs());
+        let name = if plugin.capabilities.name.is_empty() { protocol } else { plugin.capabilities.name.as_str() };
+        for account in accounts.keys() {
+            notice(account, format!("{name} stopped ({status}); starting it again"));
+        }
+        // what comes in meanwhile is kept for when it's back
+        let until = tokio::time::sleep(wait);
+        tokio::pin!(until);
+        loop {
+            tokio::select! {
+                _ = &mut until => break,
+                m = rx.recv() => match m {
+                    Some(m) => take(m, &mut accounts, &mut first),
+                    None => return,
+                },
+            }
+        }
+        wait = (wait * 2).min(Duration::from_secs(60));
+    }
+}
+
+fn offline(account: &str, protocol: &'static str, why: &str) -> crate::AccountInfo {
+    crate::AccountInfo {
+        id: account.into(),
+        protocol,
+        handle: String::new(),
+        display_name: account.rsplit('/').next().unwrap_or(account).into(),
+        avatar: String::new(),
+        server: String::new(),
+        status: Status::Offline(why.into()),
+        note: String::new(),
+        off: false,
+    }
+}
+
+/// Where a plugin's stderr goes: `logs/plugin-<protocol>.log` in Zeux's folder.
+pub fn log_path(data_dir: &Path, protocol: &str) -> PathBuf {
+    data_dir.join("logs").join(format!("plugin-{protocol}.log"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A plugin in sh: tells what it was asked as notices, exits on "crash", ends the
+    /// account on "bye".
+    const SCRIPT: &str = r#"
+n=0
+while IFS= read -r l; do
+  n=$((n+1))
+  case "$l" in
+    *'"Start"'*'"Restore"'*) echo '{"v":1,"m":{"Event":{"Notice":{"account":"t/a","text":"restore"}}}}' ;;
+    *'"Start"'*) echo '{"v":1,"m":{"Event":{"Notice":{"account":"t/a","text":"login"}}}}' ;;
+    *'"Presence"'*) echo '{"v":1,"m":{"Event":{"Notice":{"account":"t/a","text":"presence"}}}}' ;;
+    *crash*) exit 3 ;;
+    *bye*) echo '{"v":1,"m":{"Ended":{"account":"t/a"}}}' ;;
+    *'"Command"'*) echo "{\"v\":1,\"m\":{\"Event\":{\"Notice\":{\"account\":\"t/a\",\"text\":\"cmd $n\"}}}}" ; echo 'not json' ;;
+  esac
+done
+"#;
+
+    fn notices(ev: &Events) -> Vec<String> {
+        ev.drain()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Notice { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn until(ev: &Events, seen: &mut Vec<String>, want: &str) {
+        for _ in 0..200 {
+            seen.extend(notices(ev));
+            if seen.iter().any(|s| s.contains(want)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("no {want:?} in {seen:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn relays_restarts_and_ends() {
+        let base = std::env::temp_dir().join(format!("zeux-plugin-test-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let script = base.join("plugin.sh");
+        std::fs::write(&script, SCRIPT).unwrap();
+        let log = base.join("plugin.log");
+        let c = ProcessConnector::new(Plugin {
+            protocol: "t".into(),
+            program: "sh".into(),
+            args: vec![script.display().to_string()],
+            capabilities: Capabilities { reactions: true, voice: true, ..Default::default() },
+            log: Some(log.clone()),
+        });
+        let caps = c.capabilities();
+        assert!(caps.reactions && !caps.voice);
+        assert_eq!(caps.name, "t");
+
+        let woke = Arc::new(AtomicUsize::new(0));
+        let w = woke.clone();
+        let ev = Events::new(move || {
+            w.fetch_add(1, Ordering::SeqCst);
+        });
+        let (tx, rx) = mpsc::unbounded_channel();
+        let run = tokio::spawn(c.run(Ctx { id: "t/a".into(), dir: base.join("a"), events: ev.clone() }, Start::Login(crate::LoginRequest::DiscordQr), rx));
+        let mut seen = Vec::new();
+        until(&ev, &mut seen, "login").await;
+        assert_eq!(seen[0], "presence", "presence goes first: {seen:?}");
+
+        tx.send(AccountCommand::Logout).unwrap();
+        until(&ev, &mut seen, "cmd").await;
+
+        // it exits: started again, and the account restored, not logged in again
+        seen.clear();
+        tx.send(AccountCommand::Open { room: "crash".into() }).unwrap();
+        until(&ev, &mut seen, "stopped").await;
+        until(&ev, &mut seen, "restore").await;
+        assert!(!seen.iter().any(|s| s == "login"), "{seen:?}");
+
+        tx.send(AccountCommand::Open { room: "bye".into() }).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), run).await.expect("the account ends").unwrap();
+        assert!(woke.load(Ordering::SeqCst) > 0);
+        assert!(log.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_fails_the_login() {
+        let c = ProcessConnector::new(Plugin {
+            protocol: "nope".into(),
+            program: "/nonexistent/zeux-plugin".into(),
+            args: vec![],
+            capabilities: Capabilities::default(),
+            log: None,
+        });
+        let ev = Events::new(|| {});
+        let dir = std::env::temp_dir().join(format!("zeux-plugin-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (_tx, rx) = mpsc::unbounded_channel();
+        tokio::time::timeout(Duration::from_secs(5), c.run(Ctx { id: "nope/a".into(), dir: dir.clone(), events: ev.clone() }, Start::Login(crate::LoginRequest::DiscordQr), rx))
+            .await
+            .expect("run returns");
+        let got = ev.drain();
+        assert!(got.iter().any(|e| matches!(e, Event::LoginFailed { error, .. } if error.contains("can't start"))), "{got:?}");
+        assert!(got.iter().any(|e| matches!(e, Event::AccountGone(a) if a == "nope/a")), "{got:?}");
+        assert!(!dir.exists(), "a failed login's folder is taken away");
+    }
+}
