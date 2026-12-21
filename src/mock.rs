@@ -292,6 +292,16 @@ pub struct ServerData {
     pub connecting: bool,
 }
 
+/// Rooms a demo space has that you aren't in.
+pub fn joinable() -> Vec<crate::JoinRoom> {
+    let room = |id: &str, topic: &str, members: i32, how: &str| crate::JoinRoom { id: s(id), name: s(id), topic: s(topic), members, how: s(how), ..Default::default() };
+    vec![
+        room("off-topic", "Anything that fits nowhere else", 214, "join"),
+        room("maintainers", "Releases and who does what", 12, "ask"),
+        room("moderation", "", 5, "invite"),
+    ]
+}
+
 pub struct WorkspaceData {
     pub kind: &'static str,
     pub name: &'static str,

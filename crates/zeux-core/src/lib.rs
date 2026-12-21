@@ -157,6 +157,32 @@ pub struct DmInfo {
     pub pending: bool,
 }
 
+/// How a room you're not in lets you in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum JoinHow {
+    /// Anyone, or anyone in its space.
+    #[default]
+    Open,
+    /// You ask, and someone in it lets you in.
+    Ask,
+    /// Only with an invitation.
+    Invite,
+}
+
+/// A room of a space that the account isn't in (`AccountCommand::Browse`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JoinableRoom {
+    pub id: String,
+    pub name: String,
+    pub topic: String,
+    /// Its icon's address (an mxc:// URI), "" for none.
+    pub avatar: String,
+    pub members: u32,
+    pub how: JoinHow,
+    /// Servers to join it through, as its space says.
+    pub via: Vec<String>,
+}
+
 /// An invitation to a room or a DM the account hasn't answered yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InviteInfo {
@@ -476,6 +502,12 @@ pub enum Event {
     /// A chat the user asked for is ready: open it (once it is in the sidebar).
     ChatReady { account: String, room: String },
     ChatFailed { account: String, error: String },
+    /// A space's rooms the account isn't in, in the space's order (`AccountCommand::Browse`);
+    /// None: they couldn't be had just now.
+    Joinable { account: String, server: String, rooms: Option<Vec<JoinableRoom>> },
+    /// `AccountCommand::JoinRoom` ended without being in the room: it failed, or it was asked
+    /// for (`text` says which, to show). Joined, it's `ChatReady`.
+    JoinAnswer { account: String, room: String, text: String },
     /// The picture of a message's attachment (`full`: the whole image, for the viewer; else
     /// the size the timeline shows). `None`: it couldn't be had (`error` says why). A moving
     /// one comes in two (`media::in_steps`): its still with `more` (and maybe a one-frame
@@ -672,6 +704,10 @@ pub enum AccountCommand {
     Join { channel: String },
     /// Matrix: a DM with `@user:server` (the existing one, else a new one), or join `#alias` / `!id`.
     StartChat { target: String },
+    /// Matrix: which rooms of a space (`ServerInfo::id`) aren't joined (`Event::Joinable`).
+    Browse { server: String },
+    /// Matrix: join one of them, or ask to be let in (`JoinHow::Ask`).
+    JoinRoom { room: String, via: Vec<String>, ask: bool },
     /// Matrix: join an invited room (answered with `Event::ChatReady`) or turn it down.
     AnswerInvite { room: String, accept: bool },
     /// The picture of an event's attachment, at most `max_side` pixels on its longer side.

@@ -62,6 +62,10 @@ struct Net {
     switch_on_login: bool,
     /// A chat the user started: open it once it shows up in the sidebar.
     pending_open: Option<(String, String)>,
+    /// The rooms of each space that aren't joined: by (account, space), with when to ask again.
+    joinable: HashMap<(String, String), (Vec<core::JoinableRoom>, std::time::Instant)>,
+    /// Rooms being joined, waiting for the server: (account, room).
+    joining: HashSet<(String, String)>,
     pics: Pics,
     /// Files waiting in a chat's composer, sent with the next Enter: by (account, room).
     pending: HashMap<(String, String), Vec<PendingUpload>>,
@@ -1082,6 +1086,8 @@ pub fn start(app: &mut App) {
             real: false,
             switch_on_login: false,
             pending_open: None,
+            joinable: HashMap::new(),
+            joining: HashSet::new(),
             pics: Pics::default(),
             pending: HashMap::new(),
             to_play: None,
@@ -1370,8 +1376,28 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 let s = st(ui);
                 s.set_new_chat_busy(false);
                 s.set_show_new_chat(false);
-                with_net(|n| n.pending_open = Some((account, room)));
+                with_net(|n| {
+                    n.joining.remove(&(account.clone(), room.clone()));
+                    n.pending_open = Some((account, room));
+                });
                 rebuild_needed = true;
+            }
+            Event::Joinable { account, server, rooms } => {
+                with_net(|n| {
+                    if let Some(e) = n.joinable.get_mut(&(account, server)) {
+                        match rooms {
+                            Some(r) => e.0 = r,
+                            // the server didn't say: sooner than usual again
+                            None => e.1 = std::time::Instant::now() + BROWSE_RETRY,
+                        }
+                    }
+                });
+                show_joinable(app, ui);
+            }
+            Event::JoinAnswer { account, room, text } => {
+                with_net(|n| n.joining.remove(&(account, room)));
+                toast(ui, &text);
+                show_joinable(app, ui);
             }
             Event::ChatFailed { error, .. } => {
                 let s = st(ui);
@@ -1498,6 +1524,102 @@ pub fn answer_invite(app: &App, ui: &AppWindow, i: usize, accept: bool) {
     });
     account_cmd(&key.0, AccountCommand::AnswerInvite { room: key.1, accept });
     show_invites(app, ui);
+}
+
+/// How long a space's list of rooms to join is kept, and how soon one that failed is asked again.
+const BROWSE_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
+const BROWSE_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The open server's (account, space), if it is a real Matrix space.
+fn open_space(app: &App) -> Option<(String, String)> {
+    if !is_real(app) {
+        return None;
+    }
+    let sd = app.profiles[0].workspaces.get(app.ws)?.servers.get(app.server)?;
+    let (account, space) = sd.server.id.split_once(SEP)?;
+    (sd.server.protocol == "matrix" && space.starts_with('!')).then(|| (account.to_string(), space.to_string()))
+}
+
+/// The open space's rooms you're not in, after its own in the sidebar and on its page; asks
+/// the server for them when what's known is old.
+pub fn show_joinable(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    let Some(key) = open_space(app) else {
+        let demo = DEMO && !is_real(app) && s.get_server_protocol() == "matrix";
+        s.set_joinable(model(if demo { mock::joinable() } else { vec![] }));
+        return;
+    };
+    let now = std::time::Instant::now();
+    let ask = with_net(|n| match n.joinable.get_mut(&key) {
+        Some(e) if e.1 > now => false,
+        Some(e) => {
+            e.1 = now + BROWSE_EVERY;
+            true
+        }
+        None => {
+            n.joinable.insert(key.clone(), (vec![], now + BROWSE_EVERY));
+            true
+        }
+    });
+    if ask == Some(true) {
+        account_cmd(&key.0, AccountCommand::Browse { server: key.1.clone() });
+    }
+    // joined since the list came: it's among the server's own by now
+    let mine: HashSet<&str> = app.profiles[0].workspaces[app.ws].servers[app.server].channels.iter().map(|c| c.id.as_str()).collect();
+    let rows = with_net(|n| {
+        let rooms = n.joinable.get(&key).map(|e| e.0.as_slice()).unwrap_or_default();
+        rooms.iter().filter(|r| !mine.contains(r.id.as_str())).map(|r| join_row(&key.0, r, n.joining.contains(&(key.0.clone(), r.id.clone())))).collect::<Vec<_>>()
+    });
+    s.set_joinable(model(rows.unwrap_or_default()));
+}
+
+fn join_row(account: &str, r: &core::JoinableRoom, busy: bool) -> crate::JoinRoom {
+    crate::JoinRoom {
+        id: r.id.clone().into(),
+        name: r.name.clone().into(),
+        topic: one_line(&r.topic).into(),
+        avatar: avatar_key(account, &r.avatar),
+        members: r.members as i32,
+        how: match r.how {
+            core::JoinHow::Open => "join",
+            core::JoinHow::Ask => "ask",
+            core::JoinHow::Invite => "invite",
+        }
+        .into(),
+        busy,
+    }
+}
+
+/// A room to join picked: `sure` joins it, else what it is comes first, with the Join button.
+pub fn join_room(app: &App, ui: &AppWindow, id: &str, sure: bool) {
+    let Some(r) = st(ui).get_joinable().iter().find(|r| r.id == id) else { return };
+    if r.busy {
+        return;
+    }
+    if r.how == "invite" {
+        toast(ui, &format!("{} is invite only: someone in it has to invite you", r.name));
+        return;
+    }
+    let asks = r.how == "ask";
+    if !sure {
+        let people = format!("{} member{}", r.members, if r.members == 1 { "" } else { "s" });
+        let body = if r.topic.is_empty() { people } else { format!("{}\n\n{people}", r.topic) };
+        let title = if asks { format!("Ask to join {}?", r.name) } else { format!("Join {}?", r.name) };
+        let id = id.to_string();
+        let a = crate::features::Ask { title: &title, body: &body, action: if asks { "Ask to join" } else { "Join" }, confirm: true, ..Default::default() };
+        crate::features::ask(ui, a, move |app, ui, _| join_room(app, ui, &id, true));
+        return;
+    }
+    let Some(key) = open_space(app) else {
+        toast(ui, "This is the demo: there's no room to join");
+        return;
+    };
+    let via = with_net(|n| {
+        n.joining.insert((key.0.clone(), id.to_string()));
+        n.joinable.get(&key).and_then(|e| e.0.iter().find(|r| r.id == id)).map(|r| r.via.clone())
+    });
+    account_cmd(&key.0, AccountCommand::JoinRoom { room: id.to_string(), via: via.flatten().unwrap_or_default(), ask: asks });
+    show_joinable(app, ui);
 }
 
 /// Opens the chat the user started, if the sidebar has it by now.

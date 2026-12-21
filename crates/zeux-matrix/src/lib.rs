@@ -824,6 +824,28 @@ impl Account {
                     });
                 });
             }
+            AccountCommand::Browse { server } => {
+                let Ok(space) = OwnedRoomId::try_from(server.as_str()) else { return };
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let rooms = joinable(&c, &space).await;
+                    ev.send(Event::Joinable { account: id, server, rooms });
+                });
+            }
+            AccountCommand::JoinRoom { room, via, ask } => {
+                use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedServerName};
+                let Ok(target) = OwnedRoomOrAliasId::try_from(room.as_str()) else { return };
+                let via: Vec<OwnedServerName> = via.iter().filter_map(|v| OwnedServerName::try_from(v.as_str()).ok()).collect();
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let res = if ask { c.knock(target, None, via).await } else { c.join_room_by_id_or_alias(&target, &via).await };
+                    ev.send(match res {
+                        Ok(_) if ask => Event::JoinAnswer { account: id, room, text: "Asked to join: you're in once someone there lets you in".into() },
+                        Ok(_) => Event::ChatReady { account: id, room },
+                        Err(e) => Event::JoinAnswer { account: id, room, text: format!("Couldn't join: {}", short_err(&e.to_string())) },
+                    });
+                });
+            }
             AccountCommand::AnswerInvite { room, accept } => {
                 let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else {
                     self.ctx.send(Event::Notice { account: self.ctx.id.clone(), text: "That invite is gone.".into() });
@@ -2032,6 +2054,59 @@ async fn space_children(room: &Room) -> (Vec<(OwnedRoomId, Option<String>)>, Has
     (v, removed)
 }
 
+/// How many pages (of 50 rooms) of a space's hierarchy are read at most.
+const HIERARCHY_PAGES: usize = 10;
+
+/// The rooms of a space (and of the spaces in it) that the account isn't in; None when the
+/// server didn't say.
+async fn joinable(client: &Client, space: &OwnedRoomId) -> Option<Vec<JoinableRoom>> {
+    use matrix_sdk::ruma::api::client::space::get_hierarchy::v1::Request;
+    let mut chunks = Vec::new();
+    let mut from = None;
+    for _ in 0..HIERARCHY_PAGES {
+        let mut r = Request::new(space.clone());
+        r.from = from.take();
+        r.limit = Some(50u32.into());
+        let page = client.send(r).await.ok()?;
+        chunks.extend(page.rooms);
+        from = page.next_batch;
+        if from.is_none() {
+            break;
+        }
+    }
+    let joined: HashSet<OwnedRoomId> = client.joined_rooms().iter().map(|r| r.room_id().to_owned()).collect();
+    Some(joinable_of(chunks, &joined))
+}
+
+/// A hierarchy's rooms not in `joined`, in the server's order (each space's own).
+fn joinable_of(chunks: Vec<matrix_sdk::ruma::api::client::space::SpaceHierarchyRoomsChunk>, joined: &HashSet<OwnedRoomId>) -> Vec<JoinableRoom> {
+    use matrix_sdk::ruma::room::{JoinRuleSummary, RoomType};
+    let mut via: HashMap<OwnedRoomId, Vec<String>> = HashMap::new();
+    for e in chunks.iter().flat_map(|c| &c.children_state).filter_map(|e| e.deserialize().ok()) {
+        via.entry(e.state_key).or_default().extend(e.content.via.iter().map(|s| s.to_string()));
+    }
+    let mut seen = HashSet::new();
+    chunks
+        .into_iter()
+        .map(|c| c.summary)
+        .filter(|r| r.room_type != Some(RoomType::Space) && !joined.contains(&r.room_id) && seen.insert(r.room_id.clone()))
+        .map(|r| JoinableRoom {
+            name: r.name.filter(|n| !n.trim().is_empty()).or(r.canonical_alias.map(|a| a.to_string())).unwrap_or_else(|| r.room_id.to_string()),
+            topic: r.topic.unwrap_or_default(),
+            avatar: r.avatar_url.map(|u| u.to_string()).unwrap_or_default(),
+            members: u64::from(r.num_joined_members) as u32,
+            how: match r.join_rule {
+                // (a restricted room in this list is one its space lets you into)
+                JoinRuleSummary::Public | JoinRuleSummary::Restricted(_) | JoinRuleSummary::KnockRestricted(_) => JoinHow::Open,
+                JoinRuleSummary::Knock => JoinHow::Ask,
+                _ => JoinHow::Invite,
+            },
+            via: via.remove(&r.room_id).unwrap_or_default(),
+            id: r.room_id.to_string(),
+        })
+        .collect()
+}
+
 /// The spaces a room names as its parents (m.space.parent with `via`), each with who said so.
 async fn space_parents(room: &Room) -> Vec<(OwnedRoomId, Option<OwnedUserId>)> {
     let Ok(events) = room.get_state_events_static::<SpaceParentEventContent>().await else { return vec![] };
@@ -2546,6 +2621,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn rooms_to_join() {
+        let room = |id: &str, more: serde_json::Value| {
+            let mut v = serde_json::json!({"room_id": id, "num_joined_members": 5, "world_readable": false, "guest_can_join": false, "join_rule": "public", "children_state": []});
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value(v).unwrap()
+        };
+        let child = |id: &str| serde_json::json!({"type": "m.space.child", "state_key": id, "sender": "@a:x.org", "origin_server_ts": 1, "content": {"via": ["x.org", "y.org"]}});
+        let chunks = vec![
+            room("!s:x.org", serde_json::json!({"room_type": "m.space", "children_state": [child("!in:x.org"), child("!a:x.org"), child("!b:x.org")]})),
+            room("!in:x.org", serde_json::json!({"name": "joined"})),
+            room("!a:x.org", serde_json::json!({"name": "general", "topic": "all of it", "join_rule": "restricted", "allowed_room_ids": ["!s:x.org"]})),
+            room("!b:x.org", serde_json::json!({"canonical_alias": "#b:x.org", "join_rule": "knock"})),
+            // in two spaces: once
+            room("!a:x.org", serde_json::json!({"name": "general"})),
+            room("!c:x.org", serde_json::json!({"name": " ", "join_rule": "invite"})),
+        ];
+        let got = joinable_of(chunks, &HashSet::from([OwnedRoomId::try_from("!in:x.org").unwrap()]));
+        assert_eq!(got.iter().map(|r| (r.name.as_str(), r.how)).collect::<Vec<_>>(), [("general", JoinHow::Open), ("#b:x.org", JoinHow::Ask), ("!c:x.org", JoinHow::Invite)]);
+        assert_eq!((got[0].via.as_slice(), got[0].topic.as_str(), got[0].members), (["x.org".to_string(), "y.org".to_string()].as_slice(), "all of it", 5));
+    }
 
     #[test]
     fn server_from_user_id() {

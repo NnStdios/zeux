@@ -150,6 +150,17 @@ export struct TextBlock {
 }
 
 /// A room on a server's home page.
+// a room of the open space you aren't in
+export struct JoinRoom {
+    id: string,
+    name: string,
+    topic: string,
+    avatar: string,       // its own picture (AppState.avatar-of), "" for none
+    members: int,
+    how: string,          // "join", "ask" (someone lets you in) or "invite" (only that way)
+    busy: bool,           // joining: waiting for the server
+}
+
 export struct RoomCard {
     index: int,           // the channel (in the server's list)
     name: string,
@@ -645,6 +656,10 @@ export global AppState {
     in-out property <bool> server-home;
     in-out property <string> server-topic;
     in-out property <[RoomCard]> server-rooms;
+    // the open space's rooms you aren't in, and joining one (sure: without asking first)
+    in-out property <[JoinRoom]> joinable;
+    in-out property <bool> joinable-closed;
+    callback join-room(id: string, sure: bool);
     callback open-server-home();
     callback open-room-card(int);
     callback server-mark-read();

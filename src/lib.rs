@@ -419,6 +419,7 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
     s.set_active_channel(if home { -1 } else { app.visible.iter().position(|&r| r == app.channel).map(|x| x as i32).unwrap_or(-1) });
     s.set_server_offline(sd.offline.clone().into());
     s.set_server_connecting(sd.connecting);
+    backend::show_joinable(app, ui);
 }
 
 /// Updates only the channel rows that are visible (e.g. the voice users).
@@ -2537,6 +2538,7 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
+    s.on_join_room(|id, sure| with_app(|app, ui| backend::join_room(app, ui, &id, sure)));
     s.on_server_mark_read(|| with_app(|app, ui| menus::pick_on(app, ui, "this-server", 0, "read")));
     s.on_toggle_mute(|| with_app(menus::toggle_mute));
     s.on_toggle_deafen(|| with_app(menus::toggle_deafen));

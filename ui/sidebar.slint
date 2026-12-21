@@ -1,7 +1,7 @@
 // Zeux: sidebar (channel list, Home navigation, DM list) plus the voice card and the user panel.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Channel, VoiceUser, DmItem, InviteItem } from "state.slint";
+import { AppState, Channel, VoiceUser, DmItem, InviteItem, JoinRoom } from "state.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, SoftScroll, SelectFlash } from "components.slint";
 
 component VoiceUserRow inherits Rectangle {
@@ -213,6 +213,59 @@ component ChannelRow inherits VerticalLayout {
     for u in ch.users: VoiceUserRow {
         u: u;
         indent: 30px + root.indent;
+    }
+}
+
+// a room of the space you aren't in: dimmed, a click says what it is and offers to join it
+component JoinRow inherits Rectangle {
+    in property <JoinRoom> room;
+    height: 32px;
+    border-radius: Theme.r-sm + 1px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.anim; easing: Motion.ease; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 8px;
+        pic := Rectangle {
+            width: 17px;
+            height: 17px;
+            y: (parent.height - self.height) / 2;
+            opacity: 0.55;
+            property <bool> pictured: room.avatar != "" && AppState.avatar-of(room.avatar, AppState.avatar-rev).width > 0;
+            if !pic.pictured: Image {
+                source: room.how == "join" ? Icons.hash : Icons.lock;
+                width: 17px;
+                height: 17px;
+                colorize: Theme.text-faint;
+            }
+            if pic.pictured: Avatar {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 20px;
+                url: room.avatar;
+            }
+        }
+        Text {
+            text: room.name;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+            font-size: Theme.fs-md * 0.96;
+            font-weight: 500;
+            color: ta.has-hover ? Theme.text-muted : Theme.text-faint;
+        }
+        if room.busy || (ta.has-hover && room.how != "invite"): Text {
+            text: room.busy ? "Joining…" : room.how == "ask" ? "Ask" : "Join";
+            color: room.busy ? Theme.text-faint : Theme.accent;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.join-room(room.id, false); }
     }
 }
 
@@ -551,6 +604,37 @@ export component ChannelSidebar inherits Glass {
                     protocol: AppState.server-protocol;
                     selected: i == AppState.active-channel;
                     cursor: i == AppState.side-cursor && AppState.pane == "sidebar";
+                }
+                if AppState.joinable.length > 0: Rectangle {
+                    height: 30px;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-top: 8px;
+                        spacing: 4px;
+                        Image {
+                            source: AppState.joinable-closed ? Icons.chevron-right : Icons.chevron-down;
+                            width: 12px;
+                            height: 12px;
+                            y: (parent.height - self.height) / 2 + 4px;
+                            colorize: jta.has-hover ? Theme.text : Theme.text-faint;
+                        }
+                        Text {
+                            text: "NOT JOINED · \{AppState.joinable.length}";
+                            color: jta.has-hover ? Theme.text : Theme.text-faint;
+                            font-size: Theme.fs-xs;
+                            font-weight: 750;
+                            letter-spacing: 0.6px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    jta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.joinable-closed = !AppState.joinable-closed; }
+                    }
+                }
+                if !AppState.joinable-closed: VerticalLayout {
+                    spacing: 1px;
+                    for r in AppState.joinable: JoinRow { room: r; }
                 }
             }
         }

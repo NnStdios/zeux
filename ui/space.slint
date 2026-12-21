@@ -1,7 +1,7 @@
 // Zeux: a server's own page (a Matrix space, a Mumble server): what it is, what's new in it.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, RoomCard } from "state.slint";
+import { AppState, RoomCard, JoinRoom } from "state.slint";
 import { Glass, Avatar, Badge, Chip, SectionLabel, Button, SoftScroll, SelectFlash } from "components.slint";
 
 component RoomRow inherits Rectangle {
@@ -100,6 +100,68 @@ component RoomRow inherits Rectangle {
             if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                 AppState.open-ctx-menu("room", room.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+        }
+    }
+}
+
+// a room of the space you aren't in, with its button to join
+component JoinCard inherits Rectangle {
+    in property <JoinRoom> room;
+    height: 54px;
+    border-radius: Theme.r-md;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 12px;
+        pic := Rectangle {
+            width: 34px;
+            height: 34px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-sm + 2px;
+            property <bool> pictured: room.avatar != "" && AppState.avatar-of(room.avatar, AppState.avatar-rev).width > 0;
+            background: self.pictured ? transparent : Theme.hover;
+            if !pic.pictured: Image {
+                source: room.how == "join" ? Icons.hash : Icons.lock;
+                width: 17px;
+                height: 17px;
+                colorize: Theme.text-faint;
+            }
+            if pic.pictured: Avatar {
+                size: 34px;
+                url: room.avatar;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text {
+                text: room.name;
+                color: Theme.text-muted;
+                font-weight: 550;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+            Text {
+                text: "\{room.members} member" + (room.members == 1 ? "" : "s") + (room.topic == "" ? "" : " · " + room.topic);
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+        if room.how == "invite": Text {
+            text: "Invite only";
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+        }
+        if room.how != "invite": Button {
+            text: room.busy ? "Joining…" : room.how == "ask" ? "Ask to join" : "Join";
+            kind: "secondary";
+            enabled: !room.busy;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.join-room(room.id, true); }
         }
     }
 }
@@ -254,6 +316,19 @@ export component ServerHome inherits Glass {
                             height: 54px;
                             vertical-alignment: center;
                         }
+                    }
+                }
+                if AppState.joinable.length > 0: SectionLabel { text: "ROOMS YOU HAVEN'T JOINED"; }
+                if AppState.joinable.length > 0: Rectangle {
+                    height: jl.preferred-height;
+                    border-radius: Theme.r-lg;
+                    background: Theme.glass;
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+                    jl := VerticalLayout {
+                        padding: 6px;
+                        spacing: 2px;
+                        for r in AppState.joinable: JoinCard { room: r; }
                     }
                 }
             }
