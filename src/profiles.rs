@@ -1,0 +1,192 @@
+//! Your profiles, in `profiles.toml` next to `prefs.toml`: each is a name and which of the
+//! accounts it shows. The accounts themselves are signed in once, for all of them, and stay
+//! connected whichever profile is open.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Profiles {
+    /// The open one.
+    #[serde(default)]
+    pub active: usize,
+    #[serde(default, rename = "profile")]
+    pub list: Vec<One>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct One {
+    pub name: String,
+    /// Its colour, by its place among the account colours.
+    #[serde(default)]
+    pub color: usize,
+    /// The accounts' ids; None: every account, the ones added later too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<Vec<String>>,
+}
+
+impl Default for Profiles {
+    fn default() -> Self {
+        Profiles { active: 0, list: vec![One { name: "Me".into(), ..Default::default() }] }
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    Some(crate::prefs::config_dir()?.join("profiles.toml"))
+}
+
+pub fn load() -> Profiles {
+    let Some(p) = path() else { return Profiles::default() };
+    let Ok(text) = std::fs::read_to_string(&p) else { return Profiles::default() };
+    match toml::from_str::<Profiles>(&text) {
+        Ok(o) => o.checked(),
+        Err(e) => {
+            eprintln!("zeux: profiles.toml is not valid ({}); kept as profiles.toml.broken", e.message());
+            let _ = std::fs::rename(&p, p.with_extension("toml.broken"));
+            Profiles::default()
+        }
+    }
+}
+
+pub fn save(o: &Profiles) {
+    let Some(p) = path() else { return };
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    match toml::to_string(o) {
+        Ok(text) => {
+            let tmp = p.with_extension("toml.tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, &p);
+            }
+        }
+        Err(e) => eprintln!("zeux: can't write profiles.toml: {e}"),
+    }
+}
+
+impl Profiles {
+    /// At least one, and the open one among them.
+    fn checked(mut self) -> Self {
+        if self.list.is_empty() {
+            return Profiles::default();
+        }
+        self.active = self.active.min(self.list.len() - 1);
+        self
+    }
+
+    /// Profile `i` shows this account.
+    pub fn has(&self, i: usize, account: &str) -> bool {
+        self.list.get(i).is_some_and(|p| p.accounts.as_ref().is_none_or(|a| a.iter().any(|x| x == account)))
+    }
+
+    /// The open profile shows this account.
+    pub fn here(&self, account: &str) -> bool {
+        self.has(self.active, account)
+    }
+
+    /// The name as it can be used for profile `i` (None: a new one), or why it can't.
+    fn name(&self, name: &str, i: Option<usize>) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A profile needs a name".into());
+        }
+        if self.list.iter().enumerate().any(|(k, p)| Some(k) != i && p.name.to_lowercase() == name.to_lowercase()) {
+            return Err(format!("There's already a profile called {name}"));
+        }
+        Ok(name.to_string())
+    }
+
+    /// A new profile, with no accounts yet; its place in the list.
+    pub fn add(&mut self, name: &str) -> Result<usize, String> {
+        let name = self.name(name, None)?;
+        // a colour none has yet, as long as there are any
+        let color = (0..).find(|c| self.list.iter().all(|p| p.color != *c)).unwrap_or(0);
+        self.list.push(One { name, color, accounts: Some(vec![]) });
+        Ok(self.list.len() - 1)
+    }
+
+    /// Renames one; its old name.
+    pub fn rename(&mut self, i: usize, name: &str) -> Result<String, String> {
+        let name = self.name(name, Some(i))?;
+        let p = self.list.get_mut(i).ok_or("That profile is gone")?;
+        Ok(std::mem::replace(&mut p.name, name))
+    }
+
+    /// Takes one out (never the last); the open one stays open, or the first is instead.
+    pub fn remove(&mut self, i: usize) -> Option<One> {
+        if self.list.len() < 2 || i >= self.list.len() {
+            return None;
+        }
+        self.active = match self.active {
+            a if a == i => 0,
+            a if a > i => a - 1,
+            a => a,
+        };
+        Some(self.list.remove(i))
+    }
+
+    /// The open profile shows an account or not (`all`: the accounts there are, for one that
+    /// showed every account until now).
+    pub fn set_here(&mut self, account: &str, on: bool, all: &[String]) {
+        let active = self.active;
+        let Some(p) = self.list.get_mut(active) else { return };
+        if p.accounts.is_none() && on {
+            return;
+        }
+        let ids = p.accounts.get_or_insert_with(|| all.to_vec());
+        ids.retain(|a| a != account);
+        if on {
+            ids.push(account.to_string());
+        }
+    }
+
+    /// An account signed out: no profile has it any more.
+    pub fn forget(&mut self, account: &str) {
+        for ids in self.list.iter_mut().filter_map(|p| p.accounts.as_mut()) {
+            ids.retain(|a| a != account);
+        }
+    }
+
+    /// Where an account the open profile doesn't show is.
+    pub fn elsewhere(&self, account: &str) -> Option<usize> {
+        (!self.here(account)).then(|| (0..self.list.len()).find(|&i| self.has(i, account))).flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles() {
+        let mut p = Profiles::default();
+        assert!(p.here("a") && p.elsewhere("a").is_none());
+        // the first one shows everything until an account is taken out of it
+        p.set_here("a", true, &["a".into(), "b".into()]);
+        assert_eq!(p.list[0].accounts, None);
+        assert_eq!(p.add(" Bots "), Ok(1));
+        assert!(p.add("bots").is_err() && p.add("  ").is_err());
+        assert!(p.rename(1, "me").is_err() && p.rename(1, "BOTS") == Ok("Bots".into()));
+        p.active = 1;
+        assert!(!p.here("a") && p.elsewhere("a") == Some(0));
+        p.set_here("a", true, &[]);
+        assert!(p.here("a") && !p.here("b"));
+        p.active = 0;
+        p.set_here("a", false, &["a".into(), "b".into()]);
+        assert!(!p.here("a") && p.here("b") && p.elsewhere("a") == Some(1));
+        // written and read back the same
+        let text = toml::to_string(&p).unwrap();
+        assert_eq!(toml::from_str::<Profiles>(&text).unwrap(), p);
+        p.forget("a");
+        assert_eq!(p.list[1].accounts, Some(vec![]));
+        // the open one stays open when another goes, and the last can't go
+        assert_eq!(p.add("Work"), Ok(2));
+        assert_eq!((p.list[1].color, p.list[2].color), (1, 2));
+        p.active = 2;
+        assert!(p.remove(1).is_some() && p.active == 1);
+        assert!(p.remove(1).is_some() && p.active == 0);
+        assert!(p.remove(0).is_none());
+        // a file someone edited
+        assert_eq!(toml::from_str::<Profiles>("active = 7").unwrap().checked(), Profiles::default());
+    }
+}

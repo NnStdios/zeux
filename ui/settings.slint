@@ -423,12 +423,16 @@ component AccountsPage inherits VerticalLayout {
         title: "Accounts & profiles";
     }
     SectionLabel { text: "APP PROFILES"; }
-    HorizontalLayout {
-        spacing: 12px;
-        alignment: start;
+    // as many beside each other as fit, the rest under them; "New profile" comes last
+    cards := Rectangle {
+        property <int> per-row: max(1, floor((self.width + 12px) / 242px));
+        property <int> count: AppState.profiles.length;
+        height: (floor(self.count / self.per-row) + 1) * 132px - 12px;
         for p[i] in AppState.profiles: Rectangle {
+            x: mod(i, cards.per-row) * 242px;
+            y: floor(i / cards.per-row) * 132px;
             width: 230px;
-            height: 112px;
+            height: 120px;
             border-radius: Theme.r-lg;
             background: i == AppState.active-profile ? Theme.accent.with-alpha(0.12) : Theme.glass;
             border-width: 1px;
@@ -452,7 +456,7 @@ component AccountsPage inherits VerticalLayout {
                             font-weight: 700;
                         }
                         Text {
-                            text: "\{p.accounts} accounts";
+                            text: p.accounts == 1 ? "1 account" : "\{p.accounts} accounts";
                             color: Theme.text-faint;
                             font-size: Theme.fs-xs;
                         }
@@ -475,10 +479,32 @@ component AccountsPage inherits VerticalLayout {
                     }
                 }
             }
+            // yours (not the demo's): another name, or gone (never the last)
+            if i < AppState.own-profiles: HorizontalLayout {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 8px;
+                width: self.preferred-width;
+                height: 28px;
+                spacing: 2px;
+                IconButton {
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.edit;
+                    clicked => { AppState.rename-profile(i); }
+                }
+                if AppState.own-profiles > 1: IconButton {
+                    size: 28px;
+                    icon-size: 14px;
+                    icon: Icons.close;
+                    clicked => { AppState.delete-profile(i); }
+                }
+            }
         }
         Rectangle {
+            x: mod(cards.count, cards.per-row) * 242px;
+            y: floor(cards.count / cards.per-row) * 132px;
             width: 160px;
-            height: 112px;
+            height: 120px;
             border-radius: Theme.r-lg;
             border-width: 1.5px;
             border-color: nta.has-hover ? Theme.accent : Theme.glass-border;
@@ -502,7 +528,10 @@ component AccountsPage inherits VerticalLayout {
                     font-size: Theme.fs-sm;
                 }
             }
-            nta := TouchArea { mouse-cursor: pointer; }
+            nta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.new-profile(); }
+            }
         }
     }
     HorizontalLayout {
@@ -579,6 +608,16 @@ component AccountsPage inherits VerticalLayout {
                         y: (parent.height - self.height) / 2;
                         text: a.off ? "Off" : a.status == "connected" ? "Connected" : a.status == "connecting" ? "Connecting…" : "Offline";
                         tone: a.off ? Theme.text-faint : a.status == "connected" ? Theme.success : a.status == "connecting" ? Theme.warning : Theme.text-faint;
+                    }
+                    // with more profiles than one: whether the open one shows it
+                    if AppState.own-profiles > 1 && AppState.active-profile < AppState.own-profiles: Button {
+                        y: (parent.height - self.height) / 2;
+                        height: 26px;
+                        text: a.in-profile ? "In " + AppState.profiles[AppState.active-profile].name : "Add to " + AppState.profiles[AppState.active-profile].name;
+                        kind: a.in-profile ? "secondary" : "primary";
+                        has-icon: a.in-profile;
+                        icon: Icons.check;
+                        clicked => { AppState.account-here(ai, !a.in-profile); }
                     }
                     Toggle {
                         y: (parent.height - self.height) / 2;

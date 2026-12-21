@@ -1108,7 +1108,8 @@ export component ProfileMenu inherits Glass {
         spacing: 4px;
         HorizontalLayout {
             padding: 6px;
-            SectionLabel { text: "APP PROFILES"; }
+            SectionLabel { text: "APP PROFILES"; horizontal-stretch: 1; vertical-alignment: center; }
+            if AppState.profiles.length > 1: Kbd { text: "Ctrl Shift P"; }
         }
         for p[i] in AppState.profiles: Rectangle {
             height: 58px;
@@ -1136,7 +1137,7 @@ export component ProfileMenu inherits Glass {
                         font-weight: 650;
                     }
                     Text {
-                        text: p.description + " · \{p.accounts} accounts";
+                        text: p.description + (p.accounts == 1 ? " · 1 account" : " · \{p.accounts} accounts");
                         color: Theme.text-faint;
                         font-size: Theme.fs-xs;
                         overflow: elide;
@@ -1182,8 +1183,6 @@ export component ProfileMenu inherits Glass {
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
-                Kbd { text: "Ctrl Shift P"; y: (parent.height - self.height) / 2; }
-                Rectangle { width: 4px; }
             }
             mta := TouchArea {
                 mouse-cursor: pointer;

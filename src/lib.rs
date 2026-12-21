@@ -23,6 +23,7 @@ mod mock;
 mod notify;
 mod player;
 mod prefs;
+mod profiles;
 mod ptt;
 mod rail;
 mod recent;
@@ -472,13 +473,11 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
     let prefs = app.x.prefs.clone();
     features::load_shown(app, &prefs);
     let p = app.prof();
-    s.set_active_profile(app.p as i32);
     let me_handle = p.accounts.first().map(|a| a.handle.clone()).unwrap_or_default();
     s.set_me_handle(me_handle);
-    app.accounts.set_vec(p.accounts.clone());
+    app.accounts.set_vec(backend::account_rows(app));
     s.set_accounts(ModelRc::from(app.accounts.clone()));
-    let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
-    s.set_profiles(model(profiles));
+    backend::show_profiles(app, ui);
     features::refresh_dms(app, ui);
     features::refresh_home(app, ui);
     refresh_workspaces(app, ui);
@@ -490,6 +489,25 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
         // nothing to open yet (a real account still syncing): Home
         select_workspace(app, ui, 0);
     }
+}
+
+/// Opens profile `i` of the list: one of yours, or (after them) one of the demo's.
+fn select_profile(app: &mut App, ui: &AppWindow, i: usize) {
+    let own = backend::own_profiles();
+    if i < own {
+        // (a voice call goes on: its account is connected all the same)
+        return backend::open_profile(app, ui, i);
+    }
+    let p = if own > 0 { i - own + 1 } else { i };
+    if p >= app.profiles.len() {
+        return;
+    }
+    remove_me_from_voice(app);
+    let s = st(ui);
+    s.set_in_voice(false);
+    s.set_streaming(false);
+    app.p = p;
+    apply_profile(app, ui);
 }
 
 fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
@@ -925,6 +943,7 @@ fn at_bottom(f: impl FnOnce()) {
 
 /// The account's chat `room` opens, at its newest messages. `false`: it isn't there.
 pub(crate) fn open_chat_of(app: &mut App, ui: &AppWindow, account: &str, room: &str) -> bool {
+    backend::go_to_account(app, ui, account);
     let Some(t) = backend::target_of(app, account, room).filter(|_| backend::is_real(app)) else { return false };
     // at its newest messages (the one clicked), not where it was left
     at_bottom(|| open_target(app, ui, t));
@@ -2254,19 +2273,24 @@ fn apply_start_view(view: &str) {
 fn wire_callbacks(win: &AppWindow) {
     let s = st(win);
 
-    s.on_select_profile(|i| {
+    s.on_select_profile(|i| with_app(|app, ui| select_profile(app, ui, i.max(0) as usize)));
+    s.on_next_profile(|| {
         with_app(|app, ui| {
-            if i as usize >= app.profiles.len() {
+            let s = st(ui);
+            let n = s.get_profiles().row_count();
+            if n < 2 {
+                s.set_show_profile_menu(true);
                 return;
             }
-            remove_me_from_voice(app);
-            let s = st(ui);
-            s.set_in_voice(false);
-            s.set_streaming(false);
-            app.p = i as usize;
-            apply_profile(app, ui);
+            select_profile(app, ui, (s.get_active_profile().max(0) as usize + 1) % n);
+            s.set_toast(app.prof().profile.name.clone());
+            s.set_toast_tick(s.get_toast_tick() + 1);
         })
     });
+    s.on_new_profile(|| with_app(|_, ui| backend::new_profile(ui)));
+    s.on_rename_profile(|i| with_app(|_, ui| backend::rename_profile(ui, i.max(0) as usize)));
+    s.on_delete_profile(|i| with_app(|_, ui| backend::delete_profile(ui, i.max(0) as usize)));
+    s.on_account_here(|i, on| with_app(|app, ui| backend::account_here(app, ui, i.max(0) as usize, on)));
     s.on_select_workspace(|i| with_app(|app, ui| select_workspace(app, ui, i as usize)));
     s.on_rail_server(|n| with_app(|app, _| app.x.rail.iter().enumerate().filter(|r| r.1 .0 != features::FOLDER).nth(n.max(0) as usize).map_or(-1, |r| r.0 as i32)));
     s.on_rail_drop(|from, at| with_app(|app, ui| features::rail_drop(app, ui, from.max(0) as usize, at)));
@@ -2868,8 +2892,7 @@ fn wire_callbacks(win: &AppWindow) {
             app.accounts.push(a);
             let n = app.prof().accounts.len() as i32;
             app.prof_mut().profile.accounts = n;
-            let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
-            st(ui).set_profiles(model(profiles));
+            backend::show_profiles(app, ui);
             refresh_workspaces(app, ui);
             let idx = app.accounts.row_count() - 1;
             Timer::single_shot(Duration::from_millis(1400), move || {

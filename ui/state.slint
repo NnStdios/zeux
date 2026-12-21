@@ -891,6 +891,16 @@ export global AppState {
 
     // ---- callbacks (implemented in Rust) ----
     callback select-profile(int);
+    // the profile after the open one (Ctrl+Shift+P)
+    callback next-profile();
+    // how many of `profiles` are yours: named, deleted and filled in Settings (the demo's after
+    // them aren't)
+    in-out property <int> own-profiles;
+    callback new-profile();
+    callback rename-profile(int);
+    callback delete-profile(int);
+    // an account goes into the open profile, or out of it
+    callback account-here(int, bool);
     callback select-workspace(int);
     callback select-server(int);
     // dragging rail row `rail-drag` (-1: nothing); `rail-drag-at`: the row under the pointer

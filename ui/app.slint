@@ -202,6 +202,11 @@ export component AppWindow inherits Window {
                 AppState.toggle-deafen();
                 return accept;
             }
+            // Ctrl+Shift+P: the next profile
+            if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta && !root.modal && (e.text == "p" || e.text == "P")) {
+                AppState.next-profile();
+                return accept;
+            }
             // Ctrl+1 Home, Ctrl+2…9 the rail's servers in order, from anywhere (typing too)
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal
                 && e.text.character-count == 1 && e.text.is-float() && e.text != "0") {

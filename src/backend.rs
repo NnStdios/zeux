@@ -88,6 +88,8 @@ struct Net {
     talking: HashMap<String, (HashSet<String>, bool)>,
     ptt_down: bool,
     binder: Option<crate::ptt::Binder>,
+    /// Your profiles: which accounts each shows. The open one is `App::profiles[0]`.
+    profiles: crate::profiles::Profiles,
 }
 
 impl Net {
@@ -1104,13 +1106,18 @@ pub fn start(app: &mut App) {
             talking: HashMap::new(),
             ptt_down: false,
             binder: None,
+            profiles: crate::profiles::load(),
         })
     });
     // push-to-talk, binding its key, and the settings' mic meter
     VOICE_TIMER.with(|t| t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(20), voice_poll));
     if saved > 0 || !DEMO || app.profiles.is_empty() {
-        app.profiles.insert(0, empty_profile());
-        with_net(|n| n.real = true);
+        let mut p = empty_profile();
+        with_net(|n| {
+            n.real = true;
+            p.profile = profile_row(n, n.profiles.active);
+        });
+        app.profiles.insert(0, p);
     }
 }
 
@@ -1151,6 +1158,190 @@ pub fn target_of(app: &App, account: &str, room: &str) -> Option<Target> {
                 .flatten()
         })
     })
+}
+
+// Your profiles (profiles.rs). Every account stays connected; the open profile's rooms and
+// chats are built from its own accounts only, as the app's one real profile (`profiles[0]`).
+
+/// One of them as the lists show it.
+fn profile_row(n: &Net, i: usize) -> Profile {
+    let Some(one) = n.profiles.list.get(i) else { return empty_profile().profile };
+    let accounts: Vec<&AccountInfo> = n.accounts.iter().filter(|a| n.profiles.has(i, &a.id)).collect();
+    let chats = |a: &AccountInfo| {
+        let rooms = n.servers.get(&a.id).into_iter().flatten().flat_map(|s| &s.channels).filter(|c| c.unread).count();
+        rooms + n.dms.get(&a.id).into_iter().flatten().filter(|d| d.unread > 0).count()
+    };
+    let unread: usize = accounts.iter().map(|a| chats(a)).sum();
+    // the one that shows everything is you: your own initials
+    let name = match accounts.first() {
+        Some(a) if one.accounts.is_none() && !a.display_name.is_empty() => &a.display_name,
+        Some(a) if one.accounts.is_none() => &a.handle,
+        _ => &one.name,
+    };
+    Profile {
+        name: one.name.clone().into(),
+        description: match unread {
+            _ if accounts.is_empty() => "No accounts in it yet".into(),
+            0 => "All read".into(),
+            1 => "1 unread chat".into(),
+            k => format!("{k} unread chats").into(),
+        },
+        initials: initials(name),
+        color: c(ACCOUNT_COLORS[one.color % ACCOUNT_COLORS.len()]),
+        accounts: accounts.len() as i32,
+    }
+}
+
+/// How many of the profiles listed are yours (the demo's come after them).
+pub fn own_profiles() -> usize {
+    with_net(|n| if n.real { n.profiles.list.len() } else { 0 }).unwrap_or(0)
+}
+
+/// The lists of profiles, and which is open.
+pub fn show_profiles(app: &App, ui: &AppWindow) {
+    let own = own_profiles();
+    let mut rows = with_net(|n| (0..own).map(|i| profile_row(n, i)).collect::<Vec<_>>()).unwrap_or_default();
+    rows.extend(app.profiles.iter().skip(usize::from(own > 0)).map(|p| p.profile.clone()));
+    let active = if own == 0 {
+        app.p
+    } else if app.p == 0 {
+        with_net(|n| n.profiles.active).unwrap_or(0)
+    } else {
+        own + app.p - 1
+    };
+    let s = st(ui);
+    // never past the end of the list, whichever is set first
+    s.set_active_profile(0);
+    s.set_profiles(model(rows));
+    s.set_active_profile(active as i32);
+    s.set_own_profiles(own as i32);
+}
+
+/// Every account, with whether the open profile shows it (Settings → Accounts).
+pub fn account_rows(app: &App) -> Vec<Account> {
+    if !is_real(app) {
+        return app.prof().accounts.clone();
+    }
+    with_net(|n| n.accounts.iter().enumerate().map(|(i, a)| Account { in_profile: n.profiles.here(&a.id), ..ui_account(i, a) }).collect()).unwrap_or_default()
+}
+
+/// Opens one of your profiles.
+pub fn open_profile(app: &mut App, ui: &AppWindow, i: usize) {
+    let was = with_net(|n| std::mem::replace(&mut n.profiles.active, i)).unwrap_or(0);
+    if was == i && app.p == 0 {
+        return;
+    }
+    with_net(|n| crate::profiles::save(&n.profiles));
+    app.p = 0;
+    profile_changed(app, ui);
+}
+
+/// The open profile is another one, or the same with a new name.
+fn profile_changed(app: &mut App, ui: &AppWindow) {
+    app.ws = 0;
+    app.dm = None;
+    app.last_server.clear();
+    app.last_channel.clear();
+    if let Some(p) = with_net(|n| build(n, app.profiles.first(), &app.x.order.rooms)) {
+        app.profiles[0] = p;
+    }
+    apply_profile(app, ui);
+    show_me(app, ui);
+    show_invites(app, ui);
+    crate::menus::show_notify(app, ui);
+}
+
+/// "New profile": its name, then it opens, and Settings' list says which accounts it shows.
+pub fn new_profile(ui: &AppWindow) {
+    if own_profiles() == 0 {
+        return toast(ui, "These are demo profiles: add a real account first.");
+    }
+    let a = crate::features::Ask {
+        title: "New profile",
+        body: "It shows only the accounts you put in it. All of them stay connected, whichever profile is open.",
+        placeholder: "Work, Bots, Games…",
+        action: "Create",
+        ..Default::default()
+    };
+    crate::features::ask(ui, a, |app, ui, name| match with_net(|n| n.profiles.add(name)) {
+        Some(Ok(i)) => {
+            open_profile(app, ui, i);
+            toast(ui, "Now add accounts to it from the list below");
+        }
+        Some(Err(why)) => toast(ui, &why),
+        None => {}
+    });
+}
+
+pub fn rename_profile(ui: &AppWindow, i: usize) {
+    let Some(name) = with_net(|n| n.profiles.list.get(i).map(|p| p.name.clone())).flatten() else { return };
+    let a = crate::features::Ask { title: "Rename profile", text: &name, action: "Rename", ..Default::default() };
+    crate::features::ask(ui, a, move |app, ui, name| match with_net(|n| n.profiles.rename(i, name)) {
+        Some(Ok(old)) => {
+            let name = with_net(|n| {
+                crate::profiles::save(&n.profiles);
+                n.profiles.list[i].name.clone()
+            })
+            .unwrap_or_default();
+            // what it showed is kept by its name
+            if let Some(shown) = app.x.prefs.shown.remove(&old) {
+                app.x.prefs.shown.insert(name.clone(), shown);
+            }
+            if app.p == 0 && with_net(|n| n.profiles.active) == Some(i) {
+                app.profiles[0].profile.name = name.into();
+            }
+            crate::features::store_prefs(app, ui);
+            show_profiles(app, ui);
+        }
+        Some(Err(why)) => toast(ui, &why),
+        None => {}
+    });
+}
+
+pub fn delete_profile(ui: &AppWindow, i: usize) {
+    let Some(name) = with_net(|n| n.profiles.list.get(i).map(|p| p.name.clone())).flatten() else { return };
+    let title = format!("Delete the profile {name}?");
+    let a = crate::features::Ask { title: &title, body: "Its accounts stay signed in: they're still in Settings, to put in another profile.", action: "Delete", confirm: true, danger: true, ..Default::default() };
+    crate::features::ask(ui, a, move |app, ui, _| {
+        let Some((open, gone)) = with_net(|n| {
+            let open = n.profiles.active == i;
+            let gone = n.profiles.remove(i)?;
+            crate::profiles::save(&n.profiles);
+            Some((open, gone))
+        })
+        .flatten() else {
+            return;
+        };
+        if open && app.p == 0 {
+            profile_changed(app, ui);
+        }
+        app.x.prefs.shown.remove(&gone.name);
+        crate::features::store_prefs(app, ui);
+        show_profiles(app, ui);
+    });
+}
+
+/// An account goes into the open profile, or out of it.
+pub fn account_here(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
+    if !is_real(app) {
+        return;
+    }
+    with_net(|n| {
+        let all: Vec<String> = n.accounts.iter().map(|a| a.id.clone()).collect();
+        if let Some(id) = all.get(i) {
+            n.profiles.set_here(id, on, &all);
+            crate::profiles::save(&n.profiles);
+        }
+    });
+    rebuild(app, ui);
+    show_invites(app, ui);
+}
+
+/// Opens the profile that has this account, when the open one doesn't (a notification's chat).
+pub fn go_to_account(app: &mut App, ui: &AppWindow, account: &str) {
+    if let Some(i) = with_net(|n| n.profiles.elsewhere(account)).flatten().filter(|_| is_real(app)) {
+        open_profile(app, ui, i);
+    }
 }
 
 /// The open profile is the real one.
@@ -1206,6 +1397,8 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
                 with_net(|n| {
                     n.accounts.retain(|a| a.id != id);
+                    n.profiles.forget(&id);
+                    crate::profiles::save(&n.profiles);
                     n.servers.remove(&id);
                     n.dms.remove(&id);
                     n.invites.remove(&id);
@@ -1247,6 +1440,14 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if account.starts_with("discord/") {
                     discord_login_done(&s);
                 }
+                // signed in from this profile: it shows it
+                with_net(|n| {
+                    if !n.profiles.here(&account) {
+                        n.profiles.set_here(&account, true, &[]);
+                        crate::profiles::save(&n.profiles);
+                    }
+                });
+                rebuild_needed = true;
                 // a new Mumble identity: on to adding a server to it
                 let mumble = account
                     .starts_with("mumble/")
@@ -1510,7 +1711,7 @@ fn show_invites(app: &App, ui: &AppWindow) {
         let mut items = Vec::new();
         let mut keys = Vec::new();
         if real {
-            for (i, acc) in n.accounts.iter().enumerate() {
+            for (i, acc) in n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)) {
                 for inv in n.invites.get(&acc.id).into_iter().flatten() {
                     let key = (acc.id.clone(), inv.room.clone());
                     let by = if inv.inviter_name.is_empty() { inv.inviter.clone() } else { inv.inviter_name.clone() };
@@ -1698,11 +1899,11 @@ pub fn start_chat(app: &mut App, ui: &AppWindow, target: &str) {
         .flatten();
     let account = with_net(|n| {
         here.filter(|h| n.accounts.iter().any(|a| a.id == *h && a.protocol == "matrix"))
-            .or_else(|| n.accounts.iter().find(|a| a.protocol == "matrix").map(|a| a.id.clone()))
+            .or_else(|| n.accounts.iter().find(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone()))
     })
     .flatten();
     let Some(account) = account else {
-        s.set_new_chat_error("Add a Matrix account first (Settings → Accounts → + Matrix).".into());
+        s.set_new_chat_error("Add a Matrix account to this profile first (Settings → Accounts).".into());
         return;
     };
     s.set_new_chat_error("".into());
@@ -1922,7 +2123,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &std::collections::BTre
     // Home's inbox: every chat with something new, the latest first
     let mut inbox: Vec<(u64, InboxItem, Target)> = Vec::new();
     let mut live: Vec<(LiveItem, Target)> = Vec::new();
-    for (i, acc) in n.accounts.iter().enumerate() {
+    for (i, acc) in n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)) {
         p.accounts.push(ui_account(i, acc));
         let ws = match acc.protocol {
             "matrix" => 1,
@@ -1991,7 +2192,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &std::collections::BTre
         }
     }
     // the DMs of every account in one list, the latest message first
-    let mut all_dms: Vec<(usize, &core::DmInfo)> = n.accounts.iter().enumerate().flat_map(|(i, acc)| n.dms.get(&acc.id).into_iter().flatten().map(move |d| (i, d))).collect();
+    let mut all_dms: Vec<(usize, &core::DmInfo)> = n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)).flat_map(|(i, acc)| n.dms.get(&acc.id).into_iter().flatten().map(move |d| (i, d))).collect();
     all_dms.sort_by(|(_, a), (_, b)| b.ts_ms.cmp(&a.ts_ms).then_with(|| a.name.cmp(&b.name)));
     for (i, d) in all_dms {
         let acc = &n.accounts[i];
@@ -2059,12 +2260,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &std::collections::BTre
     // the busiest first
     live.sort_by(|a, b| b.0.users.row_count().cmp(&a.0.users.row_count()));
     p.live = live;
-    p.profile.accounts = p.accounts.len() as i32;
-    if let Some(a) = n.accounts.first() {
-        let name = if a.display_name.is_empty() { a.handle.clone() } else { a.display_name.clone() };
-        p.profile.initials = initials(&name);
-        p.profile.description = format!("{} account{}", n.accounts.len(), if n.accounts.len() == 1 { "" } else { "s" }).into();
-    }
+    p.profile = profile_row(n, n.profiles.active);
     p.start = match (1..p.workspaces.len()).find_map(|ws| p.workspaces[ws].servers.first().map(|s| (ws, s.default_channel))) {
         Some((ws, channel)) => Target::Channel { ws, server: 0, channel },
         None => Target::Channel { ws: 1, server: 0, channel: 0 },
@@ -2083,6 +2279,9 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         if real && !DEMO {
             // the last account is gone: an empty profile, Home says how to add one
             app.profiles[0] = empty_profile();
+            if let Some(p) = with_net(|n| profile_row(n, n.profiles.active)) {
+                app.profiles[0].profile = p;
+            }
             app.p = 0;
             app.last_server.clear();
             app.last_channel.clear();
@@ -2124,9 +2323,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             safe_apply(app, ui, start);
         } else {
             app.p += 1;
-            let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
-            st(ui).set_profiles(model(profiles));
-            st(ui).set_active_profile(app.p as i32);
+            show_profiles(app, ui);
         }
         return;
     }
@@ -2137,8 +2334,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         safe_apply(app, ui, start);
         return;
     }
-    let profiles: Vec<Profile> = app.profiles.iter().map(|p| p.profile.clone()).collect();
-    st(ui).set_profiles(model(profiles));
+    show_profiles(app, ui);
     if !showing {
         return;
     }
@@ -2149,7 +2345,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             s.set_account_shown(row);
         }
     }
-    app.accounts.set_vec(app.profiles[0].accounts.clone());
+    app.accounts.set_vec(account_rows(app));
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
@@ -3712,7 +3908,7 @@ pub fn show_me(app: &App, ui: &AppWindow) {
     let Some(a) = with_net(|n| {
         let by_id = here.as_ref().and_then(|id| n.accounts.iter().find(|a| a.id == *id));
         let one_picked = (picked.len() == 1).then(|| n.accounts.iter().find(|a| a.handle == picked[0])).flatten();
-        by_id.or(one_picked).or_else(|| n.accounts.iter().find(|a| a.protocol != "mumble")).or(n.accounts.first()).cloned()
+        by_id.or(one_picked).or_else(|| n.accounts.iter().find(|a| a.protocol != "mumble" && n.profiles.here(&a.id))).or_else(|| n.accounts.iter().find(|a| n.profiles.here(&a.id))).cloned()
     })
     .flatten() else {
         return;
@@ -4983,10 +5179,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
         }
         "profile" => {
             let i: usize = v.parse().unwrap_or(0);
-            if i < app.profiles.len() {
-                app.p = i;
-                apply_profile(app, ui);
-            }
+            crate::select_profile(app, ui, i);
         }
         _ => {}
     }
