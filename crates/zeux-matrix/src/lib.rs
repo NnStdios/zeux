@@ -59,6 +59,27 @@ impl Connector for MatrixConnector {
     fn protocol(&self) -> &'static str {
         "matrix"
     }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            name: "Matrix".into(),
+            reactions: true,
+            replies: true,
+            edits: true,
+            redactions: true,
+            pins: true,
+            pinning: true,
+            threads: true,
+            new_threads: true,
+            forward: true,
+            uploads: Uploads::Any,
+            mentions_only: true,
+            profile: true,
+            start_chat: true,
+            e2ee: true,
+            readable_ids: true,
+            ..Default::default()
+        }
+    }
     fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
         Box::pin(run(ctx, start, rx))
     }

@@ -23,7 +23,7 @@
 
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
-use zeux_core::{AccountCommand, AccountInfo, BoxFuture, Connector, Ctx, Event, LoginRequest, Start, Status};
+use zeux_core::{AccountCommand, AccountInfo, BoxFuture, Capabilities, Connector, Ctx, Event, LoginRequest, Start, Status};
 
 pub mod account;
 pub mod build_number;
@@ -59,6 +59,21 @@ pub struct DiscordConnector;
 impl Connector for DiscordConnector {
     fn protocol(&self) -> &'static str {
         "discord"
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            name: "Discord".into(),
+            reactions: true,
+            replies: true,
+            edits: true,
+            redactions: true,
+            pins: true,
+            threads: true,
+            forward: true,
+            mentions_only: true,
+            profile: true,
+            ..Default::default()
+        }
     }
     fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
         Box::pin(run(ctx, start, rx))

@@ -67,7 +67,7 @@ fn order_items(app: &App, i: usize) -> Vec<MenuItem> {
 fn link_items(app: &App, at: Option<(usize, usize)>) -> Vec<MenuItem> {
     let Some((ws, sv)) = at else { return vec![] };
     let sd = &app.prof().workspaces[ws].servers[sv];
-    if sd.server.protocol != "mumble" || app.p != 0 || !backend::is_real(app) {
+    if !backend::caps(&sd.server.protocol).saved_servers || app.p != 0 || !backend::is_real(app) {
         return vec![];
     }
     let mut v = Vec::new();
@@ -225,7 +225,7 @@ pub fn open_notify(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     let s = st(ui);
     let level = notify_level(app);
     let mut items = vec![MenuItem { checked: level == "all", ..icon(item("notify:all", "All messages"), "bell") }];
-    if s.get_server_protocol().as_str() != "mumble" {
+    if backend::caps(&s.get_server_protocol()).mentions_only {
         items.push(MenuItem { checked: level == "mentions", ..icon(item("notify:mentions", "Only @mentions"), "at") });
     }
     items.push(MenuItem { checked: level == "mute", hint: "Muted".into(), ..icon(item("notify:mute", "Nothing"), "bell-off") });
@@ -369,11 +369,11 @@ pub fn message_key(app: &mut App, ui: &AppWindow, mi: usize, key: &str) -> bool 
 /// A message's menu: reply, react, copy, its file, delete.
 fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     let Some(m) = app.messages.row_data(mi) else { return vec![] };
-    let social = st(ui).get_server_protocol().as_str() != "mumble";
+    let caps = backend::chat_caps(ui);
     let mut v = Vec::new();
     // not sent: there's nothing yet to answer, forward or pin
     if m.failed || m.waiting {
-        if social {
+        if caps.reactions || caps.replies {
             if m.failed && backend::chat_protocol(app) == "matrix" {
                 v.push(icon(item("msg:resend", "Send again"), "send"));
             }
@@ -390,12 +390,16 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         v.push(MenuItem { hint: "Ctrl+C".into(), ..icon(item("msg:copy-msgs", &format!("Copy {n} messages")), "copy") });
         v.push(divider());
     }
-    if social && !m.pending {
-        v.push(icon(item("msg:react", "Add reaction…"), "smile"));
-        if crate::editable(&m) && backend::real_chat(app) {
+    if !m.pending {
+        if caps.reactions {
+            v.push(icon(item("msg:react", "Add reaction…"), "smile"));
+        }
+        if caps.edits && crate::editable(&m) && backend::real_chat(app) {
             v.push(icon(item("msg:edit", "Edit message"), "edit"));
         }
-        v.push(icon(item("msg:reply", "Reply"), "reply"));
+        if caps.replies {
+            v.push(icon(item("msg:reply", "Reply"), "reply"));
+        }
         if !m.text.is_empty() && !m.system {
             v.push(icon(item("msg:quote", "Quote"), "reply"));
         }
@@ -403,15 +407,15 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if !m.pending && !m.system {
         v.push(icon(item("msg:forward", "Forward"), "forward"));
     }
-    // its thread (Matrix threads don't nest: none inside one)
-    let threads = backend::chat_protocol(app) == "matrix" || !backend::real_chat(app);
-    if social && threads && !m.pending && !m.system && crate::threads::current(app).is_none() {
+    // its thread (threads don't nest: none inside one)
+    let threads = caps.threads && (caps.new_threads || m.thread_count > 0);
+    if threads && !m.pending && !m.system && crate::threads::current(app).is_none() {
         v.push(icon(item("msg:thread", if m.thread_count > 0 { "Open thread" } else { "Create thread" }), "thread"));
     }
     if !v.is_empty() {
         v.push(divider());
     }
-    if social && (backend::chat_protocol(app) == "matrix" || !backend::real_chat(app)) && !m.pending && !m.system {
+    if caps.pinning && !m.pending && !m.system {
         v.push(icon(if m.pinned { item("msg:unpin", "Unpin message") } else { item("msg:pin", "Pin message") }, "pin"));
     }
     if m.edited && !m.pending && backend::chat_protocol(app) == "matrix" {
@@ -433,13 +437,13 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         let hint = if links.len() > 1 { site_of(l) } else { "Shift+click".into() };
         v.push(MenuItem { hint: hint.into(), ..icon(item(&format!("msg:private:{i}"), "Open in a private window"), "lock") });
     }
-    if social && backend::real_chat(app) && !m.pending {
+    if (caps.reactions || caps.replies) && backend::real_chat(app) && !m.pending {
         v.push(icon(item("msg:link", "Copy message link"), "link"));
     }
     if !m.pending && !m.system {
         v.push(icon(item("msg:copy-id", "Copy message ID"), "hash"));
     }
-    if social && backend::real_chat(app) && !m.pending && !m.system {
+    if (caps.reactions || caps.replies) && backend::real_chat(app) && !m.pending && !m.system {
         v.push(icon(item("msg:save-it", if crate::saved::has(&m.id) { "Remove from saved" } else { "Save message" }), "star"));
         v.push(match crate::later::reminder_at(&m.id) {
             Some(at) => MenuItem { hint: at.into(), ..icon(item("msg:unremind", "Forget the reminder"), "bell-off") },
@@ -455,7 +459,7 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         }
         v.push(icon(item("msg:save", "Save as…"), "download"));
     }
-    if (m.own || m.may_delete) && social && backend::real_chat(app) && !m.pending {
+    if (m.own && caps.redactions || m.may_delete) && backend::real_chat(app) && !m.pending {
         v.push(divider());
         v.push(MenuItem { danger: true, ..icon(item("msg:delete", "Delete message"), "x") });
     }
@@ -576,7 +580,7 @@ fn account_items(app: &App) -> Vec<MenuItem> {
         items.push(MenuItem {
             checked: picked.iter().any(|h| h.as_str() == a.handle.as_str()),
             keep: true,
-            hint: proto_name(&a.protocol).into(),
+            hint: backend::caps(&a.protocol).name.into(),
             copy: a.handle.clone(),
             ..item(&format!("acc:{i}"), &a.handle)
         });
@@ -587,15 +591,6 @@ fn account_items(app: &App) -> Vec<MenuItem> {
         items.push(MenuItem { hint: "rail filter".into(), ..item("", &format!("{hidden} more on hidden platforms")) });
     }
     items
-}
-
-fn proto_name(p: &str) -> &'static str {
-    match p {
-        "matrix" => "Matrix",
-        "mumble" => "Mumble",
-        "discord" => "Discord",
-        _ => "",
-    }
 }
 
 thread_local! {

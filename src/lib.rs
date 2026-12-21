@@ -632,6 +632,21 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
     select_server(app, ui, srv);
 }
 
+/// The open chat's protocol, and what the chat offers for it.
+fn set_chat_protocol(s: &AppState, protocol: SharedString) {
+    let c = backend::caps(&protocol);
+    s.set_server_caps(Caps {
+        reactions: c.reactions,
+        replies: c.replies,
+        edits: c.edits,
+        threads: c.threads,
+        new_threads: c.new_threads,
+        e2ee: c.e2ee,
+        channel_order: c.channel_order,
+    });
+    s.set_server_protocol(protocol);
+}
+
 fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
     if app.ws == 0 {
         // Home: rail shows favorites, so clicking opens the target.
@@ -651,7 +666,7 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
     features::set_active_rail(app, ui);
     let sd = &app.profiles[app.p].workspaces[app.ws].servers[i];
     s.set_server_name(sd.server.name.clone());
-    s.set_server_protocol(sd.server.protocol.clone());
+    set_chat_protocol(&s, sd.server.protocol.clone());
     s.set_server_account(sd.server.account.clone());
     s.set_server_account_color(sd.server.account_color);
     s.set_server_c1(sd.server.color);
@@ -720,8 +735,8 @@ fn server_rooms(sd: &mock::ServerData) -> Vec<RoomCard> {
             )
         })
         .collect();
-    // Mumble's channels keep their tree order
-    if sd.server.protocol != "mumble" {
+    // some keep their own order (Mumble's tree)
+    if !backend::caps(&sd.server.protocol).channel_order {
         v.sort_by(|a, b| b.0.cmp(&a.0));
     }
     v.into_iter().map(|x| x.1).collect()
@@ -773,7 +788,7 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     s.set_chat_notify(if ch.muted { "mute" } else if ch.mentions_only { "mentions" } else { "all" }.into());
     s.set_channel_topic(ch.topic.clone().into());
     // (a real account's says for itself: backend::chat_lock)
-    s.set_chat_e2ee(sd.server.protocol == "matrix");
+    s.set_chat_e2ee(backend::caps(&sd.server.protocol).e2ee);
     s.set_typing(typing_for(&server_id, &ch.name).into());
     // mark as read
     let was_unread = ch.unread || ch.mentions > 0;
@@ -846,8 +861,8 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_channel_kind("dm".into());
     s.set_chat_notify(if d.item.muted { "mute" } else if d.mentions_only { "mentions" } else { "all" }.into());
     s.set_channel_topic(format!("Direct message · {}", d.account).into());
-    s.set_chat_e2ee(d.item.protocol == "matrix");
-    s.set_server_protocol(d.item.protocol.clone());
+    s.set_chat_e2ee(backend::caps(&d.item.protocol).e2ee);
+    set_chat_protocol(&s, d.item.protocol.clone());
     s.set_server_account(d.account.clone().into());
     s.set_server_account_color(d.account_color);
     s.set_typing("".into());
@@ -1128,7 +1143,7 @@ fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
             left_open(app, ws, server, channel);
             let is_voice = app.prof().workspaces[ws].servers[server].channels[channel].kind == "voice";
             select_server(app, ui, server);
-            if is_voice && app.prof().workspaces[ws].kind == "mumble" {
+            if is_voice && backend::caps(app.prof().workspaces[ws].kind).voice_in_every_channel {
                 select_channel(app, ui, channel);
             }
         }
@@ -1188,7 +1203,7 @@ fn go_to_voice(app: &mut App, ui: &AppWindow) {
     if p != app.p {
         return;
     }
-    if app.prof().workspaces[ws].kind == "mumble" {
+    if backend::caps(app.prof().workspaces[ws].kind).voice_in_every_channel {
         // every channel is text too: open the call's
         open_target(app, ui, Target::Channel { ws, server, channel });
         if app.channel != channel || st(ui).get_server_home() {
@@ -1240,7 +1255,7 @@ fn join_voice(app: &mut App, ui: &AppWindow, real: usize) {
         return;
     }
     if app.voice == Some((p, ws, sv, real)) {
-        if app.prof().workspaces[ws].kind == "mumble" {
+        if backend::caps(app.prof().workspaces[ws].kind).voice_in_every_channel {
             select_channel(app, ui, real);
         }
         return;
@@ -1256,7 +1271,7 @@ fn join_voice(app: &mut App, ui: &AppWindow, real: usize) {
     s.set_voice_protocol(sd.server.protocol.clone());
     s.set_ping(12 + (app.rand() % 20) as i32);
     app.voice = Some((p, ws, sv, real));
-    if app.prof().workspaces[ws].kind == "mumble" {
+    if backend::caps(app.prof().workspaces[ws].kind).voice_in_every_channel {
         select_channel(app, ui, real); // Mumble: every channel is voice + text
     } else {
         refresh_channel_rows(app);

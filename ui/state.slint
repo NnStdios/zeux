@@ -111,6 +111,17 @@ export struct Reaction {
     who: string,          // who reacted: user ids, one a line, first first (AppState.reactors)
 }
 
+// What the open chat's protocol can do (zeux-core's Capabilities): the chat offers only that.
+export struct Caps {
+    reactions: bool,
+    replies: bool,
+    edits: bool,
+    threads: bool,
+    new-threads: bool,
+    e2ee: bool,
+    channel-order: bool,
+}
+
 // A message in the title bar's notifications: its text, its reactions (once its account has
 // said), and whether it can have them (its message is known).
 export struct NoticeLine {
@@ -828,6 +839,7 @@ export global AppState {
     // ---- current server/channel header ----
     in-out property <string> server-name;
     in-out property <string> server-protocol;
+    in-out property <Caps> server-caps;
     in-out property <string> server-account;
     in-out property <color> server-account-color;
     in-out property <color> server-c1;

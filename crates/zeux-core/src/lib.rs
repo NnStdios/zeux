@@ -1346,10 +1346,64 @@ pub enum Start {
 
 pub type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// What a protocol can do, so the UI offers only that (not by the protocol's name). A plugin
+/// says it in its manifest; a field it leaves out is false.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Capabilities {
+    /// The name the user sees ("Matrix").
+    pub name: String,
+    pub reactions: bool,
+    pub replies: bool,
+    /// Your own messages can be changed after they're sent.
+    pub edits: bool,
+    pub redactions: bool,
+    /// A room's pinned messages can be listed (`Pins`); `pinning`: and changed (`Pin`).
+    pub pins: bool,
+    pub pinning: bool,
+    /// Threads can be opened; `new_threads`: and started from any message.
+    pub threads: bool,
+    pub new_threads: bool,
+    /// A copy of a message can be sent to other rooms with its file or picture (else only its
+    /// text goes).
+    pub forward: bool,
+    /// What the composer can attach.
+    pub uploads: Uploads,
+    /// Notifications can be only for mentions (else all or nothing).
+    pub mentions_only: bool,
+    /// A chat with someone, or a room, can be started from its address (`StartChat`).
+    pub start_chat: bool,
+    /// Voice in Zeux's own calls (`AccountCommand::Voice`).
+    pub voice: bool,
+    /// Every channel is a voice channel and a text chat at once (Mumble).
+    pub voice_in_every_channel: bool,
+    /// Channels are shown in the server's own order (else the latest active first).
+    pub channel_order: bool,
+    /// The account saves servers of its own, each connected or not (`AddServer`, `Connect`).
+    pub saved_servers: bool,
+    /// End-to-end encryption, with its dialog (`AccountCommand::E2ee`).
+    pub e2ee: bool,
+    /// An account has a profile of its own (a display name, a picture), not only a name.
+    pub profile: bool,
+    /// User ids mean something to a reader (`@ana:matrix.org`), so they're shown beside names.
+    pub readable_ids: bool,
+}
+
+/// What can be sent as a file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Uploads {
+    #[default]
+    None,
+    /// Pictures only, inside the message.
+    Pictures,
+    Any,
+}
+
 /// One protocol. `run` lives as long as the account: it returns after a logout, a failed
 /// login, or when the hub shuts down (the runtime drops it).
 pub trait Connector: Send + Sync + 'static {
     fn protocol(&self) -> &'static str;
+    fn capabilities(&self) -> Capabilities;
     fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture;
 }
 

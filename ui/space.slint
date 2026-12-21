@@ -288,7 +288,7 @@ export component ServerHome inherits Glass {
                 if AppState.server-offline == "": HorizontalLayout {
                     spacing: 8px;
                     SectionLabel {
-                        text: AppState.server-protocol == "mumble" ? "CHANNELS" : "ROOMS · LATEST FIRST";
+                        text: AppState.server-caps.channel-order ? "CHANNELS" : "ROOMS · LATEST FIRST";
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }

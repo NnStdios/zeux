@@ -1246,8 +1246,9 @@ pub fn start(app: &mut App) {
         return;
     }
     let data = crate::prefs::config_dir();
-    let saved = data.as_ref().map(|d| ["matrix", "mumble", "discord"].iter().map(|p| core::saved_accounts(d, p).len()).sum::<usize>()).unwrap_or(0);
-    let hub = core::Hub::start(data, vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector), Box::new(zeux_discord::DiscordConnector)], || {
+    let connectors = connectors();
+    let saved = data.as_ref().map(|d| connectors.iter().map(|c| core::saved_accounts(d, c.protocol()).len()).sum::<usize>()).unwrap_or(0);
+    let hub = core::Hub::start(data, connectors, || {
         let _ = slint::invoke_from_event_loop(pump);
     });
     NET.with(|n| {
@@ -1707,6 +1708,24 @@ pub fn go_to_account(app: &mut App, ui: &AppWindow, account: &str) {
     }
 }
 
+/// The protocols built into Zeux.
+fn connectors() -> Vec<Box<dyn core::Connector>> {
+    vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector), Box::new(zeux_discord::DiscordConnector)]
+}
+
+/// What a protocol can do, as its connector says (nothing, for one Zeux doesn't have). The
+/// demo's servers go by it too.
+pub fn caps(protocol: &str) -> core::Capabilities {
+    static CAPS: std::sync::OnceLock<Vec<(&'static str, core::Capabilities)>> = std::sync::OnceLock::new();
+    let all = CAPS.get_or_init(|| connectors().iter().map(|c| (c.protocol(), c.capabilities())).collect());
+    all.iter().find(|(p, _)| *p == protocol).map(|(_, c)| c.clone()).unwrap_or_default()
+}
+
+/// What the open chat's protocol can do.
+pub fn chat_caps(ui: &AppWindow) -> core::Capabilities {
+    caps(&st(ui).get_server_protocol())
+}
+
 /// The open profile is the real one.
 pub fn is_real(app: &App) -> bool {
     app.p == 0 && with_net(|n| n.real).unwrap_or(false)
@@ -1789,12 +1808,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::LoginFailed { protocol, error } => {
                 let s = st(ui);
                 s.set_login_busy(false);
-                let name = match protocol {
-                    "matrix" => "Matrix",
-                    "mumble" => "Mumble",
-                    _ => "Discord",
-                };
-                s.set_login_error(format!("{name}: {error}").into());
+                s.set_login_error(format!("{}: {error}", caps(protocol).name).into());
                 with_net(|n| n.switch_on_login = false);
                 if protocol == "discord" {
                     discord_login_done(&s);
@@ -2436,7 +2450,7 @@ pub fn start_chat(app: &mut App, ui: &AppWindow, target: &str) {
     if target.is_empty() {
         return;
     }
-    let Some(account) = matrix_account(app) else {
+    let Some(account) = chat_account(app, |p| caps(p).start_chat) else {
         s.set_new_chat_error("Add a Matrix account to this profile first (Settings → Accounts).".into());
         return;
     };
@@ -2458,7 +2472,7 @@ pub fn find_chats(app: &App, ui: &AppWindow, typed: &str) {
     s.set_found_people(model(vec![]));
     s.set_found_rooms(model(vec![]));
     SOON.with(|t| t.stop());
-    let account = matrix_account(app).filter(|_| named);
+    let account = chat_account(app, |p| p == "matrix").filter(|_| named);
     s.set_finding(account.is_some());
     let Some(account) = account else {
         s.set_found_for("".into());
@@ -2486,14 +2500,14 @@ pub fn join_found(_app: &App, ui: &AppWindow, id: &str) {
     account_cmd(&account, AccountCommand::JoinRoom { room: room.id, via: room.via, ask: room.how == core::JoinHow::Ask });
 }
 
-/// The Matrix account a new chat is for: the open server's, else the profile's first.
-fn matrix_account(app: &App) -> Option<String> {
+/// The account a new chat is for, of a protocol that `can`: the open server's, else the profile's first.
+fn chat_account(app: &App, can: fn(&str) -> bool) -> Option<String> {
     let here = (is_real(app) && app.ws > 0)
         .then(|| app.profiles[0].workspaces[app.ws].servers.get(app.server).and_then(|sd| sd.server.id.split(SEP).next().map(str::to_string)))
         .flatten();
     with_net(|n| {
-        here.filter(|h| n.accounts.iter().any(|a| a.id == *h && a.protocol == "matrix"))
-            .or_else(|| n.accounts.iter().find(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone()))
+        here.filter(|h| n.accounts.iter().any(|a| a.id == *h && can(a.protocol)))
+            .or_else(|| n.accounts.iter().find(|a| can(a.protocol) && n.profiles.here(&a.id)).map(|a| a.id.clone()))
     })
     .flatten()
 }
@@ -3181,12 +3195,12 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
                         account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
                         hidden: false,
                         event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| ch.last_event.clone()).into(),
-                        lines: model(inbox_lines(&newest, true, acc.protocol != "mumble", &match &last {
+                        lines: model(inbox_lines(&newest, true, caps(acc.protocol).reactions, &match &last {
                             Some(m) => format!("{}: {}", m.author, one_line(&m.text)),
                             None if !ch.preview.trim().is_empty() => one_line(&ch.preview),
                             None => unread_text(ch.mentions),
                         }, &ch.last_event)),
-                        social: acc.protocol != "mumble",
+                        social: caps(acc.protocol).reactions,
                     },
                     Target::Channel { ws, server, channel: ci },
                 ));
@@ -3265,8 +3279,8 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
                     account_color: ac,
                     hidden: false,
                     event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| d.last_event.clone()).into(),
-                    lines: model(inbox_lines(&newest, false, acc.protocol != "mumble", &preview, &d.last_event)),
-                    social: acc.protocol != "mumble",
+                    lines: model(inbox_lines(&newest, false, caps(acc.protocol).reactions, &preview, &d.last_event)),
+                    social: caps(acc.protocol).reactions,
                 },
                 Target::Dm(p.dms.len() - 1),
             ));
@@ -4509,9 +4523,10 @@ fn upload_target(app: &App, ui: &AppWindow) -> Option<((String, String), bool)> 
         toast(ui, "Open a chat to send files");
         return None;
     };
-    match with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| a.protocol)).flatten() {
-        Some("matrix") => Some(((account, room), false)),
-        Some("mumble") => Some(((account, room), true)),
+    let uploads = with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| caps(a.protocol).uploads)).flatten();
+    match uploads {
+        Some(core::Uploads::Any) => Some(((account, room), false)),
+        Some(core::Uploads::Pictures) => Some(((account, room), true)),
         _ => {
             toast(ui, "Files can't be sent here");
             None
@@ -5225,7 +5240,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
                 // Discord ID is a number, no address)
                 activity: if !m.status.is_empty() {
                     m.status.clone().into()
-                } else if m.name != m.id && protocol != "discord" {
+                } else if m.name != m.id && caps(protocol).readable_ids {
                     m.id.clone().into()
                 } else {
                     "".into()
@@ -5336,7 +5351,7 @@ pub fn show_me(app: &App, ui: &AppWindow) {
     let Some(a) = with_net(|n| {
         let by_id = here.as_ref().and_then(|id| n.accounts.iter().find(|a| a.id == *id));
         let one_picked = (picked.len() == 1).then(|| n.accounts.iter().find(|a| a.handle == picked[0])).flatten();
-        by_id.or(one_picked).or_else(|| n.accounts.iter().find(|a| a.protocol != "mumble" && n.profiles.here(&a.id))).or_else(|| n.accounts.iter().find(|a| n.profiles.here(&a.id))).cloned()
+        by_id.or(one_picked).or_else(|| n.accounts.iter().find(|a| caps(a.protocol).profile && n.profiles.here(&a.id))).or_else(|| n.accounts.iter().find(|a| n.profiles.here(&a.id))).cloned()
     })
     .flatten() else {
         return;
@@ -5636,7 +5651,7 @@ pub fn forward(app: &mut App, ui: &AppWindow, mi: usize, to: &[Target], note: &s
         toast(ui, "Those chats are on another account");
         return false;
     }
-    if chat_protocol(app) == "mumble" {
+    if !caps(chat_protocol(app)).forward {
         // text only: the text, then the note
         for r in rooms {
             account_cmd(&account, AccountCommand::Send { room: r.clone(), text: m.text.to_string(), reply_to: None });
@@ -5681,8 +5696,9 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
         s.set_show_pins(true);
         return;
     };
-    if chat_protocol(app) == "mumble" {
-        toast(ui, "Mumble has no pinned messages");
+    let c = caps(chat_protocol(app));
+    if !c.pins {
+        toast(ui, &format!("{} has no pinned messages", c.name));
         return;
     }
     s.set_pins(model(Vec::new()));
@@ -6134,9 +6150,9 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
         return false;
     }
     let sd = &app.profiles[0].workspaces[app.ws].servers[app.server];
-    if sd.server.protocol != "mumble" {
-        let text = if sd.server.protocol == "discord" { "Discord voice isn't in Zeux yet: join it in the Discord app" } else { "Matrix calls aren't in Zeux yet" };
-        st(ui).set_toast(text.into());
+    let c = caps(&sd.server.protocol);
+    if !c.voice {
+        st(ui).set_toast(format!("{} calls aren't in Zeux yet: join them in the {0} app", c.name).into());
         let s = st(ui);
         s.set_toast_tick(s.get_toast_tick() + 1);
         return true;
@@ -6246,8 +6262,8 @@ pub fn set_notify(app: &App, rooms: &[(String, String, Option<usize>)], mentions
         return;
     }
     for (acc, rooms) in rooms_by_account(rooms) {
-        let mumble = with_net(|n| n.accounts.iter().any(|a| a.id == acc && a.protocol == "mumble")).unwrap_or(false);
-        account_cmd(&acc, if mumble { AccountCommand::Mute { rooms, muted: false } } else { AccountCommand::Notify { rooms, mentions_only } });
+        let all_or_nothing = with_net(|n| n.accounts.iter().any(|a| a.id == acc && !caps(a.protocol).mentions_only)).unwrap_or(false);
+        account_cmd(&acc, if all_or_nothing { AccountCommand::Mute { rooms, muted: false } } else { AccountCommand::Notify { rooms, mentions_only } });
     }
 }
 
@@ -6268,10 +6284,10 @@ pub fn self_state(ui: &AppWindow) {
     }
 }
 
-/// A voice setting changed: every Mumble account follows it, and it's saved.
+/// A voice setting changed: every account with voice follows it, and it's saved.
 pub fn voice_settings_changed(app: &mut App, ui: &AppWindow) {
     let cfg = voice_config(ui);
-    let ids: Vec<String> = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "mumble").map(|a| a.id.clone()).collect()).unwrap_or_default();
+    let ids: Vec<String> = with_net(|n| n.accounts.iter().filter(|a| caps(a.protocol).voice).map(|a| a.id.clone()).collect()).unwrap_or_default();
     for id in ids {
         account_cmd(&id, AccountCommand::VoiceConfig(cfg.clone()));
     }
@@ -6625,7 +6641,7 @@ pub fn server_link(app: &mut App, ui: &AppWindow, ws: usize, server: usize, what
         return;
     }
     let Some(sd) = app.profiles[0].workspaces.get(ws).and_then(|w| w.servers.get(server)) else { return };
-    if sd.server.protocol != "mumble" {
+    if !caps(&sd.server.protocol).saved_servers {
         return;
     }
     if what == "keep" {
@@ -6706,7 +6722,7 @@ pub fn account_open(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_e2ee_step("idle".into());
     s.set_e2ee_text("".into());
     s.set_show_account(true);
-    if acc.protocol == "matrix" {
+    if caps(acc.protocol).e2ee {
         account_cmd(&acc.id, AccountCommand::E2ee(E2eeAction::Status));
     }
 }

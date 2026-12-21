@@ -34,12 +34,13 @@ pub fn open(app: &mut App, ui: &AppWindow, mi: usize) {
     if m.system || m.pending || current(app).is_some() {
         return;
     }
-    if backend::chat_protocol(app) == "mumble" {
-        features::toast(ui, "Mumble has no threads");
+    let caps = backend::chat_caps(ui);
+    if !caps.threads {
+        features::toast(ui, &format!("{} has no threads", caps.name));
         return;
     }
-    if backend::chat_protocol(app) == "discord" && m.thread_count == 0 {
-        features::toast(ui, "Start threads in the Discord app for now (low-risk mode)");
+    if !caps.new_threads && m.thread_count == 0 {
+        features::toast(ui, &format!("Start threads in the {} app for now", caps.name));
         return;
     }
     show(app, ui, m);
@@ -115,8 +116,9 @@ pub fn open_list(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     s.set_show_pins(false);
     s.set_threads_x(x);
     s.set_threads_y(y);
-    if backend::chat_protocol(app) == "mumble" {
-        features::toast(ui, "Mumble has no threads");
+    let caps = backend::chat_caps(ui);
+    if !caps.threads {
+        features::toast(ui, &format!("{} has no threads", caps.name));
         return;
     }
     if !backend::is_real(app) {

@@ -1272,13 +1272,9 @@ fn unlink_account(app: &mut App, ui: &AppWindow, kind: &str, id: &str) {
     st(ui).set_user(profile_for(app, ui, &name));
 }
 
-fn proto_label(p: &str) -> &'static str {
-    match p {
-        "matrix" => "Matrix",
-        "discord" => "Discord",
-        "mumble" => "Mumble",
-        _ => "Account",
-    }
+fn proto_label(p: &str) -> String {
+    let name = crate::backend::caps(p).name;
+    if name.is_empty() { "Account".into() } else { name }
 }
 
 fn u_handle_for(name: &str) -> String {
@@ -1289,7 +1285,7 @@ fn u_handle_for(name: &str) -> String {
 fn demo_connections(app: &App, name: &str, is_me: bool, nick: &str) -> Vec<UserConnection> {
     let conn = |kind: &str, name: String, label: &str, verified: bool| UserConnection { kind: kind.into(), name: name.into(), label: label.into(), verified, by_hand: false };
     if is_me {
-        return app.prof().accounts.iter().map(|a| conn(&a.protocol, a.handle.to_string(), proto_label(&a.protocol), true)).collect();
+        return app.prof().accounts.iter().map(|a| conn(&a.protocol, a.handle.to_string(), &proto_label(&a.protocol), true)).collect();
     }
     let all = [
         conn("matrix", format!("@{nick}:matrix.org"), "Matrix", true),

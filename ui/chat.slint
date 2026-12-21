@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, TextBlock, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
+import { AppState, Message, TextBlock, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory, Caps } from "state.slint";
 import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
@@ -431,7 +431,7 @@ component MessageRow inherits Rectangle {
     // the pointer is on the hover toolbar
     property <bool> bar-hover;
     // reactions and replies (Mumble has neither)
-    property <bool> social: AppState.server-protocol != "mumble";
+    property <Caps> caps: AppState.server-caps;
     // the day's divider stands above the message, outside its hover and highlight
     property <length> div-h: round(Theme.fs-xs * 1.5 / 1px) * 1px;
     property <length> top: m.day-divider != "" ? 14px + root.div-h + 4px : 0px;
@@ -910,7 +910,7 @@ component MessageRow inherits Rectangle {
                         color: m.failed ? Theme.danger : Theme.text-faint;
                         font-size: Theme.fs-xs;
                     }
-                    if m.failed && root.social: HorizontalLayout {
+                    if m.failed && (root.caps.reactions || root.caps.replies): HorizontalLayout {
                         alignment: start;
                         padding-top: 4px;
                         spacing: 8px;
@@ -1511,7 +1511,7 @@ component MessageRow inherits Rectangle {
                             r: r;
                             clicked => { AppState.toggle-reaction(root.index, ri); }
                         }
-                        if root.social && (ta.has-hover || AppState.react-for == root.index): Rectangle {
+                        if root.caps.reactions && (ta.has-hover || AppState.react-for == root.index): Rectangle {
                             width: 38px;
                             height: 32px;
                             border-radius: 16px;
@@ -1617,7 +1617,7 @@ component MessageRow inherits Rectangle {
                 tl := HorizontalLayout {
                     padding: 2px;
                     spacing: 0px;
-                    if root.social: HorizontalLayout {
+                    if root.caps.reactions: HorizontalLayout {
                         // the first few recent ones (Settings → Quick reactions); the rest take no room
                         for e[qi] in AppState.recent-reactions: Rectangle {
                             visible: qi < AppState.quick-reactions;
@@ -1635,7 +1635,7 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
-                    if root.social: IconButton {
+                    if root.caps.reactions: IconButton {
                         icon: Icons.smile;
                         size: 30px;
                         icon-size: 16px;
@@ -1646,24 +1646,24 @@ component MessageRow inherits Rectangle {
                             AppState.react-for = root.index;
                         }
                     }
-                    if root.social: Rectangle {
+                    if root.caps.reactions && root.caps.replies: Rectangle {
                         width: 1px;
                         background: Theme.divider;
                     }
-                    if root.social: IconButton {
+                    if root.caps.replies: IconButton {
                         icon: Icons.reply;
                         size: 30px;
                         icon-size: 16px;
                         clicked => { AppState.reply(root.index); }
                     }
-                    // its thread (Matrix threads don't nest: none inside one)
-                    if root.social && AppState.thread-root == "" && !m.pending: IconButton {
+                    // its thread (threads don't nest: none inside one)
+                    if root.caps.threads && (root.caps.new-threads || m.thread-count > 0) && AppState.thread-root == "" && !m.pending: IconButton {
                         icon: Icons.thread;
                         size: 30px;
                         icon-size: 16px;
                         clicked => { AppState.open-thread(root.index); }
                     }
-                    if root.social && m.own && !m.pending && m.media-kind == "" && m.poll-state == "": IconButton {
+                    if root.caps.edits && m.own && !m.pending && m.media-kind == "" && m.poll-state == "": IconButton {
                         icon: Icons.edit;
                         size: 30px;
                         icon-size: 15px;

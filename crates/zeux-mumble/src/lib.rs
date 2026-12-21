@@ -49,6 +49,18 @@ impl Connector for MumbleConnector {
     fn protocol(&self) -> &'static str {
         "mumble"
     }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            name: "Mumble".into(),
+            uploads: Uploads::Pictures,
+            voice: true,
+            voice_in_every_channel: true,
+            channel_order: true,
+            saved_servers: true,
+            readable_ids: true,
+            ..Default::default()
+        }
+    }
     fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
         Box::pin(run(ctx, start, rx))
     }
