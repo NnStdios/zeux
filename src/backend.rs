@@ -1838,8 +1838,51 @@ pub fn one_line(text: &str) -> String {
     text.lines().filter(|l| !fence(l)).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
 }
 
+/// A server's room order: as chosen for it, else its own way.
+fn room_order<'a>(si: &core::ServerInfo, chosen: Option<&'a String>) -> &'a str {
+    chosen.map_or(if si.bridged { "activity" } else { "space" }, |s| s.as_str())
+}
+
+/// The server with its rooms in this order, each category's among themselves.
+fn in_order(si: &core::ServerInfo, how: &str) -> core::ServerInfo {
+    let mut si = si.clone();
+    let opens = si.channels.get(si.default_channel).map(|c| c.id.clone());
+    for rooms in si.channels.split_mut(|c| c.kind == core::ChannelKind::Category) {
+        match how {
+            "activity" => rooms.sort_by_key(|c| std::cmp::Reverse(c.ts_ms)),
+            "name" => rooms.sort_by_cached_key(|c| c.name.to_lowercase()),
+            _ => {}
+        }
+    }
+    si.default_channel = opens.and_then(|id| si.channels.iter().position(|c| c.id == id)).unwrap_or(0);
+    si
+}
+
+/// How the rooms of a server in the menu are ordered (None: not one whose order can be chosen).
+pub fn order_of(app: &App, ws: usize, server: usize) -> Option<String> {
+    let id = matrix_server(app, ws, server)?;
+    let (account, space) = id.split_once(SEP)?;
+    with_net(|n| {
+        let si = n.servers.get(account)?.iter().find(|s| s.id == space)?;
+        Some(room_order(si, app.x.order.rooms.get(&id)).to_string())
+    })?
+}
+
+fn matrix_server(app: &App, ws: usize, server: usize) -> Option<String> {
+    let sd = is_real(app).then(|| app.profiles[0].workspaces.get(ws)?.servers.get(server))??;
+    (sd.server.protocol == "matrix").then(|| sd.server.id.to_string())
+}
+
+/// Orders a server's rooms this way from now on.
+pub fn set_order(app: &mut App, ui: &AppWindow, ws: usize, server: usize, how: &str) {
+    let Some(id) = matrix_server(app, ws, server) else { return };
+    app.x.order.rooms.insert(id, how.to_string());
+    crate::rail::save(&app.x.order);
+    rebuild(app, ui);
+}
+
 /// What the real profile shows, from what the accounts reported.
-fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
+fn build(n: &mut Net, old: Option<&ProfileData>, orders: &std::collections::BTreeMap<String, String>) -> ProfileData {
     let mut p = empty_profile();
     let old_server = |id: &str| old.and_then(|o| o.workspaces.iter().flat_map(|w| w.servers.iter()).find(|s| s.server.id.as_str() == id));
     let mut dm_keys = Vec::new();
@@ -1855,6 +1898,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>) -> ProfileData {
         };
         for si in n.servers.get(&acc.id).into_iter().flatten() {
             let id = format!("{}{SEP}{}", acc.id, si.id);
+            let si = &in_order(si, room_order(si, orders.get(&id)));
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
             for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {
@@ -2034,7 +2078,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         .flatten();
     let here_dm = if showing { app.dm.and_then(|d| with_net(|n| n.dm_keys.get(d).cloned()).flatten()) } else { None };
 
-    let new = with_net(|n| build(n, if real { Some(&app.profiles[0]) } else { None })).expect("net");
+    let new = with_net(|n| build(n, if real { Some(&app.profiles[0]) } else { None }, &app.x.order.rooms)).expect("net");
     let start = new.start;
     if !real {
         app.profiles.insert(0, new);
@@ -4862,6 +4906,22 @@ mod tests {
         assert_eq!(dm_preview(None, &d, Some(&kept)), "New messages");
         d.unread = 0;
         assert_eq!(dm_preview(None, &d, Some(&kept)), "e");
+    }
+
+    #[test]
+    fn rooms_in_order() {
+        let ch = |name: &str, ts_ms: u64| core::ChannelInfo { id: name.into(), name: name.into(), ts_ms, ..Default::default() };
+        let cat = core::ChannelInfo { id: "cat".into(), kind: core::ChannelKind::Category, ..Default::default() };
+        let mut si = core::ServerInfo { channels: vec![ch("b", 1), ch("C", 3), ch("a", 2), cat, ch("z", 1), ch("y", 9)], ..Default::default() };
+        let ids = |s: core::ServerInfo| s.channels.iter().map(|c| c.id.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(ids(in_order(&si, "space")), "b C a cat z y");
+        assert_eq!(ids(in_order(&si, "name")), "a b C cat y z");
+        let latest = in_order(&si, "activity");
+        // the room to open first is still the same one
+        assert_eq!((latest.default_channel, ids(latest)), (2, "C a b cat y z".into()));
+        assert_eq!(room_order(&si, None), "space");
+        si.bridged = true;
+        assert_eq!((room_order(&si, None), room_order(&si, Some(&"name".to_string()))), ("activity", "name"));
     }
 
     #[test]

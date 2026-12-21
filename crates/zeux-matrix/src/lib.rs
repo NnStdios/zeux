@@ -21,7 +21,7 @@ use matrix_sdk::ruma::events::room::message::{MessageType, RoomMessageEventConte
 use matrix_sdk::ruma::events::space::child::SpaceChildEventContent;
 use matrix_sdk::ruma::events::space::parent::SpaceParentEventContent;
 use matrix_sdk::ruma::events::{Mentions, StateEventType};
-use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, UserId};
+use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedTransactionId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::notification_settings::{IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::store::RoomLoadSettings;
@@ -2054,6 +2054,32 @@ async fn space_children(room: &Room) -> (Vec<(OwnedRoomId, Option<String>)>, Has
     (v, removed)
 }
 
+/// A room a bridge made (`m.bridge`, or the name it had before).
+async fn is_bridged(room: &Room) -> bool {
+    for t in ["m.bridge", "uk.half-shot.bridge"] {
+        if room.get_state_events(StateEventType::from(t)).await.is_ok_and(|e| !e.is_empty()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A space of a bridge's: it says so itself, or most of its first few rooms do.
+async fn is_bridged_space(client: &Client, space: &RoomId, rooms: &[ChannelInfo]) -> bool {
+    if let Some(s) = client.get_room(space) {
+        if is_bridged(&s).await {
+            return true;
+        }
+    }
+    let (mut asked, mut yes) = (0, 0);
+    for ch in rooms.iter().filter(|c| c.kind != ChannelKind::Category).take(5) {
+        let Some(r) = <&RoomId>::try_from(ch.id.as_str()).ok().and_then(|id| client.get_room(id)) else { continue };
+        asked += 1;
+        yes += usize::from(is_bridged(&r).await);
+    }
+    yes * 2 > asked
+}
+
 /// How many pages (of 50 rooms) of a space's hierarchy are read at most.
 const HIERARCHY_PAGES: usize = 10;
 
@@ -2560,6 +2586,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
         }
         let n = channels.iter().filter(|c| c.kind != ChannelKind::Category).count();
         let default_channel = channels.iter().position(|c| c.kind != ChannelKind::Category).unwrap_or(0);
+        let bridged = is_bridged_space(client, &top.id, &channels).await;
         servers.push(ServerInfo {
             id: top.id.to_string(),
             name: top.name.clone(),
@@ -2570,6 +2597,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
             default_channel,
             offline: String::new(),
             connecting: false,
+            bridged,
         });
     }
     let mut loose: Vec<&RoomRow> = rows.values().filter(|r| !r.is_space && !in_a_space.contains(&r.id)).collect();
@@ -2586,6 +2614,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
             default_channel: 0,
             offline: String::new(),
             connecting: false,
+            bridged: false,
         });
     }
     (servers, dms)

@@ -692,6 +692,13 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     items.push(divider());
                     items.extend(link);
                 }
+                // the order of its rooms (a Matrix space's)
+                if let Some(now) = at.and_then(|(ws, sv)| backend::order_of(app, ws, sv)) {
+                    items.push(divider());
+                    for (how, label) in [("space", "Rooms as the space has them"), ("activity", "Rooms by latest message"), ("name", "Rooms by name")] {
+                        items.push(MenuItem { checked: now == how, ..item(&format!("rooms:{how}"), label) });
+                    }
+                }
                 items.extend(pics);
                 items.extend(order);
             }
@@ -809,6 +816,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         "link-connect" | "link-disconnect" | "link-remove" => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::server_link(app, ui, ws, sv, &id[5..]);
+            }
+        }
+        _ if id.starts_with("rooms:") => {
+            if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
+                backend::set_order(app, ui, ws, sv, &id[6..]);
             }
         }
         "read" => mark_read(app, ui, &chats),

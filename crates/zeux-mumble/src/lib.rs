@@ -534,6 +534,7 @@ impl World {
             default_channel,
             offline: String::new(),
             connecting: false,
+            bridged: false,
         }
     }
 
@@ -964,6 +965,7 @@ fn placeholder(s: &SavedServer, offline: &str, connecting: bool) -> ServerInfo {
         default_channel: 0,
         offline: offline.to_string(),
         connecting,
+        bridged: false,
     }
 }
 

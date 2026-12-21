@@ -130,6 +130,9 @@ pub struct ServerInfo {
     /// ("Not connected", "Connecting…", "Can't connect: why"). Opening it connects.
     pub offline: String,
     pub connecting: bool,
+    /// Its rooms are another network's (a bridge's Telegram, WhatsApp… chats): the latest
+    /// active first, unless you choose another order.
+    pub bridged: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -765,6 +765,7 @@ impl State {
                     default_channel,
                     offline: String::new(),
                     connecting: false,
+                    bridged: false,
                 }
             })
             .collect()

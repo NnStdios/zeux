@@ -5,12 +5,17 @@
 //! folders, Element's space order), which is taken while none of its servers are placed yet.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Order {
     #[serde(default, rename = "item")]
     pub items: Vec<Item>,
+    /// How a server's rooms are ordered, by the server: "space" (as the space has them),
+    /// "activity" or "name". One not here: its own way (a bridge's by activity).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rooms: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -416,7 +421,7 @@ mod tests {
     fn unplaced_servers_follow_in_the_accounts_order() {
         let o = Order::default();
         assert_eq!(flat(&o.arrange(&ids(&["a", "b", "c"]))), "a,b,c");
-        let o = Order { items: vec![Item::Server { server: "c".into() }, Item::Server { server: "gone".into() }] };
+        let o = Order { items: vec![Item::Server { server: "c".into() }, Item::Server { server: "gone".into() }], ..Default::default() };
         assert_eq!(flat(&o.arrange(&ids(&["a", "b", "c"]))), "c,a,b");
     }
 
