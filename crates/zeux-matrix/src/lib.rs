@@ -14,6 +14,7 @@ mod e2ee;
 mod media;
 mod room;
 mod search;
+mod seek;
 
 use futures_util::StreamExt;
 use matrix_sdk::authentication::matrix::MatrixSession;
@@ -1049,6 +1050,7 @@ impl Account {
                         }
                     });
                     let url = match rx.await {
+                        Ok(url) if url.starts_with("http:") => url,
                         Ok(part) => format!("appending://{part}"),
                         Err(_) => String::new(),
                     };

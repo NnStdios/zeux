@@ -104,17 +104,21 @@ pub async fn stream_url(client: &Client, c: &Content) -> Option<(String, String)
     Some((url, format!("Authorization: Bearer {token}")))
 }
 
-/// Downloads an encrypted attachment into `path`, decrypting it as the bytes come: a player
-/// can read the growing `<path>.part` (its name goes to `ready` once there's 1 MB, or all of
-/// it). The file only becomes `path` when it's whole and its hash matches.
+/// Downloads an encrypted attachment into `path`, decrypting it as the bytes come. `ready`
+/// gets where a player can read it meanwhile, at any place: an address on this computer
+/// (`crate::seek`). A server that doesn't say how long the file is: the growing `<path>.part`,
+/// once there's 1 MB, or all of it. The file only becomes `path` when it's whole and its hash
+/// matches.
 pub async fn fetch_progressive(client: &Client, c: &Content, path: &str, ready: tokio::sync::oneshot::Sender<String>) -> Result<(), String> {
-    /// The files on their way (a second play of one mustn't start a second download into the
-    /// same `.part`: the two would write over each other).
-    static COMING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    if COMING.lock().unwrap().iter().any(|p| p == path) {
+    if COMING.lock().unwrap().iter().any(|p| p.0 == path) {
         // already coming: what's there, once there's enough of it
         let part = format!("{path}.part");
         for _ in 0..1200 {
+            let url = COMING.lock().unwrap().iter().find(|p| p.0 == path).map(|p| p.1.clone()).filter(|u| !u.is_empty());
+            if let Some(url) = url {
+                let _ = ready.send(url);
+                return Ok(());
+            }
             if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
                 let _ = ready.send(path.to_string());
                 return Ok(());
@@ -127,10 +131,23 @@ pub async fn fetch_progressive(client: &Client, c: &Content, path: &str, ready: 
         }
         return Err("it's still on its way".into());
     }
-    COMING.lock().unwrap().push(path.to_string());
+    COMING.lock().unwrap().push((path.to_string(), String::new()));
     let r = fetch_progressive_now(client, c, path, ready).await;
-    COMING.lock().unwrap().retain(|p| p != path);
+    COMING.lock().unwrap().retain(|p| p.0 != path);
     r
+}
+
+/// The files on their way, and where a player reads each (a second play of one mustn't start a
+/// second download into the same `.part`: the two would write over each other).
+static COMING: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Has `item` served to a player while it comes; the address, if that works.
+async fn seekable(path: &str, total: Option<u64>, file: &matrix_sdk::ruma::events::room::EncryptedFile, remote: crate::seek::Remote) -> Option<(std::sync::Arc<crate::seek::Item>, String)> {
+    let matrix_sdk::ruma::events::room::EncryptedFileInfo::V2(i) = &file.info else { return None };
+    let total = total.filter(|t| *t > 0)?;
+    let item = crate::seek::Item::new(path.as_ref(), format!("{path}.part").as_ref(), total, *i.k.as_inner(), *i.iv.as_inner(), remote);
+    let url = crate::seek::serve(item.clone()).await.ok()?;
+    Some((item, url))
 }
 
 async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: tokio::sync::oneshot::Sender<String>) -> Result<(), String> {
@@ -142,12 +159,25 @@ async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: 
     let v1_11 = client.server_versions().await.map(|v| v.contains(&matrix_sdk::ruma::api::MatrixVersion::V1_11)).unwrap_or(true);
     let url = if v1_11 { format!("{base}/_matrix/client/v1/media/download/{server}/{id}") } else { format!("{base}/_matrix/media/v3/download/{server}/{id}") };
     let mut resp = matrix_sdk::reqwest::Client::new()
-        .get(url)
+        .get(&url)
         .header("Authorization", format!("Bearer {token}"))
         .send()
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| e.to_string())?;
+    let mut ready = Some(ready);
+    // (the part's old content, of a download that broke off, isn't this one's)
+    let _ = std::fs::File::create(format!("{path}.part"));
+    let item = seekable(path, resp.content_length(), &file, (url, format!("Bearer {token}"))).await.map(|(item, url)| {
+        if let Some(p) = COMING.lock().unwrap().iter_mut().find(|p| p.0 == path) {
+            p.1 = url.clone();
+        }
+        if let Some(r) = ready.take() {
+            let _ = r.send(url);
+        }
+        item
+    });
+    let growing = item.clone();
     let info: matrix_sdk::encryption::MediaEncryptionInfo = (*file).clone().into();
     let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
     let (path, part) = (path.to_string(), format!("{path}.part"));
@@ -179,7 +209,7 @@ async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: 
         let mut dec = matrix_sdk_crypto::AttachmentDecryptor::new(&mut src, info).map_err(|e| e.to_string())?;
         let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
         let mut buf = vec![0u8; 256 << 10];
-        let (mut written, mut ready) = (0usize, Some(ready));
+        let mut written = 0usize;
         loop {
             let n = match dec.read(&mut buf) {
                 Ok(n) => n,
@@ -196,6 +226,9 @@ async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: 
             out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
             out.flush().map_err(|e| e.to_string())?;
             written += n;
+            if let Some(i) = &growing {
+                i.came(written as u64);
+            }
             if written >= 1 << 20 {
                 if let Some(r) = ready.take() {
                     let _ = r.send(part.clone());
@@ -203,7 +236,11 @@ async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: 
             }
         }
         drop(out);
-        // whole and checked: the cache keeps it, under its own name only once it's all there
+        // whole and checked: it gets its own name (Zeux's own server reads on from it)
+        if growing.is_some() && std::fs::rename(&part, &path).is_ok() {
+            return Ok(());
+        }
+        // the cache keeps it, under its own name only once it's all there
         // (copied: the player was handed the part)
         let tmp = format!("{path}.tmp");
         std::fs::copy(&part, &tmp).map_err(|e| e.to_string())?;
@@ -236,12 +273,19 @@ async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: 
             Err(e) => {
                 drop(tx);
                 let _ = writer.await;
+                if let Some(i) = &item {
+                    i.ended(false);
+                }
                 return Err(e.to_string());
             }
         }
     }
     drop(tx);
-    writer.await.map_err(|e| e.to_string())?
+    let r = writer.await.map_err(|e| e.to_string()).and_then(|r| r);
+    if let Some(i) = &item {
+        i.ended(r.is_ok());
+    }
+    r
 }
 
 /// The file itself.

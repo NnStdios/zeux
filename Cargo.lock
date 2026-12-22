@@ -10484,6 +10484,8 @@ dependencies = [
 name = "zeux-matrix"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "ctr",
  "futures-util",
  "getrandom 0.4.4",
  "matrix-sdk",
