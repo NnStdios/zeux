@@ -810,6 +810,39 @@ component PersonVolume inherits VerticalLayout {
     }
 }
 
+// Someone out of the open room (it asks first).
+component RemoveLine inherits Rectangle {
+    in property <bool> ban;
+    height: 30px;
+    border-radius: Theme.r-sm;
+    background: ta.has-hover ? Theme.danger.with-alpha(0.16) : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 10px;
+        Image {
+            source: root.ban ? Icons.x : Icons.logout;
+            width: 15px;
+            height: 15px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.danger;
+        }
+        Text {
+            text: root.ban ? "Ban from the room…" : "Remove from the room…";
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            AppState.show-user-menu = false;
+            AppState.user-remove(root.ban);
+        }
+    }
+}
+
 export component UserMenu inherits Glass {
     popup: true;
     hole-key: "user-menu";
@@ -865,6 +898,9 @@ export component UserMenu inherits Glass {
                 }
             }
         }
+        if AppState.user.may-remove || AppState.user.may-ban: Divider { }
+        if AppState.user.may-remove: RemoveLine { }
+        if AppState.user.may-ban: RemoveLine { ban: true; }
         // their voice volume, for you only (0–200 %)
         if !AppState.user.is-me: Divider { }
         if !AppState.user.is-me: PersonVolume { }

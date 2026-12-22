@@ -1668,7 +1668,7 @@ impl State {
                 let name = s(m, "nick").unwrap_or_else(|| u.name());
                 let presence = m.get("presence").map(|p| s(p, "status").unwrap_or_else(|| "offline".into())).unwrap_or_default();
                 let status = m.get("presence").map(|p| arr(p, "activities").iter().find(|a| a.get("type").and_then(Value::as_u64) == Some(4)).and_then(|a| s(a, "state")).unwrap_or_default()).unwrap_or_default();
-                let info = MemberInfo { id: u.id.clone(), name, avatar: u.avatar_url(), admin: false, presence, status };
+                let info = MemberInfo { id: u.id.clone(), name, avatar: u.avatar_url(), admin: false, presence, status, ..Default::default() };
                 if !u.id.is_empty() {
                     self.users.entry(u.id.clone()).or_insert(u);
                 }
@@ -1722,7 +1722,7 @@ impl State {
                 .map(|id| {
                     let u = if *id == self.me.id { Some(&self.me) } else { self.users.get(id) };
                     let (presence, status) = self.presence.get(id).cloned().unwrap_or_default();
-                    MemberInfo { id: id.clone(), name: self.user_name(id), avatar: u.map(User::avatar_url).unwrap_or_default(), admin: false, presence, status }
+                    MemberInfo { id: id.clone(), name: self.user_name(id), avatar: u.map(User::avatar_url).unwrap_or_default(), admin: false, presence, status, ..Default::default() }
                 })
                 .collect();
         }

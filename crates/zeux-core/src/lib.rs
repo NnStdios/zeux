@@ -209,8 +209,14 @@ pub struct RoomSettings {
     /// Your level.
     pub level: i64,
     /// What you may change: "name", "topic", "picture", "join", "history", "encrypt", "levels",
-    /// "invite".
+    /// "invite", "unban", "address", "list".
     pub can: Vec<String>,
+    /// Those who may not come back.
+    pub banned: Vec<RoomPerson>,
+    /// Its address (`#name:server`; "": none).
+    pub address: String,
+    /// It's in its server's list of public rooms (None: the server didn't say).
+    pub listed: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -239,7 +245,27 @@ pub enum RoomChange {
     /// Someone's level (`who`: their id, or the name they go by in the room).
     Role { who: String, level: i64 },
     Invite(String),
+    /// Someone has to go (`who`: their id), and with `ban` can't come back.
+    Remove { who: String, ban: bool, reason: String },
+    Unban(String),
+    /// Its address (`#name:server`, or the name alone); "": none any more.
+    Address(String),
+    /// In the server's list of public rooms, or not.
+    Listed(bool),
     Leave,
+}
+
+/// A room or space to make (`AccountCommand::CreateRoom`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NewRoom {
+    pub name: String,
+    pub topic: String,
+    pub space: bool,
+    /// The space it goes in ("": none).
+    pub parent: String,
+    /// "invite", "space" (its space's members) or "public".
+    pub join: String,
+    pub encrypted: bool,
 }
 
 impl RoomSettings {
@@ -270,7 +296,11 @@ impl RoomSettings {
                     }
                 }
             }
-            RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::Leave => {}
+            RoomChange::Remove { who, .. } => self.people.retain(|p| p.id != *who),
+            RoomChange::Unban(who) => self.banned.retain(|p| p.id != *who),
+            RoomChange::Listed(on) => self.listed = Some(*on),
+            // (what it becomes is the server's to say)
+            RoomChange::Address(_) | RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::Leave => {}
         }
     }
 }
@@ -509,7 +539,7 @@ pub fn first_link(text: &str) -> Option<String> {
     (host.contains('.') || host.starts_with("localhost")).then(|| url.to_string())
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MemberInfo {
     pub id: String,
     pub name: String,
@@ -519,6 +549,9 @@ pub struct MemberInfo {
     pub presence: String,
     /// what they set as their status, if anything
     pub status: String,
+    /// You may remove them from the room, or ban them.
+    pub may_remove: bool,
+    pub may_ban: bool,
 }
 
 /// Who else `@` reaches in a room, beside its people: the whole room (Matrix `@room`), everyone
@@ -847,6 +880,8 @@ pub enum AccountCommand {
     /// (`Event::RoomChanged`).
     RoomSettings { room: String },
     ChangeRoom { room: String, change: RoomChange },
+    /// Matrix: makes a room or a space (`Event::ChatReady` / `ChatFailed`).
+    CreateRoom(NewRoom),
     /// Matrix: which rooms of a space (`ServerInfo::id`) aren't joined (`Event::Joinable`).
     Browse { server: String },
     /// Matrix: join one of them, or ask to be let in (`JoinHow::Ask`).

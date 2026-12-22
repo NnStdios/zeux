@@ -405,7 +405,9 @@ export component NewChatDialog inherits Glass {
         }
         HorizontalLayout {
             spacing: 8px;
-            alignment: end;
+            Button { text: "New room…"; kind: "secondary"; clicked => { AppState.open-new-room(false); } }
+            Button { text: "New space…"; kind: "secondary"; clicked => { AppState.open-new-room(true); } }
+            Rectangle { horizontal-stretch: 1; }
             Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-new-chat = false; } }
             Button {
                 text: AppState.new-chat-busy ? "Starting…" : "Start";

@@ -272,6 +272,24 @@ export component RoomDialog inherits Glass {
                     once: true;
                     save(t) => { AppState.room-set("invite", t); }
                 }
+                Field {
+                    label: "Address";
+                    placeholder: "#name:server";
+                    value: r.address;
+                    enabled: r.can-address;
+                    save(t) => { AppState.room-set("address", t); }
+                }
+                if r.listed != "" && (r.can-list || r.listed == "yes"): VerticalLayout {
+                    spacing: 6px;
+                    Label { text: "In its server's list of public " + root.thing + "s"; }
+                    Pick {
+                        values: ["no", "yes"];
+                        labels: ["Not listed", "Listed"];
+                        value: r.listed;
+                        enabled: r.can-list;
+                        picked(v) => { AppState.room-set("list", v); }
+                    }
+                }
                 Divider { }
                 SectionLabel { text: "ROLES"; }
                 VerticalLayout {
@@ -335,6 +353,37 @@ export component RoomDialog inherits Glass {
                         }
                     }
                 }
+                if AppState.room-banned.length > 0: Divider { }
+                if AppState.room-banned.length > 0: SectionLabel { text: "BANNED — " + AppState.room-banned.length; }
+                if AppState.room-banned.length > 0: VerticalLayout {
+                    spacing: 2px;
+                    for p in AppState.room-banned: HorizontalLayout {
+                        height: 40px;
+                        spacing: 10px;
+                        Avatar {
+                            size: 28px;
+                            y: (parent.height - self.height) / 2;
+                            initials: p.initials;
+                            url: p.avatar;
+                            tone: p.color;
+                        }
+                        Text {
+                            text: p.name == p.id ? p.name : p.name + "  ·  " + p.id;
+                            color: Theme.text;
+                            font-size: Theme.fs-sm;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if r.can-unban: Button {
+                            y: (parent.height - self.height) / 2;
+                            height: 28px;
+                            kind: "secondary";
+                            text: "Unban";
+                            clicked => { AppState.room-set("unban", p.id); }
+                        }
+                    }
+                }
                 Divider { }
                 HorizontalLayout {
                     alignment: start;
@@ -345,6 +394,107 @@ export component RoomDialog inherits Glass {
                         clicked => { AppState.room-set("leave", ""); }
                     }
                 }
+            }
+        }
+    }
+}
+
+// A new room or space: its name and who can come in. In a space, it's made in it.
+export component NewRoomDialog inherits Glass {
+    popup: true;
+    hole-key: "new-room";
+    covers-app: true;
+    width: 480px;
+    height: nl.preferred-height;
+    property <bool> space: AppState.new-room-space;
+    property <bool> inside: AppState.new-room-parent != "";
+    property <string> join: self.inside ? "space" : "invite";
+    property <bool> encrypted: true;
+    property <bool> ready: name.text != "" && !AppState.new-chat-busy;
+    function make() {
+        if (root.ready) {
+            AppState.create-room(name.text, topic.text, root.join, root.encrypted && root.join != "public" && !root.space);
+        }
+    }
+    init => {
+        AppState.new-chat-error = "";
+        name.focus();
+    }
+    nl := VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        HorizontalLayout {
+            Text {
+                text: (root.space ? "New space" : "New room") + (root.inside ? " in " + AppState.new-room-parent : "");
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 750;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.show-new-room = false; }
+            }
+        }
+        VerticalLayout {
+            spacing: 5px;
+            Label { text: "Name"; }
+            name := SecretField {
+                secret: false;
+                placeholder: root.space ? "What it's called" : "general";
+                accepted => { root.make(); }
+            }
+        }
+        VerticalLayout {
+            spacing: 5px;
+            Label { text: "Topic (optional)"; }
+            topic := SecretField {
+                secret: false;
+                placeholder: "What it's about";
+                accepted => { root.make(); }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Label { text: "Who can join"; }
+            if root.inside: Pick {
+                values: ["invite", "space", "public"];
+                labels: ["Invited people", "Members of the space", "Anyone"];
+                value: root.join;
+                picked(v) => { root.join = v; }
+            }
+            if !root.inside: Pick {
+                values: ["invite", "public"];
+                labels: ["Invited people", "Anyone"];
+                value: root.join;
+                picked(v) => { root.join = v; }
+            }
+        }
+        if !root.space && root.join != "public": VerticalLayout {
+            spacing: 6px;
+            Label { text: "Encryption (once on, it stays on)"; }
+            Pick {
+                values: ["on", "off"];
+                labels: ["On", "Off"];
+                value: root.encrypted ? "on" : "off";
+                picked(v) => { root.encrypted = v == "on"; }
+            }
+        }
+        if AppState.new-chat-error != "": Text {
+            text: AppState.new-chat-error;
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-new-room = false; } }
+            Button {
+                text: AppState.new-chat-busy ? "Making it…" : "Make it";
+                enabled: root.ready;
+                clicked => { root.make(); }
             }
         }
     }

@@ -3,16 +3,26 @@
 
 use crate::short_err;
 use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
-use matrix_sdk::ruma::events::room::join_rules::{AllowRule, JoinRule, Restricted};
+use matrix_sdk::ruma::api::client::room::create_room;
+use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
+use matrix_sdk::ruma::events::room::join_rules::{AllowRule, JoinRule, Restricted, RoomJoinRulesEventContent};
 use matrix_sdk::ruma::events::room::power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent, UserPowerLevel};
-use matrix_sdk::ruma::events::{MessageLikeEventType, StateEventType, TimelineEventType};
-use matrix_sdk::ruma::{Int, OwnedUserId, UserId};
-use matrix_sdk::{Room, RoomMemberships};
+use matrix_sdk::ruma::events::space::{child::SpaceChildEventContent, parent::SpaceParentEventContent};
+use matrix_sdk::ruma::events::{InitialStateEvent, MessageLikeEventType, StateEventType, TimelineEventType};
+use matrix_sdk::ruma::room::RoomType;
+use matrix_sdk::ruma::serde::Raw;
+use matrix_sdk::ruma::OwnedServerName;
+use matrix_sdk::ruma::api::client::room::Visibility;
+use matrix_sdk::ruma::{Int, OwnedRoomAliasId, OwnedRoomId, OwnedUserId, UserId};
+use matrix_sdk::{Client, Room, RoomMemberships};
+use std::time::Duration;
 use zeux_core::*;
 
 /// What a room's permissions are about, in the order they're listed.
 const LEVELS: [&str; 10] = ["say", "invite", "notify", "pin", "redact", "kick", "ban", "name", "state", "roles"];
 const SPACE_LEVELS: [&str; 7] = ["rooms", "invite", "kick", "ban", "name", "state", "roles"];
+/// How long the server has for what can be left out.
+const ASK_FOR: Duration = Duration::from_secs(10);
 /// A picture bigger than this isn't one for a room.
 const PICTURE_MAX: usize = 10 * 1024 * 1024;
 
@@ -86,24 +96,39 @@ pub async fn settings(room: &Room, me: &UserId) -> RoomSettings {
         ("history", StateEventType::RoomHistoryVisibility),
         ("encrypt", StateEventType::RoomEncryption),
         ("levels", StateEventType::RoomPowerLevels),
+        ("address", StateEventType::RoomCanonicalAlias),
+        // (the servers want this one for the list of rooms too)
+        ("list", StateEventType::RoomCanonicalAlias),
     ];
     let mut can: Vec<String> = can.into_iter().filter(|(_, t)| pl.user_can_send_state(me, t.clone())).map(|x| x.0.to_string()).collect();
     if pl.user_can_invite(me) {
         can.push("invite".into());
     }
+    if pl.user_can_unban(me) {
+        can.push("unban".into());
+    }
+    let person = |m: &matrix_sdk::room::RoomMember| RoomPerson {
+        id: m.user_id().to_string(),
+        name: m.name().to_string(),
+        avatar: m.avatar_url().map(|u| u.to_string()).unwrap_or_default(),
+        level: number(m.power_level()),
+        me: m.user_id() == me,
+    };
+    // (the banned aren't in what comes by itself: the whole list has them)
+    let private = room.privacy_settings();
+    let (banned, listed) = tokio::join!(
+        tokio::time::timeout(ASK_FOR, room.members(RoomMemberships::BAN)),
+        tokio::time::timeout(ASK_FOR, private.get_room_visibility()),
+    );
+    let mut banned: Vec<RoomPerson> = banned.ok().and_then(Result::ok).unwrap_or_default().iter().map(person).collect();
+    banned.sort_by_key(|p| p.name.to_lowercase());
     let usual = i64::from(pl.users_default);
     let mut people: Vec<RoomPerson> = room
         .members_no_sync(RoomMemberships::ACTIVE)
         .await
         .unwrap_or_default()
         .iter()
-        .map(|m| RoomPerson {
-            id: m.user_id().to_string(),
-            name: m.name().to_string(),
-            avatar: m.avatar_url().map(|u| u.to_string()).unwrap_or_default(),
-            level: number(m.power_level()),
-            me: m.user_id() == me,
-        })
+        .map(person)
         .filter(|p| p.level != usual)
         .collect();
     people.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -134,6 +159,9 @@ pub async fn settings(room: &Room, me: &UserId) -> RoomSettings {
         people,
         level: number(pl.for_user(me)),
         can,
+        banned,
+        address: room.canonical_alias().map(|a| a.to_string()).unwrap_or_default(),
+        listed: listed.ok().and_then(Result::ok).map(|v| v == Visibility::Public),
     }
 }
 
@@ -207,9 +235,110 @@ pub async fn change(room: &Room, change: RoomChange) -> Result<Option<RoomPerson
             let id = OwnedUserId::try_from(who.trim()).map_err(|_| "an address looks like @name:server".to_string())?;
             room.invite_user_by_id(&id).await.map_err(err)?;
         }
+        RoomChange::Remove { who, ban, reason } => {
+            let id = OwnedUserId::try_from(who.as_str()).map_err(|e| e.to_string())?;
+            let reason = Some(reason.trim()).filter(|r| !r.is_empty());
+            if ban { room.ban_user(&id, reason).await } else { room.kick_user(&id, reason).await }.map_err(err)?;
+        }
+        RoomChange::Unban(who) => {
+            let id = OwnedUserId::try_from(who.as_str()).map_err(|e| e.to_string())?;
+            room.unban_user(&id, None).await.map_err(err)?;
+        }
+        RoomChange::Address(to) => {
+            let server = room.own_user_id().server_name().to_string();
+            let old = room.canonical_alias();
+            let mut others = room.alt_aliases();
+            let new = match full_address(&to, &server)? {
+                Some(a) => {
+                    // one of this server's is made here; it may be this room's already
+                    match room.client().resolve_room_alias(&a).await {
+                        Ok(r) if r.room_id == room.room_id() => {}
+                        Ok(_) => return Err(format!("{a} is another room's")),
+                        Err(_) if a.server_name().as_str() == server => {
+                            room.client().create_room_alias(&a, room.room_id()).await.map_err(|e| short_err(&e.to_string()))?;
+                        }
+                        Err(_) => return Err(format!("your server makes addresses that end in :{server}")),
+                    }
+                    Some(a)
+                }
+                None => None,
+            };
+            // the one before still leads here
+            others.extend(old.filter(|o| Some(o) != new.as_ref()));
+            others.retain(|o| Some(o) != new.as_ref());
+            others.sort();
+            others.dedup();
+            room.privacy_settings().update_canonical_alias(new, others).await.map_err(err)?;
+        }
+        RoomChange::Listed(on) => {
+            let v = if on { Visibility::Public } else { Visibility::Private };
+            room.privacy_settings().update_room_visibility(v).await.map_err(err)?;
+        }
         RoomChange::Leave => room.leave().await.map_err(err)?,
     }
     Ok(None)
+}
+
+/// An address as typed (`#name:server`, `#name` or `name`), whole; None for an empty one.
+fn full_address(typed: &str, server: &str) -> Result<Option<OwnedRoomAliasId>, String> {
+    let t = typed.trim().trim_start_matches('#');
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let whole = if t.contains(':') { format!("#{t}") } else { format!("#{t}:{server}") };
+    if t.contains(char::is_whitespace) || t.starts_with(':') {
+        return Err("an address has no spaces: #name:server".into());
+    }
+    OwnedRoomAliasId::try_from(whole).map(Some).map_err(|_| "an address looks like #name:server".into())
+}
+
+/// Makes a room or a space, and puts it in its space.
+pub async fn create(client: &Client, new: NewRoom) -> Result<String, String> {
+    let me = client.user_id().ok_or("not signed in")?;
+    let parent = match new.parent.as_str() {
+        "" => None,
+        id => {
+            let id = OwnedRoomId::try_from(id).map_err(|e| e.to_string())?;
+            let space = client.get_room(&id).ok_or("you aren't in that space")?;
+            // asked before there's a room that then has no place
+            if !space.power_levels_or_default().await.user_can_send_state(me, StateEventType::SpaceChild) {
+                return Err("you may not add rooms to that space".into());
+            }
+            Some(space)
+        }
+    };
+    let server = me.server_name().to_owned();
+    let room = client.create_room(request(&new, parent.as_ref().map(|p| p.room_id().to_owned()), &server)?).await.map_err(|e| short_err(&e.to_string()))?;
+    if let Some(space) = parent {
+        let child = SpaceChildEventContent::new(vec![server]);
+        space.send_state_event_for_key(room.room_id(), child).await.map_err(|e| format!("It's made, but isn't in the space: {}", short_err(&e.to_string())))?;
+    }
+    Ok(room.room_id().to_string())
+}
+
+fn request(new: &NewRoom, parent: Option<OwnedRoomId>, server: &OwnedServerName) -> Result<create_room::v3::Request, String> {
+    let some = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    let mut r = create_room::v3::Request::new();
+    r.name = some(&new.name);
+    r.topic = some(&new.topic);
+    r.preset = Some(if new.join == "public" { create_room::v3::RoomPreset::PublicChat } else { create_room::v3::RoomPreset::PrivateChat });
+    if new.space {
+        let mut c = create_room::v3::CreationContent::new();
+        c.room_type = Some(RoomType::Space);
+        r.creation_content = Some(Raw::new(&c).map_err(|e| e.to_string())?);
+    } else if new.encrypted {
+        r.initial_state.push(InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults()).to_raw_any());
+    }
+    if let Some(p) = parent {
+        if new.join == "space" {
+            let rule = RoomJoinRulesEventContent::new(JoinRule::Restricted(Restricted::new(vec![AllowRule::room_membership(p.clone())])));
+            r.initial_state.push(InitialStateEvent::with_empty_state_key(rule).to_raw_any());
+        }
+        let mut c = SpaceParentEventContent::new(vec![server.clone()]);
+        c.canonical = true;
+        r.initial_state.push(InitialStateEvent::new(p, c).to_raw_any());
+    }
+    Ok(r)
 }
 
 /// Someone in the room, by their address or the name they go by there.
@@ -267,6 +396,35 @@ mod tests {
         assert_eq!(number(pl.for_user(&me)), 100);
         // it can be sent as it is
         assert!(RoomPowerLevelsEventContent::try_from(pl).is_ok());
+    }
+
+    #[test]
+    fn addresses() {
+        let a = |t: &str| full_address(t, "x.org").map(|a| a.map(|a| a.to_string()));
+        assert_eq!(a(" "), Ok(None));
+        for t in ["cats", "#cats", "#cats:x.org", " cats:x.org "] {
+            assert_eq!(a(t), Ok(Some("#cats:x.org".into())), "{t}");
+        }
+        assert_eq!(a("#cats:y.org"), Ok(Some("#cats:y.org".into())));
+        assert!(a("two cats").is_err() && a("#:x.org").is_err());
+    }
+
+    #[test]
+    fn new_rooms() {
+        let server = OwnedServerName::try_from("x.org").unwrap();
+        let space = OwnedRoomId::try_from("!s:x.org").unwrap();
+        let types = |r: &create_room::v3::Request| r.initial_state.iter().map(|e| e.get_field::<String>("type").unwrap().unwrap()).collect::<Vec<_>>();
+        let r = request(&NewRoom { name: " cats ".into(), join: "invite".into(), encrypted: true, ..Default::default() }, None, &server).unwrap();
+        assert_eq!((r.name.as_deref(), r.topic.as_deref()), (Some("cats"), None));
+        assert_eq!(types(&r), ["m.room.encryption"]);
+        // in a space: who's in the space can come in, and the room says whose it is
+        let r = request(&NewRoom { join: "space".into(), ..Default::default() }, Some(space), &server).unwrap();
+        assert_eq!(types(&r), ["m.room.join_rules", "m.space.parent"]);
+        assert!(r.initial_state[0].json().get().contains("!s:x.org"));
+        assert_eq!(r.initial_state[1].get_field::<String>("state_key").unwrap().as_deref(), Some("!s:x.org"));
+        // a space is never encrypted
+        let r = request(&NewRoom { space: true, encrypted: true, join: "public".into(), ..Default::default() }, None, &server).unwrap();
+        assert!(r.initial_state.is_empty() && r.creation_content.unwrap().json().get().contains("m.space"));
     }
 
     #[test]

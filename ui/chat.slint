@@ -1772,6 +1772,7 @@ export component GifPicker inherits Glass {
 
 component MemberRow inherits Rectangle {
     in property <Member> mem;
+    in property <int> at;
     in property <bool> selected;
     // the wheel over the row: the list glides it (MembersPanel)
     callback wheel(length) -> bool;
@@ -1838,7 +1839,7 @@ component MemberRow inherits Rectangle {
                 }
                 pointer-event(e) => {
                     if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                        AppState.open-user-menu(mem.name, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        AppState.open-member-menu(root.at, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     }
                 }
             }
@@ -1953,6 +1954,7 @@ export component MembersPanel inherits Glass {
                         padding-right: 6px;
                         MemberRow {
                             mem: m;
+                            at: i;
                             selected: i == AppState.member-cursor && AppState.pane == "members";
                             wheel(d) => { return mglide.wheel(d); }
                         }

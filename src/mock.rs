@@ -407,7 +407,10 @@ fn members(names: &[&str], admins: &[&str], protocol: &str) -> (Vec<Member>, i32
         activity: s(p.activity),
         section: section.into(),
         protocol: s(protocol),
-        id: s(""),
+        // (you're the admin of the demo's rooms; who made them stays)
+        id: if protocol == "matrix" { format!("@{}:matrix.org", p.name).into() } else { s("") },
+        may_remove: protocol == "matrix" && p.name != ME && !admins.contains(&p.name),
+        may_ban: protocol == "matrix" && p.name != ME && !admins.contains(&p.name),
     };
     let adm: Vec<&Person> = all.iter().filter(|p| admins.contains(&p.name)).collect();
     let online: Vec<&Person> = all.iter().filter(|p| !admins.contains(&p.name) && p.status != "offline").collect();
@@ -1004,7 +1007,10 @@ pub fn room_settings(name: &str, topic: &str, space: bool) -> zeux_core::RoomSet
         levels: levels.iter().map(|(k, l)| (k.to_string(), *l)).collect(),
         people: vec![person("@lena:matrix.org", "lifetimes_lena", i64::MAX, false), person("@trowe:matrix.org", "trowe", 100, true), person("@ferris:matrix.org", "ferris_fan", 50, false)],
         level: 100,
-        can: ["name", "topic", "picture", "join", "history", "encrypt", "levels", "invite"].map(String::from).to_vec(),
+        can: ["name", "topic", "picture", "join", "history", "encrypt", "levels", "invite", "unban", "address", "list"].map(String::from).to_vec(),
+        banned: vec![person("@spam:example.org", "Free Crypto", 0, false)],
+        address: format!("#{}:matrix.org", name.to_lowercase().replace(' ', "-")),
+        listed: Some(false),
         ..Default::default()
     }
 }

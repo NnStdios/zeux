@@ -495,7 +495,9 @@ impl Account {
                             self.note_messages(&resp);
                             self.publish_rooms().await;
                             // someone came online, went away or set a status: the open room's list
-                            if !resp.presence.is_empty() {
+                            // (the same when someone in it joined, left or got a role)
+                            let people = self.open.as_ref().and_then(|o| resp.rooms.joined.get(&o.room)).is_some_and(changes_people);
+                            if people || !resp.presence.is_empty() {
                                 if let Some(r) = self.open.as_ref().and_then(|o| self.client.get_room(&o.room)) {
                                     self.publish_members(&r).await;
                                 }
@@ -872,6 +874,15 @@ impl Account {
                         Err(e) => (None, Some(e)),
                     };
                     ev.send(Event::RoomChanged { account: id, room, change, error, person });
+                });
+            }
+            AccountCommand::CreateRoom(new) => {
+                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    ev.send(match room::create(&c, new).await {
+                        Ok(room) => Event::ChatReady { account: id, room },
+                        Err(error) => Event::ChatFailed { account: id, error },
+                    });
                 });
             }
             AccountCommand::Browse { server } => {
@@ -1447,6 +1458,7 @@ impl Account {
 
     async fn publish_members(&self, room: &Room) {
         let Ok(members) = room.members_no_sync(RoomMemberships::JOIN).await else { return };
+        let levels = room.power_levels_or_default().await;
         let mut v: Vec<(i64, MemberInfo)> = members
             .iter()
             .map(|m| {
@@ -1455,7 +1467,7 @@ impl Account {
                     matrix_sdk::ruma::events::room::power_levels::UserPowerLevel::Int(i) => i64::from(i),
                     _ => 0,
                 };
-                (pl, MemberInfo { id: m.user_id().to_string(), name: m.name().to_string(), avatar: m.avatar_url().map(|u| u.to_string()).unwrap_or_default(), admin: pl >= 50, presence: String::new(), status: String::new() })
+                (pl, MemberInfo { id: m.user_id().to_string(), name: m.name().to_string(), avatar: m.avatar_url().map(|u| u.to_string()).unwrap_or_default(), admin: pl >= 50, may_remove: levels.user_can_kick_user(&self.me, m.user_id()), may_ban: levels.user_can_ban_user(&self.me, m.user_id()), ..Default::default() })
             })
             .collect();
         // presence, as the server last sent it (some servers don't send any)
@@ -1471,7 +1483,7 @@ impl Account {
         v.truncate(500);
         // `@room`, for those its power levels let notify the whole room
         let mut groups = Vec::new();
-        if room.power_levels_or_default().await.user_can_trigger_room_notification(&self.me) {
+        if levels.user_can_trigger_room_notification(&self.me) {
             groups.push(zeux_core::GroupMention { name: "room".into(), about: "Notifies everyone in the room".into() });
         }
         self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: room.room_id().to_string(), members: v.into_iter().map(|x| x.1).collect(), groups });
@@ -1626,6 +1638,16 @@ async fn space_order(client: &Client) -> Vec<zeux_core::OrderItem> {
 }
 
 /// A DM with a user (the existing one, else a new one), or a room joined by alias or id.
+/// A sync's news for a room is about who is in it, or what they may do.
+fn changes_people(up: &matrix_sdk::sync::JoinedRoomUpdate) -> bool {
+    use matrix_sdk::sync::State;
+    let about = |t: Option<String>| matches!(t.as_deref(), Some("m.room.member" | "m.room.power_levels"));
+    let state = match &up.state {
+        State::Before(v) | State::After(v) => v,
+    };
+    state.iter().any(|e| about(e.get_field("type").ok().flatten())) || up.timeline.events.iter().any(|e| about(e.raw().get_field("type").ok().flatten()))
+}
+
 async fn start_chat(client: &Client, target: &str) -> Result<String, String> {
     use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedUserId};
     if target.starts_with('@') {

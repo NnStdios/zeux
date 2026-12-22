@@ -1621,6 +1621,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 let s = st(ui);
                 s.set_new_chat_busy(false);
                 s.set_show_new_chat(false);
+                s.set_show_new_room(false);
                 with_net(|n| {
                     n.joining.remove(&(account.clone(), room.clone()));
                     n.pending_open = Some((account, room));
@@ -2275,14 +2276,27 @@ fn show_room(ui: &AppWindow, loading: bool) {
         can_encrypt: can("encrypt"),
         can_levels: can("levels"),
         can_invite: can("invite"),
+        can_unban: can("unban"),
+        can_address: can("address"),
+        can_list: can("list"),
+        address: r.address.clone().into(),
+        listed: match r.listed {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "",
+        }
+        .into(),
     });
     s.set_room_perms(model(r.levels.iter().map(|(k, l)| RoomPerm { key: k.into(), label: permission(k).into(), level: level(*l) }).collect()));
-    s.set_room_people(model(
-        r.people
-            .iter()
-            .map(|p| RoomRole { id: p.id.clone().into(), name: p.name.clone().into(), avatar: avatar_key(&account, &p.avatar), initials: initials(&p.name), color: person_color(&p.id), level: level(p.level), me: p.me })
-            .collect(),
-    ));
+    let people = |v: &[core::RoomPerson]| {
+        model(
+            v.iter()
+                .map(|p| RoomRole { id: p.id.clone().into(), name: p.name.clone().into(), avatar: avatar_key(&account, &p.avatar), initials: initials(&p.name), color: person_color(&p.id), level: level(p.level), me: p.me })
+                .collect(),
+        )
+    };
+    s.set_room_people(people(&r.people));
+    s.set_room_banned(people(&r.banned));
     s.set_show_room(true);
 }
 
@@ -2312,6 +2326,9 @@ pub fn room_set(ui: &AppWindow, what: &str, value: &str) {
         }
         "no-picture" => change_room(ui, RoomChange::Picture(None)),
         "invite" if !v.is_empty() => change_room(ui, RoomChange::Invite(v)),
+        "unban" => change_room(ui, RoomChange::Unban(v)),
+        "address" => change_room(ui, RoomChange::Address(v)),
+        "list" => change_room(ui, RoomChange::Listed(v == "yes")),
         "leave" => {
             // the last admin leaving leaves nobody who can change it
             let last = r.level >= 100 && !r.people.iter().any(|p| !p.me && p.level >= 100);
@@ -2356,6 +2373,63 @@ fn change_room(ui: &AppWindow, c: RoomChange) {
     account_cmd(&account, AccountCommand::ChangeRoom { room, change: c });
 }
 
+/// Asks before the person in the open menu is removed from the open room, or banned.
+pub fn ask_remove(app: &App, ui: &AppWindow, ban: bool) {
+    let u = st(ui).get_user();
+    let who = u.handle.to_string();
+    let key = room_key(app);
+    let body = match ban {
+        true => format!("{who} is out and can't come back, until the ban is lifted in the room's settings."),
+        false => format!("{who} is out. They can come back if they're invited, or if the room lets them in."),
+    };
+    let title = format!("{} {}?", if ban { "Ban" } else { "Remove" }, u.name);
+    let a = crate::features::Ask { title: &title, body: &body, placeholder: "Reason (optional)", action: if ban { "Ban" } else { "Remove" }, danger: true, ..Default::default() };
+    crate::features::ask(ui, a, move |_, ui, reason| match key {
+        Some((account, room)) => account_cmd(&account, AccountCommand::ChangeRoom { room, change: RoomChange::Remove { who, ban, reason: reason.to_string() } }),
+        None => toast(ui, "The demo's rooms only look changed"),
+    });
+}
+
+/// A server rooms can be made in (a Matrix space; what you may do there, its server says).
+pub fn takes_rooms(app: &App, ws: usize, server: usize) -> bool {
+    match is_real(app) {
+        true => matrix_server(app, ws, server).and_then(|id| Some(id.split_once(SEP)?.1.starts_with('!'))).unwrap_or(false),
+        false => DEMO && app.prof().workspaces.get(ws).and_then(|w| w.servers.get(server)).is_some_and(|sd| sd.server.protocol == "matrix"),
+    }
+}
+
+thread_local! {
+    /// Where the room being made goes: its account and space (None: the first Matrix account, on its own).
+    static NEW_ROOM_IN: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
+/// The dialog for a new room (or space), in this server or on its own.
+pub fn open_new_room(app: &App, ui: &AppWindow, at: Option<(usize, usize)>, space: bool) {
+    let s = st(ui);
+    let to = at.and_then(|(ws, sv)| matrix_server(app, ws, sv)).and_then(|id| id.split_once(SEP).map(|(a, r)| (a.to_string(), r.to_string())));
+    NEW_ROOM_IN.with(|n| *n.borrow_mut() = to);
+    let name = at.and_then(|(ws, sv)| Some(app.prof().workspaces.get(ws)?.servers.get(sv)?.server.name.clone()));
+    s.set_new_room_parent(name.unwrap_or_default());
+    s.set_new_room_space(space);
+    s.set_new_chat_busy(false);
+    s.set_show_new_chat(false);
+    s.set_show_new_room(true);
+}
+
+pub fn create_room(app: &App, ui: &AppWindow, name: &str, topic: &str, join: &str, encrypted: bool) {
+    let s = st(ui);
+    let to = NEW_ROOM_IN.with(|n| n.borrow().clone());
+    let first = || with_net(|n| n.accounts.iter().find(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone())).flatten();
+    let Some((account, parent)) = to.or_else(|| Some((first().filter(|_| is_real(app))?, String::new()))) else {
+        s.set_new_chat_error("Add a Matrix account to this profile first (Settings → Accounts).".into());
+        return;
+    };
+    s.set_new_chat_error("".into());
+    s.set_new_chat_busy(true);
+    let new = core::NewRoom { name: name.trim().into(), topic: topic.trim().into(), space: s.get_new_room_space(), parent, join: join.into(), encrypted };
+    account_cmd(&account, AccountCommand::CreateRoom(new));
+}
+
 fn room_changed(ui: &AppWindow, account: String, room: String, change: RoomChange, error: Option<String>, person: Option<core::RoomPerson>) {
     let s = st(ui);
     let open = s.get_show_room() && with_net(|n| n.room.as_ref().is_some_and(|r| r.0 == account && r.1.room == room)).unwrap_or(false);
@@ -2374,6 +2448,10 @@ fn room_changed(ui: &AppWindow, account: String, room: String, change: RoomChang
             }
         }
         RoomChange::Invite(who) => toast(ui, &format!("Invited {who}")),
+        RoomChange::Remove { who, ban, .. } => toast(ui, &format!("{} {who}", if ban { "Banned" } else { "Removed" })),
+        RoomChange::Unban(who) => toast(ui, &format!("{who} can come back")),
+        // (typed short, or refused in part: as the server has it)
+        RoomChange::Address(_) if open => account_cmd(&account, AccountCommand::RoomSettings { room }),
         RoomChange::Picture(Some(_)) => toast(ui, "The picture is changed"),
         // someone who had no role before joins the list
         RoomChange::Role { .. } if open => {
@@ -4126,6 +4204,8 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
                 section: section.into(),
                 protocol: protocol.into(),
                 id: m.id.clone().into(),
+                may_remove: m.may_remove,
+                may_ban: m.may_ban,
             }
         })
         .collect();

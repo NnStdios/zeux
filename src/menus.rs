@@ -709,6 +709,11 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     items.push(divider());
                     items.push(icon(item("room-settings", label), "settings"));
                 }
+                if what != "channel" && what != "room" {
+                    if at.is_some_and(|(ws, sv)| backend::takes_rooms(app, ws, sv)) {
+                        items.push(icon(item("new-room", "New room…"), "hash"));
+                    }
+                }
                 // the order of its rooms (a Matrix space's)
                 if let Some(now) = at.and_then(|(ws, sv)| backend::order_of(app, ws, sv)) {
                     items.push(divider());
@@ -838,6 +843,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         "room-settings" => {
             if let Some(to) = settings_at(&what, &chats, OPEN_SERVER.with(|o| o.get())) {
                 backend::open_room_settings(app, ui, to);
+            }
+        }
+        "new-room" => {
+            if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
+                backend::open_new_room(app, ui, Some((ws, sv)), false);
             }
         }
         _ if id.starts_with("rooms:") => {

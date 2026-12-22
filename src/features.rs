@@ -1172,9 +1172,21 @@ pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
         muted: pp.muted,
         note: pp.note.into(),
         connections: model(demo_connections(app, name, is_me, &u_handle_for(name))),
+        may_remove: false,
+        may_ban: false,
     };
     if crate::backend::is_real(app) && app.p == 0 {
         real_profile(app, ui, &mut u);
+    }
+    // removing them: only when the name is one person here (two may have the same)
+    let all = if app.ws == 0 { crate::backend::open_members(app).unwrap_or_default() } else { app.prof().workspaces[app.ws].servers[app.server].members.clone() };
+    let mut named = all.iter().filter(|m| m.name == name);
+    if let (Some(m), None) = (named.next(), named.next()) {
+        // (a chat of two has nobody to remove)
+        if all.len() > 2 && !m.id.is_empty() {
+            u.handle = m.id.clone();
+            (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
+        }
     }
     u
 }
@@ -2397,6 +2409,20 @@ pub fn wire(win: &AppWindow) {
     // profiles
     s.on_open_user(|name, x, y| with_app(|app, ui| open_user(app, ui, &name, x, y)));
     s.on_open_user_menu(|name, x, y| with_app(|app, ui| show_user(app, ui, &name, x, y, true)));
+    s.on_open_member_menu(|i, x, y| {
+        with_app(|app, ui| {
+            let Some(m) = st(ui).get_members().row_data(i.max(0) as usize) else { return };
+            show_user(app, ui, &m.name, x, y, true);
+            // (another with the same name may have come up)
+            if !m.id.is_empty() {
+                let mut u = st(ui).get_user();
+                (u.handle, u.avatar, u.status) = (m.id.clone(), m.avatar.clone(), m.status.clone());
+                (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
+                st(ui).set_user(u);
+            }
+        })
+    });
+    s.on_user_remove(|ban| with_app(|app, ui| crate::backend::ask_remove(app, ui, ban)));
     s.on_user_profile(|| {
         let ui = ui();
         st(&ui).set_show_user(true);

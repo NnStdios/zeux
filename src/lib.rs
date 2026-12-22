@@ -2543,6 +2543,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
     s.on_room_set(|what, v| with_app(|_, ui| backend::room_set(ui, &what, &v)));
     s.on_room_permission(|what, level| with_app(|_, ui| backend::room_permission(ui, &what, level)));
+    s.on_open_new_room(|space| with_app(|app, ui| backend::open_new_room(app, ui, None, space)));
+    s.on_create_room(|name, topic, join, encrypted| with_app(|app, ui| backend::create_room(app, ui, &name, &topic, &join, encrypted)));
     s.on_room_role(|who, level| with_app(|_, ui| backend::room_role(ui, &who, level)));
     s.on_search_all(|x, y, more| with_app(|app, ui| backend::search_all(app, ui, x, y, more)));
     s.on_found_closed(|| with_app(|app, _| backend::found_closed(app)));

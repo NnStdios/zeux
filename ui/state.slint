@@ -277,7 +277,9 @@ export struct Member {
     activity: string,
     section: string,      // non-empty = starts a new section
     protocol: string,
-    id: string,           // their user id ("" in the demo)
+    id: string,           // their user id ("" in the demo, but on its Matrix servers)
+    may-remove: bool,     // you may remove them from the room, or ban them
+    may-ban: bool,
 }
 
 export struct InboxItem {
@@ -419,6 +421,11 @@ export struct RoomInfo {
     can-encrypt: bool,
     can-levels: bool,
     can-invite: bool,
+    can-unban: bool,
+    can-address: bool,
+    can-list: bool,
+    address: string,    // "#name:server"
+    listed: string,     // in its server's list of public rooms: yes | no | "" (not known)
 }
 export struct RoomPerm {
     key: string,
@@ -630,6 +637,8 @@ export struct UserProfile {
     muted: bool,          // muted for me only
     note: string,
     connections: [UserConnection],
+    may-remove: bool,     // you may remove them from the open room, or ban them
+    may-ban: bool,
 }
 
 // A saved vim macro (register a–z, keys in vim notation).
@@ -1198,16 +1207,23 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room;
+        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
     in-out property <bool> show-room;
     in-out property <RoomInfo> room;
     in-out property <[RoomPerm]> room-perms;
     in-out property <[RoomRole]> room-people;
+    in-out property <[RoomRole]> room-banned;
     callback room-set(what: string, value: string);
     callback room-permission(what: string, level: int);
     callback room-role(who: string, level: int);
+    // a new room or space (Matrix): in new-room-parent ("": on its own)
+    in-out property <bool> show-new-room;
+    in-out property <bool> new-room-space;
+    in-out property <string> new-room-parent;
+    callback open-new-room(space: bool);
+    callback create-room(name: string, topic: string, join: string, encrypted: bool);
     // Forward: message forward-msg to the chats picked in forward-targets (the ones the search
     // shows; forward-picked counts all picked), with an optional message
     in-out property <bool> show-forward;
@@ -1310,6 +1326,10 @@ export global AppState {
     callback open-user(string, length, length);
     // right-click on a person: always the menu
     callback open-user-menu(string, length, length);
+    // the same for someone in the member list, by their place in it
+    callback open-member-menu(int, length, length);
+    // out of the open room, for good with ban
+    callback user-remove(ban: bool);
     callback user-profile();
     callback user-message();
     // the profile card's picture: "view" (whole, in the viewer), "copy", "save"

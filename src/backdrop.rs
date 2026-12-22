@@ -57,7 +57,7 @@ pub fn set_hole(ui: &AppWindow, key: &str, rect: [f32; 5]) {
 }
 
 /// The covering popovers from the bottom up, as app.slint draws them.
-const Z: [&str; 12] = ["profile-menu", "stream-picker", "settings", "add-account", "account", "upload", "new-chat", "prompt", "switcher", "user-menu", "user", "ctx-menu"];
+const Z: [&str; 14] = ["profile-menu", "stream-picker", "settings", "add-account", "account", "upload", "new-chat", "room", "new-room", "prompt", "switcher", "user-menu", "user", "ctx-menu"];
 
 fn z(key: &str) -> usize {
     Z.iter().position(|k| *k == key).unwrap_or(Z.len())
