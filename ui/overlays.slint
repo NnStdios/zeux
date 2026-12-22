@@ -1,4 +1,5 @@
 // Zeux: the quick switcher (Ctrl+K, or / with vim), the add-account modal, profile cards, the image viewer, toasts.
+import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile, UserConnection } from "state.slint";
@@ -313,6 +314,43 @@ export component AddAccountModal inherits Glass {
                 spacing: 6px;
                 Text { text: "Server password (if it has one)"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
                 SecretField { placeholder: "Usually empty"; text <=> root.password; accepted => { AppState.add-mumble-server(root.server, root.password); } }
+            }
+            if AppState.mumble-favourites.length > 0: VerticalLayout {
+                spacing: 6px;
+                Text { text: "Saved in your Mumble"; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                Rectangle {
+                    height: min(AppState.mumble-favourites.length, 5) * 32px + 8px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.hover;
+                    clip: true;
+                    ListView {
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height - 8px;
+                        for fav in AppState.mumble-favourites: Rectangle {
+                            property <bool> picked: root.server == fav.address;
+                            height: 32px;
+                            border-radius: Theme.r-sm - 2px;
+                            background: self.picked ? Theme.proto("mumble").with-alpha(0.16) : fta.has-hover ? Theme.hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 10px;
+                                Text { text: fav.name; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                Text { text: fav.address; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
+                            }
+                            fta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.server = fav.address;
+                                    root.password = fav.password;
+                                }
+                                double-clicked => { AppState.add-mumble-server(fav.address, fav.password); }
+                            }
+                        }
+                    }
+                }
             }
             Text {
                 text: "Zeux connects to it now, and later whenever you open it (or at start, if it was connected when you closed Zeux). Right-click it to disconnect. A server lets each name in once: connecting with a name another app of yours is using there signs that one out.";

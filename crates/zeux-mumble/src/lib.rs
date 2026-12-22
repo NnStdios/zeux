@@ -19,6 +19,7 @@
 //! fingerprint, whether to connect at start), `cert.pem`, `key.pem`, `muted-{key}.txt`.
 
 mod crypt;
+pub mod favourites;
 mod proto;
 mod voice;
 

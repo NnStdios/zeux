@@ -176,6 +176,14 @@ export struct RoomCard {
     users: int,           // in voice (Mumble)
 }
 
+// A server saved in the official Mumble client.
+export struct MumbleFavourite {
+    name: string,
+    // "host" or "host:port"
+    address: string,
+    password: string,
+}
+
 // A line in a shared cloud folder.
 export struct CloudItem {
     name: string,
@@ -1685,6 +1693,8 @@ export global AppState {
     // Mumble: the identity (account id) a new server is added to ("": make a new identity)
     in-out property <string> add-server-for;
     in-out property <string> add-server-name;
+    // the servers saved in this computer's Mumble client
+    in-out property <[MumbleFavourite]> mumble-favourites;
     // server ("host[:port]"), server password
     callback add-mumble-server(string, string);
     // Settings → Accounts: a row's "⋯" opens the account dialog

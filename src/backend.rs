@@ -5373,11 +5373,27 @@ pub fn login_protocol(p: &str) {
     }
     let now = s.get_add_server_for().to_string();
     if ids.iter().any(|(id, _)| *id == now) {
+        mumble_favourites(&ui);
         return;
     }
+    mumble_favourites(&ui);
     let (id, name) = ids.into_iter().next().unwrap_or_default();
     s.set_add_server_name(name.into());
     s.set_add_server_for(id.into());
+}
+
+/// The favourite servers of the Mumble client on this computer, to pick one from (read off the
+/// UI thread).
+fn mumble_favourites(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let v = zeux_mumble::favourites::favourites();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let port = |p: u16| if p == zeux_mumble::DEFAULT_PORT { String::new() } else { format!(":{p}") };
+            let v = v.into_iter().map(|f| MumbleFavourite { address: format!("{}{}", f.host, port(f.port)).into(), name: f.name.into(), password: f.password.into() });
+            st(&ui).set_mumble_favourites(ModelRc::new(VecModel::from_iter(v)));
+        });
+    });
 }
 
 /// Add account → a Mumble server for the identity `add-server-for`.
