@@ -3117,6 +3117,7 @@ pub fn room_set(ui: &AppWindow, what: &str, value: &str) {
             }
         }
         "no-picture" => change_room(ui, RoomChange::Picture(None)),
+        "view-picture" => avatar_action(ui, &st(ui).get_room().avatar, &r.shown, "view"),
         "invite" if !v.is_empty() => change_room(ui, RoomChange::Invite(v)),
         "unban" => change_room(ui, RoomChange::Unban(v)),
         "address" => change_room(ui, RoomChange::Address(v)),

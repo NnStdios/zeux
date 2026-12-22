@@ -105,6 +105,11 @@ export component RoomDialog inherits Glass {
                 url: r.avatar;
                 tone: r.color;
                 square: true;
+                // a click shows it whole, as on a person's card
+                if r.avatar != "": TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.room-set("view-picture", ""); }
+                }
             }
             VerticalLayout {
                 alignment: center;

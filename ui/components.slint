@@ -2259,6 +2259,8 @@ export component Scrim inherits Rectangle {
         y: root.bar;
         height: parent.height - root.bar;
         clicked => { root.dismiss(); }
+        // (nothing under it scrolls)
+        scroll-event(e) => { accept }
     }
     if root.bar > 0 && !AppState.titlebar-drag: TouchArea {
         width: max(0px, parent.width - root.corner);
