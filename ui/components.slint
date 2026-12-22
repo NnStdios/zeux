@@ -2336,6 +2336,25 @@ export component SoftScroll inherits Rectangle {
     public function glide(d: length) {
         g.glide(d);
     }
+    // something dragged in it, with the pointer at `drag-at` in this view: near its top or
+    // bottom the list moves along, faster the nearer (`scrolled`: by how much it went down)
+    in property <bool> dragging;
+    in property <length> drag-at;
+    callback scrolled(length);
+    property <float> push: !root.dragging ? 0
+        : root.drag-at < 40px ? -clamp((40px - root.drag-at) / 40px, 0, 1)
+        : root.drag-at > root.height - 40px ? clamp((root.drag-at - root.height + 40px) / 40px, 0, 1) : 0;
+    Timer {
+        interval: 16ms;
+        running: root.push != 0;
+        triggered => {
+            let from = root.content-y;
+            root.content-y = max(root.lowest, min(0px, from - root.push * 12px));
+            if (root.content-y != from) {
+                root.scrolled(from - root.content-y);
+            }
+        }
+    }
     // a list that got shorter (or a window taller) isn't left scrolled past its end
     property <length> lowest: g.lowest;
     changed lowest => {

@@ -639,6 +639,8 @@ export component ChannelSidebar inherits Glass {
         SoftScroll {
             vertical-stretch: 1;
             content-height: chcol.preferred-height;
+            dragging: AppState.room-drag >= 0;
+            drag-at: AppState.room-drag-y - self.absolute-position.y;
             empty-clicked => { AppState.focus-pane("sidebar"); }
             chcol := VerticalLayout {
                 padding: 8px;

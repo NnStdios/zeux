@@ -975,8 +975,11 @@ export component Rail inherits Glass {
                     }
                 }
             }
-            SoftScroll {
+            rlist := SoftScroll {
                 vertical-stretch: 1;
+                dragging: AppState.rail-drag >= 0;
+                drag-at: AppState.rail-drag-at * 56px + 1px + self.content-y;
+                scrolled(by) => { AppState.rail-drag-at += by / 56px; }
                 // the rail's column puts things at their own height (alignment: start): this
                 // one is as tall as its servers, at most what is left
                 preferred-height: rcol.preferred-height;
