@@ -257,17 +257,28 @@ impl Index {
     /// before `from`; and where to go on (None: that's all).
     pub fn look(&self, name: &str, q: &Search, from: Option<Place>, limit: usize) -> Res<(Vec<MessageInfo>, Option<Place>)> {
         let Some(room) = self.room(name)? else { return Ok((vec![], None)) };
+        let (found, next) = self.look_in(Some(room), q, from, limit)?;
+        Ok((found.into_iter().map(|f| f.1).collect(), next))
+    }
+
+    /// The same in every room, each message with its room.
+    pub fn look_everywhere(&self, q: &Search, from: Option<Place>, limit: usize) -> Res<(Vec<(String, MessageInfo)>, Option<Place>)> {
+        self.look_in(None, q, from, limit)
+    }
+
+    fn look_in(&self, room: Option<i64>, q: &Search, from: Option<Place>, limit: usize) -> Res<(Vec<(String, MessageInfo)>, Option<Place>)> {
         let (ts, id) = from.unwrap_or((i64::MAX as u64, i64::MAX));
         let until = if q.until_ms == 0 { i64::MAX as u64 } else { q.until_ms };
-        let mut sql = "SELECT id, event, ts, sender, own, mention, media, file, text, edit FROM message
-             WHERE room = ?1 AND NOT locked AND ts >= ?2 AND ts < ?3 AND (ts, id) < (?4, ?5)"
+        let mut sql = "SELECT m.id, event, ts, sender, own, mention, media, file, text, edit, r.name FROM message m JOIN room r ON r.id = m.room
+             WHERE NOT locked AND ts >= ?2 AND ts < ?3 AND (ts, m.id) < (?4, ?5) AND "
             .to_string();
+        sql.push_str(if room.is_some() { "m.room = ?1" } else { "?1 IS NULL" });
         let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(room), Box::new(q.since_ms as i64), Box::new(until as i64), Box::new(ts as i64), Box::new(id)];
         for w in &q.words {
             args.push(Box::new(look(w)));
             sql.push_str(&format!(" AND instr(look, ?{}) > 0", args.len()));
         }
-        sql.push_str(&format!(" ORDER BY ts DESC, id DESC LIMIT {limit}"));
+        sql.push_str(&format!(" ORDER BY ts DESC, m.id DESC LIMIT {limit}"));
         let mut last = None;
         let mut s = self.0.prepare_cached(&sql)?;
         let found = s.query_map(rusqlite::params_from_iter(args.iter()), |r| {
@@ -286,9 +297,9 @@ impl Index {
                 ..Default::default()
             };
             last = Some((m.ts_ms, r.get(0)?));
-            Ok(m)
+            Ok((r.get(10)?, m))
         })?;
-        let found: Vec<MessageInfo> = found.collect::<Res<_>>()?;
+        let found: Vec<(String, MessageInfo)> = found.collect::<Res<_>>()?;
         let next = last.filter(|_| found.len() == limit);
         Ok((found, next))
     }
@@ -636,6 +647,23 @@ mod tests {
         assert_eq!(texts(&i, "sta"), [(100, "ништа".to_string())]);
         i.forget("!a").unwrap();
         assert_eq!((texts(&i, "sta").len(), i.stats().unwrap()), (0, IndexState { bytes: i.stats().unwrap().bytes, ..Default::default() }));
+    }
+
+    #[test]
+    fn every_room_at_once() {
+        let mut i = index();
+        i.adopt("!a:x.org", 100).unwrap();
+        i.adopt("!b:x.org", 100).unwrap();
+        i.add("!a:x.org", &[says("$1", 10, "the bridge"), says("$2", 30, "a bridge again")]).unwrap();
+        i.add("!b:x.org", &[says("$3", 20, "bridge, elsewhere"), says("$4", 25, "nothing")]).unwrap();
+        let q = Search::parse("bridge").unwrap();
+        let all = |from, limit| i.look_everywhere(&q, from, limit).unwrap();
+        let ids = |v: &[(String, MessageInfo)]| v.iter().map(|(r, m)| format!("{r} {}", m.id)).collect::<Vec<_>>();
+        let (v, next) = all(None, 2);
+        assert_eq!(ids(&v), ["!a:x.org $2", "!b:x.org $3"]);
+        assert_eq!(ids(&all(next, 2).0), ["!a:x.org $1"]);
+        // from a moment on, whatever had it
+        assert_eq!(ids(&all(Some((30, 0)), 9).0), ["!b:x.org $3", "!a:x.org $1"]);
     }
 
     #[test]

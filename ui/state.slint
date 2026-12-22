@@ -1363,6 +1363,9 @@ export global AppState {
     in-out property <bool> pins-found;
     in-out property <string> found-note;
     in-out property <bool> found-more;
+    // the search is in every chat of the account, not only this one (where it can be)
+    in-out property <bool> found-all;
+    in-out property <bool> found-all-can;
     callback search-all(x: length, y: length, more: bool);
     callback found-closed();
     changed show-pins => {

@@ -1381,7 +1381,7 @@ export component PinsPanel inherits Glass {
                 colorize: Theme.text-muted;
             }
             Text {
-                text: AppState.pins-found ? "Found in this chat" : "Pinned messages";
+                text: !AppState.pins-found ? "Pinned messages" : AppState.found-all-can ? "Found" : "Found in this chat";
                 color: Theme.text;
                 font-weight: 700;
                 font-size: Theme.fs-md;
@@ -1394,6 +1394,17 @@ export component PinsPanel inherits Glass {
                 vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; }
+            if AppState.pins-found && AppState.found-all-can: Segmented {
+                width: 190px;
+                height: 30px;
+                y: (parent.height - self.height) / 2;
+                options: ["This chat", "All chats"];
+                selected: AppState.found-all ? 1 : 0;
+                picked(i) => {
+                    AppState.found-all = i == 1;
+                    AppState.search-all(AppState.pins-x, AppState.pins-y, false);
+                }
+            }
             IconButton {
                 icon: Icons.x;
                 size: 28px;

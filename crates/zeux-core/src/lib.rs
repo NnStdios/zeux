@@ -656,7 +656,8 @@ pub enum Event {
     /// Messages a search found (`AccountCommand::Search`, its `id`), the latest first, after
     /// the ones already sent. `note`: how far it looked, for the user. `more`: what to pass as
     /// `from` to look further back ("": the start of the chat was reached). `done`: it stopped.
-    Found { account: String, room: String, id: u32, messages: Vec<MessageInfo>, note: String, more: String, done: bool },
+    /// `room` "": every chat was searched, and `rooms` says where each message is.
+    Found { account: String, room: String, id: u32, messages: Vec<MessageInfo>, rooms: Vec<String>, note: String, more: String, done: bool },
     /// How the account's search index is doing (`set_indexing`).
     SearchIndex { account: String, state: IndexState },
     /// The answer to `AccountCommand::RoomSettings`.
@@ -889,7 +890,8 @@ pub enum AccountCommand {
     /// The room shown that way: a few newer messages.
     LoadNewer { room: String },
     /// Matrix: search a room's whole history (`Event::Found` with this `id`; it replaces the
-    /// search before). `from`: "" for the latest, else where one before stopped.
+    /// search before). `from`: "" for the latest, else where one before stopped. `room` "":
+    /// every chat, the encrypted ones as far as the search index has them.
     Search { room: String, query: search::Search, id: u32, from: String },
     /// Nobody looks at the results any more.
     StopSearch,

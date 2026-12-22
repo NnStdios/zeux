@@ -2673,6 +2673,7 @@ export component ChatPanel inherits Rectangle {
     }
     // the whole chat searched for what's in the box, the results in a panel under it
     function search-all() {
+        AppState.found-all = false;
         AppState.search-all(search.absolute-position.x + search.width, search.absolute-position.y + search.height + 8px, false);
     }
     // when the chat notifies you: a menu under the bell

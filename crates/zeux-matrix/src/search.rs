@@ -5,12 +5,12 @@
 
 use crate::index::{Place, Reach, Shared};
 use crate::{fill_from, media, strip_reply_fallback};
-use matrix_sdk::Room;
+use matrix_sdk::{Client, Room};
 use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::room::get_event_by_timestamp::v1::Request as AtRequest;
 use matrix_sdk::ruma::api::client::search::search_events::v3::{Categories, Criteria, OrderBy, Request, SearchKeys};
 use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
-use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedUserId, UInt, UserId};
+use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, UInt, UserId};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use zeux_core::search::Search;
@@ -128,7 +128,7 @@ impl Searching {
     }
 
     fn found(&self, messages: Vec<MessageInfo>, note: String, more: String, done: bool) {
-        self.events.send(Event::Found { account: self.account.clone(), room: self.key.clone(), id: self.id, messages, note, more, done });
+        self.events.send(Event::Found { account: self.account.clone(), room: self.key.clone(), id: self.id, messages, rooms: vec![], note, more, done });
     }
 
     /// False: the server couldn't, and nothing was sent.
@@ -136,16 +136,7 @@ impl Searching {
         let mut names = HashMap::new();
         let mut seen = HashSet::new();
         for page in 0..SERVER_PAGES {
-            let mut c = Criteria::new(self.query.words.join(" "));
-            c.keys = Some(vec![SearchKeys::ContentBody]);
-            c.order_by = Some(OrderBy::Recent);
-            c.filter.rooms = Some(vec![self.room.room_id().to_owned()]);
-            c.event_context.before_limit = UInt::from(0u32);
-            c.event_context.after_limit = UInt::from(0u32);
-            let mut categories = Categories::new();
-            categories.room_events = Some(c);
-            let mut r = Request::new(categories);
-            r.next_batch = token.take();
+            let r = asking(&self.query, Some(self.room.room_id().to_owned()), token.take());
             let Ok(res) = self.room.client().send(r).await else {
                 if page == 0 {
                     return false;
@@ -235,17 +226,170 @@ impl Searching {
         self.room.event_with_context(&event, true, UInt::from(1u32), None).await.ok()?.next_batch_token
     }
 
-    /// The sender's name and picture in the room.
     async fn name(&self, m: &mut MessageInfo, names: &mut HashMap<String, (String, String)>) {
-        if !names.contains_key(&m.sender_id) {
-            let who = match <&UserId>::try_from(m.sender_id.as_str()) {
-                Ok(id) => self.room.get_member_no_sync(id).await.ok().flatten(),
-                Err(_) => None,
+        name(&self.room, m, names).await;
+    }
+}
+
+/// The sender's name and picture in the room.
+async fn name(room: &Room, m: &mut MessageInfo, names: &mut HashMap<String, (String, String)>) {
+    if !names.contains_key(&m.sender_id) {
+        let who = match <&UserId>::try_from(m.sender_id.as_str()) {
+            Ok(id) => room.get_member_no_sync(id).await.ok().flatten(),
+            Err(_) => None,
+        };
+        let who = who.map(|w| (w.name().to_string(), w.avatar_url().map(|u| u.to_string()).unwrap_or_default()));
+        names.insert(m.sender_id.clone(), who.unwrap_or_else(|| (m.sender.clone(), String::new())));
+    }
+    (m.sender, m.sender_avatar) = names[&m.sender_id].clone();
+}
+
+/// The server asked for the query's words, the latest first (`room` None: in every room).
+fn asking(query: &Search, room: Option<OwnedRoomId>, from: Option<String>) -> Request {
+    let mut c = Criteria::new(query.words.join(" "));
+    c.keys = Some(vec![SearchKeys::ContentBody]);
+    c.order_by = Some(OrderBy::Recent);
+    c.filter.rooms = room.map(|r| vec![r]);
+    c.event_context.before_limit = UInt::from(0u32);
+    c.event_context.after_limit = UInt::from(0u32);
+    let mut categories = Categories::new();
+    categories.room_events = Some(c);
+    let mut r = Request::new(categories);
+    r.next_batch = from;
+    r
+}
+
+/// Every chat searched at once: the server looks in those that aren't encrypted, the index has
+/// the others. No history is read back, so a chat the index hasn't come to is left out.
+pub struct Everywhere {
+    pub client: Client,
+    pub query: Search,
+    pub id: u32,
+    pub me: OwnedUserId,
+    pub events: Events,
+    pub account: String,
+    pub index: Shared,
+}
+
+/// Where the next stretch of one starts: messages before `before`, the server's results on from
+/// `server` (None: it has no more; an empty token: from its first).
+#[derive(Debug, PartialEq)]
+struct Stretch {
+    before: u64,
+    server: Option<String>,
+}
+
+impl Stretch {
+    fn parse(from: &str) -> Stretch {
+        let Some((before, server)) = from.split_once('|') else { return Stretch { before: i64::MAX as u64, server: Some(String::new()) } };
+        Stretch { before: before.parse().unwrap_or(i64::MAX as u64), server: server.strip_prefix('+').map(str::to_string) }
+    }
+
+    fn text(&self) -> String {
+        format!("{}|{}", self.before, self.server.as_ref().map(|t| format!("+{t}")).unwrap_or_default())
+    }
+}
+
+impl Everywhere {
+    pub async fn run(self, from: String) {
+        let Stretch { before, server } = Stretch::parse(&from);
+        let mut notes: Vec<String> = Vec::new();
+        let mut found: Vec<(String, MessageInfo)> = Vec::new();
+        // the server's pages: what each was asked with, and how far back it came
+        let mut pages: Vec<(String, u64)> = Vec::new();
+        let mut next = server.filter(|_| !self.query.words.is_empty());
+        while let Some(token) = next.take() {
+            let r = asking(&self.query, None, Some(token.clone()).filter(|t| !t.is_empty()));
+            let res = match self.client.send(r).await {
+                Ok(r) => r.search_categories.room_events,
+                Err(e) => {
+                    notes.push(format!("The server didn't search the chats that aren't encrypted: {}", crate::short_err(&e.to_string())));
+                    break;
+                }
             };
-            let who = who.map(|w| (w.name().to_string(), w.avatar_url().map(|u| u.to_string()).unwrap_or_default()));
-            names.insert(m.sender_id.clone(), who.unwrap_or_else(|| (m.sender.clone(), String::new())));
+            let mut last = u64::MAX;
+            for raw in res.results.iter().filter_map(|x| x.result.as_ref()) {
+                let Some(Row::Message(m)) = row(raw.json().get(), &self.me) else { continue };
+                last = last.min(m.ts_ms);
+                if let Ok(Some(room)) = raw.get_field::<String>("room_id") {
+                    found.push((room, *m));
+                }
+            }
+            pages.push((token, last));
+            next = res.next_batch.filter(|_| last >= self.query.since_ms);
+            if found.len() >= ENOUGH || pages.len() == SERVER_PAGES {
+                break;
+            }
         }
-        (m.sender, m.sender_avatar) = names[&m.sender_id].clone();
+        // (it told all it has down to here)
+        let server_to = if next.is_some() { pages.last().map_or(0, |p| p.1) } else { 0 };
+        let mut names: HashMap<String, HashMap<String, (String, String)>> = HashMap::new();
+        let mut rows: Vec<(String, MessageInfo)> = Vec::new();
+        for (room, m) in found {
+            self.take(room, m, before, true, &mut names, &mut rows).await;
+        }
+        // the index
+        let mut index_to = 0;
+        let mut place: Option<Place> = Some((before, 0));
+        let mut hits = 0;
+        let state = {
+            let i = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            i.as_ref().and_then(|i| i.stats().ok())
+        };
+        while state.is_some() && place.is_some() {
+            let looked = {
+                let i = self.index.lock().unwrap_or_else(|e| e.into_inner());
+                i.as_ref().and_then(|i| i.look_everywhere(&self.query, place, 500).ok())
+            };
+            let Some((messages, on)) = looked else { break };
+            let had = rows.len();
+            for (room, m) in messages {
+                self.take(room, m, before, false, &mut names, &mut rows).await;
+            }
+            hits += rows.len() - had;
+            place = on;
+            if hits >= ENOUGH {
+                index_to = place.map_or(0, |p| p.0);
+                break;
+            }
+        }
+        // both told all they have down to here: the rest comes with the next stretch, in order
+        let to = server_to.max(index_to);
+        rows.retain(|(_, m)| m.ts_ms >= to);
+        rows.sort_by(|a, b| b.1.ts_ms.cmp(&a.1.ts_ms));
+        let mut seen = HashSet::new();
+        rows.retain(|(_, m)| seen.insert(m.id.clone()));
+        match state {
+            None => notes.push("Encrypted chats aren't searched: that needs the search index (Settings, Accounts & profiles)".into()),
+            Some(s) if s.waiting > 0 => notes.push(format!("The index is still reading {} encrypted chat{}", s.waiting, if s.waiting == 1 { "" } else { "s" })),
+            _ => {}
+        }
+        if self.query.words.is_empty() {
+            notes.push("Chats that aren't encrypted are searched only for words".into());
+        }
+        let more = if to == 0 {
+            String::new()
+        } else {
+            // from the first page with something older than that
+            let server = pages.iter().find(|p| p.1 < to).map(|p| p.0.clone()).or(next);
+            Stretch { before: to, server }.text()
+        };
+        let (rooms, messages) = rows.into_iter().unzip();
+        self.events.send(Event::Found { account: self.account.clone(), room: String::new(), id: self.id, messages, rooms, note: notes.join(" · "), more, done: true });
+    }
+
+    /// Keeps the message if it's asked for. `words`: the server has looked for them.
+    async fn take(&self, room: String, mut m: MessageInfo, before: u64, words: bool, names: &mut HashMap<String, HashMap<String, (String, String)>>, rows: &mut Vec<(String, MessageInfo)>) {
+        if m.ts_ms >= before {
+            return;
+        }
+        // (one you left has nothing to open)
+        let Some(r) = <OwnedRoomId>::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)).filter(|r| r.state() == matrix_sdk::RoomState::Joined) else { return };
+        name(&r, &mut m, names.entry(room.clone()).or_default()).await;
+        let wanted = if words { self.query.allows((&m).into()) } else { self.query.finds((&m).into()) };
+        if wanted {
+            rows.push((room, m));
+        }
     }
 }
 
@@ -311,6 +455,15 @@ pub fn row(json: &str, me: &UserId) -> Option<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stretches() {
+        let s = |before, server: Option<&str>| Stretch { before, server: server.map(str::to_string) };
+        assert_eq!(Stretch::parse(""), s(i64::MAX as u64, Some("")));
+        for x in [s(5, None), s(5, Some("")), s(5, Some("a|b+c"))] {
+            assert_eq!(Stretch::parse(&x.text()), x);
+        }
+    }
 
     #[test]
     fn rows() {

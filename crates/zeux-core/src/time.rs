@@ -40,6 +40,20 @@ pub fn short(ts_ms: u64) -> String {
     }
 }
 
+/// "14:05" today, "8 Dec, 14:05" this year, else "8 Dec 2025".
+pub fn brief(ts_ms: u64) -> String {
+    let Some(t) = local(ts_ms) else { return String::new() };
+    let now = Local::now();
+    let how = if day(ts_ms) == now.num_days_from_ce() {
+        "%H:%M"
+    } else if t.year() == now.year() {
+        "%-d %b, %H:%M"
+    } else {
+        "%-d %b %Y"
+    };
+    t.format(how).to_string()
+}
+
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }

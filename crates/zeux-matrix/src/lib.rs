@@ -890,8 +890,13 @@ impl Account {
                 if let Some(t) = self.search.take() {
                     t.abort();
                 }
+                if room.is_empty() {
+                    let s = search::Everywhere { client: self.client.clone(), query, id, me: self.me.clone(), events: self.ctx.events.clone(), account: self.ctx.id.clone(), index: self.index.clone() };
+                    self.search = Some(tokio::spawn(s.run(from)));
+                    return;
+                }
                 let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else {
-                    self.ctx.send(Event::Found { account: self.ctx.id.clone(), room, id, messages: vec![], note: String::new(), more: String::new(), done: true });
+                    self.ctx.send(Event::Found { account: self.ctx.id.clone(), room, id, messages: vec![], rooms: vec![], note: String::new(), more: String::new(), done: true });
                     return;
                 };
                 let s = search::Searching { room: r, key: room, query, id, me: self.me.clone(), events: self.ctx.events.clone(), account: self.ctx.id.clone(), index: self.index.clone() };

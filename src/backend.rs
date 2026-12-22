@@ -59,6 +59,8 @@ struct Net {
     at_old: bool,
     /// The search in the open chat: its number, what it asks for, and where it goes on from.
     search: (u32, core::search::Search, String),
+    /// Where each message of the panel is, when every chat was searched.
+    found_in: Vec<String>,
     /// How each account's search index is doing.
     indexes: HashMap<String, core::IndexState>,
     reply_event: Option<String>,
@@ -1227,6 +1229,7 @@ pub fn start(app: &mut App) {
             jump: None,
             at_old: false,
             search: Default::default(),
+            found_in: Vec::new(),
             indexes: HashMap::new(),
             reply_event: None,
             dialog: None,
@@ -1830,19 +1833,25 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     s.set_pins_loading(loading);
                 }
             }
-            Event::Found { account, room, id, messages, note, more, done } => {
+            Event::Found { account, room, id, messages, rooms, note, more, done } => {
                 let s = st(ui);
                 let wanted = with_net(|n| n.search.0 == id).unwrap_or(false);
-                if !wanted || !s.get_show_pins() || !open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                let here = open_key(app).is_some_and(|k| k.0 == account && (k.1 == room || room.is_empty()));
+                if !wanted || !s.get_show_pins() || !here {
                     continue;
                 }
                 let mut rows = with_net(|n| {
                     n.search.2 = more.clone();
+                    n.found_in.extend(rooms.iter().cloned());
                     to_messages(&account, &messages, &mut n.pics)
                 })
                 .unwrap_or_default();
                 for (r, m) in rows.iter_mut().zip(&messages) {
                     r.time = format!("{} at {}", core::time::day_label(m.ts_ms), core::time::clock(m.ts_ms)).into();
+                }
+                for ((r, m), room) in rows.iter_mut().zip(&messages).zip(&rooms) {
+                    let chat = with_net(|n| room_name(n, &account, room)).unwrap_or_default();
+                    r.time = format!("{chat} · {}", core::time::brief(m.ts_ms)).into();
                 }
                 app.fill_images(&mut rows);
                 fill_pictures(&mut rows);
@@ -4940,7 +4949,11 @@ pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
         Ok(q) => q,
         Err(why) => return toast(ui, &why),
     };
-    let key = open_key(app).filter(|k| chat_protocol(app) == "matrix" && core::split_thread(&k.1).1.is_none());
+    let matrix = chat_protocol(app) == "matrix";
+    s.set_found_all_can(matrix && open_key(app).is_some());
+    let everywhere = matrix && s.get_found_all();
+    let key = open_key(app).filter(|k| matrix && (everywhere || core::split_thread(&k.1).1.is_none()));
+    let key = key.map(|(account, room)| (account, if everywhere { String::new() } else { room }));
     if let (true, Some((account, room))) = (more, key.clone()) {
         // the same search, whatever the box says by now
         let Some((id, query, from)) = with_net(|n| n.search.clone()).filter(|q| !q.2.is_empty()) else { return };
@@ -4964,10 +4977,17 @@ pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     };
     s.set_pins_loading(true);
     let id = with_net(|n| {
+        n.found_in.clear();
         n.search = (n.search.0.wrapping_add(1), query.clone(), String::new());
         n.search.0
     });
     account_cmd(&account, AccountCommand::Search { room, query, id: id.unwrap_or(0), from: String::new() });
+}
+
+/// What a chat of the account is called in the sidebar.
+fn room_name(n: &Net, account: &str, room: &str) -> String {
+    let channel = n.servers.get(account).into_iter().flatten().flat_map(|s| &s.channels).find(|c| c.id == room).map(|c| c.name.clone());
+    channel.or_else(|| n.dms.get(account).into_iter().flatten().find(|d| d.room == room).map(|d| d.name.clone())).unwrap_or_else(|| "A hidden chat".into())
 }
 
 /// A message on screen as a search sees it (when it was sent isn't kept in it).
@@ -5059,8 +5079,20 @@ pub fn ask_threads(app: &App) -> bool {
 pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
     let s = st(ui);
     let Some(p) = s.get_pins().row_data(i) else { return };
+    let elsewhere = with_net(|n| n.found_in.get(i).cloned()).flatten().filter(|_| s.get_pins_found() && s.get_found_all());
     s.set_show_pins(false);
-    if let Some(i) = app.messages.iter().position(|m| m.id == p.id) {
+    // found in another chat: there first
+    let mut opened = false;
+    if let (Some(room), Some((account, here))) = (elsewhere, open_key(app)) {
+        if room != here {
+            if !crate::open_chat_of(app, ui, &account, &room) {
+                return toast(ui, "That chat isn't in the list");
+            }
+            opened = true;
+        }
+    }
+    // (just opened, it goes to its newest messages: only the way below holds against that)
+    if let Some(i) = app.messages.iter().position(|m| m.id == p.id).filter(|_| !opened) {
         s.set_jump_msg(i as i32);
         s.set_jump_tick(s.get_jump_tick() + 1);
         return;
