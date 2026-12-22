@@ -33,7 +33,7 @@ fn flag(program: &str) -> Option<&'static str> {
 
 /// A command line in words, as Windows and desktop files write them: spaces apart, quotes
 /// around what has spaces in it. (A backslash is a letter on Windows, an escape on Linux.)
-fn words(line: &str, escapes: bool) -> Vec<String> {
+pub fn words(line: &str, escapes: bool) -> Vec<String> {
     let (mut out, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
     let mut it = line.chars();
     while let Some(c) = it.next() {
@@ -78,6 +78,9 @@ pub fn open_private(url: &str) -> bool {
         return false;
     }
     let Some(cmd) = imp::command_line().and_then(|l| private_command(&l, !cfg!(windows), url)) else { return false };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return crate::opener::start(&cmd);
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
     std::process::Command::new(&cmd[0]).args(&cmd[1..]).spawn().is_ok()
 }
 
@@ -106,23 +109,12 @@ mod imp {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 mod imp {
-    use std::path::PathBuf;
+    use crate::opener::{desktop_file, said};
 
     /// The `Exec=` line of the default browser's desktop file.
     pub fn command_line() -> Option<String> {
-        let out = |cmd: &str, args: &[&str]| {
-            let o = std::process::Command::new(cmd).args(args).output().ok()?;
-            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-            (o.status.success() && !s.is_empty()).then_some(s)
-        };
-        let file = out("xdg-settings", &["get", "default-web-browser"]).or_else(|| out("xdg-mime", &["query", "default", "x-scheme-handler/https"]))?;
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let own = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
-        let shared = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-        let mut dirs = vec![own.clone(), own.join("flatpak/exports/share"), "/var/lib/flatpak/exports/share".into()];
-        dirs.extend(shared.split(':').map(PathBuf::from));
-        let text = dirs.iter().find_map(|d| std::fs::read_to_string(d.join("applications").join(&file)).ok())?;
-        super::exec_line(&text).map(str::to_string)
+        let file = said("xdg-settings", &["get", "default-web-browser"]).or_else(|| said("xdg-mime", &["query", "default", "x-scheme-handler/https"]))?;
+        super::entry(&desktop_file(&file)?, "Exec").map(str::to_string)
     }
 }
 
@@ -133,11 +125,12 @@ mod imp {
     }
 }
 
-/// The program's own `Exec=` in a desktop file (its actions, "New Window", have theirs further on).
+/// The program's own value of a key in a desktop file (its actions, "New Window", have theirs
+/// further on).
 #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
-fn exec_line(desktop: &str) -> Option<&str> {
+pub fn entry<'a>(desktop: &'a str, key: &str) -> Option<&'a str> {
     let own = desktop.split("[Desktop Entry]").nth(1)?;
-    own.lines().take_while(|l| !l.starts_with('[')).find_map(|l| l.strip_prefix("Exec="))
+    own.lines().take_while(|l| !l.starts_with('[')).find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim)
 }
 
 #[cfg(test)]
@@ -163,7 +156,7 @@ mod tests {
     #[test]
     fn desktop_files() {
         let text = "[Desktop Entry]\nName=Firefox\nExec=/usr/lib/firefox/firefox %u\n\n[Desktop Action new-window]\nExec=/usr/lib/firefox/firefox --new-window %u\n";
-        assert_eq!(private_command(exec_line(text).unwrap(), true, URL).unwrap(), vec!["/usr/lib/firefox/firefox", "--private-window", URL]);
+        assert_eq!(private_command(entry(text, "Exec").unwrap(), true, URL).unwrap(), vec!["/usr/lib/firefox/firefox", "--private-window", URL]);
         let flatpak = "/usr/bin/flatpak run --branch=stable --command=launch-script.sh --file-forwarding app.zen_browser.zen @@u %u @@";
         let got = private_command(flatpak, true, URL).unwrap();
         assert_eq!(got[got.len() - 3..], ["app.zen_browser.zen", "--private-window", URL]);

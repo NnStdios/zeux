@@ -34,6 +34,7 @@ mod mictest;
 mod mock;
 mod notify;
 mod platforms;
+mod opener;
 mod plugins;
 mod player;
 mod prefs;

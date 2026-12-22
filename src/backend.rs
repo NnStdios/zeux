@@ -4148,35 +4148,14 @@ pub fn open_link_private(ui: &AppWindow, url: &str) {
     }
 }
 
-/// Opens a web link or a file the way the system does (the default browser, the file's app).
-/// On Windows through ShellExecute: `explorer <link>` opened a File Explorer window instead
-/// of the browser for some links (it splits its argument at commas, among other things).
+/// Opens a web link, a file or a folder the way the system does (`opener.rs`).
 pub fn shell_open(what: &str) {
     // a scripted test run leaves the rest of the computer alone
     if std::env::var_os("ZEUX_MEMSTEPS").is_some() {
         eprintln!("(would open {what})");
         return;
     }
-    #[cfg(windows)]
-    {
-        let what = what.to_string();
-        // off the UI thread: the shell may take a moment (and wants COM)
-        let _ = std::thread::Builder::new().name("shell-open".into()).spawn(move || {
-            use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-            use windows_sys::Win32::UI::Shell::ShellExecuteW;
-            use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-            let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-            let (verb, file) = (wide("open"), wide(&what));
-            unsafe {
-                CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32);
-                ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
-            }
-        });
-    }
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(what).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(what).spawn();
+    crate::opener::open(what);
 }
 
 /// A picture came (or couldn't be had).

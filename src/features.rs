@@ -3151,8 +3151,7 @@ pub fn wire(win: &AppWindow) {
         if let Some(d) = theme::user_dir() {
             theme::ensure_user_dir();
             let _ = std::fs::create_dir_all(&d);
-            let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
-            let _ = std::process::Command::new(opener).arg(&d).spawn();
+            backend::shell_open(&d.to_string_lossy());
         }
     });
     s.on_export_theme(|| {
