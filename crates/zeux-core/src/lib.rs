@@ -416,7 +416,11 @@ pub struct MessageInfo {
     pub pending: bool,
     /// While it's sent with a file: how much of it is up (0 to 1).
     pub uploaded: f32,
+    /// It couldn't be sent, and won't be by itself: why, if known, in `send_error`.
     pub failed: bool,
+    pub send_error: String,
+    /// The server can't be reached: it goes out once it can (still `pending`).
+    pub waiting: bool,
     pub mentions_me: bool,
     pub reply_author: String,
     pub reply_text: String,
@@ -867,6 +871,8 @@ pub enum AccountCommand {
     React { room: String, event: String, key: String },
     /// Delete a message (yours, or anyone's where you moderate).
     Redact { room: String, event: String },
+    /// Try a message that `failed` again (`Redact` takes one that wasn't sent back).
+    Resend { room: String, event: String },
     /// Change the text of one of your messages.
     Edit { room: String, event: String, text: String },
     /// Pin a message in its room, or unpin it (Matrix: the room's pinned events).

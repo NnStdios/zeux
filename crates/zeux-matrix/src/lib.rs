@@ -34,7 +34,7 @@ use matrix_sdk::room::edit::EditedContent;
 use matrix_sdk::{Client, Room, RoomMemberships, SessionChange};
 use matrix_sdk_ui::eyeball_im::{Vector, VectorDiff};
 use matrix_sdk_ui::timeline::{
-    AnyOtherStateEventContentChange, EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, RoomPinnedEventsChange, Timeline,
+    AnyOtherStateEventContentChange, EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, RoomPinnedEventsChange, SendTarget, Timeline,
     TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, VirtualTimelineItem,
 };
 use matrix_sdk_ui::timeline::thread_list_service::{ThreadListItem, ThreadListPaginationState, ThreadListService};
@@ -449,6 +449,15 @@ impl Account {
         self.announce();
         // how much of a file is up, on its message while it goes (matrix.org takes a while)
         self.client.send_queue().enable_upload_progress(true);
+        if self.off {
+            // (a room opened now would send what was left in its queue)
+            self.client.send_queue().set_enabled(false).await;
+        }
+        // A room's queue stops at an error of the network's or the server's: it's started
+        // again when the server answers, or after a while, longer each time.
+        let mut send_errors = self.client.send_queue().subscribe_errors();
+        let mut resend: Option<Pin<Box<tokio::time::Sleep>>> = None;
+        let mut resend_wait = Backoff::default();
         // what the store has, before the network answers
         self.publish_rooms().await;
         let mut sessions = self.client.subscribe_to_session_changes();
@@ -529,6 +538,12 @@ impl Account {
                 r = async { sync.as_mut().expect("sync").rx.recv().await }, if sync.is_some() => {
                     match r {
                         Some(Ok(resp)) => {
+                            if self.status != Status::Connected {
+                                // what waited for the server goes out, from the last run too
+                                resend = None;
+                                let c = self.client.clone();
+                                tokio::spawn(async move { c.send_queue().set_enabled(true).await });
+                            }
                             self.set_status(Status::Connected);
                             self.note_messages(&resp);
                             self.publish_rooms().await;
@@ -627,6 +642,28 @@ impl Account {
                     republish = None;
                     self.publish_rooms().await;
                 }
+                e = send_errors.recv() => {
+                    use tokio::sync::broadcast::error::RecvError;
+                    match e {
+                        Ok(e) if !e.is_recoverable => {
+                            tokio::spawn(let_go(self.client.clone(), e.room_id, refusal(&e.error.to_string()), self.ctx.events.clone(), self.ctx.id.clone()));
+                        }
+                        Ok(_) | Err(RecvError::Lagged(_)) => {
+                            if resend.is_none() {
+                                resend = Some(Box::pin(tokio::time::sleep(resend_wait.next(std::time::Instant::now()))));
+                            }
+                        }
+                        // (it lasts as long as the client)
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+                () = async { resend.as_mut().expect("resend").await }, if resend.is_some() => {
+                    resend = None;
+                    if !self.off {
+                        let c = self.client.clone();
+                        tokio::spawn(async move { c.send_queue().set_enabled(true).await });
+                    }
+                }
                 diffs = next_diffs(&mut self.open) => {
                     if let Some(diffs) = diffs {
                         self.apply_diffs(diffs);
@@ -651,6 +688,7 @@ impl Account {
                                 let _ = std::fs::write(off_path(&self.ctx.dir), b"");
                                 sync = None;
                                 filling = None;
+                                self.client.send_queue().set_enabled(false).await;
                                 self.set_status(Status::Offline("turned off".into()));
                             }
                             self.announce();
@@ -757,9 +795,25 @@ impl Account {
                 let Some(item) = item_id(&event) else { return };
                 let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
                 tokio::spawn(async move {
-                    if let Err(e) = t.redact(&item, None).await {
+                    // (not sent yet: it's taken out of the queue, and what waits behind it goes)
+                    if matches!(item, TimelineEventItemId::TransactionId(_)) {
+                        if !matches!(t.abort_send(&item, SendTarget::Event).await, Ok(true)) {
+                            ev.send(Event::Notice { account: id, text: "It was sent in the meantime".into() });
+                        }
+                    } else if let Err(e) = t.redact(&item, None).await {
                         ev.send(Event::Notice { account: id, text: format!("Couldn't delete the message: {e}") });
                     }
+                });
+            }
+            AccountCommand::Resend { room, event } => {
+                let Some(t) = self.timeline_for(&room).await else { return };
+                let Some(item) = item_id(&event) else { return };
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = t.retry_send(&item, SendTarget::Event).await {
+                        ev.send(Event::Notice { account: id, text: format!("Not sent: {}", short_err(&e.to_string())) });
+                    }
+                    t.room().send_queue().set_enabled(true);
                 });
             }
             AccountCommand::Edit { room, event, text } => {
@@ -1762,6 +1816,65 @@ fn open_file(path: &str) -> std::io::Result<()> {
     c.arg(path).spawn().map(|_| ())
 }
 
+/// How long to wait before a stopped send queue is tried again: 5 seconds, twice as long each
+/// time up to a minute, and from the start once it has been quiet for a while.
+#[derive(Default)]
+struct Backoff {
+    last: Option<(std::time::Instant, u64)>,
+}
+
+impl Backoff {
+    fn next(&mut self, now: std::time::Instant) -> Duration {
+        let s = match self.last {
+            Some((at, s)) if now.duration_since(at) < Duration::from_secs(180) => (s * 2).min(60),
+            _ => 5,
+        };
+        self.last = Some((now, s));
+        Duration::from_secs(s)
+    }
+}
+
+/// The server refused something in `room`'s send queue, and nothing behind it goes out until
+/// it's gone. A message stays, for you to send again or delete; anything else (an edit, a
+/// reaction, a deletion) isn't one you'd see, so it's taken out and you're told.
+async fn let_go(client: Client, room: OwnedRoomId, why: String, ev: Events, account: String) {
+    use matrix_sdk::send_queue::LocalEchoContent;
+    let Some(room) = client.get_room(&room) else { return };
+    let Ok((echoes, _)) = room.send_queue().subscribe().await else { return };
+    for e in echoes {
+        let (what, handle) = match e.content {
+            LocalEchoContent::Redaction { send_handle, send_error: Some(_), .. } => ("delete the message", send_handle),
+            LocalEchoContent::Event { serialized_event, send_handle, send_error: Some(_) } => {
+                match serialized_event.deserialize().ok().as_ref().and_then(unseen) {
+                    Some(what) => (what, send_handle),
+                    None => continue,
+                }
+            }
+            _ => continue,
+        };
+        if handle.abort().await.unwrap_or(false) {
+            ev.send(Event::Notice { account: account.clone(), text: format!("Couldn't {what}: {why}") });
+        }
+    }
+}
+
+/// What an event in the send queue does, if it isn't a message of its own in the chat.
+fn unseen(c: &matrix_sdk::ruma::events::AnyMessageLikeEventContent) -> Option<&'static str> {
+    use matrix_sdk::ruma::events::room::message::Relation;
+    use matrix_sdk::ruma::events::AnyMessageLikeEventContent as C;
+    match c {
+        C::RoomMessage(m) if matches!(m.relates_to, Some(Relation::Replacement(_))) => Some("edit the message"),
+        C::Reaction(_) => Some("react"),
+        _ => None,
+    }
+}
+
+/// Why the server refused something, in its own words, without the codes around them.
+fn refusal(e: &str) -> String {
+    let own = e.split_once("the server returned an error: [").and_then(|(_, r)| r.split_once("] ")).map(|(_, w)| w.trim()).filter(|w| !w.is_empty());
+    short_err(own.unwrap_or(e))
+}
+
 fn short_err(e: &str) -> String {
     let e = e.lines().next().unwrap_or(e);
     if e.chars().count() > 120 { format!("{}…", e.chars().take(120).collect::<String>()) } else { e.to_string() }
@@ -1938,7 +2051,15 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                 m.uploaded = p.progress.current as f32 / p.progress.total.max(1) as f32;
             }
         }
-        Some(EventSendState::SendingFailed { .. }) => m.failed = true,
+        // (`run` starts the queue again)
+        Some(EventSendState::SendingFailed { is_recoverable: true, .. }) => {
+            m.pending = true;
+            m.waiting = true;
+        }
+        Some(EventSendState::SendingFailed { error, .. }) => {
+            m.failed = true;
+            m.send_error = refusal(&error.to_string());
+        }
         _ => {}
     }
     match e.content() {
@@ -2882,6 +3003,36 @@ mod tests {
         assert_eq!(size_text(0), "");
         assert_eq!(size_text(2048), "2.0 KB");
         assert_eq!(size_text(5 * 1048576), "5.0 MB");
+    }
+
+    #[test]
+    fn a_stopped_queue_is_tried_again() {
+        let (mut b, t) = (Backoff::default(), std::time::Instant::now());
+        let waits: Vec<u64> = (0..6).map(|_| b.next(t).as_secs()).collect();
+        assert_eq!(waits, [5, 10, 20, 40, 60, 60]);
+        assert_eq!(b.next(t + Duration::from_secs(200)).as_secs(), 5);
+    }
+
+    #[test]
+    fn refusals() {
+        assert_eq!(refusal("the server returned an error: [403 / M_FORBIDDEN] not in this room"), "not in this room");
+        // (as the store keeps it)
+        assert_eq!(refusal("Other unrecoverable error: the server returned an error: [413 / M_TOO_LARGE] too big"), "too big");
+        assert_eq!(refusal("the server returned an error: [403 / M_FORBIDDEN] "), "the server returned an error: [403 / M_FORBIDDEN] ");
+        assert_eq!(refusal("Media content disappeared"), "Media content disappeared");
+    }
+
+    #[test]
+    fn what_the_queue_holds() {
+        use matrix_sdk::ruma::events::AnyMessageLikeEventContent as C;
+        let raw = |kind: &str, v: serde_json::Value| {
+            matrix_sdk::store::SerializableEventContent::from_raw(matrix_sdk::ruma::serde::Raw::new(&v).unwrap().cast_unchecked(), kind.into()).deserialize().unwrap()
+        };
+        assert_eq!(unseen(&C::RoomMessage(RoomMessageEventContent::text_plain("hi"))), None);
+        let edit = serde_json::json!({"msgtype": "m.text", "body": "* a", "m.new_content": {"msgtype": "m.text", "body": "a"}, "m.relates_to": {"rel_type": "m.replace", "event_id": "$a"}});
+        assert_eq!(unseen(&raw("m.room.message", edit)), Some("edit the message"));
+        let react = serde_json::json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": "$a", "key": "x"}});
+        assert_eq!(unseen(&raw("m.reaction", react)), Some("react"));
     }
 
     #[test]

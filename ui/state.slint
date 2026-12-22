@@ -217,6 +217,10 @@ export struct Message {
     pending: bool,
     // how much of its file is up, while it's sent (0 to 1)
     uploaded: float,
+    // the server refused it (why, in send-error), or can't be reached: it goes out later
+    failed: bool,
+    send-error: string,
+    waiting: bool,
     reply-author: string,
     reply-text: string,
     has-image: bool,

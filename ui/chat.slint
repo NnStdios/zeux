@@ -632,6 +632,31 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
+                    // not sent: under the message, as one in a group has no line with its time
+                    if m.failed || m.waiting: Text {
+                        text: m.waiting ? "Waiting for the server. It goes out by itself."
+                            : "Not sent" + (m.send-error != "" ? ": " + m.send-error : "");
+                        wrap: word-wrap;
+                        color: m.failed ? Theme.danger : Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                    }
+                    if m.failed && root.social: HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        spacing: 8px;
+                        if AppState.server-protocol == "matrix": Button {
+                            text: "Send again";
+                            kind: "secondary";
+                            height: 28px;
+                            clicked => { AppState.message-action(root.index, "resend"); }
+                        }
+                        Button {
+                            text: "Delete";
+                            kind: "ghost";
+                            height: 28px;
+                            clicked => { AppState.message-action(root.index, "unsend"); }
+                        }
+                    }
                     if m.edited && m.blocks.length > 0: Text {
                         text: "(edited)";
                         color: Theme.text-faint;
@@ -1297,7 +1322,7 @@ component MessageRow inherits Rectangle {
         }
         // hover toolbar: at the message's top, inside it when it is tall enough, else it
         // stands up over the one before (so the last message's, by the message box, isn't cut)
-        if (ta.has-hover || root.bar-hover) && !m.system && !root.volume-up: Rectangle {
+        if (ta.has-hover || root.bar-hover) && !m.system && !m.failed && !m.waiting && !root.volume-up: Rectangle {
             // (it can stand outside the message: while the pointer is on it, it stays)
             init => { root.bar-hover = false; }
             x: parent.width - self.width - 20px;

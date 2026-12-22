@@ -1120,6 +1120,8 @@ impl State {
             pending: false,
             uploaded: 0.0,
             failed: false,
+            send_error: String::new(),
+            waiting: false,
             mentions_me: m.get("mention_everyone").and_then(Value::as_bool).unwrap_or(false) || arr(m, "mentions").iter().any(|u| id_of(u, "id") == *me),
             reply_author,
             reply_text,

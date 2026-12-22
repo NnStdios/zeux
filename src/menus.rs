@@ -334,6 +334,9 @@ pub fn message_key_for(action: &str) -> Option<&'static str> {
 pub fn message_key(app: &mut App, ui: &AppWindow, mi: usize, key: &str) -> bool {
     let Some(&(_, action)) = MESSAGE_KEYS.iter().find(|(k, _)| *k == key) else { return false };
     let Some(m) = app.messages.row_data(mi) else { return true };
+    if (m.failed || m.waiting) && !matches!(action, "menu" | "yank" | "copy" | "open") {
+        return true;
+    }
     let s = st(ui);
     // where the picked message is: the menu and the pickers open at it
     let (x, y, h) = (s.get_pick_x(), s.get_pick_y(), s.get_pick_h());
@@ -358,6 +361,19 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     let Some(m) = app.messages.row_data(mi) else { return vec![] };
     let social = st(ui).get_server_protocol().as_str() != "mumble";
     let mut v = Vec::new();
+    // not sent: there's nothing yet to answer, forward or pin
+    if m.failed || m.waiting {
+        if social {
+            if m.failed && backend::chat_protocol(app) == "matrix" {
+                v.push(icon(item("msg:resend", "Send again"), "send"));
+            }
+            v.push(icon(item("msg:unsend", if m.failed { "Delete" } else { "Don't send" }), "x"));
+        }
+        if !m.text.is_empty() {
+            v.push(MenuItem { hint: message_key_for("copy").unwrap_or_default().into(), ..icon(item("msg:copy", "Copy text"), "copy") });
+        }
+        return v;
+    }
     // in text selected by a drag across messages: copy it with their names, first
     if let Some((a, b, _)) = crate::cross_messages().filter(|(a, b, _)| a != b && (*a..=*b).contains(&mi)) {
         let n = b - a + 1;
@@ -1011,6 +1027,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             backend::save_media(app, ui, mi, zeux_core::AfterSave::Toast);
         }
         "delete" => backend::ask_redact(app, ui, mi),
+        "resend" | "unsend" => backend::unsent(app, mi, what == "resend"),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
         "forward" => crate::forward::open(app, ui, mi),
         "thread" => crate::threads::open(app, ui, mi),

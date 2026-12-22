@@ -3163,7 +3163,10 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             initials: initials(&m.sender),
             color: colour_of(&m.sender_id, &m.sender),
             role_color: Color::from_argb_u8(0, 0, 0, 0),
-            time: if m.failed { "not sent".into() } else { core::time::clock(m.ts_ms).into() },
+            time: core::time::clock(m.ts_ms).into(),
+            failed: m.failed,
+            send_error: m.send_error.clone().into(),
+            waiting: m.waiting,
             text: match m.kind {
                 MsgKind::Emote => format!("✱ {} {}", m.sender, m.text).into(),
                 _ => m.text.clone().into(),
@@ -4532,6 +4535,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.avatar == b.avatar
         && a.day_divider == b.day_divider
         && a.pending == b.pending
+        && (a.failed, a.waiting, &a.send_error) == (b.failed, b.waiting, &b.send_error)
         && a.time == b.time
         && a.edited == b.edited
         && a.pinned == b.pinned
@@ -4828,7 +4832,15 @@ pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     true
 }
 
-/// Delete message `mi` (Matrix: a redaction).
+/// A message that wasn't sent: tried again, or taken back (nobody has seen it, so without a
+/// question).
+pub fn unsent(app: &App, mi: usize, again: bool) {
+    let Some((account, room)) = open_key(app) else { return };
+    let Some(m) = app.messages.row_data(mi).filter(|m| m.failed || m.waiting) else { return };
+    let event = m.id.to_string();
+    account_cmd(&account, if again { AccountCommand::Resend { room, event } } else { AccountCommand::Redact { room, event } });
+}
+
 /// Deletes a message for everyone, once the dialog that shows it is answered.
 pub fn ask_redact(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some((account, room)) = open_key(app) else { return };
