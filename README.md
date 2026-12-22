@@ -45,6 +45,7 @@ For faster iteration during development, use `cargo run --profile fastrel` (no L
 | Channels | Clicking a text channel opens it (the first time with a skeleton "async" load, after that instantly from the cache). Clicking a voice channel puts you in voice. Categories collapse. |
 | Chat | Sending a message (Enter), reactions (click), quick-react and reply on hover, emoji picker, GIF picker (sends a GIF), images, embeds and Zeux Cloud files. |
 | Mumble | Channel tree, who is talking (animated), mute/deaf. |
+| Call overlay | Settings → Voice & video: who is in your call and who talks, in a corner of the screen over other windows (not over a game in exclusive fullscreen). On Hyprland it needs `windowrulev2 = float, pin, nofocus, noinitialfocus, noborder, noshadow, title:^(Zeux overlay)$` and a `move` rule for its place. |
 | Voice card | **Share** opens the screenshare picker, and **Go Live** starts a stream and a viewer with statistics. Clicking a **LIVE** user opens their stream. |
 | Settings | Accounts and profiles (adding accounts), **Appearance** (7 themes, accent, glass, translucent window and tint strength, radius, font size and the **font list**), voice and video, **shortcuts** (vim mode, smooth cursor), plugins (toggle and store), about (measures the time to first frame and shows memory live: private, like "Memory" in Task Manager, and the total in RAM). |
 

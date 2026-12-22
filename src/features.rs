@@ -2025,6 +2025,11 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.type_out = s.get_type_out();
     p.type_ms = s.get_type_ms();
     p.voice_gain = s.get_auto_gain();
+    p.overlay = s.get_call_overlay();
+    p.overlay_corner = s.get_overlay_corner().to_string();
+    p.overlay_size = s.get_overlay_size();
+    p.overlay_strength = s.get_overlay_strength();
+    p.overlay_talking = s.get_overlay_talking();
     p.voice_input = s.get_input_device().to_string();
     p.voice_output = s.get_output_device().to_string();
     p.upload_mp4 = s.get_upload_mp4();
@@ -2239,6 +2244,13 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_type_out(p.type_out.clamp(0, 3));
         s.set_type_ms(p.type_ms.clamp(50, 2000));
         s.set_auto_gain(p.voice_gain);
+        s.set_call_overlay(p.overlay);
+        s.set_overlay_corner(p.overlay_corner.clone().into());
+        s.set_overlay_size(p.overlay_size);
+        s.set_overlay_strength(p.overlay_strength);
+        s.set_overlay_talking(p.overlay_talking);
+        s.set_overlay_possible(crate::overlay::possible());
+        crate::overlay::settings_changed(ui);
         s.set_input_device(p.voice_input.clone().into());
         s.set_output_device(p.voice_output.clone().into());
         s.set_upload_mp4(p.upload_mp4);
@@ -2792,6 +2804,10 @@ pub fn wire(win: &AppWindow) {
     s.on_privacy_changed(|| privacy_changed(&ui()));
     s.on_index_changed(|| index_changed(&ui()));
     s.on_index_delete(|| index_delete(&ui()));
+    s.on_overlay_changed(|| {
+        crate::overlay::settings_changed(&ui());
+        save_soon(&ui());
+    });
     s.on_draft_edited(|| with_app(|app, ui| crate::backend::typing(app, ui)));
     s.on_caret_changed(|| {
         let ui = ui();

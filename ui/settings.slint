@@ -2282,6 +2282,76 @@ component VoicePage inherits VerticalLayout {
             }
         }
     }
+    SectionLabel { text: "OVER OTHER WINDOWS"; }
+    Card {
+        height: ovl.preferred-height;
+        ovl := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Call overlay";
+                desc: AppState.overlay-possible ? "While you're in a call and another window is in front: who is in it and who talks, in a corner of the main screen. Clicks go through it. A game in exclusive fullscreen covers it; borderless and windowed ones don't." : "While you're in a call and another window is in front: who is in it and who talks. On Wayland it needs a window rule to stay on top (the README has Hyprland's).";
+                off-default: AppState.call-overlay;
+                reset => { AppState.call-overlay = false; AppState.overlay-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.call-overlay;
+                    toggled(on) => { AppState.call-overlay = on; AppState.overlay-changed(); }
+                }
+            }
+            if AppState.call-overlay: Divider { }
+            if AppState.call-overlay: SettingRow {
+                title: "Corner";
+                off-default: AppState.overlay-corner != "top-left";
+                reset => { AppState.overlay-corner = "top-left"; AppState.overlay-changed(); }
+                Options {
+                    options: ["top-left", "top-right", "bottom-left", "bottom-right"];
+                    labels: ["Top left", "Top right", "Bottom left", "Bottom right"];
+                    value: AppState.overlay-corner;
+                    picked(v) => { AppState.overlay-corner = v; AppState.overlay-changed(); }
+                }
+            }
+            if AppState.call-overlay: Divider { }
+            if AppState.call-overlay: SettingRow {
+                title: "Size";
+                off-default: AppState.overlay-size != 100;
+                reset => { AppState.overlay-size = 100; AppState.overlay-changed(); }
+                Options {
+                    options: ["75", "100", "125", "150", "200"];
+                    labels: ["75 %", "100 %", "125 %", "150 %", "200 %"];
+                    value: AppState.overlay-size;
+                    picked(v) => { AppState.overlay-size = v.to-float(); AppState.overlay-changed(); }
+                }
+            }
+            if AppState.call-overlay: Divider { }
+            if AppState.call-overlay: SettingRow {
+                title: "Background";
+                desc: "How dark it is behind the names.";
+                off-default: AppState.overlay-strength != 0.6;
+                reset => { AppState.overlay-strength = 0.6; AppState.overlay-changed(); }
+                FSlider {
+                    width: 280px;
+                    controlled: true;
+                    value: AppState.overlay-strength;
+                    changed(v) => { AppState.overlay-strength = v; }
+                    released => { AppState.overlay-changed(); }
+                }
+            }
+            if AppState.call-overlay: Divider { }
+            if AppState.call-overlay: SettingRow {
+                title: "Only who talks";
+                desc: "Nothing is shown while nobody talks.";
+                off-default: AppState.overlay-talking;
+                reset => { AppState.overlay-talking = false; AppState.overlay-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.overlay-talking;
+                    toggled(on) => { AppState.overlay-talking = on; AppState.overlay-changed(); }
+                }
+            }
+        }
+    }
     SectionLabel { text: "SCREENSHARE (ZEUX STREAM)"; }
     Card {
         height: sl.preferred-height;

@@ -229,6 +229,13 @@ pub struct Prefs {
     pub voice_noise_strong: bool,
     /// Automatic microphone gain.
     pub voice_gain: bool,
+    /// The call overlay (src/overlay.rs): on, its corner, its size in %, how dark its rows
+    /// are, and only the ones who talk. Only on this machine.
+    pub overlay: bool,
+    pub overlay_corner: String,
+    pub overlay_size: i32,
+    pub overlay_strength: f32,
+    pub overlay_talking: bool,
     pub voice_input: String,
     pub voice_output: String,
     /// What attachments are turned into before sending (each file can change it).
@@ -321,6 +328,11 @@ impl Default for Prefs {
             voice_noise: true,
             voice_noise_strong: false,
             voice_gain: false,
+            overlay: false,
+            overlay_corner: "top-left".into(),
+            overlay_size: 100,
+            overlay_strength: 0.6,
+            overlay_talking: false,
             voice_input: String::new(),
             voice_output: String::new(),
             upload_mp4: false,
@@ -479,6 +491,11 @@ impl Prefs {
                 put("voice_noise", self.voice_noise.to_string());
                 put("voice_noise_strong", self.voice_noise_strong.to_string());
                 put("voice_gain", self.voice_gain.to_string());
+                put("overlay", self.overlay.to_string());
+                put("overlay_corner", self.overlay_corner.clone());
+                put("overlay_size", self.overlay_size.to_string());
+                put("overlay_strength", self.overlay_strength.to_string());
+                put("overlay_talking", self.overlay_talking.to_string());
                 put("voice_input", self.voice_input.clone());
                 put("voice_output", self.voice_output.clone());
             }
@@ -769,6 +786,11 @@ impl Prefs {
                 "voice_noise" => self.voice_noise = b,
                 "voice_noise_strong" => self.voice_noise_strong = b,
                 "voice_gain" => self.voice_gain = b,
+                "overlay" => self.overlay = b,
+                "overlay_corner" if matches!(v.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") => self.overlay_corner = v.clone(),
+                "overlay_size" => self.overlay_size = v.parse().unwrap_or(100).clamp(50, 300),
+                "overlay_strength" => self.overlay_strength = v.parse().unwrap_or(0.6f32).clamp(0.0, 1.0),
+                "overlay_talking" => self.overlay_talking = b,
                 "voice_input" => self.voice_input = v.clone(),
                 "voice_output" => self.voice_output = v.clone(),
                 "upload_mp4" => self.upload_mp4 = b,

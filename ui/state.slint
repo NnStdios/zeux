@@ -950,6 +950,15 @@ export global AppState {
     // the box's text changed (the caret at this byte; whether it's that field's)
     callback text-typed(string, int, bool);
     in-out property <bool> auto-gain;
+    // the call overlay (src/overlay.rs): top-left | top-right | bottom-left | bottom-right,
+    // its size in %, how dark its rows are, and only the ones who talk
+    in-out property <bool> call-overlay;
+    in-out property <string> overlay-corner: "top-left";
+    in-out property <int> overlay-size: 100;
+    in-out property <float> overlay-strength: 0.6;
+    in-out property <bool> overlay-talking;
+    in property <bool> overlay-possible: true;
+    callback overlay-changed();
     // the voice message being recorded (src/voicemsg.rs): "" | opening | on | done; rec-here: in
     // the chat on screen (it waits in its own); rec-at: how far it has played, 0 to 1
     in-out property <string> rec-state;

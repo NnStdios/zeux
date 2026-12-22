@@ -1,0 +1,90 @@
+// The call overlay: a small window of its own over the others, who is in the call and who
+// talks (src/overlay.rs). It never takes the pointer or the keyboard. Nothing of the app's
+// globals reaches a second window, so what it needs comes in as properties.
+import { Icons } from "icons.slint";
+
+export struct OverlayPerson {
+    name: string,
+    initials: string,
+    tone: color,
+    picture: image,
+    pictured: bool,
+    talking: bool,
+    muted: bool,
+    deafened: bool,
+}
+
+export component CallOverlay inherits Window {
+    in property <[OverlayPerson]> people;
+    // 1: 100 %
+    in property <float> zoom: 1;
+    in property <float> strength: 0.6;
+    in property <bool> to-right;
+    in property <bool> to-bottom;
+    in property <color> talk: #3ddc84;
+    // what's in the window needs this much room (the window is sized to it)
+    out property <length> want-w: 240px * root.zoom;
+    out property <length> want-h: max(1px, root.people.length * 34px * root.zoom);
+    title: "Zeux overlay";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: root.want-w;
+    height: root.want-h;
+    for p[i] in root.people: Rectangle {
+        property <length> pad: 4px * root.zoom;
+        x: root.to-right ? root.width - self.width : 0;
+        y: (root.to-bottom ? root.height - (root.people.length - i) * 34px * root.zoom : i * 34px * root.zoom) + 2px * root.zoom;
+        width: min(root.width, row.preferred-width);
+        height: 30px * root.zoom;
+        border-radius: self.height / 2;
+        background: #0c0e12.with-alpha(root.strength);
+        border-width: 2px * root.zoom;
+        border-color: p.talking && !p.muted ? root.talk : transparent;
+        row := HorizontalLayout {
+            padding-left: pad;
+            padding-right: 12px * root.zoom;
+            spacing: 8px * root.zoom;
+            Rectangle {
+                width: 22px * root.zoom;
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.width / 2;
+                background: p.tone;
+                clip: true;
+                if !p.pictured: Text {
+                    text: p.initials;
+                    color: white;
+                    font-size: 11px * root.zoom;
+                    font-weight: 700;
+                    width: 100%;
+                    height: 100%;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if p.pictured: Image {
+                    source: p.picture;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                }
+            }
+            Text {
+                text: p.name;
+                max-width: 160px * root.zoom;
+                color: p.talking && !p.muted ? white : #d5d9e0;
+                font-size: 13px * root.zoom;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if p.muted || p.deafened: Image {
+                source: p.deafened ? Icons.headphones-off : Icons.mic-off;
+                width: 13px * root.zoom;
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                colorize: #ff6b6b;
+            }
+        }
+    }
+}

@@ -18,6 +18,7 @@ mod images;
 pub mod launch;
 mod material;
 mod menus;
+mod overlay;
 mod convert;
 mod mock;
 mod notify;
@@ -1227,7 +1228,12 @@ pub fn run(launch: Launch) {
         && (blur || !cfg!(windows))
         && prefs.theme.translucent.unwrap_or(!launch.has_placement || launch.translucent);
     let _ = slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(move |a| material::window_attributes(a, translucent, true).with_decorations(system_titlebar))
+        .with_winit_window_attributes_hook(move |a| {
+            if overlay::making() {
+                return overlay::attributes(a);
+            }
+            material::window_attributes(a, translucent, true).with_decorations(system_titlebar)
+        })
         .select();
 
     let ui = AppWindow::new().expect("create window");
@@ -1617,6 +1623,7 @@ pub fn run(launch: Launch) {
         if let Some(ui) = weak.upgrade() {
             save_look(&ui);
         }
+        overlay::close();
         slint::CloseRequestResponse::HideWindow
     });
 
@@ -1740,6 +1747,11 @@ fn memtest(file: String) {
                     if let (Some(w), Some(h)) = (it.next(), it.next()) {
                         ui.window().set_size(slint::PhysicalSize::new(w, h));
                     }
+                }
+                // another window in front (this one goes to the taskbar)
+                "away" => {
+                    use slint::winit_030::WinitWindowAccessor;
+                    ui.window().with_winit_window(|w| w.set_minimized(true));
                 }
                 // a file on disk, in the player
                 "play" => player::play_file(ui, &v),
@@ -2135,7 +2147,12 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             key(k.into());
         }
         "snap" => {
-            let Ok(px) = w.take_snapshot() else { return };
+            // "overlay=path": the call overlay's window
+            let (px, v) = match v.strip_prefix("overlay=") {
+                Some(v) => (overlay::snapshot(), v),
+                None => (w.take_snapshot().ok(), v),
+            };
+            let Some(px) = px else { return eprintln!("snap {v}: nothing to show") };
             let res = (|| -> Result<(), Box<dyn std::error::Error>> {
                 let f = std::io::BufWriter::new(std::fs::File::create(v)?);
                 let mut enc = png::Encoder::new(f, px.width(), px.height());
