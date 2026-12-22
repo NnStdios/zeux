@@ -2175,6 +2175,7 @@ struct RoomRow {
     ts_ms: u64,
     muted: bool,
     mentions_only: bool,
+    encrypted: bool,
     is_space: bool,
     /// (child, order)
     children: Vec<(OwnedRoomId, Option<String>)>,
@@ -2622,6 +2623,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 mentions,
                 muted,
                 mentions_only,
+                encrypted: room.encryption_state().is_encrypted(),
                 presence: String::new(),
                 status: String::new(),
                 pending,
@@ -2647,6 +2649,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 // a room's every message notifies only when it was set to (the bell's "All
                 // messages"); by default only mentions do, as a DM's every message does
                 mentions_only: !muted && mode != Some(RoomNotificationMode::AllMessages),
+                encrypted: room.encryption_state().is_encrypted(),
                 is_space,
                 children,
             },
@@ -2680,6 +2683,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
         ts_ms: r.ts_ms,
         muted: r.muted,
         mentions_only: r.mentions_only,
+        encrypted: r.encrypted,
         depth,
         // a call going on in it
         users: r.call.clone(),
@@ -2738,6 +2742,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                     ts_ms: 0,
                     muted: false,
                     mentions_only: false,
+                    encrypted: false,
                     depth: 0,
                     users: vec![],
                 });

@@ -110,6 +110,8 @@ pub struct ChannelInfo {
     pub muted: bool,
     /// Notifications only for mentions (Matrix: the room's push rule).
     pub mentions_only: bool,
+    /// Its messages are encrypted from one end to the other.
+    pub encrypted: bool,
     pub depth: i32,
     pub users: Vec<VoiceUserInfo>,
 }
@@ -156,6 +158,8 @@ pub struct DmInfo {
     pub muted: bool,
     /// Notifications only for mentions.
     pub mentions_only: bool,
+    /// Its messages are encrypted from one end to the other.
+    pub encrypted: bool,
     /// The other person's presence ("online", "idle", "offline"; "" when unknown) and their
     /// status message.
     pub presence: String,

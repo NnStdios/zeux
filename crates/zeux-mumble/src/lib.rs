@@ -525,6 +525,7 @@ impl World {
                 ts_ms: self.history.get(&id).and_then(|h| h.last()).map(|m| m.ts_ms).unwrap_or(0),
                 muted: self.muted.contains(&id),
                 mentions_only: false,
+                encrypted: false,
                 depth,
                 users,
             });

@@ -3039,6 +3039,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
     show_me(app, ui);
+    chat_lock(ui);
     refresh_workspaces(app, ui);
     if app.ws > 0 {
         let ws = app.ws;
@@ -4606,7 +4607,7 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     });
     s.set_history_start(false);
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
-    unverified_banner(ui);
+    chat_lock(ui);
     true
 }
 
@@ -4666,7 +4667,7 @@ pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
     with_net(|n| n.older_asked = None);
     st(ui).set_history_start(false);
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
-    unverified_banner(ui);
+    chat_lock(ui);
     true
 }
 
@@ -5715,10 +5716,20 @@ pub fn account_power(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
     toast(ui, &format!("{} {}", acc.handle, if on { "is connecting" } else { "is off" }));
 }
 
-/// Shows the "not verified" bar over the open chat when its account can't read its history.
-fn unverified_banner(ui: &AppWindow) {
-    let v = with_net(|n| n.open.as_ref().and_then(|(a, _)| n.e2ee.get(a)).map(|s| s.identity && !s.verified)).flatten().unwrap_or(false);
-    st(ui).set_chat_unverified(v);
+/// The open chat's "E2EE" mark, only when its messages really are encrypted, and the "not
+/// verified" bar when its account then can't read its history.
+fn chat_lock(ui: &AppWindow) {
+    let (locked, unverified) = with_net(|n| {
+        let (account, key) = n.open.as_ref()?;
+        let room = core::split_thread(key).0;
+        let in_servers = n.servers.get(account).into_iter().flatten().flat_map(|s| &s.channels).any(|c| c.id == room && c.encrypted);
+        let locked = in_servers || n.dms.get(account).into_iter().flatten().any(|d| d.room == room && d.encrypted);
+        Some((locked, locked && n.e2ee.get(account).is_some_and(|s| s.identity && !s.verified)))
+    })
+    .flatten()
+    .unwrap_or_default();
+    st(ui).set_chat_e2ee(locked);
+    st(ui).set_chat_unverified(unverified);
 }
 
 /// The bar's "Verify…": the open chat's account, at the verify step.
@@ -5737,7 +5748,7 @@ fn set_status(ui: &AppWindow, st0: &core::E2eeStatus) {
 
 fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2eeStep) {
     with_net(|n| n.e2ee.insert(account.to_string(), status.clone()));
-    unverified_banner(ui);
+    chat_lock(ui);
     let s = st(ui);
     let shown = with_net(|n| n.dialog.as_deref() == Some(account)).unwrap_or(false) && s.get_show_account();
     if matches!(step, E2eeStep::Status) {

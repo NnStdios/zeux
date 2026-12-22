@@ -657,6 +657,8 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     s.set_channel_kind(ch.kind.into());
     s.set_chat_notify(if ch.muted { "mute" } else if ch.mentions_only { "mentions" } else { "all" }.into());
     s.set_channel_topic(ch.topic.clone().into());
+    // (a real account's says for itself: backend::chat_lock)
+    s.set_chat_e2ee(sd.server.protocol == "matrix");
     s.set_typing(typing_for(&server_id, &ch.name).into());
     // mark as read
     let was_unread = ch.unread || ch.mentions > 0;
@@ -724,6 +726,7 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_channel_kind("dm".into());
     s.set_chat_notify(if d.item.muted { "mute" } else if d.mentions_only { "mentions" } else { "all" }.into());
     s.set_channel_topic(format!("Direct message · {}", d.account).into());
+    s.set_chat_e2ee(d.item.protocol == "matrix");
     s.set_server_protocol(d.item.protocol.clone());
     s.set_server_account(d.account.clone().into());
     s.set_server_account_color(d.account_color);

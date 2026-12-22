@@ -813,6 +813,7 @@ impl State {
             ts_ms: ts_of(c.last),
             muted,
             mentions_only,
+            encrypted: false,
             depth: 0,
             users: g
                 .voice
@@ -884,6 +885,7 @@ impl State {
                         mentions: 0,
                         muted,
                         mentions_only: false,
+                        encrypted: false,
                         presence,
                         status,
                         pending: false,

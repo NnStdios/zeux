@@ -1773,6 +1773,8 @@ export global AppState {
     callback account-action(string, string);
     // The open chat's account can't read encrypted history yet (this session isn't verified).
     in-out property <bool> chat-unverified;
+    // the open chat's messages are encrypted from one end to the other
+    in-out property <bool> chat-e2ee;
     callback verify-session();
     // "+" by Direct messages: start a DM (@user:server) or join a room (#alias:server)
     in-out property <bool> show-new-chat;

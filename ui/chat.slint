@@ -2757,7 +2757,7 @@ export component ChatPanel inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if AppState.server-protocol == "matrix" && AppState.thread-root == "": Chip {
+                    if AppState.chat-e2ee && AppState.thread-root == "": Chip {
                         text: "E2EE";
                         tone: Theme.success;
                         icon: Icons.lock;
