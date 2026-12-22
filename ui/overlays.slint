@@ -2597,6 +2597,8 @@ export component PlayerView inherits Rectangle {
         note-timer.start();
         note-timer.restart();
     }
+    property <int> vol-tick: AppState.player-vol-tick;
+    changed vol-tick => { self.say-volume(); }
     // around the box: the app, dimmed; a click there sends the video back into the chat (it
     // keeps playing), or closes a player that has no place there
     if root.boxed: Rectangle {
@@ -2677,7 +2679,11 @@ export component PlayerView inherits Rectangle {
             // any movement over the picture (moved only fires while a button is down)
             function hovered() {
                 root.poke();
-                AppState.player-mouse((self.mouse-x - vid.x) / max(1px, vid.width), (self.mouse-y - vid.y) / max(1px, vid.height), "move");
+                // (only with Zeux's own controls off: a config's controller came up under them,
+                // and by the edge of a video smaller than the view beside them)
+                if (AppState.player-ui-mode == 2) {
+                    AppState.player-mouse((self.mouse-x - vid.x) / max(1px, vid.width), (self.mouse-y - vid.y) / max(1px, vid.height), "move");
+                }
             }
             changed mouse-x => { if (self.has-hover) { self.hovered(); } }
             changed mouse-y => { if (self.has-hover) { self.hovered(); } }
@@ -2973,6 +2979,9 @@ export component InlinePlayer inherits Rectangle {
         AppState.player-resized(self.width / 1phx, self.height / 1phx);
         if (!root.floating) {
             AppState.player-in-view();
+        }
+        // (its row made again, by a message sent say, leaves the keyboard where it is)
+        if (!root.floating && AppState.player-keys) {
             keys.focus();
         }
     }
@@ -2989,6 +2998,12 @@ export component InlinePlayer inherits Rectangle {
         AppState.pane = "timeline";
     }
     keys := FocusScope {
+        focus-changed-event(why) => {
+            // (another window in front isn't leaving it)
+            if (why != FocusReason.window-activation) {
+                AppState.player-keys = self.has-focus;
+            }
+        }
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 AppState.focus-pane("timeline");
@@ -3001,14 +3016,19 @@ export component InlinePlayer inherits Rectangle {
             let v0 = AppState.player-volume;
             if (AppState.player-key(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift)) {
                 if (AppState.player-volume != v0) {
-                    vol-note.start();
-                    vol-note.restart();
+                    root.say-volume();
                 }
                 return accept;
             }
             reject
         }
     }
+    function say-volume() {
+        vol-note.start();
+        vol-note.restart();
+    }
+    property <int> vol-tick: AppState.player-vol-tick;
+    changed vol-tick => { self.say-volume(); }
     // the volume a key set, for a moment at the top (as the big player and mpv show it)
     vol-note := Timer {
         interval: 1200ms;
@@ -3075,7 +3095,9 @@ export component InlinePlayer inherits Rectangle {
     }
     ta := TouchArea {
         function hovered() {
-            AppState.player-mouse((self.mouse-x - vid.x) / max(1px, vid.width), (self.mouse-y - vid.y) / max(1px, vid.height), "move");
+            if (AppState.player-ui-mode == 2) {
+                AppState.player-mouse((self.mouse-x - vid.x) / max(1px, vid.width), (self.mouse-y - vid.y) / max(1px, vid.height), "move");
+            }
         }
         changed mouse-x => { if (self.has-hover) { self.hovered(); } }
         changed mouse-y => { if (self.has-hover) { self.hovered(); } }

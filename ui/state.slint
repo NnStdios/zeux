@@ -1790,6 +1790,11 @@ export global AppState {
     // the player: volume 0–150 and mute (kept), the user's own mpv config
     in-out property <int> player-volume: 100;
     in-out property <bool> player-mute;
+    // bumped when mpv itself changed them (a key of the user's own config): shown for a moment
+    in-out property <int> player-vol-tick;
+    // the player in the chat has the keyboard, or is to get it (just started): its row, made
+    // again as messages come and go, gives it back only then
+    in-out property <bool> player-keys;
     in-out property <bool> mpv-config;
     // the user's mpv config folders that were found (paths, and what each one is), and the
     // one in use ("": mpv's own pick)

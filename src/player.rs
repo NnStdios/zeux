@@ -397,7 +397,12 @@ fn post(shared: &Arc<Shared>) {
             st.set_player_paused(status.paused);
         }
         if dirty & D_VOL != 0 {
-            st.set_player_volume(status.volume.round() as i32);
+            let v = status.volume.round() as i32;
+            // not Zeux's doing (that is shown already): a key of the user's own config
+            if status.loaded && dirty & D_LOADED == 0 && (v != st.get_player_volume() || status.mute != st.get_player_mute()) {
+                st.set_player_vol_tick(st.get_player_vol_tick().wrapping_add(1));
+            }
+            st.set_player_volume(v);
             st.set_player_mute(status.mute);
         }
         if dirty & D_SPEED != 0 {
@@ -1154,6 +1159,7 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_ended(false);
     st.set_player_cached(0.0);
     st.set_player_audio_only(audio || sound);
+    st.set_player_keys(true);
     st.set_show_player(true);
     PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false, back: None, wave: None }));
     true
@@ -1443,6 +1449,7 @@ fn act(ui: &AppWindow, what: &str, v: f32) {
             if st.get_player_fullscreen() {
                 command(ui, "fullscreen", 0.0);
             }
+            st.set_player_keys(v > 0.5);
             st.set_player_inline(v > 0.5 && st.get_player_can_inline());
             return;
         }
