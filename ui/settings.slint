@@ -2306,7 +2306,7 @@ component VoicePage inherits VerticalLayout {
             padding-bottom: 6px;
             SettingRow {
                 title: "Call overlay";
-                desc: AppState.overlay-possible ? "While you're in a call and another window is in front: who is in it and who talks, in a corner of the main screen. Clicks go through it. A game in exclusive fullscreen covers it; borderless and windowed ones don't." : "While you're in a call and another window is in front: who is in it and who talks. On Wayland it needs a window rule to stay on top (the README has Hyprland's).";
+                desc: AppState.overlay-possible ? "While you're in a call and another window is in front: who is in it and who talks, in a corner of the screen. Clicks go through it. A game in exclusive fullscreen covers it; borderless and windowed ones don't." : "While you're in a call and another window is in front: who is in it and who talks. On Wayland it needs a window rule to stay on top (the README has Hyprland's).";
                 off-default: AppState.call-overlay;
                 reset => { AppState.call-overlay = false; AppState.overlay-changed(); }
                 Toggle {
@@ -2318,6 +2318,7 @@ component VoicePage inherits VerticalLayout {
             if AppState.call-overlay: Divider { }
             if AppState.call-overlay: SettingRow {
                 title: "Corner";
+                init => { AppState.overlay-screens-wanted(); }
                 off-default: AppState.overlay-corner != "top-left";
                 reset => { AppState.overlay-corner = "top-left"; AppState.overlay-changed(); }
                 Options {
@@ -2325,6 +2326,19 @@ component VoicePage inherits VerticalLayout {
                     labels: ["Top left", "Top right", "Bottom left", "Bottom right"];
                     value: AppState.overlay-corner;
                     picked(v) => { AppState.overlay-corner = v; AppState.overlay-changed(); }
+                }
+            }
+            if AppState.call-overlay && AppState.overlay-screens.length > 0: Divider { }
+            if AppState.call-overlay && AppState.overlay-screens.length > 0: SettingRow {
+                title: "Screen";
+                desc: AppState.overlay-screen-gone ? "The one you chose isn't connected: it shows on the main one until it is." : "";
+                off-default: AppState.overlay-screen != "";
+                reset => { AppState.overlay-screen = ""; AppState.overlay-changed(); }
+                Options {
+                    options: AppState.overlay-screens;
+                    labels: AppState.overlay-screen-names;
+                    value: AppState.overlay-screen;
+                    picked(v) => { AppState.overlay-screen = v; AppState.overlay-changed(); }
                 }
             }
             if AppState.call-overlay: Divider { }

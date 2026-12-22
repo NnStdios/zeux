@@ -235,6 +235,8 @@ pub struct Prefs {
     /// are, and only the ones who talk. Only on this machine.
     pub overlay: bool,
     pub overlay_corner: String,
+    /// Its screen: "" the main one, "zeux" the one Zeux is on, else a screen's name.
+    pub overlay_screen: String,
     pub overlay_size: i32,
     pub overlay_strength: f32,
     pub overlay_talking: bool,
@@ -335,6 +337,7 @@ impl Default for Prefs {
             voice_gain: false,
             overlay: false,
             overlay_corner: "top-left".into(),
+            overlay_screen: String::new(),
             overlay_size: 100,
             overlay_strength: 0.6,
             overlay_talking: false,
@@ -500,6 +503,7 @@ impl Prefs {
                 put("voice_gain", self.voice_gain.to_string());
                 put("overlay", self.overlay.to_string());
                 put("overlay_corner", self.overlay_corner.clone());
+                put("overlay_screen", self.overlay_screen.clone());
                 put("overlay_size", self.overlay_size.to_string());
                 put("overlay_strength", self.overlay_strength.to_string());
                 put("overlay_talking", self.overlay_talking.to_string());
@@ -797,6 +801,7 @@ impl Prefs {
                 "voice_gain" => self.voice_gain = b,
                 "overlay" => self.overlay = b,
                 "overlay_corner" if matches!(v.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") => self.overlay_corner = v.clone(),
+                "overlay_screen" => self.overlay_screen = v.clone(),
                 "overlay_size" => self.overlay_size = v.parse().unwrap_or(100).clamp(50, 300),
                 "overlay_strength" => self.overlay_strength = v.parse().unwrap_or(0.6f32).clamp(0.0, 1.0),
                 "overlay_talking" => self.overlay_talking = b,

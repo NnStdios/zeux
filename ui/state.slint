@@ -960,6 +960,13 @@ export global AppState {
     in-out property <bool> call-overlay;
     in-out property <string> overlay-corner: "top-left";
     in-out property <int> overlay-size: 100;
+    // its screen: "" the main one, "zeux" the one Zeux is on, else a screen's name; and what
+    // there is to choose from (only with more than one)
+    in-out property <string> overlay-screen;
+    in property <[string]> overlay-screens;
+    in property <[string]> overlay-screen-names;
+    in property <bool> overlay-screen-gone;
+    callback overlay-screens-wanted();
     in-out property <float> overlay-strength: 0.6;
     in-out property <bool> overlay-talking;
     in-out property <bool> overlay-notes;

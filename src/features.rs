@@ -2040,6 +2040,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.voice_gain = s.get_auto_gain();
     p.overlay = s.get_call_overlay();
     p.overlay_corner = s.get_overlay_corner().to_string();
+    p.overlay_screen = s.get_overlay_screen().to_string();
     p.overlay_size = s.get_overlay_size();
     p.overlay_strength = s.get_overlay_strength();
     p.overlay_talking = s.get_overlay_talking();
@@ -2261,6 +2262,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_auto_gain(p.voice_gain);
         s.set_call_overlay(p.overlay);
         s.set_overlay_corner(p.overlay_corner.clone().into());
+        s.set_overlay_screen(p.overlay_screen.clone().into());
         s.set_overlay_size(p.overlay_size);
         s.set_overlay_strength(p.overlay_strength);
         s.set_overlay_talking(p.overlay_talking);
@@ -2814,6 +2816,8 @@ pub fn wire(win: &AppWindow) {
     s.on_privacy_changed(|| privacy_changed(&ui()));
     s.on_index_changed(|| index_changed(&ui()));
     s.on_index_delete(|| index_delete(&ui()));
+    // (asked while the settings page is made: answered after it)
+    s.on_overlay_screens_wanted(|| slint::Timer::single_shot(std::time::Duration::ZERO, || crate::overlay::list_screens(&ui())));
     s.on_overlay_changed(|| {
         crate::overlay::settings_changed(&ui());
         save_soon(&ui());

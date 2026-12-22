@@ -111,8 +111,56 @@ pub fn attributes(a: winit::window::WindowAttributes) -> winit::window::WindowAt
     a
 }
 
+/// The screens it can be on, for the settings page: the main one, the one Zeux is on, and the
+/// others by where they are. Nothing to choose with one screen.
+pub fn list_screens(ui: &AppWindow) {
+    let found = ui.window().with_winit_window(|w| {
+        let main = w.primary_monitor().or_else(|| w.current_monitor())?;
+        let middle = |m: &winit::monitor::MonitorHandle| (m.position().x + m.size().width as i32 / 2, m.position().y + m.size().height as i32 / 2);
+        let others: Vec<(String, (i32, i32))> = w.available_monitors().filter(|m| *m != main).filter_map(|m| Some((m.name()?, middle(&m)))).collect();
+        Some((middle(&main), others))
+    });
+    let (main, others) = found.flatten().unwrap_or_default();
+    let s = st(ui);
+    let chosen = s.get_overlay_screen();
+    s.set_overlay_screen_gone(!matches!(chosen.as_str(), "" | "zeux") && !others.iter().any(|o| o.0 == chosen.as_str()));
+    let (mut ids, mut names) = (Vec::new(), Vec::new());
+    if !others.is_empty() {
+        ids.extend(["".into(), "zeux".into()]);
+        names.extend(["Main".into(), "The one Zeux is on".into()]);
+        names.extend(sides(main, &others.iter().map(|o| o.1).collect::<Vec<_>>()).into_iter().map(slint::SharedString::from));
+        ids.extend(others.into_iter().map(|o| slint::SharedString::from(o.0)));
+    }
+    s.set_overlay_screens(ModelRc::new(VecModel::from(ids)));
+    s.set_overlay_screen_names(ModelRc::new(VecModel::from(names)));
+}
+
+/// What to call the other screens, by the side of the main one their middle is on.
+fn sides(main: (i32, i32), others: &[(i32, i32)]) -> Vec<String> {
+    let side = |at: &(i32, i32)| {
+        let (dx, dy) = (at.0 - main.0, at.1 - main.1);
+        match (dx.abs() >= dy.abs(), dx < 0, dy < 0) {
+            (true, true, _) => "Left",
+            (true, false, _) => "Right",
+            (false, _, true) => "Above",
+            (false, _, false) => "Below",
+        }
+    };
+    let all: Vec<&str> = others.iter().map(side).collect();
+    all.iter()
+        .enumerate()
+        .map(|(i, s)| match all.iter().filter(|x| *x == s).count() {
+            1 => s.to_string(),
+            _ => format!("{s} {}", all[..=i].iter().filter(|x| *x == s).count()),
+        })
+        .collect()
+}
+
 /// The setting changed (or the app started): follows the call from now on, or not.
 pub fn settings_changed(ui: &AppWindow) {
+    if st(ui).get_overlay_screens().row_count() > 0 {
+        list_screens(ui);
+    }
     if !st(ui).get_call_overlay() {
         TIMER.with(|t| t.stop());
         close();
@@ -177,17 +225,24 @@ fn tick(app: &mut App, ui: &AppWindow) {
         if !o.shown {
             o.shown = o.win.show().is_ok();
         }
-        place(o, &corner);
+        let zeux_on = ui.window().with_winit_window(|w| w.current_monitor()).flatten();
+        place(o, &corner, &s.get_overlay_screen(), zeux_on);
     });
 }
 
-/// Puts it in its corner of the main screen, as big as what's in it.
-fn place(o: &mut Overlay, corner: &str) {
+/// Puts it in its corner of its screen (`AppState.overlay-screen`; the main one while that one
+/// isn't there), as big as what's in it.
+fn place(o: &mut Overlay, corner: &str, screen: &str, zeux_on: Option<winit::monitor::MonitorHandle>) {
     let (w, h) = (o.win.get_want_w() as f64, o.win.get_want_h() as f64);
     let zoom = o.win.get_zoom() as f64;
     let was = o.placed;
     let now = o.win.window().with_winit_window(|win| {
-        let m = win.primary_monitor().or_else(|| win.current_monitor())?;
+        let wanted = match screen {
+            "" => None,
+            "zeux" => zeux_on,
+            name => win.available_monitors().find(|m| m.name().as_deref() == Some(name)),
+        };
+        let m = wanted.or_else(|| win.primary_monitor()).or_else(|| win.current_monitor())?;
         let sf = win.scale_factor();
         let (size, at) = (m.size(), m.position());
         let (w, h, gap) = ((w * sf).ceil() as u32, (h * sf).ceil() as u32, (MARGIN * zoom * sf) as i32);
@@ -204,6 +259,9 @@ fn place(o: &mut Overlay, corner: &str) {
         o.win.window().set_size(slint::PhysicalSize::new(w, h));
         o.win.window().set_position(slint::PhysicalPosition::new(x, y));
         o.placed = Some((x, y, w, h));
+        if std::env::var_os("ZEUX_MEMSTEPS").is_some() {
+            println!("overlay at {x},{y} {w}x{h}");
+        }
     }
 }
 
@@ -253,7 +311,16 @@ pub fn possible() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::pick;
+    use super::{pick, sides};
+
+    #[test]
+    fn screens_by_their_side() {
+        let main = (1280, 720);
+        assert_eq!(sides(main, &[(-781, -540)]), ["Left"]);
+        assert_eq!(sides(main, &[(3500, 720), (1280, -500), (1200, 2000)]), ["Right", "Above", "Below"]);
+        assert_eq!(sides(main, &[(-900, 0), (4000, 0), (-3000, 0)]), ["Left 1", "Right", "Left 2"]);
+        assert!(sides(main, &[]).is_empty());
+    }
 
     #[test]
     fn who_fits() {
