@@ -167,13 +167,14 @@ impl Drop for Recorder {
     }
 }
 
-/// `ZEUX_FAKE_MIC`: trying the recorder without the microphone or a sound.
-fn fake() -> bool {
-    std::env::var_os("ZEUX_FAKE_MIC").is_some()
+/// Voice and the recorder without the microphone or a sound: asked for (`ZEUX_FAKE_MIC`), and
+/// always in a scripted run (`ZEUX_MEMSTEPS`), which must never listen to the room.
+pub(crate) fn fake() -> bool {
+    std::env::var_os("ZEUX_FAKE_MIC").is_some() || std::env::var_os("ZEUX_MEMSTEPS").is_some()
 }
 
 /// In the microphone's place: a tone in syllables and words.
-fn babble(tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>, stop: &AtomicBool) {
+pub(crate) fn babble(tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<Result<u32, String>>, stop: &AtomicBool) {
     let _ = ready.send(Ok(RATE));
     let began = Instant::now();
     let mut at = 0u64;

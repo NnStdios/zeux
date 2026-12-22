@@ -234,7 +234,17 @@ impl Engine {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, String>>();
         let dev = {
             let shared = shared.clone();
-            std::thread::Builder::new().name("zeux-voice-devices".into()).spawn(move || devices::run(shared, tx, ready_tx)).map_err(|e| e.to_string())?
+            std::thread::Builder::new()
+                .name("zeux-voice-devices".into())
+                .spawn(move || {
+                    if clip::fake() {
+                        shared.out_rate.store(RATE, Ordering::Relaxed);
+                        clip::babble(tx, ready_tx, &shared.stop)
+                    } else {
+                        devices::run(shared, tx, ready_tx)
+                    }
+                })
+                .map_err(|e| e.to_string())?
         };
         let in_rate = match ready_rx.recv_timeout(Duration::from_secs(10)) {
             Ok(Ok(r)) => r,

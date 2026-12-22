@@ -1104,8 +1104,8 @@ fn update_me_in_voice(app: &mut App, ui: &AppWindow) {
 }
 
 fn tick_voice(app: &mut App) {
-    // the made-up voice users take turns talking
-    if !DEMO || app.ws == 0 {
+    // the made-up voice users take turns talking (not the people of a real account's server)
+    if !DEMO || app.ws == 0 || (app.p == 0 && backend::is_real(app)) {
         return;
     }
     let (p, ws, sv) = (app.p, app.ws, app.server);
