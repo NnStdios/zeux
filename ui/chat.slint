@@ -2999,8 +2999,38 @@ export component ChatPanel inherits Rectangle {
                     }
                     return accept;
                 }
+                // another chat comes in: its messages fade in, rising a little
+                property <int> chat: AppState.chat-tick;
+                property <duration> chat-at;
+                property <bool> chat-comes;
+                property <float> chat-in: self.chat-comes ? clamp((animation-tick() - self.chat-at) / max(1ms, Theme.anim), 0, 1) : 1;
+                changed chat => { self.chat-comes-in(); }
+                // one that wasn't loaded comes in when its messages are here
+                property <bool> waits: AppState.loading;
+                changed waits => {
+                    if (!self.waits) {
+                        self.chat-comes-in();
+                    }
+                }
+                function chat-comes-in() {
+                    if (Theme.animations) {
+                        self.chat-at = animation-tick();
+                        self.chat-comes = true;
+                        chat-there.stop();
+                        chat-there.start();
+                    }
+                }
+                chat-there := Timer {
+                    interval: Theme.anim + 40ms;
+                    running: false;
+                    triggered => {
+                        self.stop();
+                        timeline.chat-comes = false;
+                    }
+                }
                 list := ListView {
-                    y: root.over;
+                    y: root.over + (1 - timeline.chat-in) * (1 - timeline.chat-in) * 10px;
+                    opacity: 0.2 + 0.8 * timeline.chat-in;
                     visible: !AppState.loading;
                     // a scroll by hand (wheel, drag, the scroll bar) always says whether the
                     // list stays at the bottom: a moved-away list isn't pulled back down when
