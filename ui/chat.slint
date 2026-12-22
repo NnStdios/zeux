@@ -3158,7 +3158,7 @@ export component ChatPanel inherits Rectangle {
                     }
                 }
             }
-            if AppState.loading: VerticalLayout {
+            if AppState.loading && AppState.chat-stopped == "": VerticalLayout {
                 alignment: end;
                 padding-bottom: 12px;
                 SkeletonRow { w1: 110px; w2: 420px; }
@@ -3197,7 +3197,38 @@ export component ChatPanel inherits Rectangle {
                     }
                 }
             }
-            if AppState.chat-unverified: Rectangle {
+            if AppState.chat-stopped != "": Rectangle {
+                x: 12px;
+                y: 10px;
+                width: parent.width - 24px;
+                height: 44px;
+                border-radius: Theme.r-md;
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: Theme.warning.with-alpha(0.55);
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    alignment: stretch;
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        text: AppState.chat-stopped == "off" ? "This account is turned off. Nothing new comes in, and nothing goes out."
+                            : "Signed out by the server. Sign out here too, then add it again.";
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                    }
+                    Button {
+                        text: AppState.chat-stopped == "off" ? "Turn on" : "Account…";
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.start-account(); }
+                    }
+                }
+            }
+            if AppState.chat-unverified && AppState.chat-stopped == "": Rectangle {
                 x: 12px;
                 y: 10px;
                 width: parent.width - 24px;

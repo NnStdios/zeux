@@ -1671,6 +1671,11 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
     for e in events {
         match e {
             Event::Account(info) => {
+                // (said once, when it happens: at a start too)
+                let before = with_net(|n| n.accounts.iter().any(|a| a.id == info.id && signed_out(a))).unwrap_or(false);
+                if signed_out(&info) && !before {
+                    toast(ui, &format!("{} was signed out by its server (Settings → Accounts)", info.handle));
+                }
                 with_net(|n| match n.accounts.iter_mut().find(|a| a.id == info.id) {
                     Some(a) => *a = info,
                     None => n.accounts.push(info),
@@ -4782,12 +4787,17 @@ pub fn typing(app: &mut App, ui: &AppWindow) {
     }
 }
 
+/// Its server ended the session: nothing works until it's added again.
+fn signed_out(a: &core::AccountInfo) -> bool {
+    matches!(&a.status, core::Status::Offline(why) if why.starts_with("signed out"))
+}
+
 /// Why nothing can go out in a room now ("": it can). What was written for it stays then.
 fn blocked(a: &core::AccountInfo, servers: &[core::ServerInfo], dm: bool, room: &str) -> &'static str {
     let room = core::split_thread(room).0;
     if a.off {
         "Not sent: this account is turned off (Settings → Accounts)"
-    } else if matches!(&a.status, core::Status::Offline(why) if why.starts_with("signed out")) {
+    } else if signed_out(a) {
         "Not sent: this account is signed out (Settings → Accounts)"
     } else if a.protocol == "mumble" && !dm && !servers.iter().any(|s| s.offline.is_empty() && s.channels.iter().any(|c| c.id == room)) {
         "Not sent: this server isn't connected"
@@ -5872,6 +5882,10 @@ pub fn account_power(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
         }
     });
     rebuild(app, ui);
+    // its chat on screen: what it was asked while it was off, it didn't hear
+    if let Some((_, room)) = open_key(app).filter(|(a, _)| on && *a == acc.id) {
+        account_cmd(&acc.id, AccountCommand::Open { room });
+    }
     toast(ui, &format!("{} {}", acc.handle, if on { "is connecting" } else { "is off" }));
 }
 
@@ -5889,6 +5903,22 @@ fn chat_lock(ui: &AppWindow) {
     .unwrap_or_default();
     st(ui).set_chat_e2ee(locked);
     st(ui).set_chat_unverified(unverified);
+    let stopped = with_net(|n| {
+        let (account, _) = n.open.as_ref()?;
+        let a = n.accounts.iter().find(|a| a.id == *account)?;
+        Some(if a.off { "off" } else if signed_out(a) { "out" } else { "" })
+    });
+    st(ui).set_chat_stopped(stopped.flatten().unwrap_or_default().into());
+}
+
+/// The button of the bar over a chat whose account is stopped: turns it on, or shows it.
+pub fn start_account(app: &mut App, ui: &AppWindow) {
+    let Some(i) = with_net(|n| n.open.as_ref().and_then(|(a, _)| n.accounts.iter().position(|x| &x.id == a))).flatten() else { return };
+    if st(ui).get_chat_stopped() == "off" {
+        account_power(app, ui, i, true);
+    } else {
+        account_open(app, ui, i);
+    }
 }
 
 /// The bar's "Verify…": the open chat's account, at the verify step.

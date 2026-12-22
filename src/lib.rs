@@ -2894,6 +2894,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, i as usize)));
     s.on_account_power(|i, on| with_app(|app, ui| backend::account_power(app, ui, i as usize, on)));
     s.on_account_action(|a, t| backend::account_action(&a, &t));
+    s.on_start_account(|| with_app(backend::start_account));
     s.on_verify_session(|| with_app(|app, ui| backend::verify_session(app, ui)));
     s.on_answer_invite(|i, yes| with_app(|app, ui| backend::answer_invite(app, ui, i as usize, yes)));
     s.on_pick_file(|save, name| backend::pick_file(save, &name).into());

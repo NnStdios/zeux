@@ -1803,6 +1803,10 @@ export global AppState {
     callback account-action(string, string);
     // The open chat's account can't read encrypted history yet (this session isn't verified).
     in-out property <bool> chat-unverified;
+    // The open chat's account doesn't load or send anything: "" | "off" (you turned it off) |
+    // "out" (its server ended the session).
+    in-out property <string> chat-stopped;
+    callback start-account();
     // the open chat's messages are encrypted from one end to the other
     in-out property <bool> chat-e2ee;
     callback verify-session();
