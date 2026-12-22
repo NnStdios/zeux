@@ -223,9 +223,12 @@ const STILLS_BUDGET: usize = 96 << 20;
 const LINKS_KEPT: usize = 160;
 /// Blurhash stand-ins kept (32 px each, quick to make again).
 const BLURS_KEPT: usize = 3000;
-/// Profile pictures and server icons (moving ones with all their frames) before the least
-/// recently shown go.
-const AVATAR_BUDGET: usize = 64 << 20;
+/// The frames of moving profile pictures and server icons before the least recently shown ones
+/// stand still; and the pictures themselves (at most 64 KB each) before those go.
+const AVATAR_FRAMES: usize = 32 << 20;
+const AVATAR_STILLS: usize = 24 << 20;
+/// Asked for and not answered in this long: asked for again.
+const AVATAR_WAIT: Duration = Duration::from_secs(60);
 
 /// A copy of messages to keep off screen (a chat's cache): without their pictures, which the
 /// bounded caches hold and `refill` puts back. Kept with them, a picture stays in memory for
@@ -745,26 +748,34 @@ fn px(i: &Image) -> usize {
 
 // ------------------------------------------------------------------ avatars
 
-/// Profile pictures and server icons, by `avatar_key`. Read from Slint bindings
+/// Profile pictures and server icons, by `shared_key`. Read from Slint bindings
 /// (`AppState.avatar-of`), so it lives apart from `Net` and asks for missing ones later.
 #[derive(Default)]
 struct Avatars {
     pics: HashMap<String, Image>,
     /// The ones that move: their frames.
     anims: HashMap<String, AvatarAnim>,
-    asked: HashSet<String>,
+    /// Those that move and whose frames went (`trim`): fetched again when they're shown.
+    stopped: HashSet<String>,
+    /// Asked for: which account, and when.
+    asked: HashMap<String, (String, std::time::Instant)>,
+    /// Couldn't be had: how many times, and when to ask again (None: now).
+    failed: HashMap<String, (u32, Option<std::time::Instant>)>,
     queue: Vec<String>,
     flushing: bool,
     bumping: bool,
-    /// when each was last asked for (a counter), and what each takes (bytes, frames too)
+    /// when each was last shown (a counter)
     used: HashMap<String, u64>,
-    sizes: HashMap<String, usize>,
     tick: u64,
-    bytes: usize,
     /// the tick at the last two redraws of them all (`avatar-rev`): one read after the older
     /// is on screen, so it stays whatever the budget says (dropped, it was asked for again at
     /// once, came back, pushed another one out: they took turns going still)
     rev_ticks: [u64; 2],
+}
+
+/// What an avatar's frames take in RAM (the even clock has some of them several times).
+fn frames_px(a: &AvatarAnim) -> usize {
+    a.bytes.max(0) as usize
 }
 
 impl Avatars {
@@ -775,32 +786,82 @@ impl Avatars {
         }
     }
 
-    /// Over AVATAR_BUDGET: the least recently shown go (all but `keep`) until a quarter is
-    /// free. A row still showing one keeps its own copy; it's asked for again when needed.
-    fn trim(&mut self, keep: &str) {
-        if self.bytes <= AVATAR_BUDGET {
+    /// Asks for it, unless that was done, or it's not time again after it couldn't be had.
+    fn ask(&mut self, key: &str) {
+        let k = shared_key(key);
+        if self.asked.contains_key(k) || self.failed.get(k).is_some_and(|f| f.1.is_some()) {
             return;
         }
+        let Some((account, _)) = key.split_once(AVATAR_SEP) else { return };
+        self.asked.insert(k.to_string(), (account.to_string(), std::time::Instant::now()));
+        self.queue.push(key.to_string());
+        if !self.flushing {
+            self.flushing = true;
+            // not from inside a binding: the account is asked once this frame is done
+            slint::Timer::single_shot(Duration::ZERO, flush_avatars);
+        }
+    }
+
+    /// It couldn't be had, this time: asked for again in a while, a few times. A picture that
+    /// failed once was only its letters from then on.
+    fn miss(&mut self, k: &str) {
+        self.asked.remove(k);
+        let n = self.failed.get(k).map_or(0, |f| f.0) + 1;
+        let wait = Duration::from_secs([10, 60, 300, 1800][n.min(4) as usize - 1]);
+        self.failed.insert(k.to_string(), (n, Some(std::time::Instant::now() + wait)));
+    }
+
+    /// Over the budgets, the least recently shown (all but `keep`) go until a quarter is free:
+    /// of the moving ones first only their frames, their picture stays. What is on screen
+    /// stays whole.
+    fn trim(&mut self, keep: &str) {
         let shown = self.rev_ticks[0];
         let mut by_age: Vec<(u64, String)> =
             self.used.iter().filter(|(k, t)| k.as_str() != keep && **t <= shown).map(|(k, t)| (*t, k.clone())).collect();
         by_age.sort_unstable();
-        for (_, k) in by_age {
-            if self.bytes <= AVATAR_BUDGET / 4 * 3 {
-                break;
+        let mut frames: usize = self.anims.values().map(frames_px).sum();
+        if frames > AVATAR_FRAMES {
+            for (_, k) in &by_age {
+                if frames <= AVATAR_FRAMES / 4 * 3 {
+                    break;
+                }
+                if let Some(a) = self.anims.remove(k) {
+                    frames -= frames_px(&a);
+                    self.stopped.insert(k.clone());
+                }
             }
-            self.pics.remove(&k);
-            self.anims.remove(&k);
-            self.used.remove(&k);
-            self.asked.remove(&k);
-            self.bytes = self.bytes.saturating_sub(self.sizes.remove(&k).unwrap_or(0));
-            SHAPED.with(|s| s.borrow_mut().retain(|x, _| x.0 != k));
+        }
+        let mut stills: usize = self.pics.values().map(px).sum();
+        if stills > AVATAR_STILLS {
+            for (_, k) in by_age {
+                if stills <= AVATAR_STILLS / 4 * 3 {
+                    break;
+                }
+                let Some(i) = self.pics.remove(&k) else { continue };
+                stills -= px(&i);
+                self.anims.remove(&k);
+                self.stopped.remove(&k);
+                self.used.remove(&k);
+                SHAPED.with(|s| s.borrow_mut().retain(|x, _| x.0 != k));
+            }
         }
     }
 }
 
 thread_local! {
     static AVATARS: std::cell::RefCell<Avatars> = Default::default();
+    /// Looks after the ones that didn't come, while there are any.
+    static AVATAR_CARE: Timer = Timer::default();
+}
+
+/// What a picture is kept by: its address where that names one picture for every account
+/// (Matrix, the web), so two accounts that see the same people have it once; else the account
+/// goes with it.
+fn shared_key(key: &str) -> &str {
+    match key.split_once(AVATAR_SEP) {
+        Some((_, url)) if ["mxc://", "https://", "http://"].iter().any(|p| url.starts_with(p)) => url,
+        _ => key,
+    }
 }
 
 const AVATAR_SEP: char = '\u{1f}';
@@ -823,7 +884,7 @@ thread_local! {
 /// middle of the picture.
 pub fn icon_shape(key: &str, frac: f32, power: f32) -> Image {
     let base = avatar_of(key);
-    let k = (key.to_string(), (frac.clamp(0.0, 0.5) * 1000.0).round() as u32, (power.clamp(1.0, 50.0) * 100.0).round() as u32);
+    let k = (shared_key(key).to_string(), (frac.clamp(0.0, 0.5) * 1000.0).round() as u32, (power.clamp(1.0, 50.0) * 100.0).round() as u32);
     if let Some(i) = SHAPED.with(|s| s.borrow().get(&k).cloned()) {
         return i;
     }
@@ -1003,7 +1064,7 @@ fn note_picture(account: &str, url: &str) -> Option<std::path::PathBuf> {
     if key.is_empty() {
         return None;
     }
-    let img = AVATARS.with(|a| a.try_borrow().ok().and_then(|a| a.pics.get(key.as_str()).cloned()))?;
+    let img = AVATARS.with(|a| a.try_borrow().ok().and_then(|a| a.pics.get(shared_key(&key)).cloned()))?;
     crate::notify::picture_file(&key, &img.to_rgba8()?)
 }
 
@@ -1014,18 +1075,12 @@ pub fn avatar_of(key: &str) -> Image {
     }
     AVATARS.with(|a| {
         let Ok(mut a) = a.try_borrow_mut() else { return Image::default() };
-        if let Some(i) = a.pics.get(key).cloned() {
-            a.touch(key);
+        let k = shared_key(key);
+        if let Some(i) = a.pics.get(k).cloned() {
+            a.touch(k);
             return i;
         }
-        if a.asked.insert(key.to_string()) {
-            a.queue.push(key.to_string());
-            if !a.flushing {
-                a.flushing = true;
-                // not from inside a binding: the account is asked once this frame is done
-                slint::Timer::single_shot(Duration::ZERO, flush_avatars);
-            }
-        }
+        a.ask(key);
         Image::default()
     })
 }
@@ -1040,6 +1095,38 @@ fn flush_avatars() {
         if let Some((account, url)) = key.split_once(AVATAR_SEP) {
             account_cmd(account, AccountCommand::Avatar { url: url.to_string() });
         }
+    }
+    AVATAR_CARE.with(|t| {
+        if !t.running() {
+            t.start(slint::TimerMode::Repeated, Duration::from_secs(5), care_for_avatars);
+        }
+    });
+}
+
+/// Pictures that didn't come: those without an answer count as not to be had, and those it's
+/// time for again are looked for by the rows that show them.
+fn care_for_avatars() {
+    let now = std::time::Instant::now();
+    let (due, rest) = AVATARS.with(|a| {
+        let mut a = a.borrow_mut();
+        let late: Vec<String> = a.asked.iter().filter(|(_, x)| now.duration_since(x.1) > AVATAR_WAIT).map(|(k, _)| k.clone()).collect();
+        for k in late {
+            a.miss(&k);
+        }
+        let mut due = false;
+        for f in a.failed.values_mut().filter(|f| f.1.is_some_and(|t| t <= now)) {
+            f.1 = None;
+            due = true;
+        }
+        (due, !a.asked.is_empty() || a.failed.values().any(|f| f.1.is_some()))
+    });
+    if due {
+        let s = crate::ui();
+        let s = st(&s);
+        s.set_avatar_rev(s.get_avatar_rev().wrapping_add(1));
+    }
+    if !rest {
+        AVATAR_CARE.with(|t| t.stop());
     }
 }
 
@@ -1112,32 +1199,43 @@ pub fn avatar_anim(key: &str) -> AvatarAnim {
     AVATARS
         .with(|a| {
             let mut a = a.try_borrow_mut().ok()?;
-            let an = a.anims.get(key).cloned()?;
-            a.touch(key);
-            Some(an)
+            let k = shared_key(key);
+            if let Some(an) = a.anims.get(k).cloned() {
+                a.touch(k);
+                return Some(an);
+            }
+            // on screen again: its frames are fetched again, and it stands still until then
+            if a.stopped.contains(k) {
+                a.ask(key);
+            }
+            None
         })
         .unwrap_or_default()
 }
 
 fn avatar_in(ui: &AppWindow, account: &str, url: &str, picture: Option<core::media::Picture>, animation: Option<core::media::Animation>) {
-    let Some(p) = picture else { return };
-    let key = avatar_key(account, url).to_string();
+    let key = avatar_key(account, url);
+    let k = shared_key(&key).to_string();
     let bump = AVATARS.with(|a| {
         let mut a = a.borrow_mut();
-        let mut bytes = p.rgba.len();
+        let Some(p) = picture else {
+            a.miss(&k);
+            return false;
+        };
+        a.asked.remove(&k);
+        a.failed.remove(&k);
+        a.stopped.remove(&k);
         if let Some(an) = animation {
             // the distinct frames (the even clock repeats some)
-            bytes += an.frames.iter().map(|f| f.rgba.len()).sum::<usize>();
+            let bytes = an.frames.iter().map(|f| f.rgba.len()).sum::<usize>() as i32;
             let (ms, frames) = anim_frames(&an);
-            a.anims.insert(key.clone(), AvatarAnim { frames: mock::model(frames), ms: ms as i32 });
+            a.anims.insert(k.clone(), AvatarAnim { frames: mock::model(frames), ms: ms as i32, bytes });
         }
-        a.pics.insert(key.clone(), to_image(&p));
-        let old = a.sizes.insert(key.clone(), bytes).unwrap_or(0);
-        a.bytes = a.bytes.saturating_sub(old) + bytes;
+        a.pics.insert(k.clone(), to_image(&p));
         a.tick += 1;
         let t = a.tick;
-        a.used.insert(key.clone(), t);
-        a.trim(&key);
+        a.used.insert(k.clone(), t);
+        a.trim(&k);
         !std::mem::replace(&mut a.bumping, true)
     });
     if bump {
@@ -5164,8 +5262,8 @@ fn restarted(app: &App, ui: &AppWindow, account: &str) {
     .flatten();
     AVATARS.with(|a| {
         let mut a = a.borrow_mut();
-        let a = &mut *a;
-        a.asked.retain(|k| a.pics.contains_key(k) || !k.starts_with(account));
+        a.asked.retain(|_, x| x.0 != account);
+        a.failed.clear();
     });
     let s = st(ui);
     s.set_avatar_rev(s.get_avatar_rev().wrapping_add(1));
@@ -7680,6 +7778,30 @@ mod tests {
         assert!(on("c", &["b", "d", "e"]));
         // not on screen (no rows kept): once it's in the list
         assert!(!on("x", &["c"]) && !on("x", &["a", "b"]) && on("x", &["x", "y"]));
+    }
+
+    #[test]
+    fn one_picture_for_every_account() {
+        use super::{avatar_key, shared_key};
+        assert_eq!(shared_key(&avatar_key("matrix/a", "mxc://x/1")), shared_key(&avatar_key("matrix/b", "mxc://x/1")));
+        assert_ne!(shared_key(&avatar_key("mumble/a", "user:1")), shared_key(&avatar_key("mumble/b", "user:1")));
+    }
+
+    #[test]
+    fn a_picture_that_failed_is_asked_for_again() {
+        let mut a = super::Avatars::default();
+        let key = super::avatar_key("matrix/a", "mxc://x/1");
+        // (as if a flush were on its way: no timers in a test)
+        a.flushing = true;
+        a.ask(&key);
+        a.ask(&key);
+        assert_eq!(a.queue.len(), 1);
+        a.miss("mxc://x/1");
+        a.ask(&key);
+        assert_eq!(a.queue.len(), 1, "not at once");
+        a.failed.get_mut("mxc://x/1").unwrap().1 = None;
+        a.ask(&key);
+        assert_eq!((a.queue.len(), a.failed["mxc://x/1"].0), (2, 1));
     }
 
     #[test]
