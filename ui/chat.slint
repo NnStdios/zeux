@@ -4221,17 +4221,17 @@ export component ChatPanel inherits Rectangle {
                                             return accept;
                                         }
                                     }
-                                    // the `:name` popup: arrows (Tab, Ctrl+N/P) pick, Enter puts
+                                    // the `:name` popup: arrows (Tab, Ctrl+J/K, Ctrl+N/P) pick, Enter puts
                                     // the emoji in, Escape closes it
                                     if (root.completing && !e.modifiers.alt) {
                                         let n = AppState.emoji-hits.length;
                                         // (Shift+Tab comes as Tab with Shift held on most systems, as
                                         // Backtab on some)
-                                        if (e.text == Key.UpArrow || (e.modifiers.control && e.text == "p") || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
+                                        if (e.text == Key.UpArrow || (e.modifiers.control && (e.text == "p" || e.text == "k")) || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
                                             AppState.emoji-hit = Math.mod(AppState.emoji-hit + n - 1, n);
                                             return accept;
                                         }
-                                        if (e.text == Key.DownArrow || (e.modifiers.control && e.text == "n") || (e.text == Key.Tab && !e.modifiers.shift)) {
+                                        if (e.text == Key.DownArrow || (e.modifiers.control && (e.text == "n" || e.text == "j")) || (e.text == Key.Tab && !e.modifiers.shift)) {
                                             AppState.emoji-hit = Math.mod(AppState.emoji-hit + 1, n);
                                             return accept;
                                         }

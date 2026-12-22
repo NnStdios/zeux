@@ -93,6 +93,9 @@ export component AppWindow inherits Window {
     property <bool> settings-open: AppState.show-settings;
     changed settings-open => { AppState.settings-settled = -1; }
     // an overlay that owns the keyboard is open
+    // the `:name` popup is over the message box: Ctrl+J / K go up and down in it
+    property <bool> picking-emoji: AppState.emoji-hits.length > 0 && AppState.pane == "composer"
+        && (!AppState.vim-enabled || AppState.vim-mode == "insert");
     property <bool> modal: AppState.show-settings || AppState.show-switcher || AppState.show-add-account || AppState.show-account || AppState.show-new-chat
         || AppState.show-stream-picker || AppState.show-image || AppState.show-user || AppState.show-user-menu || AppState.show-ctx-menu || AppState.show-upload || root.player-over || AppState.show-prompt || AppState.show-pins
         || AppState.show-threads || AppState.show-forward || AppState.show-room || AppState.show-new-room || AppState.show-new-poll || AppState.show-text-edit || AppState.show-keys;
@@ -187,7 +190,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !AppState.show-settings
-                && (e.text == "/" || (!AppState.vim-enabled && (e.text == "k" || e.text == "K")))) {
+                && (e.text == "/" || (!AppState.vim-enabled && !root.picking-emoji && (e.text == "k" || e.text == "K")))) {
                 AppState.show-switcher = !AppState.show-switcher;
                 if (AppState.show-switcher) {
                     AppState.switcher-query("");
@@ -245,7 +248,8 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal && AppState.react-for < 0 && !AppState.show-emoji
-                && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l")) {
+                && (e.text == "h" || e.text == "j" || e.text == "k" || e.text == "l")
+                && !((e.text == "j" || e.text == "k") && root.picking-emoji)) {
                 AppState.pane-move(e.text);
                 return accept;
             }

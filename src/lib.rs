@@ -3775,6 +3775,7 @@ fn store_message(app: &mut App, idx: usize, m: Message) {
 
 /// An emoji just used goes first in the picker's recent row (nine, filled with the defaults).
 fn remember_emoji(app: &mut App, ui: &AppWindow, e: SharedString) {
+    recent::count(&e);
     app.recent_emoji.retain(|x| x != &e);
     app.recent_emoji.insert(0, e);
     let mut rec = app.recent_emoji.clone();

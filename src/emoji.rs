@@ -88,8 +88,9 @@ pub fn with_recent(cats: &[EmojiCategory], recent: Vec<SharedString>, name: &str
 /// name matched better). Ranked as the quick switcher ranks chats (`fold::rank`): letters side
 /// by side before spread out, at the start before inside, and among those the shortest name
 /// first, so `:facep` puts facepalm (`facepalm`) before the fist (`facepunch`), and a whole
-/// shortcode typed out puts its emoji first.
-fn ranked(q: &str) -> Vec<(&'static emojis::Emoji, &'static str)> {
+/// shortcode typed out puts its emoji first. Before the rest of those with a word that starts
+/// with `q`, the ones you use, the most used first (`uses`): `:sk` is the skull to who sends it.
+fn ranked(q: &str, uses: impl Fn(&str) -> u32) -> Vec<(&'static emojis::Emoji, &'static str)> {
     let q = q.trim().trim_matches(':').to_lowercase().replace('_', " ");
     if q.is_empty() {
         return vec![];
@@ -123,14 +124,17 @@ fn ranked(q: &str) -> Vec<(&'static emojis::Emoji, &'static str)> {
             best.map(|(s, l, c)| (s, l, at, e, c))
         })
         .collect();
-    hits.sort_by_key(|h| (std::cmp::Reverse(h.0), h.1, h.2));
+    // (fold::rank: 112 and up is the letters side by side at a word's start; 1000 more is a
+    // whole name)
+    let used = |h: &(i32, usize, usize, &'static emojis::Emoji, &'static str)| if (112..1000).contains(&h.0) { uses(h.3.as_str()) } else { 0 };
+    hits.sort_by_cached_key(|h| (h.0 < 1000, std::cmp::Reverse(used(h)), std::cmp::Reverse(h.0), h.1, h.2));
     hits.truncate(180);
     hits.into_iter().map(|h| (h.3, h.4)).collect()
 }
 
 /// Emoji matching `q`, best first (the picker's search).
 pub fn search(q: &str) -> Vec<SharedString> {
-    ranked(q).into_iter().map(|(e, _)| toned(e)).collect()
+    ranked(q, crate::recent::uses).into_iter().map(|(e, _)| toned(e)).collect()
 }
 
 /// The `:name` being typed before the caret (a letter or more after the colon, the colon at
@@ -208,7 +212,11 @@ pub fn one(text: &str) -> Option<String> {
 
 /// What the `:name` popup lists: the emoji and the shortcode each is typed as.
 pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
-    ranked(name)
+    completions_by(name, crate::recent::uses)
+}
+
+fn completions_by(name: &str, uses: impl Fn(&str) -> u32) -> Vec<(SharedString, SharedString)> {
+    ranked(name, uses)
         .into_iter()
         .take(8)
         .map(|(e, code)| (toned(e), if code.is_empty() { SharedString::new() } else { format!(":{code}:").into() }))
@@ -265,6 +273,21 @@ mod tests {
         assert_eq!(get("🧑‍🚀", 3), "🧑🏽‍🚀");
         // (no tones: as it is)
         assert_eq!((get("🔥", 4), get("😀", 2)), ("🔥", "😀"));
+    }
+
+    #[test]
+    fn the_ones_you_use_come_first() {
+        let uses = |e: &str| match e {
+            "💀" => 40,
+            "😭" => 90,
+            _ => 0,
+        };
+        let first = |q: &str| completions_by(q, uses).first().map(|x| x.0.to_string());
+        assert_eq!(first("sk").as_deref(), Some("💀"));
+        assert_eq!(first("s").as_deref(), Some("😭"));
+        // a whole name is still that one
+        assert_ne!(first("ski").as_deref(), Some("💀"));
+        assert_eq!(first("ski"), completions_by("ski", |_| 0).first().map(|x| x.0.to_string()));
     }
 
     #[test]
