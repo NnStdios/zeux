@@ -2251,6 +2251,7 @@ fn ui_account(i: usize, a: &AccountInfo) -> Account {
         note: note.into(),
         in_profile: true,
         avatar: avatar_key(&a.id, &a.avatar),
+        name: a.display_name.clone().into(),
         off: a.off,
     }
 }
@@ -5875,6 +5876,15 @@ pub fn account_action(action: &str, text: &str) {
                 account_cmd(&id, AccountCommand::ImportIdentity { path, password: text.to_string() });
             }
         }
+        "name" => account_cmd(&id, AccountCommand::Profile(core::ProfileChange::Name(text.into()))),
+        "picture" => {
+            let path = pick_file(false, "");
+            if !path.is_empty() {
+                account_cmd(&id, AccountCommand::Profile(core::ProfileChange::Picture(Some(path))));
+                toast(&ui, "Sending the picture…");
+            }
+        }
+        "no-picture" => account_cmd(&id, AccountCommand::Profile(core::ProfileChange::Picture(None))),
         "sign-out" => {
             s.set_show_account(false);
             account_cmd(&id, AccountCommand::Logout);

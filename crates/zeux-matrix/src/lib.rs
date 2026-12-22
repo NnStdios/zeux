@@ -126,6 +126,37 @@ async fn restore(ctx: &Ctx) -> Result<Client, String> {
     Ok(client)
 }
 
+/// Changes your own name or picture; what is it now, as the account's loop takes it
+/// ("name:…", "avatar:…").
+async fn change_profile(client: &Client, change: ProfileChange) -> Result<String, String> {
+    let err = |e: matrix_sdk::Error| short_err(&e.to_string());
+    let account = client.account();
+    match change {
+        ProfileChange::Name(n) => {
+            let n = n.trim();
+            account.set_display_name((!n.is_empty()).then_some(n)).await.map_err(err)?;
+            Ok(format!("name:{n}"))
+        }
+        ProfileChange::Picture(None) => {
+            account.set_avatar_url(None).await.map_err(err)?;
+            Ok("avatar:".into())
+        }
+        ProfileChange::Picture(Some(path)) => {
+            let file = tokio::fs::read(&path).await.map_err(|e| e.to_string())?;
+            let (data, mime) = tokio::task::spawn_blocking(move || zeux_core::media::profile_picture(&file, 1024)).await.map_err(|e| e.to_string())??;
+            // (a server that doesn't say its limit still answers for itself)
+            if let Ok(max) = client.load_or_fetch_max_upload_size().await.map(u64::from) {
+                if data.len() as u64 > max {
+                    let size = |n| zeux_core::media::size_text(n);
+                    return Err(format!("the picture is {}, and your server takes up to {}", size(data.len() as u64), size(max)));
+                }
+            }
+            let mime: mime::Mime = mime.parse().map_err(|_| "picture type")?;
+            Ok(format!("avatar:{}", account.upload_avatar(&mime, data).await.map_err(err)?))
+        }
+    }
+}
+
 fn info(ctx: &Ctx, client: &Client, status: Status, display_name: &str, note: &str) -> AccountInfo {
     AccountInfo {
         id: ctx.id.clone(),
@@ -617,6 +648,16 @@ impl Account {
                     if self.off {
                         continue;
                     }
+                    if let AccountCommand::Profile(change) = cmd {
+                        let (c, tx) = (self.client.clone(), fetched_tx.clone());
+                        tokio::spawn(async move {
+                            let _ = tx.send(match change_profile(&c, change).await {
+                                Ok(done) => done,
+                                Err(e) => format!("notice:Couldn't change your profile: {e}"),
+                            });
+                        });
+                        continue;
+                    }
                     self.command(cmd).await;
                 }
             }
@@ -1066,6 +1107,7 @@ impl Account {
             | AccountCommand::TrustCert { .. }
             | AccountCommand::RemoveServer { .. }
             | AccountCommand::KeepChat { .. }
+            | AccountCommand::Profile(_)
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }
             | AccountCommand::Ptt(_)

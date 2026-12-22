@@ -4,7 +4,7 @@ import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, RoomInfo } from "state.slint";
 import { Glass, Avatar, IconButton, Chip, Button, SoftScroll, SectionLabel, Divider } from "components.slint";
-import { SecretField } from "account.slint";
+import { SecretField, Field } from "account.slint";
 
 // One of a few values, a button each.
 component Pick inherits HorizontalLayout {
@@ -75,58 +75,6 @@ component Level inherits HorizontalLayout {
             clicked => { root.picked(v); }
         }
     }
-}
-
-// A line of text to change: Save shows once it's different.
-component Field inherits VerticalLayout {
-    in property <string> label;
-    in property <string> placeholder;
-    in property <string> value;
-    in property <bool> enabled: true;
-    in property <string> action: "Save";
-    // what was typed goes away once it's sent (an address)
-    in property <bool> once: false;
-    callback save(string);
-    spacing: 5px;
-    function send() {
-        if (f.text != root.value) {
-            root.save(f.text);
-            if (root.once) {
-                f.text = "";
-            }
-        }
-    }
-    Text {
-        text: root.label;
-        color: Theme.text-muted;
-        font-size: Theme.fs-xs;
-        font-weight: 650;
-    }
-    if !root.enabled: Text {
-        text: root.value == "" ? "None" : root.value;
-        color: Theme.text;
-        font-size: Theme.fs-sm;
-        wrap: word-wrap;
-    }
-    HorizontalLayout {
-        visible: root.enabled;
-        height: root.enabled ? 34px : 0px;
-        spacing: 8px;
-        f := SecretField {
-            secret: false;
-            horizontal-stretch: 1;
-            placeholder: root.placeholder;
-            text: root.value;
-            accepted => { root.send(); }
-        }
-        if f.text != root.value: Button {
-            height: 34px;
-            text: root.action;
-            clicked => { root.send(); }
-        }
-    }
-    // it changed elsewhere (or a save failed): what it is now
-    changed value => { f.text = root.value; }
 }
 
 component Label inherits Text {

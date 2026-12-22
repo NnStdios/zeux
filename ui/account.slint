@@ -42,6 +42,58 @@ export component SecretField inherits Rectangle {
     }
 }
 
+// A line of text to change: Save shows once it's different.
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <string> value;
+    in property <bool> enabled: true;
+    in property <string> action: "Save";
+    // what was typed goes away once it's sent (an address)
+    in property <bool> once: false;
+    callback save(string);
+    spacing: 5px;
+    function send() {
+        if (f.text != root.value) {
+            root.save(f.text);
+            if (root.once) {
+                f.text = "";
+            }
+        }
+    }
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: Theme.fs-xs;
+        font-weight: 650;
+    }
+    if !root.enabled: Text {
+        text: root.value == "" ? "None" : root.value;
+        color: Theme.text;
+        font-size: Theme.fs-sm;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        visible: root.enabled;
+        height: root.enabled ? 34px : 0px;
+        spacing: 8px;
+        f := SecretField {
+            secret: false;
+            horizontal-stretch: 1;
+            placeholder: root.placeholder;
+            text: root.value;
+            accepted => { root.send(); }
+        }
+        if f.text != root.value: Button {
+            height: 34px;
+            text: root.action;
+            clicked => { root.send(); }
+        }
+    }
+    // it changed elsewhere (or a save failed): what it is now
+    changed value => { f.text = root.value; }
+}
+
 component Line inherits Text {
     color: Theme.text-muted;
     font-size: Theme.fs-sm;
@@ -130,6 +182,26 @@ export component AccountDialog inherits Glass {
         if a.status != "connected" && a.status != "connecting" && a.note != "": Line {
             text: a.note;
             color: Theme.danger;
+        }
+
+        // ---------------- Matrix: how others see you ----------------
+        if a.protocol == "matrix" && a.status == "connected" && step == "idle": HorizontalLayout {
+            spacing: 8px;
+            Field {
+                horizontal-stretch: 1;
+                label: "YOUR NAME";
+                placeholder: a.handle;
+                value: a.name;
+                save(t) => { AppState.account-action("name", t); }
+            }
+            VerticalLayout {
+                alignment: end;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
+                    if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
+                }
+            }
         }
 
         // ---------------- Matrix: encryption ----------------

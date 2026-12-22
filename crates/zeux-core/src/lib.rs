@@ -231,6 +231,15 @@ pub struct RoomPerson {
     pub me: bool,
 }
 
+/// A change to how others see you on an account (`AccountCommand::Profile`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProfileChange {
+    /// Your display name; empty: the user name again.
+    Name(String),
+    /// A picture file, or none any more.
+    Picture(Option<String>),
+}
+
 /// A change to a room's settings (`AccountCommand::ChangeRoom`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum RoomChange {
@@ -886,6 +895,8 @@ pub enum AccountCommand {
     ChangeRoom { room: String, change: RoomChange },
     /// Matrix: makes a room or a space (`Event::ChatReady` / `ChatFailed`).
     CreateRoom(NewRoom),
+    /// Your own name or picture (Matrix; the account says the new one with `Event::Account`).
+    Profile(ProfileChange),
     /// Matrix: which rooms of a space (`ServerInfo::id`) aren't joined (`Event::Joinable`).
     Browse { server: String },
     /// Matrix: join one of them, or ask to be let in (`JoinHow::Ask`).

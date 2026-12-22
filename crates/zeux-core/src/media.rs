@@ -215,6 +215,40 @@ pub fn shrink_to(bytes: &[u8], max_len: usize) -> Result<(Vec<u8>, &'static str)
     Err("it doesn't get small enough for this server".into())
 }
 
+/// A picture made ready to be someone's profile picture: its bytes and their type. Photos and
+/// large ones are saved anew, at most `side` px (what a camera writes into its files, the
+/// place among it, stays here). A GIF or an animated WebP goes as it is; an animated JPEG XL,
+/// which few clients show, as a GIF.
+pub fn profile_picture(bytes: &[u8], side: u32) -> Result<(Vec<u8>, &'static str), String> {
+    let mime = sniff(bytes).filter(|m| can_decode(m)).ok_or("that isn't a PNG, JPEG, GIF, WebP or JPEG XL picture")?;
+    let err = |e: image::ImageError| e.to_string();
+    let mut out = Vec::new();
+    match mime {
+        "image/gif" => return Ok((bytes.to_vec(), mime)),
+        "image/webp" if frames_of(bytes).is_some() => return Ok((bytes.to_vec(), mime)),
+        "image/jxl" => {
+            if let Some(a) = decode_animation(bytes, 256) {
+                let mut enc = image::codecs::gif::GifEncoder::new_with_speed(&mut out, 10);
+                enc.set_repeat(image::codecs::gif::Repeat::Infinite).map_err(err)?;
+                for (p, ms) in a.frames.iter().zip(&a.delays) {
+                    let pic = image::RgbaImage::from_raw(p.width, p.height, p.rgba.to_vec()).ok_or("the picture is damaged")?;
+                    enc.encode_frame(image::Frame::from_parts(pic, 0, 0, image::Delay::from_numer_denom_ms(*ms, 1))).map_err(err)?;
+                }
+                drop(enc);
+                return Ok((out, "image/gif"));
+            }
+        }
+        _ => {}
+    }
+    let img = fit(load(bytes)?, side);
+    if img.color().has_alpha() && img.to_rgba8().pixels().any(|p| p[3] < 255) || mime == "image/png" {
+        img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(err)?;
+        return Ok((out, "image/png"));
+    }
+    img.into_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)).map_err(err)?;
+    Ok((out, "image/jpeg"))
+}
+
 /// An animation's frames, as the timeline shows them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animation {
@@ -608,6 +642,20 @@ mod tests {
         assert!(red(10, 5) && !red(10, 35), "{:?}", &p.rgba[..8]);
         let f = image_facts(&photo).unwrap();
         assert_eq!((f.width, f.height), (20, 40));
+    }
+
+    #[test]
+    fn profile_pictures() {
+        // a photo: upright, smaller, without what the camera wrote into it
+        let (b, m) = profile_picture(&turned_photo(), 30).unwrap();
+        assert_eq!((m, dimensions(&b)), ("image/jpeg", Some((15, 30))));
+        assert!(!b.windows(4).any(|w| w == b"Exif"));
+        // drawings stay PNG
+        let (b, m) = profile_picture(&png(2000, 1000), 1024).unwrap();
+        assert_eq!((m, dimensions(&b)), ("image/png", Some((1024, 512))));
+        assert_eq!(profile_picture(b"GIF89a....", 1024).unwrap().1, "image/gif");
+        assert!(profile_picture(b"hello", 1024).is_err());
+        assert!(profile_picture(b"\x00\x00\x00\x18ftypmp42", 1024).is_err());
     }
 
     #[test]
