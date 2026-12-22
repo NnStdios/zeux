@@ -1966,6 +1966,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::ChatFailed { error, .. } => {
                 let s = st(ui);
                 s.set_new_chat_busy(false);
+                if !s.get_show_new_chat() {
+                    toast(ui, &format!("The chat couldn't be started: {error}"));
+                }
                 s.set_new_chat_error(error.into());
             }
             Event::Media { event, full, picture, animation, more, error, .. } => media_in(app, ui, &event, full, picture, animation, more, &error),
@@ -2244,6 +2247,36 @@ fn open_pending(app: &mut App, ui: &AppWindow) {
             }
         }
     }
+}
+
+/// "Message" for the person whose card or menu is open: your chat with them, or a new one.
+pub fn message_user(app: &mut App, ui: &AppWindow) {
+    let u = st(ui).get_user();
+    if u.is_me {
+        toast(ui, "That's you");
+        return;
+    }
+    // by who they are: two people can have the same name (the demo's have no more than that)
+    let id = u.handle.to_string();
+    let dms = &app.prof().dms;
+    let same = |d: &mock::DmData| u.protocol.is_empty() || d.item.protocol == u.protocol;
+    let known = dms.iter().position(|d| !id.is_empty() && d.user == id && same(d));
+    let at = known.or_else(|| dms.iter().position(|d| d.item.name == u.name && same(d) && (!is_real(app) || !u.protocol.eq("matrix"))));
+    if let Some(i) = at {
+        crate::open_dm(app, ui, i);
+        let s = st(ui);
+        s.set_focus_composer(s.get_focus_composer() + 1);
+        return;
+    }
+    if is_real(app) && u.protocol == "matrix" && id.starts_with('@') {
+        // from the account you see them with
+        let Some(account) = open_key(app).map(|k| k.0) else { return };
+        let title = format!("Start a chat with {}?", u.name);
+        let a = crate::features::Ask { title: &title, body: &format!("{id} gets an invitation to it."), action: "Start", confirm: true, ..Default::default() };
+        crate::features::ask(ui, a, move |_, _, _| account_cmd(&account, AccountCommand::StartChat { target: id.clone() }));
+        return;
+    }
+    toast(ui, &format!("No conversation with {} yet", u.name));
 }
 
 /// "+" by Direct messages.

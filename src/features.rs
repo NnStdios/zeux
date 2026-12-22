@@ -2570,14 +2570,7 @@ pub fn wire(win: &AppWindow) {
         with_app(|app, ui| {
             let s = st(ui);
             s.set_show_user(false);
-            let name = app.x.user.clone();
-            match app.prof().dms.iter().position(|d| d.item.name == name.as_str()) {
-                Some(i) => {
-                    open_dm(app, ui, i);
-                    s.set_focus_composer(s.get_focus_composer() + 1);
-                }
-                None => toast(ui, &format!("No conversation with {name} yet (prototype)")),
-            }
+            crate::backend::message_user(app, ui);
         })
     });
     s.on_user_mention(|| {
