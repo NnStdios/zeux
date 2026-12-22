@@ -2374,21 +2374,25 @@ impl Syncing {
         let (tx, rx) = mpsc::channel(1);
         let (client, settings) = (client.clone(), sync_settings(p));
         let task = tokio::spawn(async move {
-            let mut sync = std::pin::pin!(client.sync_stream(settings).await);
             let mut failures = 0u32;
-            while let Some(r) = sync.next().await {
-                let (failed, out) = match &r {
-                    Ok(_) => (false, false),
-                    Err(e) => (true, signed_out(e)),
-                };
-                if tx.send(r).await.is_err() || out {
-                    return;
+            loop {
+                // (its first request is answered at once, news or not)
+                let mut sync = std::pin::pin!(client.sync_stream(settings.clone()).await);
+                while let Some(r) = sync.next().await {
+                    let (failed, out) = match &r {
+                        Ok(_) => (false, false),
+                        Err(e) => (true, signed_out(e)),
+                    };
+                    if tx.send(r).await.is_err() || out {
+                        return;
+                    }
+                    failures = if failed { failures + 1 } else { 0 };
+                    if failed {
+                        break;
+                    }
                 }
                 // after a failed sync the next one waits a while
-                failures = if failed { failures + 1 } else { 0 };
-                if failed {
-                    tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60))).await;
-                }
+                tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60))).await;
             }
         });
         Syncing { rx, task }
@@ -2405,8 +2409,10 @@ fn signed_out(e: &matrix_sdk::Error) -> bool {
     matches!(e.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken(_)))
 }
 
+/// The server answers when there's news, or after 30 seconds; the first time at once, so an
+/// account with nothing new doesn't stay "Connecting…" that long.
 fn sync_settings(p: &zeux_core::Presence) -> SyncSettings {
-    SyncSettings::default().timeout(Duration::from_secs(30)).set_presence(presence_state(p))
+    SyncSettings::default().timeout(Duration::from_secs(30)).ignore_timeout_on_first_sync(true).set_presence(presence_state(p))
 }
 
 /// Tells the homeserver the presence and status message right away (the sync only says the state).
