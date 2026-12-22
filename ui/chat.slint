@@ -3526,7 +3526,15 @@ export component ChatPanel inherits Rectangle {
                         changed top => { self.say-top(); }
                         changed held => { self.settle(); }
                         changed look => { self.settle(); }
-                        init => { self.say-day(); self.settle(); }
+                        // a picture on screen: fetched now, and kept while it's here
+                        property <string> pictured: m.has-image ? m.id : "";
+                        function say-picture() {
+                            if (self.pictured != "") {
+                                AppState.picture-seen(self.pictured);
+                            }
+                        }
+                        changed pictured => { self.say-picture(); }
+                        init => { self.say-day(); self.settle(); self.say-picture(); }
                         MessageRow {
                             m: m;
                             index: i;

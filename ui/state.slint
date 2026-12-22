@@ -1966,6 +1966,8 @@ export global AppState {
     // the same picture cut to a rail icon's shape: key, rev, radius / size, rounding power
     pure callback icon-shape(string, int, float, float) -> image;
     in-out property <int> avatar-rev;
+    // a message with a picture (its id) came on screen
+    callback picture-seen(string);
     callback player-cmd(string, float);
     // a key to mpv (text, ctrl, alt, shift); false: mpv has no such key
     callback player-key(string, bool, bool, bool) -> bool;

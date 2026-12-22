@@ -3453,6 +3453,7 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
+    s.on_picture_seen(backend::picture_seen);
     s.on_avatar_of(|key, _rev| backend::avatar_of(&key));
     s.on_avatar_anim(|key, _rev| backend::avatar_anim(&key));
     s.on_reactors(|who, _rev| model(backend::reactors(&who)));

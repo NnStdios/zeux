@@ -214,11 +214,16 @@ fn pending_row(f: &PendingUpload) -> PendingFile {
     }
 }
 
-/// How much the timeline's pictures may take (decoded, in RAM) before the oldest go (a
-/// moving one opened in the viewer keeps its sharper frames, up to 96 MB: see `sharpen`).
-const PIC_BUDGET: usize = 256 << 20;
+/// How much the timeline's pictures may take (decoded, in RAM) before those not on screen for
+/// the longest go (a moving one opened in the viewer keeps its sharper frames, up to 96 MB:
+/// see `sharpen`).
+const PIC_BUDGET: usize = 96 << 20;
+/// The pictures on screen last, whatever they take: they don't go. A tall window's worth.
+const SEEN_KEPT: usize = 12;
+/// How many pictures beyond the one on screen are had already, up and down.
+const AHEAD: usize = 4;
 /// Still pictures the viewer had whole (one of 4096 px square takes 64 MB).
-const STILLS_BUDGET: usize = 96 << 20;
+const STILLS_BUDGET: usize = 48 << 20;
 /// Link previews and cloud cards kept (each may hold a picture); the oldest go first.
 const LINKS_KEPT: usize = 160;
 /// Blurhash stand-ins kept (32 px each, quick to make again).
@@ -283,8 +288,14 @@ fn refill(v: &mut [Message], pics: &Pics) {
 /// The pictures of attachments, by event id.
 #[derive(Default)]
 struct Pics {
-    /// as the timeline shows them, newest last in `order`
+    /// as the timeline shows them, last seen last in `order`
     thumbs: HashMap<String, Image>,
+    /// how large each attachment's picture is asked for (its longer side)
+    sides: HashMap<String, u32>,
+    /// the pictures on screen last, the latest last
+    seen: VecDeque<String>,
+    /// let go of, their rows in the open chat not told yet
+    let_go: Vec<String>,
     /// animated ones' frames and how long each shows
     anims: HashMap<String, (ModelRc<Image>, i32)>,
     order: VecDeque<String>,
@@ -722,10 +733,25 @@ impl Pics {
         }
     }
 
-    /// Over the budget: the oldest go (asked for again if they show up again).
+    /// It's on screen: among the last to go.
+    fn see(&mut self, id: &str) {
+        self.seen.retain(|s| s != id);
+        self.seen.push_back(id.to_string());
+        if self.seen.len() > SEEN_KEPT {
+            self.seen.pop_front();
+        }
+        if let Some(at) = self.order.iter().position(|o| o == id) {
+            let id = self.order.remove(at).unwrap_or_default();
+            self.order.push_back(id);
+        }
+    }
+
+    /// Over the budget: those not seen for the longest go (asked for again when they show up).
     fn trim(&mut self) {
-        while self.bytes > PIC_BUDGET && self.order.len() > 1 {
-            let Some(old) = self.order.pop_front() else { break };
+        while self.bytes > PIC_BUDGET {
+            let Some(at) = self.order.iter().position(|o| !self.seen.contains(o)) else { break };
+            let Some(old) = self.order.remove(at) else { break };
+            self.let_go.push(old.clone());
             if let Some(i) = self.thumbs.remove(&old) {
                 let mut b = px(&i);
                 if let Some((f, _)) = self.anims.remove(&old) {
@@ -2437,7 +2463,10 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
                 s.set_new_chat_error(error.into());
             }
-            Event::Media { event, full, picture, animation, more, error, .. } => media_in(app, ui, &event, full, picture, animation, more, &error),
+            Event::Media { event, full, picture, animation, more, error, .. } => {
+                media_in(app, ui, &event, full, picture, animation, more, &error);
+                pictures_gone(app);
+            }
             Event::Avatar { account, url, picture, animation } => avatar_in(ui, &account, &url, picture, animation),
             Event::Preview { url, preview, .. } => preview_in(app, &url, preview),
             Event::Saved { text, path, then, .. } => {
@@ -4202,28 +4231,105 @@ fn attach_media(x: &mut Message, m: &core::MessageInfo, md: &core::MediaInfo, pi
 }
 
 /// Asks for the pictures of the open chat's attachments it doesn't have yet.
-fn ask_pictures(ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
+fn ask_pictures(app: &App, ui: &AppWindow, room: &str, infos: &[core::MessageInfo]) {
     let scale = ui.window().scale_factor();
     // as large as it shows (a wide one wider), in pixels: its longer side
     let side = |md: &core::MediaInfo| {
         let (w, h) = if md.width > 0 && md.height > 0 { fit(md.kind, md.width, md.height) } else { (560.0, 560.0) };
         (w.max(h).max(560.0) * scale).round().clamp(200.0, 2800.0) as u32
     };
-    let want: Vec<(String, u32)> = with_net(|n| {
-        let mut v = vec![];
+    // the newest ones at once, where a chat opens; the others as they come on screen
+    // (`picture_seen`). Those there already, too: they may have been asked for too early.
+    let first = with_net(|n| {
+        if n.pics.sides.len() > 5000 {
+            n.pics.sides.clear();
+        }
+        let mut newest = vec![];
         for m in infos.iter().rev() {
             let Some(md) = &m.media else { continue };
-            let pictured = matches!(md.kind, MediaKind::Image | MediaKind::Sticker) || (md.kind == MediaKind::Video && md.has_picture);
-            if !pictured || n.pics.thumbs.contains_key(&m.id) || n.pics.failed.contains(&m.id) || !n.pics.asked.insert(m.id.clone()) {
-                continue;
+            if matches!(md.kind, MediaKind::Image | MediaKind::Sticker) || (md.kind == MediaKind::Video && md.has_picture) {
+                n.pics.sides.insert(m.id.clone(), side(md));
+                if newest.len() < AHEAD {
+                    newest.push(m.id.clone());
+                }
             }
-            v.push((m.id.clone(), side(md)));
         }
-        v
+        let seen = n.pics.seen.iter().rev().filter(|s| infos.iter().any(|m| m.id == **s)).cloned();
+        newest.extend(seen);
+        newest
     })
     .unwrap_or_default();
-    for (id, side) in want {
-        account_cmd(account, AccountCommand::Media { room: room.to_string(), event: id, full: false, max_side: side });
+    pictures_for(app, room, &first);
+}
+
+/// Asks for these pictures of the open chat, those that aren't here or on their way.
+fn pictures_for(app: &App, room: &str, ids: &[String]) {
+    let Some((account, _)) = open_key(app).filter(|k| k.1 == room) else { return };
+    let want: Vec<(String, u32)> = with_net(|n| {
+        let p = &mut n.pics;
+        let new = ids.iter().filter(|id| !p.thumbs.contains_key(*id) && !p.failed.contains(*id));
+        new.filter_map(|id| p.sides.get(id).filter(|_| p.asked.insert(id.clone())).map(|&side| (id.clone(), side))).collect()
+    })
+    .unwrap_or_default();
+    for (event, max_side) in want {
+        account_cmd(&account, AccountCommand::Media { room: room.to_string(), event, full: false, max_side });
+    }
+}
+
+thread_local! {
+    /// Pictures that came on screen, until the frame that shows them is done.
+    static SEEN: RefCell<Vec<SharedString>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A message with a picture came on screen (its row says so as it's made): it and a few beyond
+/// it, both ways, are fetched. A chat's pictures were all fetched when it opened, and all kept.
+pub fn picture_seen(id: SharedString) {
+    let waits = SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        s.push(id);
+        s.len() > 1
+    });
+    if waits {
+        return;
+    }
+    Timer::single_shot(Duration::ZERO, || crate::with_app(|app, _| pictures_seen(app)));
+}
+
+fn pictures_seen(app: &mut App) {
+    let ids = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    let Some((_, room)) = open_key(app) else { return };
+    let pictured: Vec<SharedString> = app.messages.iter().filter(|m| m.has_image).map(|m| m.id).collect();
+    let mut want: Vec<String> = Vec::new();
+    for id in &ids {
+        let Some(at) = pictured.iter().position(|p| p == id) else { continue };
+        with_net(|n| n.pics.see(id));
+        want.push(id.to_string());
+        // the nearest first
+        for d in 1..=AHEAD {
+            want.extend(at.checked_sub(d).and_then(|i| pictured.get(i)).map(|s| s.to_string()));
+            want.extend(pictured.get(at + d).map(|s| s.to_string()));
+        }
+    }
+    pictures_for(app, &room, &want);
+    // one that came back on screen as it was let go of has its picture again if it's here
+    pictures_gone(app);
+}
+
+/// The rows of pictures that were let go of (`Pics::trim`) let go of them too: their blur is
+/// back until they're on screen again. A row kept its own before, so the budget held nothing.
+fn pictures_gone(app: &mut App) {
+    let gone = with_net(|n| {
+        let gone = std::mem::take(&mut n.pics.let_go);
+        gone.into_iter().filter(|id| !n.pics.thumbs.contains_key(id)).collect::<HashSet<String>>()
+    });
+    let Some(gone) = gone.filter(|g| !g.is_empty()) else { return };
+    for i in 0..app.messages.row_count() {
+        let Some(m) = app.messages.row_data(i).filter(|m| m.image_ready && gone.contains(m.id.as_str())) else { continue };
+        let mut one = light(&[m]);
+        with_net(|n| refill(&mut one, &n.pics));
+        if let Some(m) = one.pop() {
+            app.messages.set_row_data(i, m);
+        }
     }
 }
 
@@ -5443,7 +5549,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
         if wanted.is_none_or(|(id, _)| infos.iter().any(|m| m.id == id)) {
             st(ui).set_loading(false);
             show_messages(app, ui, msgs);
-            ask_pictures(ui, account, room, infos);
+            ask_pictures(app, ui, room, infos);
             ask_previews(account, infos);
         }
         return;
@@ -5488,7 +5594,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     st(ui).set_loading(false);
     show_messages(app, ui, msgs);
     new_above(app, ui);
-    ask_pictures(ui, account, room, infos);
+    ask_pictures(app, ui, room, infos);
     ask_previews(account, infos);
     // at once: every link, or (when clicked) those from the clouds the user trusts
     let hosts = st(ui).get_cloud_hosts().to_string();
