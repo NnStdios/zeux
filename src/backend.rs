@@ -4031,9 +4031,16 @@ pub fn show_pending(app: &App, ui: &AppWindow) {
 
 /// The composer's +: files to send with the next Enter.
 pub fn attach(app: &mut App, ui: &AppWindow) {
+    if upload_target(app, ui).is_some() {
+        attach_files(app, ui, pick_files());
+    }
+}
+
+/// These files, to send with the next Enter.
+pub fn attach_files(app: &mut App, ui: &AppWindow, files: Vec<String>) {
     let Some((key, pictures_only)) = upload_target(app, ui) else { return };
     let mut left_out = Vec::new();
-    for path in pick_files() {
+    for path in files {
         if pictures_only && kind_of(&path) != "image" {
             left_out.push(std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
             continue;
@@ -4535,6 +4542,8 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.avatar == b.avatar
         && a.day_divider == b.day_divider
         && a.pending == b.pending
+        && a.uploaded == b.uploaded
+        && a.mentions_me == b.mentions_me
         && (a.failed, a.waiting, &a.send_error) == (b.failed, b.waiting, &b.send_error)
         && a.time == b.time
         && a.edited == b.edited

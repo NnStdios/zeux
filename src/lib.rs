@@ -1803,7 +1803,7 @@ fn memtest(file: String) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "rclick" | "down" | "up" | "move" | "wheel" | "type" | "key" | "snap" | "active" | "blur" => {
+                "click" | "rclick" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -2120,6 +2120,8 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             };
             w.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: dy.trim().parse().unwrap_or(0.0) });
         }
+        // `attach:path`: a file for the next message, as the +'s dialog gives
+        "attach" => with_app(|app, ui| backend::attach_files(app, ui, vec![v.to_string()])),
         "type" => {
             for c in v.chars() {
                 key(c.to_string().into());
