@@ -916,6 +916,30 @@ component MediaPage inherits VerticalLayout {
             }
         }
     }
+    SectionLabel { text: "SAVING"; }
+    Card {
+        height: svl.preferred-height;
+        svl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            SettingRow {
+                title: "Ask where to save";
+                desc: AppState.ask-where ? "Every file you save asks where to put it." : "Pictures go to Zeux in your Pictures folder, everything else to Downloads. On: you're asked each time.";
+                off-default: AppState.ask-where;
+                reset => { AppState.ask-where = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.ask-where;
+                    toggled(on) => {
+                        AppState.ask-where = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
+        }
+    }
     SectionLabel { text: "PLAYER"; }
     Card {
         height: mpl.preferred-height;

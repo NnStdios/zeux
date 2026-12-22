@@ -290,6 +290,8 @@ pub struct Prefs {
     pub ctrl_enter_sends: bool,
     /// "Ana joined" / "Ana left" lines in the chat
     pub show_joins: bool,
+    /// Every file saved asks where; else pictures go to Pictures/Zeux, the rest to Downloads.
+    pub ask_where: bool,
     /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
     pub scroll_speed: f32,
     /// the chat's smooth scroll: a glide's length (0: none) and its curve (src/easing.rs)
@@ -406,6 +408,7 @@ impl Default for Prefs {
             show_joins: true,
             moving: "always".into(),
             show_seen: true,
+            ask_where: false,
             scroll_speed: 1.0,
             scroll_ms: 400,
             scroll_curve: "out-expo".into(),
@@ -594,6 +597,7 @@ impl Prefs {
             put("clock_12", self.clock_12.to_string());
             put("ctrl_enter_sends", self.ctrl_enter_sends.to_string());
             put("show_joins", self.show_joins.to_string());
+            put("ask_where", self.ask_where.to_string());
             put("wheel_speed", self.scroll_speed.to_string());
             put("scroll_ms", self.scroll_ms.to_string());
             put("scroll_curve", self.scroll_curve.clone());
@@ -915,6 +919,7 @@ impl Prefs {
                 "clock_12" => self.clock_12 = b,
                 "ctrl_enter_sends" => self.ctrl_enter_sends = b,
                 "show_joins" => self.show_joins = b,
+                "ask_where" => self.ask_where = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_discord" => self.notify_discord = b,

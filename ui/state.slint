@@ -1847,6 +1847,8 @@ export global AppState {
     in-out property <bool> player-float;
     // to the message it plays in
     callback player-reveal();
+    // saving a file asks where, every time
+    in-out property <bool> ask-where;
     // how far the chat on screen is scrolled up from its bottom (px, kept up to date by the
     // chat), and where a chat being opened should be put back to (0: its bottom)
     in-out property <float> chat-from-bottom;

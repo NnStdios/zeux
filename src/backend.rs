@@ -312,6 +312,9 @@ struct Pics {
     names: HashMap<String, (String, String)>,
     /// the event whose whole picture the viewer waits for
     viewer: Option<String>,
+    /// the event whose picture the viewer shows, waited for or not (what its Save and its link
+    /// are about)
+    viewing: Option<String>,
     /// moving ones whose frames are the viewer's (sharper): opened again, nothing is fetched
     sharp: HashSet<String>,
     /// moving ones whose still is here and whose frames are still being decoded
@@ -603,7 +606,8 @@ pub fn cloud_save(app: &mut App, ui: &AppWindow, mi: usize, item: i32) {
     if url.is_empty() {
         return;
     }
-    let path = pick_file(true, &safe_name(&name));
+    let picture = core::media::mime_of_name(&name).starts_with("image/");
+    let path = features::save_to(ui, &safe_name(&name), picture);
     if path.is_empty() {
         return;
     }
@@ -4649,11 +4653,13 @@ pub fn fill_pictures(v: &mut [Message]) {
 
 /// The image viewer opened on message `mi`: fetch the whole picture.
 pub fn open_image(app: &mut App, ui: &AppWindow, mi: usize) {
+    with_net(|n| n.pics.viewing = None);
     let Some((account, room)) = open_key(app) else { return };
     let Some(m) = app.messages.row_data(mi) else { return };
     if m.media_kind.is_empty() {
         return;
     }
+    with_net(|n| n.pics.viewing = Some(m.id.to_string()));
     // opened before: a moving one plays its sharp frames already (the timeline's now), a
     // still one is kept whole
     let (sharp, still) = with_net(|n| (n.pics.sharp.contains(m.id.as_str()), n.pics.stills.iter().find(|(k, _)| k == m.id.as_str()).map(|(_, i)| i.clone()))).unwrap_or_default();
@@ -4704,7 +4710,7 @@ fn safe_name(name: &str) -> String {
     if n.is_empty() { "attachment".into() } else { n }
 }
 
-/// A message's attachment: saved where the user picks (`Toast`), or fetched into the cache
+/// A message's attachment: saved (`Toast`; where: `features::save_to`), or fetched into the cache
 /// and then opened with the system's app, copied or played. `true`: handled.
 pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> bool {
     let open = then != AfterSave::Toast;
@@ -4719,7 +4725,7 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
         let Some(p) = cache_path(m.id.as_str()) else { return true };
         p
     } else {
-        pick_file(true, &name)
+        features::save_to(ui, &name, matches!(m.media_kind.as_str(), "image" | "sticker"))
     };
     if path.is_empty() {
         return true;
@@ -4817,6 +4823,7 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
         s.set_show_image(true);
         with_net(|n| {
             n.pics.viewer = None;
+            n.pics.viewing = None;
             n.viewer_avatar = Some((key.to_string(), name.to_string()));
         });
     }
@@ -4890,7 +4897,7 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
                 Some("image/jxl") => "jxl",
                 _ => "img",
             };
-            let to = pick_file(true, &format!("{}.{ext}", safe_name(&name)));
+            let to = features::save_to(ui, &format!("{}.{ext}", safe_name(&name)), true);
             if to.is_empty() {
                 return;
             }
@@ -4925,7 +4932,7 @@ pub fn message_link(account: &str, room: &str, event: &str) -> String {
 
 /// The viewer's link: to the message whose picture is on screen.
 pub fn copy_viewer_link(app: &mut App, ui: &AppWindow) {
-    let Some(id) = with_net(|n| n.pics.viewer.clone()).flatten() else { return };
+    let Some(id) = with_net(|n| n.pics.viewing.clone()).flatten() else { return };
     if let Some(i) = (0..app.messages.row_count()).find(|&i| app.messages.row_data(i).is_some_and(|m| m.id.as_str() == id)) {
         copy_link(app, ui, i);
     }
@@ -4938,7 +4945,7 @@ pub fn save_viewer_original(app: &mut App, ui: &AppWindow) -> bool {
         avatar_action(ui, &key, &name, "save");
         return true;
     }
-    let Some(id) = with_net(|n| n.pics.viewer.clone()).flatten() else { return false };
+    let Some(id) = with_net(|n| n.pics.viewing.clone()).flatten() else { return false };
     let Some(i) = (0..app.messages.row_count()).find(|&i| app.messages.row_data(i).is_some_and(|m| m.id.as_str() == id)) else { return false };
     save_media(app, ui, i, AfterSave::Toast)
 }

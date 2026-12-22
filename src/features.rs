@@ -1497,11 +1497,54 @@ fn paste_text() -> String {
     clipboard(|c| c.get_text()).unwrap_or_default()
 }
 
-fn pictures_dir() -> Option<std::path::PathBuf> {
+/// One of the desktop's folders ("PICTURES", "DOWNLOAD"), else `or` in the home folder.
+fn user_folder(what: &str, or: &str) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
-    let pics = std::env::var_os("XDG_PICTURES_DIR").map(PathBuf::from).unwrap_or_else(|| home.join("Pictures"));
-    Some(pics.join("Zeux"))
+    let key = format!("XDG_{what}_DIR");
+    if let Some(d) = std::env::var_os(&key) {
+        return Some(PathBuf::from(d));
+    }
+    // where a Linux desktop keeps them (not in the environment)
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+    let named = std::fs::read_to_string(config.join("user-dirs.dirs")).ok().and_then(|t| folder_in(&t, &key, &home));
+    Some(named.unwrap_or_else(|| home.join(or)))
+}
+
+/// `key`'s folder in a user-dirs.dirs (`XDG_PICTURES_DIR="$HOME/Pictures"`).
+fn folder_in(text: &str, key: &str, home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let v = text.lines().find_map(|l| l.trim().strip_prefix(key)?.trim_start().strip_prefix('='))?.trim().trim_matches('"');
+    match v.strip_prefix("$HOME") {
+        // (the home folder itself: the desktop has none for it)
+        Some(rest) => Some(rest.trim_matches('/')).filter(|r| !r.is_empty()).map(|r| home.join(r)),
+        None => Some(std::path::PathBuf::from(v)).filter(|p| p.is_absolute()),
+    }
+}
+
+/// Where a file named `name` is saved: where the user says if they want to be asked each time
+/// (""; they said nowhere), else pictures in Pictures/Zeux and the rest in Downloads, never
+/// over a file that's there.
+pub fn save_to(ui: &AppWindow, name: &str, picture: bool) -> String {
+    if st(ui).get_ask_where() || std::env::var_os("ZEUX_TEST_FILES").is_some() {
+        return backend::pick_file(true, name);
+    }
+    let dir = if picture { user_folder("PICTURES", "Pictures").map(|d| d.join("Zeux")) } else { user_folder("DOWNLOAD", "Downloads") };
+    // (no such folder to be had: ask)
+    let Some(dir) = dir.filter(|d| std::fs::create_dir_all(d).is_ok()) else { return backend::pick_file(true, name) };
+    free_name(&dir, name).to_string_lossy().into_owned()
+}
+
+/// `name` in `dir`, or "name (2).ext" and so on when that's taken.
+fn free_name(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let (stem, ext) = match name.rfind('.').filter(|&i| i > 0) {
+        Some(i) => name.split_at(i),
+        None => (name, ""),
+    };
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    (2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
 fn rgba(img: &Image) -> Option<(u32, u32, Vec<u8>)> {
@@ -1515,10 +1558,11 @@ fn save_image(ui: &AppWindow) {
         toast(ui, "This image can't be saved yet");
         return;
     };
-    let Some(dir) = pictures_dir() else { return };
-    let _ = std::fs::create_dir_all(&dir);
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let path = dir.join(format!("zeux-{secs}.png"));
+    let path = save_to(ui, &format!("zeux-{secs}.png"), true);
+    if path.is_empty() {
+        return;
+    }
     let res = (|| -> Result<(), Box<dyn std::error::Error>> {
         let f = std::io::BufWriter::new(std::fs::File::create(&path)?);
         let mut enc = png::Encoder::new(f, w, h);
@@ -1528,7 +1572,7 @@ fn save_image(ui: &AppWindow) {
         Ok(())
     })();
     match res {
-        Ok(()) => toast(ui, &format!("Saved to {}", path.display())),
+        Ok(()) => toast(ui, &format!("Saved to {path}")),
         Err(e) => toast(ui, &format!("Couldn't save: {e}")),
     }
 }
@@ -2195,6 +2239,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.clock_12 = s.get_clock_12();
     p.ctrl_enter_sends = s.get_ctrl_enter_sends();
     p.show_joins = s.get_show_joins();
+    p.ask_where = s.get_ask_where();
     p.scroll_speed = s.get_scroll_speed();
     p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
@@ -2446,6 +2491,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_ctrl_enter_sends(p.ctrl_enter_sends);
         s.set_show_joins(p.show_joins);
         zeux_core::time::set_twelve(p.clock_12);
+        s.set_ask_where(p.ask_where);
         s.set_scroll_speed(p.scroll_speed);
         s.set_scroll_time(p.scroll_ms as f32);
         s.set_scroll_curve(p.scroll_curve.clone().into());
@@ -3275,5 +3321,28 @@ mod pane_tests {
         assert_eq!(best_match(&COLS, (2280.0, 2320.0)), Some(2));
         // over none: the nearest
         assert_eq!(best_match(&COLS[..3], (2400.0, 2440.0)), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn where_files_are_saved() {
+        let t = "# made by xdg\nXDG_DOWNLOAD_DIR=\"$HOME/dl\"\nXDG_PICTURES_DIR=\"/mnt/pics\"\nXDG_MUSIC_DIR=\"$HOME/\"\n";
+        let f = |k| folder_in(t, k, Path::new("/home/x"));
+        assert_eq!(f("XDG_DOWNLOAD_DIR").unwrap(), Path::new("/home/x/dl"));
+        assert_eq!(f("XDG_PICTURES_DIR").unwrap(), Path::new("/mnt/pics"));
+        assert_eq!((f("XDG_MUSIC_DIR"), f("XDG_VIDEOS_DIR")), (None, None));
+
+        let d = std::env::temp_dir().join(format!("zeux-save-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(free_name(&d, "a.tar"), d.join("a.tar"));
+        std::fs::write(d.join("a.tar"), "").unwrap();
+        std::fs::write(d.join("a (2).tar"), "").unwrap();
+        assert_eq!(free_name(&d, "a.tar"), d.join("a (3).tar"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
