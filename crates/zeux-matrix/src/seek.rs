@@ -355,7 +355,9 @@ mod tests {
         // an address nobody was given
         let item = Item::new(&dir.join("b"), &dir.join("b.part"), 1, key, iv, (String::new(), String::new()));
         let url = serve(item).await.unwrap();
-        assert_eq!(get(&url.replace("/b", "0/b"), "bytes=0-").await.0, 404);
+        // (its end only: the secret may start with a b too, right after the port)
+        let wrong = format!("{}0/b", url.strip_suffix("/b").unwrap());
+        assert_eq!(get(&wrong, "bytes=0-").await.0, 404);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
