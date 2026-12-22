@@ -10927,6 +10927,7 @@ dependencies = [
  "fontique",
  "i-slint-common",
  "i-slint-core",
+ "libc",
  "libloading",
  "miniz_oxide 0.9.1",
  "notify-rust",

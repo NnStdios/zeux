@@ -3011,7 +3011,10 @@ pub fn wire(win: &AppWindow) {
         crate::overlay::settings_changed(&ui());
         save_soon(&ui());
     });
-    s.on_draft_edited(|| with_app(|app, ui| crate::backend::typing(app, ui)));
+    s.on_draft_edited(|| {
+        with_app(|app, ui| crate::backend::typing(app, ui));
+        crate::store_drafts_soon();
+    });
     s.on_zoom_press(|dir| crate::zoom::press(&ui(), dir));
     s.on_zoom_pick(|p| {
         let ui = ui();

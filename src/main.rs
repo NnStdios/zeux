@@ -12,13 +12,17 @@ mod launch;
 #[cfg(windows)]
 #[path = "splash.rs"]
 mod splash;
+#[cfg(windows)]
+#[path = "watch.rs"]
+mod watch;
 
 #[cfg(not(windows))]
 fn main() {
     if zeux_ui::platform() {
         return;
     }
-    zeux_ui::run(zeux_ui::Launch::none());
+    // (only the half that is the app gets past this; before any thread is started)
+    zeux_ui::run(zeux_ui::watched());
 }
 
 #[cfg(windows)]
@@ -47,6 +51,15 @@ fn main() {
         std::process::exit(1);
     }
 
+    // The watcher, which opens Zeux again after a crash: no window of its own.
+    let gave_up = |c: &watch::Crashed| {
+        let text = wide(&format!("Zeux keeps crashing, so it stays closed for now. The last time it was {}.\n\nMore is in %LOCALAPPDATA%\\Zeux\\logs\\crash.log.", c.why()));
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Zeux").as_ptr(), MB_ICONERROR) };
+    };
+    if watch::watch(gave_up) {
+        return;
+    }
+
     let look = splash::start();
     if std::env::var_os("ZEUX_SPLASH_ONLY").is_some() {
         // Design review of the loading screen: keep it up, never load the UI.
@@ -61,6 +74,8 @@ fn main() {
         splash::shown_us()
     }
     let mut launch = Launch::none();
+    let crashed = watch::from_args();
+    (launch.crashes, launch.crash_code) = (crashed.times, crashed.code);
     if let Some(l) = look {
         launch.has_placement = true;
         (launch.x, launch.y, launch.w, launch.h, launch.maximized) = (l.x, l.y, l.w, l.h, l.maximized);

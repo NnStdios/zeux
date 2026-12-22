@@ -69,12 +69,15 @@ emojis = "0.9"
 # -dev packages to build (cross-compiles from Windows with cargo-zigbuild) and runs anywhere.
 [target.'cfg(target_os = "linux")'.dependencies]
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+# The watcher that opens Zeux again after a crash (src/watch.rs); already in the tree.
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_Storage_Xps",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",

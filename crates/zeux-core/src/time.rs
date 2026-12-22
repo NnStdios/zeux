@@ -79,6 +79,11 @@ pub fn minute_of_day() -> u32 {
     t.hour() * 60 + t.minute()
 }
 
+/// "2026-12-22 14:05:09", for a log.
+pub fn stamp(ts_ms: u64) -> String {
+    local(ts_ms).map(|t| t.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default()
+}
+
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }

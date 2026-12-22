@@ -23,6 +23,9 @@ pub struct Launch {
     pub close_splash: Option<extern "C" fn()>,
     /// When the loading screen appeared, in µs since process creation (0: not shown, or not yet).
     pub splash_shown_us: Option<extern "C" fn() -> u64>,
+    /// `watch::Crashed`: this start is one after a crash.
+    pub crashes: u32,
+    pub crash_code: u32,
 }
 
 impl Launch {
@@ -38,6 +41,8 @@ impl Launch {
             translucent: false,
             close_splash: None,
             splash_shown_us: None,
+            crashes: 0,
+            crash_code: 0,
         }
     }
 }

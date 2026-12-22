@@ -1917,6 +1917,24 @@ fn from_off(e: &Event) -> bool {
 }
 
 fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
+    BY_ACCOUNTS.set(true);
+    apply_events(app, ui, events);
+    BY_ACCOUNTS.set(false);
+}
+
+thread_local! {
+    /// What changes now is an account's doing, not yours.
+    static BY_ACCOUNTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Another chat is open. If that was you, the one from before a crash isn't wanted any more.
+pub fn chat_opened() {
+    if !BY_ACCOUNTS.get() {
+        crate::back::elsewhere();
+    }
+}
+
+fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
     let mut rebuild_needed = false;
     for e in events {
         if from_off(&e) {
@@ -2325,6 +2343,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
         rebuild(app, ui);
         show_invites(app, ui);
         open_pending(app, ui);
+        crate::back::reopen(app, ui);
     }
 }
 
@@ -2524,13 +2543,19 @@ pub fn join_room(app: &App, ui: &AppWindow, id: &str, sure: bool) {
 /// Opens the chat the user started, if the sidebar has it by now.
 fn open_pending(app: &mut App, ui: &AppWindow) {
     let Some(key) = with_net(|n| n.pending_open.clone()).flatten() else { return };
-    if !is_real(app) {
-        return;
-    }
-    if let Some(i) = with_net(|n| n.dm_keys.iter().position(|k| *k == key)).flatten() {
+    if open_place(app, ui, &key) {
         with_net(|n| n.pending_open = None);
+    }
+}
+
+/// Opens this chat (account, room), if the sidebar has it.
+pub fn open_place(app: &mut App, ui: &AppWindow, key: &(String, String)) -> bool {
+    if !is_real(app) {
+        return false;
+    }
+    if let Some(i) = with_net(|n| n.dm_keys.iter().position(|k| k == key)).flatten() {
         crate::open_dm(app, ui, i);
-        return;
+        return true;
     }
     for (wi, w) in app.profiles[0].workspaces.iter().enumerate() {
         for (si, sd) in w.servers.iter().enumerate() {
@@ -2538,17 +2563,17 @@ fn open_pending(app: &mut App, ui: &AppWindow) {
                 continue;
             }
             if let Some(ci) = sd.channels.iter().position(|c| c.id == key.1) {
-                with_net(|n| n.pending_open = None);
                 let s = st(ui);
                 app.ws = wi;
                 s.set_active_workspace(wi as i32);
                 s.set_active_kind(w.kind.into());
                 app.last_rooms.set(&sd.server.id, crate::room_id(&sd.channels[ci]), sd.server.protocol != "mumble");
                 select_server(app, ui, si);
-                return;
+                return true;
             }
         }
     }
+    false
 }
 
 /// The open server of the real profile ("account SEP server").
@@ -5033,6 +5058,11 @@ fn on_screen(app: &App, ui: &AppWindow) -> Option<(String, String)> {
     if chat { open_key(app) } else { None }
 }
 
+/// The same, but the room a thread on screen is in.
+pub fn room_on_screen(app: &App, ui: &AppWindow) -> Option<(String, String)> {
+    on_screen(app, ui).and_then(|_| room_key(app))
+}
+
 /// The chat in front of you, the demo's too (no account there, and any name that tells them apart).
 pub fn chat_on_screen(app: &App, ui: &AppWindow) -> Option<(String, String)> {
     if is_real(app) {
@@ -6377,8 +6407,44 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
         s.set_toast_tick(s.get_toast_tick() + 1);
         return true;
     }
-    let Some(account) = sd.server.id.split(SEP).next().map(str::to_string) else { return true };
-    let Some(ch) = sd.channels.get(real).map(|c| c.id.clone()) else { return true };
+    if sd.channels.get(real).is_none() {
+        return true;
+    }
+    crate::back::other_call();
+    join_at(app, ui, app.ws, app.server, real);
+    if c.voice_in_every_channel {
+        select_channel(app, ui, real); // every channel is voice and text
+    } else {
+        refresh_channel_rows(app);
+    }
+    true
+}
+
+/// The call you're in: (server, room), the server's id with its account's in it.
+pub fn call_place() -> Option<(String, String)> {
+    with_net(|n| n.voice.as_ref().and_then(|_| Some((n.voice_server.clone()?, n.voice_room.clone()?)))).flatten()
+}
+
+/// Back into the call you were in, if its channel is there; what's on screen stays.
+pub fn rejoin(app: &mut App, ui: &AppWindow, (server, room): &(String, String)) -> bool {
+    if !is_real(app) {
+        return false;
+    }
+    let at = app.profiles[0].workspaces.iter().enumerate().find_map(|(ws, w)| {
+        let sv = w.servers.iter().position(|s| s.server.id.as_str() == server)?;
+        Some((ws, sv, w.servers[sv].channels.iter().position(|c| c.id == *room)?))
+    });
+    let Some((ws, sv, real)) = at else { return false };
+    join_at(app, ui, ws, sv, real);
+    refresh_channel_rows(app);
+    true
+}
+
+/// Joins the voice of a channel there is.
+fn join_at(app: &App, ui: &AppWindow, ws: usize, server: usize, real: usize) {
+    let sd = &app.profiles[0].workspaces[ws].servers[server];
+    let account = sd.server.id.split(SEP).next().unwrap_or_default().to_string();
+    let ch = sd.channels[real].id.clone();
     let (channel_name, server_name) = (sd.channels[real].name.clone(), sd.server.name.clone());
     account_cmd(&account, AccountCommand::Join { channel: ch.clone() });
     // in the channel is in its voice: turn it on (and off on another account)
@@ -6399,12 +6465,6 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     s.set_voice_channel(channel_name.into());
     s.set_voice_server(server_name);
     s.set_voice_protocol(sd.server.protocol.clone());
-    if c.voice_in_every_channel {
-        select_channel(app, ui, real); // every channel is voice and text
-    } else {
-        refresh_channel_rows(app);
-    }
-    true
 }
 
 /// The account's call starts, muted or not as you are now.
@@ -6444,6 +6504,7 @@ pub fn voice_config(ui: &AppWindow) -> core::VoiceConfig {
 
 /// The voice card's Leave: back to text only. False when no real voice is on.
 pub fn leave_voice(ui: &AppWindow) -> bool {
+    crate::back::other_call();
     let Some(acc) = with_net(|n| n.voice.take()).flatten() else { return false };
     with_net(|n| n.voice_server = None);
     account_cmd(&acc, AccountCommand::Voice { on: false });
@@ -7325,6 +7386,15 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
                 crate::open_dm(app, ui, i);
             }
         }
+        // into the voice of a channel of the open server
+        "join" => {
+            let q = v.to_lowercase();
+            let sd = app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server));
+            if let Some(i) = sd.and_then(|sd| sd.channels.iter().position(|c| c.kind == "voice" && c.name.to_lowercase().contains(&q))) {
+                join(app, ui, i);
+            }
+        }
+        "mute" => crate::menus::toggle_mute(app, ui),
         "account" => account_open(app, ui, v.parse().unwrap_or(0)),
         // a made-up invite on the first account: "dm:Name" or "room:Name"
         "fake-invite" => {

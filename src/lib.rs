@@ -7,6 +7,7 @@ mod backdrop;
 mod backend;
 mod browser;
 mod caret;
+mod back;
 mod commands;
 mod drafts;
 mod easing;
@@ -55,6 +56,7 @@ mod vim;
 mod vimre;
 mod voicemsg;
 mod visual;
+mod watch;
 mod wheel;
 
 pub use launch::Launch;
@@ -135,6 +137,7 @@ fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
         let r = f(app, &ui);
         backend::screen_changed(app, &ui);
         voicemsg::moved(app, &ui);
+        back::note(app, &ui);
         r
     })
 }
@@ -974,6 +977,7 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     if app.chat_key.as_deref() == Some(key.as_str()) {
         return;
     }
+    backend::chat_opened();
     // the box as it is left: vim's mode, the caret, a selection (none in a message being
     // edited: the draft behind it comes back in insert mode, the caret after it)
     let s = st(ui);
@@ -1067,6 +1071,23 @@ fn current_draft(app: &App, ui: &AppWindow) -> drafts::Draft {
 /// The message being replied to, unless its banner was closed.
 fn live_reply(app: &App, ui: &AppWindow) -> Option<(String, String)> {
     app.reply.clone().filter(|_| !st(ui).get_reply_to().is_empty())
+}
+
+/// Something was typed: it's on disk in a moment, however long the typing goes on.
+fn store_drafts_soon() {
+    thread_local!(static SOON: Timer = Timer::default());
+    SOON.with(|t| {
+        if !t.running() {
+            t.start(TimerMode::SingleShot, Duration::from_millis(300), || {
+                let ui = self::ui();
+                APP.with(|a| {
+                    if let Some(app) = a.try_borrow_mut().ok().as_mut().and_then(|a| a.as_mut()) {
+                        store_drafts(app, &ui);
+                    }
+                });
+            });
+        }
+    });
 }
 
 /// Writes drafts.toml if a draft changed since it was last written.
@@ -1404,8 +1425,18 @@ pub fn platform() -> bool {
     platforms::serve()
 }
 
+/// Splits off the watcher that opens Zeux again after a crash (Linux; `watch::start`), and says
+/// how this one is to start.
+#[cfg(not(windows))]
+pub fn watched() -> Launch {
+    let c = watch::start(back::gave_up);
+    Launch { crashes: c.times, crash_code: c.code, ..Launch::none() }
+}
+
 /// Runs the app until its window closes.
 pub fn run(launch: Launch) {
+    back::log_panics();
+    let crashed = watch::Crashed { times: launch.crashes, code: launch.crash_code };
     fonts::install();
     let t0 = Instant::now();
     let t_entry = splash::process_age_ms();
@@ -1435,7 +1466,15 @@ pub fn run(launch: Launch) {
         })
         .select();
 
-    let ui = AppWindow::new().expect("create window");
+    let ui = match AppWindow::new() {
+        Ok(ui) => ui,
+        // (nowhere to open it, or the session just ended: nothing to try again)
+        Err(e) => {
+            back::log(&format!("The window can't be made: {e}"));
+            eprintln!("zeux: the window can't be made: {e}");
+            std::process::exit(1);
+        }
+    };
     plugins::start(&prefs.platforms_off);
     backend::show_platforms(&ui);
     plugins::show(&ui);
@@ -1554,10 +1593,12 @@ pub fn run(launch: Launch) {
         backend::start(app);
         features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);
         apply_profile(app, ui);
+        back::start(ui, &crashed);
     });
     wire_callbacks(&ui);
     features::wire(&ui);
-    // drafts reach the disk a moment after typing stops, so a crash loses little
+    // drafts reach the disk while they're typed (`store_drafts_soon`), so a crash loses little;
+    // this is for what else changes one (a reply picked)
     with_app(|app, _| {
         app.drafts_timer.start(TimerMode::Repeated, Duration::from_secs(2), || {
             APP.with(|a| {
@@ -1825,6 +1866,7 @@ pub fn run(launch: Launch) {
             }
             if matches!(ev, WindowEvent::RedrawRequested) {
                 done.set(true);
+                watch::window_up(&crashed);
                 let (weak, rn, bench) = (weak.clone(), renderer_name.clone(), bench.clone());
                 Timer::single_shot(Duration::ZERO, move || {
                     let ms = since_start();
@@ -1884,6 +1926,7 @@ pub fn run(launch: Launch) {
         if let Some(ui) = weak.upgrade() {
             save_look(&ui);
         }
+        closing();
         overlay::close();
         slint::CloseRequestResponse::HideWindow
     });
@@ -1902,14 +1945,21 @@ pub fn run(launch: Launch) {
         apply_start_view(&view);
     }
     if let Ok(file) = std::env::var("ZEUX_MEMTEST") {
-        memtest(file);
+        memtest(file, crashed.times > 0);
     }
 
     ui.run().expect("event loop");
+    closing();
     voicemsg::quit();
     mictest::quit();
     // the network thread ends before the process does
     backend::shutdown();
+}
+
+/// Zeux is closed on purpose: it's not opened again, and opens at its start the next time.
+fn closing() {
+    watch::closing();
+    back::forget();
 }
 
 /// Remembers where the window is and the theme colors, for the next loading screen.
@@ -1977,13 +2027,14 @@ fn memory_mb() -> Option<(f64, f64, f64)> {
 /// ZEUX_MEMTEST=<file>: a scripted walk through the app (workspaces, chats, DMs, Settings and
 /// its pages), writing the memory after each step to the file, then quits. For comparing
 /// builds and renderers (`step<TAB>Task Manager MB<TAB>committed MB<TAB>working set MB`).
-fn memtest(file: String) {
+fn memtest(file: String, again: bool) {
     let mut steps: Vec<(String, Box<dyn Fn(&mut App, &AppWindow)>)> = Vec::new();
     let mut add = |name: &str, f: Box<dyn Fn(&mut App, &AppWindow)>| steps.push((name.to_string(), f));
     add("start", Box::new(|_, _| {}));
     add("idle 5s", Box::new(|_, _| {}));
     // ZEUX_MEMSTEPS: your own walk instead ("ws:1,chat:0,settings:1,close,idle,view:emoji")
-    if let Ok(list) = std::env::var("ZEUX_MEMSTEPS") {
+    // (ZEUX_MEMSTEPS_AGAIN: the one after a crash; else it would crash the same way)
+    if let Ok(list) = std::env::var(if again { "ZEUX_MEMSTEPS_AGAIN" } else { "ZEUX_MEMSTEPS" }) {
         // `;` between steps when a step has a comma in it (click:x,y)
         let sep = if list.contains(';') { ';' } else { ',' };
         for t in list.split(sep).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
@@ -2037,6 +2088,8 @@ fn memtest(file: String) {
                         notify::watched(ui, "test", vec![m]);
                     }
                 }
+                // a crash, for src/watch.rs
+                "panic" => panic!("{v}"),
                 "view" => {
                     let v = v.clone();
                     slint::Timer::single_shot(Duration::ZERO, move || apply_start_view(&v));
@@ -3550,6 +3603,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_window_close(|| {
         save_look(&ui());
+        closing();
         let _ = slint::quit_event_loop();
     });
     s.on_window_resize(|dir| {
