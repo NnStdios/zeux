@@ -2323,6 +2323,7 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             }
             Event::Talking { account, users, me } => {
                 with_net(|n| n.talking.insert(account.clone(), (users.into_iter().collect(), me)));
+                show_talking(ui);
                 talking_in(app, &account);
             }
             Event::Voice { account, status } => voice_in(ui, &account, status),
@@ -6618,6 +6619,11 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
     }
     s.set_voice_waiting(status.waiting);
     s.set_ping(status.ping_ms as i32);
+}
+
+/// The ring on your own picture.
+fn show_talking(ui: &AppWindow) {
+    st(ui).set_me_talking(with_net(|n| n.voice.as_ref().and_then(|a| n.talking.get(a)).is_some_and(|t| t.1)).unwrap_or(false));
 }
 
 /// Who talks changed on an account: light up their rows without rebuilding everything.

@@ -57,6 +57,7 @@ export component CallOverlay inherits Window {
         background: #0c0e12.with-alpha(root.strength);
         border-width: 2px * root.zoom;
         border-color: p.talking && !p.muted ? root.talk : transparent;
+        animate border-color { duration: 120ms; }
         row := HorizontalLayout {
             padding-left: pad;
             padding-right: 12px * root.zoom;

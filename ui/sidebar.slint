@@ -37,6 +37,7 @@ component VoiceUserRow inherits Rectangle {
             vertical-alignment: center;
             font-size: Theme.fs-sm;
             color: u.talking ? Theme.text : Theme.text-muted;
+            animate color { duration: 120ms; }
             font-weight: u.is-me ? 650 : 500;
             overflow: elide;
         }
@@ -454,7 +455,17 @@ export component UserPanel inherits Rectangle {
                 url: AppState.me-avatar;
                 status: AppState.me-status;
                 ring: Theme.popup;
-                opacity: mea.pressed ? 0.75 : 1;
+                talking: AppState.in-voice && AppState.me-talking;
+            }
+            // under the pointer it's dimmed, as a picture that is a button
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 17px;
+                background: #000000;
+                opacity: mea.pressed ? 0.5 : mea.has-hover ? 0.3 : 0;
+                animate opacity { duration: Theme.anim; easing: Motion.ease; }
             }
             mea := TouchArea {
                 mouse-cursor: pointer;

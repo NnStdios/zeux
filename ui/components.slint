@@ -462,12 +462,19 @@ export component Avatar inherits Rectangle {
     width: size;
     height: size;
 
-    if talking: Rectangle {
-        width: size + 6px; height: size + 6px;
-        border-radius: square ? Theme.r-md + 3px : (size + 6px) / 2;
+    // they talk: a ring, for as long as there is sound
+    property <float> ringing: root.talking ? 1 : 0;
+    animate ringing { duration: Theme.animations ? 120ms : 0ms; easing: ease-out; }
+    if root.ringing > 0: Rectangle {
+        // (it closes in on the picture as it shows)
+        property <length> out: 6px + 4px * (1 - root.ringing);
+        x: -self.out / 2;
+        y: -self.out / 2;
+        width: size + self.out; height: size + self.out;
+        border-radius: square ? Theme.r-md + self.out / 2 : self.width / 2;
         border-width: 2px;
         border-color: Theme.success;
-        opacity: 0.65 + 0.35 * sin(Theme.clock / 900ms * 360deg);
+        opacity: root.ringing;
     }
     // a picture is the whole avatar: a see-through one shows nothing behind it
     Rectangle {
