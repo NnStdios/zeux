@@ -1814,6 +1814,8 @@ export global AppState {
     in-out property <bool> e2ee-identity;
     // what the dialog asks for ("recover", "export-keys", "sign-out"…) and its text field
     callback account-action(string, string);
+    // how many of your accounts take a picture (Matrix, Mumble)
+    in property <int> picture-accounts;
     // The open chat's account can't read encrypted history yet (this session isn't verified).
     in-out property <bool> chat-unverified;
     // The open chat's account doesn't load or send anything: "" | "off" (you turned it off) |

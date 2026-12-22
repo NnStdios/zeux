@@ -3168,6 +3168,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         }
     }
     s.set_has_matrix(with_net(|n| n.accounts.iter().any(|a| a.protocol == "matrix")).unwrap_or(false));
+    s.set_picture_accounts(with_net(|n| n.accounts.iter().filter(|a| matches!(a.protocol, "matrix" | "mumble")).count()).unwrap_or(0) as i32);
     app.accounts.set_vec(account_rows(app));
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open
@@ -6205,6 +6206,12 @@ pub fn account_action(action: &str, text: &str) {
             }
         }
         "no-picture" => account_cmd(&id, AccountCommand::Profile(core::ProfileChange::Picture(None))),
+        "picture-all" => {
+            let path = pick_file(false, "");
+            if !path.is_empty() {
+                picture_everywhere(&ui, path);
+            }
+        }
         "sign-out" => {
             s.set_show_account(false);
             account_cmd(&id, AccountCommand::Logout);
@@ -6214,10 +6221,40 @@ pub fn account_action(action: &str, text: &str) {
     }
 }
 
+/// One picture for every account that takes one, after saying what each gets.
+pub fn picture_everywhere(ui: &AppWindow, path: String) {
+    let accounts = with_net(|n| n.accounts.clone()).unwrap_or_default();
+    // (Matrix only takes it while it's connected; a Mumble identity keeps it for its servers)
+    let (to, not): (Vec<_>, Vec<_>) = accounts.into_iter().filter(|a| matches!(a.protocol, "matrix" | "mumble")).partition(|a| a.protocol == "mumble" || a.status == core::Status::Connected);
+    if to.is_empty() {
+        return toast(ui, "None of your accounts is connected");
+    }
+    let mut body: Vec<String> = to
+        .iter()
+        .map(|a| match a.protocol {
+            "mumble" => format!("{} (Mumble): a small still, on every server of this identity", a.handle),
+            _ => format!("{}: up to 1024 px, moving if the file is", a.handle),
+        })
+        .collect();
+    body.extend(not.iter().map(|a| format!("{}: not now, it isn't connected", a.handle)));
+    let name = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    body.insert(0, name);
+    let body = body.join("\n");
+    let a = crate::features::Ask { title: "Your picture everywhere?", body: &body, action: "Use it", confirm: true, ..Default::default() };
+    crate::features::ask(ui, a, move |_, ui, _| {
+        for a in &to {
+            account_cmd(&a.id, AccountCommand::Profile(core::ProfileChange::Picture(Some(path.clone()))));
+        }
+        toast(ui, "Sending the picture…");
+    });
+}
+
 /// Scripted test steps (ZEUX_MEMSTEPS) for the real accounts.
 pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
     let s = st(ui);
     match k {
+        // a file as the picture of every account
+        "picture-all" => picture_everywhere(ui, v.to_string()),
         // open a server of the rail by (part of) its name
         "server" => {
             let pos = app.x.rail.iter().position(|&(w, sv)| w != features::FOLDER && app.prof().workspaces[w].servers[sv].server.name.to_lowercase().contains(&v.to_lowercase()));

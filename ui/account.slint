@@ -186,20 +186,20 @@ export component AccountDialog inherits Glass {
         }
 
         // ---------------- Matrix: how others see you ----------------
-        if a.protocol == "matrix" && a.status == "connected" && step == "idle": HorizontalLayout {
+        if a.protocol == "matrix" && a.status == "connected" && step == "idle": VerticalLayout {
             spacing: 8px;
             Field {
-                horizontal-stretch: 1;
                 label: "YOUR NAME";
                 placeholder: a.handle;
                 value: a.name;
                 save(t) => { AppState.account-action("name", t); }
             }
             VerticalLayout {
-                alignment: end;
                 HorizontalLayout {
                     spacing: 8px;
+                    alignment: start;
                     Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
+                    if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
                     if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
                 }
             }
@@ -390,10 +390,12 @@ export component AccountDialog inherits Glass {
         if a.protocol == "mumble": VerticalLayout {
             spacing: 10px;
             Label { text: "YOUR PICTURE"; }
+            Line { text: "The others see it on every server of this identity, when the server allows pictures."; }
             HorizontalLayout {
                 spacing: 8px;
-                Line { text: "The others see it on every server of this identity, when the server allows pictures."; horizontal-stretch: 1; vertical-alignment: center; }
+                alignment: start;
                 Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
+                if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
                 if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
             }
             Label { text: "SERVERS"; }
