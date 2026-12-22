@@ -591,7 +591,7 @@ export component IconButton inherits Rectangle {
         border-radius: root.border-radius + 3px;
         border-width: 2px;
         border-color: Theme.accent;
-        SelectFlash { on: true; border-radius: parent.border-radius; }
+        SelectFlash { on: !AppState.by-pointer; border-radius: parent.border-radius; }
     }
     Image {
         source: root.icon;

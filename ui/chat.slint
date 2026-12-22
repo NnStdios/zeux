@@ -3156,6 +3156,9 @@ export component ChatPanel inherits Rectangle {
                 return accept;
             }
             Rectangle {
+                // a click on it is the bar's (it is selected), not also the message box's
+                // (which takes those on the chat's empty space)
+                TouchArea { }
                 HorizontalLayout {
                     padding-left: 18px;
                     padding-right: 12px;
@@ -3288,7 +3291,8 @@ export component ChatPanel inherits Rectangle {
                             border-radius: Theme.r-sm + 6px;
                             border-width: 2px;
                             border-color: Theme.accent;
-                            SelectFlash { on: true; border-radius: parent.border-radius; }
+                            // (not for a click elsewhere on the bar)
+                            SelectFlash { on: !AppState.by-pointer; border-radius: parent.border-radius; }
                         }
                         // Enter: to the next match, and back to the chat (n / N for more); with
                         // nothing in what's loaded, the whole chat
