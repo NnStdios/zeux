@@ -3536,6 +3536,9 @@ export component ChatPanel inherits Rectangle {
                             wheel(d) => { return root.wheel(d); }
                             picked => {
                                 AppState.cursor-msg = i;
+                                // (a click beside its text: out of the text, as one in it is.
+                                // The timeline has the keyboard then already, nothing else says)
+                                AppState.vis-msg = -1;
                                 timeline.focus();
                             }
                             text-pressed => {
