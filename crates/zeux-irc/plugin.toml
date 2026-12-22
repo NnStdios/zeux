@@ -1,5 +1,6 @@
-# IRC for Zeux. Copy this file, icon.svg and the built program (zeux-irc, zeux-irc.exe) to
-# plugins/irc/ in Zeux's folder.
+# IRC for Zeux. It comes with Zeux: this file is part of it, and the program (zeux-irc,
+# zeux-irc.exe) is built with it and found beside it. One in plugins/irc/ in Zeux's folder (this
+# file, icon.svg and the program) is used instead of it.
 protocol = "irc"
 name = "IRC"
 version = "0.1.0"

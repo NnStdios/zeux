@@ -1,5 +1,6 @@
-# Stoat for Zeux. Copy this file, icon.svg and the built program (zeux-stoat, zeux-stoat.exe) to
-# plugins/stoat/ in Zeux's folder.
+# Stoat for Zeux. It comes with Zeux: this file is part of it, and the program (zeux-stoat,
+# zeux-stoat.exe) is built with it and found beside it. One in plugins/stoat/ in Zeux's folder (this
+# file, icon.svg and the program) is used instead of it.
 protocol = "stoat"
 name = "Stoat"
 version = "0.1.0"

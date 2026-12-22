@@ -14,10 +14,10 @@ jobs:
           - os: windows-latest
             artifact: zeux-windows-x64
             # zeux.exe is the small launcher, the UI is in zeux_ui.dll (see src/splash.rs)
-            bin: zeux.exe zeux_ui.dll
+            bin: zeux.exe zeux_ui.dll zeux-irc.exe zeux-stoat.exe
           - os: ubuntu-24.04
             artifact: zeux-linux-x64
-            bin: zeux
+            bin: zeux zeux-irc zeux-stoat
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

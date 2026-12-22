@@ -1,4 +1,4 @@
-"""Packs the Linux build: zeux-linux/{zeux (mode 755), themes/, fonts/, README.txt} into a .tar.gz.
+"""Packs the Linux build: zeux-linux/{zeux and its plugins (mode 755), themes/, fonts/, README.txt} into a .tar.gz.
 fonts/ is the bundled font (fonts/bundled, from scripts/build-font.*), left out if it wasn't built."""
 import io, os, sys, tarfile, time
 
@@ -32,6 +32,9 @@ with tarfile.open(out, "w:gz") as tar:
     d.type, d.mode, d.mtime = tarfile.DIRTYPE, 0o755, int(time.time())
     tar.addfile(d)
     add(tar, "zeux-linux/zeux", path=binary, mode=0o755)
+    # the plugins that come with it, beside it
+    for plugin in ("zeux-irc", "zeux-stoat"):
+        add(tar, "zeux-linux/" + plugin, path=os.path.join(os.path.dirname(binary), plugin), mode=0o755)
     add(tar, "zeux-linux/README.txt", data=README.encode())
     for root, _, files in os.walk(themes):
         for f in sorted(files):

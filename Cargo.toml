@@ -2,6 +2,7 @@
 name = "zeux"
 version = "0.1.0"
 edition = "2024"
+default-run = "zeux"
 description = "Zeux: brz, nativni multi-protokol chat klijent (Matrix, Mumble, Discord). UI prototip."
 license = "MIT OR Apache-2.0"
 
@@ -10,6 +11,9 @@ license = "MIT OR Apache-2.0"
 # launcher links it statically, so there it is still a single binary.
 [workspace]
 members = ["crates/*"]
+# built by a plain `cargo build`: Zeux, and the plugins that come with it (BUNDLED in
+# src/backend.rs), whose programs it finds beside its own
+default-members = [".", "crates/zeux-irc", "crates/zeux-stoat"]
 
 [lib]
 name = "zeux_ui"

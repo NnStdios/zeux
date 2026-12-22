@@ -62,9 +62,12 @@ pub struct Manifest {
     /// The ways to sign in. None: there is nothing to fill in.
     #[serde(default)]
     pub login: Vec<LoginMethod>,
-    /// The folder it was found in.
+    /// The folder it was found in; Zeux's own program's, for one that comes with Zeux.
     #[serde(skip)]
     pub dir: PathBuf,
+    /// The icon itself, for one that comes with Zeux.
+    #[serde(skip)]
+    pub icon_svg: &'static str,
 }
 
 /// A way to sign in, as the add-account dialog shows it. What was filled in comes back as
@@ -212,6 +215,25 @@ pub fn plugins_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("plugins")
 }
 
+/// A plugin that comes with Zeux: its manifest and icon are in Zeux itself, its program is
+/// built with Zeux's own and lies beside it.
+pub struct Bundled {
+    pub manifest: &'static str,
+    pub icon: &'static str,
+}
+
+/// Those of them whose program is there (`beside`: the folder Zeux's own is in). `found`: the
+/// ones in Zeux's folder, which come first.
+pub fn bundled(all: &[Bundled], beside: &Path, found: &[Manifest]) -> Vec<Manifest> {
+    all.iter()
+        .filter_map(|b| {
+            let mut m = Manifest::parse(b.manifest, beside).map_err(|e| eprintln!("zeux: a plugin of Zeux's own: {e}")).ok()?;
+            m.icon_svg = b.icon;
+            (m.program_path().is_file() && !found.iter().any(|f| f.protocol == m.protocol)).then_some(m)
+        })
+        .collect()
+}
+
 /// The plugins in Zeux's folder, by folder name, and those that can't be used, with why. Of
 /// two with one protocol the first is taken.
 pub fn find(data_dir: &Path) -> (Vec<Manifest>, Vec<(PathBuf, String)>) {
@@ -312,6 +334,13 @@ fields = [
         let exe = plugins_dir(&data).join("a").join(format!("zeux-irc{}", std::env::consts::EXE_SUFFIX));
         std::fs::write(&exe, "").unwrap();
         let (found, bad) = find(&data);
+        // one that comes with Zeux: there when its program is, unless there's one like it
+        let ours = [Bundled { manifest: IRC, icon: "<svg/>" }];
+        let beside = plugins_dir(&data).join("a");
+        assert!(bundled(&ours, &data, &[]).is_empty());
+        assert!(bundled(&ours, &beside, &found).is_empty());
+        let b = bundled(&ours, &beside, &[]);
+        assert_eq!((b.len(), b[0].icon_svg, b[0].plugin(&data).program), (1, "<svg/>", exe.clone()));
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].plugin(&data).program, exe);
         assert_eq!(bad.len(), 2, "{bad:?}");

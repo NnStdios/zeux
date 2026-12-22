@@ -1728,12 +1728,21 @@ fn connectors() -> Vec<Box<dyn core::Connector>> {
     all
 }
 
-/// The protocol plugins in Zeux's folder (`plugins/`), as they were when it started, and those
-/// that can't be used, with why.
+/// The plugins that come with Zeux (`default-members` in Cargo.toml: built with it).
+const BUNDLED: [core::manifest::Bundled; 2] = [
+    core::manifest::Bundled { manifest: include_str!("../crates/zeux-irc/plugin.toml"), icon: include_str!("../crates/zeux-irc/icon.svg") },
+    core::manifest::Bundled { manifest: include_str!("../crates/zeux-stoat/plugin.toml"), icon: include_str!("../crates/zeux-stoat/icon.svg") },
+];
+
+/// The protocol plugins in Zeux's folder (`plugins/`) and those that come with it, as they were
+/// when it started, and those that can't be used, with why.
 fn found() -> &'static (Vec<Manifest>, Vec<(PathBuf, String)>) {
     static FOUND: std::sync::OnceLock<(Vec<Manifest>, Vec<(PathBuf, String)>)> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
-        let all = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
+        let mut all = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
+        if let Some(beside) = std::env::current_exe().ok().as_deref().and_then(|p| p.parent()) {
+            all.0.extend(core::manifest::bundled(&BUNDLED, beside, &all.0));
+        }
         for (dir, why) in &all.1 {
             eprintln!("zeux: the plugin in {} can't be used: {why}", dir.display());
         }
@@ -1806,6 +1815,9 @@ pub fn show_platforms(ui: &AppWindow) {
     let icons: HashMap<&str, slint::Image> = plugins()
         .iter()
         .filter_map(|m| {
+            if !m.icon_svg.is_empty() {
+                return slint::Image::load_from_svg_data(m.icon_svg.as_bytes()).ok().map(|i| (m.protocol.as_str(), i));
+            }
             let path = m.icon_path()?;
             match slint::Image::load_from_path(&path) {
                 Ok(i) => Some((m.protocol.as_str(), i)),
