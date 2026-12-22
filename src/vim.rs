@@ -1413,6 +1413,7 @@ impl Vim {
         let p = self.cur.min(n);
         match t {
             Esc | Ctrl('[') | Ctrl('c') => self.leave_insert(),
+            Cmd => self.enter_cmdline(':', String::new()),
             Ch(c) => {
                 if p < le(&self.b, p) {
                     self.b[p] = c;
@@ -1907,6 +1908,12 @@ impl Vim {
         }
         if t == Tok::Nop {
             return;
+        }
+        // a mapping's `<Cmd>`: its command line, whatever was half typed (as plain keys, the
+        // command's letters did what they do in normal mode, and its <CR> sent the message)
+        if t == Tok::Cmd {
+            self.pending.clear();
+            return self.enter_cmdline(':', String::new());
         }
         self.pending.push(t);
         let ks = self.pending.clone();
@@ -4946,6 +4953,26 @@ mod tests {
         assert_eq!(rep, SourceReport { maps: 3, options: 2, skipped: 1, files: 0 });
         assert_eq!(l.mappings()[1].lhs, vec![Tok::Ch(' '), Tok::Ch('y')]);
         assert_eq!(l.mappings()[1].modes, "nx");
+    }
+
+    #[test]
+    fn a_command_on_esc() {
+        // (from a real config: it typed "hlsearch" into the box and sent it)
+        let mut v = Vim::default();
+        v.source_lua("local map = vim.keymap.set\nmap('n', '<Esc>', '<cmd>nohlsearch<CR>')\nmap('x', 'Q', '<Cmd>nohlsearch<CR>')\n");
+        assert_eq!(v.mappings()[0].rhs[0], Tok::Cmd);
+        v.mode = Mode::Normal;
+        v.hlsearch = true;
+        let (mut t, mut c, mut a) = ("some text".to_string(), 0, 0);
+        // by itself, again, and with something half typed
+        for keys in [&["Esc"][..], &["Esc", "Esc"], &["3", "Esc"], &["g", "Esc"], &["\"", "Esc"], &["d", "Esc"], &["v", "Q", "Esc"], &["i", "Esc", "Esc"], &["R", "Esc", "Esc"]] {
+            for k in keys {
+                let o = key(&mut v, &mut t, &mut c, &mut a, k);
+                assert!(!o.effects.iter().any(|e| matches!(e, Effect::Send(_))), "{keys:?}");
+            }
+            assert_eq!((t.as_str(), v.mode(), v.message.as_str()), ("some text", Mode::Normal, ""), "{keys:?}");
+        }
+        assert!(!v.hlsearch);
     }
 
     #[test]
