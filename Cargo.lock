@@ -10970,6 +10970,7 @@ dependencies = [
  "chrono",
  "image",
  "jxl-oxide",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

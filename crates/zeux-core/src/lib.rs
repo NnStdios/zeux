@@ -22,6 +22,7 @@ pub mod emoji;
 pub mod fold;
 pub mod manifest;
 pub mod media;
+pub mod memory;
 pub mod search;
 pub mod spoiler;
 pub mod split;

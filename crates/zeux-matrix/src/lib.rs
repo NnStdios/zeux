@@ -122,8 +122,11 @@ fn server_of(user: &str) -> Option<&str> {
 
 async fn build_client(dir: &Path, homeserver: &str, passphrase: &str, discover: bool) -> matrix_sdk::Result<Client, matrix_sdk::ClientBuildError> {
     use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
+    // (each of its four databases has up to a connection per core, each with a cache of its own:
+    // 2 MB by default, a quarter of that here)
+    let store = matrix_sdk::SqliteStoreConfig::with_low_memory_config(dir.join("store")).passphrase(Some(passphrase));
     let b = Client::builder()
-        .sqlite_store(dir.join("store"), Some(passphrase))
+        .sqlite_store_with_config_and_cache_path(store, None::<&Path>)
         .handle_refresh_tokens()
         // a password login sets up cross-signing and key backup on a fresh account
         .with_encryption_settings(EncryptionSettings {

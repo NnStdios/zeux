@@ -1486,6 +1486,7 @@ pub fn watched() -> Launch {
 
 /// Runs the app until its window closes.
 pub fn run(launch: Launch) {
+    zeux_core::memory::give_back();
     back::log_panics();
     let crashed = watch::Crashed { times: launch.crashes, code: launch.crash_code };
     fonts::install();

@@ -17,3 +17,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 jxl-oxide = { version = "0.12", features = ["image"] }
 blurhash = "0.2"
+
+# How glibc keeps freed memory (src/memory.rs); already in the tree.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

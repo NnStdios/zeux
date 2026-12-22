@@ -133,6 +133,7 @@ pub fn serve(connector: impl Connector) -> ! {
         eprintln!("This is a plugin for Zeux ({}): Zeux starts it. Put its folder, with plugin.toml, in plugins/ in Zeux's folder.", connector.protocol());
         std::process::exit(2);
     }
+    zeux_core::memory::give_back();
     // a panic in one account would leave it dead with nobody told: the whole plugin stops
     // instead, and Zeux starts it again
     let hook = std::panic::take_hook();
