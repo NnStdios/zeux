@@ -16,8 +16,10 @@
 //! Voice is on one server at a time.
 //!
 //! Account folder: `account.toml` (user; per server: host, port, server password, server
-//! fingerprint, whether to connect at start), `cert.pem`, `key.pem`, `muted-{key}.txt`.
+//! fingerprint, whether to connect at start), `cert.pem`, `key.pem`, `muted-{key}.txt`, and
+//! `chat-{key}.db` for a server whose chat is kept (chatlog.rs).
 
+mod chatlog;
 mod crypt;
 pub mod favourites;
 mod proto;
@@ -85,6 +87,9 @@ struct SavedServer {
     /// What it called itself the last time (its root channel's name).
     #[serde(default)]
     name: String,
+    /// Its chat is kept on this computer (chatlog.rs).
+    #[serde(default)]
+    keep: bool,
 }
 
 impl SavedServer {
@@ -112,6 +117,7 @@ fn load(dir: &Path) -> Result<Saved, String> {
             fingerprint: std::mem::take(&mut s.fingerprint),
             auto: true,
             name: String::new(),
+            keep: false,
         });
         let _ = std::fs::rename(dir.join("muted.txt"), dir.join("muted-0.txt"));
         store(dir, &s);
@@ -453,6 +459,8 @@ struct World {
     prefix: String,
     /// The pictures in the messages kept, by message id.
     images: HashMap<String, Arc<Vec<u8>>>,
+    /// Where the chat is kept on this computer, for a server the user chose it for.
+    log: Option<chatlog::Log>,
 }
 
 fn load_muted(dir: &Path, key: u32) -> HashSet<u32> {
@@ -540,7 +548,30 @@ impl World {
             offline: String::new(),
             connecting: false,
             bridged: false,
+            kept: self.log.is_some(),
         }
+    }
+
+    /// Keeps the chat on this computer from now on, with what's here already, and brings back
+    /// what was kept before.
+    fn keep(&mut self, dir: &Path, key: u32) -> rusqlite::Result<()> {
+        let log = chatlog::Log::open(dir, key)?;
+        let before = log.load()?;
+        let now = std::mem::take(&mut self.history);
+        for (ch, mut m, picture) in before {
+            m.id = self.next_id();
+            if let Some(p) = picture {
+                self.attach(&mut m, p);
+            }
+            self.push(ch, m);
+        }
+        self.log = Some(log);
+        for (ch, messages) in now {
+            for m in messages {
+                self.push(ch, m);
+            }
+        }
+        Ok(())
     }
 
     /// The server's own name: its root channel's, unless that is just "Root".
@@ -549,6 +580,12 @@ impl World {
     }
 
     fn push(&mut self, channel: u32, m: MessageInfo) {
+        // (not the server's welcome: it says it again at every start)
+        if let Some(log) = self.log.as_ref().filter(|_| m.kind != MsgKind::Notice) {
+            if let Err(e) = log.add(channel, &m, self.images.get(&m.id).map(|p| p.as_slice()), HISTORY) {
+                eprintln!("zeux: can't keep a Mumble message: {e}");
+            }
+        }
         let h = self.history.entry(channel).or_default();
         h.push(m);
         if h.len() > HISTORY {
@@ -746,6 +783,8 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
     let mut want = Want::default();
     // the server whose channel was joined last: voice goes there
     let mut voice: Option<u32> = None;
+    let kept: Vec<u32> = acc.lock().unwrap().saved.servers.iter().filter(|s| s.keep).map(|s| s.key).collect();
+    chatlog::sweep(&ctx.dir, &kept);
     let autos: Vec<u32> = acc.lock().unwrap().saved.servers.iter().filter(|s| s.auto).map(|s| s.key).collect();
     for k in autos {
         start_server(&ctx, &acc, &mut sessions, k, &want);
@@ -834,6 +873,9 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             }
             AccountCommand::RemoveServer { server } => {
                 let Some(k) = key_of(&acc, &server) else { continue };
+                // (its connection lets go of the kept chat and deletes it; without one, here)
+                forward(&sessions, k, AccountCommand::KeepChat { server: String::new(), on: false });
+                chatlog::delete(&ctx.dir, k);
                 sessions.remove(&k);
                 if voice == Some(k) {
                     voice = None;
@@ -845,6 +887,22 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                 store(&ctx.dir, &a.saved);
                 ctx.send(Event::Account(account_info(&ctx, &a.saved)));
                 publish_all(&ctx, &a);
+            }
+            AccountCommand::KeepChat { server, on } => {
+                let Some(k) = key_of(&acc, &server) else { continue };
+                {
+                    let mut a = acc.lock().unwrap();
+                    if let Some(s) = a.saved.servers.iter_mut().find(|s| s.key == k) {
+                        s.keep = on;
+                    }
+                    store(&ctx.dir, &a.saved);
+                }
+                if sessions.get(&k).is_some_and(|t| !t.is_closed()) {
+                    forward(&sessions, k, AccountCommand::KeepChat { server, on });
+                } else if !on {
+                    chatlog::delete(&ctx.dir, k);
+                }
+                publish_all(&ctx, &acc.lock().unwrap());
             }
             AccountCommand::ExportIdentity { path } => match export_identity(&ctx.dir, Path::new(&path), "") {
                 Ok(()) => ctx.notice(format!("Certificate saved to {path}")),
@@ -986,6 +1044,7 @@ fn placeholder(s: &SavedServer, offline: &str, connecting: bool) -> ServerInfo {
         offline: offline.to_string(),
         connecting,
         bridged: false,
+        kept: s.keep,
     }
 }
 
@@ -1024,7 +1083,13 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
     let mut failures = 0u32;
     let mut ever_connected = false;
     let prefix = format!("mb-{}-{key}-", ctx.id);
-    let world = Arc::new(Mutex::new(World { muted: load_muted(&ctx.dir, key), prefix, ..Default::default() }));
+    let mut world = World { muted: load_muted(&ctx.dir, key), prefix, ..Default::default() };
+    if acc.lock().unwrap().saved.servers.iter().any(|s| s.key == key && s.keep) {
+        if let Err(e) = world.keep(&ctx.dir, key) {
+            ctx.notice(format!("Mumble: the kept chat can't be opened: {e}"));
+        }
+    }
+    let world = Arc::new(Mutex::new(world));
     loop {
         let conn = {
             let a = acc.lock().unwrap();
@@ -1081,6 +1146,7 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
                             }
                             Some(AccountCommand::SelfState { mute, deaf }) => { want.mute = mute; want.deaf = deaf; }
                             Some(AccountCommand::VoiceConfig(c)) => want.config = c,
+                            Some(AccountCommand::KeepChat { on, .. }) => keep_chat(&ctx, &world, key, on),
                             Some(_) => {}
                         }
                     }
@@ -1088,6 +1154,21 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
             }
         }
         failures = failures.min(1);
+    }
+}
+
+/// A connected server's chat is kept from now on, or what was kept goes.
+fn keep_chat(ctx: &Ctx, world: &Mutex<World>, key: u32, on: bool) {
+    let mut w = world.lock().unwrap();
+    if !on {
+        w.log = None;
+        if !chatlog::delete(&ctx.dir, key) {
+            ctx.notice("Mumble: the kept chat couldn't be deleted now; it goes at the next start");
+        }
+    } else if w.log.is_none() {
+        if let Err(e) = w.keep(&ctx.dir, key) {
+            ctx.notice(format!("Mumble: the chat can't be kept: {e}"));
+        }
     }
 }
 
@@ -1232,8 +1313,8 @@ async fn session(
     {
         let mut w = world.lock().unwrap();
         let (history, open, seq, muted) = (std::mem::take(&mut w.history), w.open, w.seq, std::mem::take(&mut w.muted));
-        let (prefix, images) = (std::mem::take(&mut w.prefix), std::mem::take(&mut w.images));
-        *w = World { history, open, seq, muted, prefix, images, ..Default::default() };
+        let (prefix, images, log) = (std::mem::take(&mut w.prefix), std::mem::take(&mut w.images), w.log.take());
+        *w = World { history, open, seq, muted, prefix, images, log, ..Default::default() };
     }
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     ping.tick().await;
@@ -1595,6 +1676,14 @@ async fn session(
                         }
                         send_timeline(ctx, key, &w, ch);
                     }
+                    AccountCommand::KeepChat { on, .. } => {
+                        keep_chat(ctx, world, key, on);
+                        let w = world.lock().unwrap();
+                        publish(&w, conn);
+                        if let Some(ch) = w.open {
+                            send_timeline(ctx, key, &w, ch);
+                        }
+                    }
                     // what comes in now counts as unread (not in front of you)
                     AccountCommand::Close => world.lock().unwrap().open = None,
                     AccountCommand::MarkRead { rooms } => {
@@ -1819,6 +1908,38 @@ mod tests {
         assert_eq!(s.meta, "mumble://voice.example.net · 1 online");
         assert_eq!(s.channels[2].id, "4/3");
         assert_eq!(s.channels[2].users[0].id, "4/7");
+    }
+
+    #[test]
+    fn a_kept_chat_comes_back() {
+        let dir = std::env::temp_dir().join(format!("zeux-mumble-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = World { prefix: "a-".into(), ..Default::default() };
+        let say = |w: &mut World, t: &str, kind| {
+            let m = MessageInfo { id: w.next_id(), sender: "ana".into(), text: t.into(), kind, ..Default::default() };
+            w.push(0, m);
+        };
+        // chosen after a message came: that one is kept too, the server's own words aren't
+        say(&mut w, "before", MsgKind::Text);
+        w.keep(&dir, 1).unwrap();
+        say(&mut w, "Welcome!", MsgKind::Notice);
+        say(&mut w, "after", MsgKind::Text);
+        let mut m = MessageInfo { id: w.next_id(), own: true, ..Default::default() };
+        w.attach(&mut m, b"\x89PNG\r\n\x1a\n".to_vec());
+        w.push(0, m);
+        assert_eq!(w.history[&0].len(), 4);
+        drop(w);
+        // the next start: the same messages once, with ids of their own and the picture
+        for _ in 0..2 {
+            let mut w = World { prefix: "b-".into(), ..Default::default() };
+            w.keep(&dir, 1).unwrap();
+            let h = &w.history[&0];
+            assert_eq!(h.iter().map(|m| (m.id.as_str(), m.text.as_str(), m.own)).collect::<Vec<_>>(), [("b-1", "before", false), ("b-2", "after", false), ("b-3", "", true)]);
+            assert!(h[2].media.is_some() && w.images.contains_key("b-3"));
+        }
+        assert!(chatlog::delete(&dir, 1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

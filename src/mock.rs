@@ -297,6 +297,8 @@ pub struct ServerData {
     /// Mumble: not connected ("" while it is), and whether it's connecting.
     pub offline: String,
     pub connecting: bool,
+    /// Mumble: its chat is kept on this computer.
+    pub kept: bool,
 }
 
 /// Rooms a demo space has that you aren't in.
@@ -479,6 +481,7 @@ fn server(
         default_channel,
         offline: String::new(),
         connecting: false,
+        kept: false,
     }
 }
 

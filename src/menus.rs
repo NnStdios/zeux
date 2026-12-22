@@ -76,6 +76,7 @@ fn link_items(app: &App, at: Option<(usize, usize)>) -> Vec<MenuItem> {
     } else {
         v.push(item("link-connect", "Connect"));
     }
+    v.push(MenuItem { checked: sd.kept, ..item("link-keep", "Keep its chat on this computer") });
     v.push(item("link-remove", "Remove server"));
     v
 }
@@ -855,7 +856,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
                 backend::hide_server(app, ui, ws, sv);
             }
         }
-        "link-connect" | "link-disconnect" | "link-remove" => {
+        "link-connect" | "link-disconnect" | "link-keep" | "link-remove" => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::server_link(app, ui, ws, sv, &id[5..]);
             }

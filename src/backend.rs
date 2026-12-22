@@ -2323,6 +2323,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
         default_channel: si.default_channel,
         offline: si.offline.clone(),
         connecting: si.connecting,
+        kept: si.kept,
     }
 }
 
@@ -5576,8 +5577,29 @@ pub fn open_offline_server(app: &mut App, ui: &AppWindow) {
     }
 }
 
+/// A Mumble server's chat is kept on this computer from now on, or not any more (asked first:
+/// what was kept goes).
+fn keep_chat(ui: &AppWindow, sd: &mock::ServerData) {
+    let Some((account, sid)) = sd.server.id.split_once(SEP) else { return };
+    let (account, server, name) = (account.to_string(), sid.to_string(), sd.server.name.to_string());
+    if !sd.kept {
+        account_cmd(&account, AccountCommand::KeepChat { server, on: true });
+        toast(ui, &format!("{name}'s chat stays on this computer from now on, up to 500 messages a channel"));
+        return;
+    }
+    let ask = crate::features::Ask {
+        title: "Stop keeping this chat?",
+        body: "What was kept is deleted from this computer. New messages are gone when Zeux closes, as Mumble does it.",
+        action: "Stop and delete",
+        confirm: true,
+        danger: true,
+        ..Default::default()
+    };
+    crate::features::ask(ui, ask, move |_, _, _| account_cmd(&account, AccountCommand::KeepChat { server, on: false }));
+}
+
 /// A Mumble server: "connect", "disconnect" (remembered: it stays so at the next start) or
-/// "remove" (forget it).
+/// "remove" (forget it), and "keep" (its chat on this computer, or not).
 pub fn server_link(app: &mut App, ui: &AppWindow, ws: usize, server: usize, what: &str) {
     if !is_real(app) || app.p != 0 {
         return;
@@ -5585,6 +5607,9 @@ pub fn server_link(app: &mut App, ui: &AppWindow, ws: usize, server: usize, what
     let Some(sd) = app.profiles[0].workspaces.get(ws).and_then(|w| w.servers.get(server)) else { return };
     if sd.server.protocol != "mumble" {
         return;
+    }
+    if what == "keep" {
+        return keep_chat(ui, sd);
     }
     let Some((account, sid)) = sd.server.id.split_once(SEP) else { return };
     let (account, sid, name) = (account.to_string(), sid.to_string(), sd.server.name.to_string());

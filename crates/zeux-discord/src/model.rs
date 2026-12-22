@@ -791,6 +791,7 @@ impl State {
                     offline: String::new(),
                     connecting: false,
                     bridged: false,
+                    kept: false,
                 }
             })
             .collect()

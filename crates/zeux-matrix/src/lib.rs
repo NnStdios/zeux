@@ -1065,6 +1065,7 @@ impl Account {
             | AccountCommand::Connect { .. }
             | AccountCommand::TrustCert { .. }
             | AccountCommand::RemoveServer { .. }
+            | AccountCommand::KeepChat { .. }
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }
             | AccountCommand::Ptt(_)
@@ -2709,6 +2710,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
             offline: String::new(),
             connecting: false,
             bridged,
+            kept: false,
         });
     }
     let mut loose: Vec<&RoomRow> = rows.values().filter(|r| !r.is_space && !in_a_space.contains(&r.id)).collect();
@@ -2726,6 +2728,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
             offline: String::new(),
             connecting: false,
             bridged: false,
+            kept: false,
         });
     }
     (servers, dms)

@@ -135,6 +135,8 @@ pub struct ServerInfo {
     /// Its rooms are another network's (a bridge's Telegram, WhatsApp… chats): the latest
     /// active first, unless you choose another order.
     pub bridged: bool,
+    /// Mumble: its chat is kept on this computer (`AccountCommand::KeepChat`).
+    pub kept: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -925,6 +927,9 @@ pub enum AccountCommand {
     TrustCert { server: String, fingerprint: String },
     /// Mumble: forget a saved server.
     RemoveServer { server: String },
+    /// Mumble: keep a server's chat on this computer from now on, or stop and delete what was
+    /// kept.
+    KeepChat { server: String, on: bool },
     /// Voice: connect the microphone and speakers in the current channel, or go back to
     /// text only (answered with `Event::Voice`).
     Voice { on: bool },
