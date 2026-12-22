@@ -2060,6 +2060,50 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    // what the settings below and the theme's add up to
+                    property <bool> flat: Theme.glass-alpha < 0.005 && Theme.border-w < 0.05px && !Theme.shadow-islands;
+                    function lines() {
+                        if (self.flat) {
+                            AppState.theme-reset-key("panel");
+                            AppState.theme-reset-key("border_width");
+                            AppState.theme-reset-key("shadow_where");
+                            // a theme that is flat itself still gets its edges
+                            if (Theme.border-w < 0.05px) {
+                                Theme.border-w = 1px;
+                                AppState.theme-touched("border_width");
+                            }
+                        }
+                    }
+                    title: "Style";
+                    desc: self.flat ? "Flat: no panels, no edges and no shadows, all on the window's background."
+                        : Theme.island-gap < 1px ? "Connected panels: no space between them, one line where two meet."
+                        : "Islands: each stands by itself. Panel color, Border size and Shadow (above) change how they look.";
+                    Options {
+                        options: ["islands", "panels", "flat"];
+                        labels: ["Islands", "Connected panels", "Flat"];
+                        value: parent.flat ? "flat" : Theme.island-gap < 1px ? "panels" : "islands";
+                        picked(v) => {
+                            if (v == "flat") {
+                                Theme.glass-alpha = 0;
+                                AppState.theme-touched("panel");
+                                Theme.border-w = 0px;
+                                AppState.theme-touched("border_width");
+                                Theme.shadow-islands = false;
+                                AppState.theme-touched("shadow_where");
+                            } else {
+                                parent.lines();
+                                if (v == "panels") {
+                                    Theme.island-gap = 0px;
+                                } else if (Theme.island-gap < 1px) {
+                                    Theme.island-gap = 10px;
+                                }
+                                AppState.caret-changed();
+                            }
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Space between islands";
                     desc: Theme.island-gap < 1px ? "None: the rail, the sidebar and the chat are connected panels, with one line between them."
                         : "How far the rail, the sidebar and the chat stand apart. At 0 they are connected panels.";
