@@ -72,6 +72,7 @@ impl Connector for MatrixConnector {
             threads: true,
             new_threads: true,
             forward: true,
+            search: true,
             uploads: Uploads::Any,
             mentions_only: true,
             profile: true,

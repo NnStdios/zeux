@@ -5958,8 +5958,8 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
 }
 
 /// Searches the whole open chat for what its search box says, the results in the panel whose
-/// right edge is at x (`more`: on from where the last stretch stopped). Only Matrix chats can
-/// be looked through past what's loaded; elsewhere it's the loaded messages.
+/// right edge is at x (`more`: on from where the last stretch stopped). Where the platform can't
+/// look past what's loaded (`Capabilities::search`), it's the loaded messages.
 pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     let s = st(ui);
     let query = match core::search::Search::parse(&s.get_chat_search()) {
@@ -5976,7 +5976,8 @@ pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     }
     s.set_found_all_can(matrix && open_key(app).is_some());
     let everywhere = matrix && s.get_found_all();
-    let key = open_key(app).filter(|k| matrix && (everywhere || core::split_thread(&k.1).1.is_none()));
+    let whole = caps(chat_protocol(app)).search;
+    let key = open_key(app).filter(|k| whole && (everywhere || core::split_thread(&k.1).1.is_none()));
     let key = key.map(|(account, room)| (account, if everywhere { String::new() } else { room }));
     if let (true, Some((account, room))) = (more, key.clone()) {
         // the same search, whatever the box says by now
@@ -6273,8 +6274,8 @@ fn jump_to(app: &mut App, ui: &AppWindow, id: &str) {
 fn jump_far(app: &mut App, ui: &AppWindow, id: &str) {
     let s = st(ui);
     with_net(|n| n.jump = Some((id.to_string(), 0)));
-    // Matrix: straight to it, however old it is, the messages around it in the chat's place
-    if let Some((account, room)) = open_key(app).filter(|k| chat_protocol(app) == "matrix" && core::split_thread(&k.1).1.is_none()) {
+    // straight to it, however old it is, the messages around it in the chat's place
+    if let Some((account, room)) = open_key(app).filter(|k| caps(chat_protocol(app)).search && core::split_thread(&k.1).1.is_none()) {
         with_net(|n| {
             n.at_old = true;
             n.older_asked = None;

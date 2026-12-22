@@ -1066,14 +1066,14 @@ pub enum AccountCommand {
     /// followed by `comment` if there is one.
     Forward { room: String, event: String, to: Vec<String>, comment: String },
     LoadOlder { room: String },
-    /// Matrix: show the open room around this message, however old (`Event::Timeline`, as an
+    /// Show the open room around this message, however old (`Event::Timeline`, as an
     /// open room's always are). `Open` goes back to its latest ones.
     OpenAt { room: String, event: String },
     /// Matrix: which message the room has first at or after this time (`Event::Dated`).
     AtDate { room: String, ts_ms: u64 },
     /// The room shown that way: a few newer messages.
     LoadNewer { room: String },
-    /// Matrix: search a room's whole history (`Event::Found` with this `id`; it replaces the
+    /// Search a room's whole history (`Event::Found` with this `id`; it replaces the
     /// search before). `from`: "" for the latest, else where one before stopped. `room` "":
     /// every chat, the encrypted ones as far as the search index has them.
     Search { room: String, query: search::Search, id: u32, from: String },
@@ -1446,6 +1446,9 @@ pub struct Capabilities {
     /// A copy of a message can be sent to other rooms with its file or picture (else only its
     /// text goes).
     pub forward: bool,
+    /// A room's whole history can be searched, and shown around any message of it (`Search`,
+    /// `OpenAt`, `LoadNewer`); else only the messages that are loaded are.
+    pub search: bool,
     /// What the composer can attach.
     pub uploads: Uploads,
     /// Notifications can be only for mentions (else all or nothing).

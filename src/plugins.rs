@@ -165,6 +165,7 @@ fn abilities(c: &Capabilities) -> String {
         (c.redactions, "deleting"),
         (c.threads, "threads"),
         (c.pins, "pins"),
+        (c.search, "search"),
         (!files.is_empty(), files),
         (c.voice, "voice"),
         (c.e2ee, "end-to-end encryption"),
