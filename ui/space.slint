@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, RoomCard, JoinRoom } from "state.slint";
-import { Glass, Avatar, Badge, Chip, SectionLabel, Button, SoftScroll, SelectFlash } from "components.slint";
+import { Glass, Avatar, Badge, Chip, SectionLabel, Button, SoftScroll, SelectFlash, PageIn } from "components.slint";
 
 component RoomRow inherits Rectangle {
     in property <RoomCard> room;
@@ -170,7 +170,10 @@ export component ServerHome inherits Glass {
     radius: Theme.r-island;
     clip: true;
     property <color> pc: Theme.proto(AppState.server-protocol);
+    comes := PageIn { of: AppState.server-name + AppState.server-protocol; }
     sfl := SoftScroll {
+        y: comes.rise;
+        opacity: comes.level;
         content-height: scol.preferred-height;
         empty-clicked => { AppState.focus-pane("page"); }
         scol := VerticalLayout {

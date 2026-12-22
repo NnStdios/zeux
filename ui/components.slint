@@ -505,6 +505,38 @@ export component Avatar inherits Rectangle {
     }
 }
 
+// A page comes in: what it holds fades in, rising a little (`level` is its opacity, `rise` its
+// y), as another chat's messages do. `of`: what the page is about; another one comes in anew.
+export component PageIn inherits Rectangle {
+    in property <string> of;
+    out property <float> level: 0.2 + 0.8 * root.part;
+    out property <length> rise: (1 - root.part) * (1 - root.part) * 10px;
+    property <duration> began;
+    property <bool> coming;
+    property <float> part: root.coming ? clamp((animation-tick() - root.began) / max(1ms, Theme.anim), 0, 1) : 1;
+    width: 0px;
+    height: 0px;
+    function come() {
+        if (Theme.animations) {
+            root.began = animation-tick();
+            root.coming = true;
+            there.stop();
+            there.start();
+        }
+    }
+    changed of => { root.come(); }
+    init => { root.come(); }
+    // (nothing asks for the time once it's there, so nothing is drawn for it)
+    there := Timer {
+        interval: Theme.anim + 40ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.coming = false;
+        }
+    }
+}
+
 export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <length> size: 32px;

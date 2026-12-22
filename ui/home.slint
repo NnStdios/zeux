@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, InboxItem, InboxSlot, LiveItem, FavItem, Friend } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented, SoftScroll, SelectFlash } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, Button, SearchField, Segmented, SoftScroll, SelectFlash, PageIn } from "components.slint";
 import { NoticeMessage } from "shell.slint";
 
 // one count on Home's stats row: "3 unread", "Matrix 1 account · 2 @"
@@ -435,7 +435,10 @@ export component HomeDashboard inherits Glass {
     property <bool> few-stats: self.width < 960px;
     property <string> filter: AppState.home-filter;
     changed filter => { AppState.home-filter-changed(); }
+    comes := PageIn { }
     hfl := SoftScroll {
+        y: comes.rise;
+        opacity: comes.level;
         content-height: hcol.preferred-height;
         empty-clicked => { AppState.focus-pane("page"); }
         hcol := VerticalLayout {
@@ -767,7 +770,10 @@ component FriendRow inherits Rectangle {
 export component FriendsPage inherits Glass {
     radius: Theme.r-island;
     clip: true;
+    comes := PageIn { }
     VerticalLayout {
+        y: comes.rise;
+        opacity: comes.level;
         padding: 24px;
         padding-bottom: 12px;
         spacing: 14px;
