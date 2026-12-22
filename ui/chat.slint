@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
+import { AppState, Message, TextBlock, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
 import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
@@ -146,6 +146,55 @@ component CloudLine inherits Rectangle {
             visible: root.item.kind != "folder";
             clicked => { root.save(); }
         }
+    }
+}
+
+// A block of a message's text (or of its code): selected with the mouse, or from the keyboard
+// (`v` in the timeline, src/visual.rs).
+component MessageText inherits StyledText {
+    in property <int> of;
+    in property <int> nth;
+    in property <TextBlock> b;
+    text: root.b.styled;
+    default-font-size: Theme.fs-md;
+    link-color: Theme.accent;
+    selectable: true;
+    property <bool> vis: AppState.vis-msg == root.of && AppState.vis-block == root.nth;
+    // a drag out of it selects on into the texts of the messages it reaches (the vendored Slint
+    // core, items/text.rs `cross_selection`): copied with their names and times, which message
+    // each is from by its id (src/lib.rs copy_messages)
+    accessible-role: text;
+    accessible-label: root.b.raw;
+    accessible-id: "zeux-msg:" + root.of;
+    // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
+    selection-background-color: root.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
+    property <int> vis-start: AppState.vis-start;
+    property <int> vis-end: AppState.vis-end;
+    init => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
+    changed vis => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } else { root.clear-selection(); } }
+    changed vis-start => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
+    changed vis-end => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
+    link-clicked(url) => { AppState.open-link(url); }
+    // a block (Ctrl+V): copies of the text, unseen but for one selection each, over it
+    for sp in (root.vis ? AppState.vis-spans : []): StyledText {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        text: AppState.vis-ghost;
+        // not quite transparent: a text in a transparent colour isn't drawn at all, its selection
+        // neither
+        default-color: #00000001;
+        default-font-family: root.default-font-family;
+        default-font-size: root.default-font-size;
+        selection-background-color: Theme.selection(Theme.accent);
+        selection-foreground-color: transparent;
+        // a copy can be kept for another span (the list changed): set again then
+        property <int> s0: sp.start;
+        property <int> s1: sp.end;
+        changed s0 => { self.set-selection-offsets(self.s0, self.s1); }
+        changed s1 => { self.set-selection-offsets(self.s0, self.s1); }
+        init => { self.set-selection-offsets(sp.start, sp.end); }
     }
 }
 
@@ -495,49 +544,11 @@ component MessageRow inherits Rectangle {
                         }
                     }
                     for b[bi] in m.blocks: VerticalLayout {
-                        if b.kind == "md": mdt := StyledText {
-                            text: b.styled;
+                        if b.kind == "md": MessageText {
+                            of: root.index;
+                            nth: bi;
+                            b: b;
                             default-color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
-                            default-font-size: Theme.fs-md;
-                            link-color: Theme.accent;
-                            selectable: true;
-                            // `v` in the timeline: the keyboard's selection (src/visual.rs)
-                            property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
-                            // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
-                            // a drag out of it selects on into the texts of the messages it reaches (the
-                            // vendored Slint core, items/text.rs `cross_selection`): copied with their names
-                            // and times, which message each is from by its id (src/lib.rs copy_messages)
-                            accessible-role: text;
-                            accessible-label: b.raw;
-                            accessible-id: "zeux-msg:" + root.index;
-                            selection-background-color: self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
-                            property <int> vis-start: AppState.vis-start;
-                            property <int> vis-end: AppState.vis-end;
-                            init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
-                            changed vis => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } else { self.clear-selection(); } }
-                            changed vis-start => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
-                            changed vis-end => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
-                            link-clicked(url) => { AppState.open-link(url); }
-                            // a block (Ctrl+V): copies of the text, unseen but for one selection each, over it
-                            for sp in (mdt.vis ? AppState.vis-spans : []): StyledText {
-                                x: 0;
-                                y: 0;
-                                width: mdt.width;
-                                height: mdt.height;
-                                text: AppState.vis-ghost;
-                                // not quite transparent: a text in a transparent colour isn't drawn at all, its
-                                // selection neither
-                                default-color: #00000001;
-                                default-font-size: Theme.fs-md;
-                                selection-background-color: Theme.selection(Theme.accent);
-                                selection-foreground-color: transparent;
-                                // a copy can be kept for another span (the list changed): set again then
-                                property <int> s0: sp.start;
-                                property <int> s1: sp.end;
-                                changed s0 => { self.set-selection-offsets(self.s0, self.s1); }
-                                changed s1 => { self.set-selection-offsets(self.s0, self.s1); }
-                                init => { self.set-selection-offsets(sp.start, sp.end); }
-                            }
                         }
                         if b.kind == "quote": HorizontalLayout {
                             padding-top: 2px;
@@ -548,50 +559,12 @@ component MessageRow inherits Rectangle {
                                 border-radius: 2px;
                                 background: Theme.text-faint.with-alpha(0.5);
                             }
-                            qt := StyledText {
+                            MessageText {
                                 horizontal-stretch: 1;
-                                text: b.styled;
+                                of: root.index;
+                                nth: bi;
+                                b: b;
                                 default-color: Theme.text-muted;
-                                default-font-size: Theme.fs-md;
-                                link-color: Theme.accent;
-                                selectable: true;
-                                // `v` in the timeline: the keyboard's selection (src/visual.rs)
-                                property <bool> vis: AppState.vis-msg == root.index && AppState.vis-block == bi;
-                                // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
-                                // a drag out of it selects on into the texts of the messages it reaches (the
-                            // vendored Slint core, items/text.rs `cross_selection`): copied with their names
-                            // and times, which message each is from by its id (src/lib.rs copy_messages)
-                            accessible-role: text;
-                            accessible-label: b.raw;
-                            accessible-id: "zeux-msg:" + root.index;
-                            selection-background-color: self.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
-                                property <int> vis-start: AppState.vis-start;
-                                property <int> vis-end: AppState.vis-end;
-                                init => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
-                                changed vis => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } else { self.clear-selection(); } }
-                                changed vis-start => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
-                                changed vis-end => { if (self.vis) { self.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
-                                link-clicked(url) => { AppState.open-link(url); }
-                                // a block (Ctrl+V): copies of the text, unseen but for one selection each, over it
-                                for sp in (qt.vis ? AppState.vis-spans : []): StyledText {
-                                    x: 0;
-                                    y: 0;
-                                    width: qt.width;
-                                    height: qt.height;
-                                    text: AppState.vis-ghost;
-                                    // not quite transparent: a text in a transparent colour isn't drawn at all, its
-                                    // selection neither
-                                    default-color: #00000001;
-                                    default-font-size: Theme.fs-md;
-                                    selection-background-color: Theme.selection(Theme.accent);
-                                    selection-foreground-color: transparent;
-                                    // a copy can be kept for another span (the list changed): set again then
-                                    property <int> s0: sp.start;
-                                    property <int> s1: sp.end;
-                                    changed s0 => { self.set-selection-offsets(self.s0, self.s1); }
-                                    changed s1 => { self.set-selection-offsets(self.s0, self.s1); }
-                                    init => { self.set-selection-offsets(sp.start, sp.end); }
-                                }
                             }
                         }
                         if b.kind == "code": Rectangle {
@@ -600,18 +573,6 @@ component MessageRow inherits Rectangle {
                             border-width: 1px;
                             border-color: Theme.glass-border;
                             height: cbl.preferred-height + 4px;
-                            cbl := VerticalLayout {
-                                y: 2px;
-                                padding: 10px;
-                                padding-right: 36px;
-                                Text {
-                                    text: b.text;
-                                    font-family: Theme.mono-family;
-                                    font-size: Theme.fs-sm;
-                                    color: Theme.text.with-alpha(0.9);
-                                    wrap: word-wrap;
-                                }
-                            }
                             if b.lang != "": Text {
                                 x: parent.width - self.width - 34px;
                                 y: 6px;
@@ -621,6 +582,20 @@ component MessageRow inherits Rectangle {
                                 visible: !cta.has-hover;
                             }
                             cta := TouchArea {
+                                // (in here, so the pointer over the text is over the block too)
+                                cbl := VerticalLayout {
+                                    y: 2px;
+                                    padding: 10px;
+                                    padding-right: 36px;
+                                    MessageText {
+                                        of: root.index;
+                                        nth: bi;
+                                        b: b;
+                                        default-font-family: Theme.mono-family;
+                                        default-font-size: Theme.fs-sm;
+                                        default-color: Theme.text.with-alpha(0.9);
+                                    }
+                                }
                                 if cta.has-hover: IconButton {
                                     x: parent.width - self.width - 4px;
                                     y: 4px;

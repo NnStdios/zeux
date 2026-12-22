@@ -14,6 +14,11 @@ pub fn plain(text: &str) -> TextBlock {
     TextBlock { kind: "md".into(), styled: StyledText::from_plain_text(text), text: text.into(), lang: "".into(), raw: text.into() }
 }
 
+/// A code block, as typed.
+fn code(text: &str, lang: &str) -> TextBlock {
+    TextBlock { kind: "code".into(), lang: lang.into(), ..plain(text) }
+}
+
 pub fn blocks(text: &str) -> Vec<TextBlock> {
     if !has_markup(text) {
         return vec![];
@@ -42,22 +47,22 @@ pub fn blocks(text: &str) -> Vec<TextBlock> {
         let t = line.trim_start();
         if let Some(lang) = t.strip_prefix("```") {
             // ```code``` on one line
-            if let Some(code) = lang.strip_suffix("```").filter(|c| !c.is_empty()) {
+            if let Some(line) = lang.strip_suffix("```").filter(|c| !c.is_empty()) {
                 flush(&mut out, &mut md, "md");
                 flush(&mut out, &mut quote, "quote");
-                out.push(TextBlock { kind: "code".into(), text: code.into(), ..Default::default() });
+                out.push(code(line, ""));
                 continue;
             }
             flush(&mut out, &mut md, "md");
             flush(&mut out, &mut quote, "quote");
-            let mut code = Vec::new();
+            let mut inside = Vec::new();
             for l in lines.by_ref() {
                 if l.trim_start().starts_with("```") {
                     break;
                 }
-                code.push(l);
+                inside.push(l);
             }
-            out.push(TextBlock { kind: "code".into(), text: code.join("\n").into(), lang: lang.trim().into(), ..Default::default() });
+            out.push(code(&inside.join("\n"), lang.trim()));
         } else if let Some(q) = line.strip_prefix('>') {
             flush(&mut out, &mut md, "md");
             quote.push(q.strip_prefix(' ').unwrap_or(q));

@@ -230,9 +230,9 @@ fn ghost(st: &StyledText) -> StyledText {
     unsafe { std::mem::transmute::<SharedVector<StyledTextParagraph>, StyledText>(out) }
 }
 
-/// A message's text blocks that can be selected: the ones drawn as StyledText.
+/// A message's text blocks that can be selected: the ones with anything in them.
 fn selectable(b: &TextBlock) -> bool {
-    (b.kind == "md" || b.kind == "quote") && !b.raw.is_empty()
+    !b.raw.is_empty()
 }
 
 fn block(ui: &AppWindow) -> Option<TextBlock> {
@@ -265,7 +265,7 @@ fn show(ui: &AppWindow, t: &str) {
 
 /// Into message `mi` with `kind` of selection ("cursor", "v" or "V"): its cursor where it was
 /// the last time (in the same message), else at the start of its first text. False when the
-/// message has no text to select (a picture, a code block alone).
+/// message has no text to select (a picture).
 pub fn start(ui: &AppWindow, mi: i32, kind: &str) -> bool {
     let s = ui.global::<AppState>();
     let Some(m) = s.get_messages().row_data(mi.max(0) as usize) else { return false };
