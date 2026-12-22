@@ -1369,6 +1369,8 @@ pub struct Capabilities {
     /// Your own messages can be changed after they're sent.
     pub edits: bool,
     pub redactions: bool,
+    /// One of yours that couldn't be sent can be tried again (`Resend`).
+    pub resend: bool,
     /// A room's pinned messages can be listed (`Pins`); `pinning`: and changed (`Pin`).
     pub pins: bool,
     pub pinning: bool,

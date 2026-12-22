@@ -66,6 +66,7 @@ impl Connector for MatrixConnector {
             replies: true,
             edits: true,
             redactions: true,
+            resend: true,
             pins: true,
             pinning: true,
             threads: true,

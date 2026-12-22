@@ -374,7 +374,7 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     // not sent: there's nothing yet to answer, forward or pin
     if m.failed || m.waiting {
         if caps.reactions || caps.replies {
-            if m.failed && backend::chat_protocol(app) == "matrix" {
+            if m.failed && caps.resend {
                 v.push(icon(item("msg:resend", "Send again"), "send"));
             }
             v.push(icon(item("msg:unsend", if m.failed { "Delete" } else { "Don't send" }), "x"));

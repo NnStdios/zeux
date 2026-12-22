@@ -2491,18 +2491,53 @@ pub fn message_user(app: &mut App, ui: &AppWindow) {
         account_cmd(account, AccountCommand::StartChat { target: format!("{server}\u{1f}{}", u.name) });
         return;
     }
+    // a plugin's: from the account you see them with
+    if let Some((account, _)) = open_key(app).filter(|_| is_real(app) && !id.is_empty() && plugin(&u.protocol).is_some() && caps(&u.protocol).start_chat) {
+        account_cmd(&account, AccountCommand::StartChat { target: id });
+        return;
+    }
     toast(ui, &format!("No conversation with {} yet", u.name));
 }
 
-/// "+" by Direct messages.
+/// The profile's accounts a chat can be started from.
+fn chat_accounts(app: &App) -> Vec<(String, core::Protocol, String)> {
+    if !is_real(app) {
+        return vec![];
+    }
+    with_net(|n| n.accounts.iter().filter(|a| !a.off && caps(a.protocol).start_chat && n.profiles.here(&a.id)).map(|a| (a.id.clone(), a.protocol, a.handle.clone())).collect()).unwrap_or_default()
+}
+
+/// The new-chat dialog is for the `i`th of them (-1: the open server's, else the first).
+pub fn new_chat_from(app: &App, ui: &AppWindow, i: i32) {
+    let s = st(ui);
+    let all = chat_accounts(app);
+    let here = || {
+        let sd = app.prof().workspaces.get(app.ws).filter(|_| app.ws > 0)?.servers.get(app.server)?;
+        let account = sd.server.id.split(SEP).next()?;
+        all.iter().position(|a| a.0 == account)
+    };
+    let i = usize::try_from(i).ok().filter(|i| *i < all.len()).or_else(here).unwrap_or(0);
+    let protocol = all.get(i).map_or("matrix", |a| a.1);
+    s.set_new_chat_accounts(model(all.iter().map(|(_, p, handle)| format!("{} · {handle}", caps(p).name).into()).collect()));
+    s.set_new_chat_account(i as i32);
+    s.set_new_chat_hint(match plugin(protocol) {
+        Some(m) if m.chat_hint.is_empty() => "Their name, or the room's".into(),
+        Some(m) => m.chat_hint.as_str().into(),
+        None => "A name, @someone:matrix.org or #room:matrix.org".into(),
+    });
+    s.set_new_chat_makes_rooms(protocol == "matrix");
+    s.set_new_chat_error("".into());
+}
+
+/// The new-chat dialog's Start.
 pub fn start_chat(app: &mut App, ui: &AppWindow, target: &str) {
     let s = st(ui);
     let target = target.trim();
     if target.is_empty() {
         return;
     }
-    let Some(account) = chat_account(app, |p| caps(p).start_chat) else {
-        s.set_new_chat_error("Add a Matrix account to this profile first (Settings → Accounts).".into());
+    let Some((account, ..)) = chat_accounts(app).into_iter().nth(s.get_new_chat_account().max(0) as usize) else {
+        s.set_new_chat_error("Add an account that can start chats to this profile first (Settings → Accounts).".into());
         return;
     };
     s.set_new_chat_error("".into());
@@ -2523,7 +2558,8 @@ pub fn find_chats(app: &App, ui: &AppWindow, typed: &str) {
     s.set_found_people(model(vec![]));
     s.set_found_rooms(model(vec![]));
     SOON.with(|t| t.stop());
-    let account = chat_account(app, |p| p == "matrix").filter(|_| named);
+    // (the account picked in the dialog; only Matrix looks people and rooms up)
+    let account = chat_accounts(app).into_iter().nth(s.get_new_chat_account().max(0) as usize).filter(|a| named && a.1 == "matrix").map(|a| a.0);
     s.set_finding(account.is_some());
     let Some(account) = account else {
         s.set_found_for("".into());
@@ -2549,18 +2585,6 @@ pub fn join_found(_app: &App, ui: &AppWindow, id: &str) {
     }
     s.set_new_chat_busy(true);
     account_cmd(&account, AccountCommand::JoinRoom { room: room.id, via: room.via, ask: room.how == core::JoinHow::Ask });
-}
-
-/// The account a new chat is for, of a protocol that `can`: the open server's, else the profile's first.
-fn chat_account(app: &App, can: fn(&str) -> bool) -> Option<String> {
-    let here = (is_real(app) && app.ws > 0)
-        .then(|| app.profiles[0].workspaces[app.ws].servers.get(app.server).and_then(|sd| sd.server.id.split(SEP).next().map(str::to_string)))
-        .flatten();
-    with_net(|n| {
-        here.filter(|h| n.accounts.iter().any(|a| a.id == *h && can(a.protocol)))
-            .or_else(|| n.accounts.iter().find(|a| can(a.protocol) && n.profiles.here(&a.id)).map(|a| a.id.clone()))
-    })
-    .flatten()
 }
 
 pub fn toast(ui: &AppWindow, text: &str) {

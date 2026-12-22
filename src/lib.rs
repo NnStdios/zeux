@@ -639,6 +639,7 @@ fn set_chat_protocol(s: &AppState, protocol: SharedString) {
         reactions: c.reactions,
         replies: c.replies,
         edits: c.edits,
+        resend: c.resend,
         threads: c.threads,
         new_threads: c.new_threads,
         e2ee: c.e2ee,
@@ -3206,6 +3207,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_verify_session(|| with_app(|app, ui| backend::verify_session(app, ui)));
     s.on_answer_invite(|i, yes| with_app(|app, ui| backend::answer_invite(app, ui, i as usize, yes)));
     s.on_pick_file(|save, name| backend::pick_file(save, &name).into());
+    s.on_new_chat_from(|i| with_app(|app, ui| backend::new_chat_from(app, ui, i)));
     s.on_start_chat(|t| with_app(|app, ui| backend::start_chat(app, ui, &t)));
     s.on_attach(|| with_app(backend::attach));
     s.on_remove_pending(|i| with_app(|app, ui| backend::remove_pending(app, ui, i.max(0) as usize)));

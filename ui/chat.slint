@@ -914,7 +914,7 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         padding-top: 4px;
                         spacing: 8px;
-                        if AppState.server-protocol == "matrix": Button {
+                        if root.caps.resend: Button {
                             text: "Send again";
                             kind: "secondary";
                             height: 28px;

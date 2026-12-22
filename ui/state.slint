@@ -116,6 +116,7 @@ export struct Caps {
     reactions: bool,
     replies: bool,
     edits: bool,
+    resend: bool,
     threads: bool,
     new-threads: bool,
     e2ee: bool,
@@ -2085,6 +2086,14 @@ export global AppState {
     callback verify-session();
     // "+" by Direct messages: start a DM (@user:server) or join a room (#alias:server)
     in-out property <bool> show-new-chat;
+    // the accounts a chat can be started from ("IRC · nn"), the one picked, and what it takes
+    in-out property <[string]> new-chat-accounts;
+    in-out property <int> new-chat-account;
+    in-out property <string> new-chat-hint;
+    // it can make rooms and spaces (Matrix)
+    in-out property <bool> new-chat-makes-rooms: true;
+    // the dialog opened, or another account was picked in it (-1: the one you're looking at)
+    callback new-chat-from(int);
     // where the account of the account's dialog is signed in (Matrix)
     in-out property <[SessionRow]> sessions;
     in-out property <bool> sessions-loading;

@@ -545,7 +545,7 @@ component FoundRow inherits Rectangle {
     fta := TouchArea { mouse-cursor: pointer; enabled: !AppState.new-chat-busy; }
 }
 
-// "+" by Direct messages: a DM with someone, or a room to join, on Matrix.
+// "+" by Direct messages: a chat with someone, or a room to join, from one of your accounts.
 export component NewChatDialog inherits Glass {
     transform-scale: root.pop;
     popup: true;
@@ -556,6 +556,7 @@ export component NewChatDialog inherits Glass {
     property <string> target;
     init => {
         AppState.new-chat-error = "";
+        AppState.new-chat-from(-1);
         AppState.find-chats("");
         f.focus();
     }
@@ -576,10 +577,18 @@ export component NewChatDialog inherits Glass {
                 clicked => { AppState.show-new-chat = false; }
             }
         }
-        Line { text: "Someone to message or a public room to join: a name, or a full address (@name:server, #room:server)."; }
+        Line { text: AppState.new-chat-makes-rooms ? "Someone to message or a public room to join: a name, or a full address." : "A person to message directly, or a room to join."; }
+        if AppState.new-chat-accounts.length > 1: Segmented {
+            options: AppState.new-chat-accounts;
+            selected: AppState.new-chat-account;
+            picked(i) => {
+                AppState.new-chat-from(i);
+                AppState.find-chats(root.target);
+            }
+        }
         f := SecretField {
             secret: false;
-            placeholder: "A name, @someone:matrix.org or #room:matrix.org";
+            placeholder: AppState.new-chat-hint;
             text <=> root.target;
             accepted => { AppState.start-chat(root.target); }
         }
@@ -639,8 +648,8 @@ export component NewChatDialog inherits Glass {
         }
         HorizontalLayout {
             spacing: 8px;
-            Button { text: "New room…"; kind: "secondary"; clicked => { AppState.open-new-room(false); } }
-            Button { text: "New space…"; kind: "secondary"; clicked => { AppState.open-new-room(true); } }
+            if AppState.new-chat-makes-rooms: Button { text: "New room…"; kind: "secondary"; clicked => { AppState.open-new-room(false); } }
+            if AppState.new-chat-makes-rooms: Button { text: "New space…"; kind: "secondary"; clicked => { AppState.open-new-room(true); } }
             Rectangle { horizontal-stretch: 1; }
             Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-new-chat = false; } }
             Button {

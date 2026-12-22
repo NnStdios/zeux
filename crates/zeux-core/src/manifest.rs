@@ -12,6 +12,7 @@
 //! args = []                   # it runs in this folder
 //! color = "#7fb2ff"
 //! icon = "icon.svg"           # one shape, drawn in the colour
+//! chat_hint = "#channel or a nickname"  # what starting a chat takes, if it can
 //!
 //! [capabilities]              # zeux_core::Capabilities; what's left out it can't do
 //! replies = true
@@ -53,6 +54,9 @@ pub struct Manifest {
     /// A picture in the plugin's folder; "": none.
     #[serde(default)]
     pub icon: String,
+    /// What `AccountCommand::StartChat` takes, as the new-chat box says it while it's empty.
+    #[serde(default)]
+    pub chat_hint: String,
     #[serde(default)]
     pub capabilities: Capabilities,
     /// The ways to sign in. None: there is nothing to fill in.
