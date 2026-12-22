@@ -1150,6 +1150,7 @@ export global AppState {
     // the microphone level for the meter, 0–1 (−60…0 dBFS), while in voice
     in-out property <float> mic-level;
     callback voice-settings-changed();
+    callback voice-msg-changed();
     callback list-devices();
     in-out property <bool> notify-matrix: true;
     in-out property <bool> notify-mumble: true;

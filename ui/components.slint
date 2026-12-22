@@ -776,6 +776,8 @@ export component FSlider inherits Rectangle {
     in property <bool> controlled: false;
     // dragging past the ends reports below 0 / above 1
     in property <bool> overshoot: false;
+    // places marked under the track, 0 to 1
+    in property <[float]> marks;
     callback changed(float);
     // a drag starts, ends
     callback grabbed();
@@ -811,6 +813,14 @@ export component FSlider inherits Rectangle {
                 background: Theme.accent-gradient-x;
             }
         }
+    }
+    for m in root.marks: Rectangle {
+        x: root.travel * m + root.knob-w / 2 - 1px;
+        y: root.height / 2 + 5px;
+        width: 2px;
+        height: 4px;
+        border-radius: 1px;
+        background: Theme.text-faint;
     }
     knob := Rectangle {
         x: root.travel * max(0, min(1, root.value));
@@ -920,7 +930,12 @@ export component NumSlider inherits HorizontalLayout {
     in property <bool> enabled: true;
     // slider position = fraction ^ (1 / curve): above 1 gives the low end more room
     in property <float> curve: 1;
+    // values the slider is drawn to when it's near one (eight at most, above 0; typed ones
+    // aren't), and where they are on it (`mark-at`)
+    in property <[float]> snaps;
+    in property <[float]> marks;
     in property <length> slider-width: 240px;
+    in property <length> box-width: 64px;
     callback changed(float);
     spacing: 8px;
     alignment: end;
@@ -933,6 +948,14 @@ export component NumSlider inherits HorizontalLayout {
     // the range when the drag started: it holds still while you drag
     property <float> drag-lo;
     property <float> drag-hi;
+    // `v`, or snap `i` when the knob, at `at`, is within a few px of it
+    pure function pulled(v: float, i: int, at: float) -> float {
+        let s = root.snaps[i];
+        return i < root.snaps.length && abs(pow(max(0, (s - root.drag-lo) / max(0.000001, root.drag-hi - root.drag-lo)), 1 / root.curve) - at) < 5px / root.slider-width ? s : v;
+    }
+    pure function snapped(v: float, at: float) -> float {
+        return pulled(pulled(pulled(pulled(pulled(pulled(pulled(pulled(v, 0, at), 1, at), 2, at), 3, at), 4, at), 5, at), 6, at), 7, at);
+    }
     pure function shown(v: float) -> string {
         let m = pow(10, root.decimals);
         return round(v * m) / m;
@@ -947,6 +970,7 @@ export component NumSlider inherits HorizontalLayout {
         enabled: root.enabled;
         controlled: true;
         overshoot: true;
+        marks: root.marks;
         value: pow(max(0, min(1, (root.value - root.lo) / root.span)), 1 / root.curve);
         grabbed => {
             root.drag-lo = root.lo;
@@ -958,11 +982,11 @@ export component NumSlider inherits HorizontalLayout {
             // value goes on at the track's own rate
             let past = v > 1.05 ? v - 1.05 : v < -0.05 ? v + 0.05 : 0;
             let raw = root.drag-lo + pow(max(0, min(1, v)), root.curve) * span + past * span;
-            root.apply(root.step > 0 ? round(raw / root.step) * root.step : raw);
+            root.apply(root.snapped(root.step > 0 ? round(raw / root.step) * root.step : raw, v));
         }
     }
     box := Rectangle {
-        width: 64px;
+        width: root.box-width;
         height: 26px;
         border-radius: Theme.r-sm;
         background: field.has-focus ? Theme.hover-strong : Theme.hover;

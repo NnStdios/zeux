@@ -2,7 +2,11 @@
 
 use unsafe_libopus as op;
 
-pub struct Encoder(*mut op::OpusEncoder);
+/// What Opus can be encoded at (bit/s, RFC 6716).
+pub const LOWEST: i32 = 6_000;
+pub const HIGHEST: i32 = 510_000;
+
+pub struct Encoder(*mut op::OpusEncoder, i32);
 pub struct Decoder(*mut op::OpusDecoder);
 
 // Each is used from one thread at a time; libopus keeps no global state.
@@ -10,16 +14,20 @@ unsafe impl Send for Encoder {}
 unsafe impl Send for Decoder {}
 
 impl Encoder {
-    /// A constant-bitrate voice encoder, as Mumble uses.
+    /// A constant-bitrate voice encoder, as Mumble uses, at [`LOWEST`] to [`HIGHEST`].
     pub fn new(bitrate: i32) -> Result<Encoder, String> {
         let mut err = 0i32;
         let st = unsafe { op::opus_encoder_create(super::RATE as i32, 1, op::OPUS_APPLICATION_VOIP, &mut err) };
         if st.is_null() || err != op::OPUS_OK {
             return Err(format!("opus encoder: error {err}"));
         }
-        let e = Encoder(st);
+        let bitrate = bitrate.clamp(LOWEST, HIGHEST);
+        let e = Encoder(st, bitrate);
+        // set as a number it stops at 300 kbit/s for mono; "as much as fits" goes on, and
+        // `encode` says how much that is
+        let set = if bitrate > 300_000 { op::OPUS_BITRATE_MAX } else { bitrate };
         unsafe {
-            op::opus_encoder_ctl!(e.0, op::OPUS_SET_BITRATE_REQUEST, bitrate.clamp(8_000, 128_000));
+            op::opus_encoder_ctl!(e.0, op::OPUS_SET_BITRATE_REQUEST, set);
             op::opus_encoder_ctl!(e.0, op::OPUS_SET_VBR_REQUEST, 0);
         }
         Ok(e)
@@ -34,7 +42,9 @@ impl Encoder {
 
     /// One frame (2.5–60 ms of samples) into one packet.
     pub fn encode(&mut self, pcm: &[i16]) -> Result<Vec<u8>, String> {
-        let mut out = vec![0u8; 1275];
+        // (a frame's share of the bitrate; no packet may be longer than 1275 bytes)
+        let fits = if self.1 > 300_000 { (self.1 as usize / 8 * pcm.len() / super::RATE as usize).min(1275) } else { 1275 };
+        let mut out = vec![0u8; fits];
         let n = unsafe { op::opus_encode(self.0, pcm.as_ptr(), pcm.len() as i32, out.as_mut_ptr(), out.len() as i32) };
         if n < 0 {
             return Err(format!("opus encode: error {n}"));

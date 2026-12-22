@@ -282,6 +282,34 @@ mod tests {
         assert!(c.samples(Duration::ZERO, 48_000)[4000..40_000].iter().any(|x| x.abs() > 0.2));
     }
 
+    /// Each bitrate Opus has comes out as asked, plays, and fits in its file.
+    #[test]
+    fn from_the_lowest_to_the_highest_quality() {
+        for kbps in [6, 16, 32, 96, 256, 300, 301, 384, 510] {
+            let mut take = Take::new(48_000, crate::Noise::Normal, false, kbps * 1000).unwrap();
+            let clip = Mutex::new(Clip { pre_skip: take.enc.lookahead(), ..Default::default() });
+            let tone: Vec<f32> = (0..96_000).map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.3).collect();
+            assert!(take.run(&tone, &mut None, &clip));
+            let c = clip.into_inner().unwrap();
+            let bytes: usize = c.packets.iter().map(Vec::len).sum();
+            let got = bytes as f32 * 8.0 / c.duration().as_secs_f32() / 1000.0;
+            assert!((got - kbps as f32).abs() < 1.0 + kbps as f32 * 0.02, "{kbps}: {got}");
+            assert!(c.samples(Duration::ZERO, 48_000)[4000..80_000].iter().any(|x| x.abs() > 0.15), "{kbps}");
+            // every page's table is as long as its pages say: they add up to the whole file
+            let ogg = c.ogg();
+            let mut at = 0;
+            while at < ogg.len() {
+                assert_eq!(&ogg[at..at + 4], b"OggS", "{kbps} at {at}");
+                let n = ogg[at + 26] as usize;
+                at += 27 + n + ogg[at + 27..at + 27 + n].iter().map(|x| *x as usize).sum::<usize>();
+            }
+            assert_eq!(at, ogg.len());
+            if let Ok(p) = std::env::var("ZEUX_CLIPS") {
+                std::fs::write(format!("{p}/{kbps}.ogg"), ogg).unwrap();
+            }
+        }
+    }
+
     /// `ZEUX_CLIP=out.ogg`: writes one to look at with another program (ffprobe).
     #[test]
     fn a_file_for_other_programs() {

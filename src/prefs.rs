@@ -884,7 +884,7 @@ impl Prefs {
                 "voice_noise_strong" => self.voice_noise_kind = b as i32,
                 "voice_noise_kind" => self.voice_noise_kind = v.parse().unwrap_or(0).clamp(0, 2),
                 "voice_gain" => self.voice_gain = b,
-                "voice_msg_kbps" => self.voice_msg_kbps = v.parse().unwrap_or(zeux_voice::CLIP_BITRATE / 1000).clamp(8, 128),
+                "voice_msg_kbps" => self.voice_msg_kbps = v.parse().unwrap_or(zeux_voice::CLIP_BITRATE / 1000).clamp(zeux_voice::LOWEST / 1000, zeux_voice::HIGHEST / 1000),
                 "overlay" => self.overlay = b,
                 "overlay_corner" if matches!(v.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") => self.overlay_corner = v.clone(),
                 "overlay_screen" => self.overlay_screen = v.clone(),

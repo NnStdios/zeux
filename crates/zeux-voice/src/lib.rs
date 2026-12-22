@@ -26,6 +26,7 @@ mod opus;
 use agc::Agc;
 use denoise::Denoiser;
 pub use denoise::Noise;
+pub use opus::{HIGHEST, LOWEST};
 pub use clip::{CLIP_BITRATE, Clip, Playing, Recorder, bars};
 pub use opus::{Decoder, Encoder};
 
@@ -461,7 +462,7 @@ fn capture(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Vec<f32>>, in_rate
             }
             if send || sending {
                 if enc.as_ref().is_none_or(|(_, b)| *b != settings.bitrate) {
-                    enc = Encoder::new(settings.bitrate).ok().map(|e| (e, settings.bitrate));
+                    enc = Encoder::new(settings.bitrate.clamp(8_000, 128_000)).ok().map(|e| (e, settings.bitrate));
                 }
                 if let Some((e, _)) = enc.as_mut() {
                     let pcm: Vec<i16> = frame.iter().map(|x| (x.clamp(-1.0, 1.0) * 32767.0) as i16).collect();

@@ -1,7 +1,11 @@
 //! Opus packets in an OGG file (RFC 3533, RFC 7845), as every chat app sends a voice message.
 
-/// Packets of a second to a page.
-const PER_PAGE: usize = 50;
+/// Packets of a second to a page, or as many as its size table (255 entries, each up to 255
+/// bytes of a packet) has room for: at a high bitrate that's fewer.
+fn per_page(packets: &[Vec<u8>]) -> usize {
+    let entries = packets.iter().map(|p| p.len() / 255 + 1).max().unwrap_or(1);
+    (255 / entries).clamp(1, 50)
+}
 
 /// `packets`: 20 ms of mono at 48 kHz each. `pre_skip`: the samples to drop at the start.
 pub fn write(packets: &[Vec<u8>], pre_skip: u16) -> Vec<u8> {
@@ -18,10 +22,11 @@ pub fn write(packets: &[Vec<u8>], pre_skip: u16) -> Vec<u8> {
     let serial = packets.iter().take(20).flatten().fold(0x5a65_7578u32, |h, b| h.rotate_left(5) ^ *b as u32);
     let mut out = Vec::new();
     page(&mut out, 2, 0, serial, 0, &[head]);
-    let pages = packets.chunks(PER_PAGE).count();
+    let per_page = per_page(packets);
+    let pages = packets.chunks(per_page).count();
     page(&mut out, if pages == 0 { 4 } else { 0 }, 0, serial, 1, &[tags]);
     let mut samples = 0u64;
-    for (i, p) in packets.chunks(PER_PAGE).enumerate() {
+    for (i, p) in packets.chunks(per_page).enumerate() {
         samples += (p.len() * crate::FRAME) as u64;
         page(&mut out, if i + 1 == pages { 4 } else { 0 }, samples, serial, i as u32 + 2, p);
     }

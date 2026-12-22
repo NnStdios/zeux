@@ -3045,6 +3045,7 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_voice_settings_changed(|| with_app(backend::voice_settings_changed));
+    s.on_voice_msg_changed(|| features::save_soon(&ui()));
     s.on_list_devices(|| with_app(|_, ui| backend::list_devices(ui)));
     s.on_start_stream(|src| {
         with_app(|app, ui| {
