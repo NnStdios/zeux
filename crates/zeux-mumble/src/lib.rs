@@ -1401,6 +1401,13 @@ async fn session(
                         // text only until the user joins voice: tell the others we can't hear them
                         out.extend(self_state(s.session, want, false));
                         start_voice = want.on;
+                        // a server puts you back in the channel you were last in: without voice
+                        // that's a channel you never joined, so the connection waits in the
+                        // root, as it does after leaving a call
+                        let from = w.my_channel();
+                        if !want.on && from != 0 {
+                            out.extend(proto::frame(kind::USER_STATE, &proto::UserState { session: s.session, channel_id: Some(0), ..Default::default() }));
+                        }
                         // keep its name for when it isn't connected
                         let name = w.name().unwrap_or_default();
                         {
@@ -1413,7 +1420,7 @@ async fn session(
                         publish(&w, conn);
                         dirty = false;
                         let welcome = html_to_text(&w.welcome);
-                        let ch = w.my_channel();
+                        let ch = if want.on { from } else { 0 };
                         if !welcome.is_empty() {
                             let id = w.next_id();
                             let m = MessageInfo { id, sender: "Server".into(), ts_ms: time::now_ms(), text: welcome, kind: MsgKind::Notice, ..Default::default() };
