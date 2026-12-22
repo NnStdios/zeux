@@ -962,7 +962,7 @@ fn remembered_msg(app: Option<&App>, ui: &AppWindow) -> i32 {
 }
 
 /// Scrolled up at least this far (logical px from the bottom), a chat is found where it was left.
-const KEEP_PLACE: f32 = 60.0;
+pub(crate) const KEEP_PLACE: f32 = 60.0;
 
 /// Where a chat is scrolled to: the message at the top of the view and how far past its top the
 /// view begins; and how far it is from the bottom, for when that message isn't there (a guess:

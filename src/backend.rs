@@ -63,6 +63,8 @@ struct Net {
     /// A message to go to once older history brings it in (a pinned one): its id and how many
     /// pages were asked for.
     jump: Option<(String, u32)>,
+    /// The open chat came again with less of its history than what is on screen (`behind`).
+    behind: Option<Behind>,
     /// The open chat shows older messages (`AccountCommand::OpenAt`), not its latest ones.
     at_old: bool,
     /// The search in the open chat: its number, what it asks for, and where it goes on from.
@@ -1306,6 +1308,7 @@ pub fn start(app: &mut App) {
             e2ee: HashMap::new(),
             open: None,
             older_asked: None,
+            behind: None,
             jump: None,
             at_old: false,
             search: Default::default(),
@@ -2120,6 +2123,9 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if rebuild_needed {
                     rebuild(app, ui);
                     rebuild_needed = false;
+                }
+                if behind(app, ui, &account, &room, &messages, at_start) {
+                    continue;
                 }
                 timeline(app, ui, &account, &room, &messages);
                 if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
@@ -5061,6 +5067,7 @@ fn set_open(key: &(String, String)) {
     // (a chat opens at its latest messages, also one left at older ones)
     let old = with_net(|n| {
         n.at_old = false;
+        n.behind = None;
         n.read_now(key);
         n.open.replace(key.clone())
     })
@@ -5232,6 +5239,94 @@ pub fn joins_changed(app: &mut App, ui: &AppWindow) {
     }
 }
 
+/// The open chat as its account sent it again, while what you're reading is further back than
+/// it goes (a chat opened again often comes with its latest page only).
+struct Behind {
+    infos: Vec<core::MessageInfo>,
+    since: std::time::Instant,
+    /// the first message it had when older ones were asked for, and how often they were
+    first: String,
+    asks: u32,
+}
+
+/// How long the chat stays as it is on screen while its history is loaded again.
+const BEHIND_FOR: Duration = Duration::from_secs(10);
+
+thread_local! {
+    /// Looks after `Net::behind`: what waits is shown once it's not to wait any more.
+    static BEHIND: Timer = Timer::default();
+}
+
+/// Whether a chat's list reaches back to the message at the top of the view: has it, or one
+/// before it (`rows`: what's on screen, by id; the top one may be deleted by now).
+fn reaches<'a>(rows: impl Iterator<Item = &'a str>, top: &str, list: &[core::MessageInfo]) -> bool {
+    let have: HashSet<&str> = list.iter().map(|m| m.id.as_str()).collect();
+    let mut seen = false;
+    for id in rows {
+        seen |= have.contains(id);
+        if id == top {
+            return seen;
+        }
+    }
+    have.contains(top)
+}
+
+/// The open chat came again without the messages you're reading, scrolled up in it: what's on
+/// screen stays, and older ones are asked for until they're there. `true`: not to be shown yet.
+/// Before, the shorter list took its place, and the view ended up near its start.
+fn behind(app: &App, ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo], at_start: bool) -> bool {
+    if open_key(app).is_none_or(|k| k.0 != account || k.1 != room) {
+        return false;
+    }
+    let s = st(ui);
+    let (top, up) = if s.get_restore_from_bottom() > 0.0 { (s.get_restore_id(), s.get_restore_from_bottom()) } else { (s.get_chat_top_id(), s.get_chat_from_bottom()) };
+    // Discord: a few pages only (see `jump_on`)
+    let most = if chat_protocol(app) == "discord" { 4 } else { 60 };
+    let ids: Vec<SharedString> = app.messages.iter().map(|m| m.id).collect();
+    let ask = with_net(|n| {
+        let first = infos.first().map(|m| m.id.clone()).unwrap_or_default();
+        let (since, before, asks) = n.behind.take().map_or((std::time::Instant::now(), None, 0), |b| (b.since, Some(b.first), b.asks));
+        let fine = at_start || n.at_old || n.jump.is_some() || infos.is_empty() || top.is_empty() || up < crate::KEEP_PLACE;
+        if fine || since.elapsed() > BEHIND_FOR || asks > most || reaches(ids.iter().map(|i| i.as_str()), &top, infos) {
+            return None;
+        }
+        // (one request at a time: the next once this one brought something)
+        let ask = before.as_ref() != Some(&first);
+        n.behind = Some(Behind { infos: infos.to_vec(), since, first, asks: asks + ask as u32 });
+        n.older_asked = Some(std::time::Instant::now());
+        Some(ask)
+    })
+    .flatten();
+    let Some(ask) = ask else { return false };
+    if ask {
+        account_cmd(account, AccountCommand::LoadOlder { room: room.to_string() });
+    }
+    BEHIND.with(|t| {
+        if !t.running() {
+            t.start(slint::TimerMode::Repeated, Duration::from_millis(400), || crate::with_app(behind_over));
+        }
+    });
+    true
+}
+
+/// What waits in `Net::behind` is shown when it waited long enough, or you went to the bottom.
+fn behind_over(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    let down = s.get_restore_from_bottom() <= 0.0 && s.get_chat_from_bottom() < crate::KEEP_PLACE;
+    let (waits, now) = with_net(|n| {
+        let now = n.behind.take_if(|b| down || b.since.elapsed() > BEHIND_FOR);
+        (n.behind.is_some(), now)
+    })
+    .unwrap_or_default();
+    if !waits {
+        BEHIND.with(|t| t.stop());
+    }
+    if let (Some(b), Some((account, room))) = (now, open_key(app)) {
+        with_net(|n| n.older_asked = None);
+        timeline(app, ui, &account, &room, &b.infos);
+    }
+}
+
 fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
     let on = st(ui).get_link_previews();
     let cloud = st(ui).get_cloud_links();
@@ -5384,7 +5479,8 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
             gone.push(i);
         }
     }
-    if !msgs.is_empty() && next == msgs.len() && !gone.is_empty() {
+    // (not the oldest ones, above the view: the list wouldn't stay where it is)
+    if !msgs.is_empty() && next == msgs.len() && !gone.is_empty() && gone[0] != 0 {
         let s = st(ui);
         for &i in gone.iter().rev() {
             app.messages.remove(i);
@@ -7569,6 +7665,21 @@ mod tests {
         let got = super::without_joins(&[m("a", false, false), m("j", true, true), m("l", true, false), m("b", false, false), m("c", false, false)]);
         let ids: Vec<(&str, bool)> = got.iter().map(|m| (m.id.as_str(), m.first_new)).collect();
         assert_eq!(ids, [("a", false), ("b", true), ("c", false)]);
+    }
+
+    #[test]
+    fn a_chat_that_reaches_back_to_your_place() {
+        use super::{core, reaches};
+        let list = |ids: &[&str]| ids.iter().map(|id| core::MessageInfo { id: id.to_string(), ..Default::default() }).collect::<Vec<_>>();
+        let rows = ["a", "b", "c", "d"];
+        let on = |top: &str, l: &[&str]| reaches(rows.iter().copied(), top, &list(l));
+        // its latest page only, and you were further up
+        assert!(!on("b", &["c", "d", "e"]));
+        assert!(on("b", &["b", "c", "d"]) && on("c", &["b", "c"]));
+        // the one at the top is gone, but what was before it is there
+        assert!(on("c", &["b", "d", "e"]));
+        // not on screen (no rows kept): once it's in the list
+        assert!(!on("x", &["c"]) && !on("x", &["a", "b"]) && on("x", &["x", "y"]));
     }
 
     #[test]
