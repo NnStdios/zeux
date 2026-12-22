@@ -49,6 +49,8 @@ zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
 # Discord in low-risk mode (docs/PLAN.md §7.3).
 zeux-discord = { path = "crates/zeux-discord" }
+# Runs a platform in a process of its own (src/platforms.rs).
+zeux-plugin = { path = "crates/zeux-plugin" }
 # The QR code for signing in to Discord with the phone (pure Rust, no dependencies).
 qrcodegen = "1.8"
 # Cloud share links in messages (Nextcloud, OpenCloud, ownCloud).

@@ -1714,8 +1714,9 @@ pub fn go_to_account(app: &mut App, ui: &AppWindow, account: &str) {
 
 /// The protocols built into Zeux, then the plugins'.
 fn connectors() -> Vec<Box<dyn core::Connector>> {
-    let mut all: Vec<Box<dyn core::Connector>> = vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector), Box::new(zeux_discord::DiscordConnector)];
-    if let Some(data) = crate::prefs::config_dir() {
+    let data = crate::prefs::config_dir();
+    let mut all = crate::platforms::connectors(data.as_deref());
+    if let Some(data) = data {
         all.extend(plugins().iter().map(|m| Box::new(core::process::ProcessConnector::new(m.plugin(&data))) as Box<dyn core::Connector>));
     }
     all

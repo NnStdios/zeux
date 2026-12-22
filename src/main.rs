@@ -15,6 +15,9 @@ mod splash;
 
 #[cfg(not(windows))]
 fn main() {
+    if zeux_ui::platform() {
+        return;
+    }
     zeux_ui::run(zeux_ui::Launch::none());
 }
 
@@ -23,6 +26,26 @@ fn main() {
     use launch::Launch;
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    // Full path: never pick up a zeux_ui.dll from the DLL search path.
+    let dll = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("zeux_ui.dll")));
+    let load = |name: &std::ffi::CStr| unsafe {
+        let module = LoadLibraryW(wide(&dll.as_ref()?.to_string_lossy()).as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        GetProcAddress(module, name.as_ptr() as *const u8)
+    };
+    // One platform by itself, started by Zeux: no loading screen, no window.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--platform") {
+        if let Some(f) = load(c"zeux_platform") {
+            // SAFETY: zeux_platform in src/lib.rs has exactly this signature.
+            let run: extern "C" fn() -> bool = unsafe { std::mem::transmute(f) };
+            run();
+        }
+        std::process::exit(1);
+    }
 
     let look = splash::start();
     if std::env::var_os("ZEUX_SPLASH_ONLY").is_some() {
@@ -46,17 +69,7 @@ fn main() {
         launch.splash_shown_us = Some(splash_shown_us);
     }
 
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    // Full path: never pick up a zeux_ui.dll from the DLL search path.
-    let dll = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("zeux_ui.dll")));
-    let entry = dll.and_then(|path| unsafe {
-        let module = LoadLibraryW(wide(&path.to_string_lossy()).as_ptr());
-        if module.is_null() {
-            return None;
-        }
-        GetProcAddress(module, c"zeux_run".as_ptr() as *const u8)
-    });
-    match entry {
+    match load(c"zeux_run") {
         Some(f) => {
             // SAFETY: zeux_run in src/lib.rs has exactly this signature.
             let run: extern "C" fn(&Launch) = unsafe { std::mem::transmute(f) };

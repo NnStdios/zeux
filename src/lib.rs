@@ -32,6 +32,7 @@ mod convert;
 mod mictest;
 mod mock;
 mod notify;
+mod platforms;
 mod player;
 mod prefs;
 mod profiles;
@@ -1388,6 +1389,18 @@ fn switcher_query(app: &mut App, ui: &AppWindow, q: &str) {
 #[unsafe(no_mangle)]
 pub extern "C" fn zeux_run(launch: &Launch) {
     run(*launch);
+}
+
+/// The same as [`platform`], for the Windows launcher.
+#[unsafe(no_mangle)]
+pub extern "C" fn zeux_platform() -> bool {
+    platform()
+}
+
+/// Runs one built-in platform instead of the app, if that is what this process was started for
+/// (`zeux --platform matrix`, by `platforms::connectors`): it doesn't return then.
+pub fn platform() -> bool {
+    platforms::serve()
 }
 
 /// Runs the app until its window closes.

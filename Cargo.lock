@@ -10945,6 +10945,7 @@ dependencies = [
  "zeux-discord",
  "zeux-matrix",
  "zeux-mumble",
+ "zeux-plugin",
  "zeux-voice",
 ]
 
