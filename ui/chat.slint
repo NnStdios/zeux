@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Message, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
-import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
+import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
 export component ReactionChip inherits Rectangle {
@@ -3349,7 +3349,7 @@ export component ChatPanel inherits Rectangle {
                             clicked => { AppState.reply-to = ""; }
                         }
                     }
-                    Rectangle {
+                    typing := Rectangle {
                     // a voice message being recorded or waiting to be sent, in the text's place
                     if root.recording: RecordBar {
                         focus-tick: root.rec-focus;
@@ -3439,6 +3439,8 @@ export component ChatPanel inherits Rectangle {
                                         AppState.pane = "composer";
                                     }
                                 }
+                                property <string> now: AppState.type-in + AppState.type-out > 0 ? self.text : "";
+                                changed now => { AppState.text-typed(self.now, self.cursor-position-byte-offset); }
                                 property <int> epoch: AppState.draft-epoch;
                                 changed epoch => {
                                     // another chat's draft: the caret and selection it was left with
@@ -3667,6 +3669,17 @@ export component ChatPanel inherits Rectangle {
                                 input.focus();
                             }
                         }
+                    }
+                    // typing effects, over the text (and past the box's edges)
+                    if AppState.type-in + AppState.type-out > 0: TypeGhosts {
+                        x: box.absolute-position.x - typing.absolute-position.x + input.x;
+                        y: box.absolute-position.y - typing.absolute-position.y + input.y;
+                        width: 0px;
+                        height: 0px;
+                        cx: root.caret-x;
+                        cy: root.caret-y;
+                        font-size: input.font-size;
+                        font-family: Theme.font-family;
                     }
                     }
                 }

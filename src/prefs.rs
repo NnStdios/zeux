@@ -210,6 +210,11 @@ pub struct Prefs {
     pub status_msg: String,
     pub private_receipts: bool,
     pub send_typing: bool,
+    /// Typing effects in the message box (src/typefx.rs): typed letters (0 off, 1 pop, 2
+    /// slide), deleted text (0 off, 1 fade, 2 fall, 3 scatter), and how long they take.
+    pub type_in: i32,
+    pub type_out: i32,
+    pub type_ms: i32,
     /// Discord: sending, replies, reactions, edits and deletes from Zeux (low-risk mode).
     /// Off until the user turns it on, after the read-only trial (docs/PLAN.md §7.3, Gate B).
     pub discord_writing: bool,
@@ -301,6 +306,9 @@ impl Default for Prefs {
             status_msg: String::new(),
             private_receipts: false,
             send_typing: true,
+            type_in: 0,
+            type_out: 0,
+            type_ms: 260,
             discord_writing: false,
             voice_ptt: false,
             voice_ptt_key: 5,
@@ -467,6 +475,9 @@ impl Prefs {
                 put("voice_input", self.voice_input.clone());
                 put("voice_output", self.voice_output.clone());
             }
+            put("type_in", self.type_in.to_string());
+            put("type_out", self.type_out.to_string());
+            put("type_ms", self.type_ms.to_string());
             put("upload_mp4", self.upload_mp4.to_string());
             put("upload_png", self.upload_png.to_string());
             put("upload_ogg", self.upload_ogg.to_string());
@@ -731,6 +742,9 @@ impl Prefs {
                 "status_msg" => self.status_msg = v.clone(),
                 "private_receipts" => self.private_receipts = b,
                 "send_typing" => self.send_typing = b,
+                "type_in" => self.type_in = v.parse().unwrap_or(0),
+                "type_out" => self.type_out = v.parse().unwrap_or(0),
+                "type_ms" => self.type_ms = v.parse().unwrap_or(self.type_ms),
                 "discord_writing" => self.discord_writing = b,
                 "voice_ptt" => self.voice_ptt = b,
                 "voice_ptt_key" => {

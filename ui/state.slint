@@ -576,6 +576,25 @@ export struct Keybind {
 // What the composer does after a key in vim mode (src/vim.rs).
 // A highlighted run of text the field can't show itself (a visual block, a `:s` preview),
 // relative to the cursor: lines down, first and end column.
+// A copy of text that was just typed or deleted (src/typefx.rs)
+export struct TypeGhost {
+    text: string,
+    // deleted text: what was before it in its part, and between the caret and that part
+    // (`lead-back`: the part starts that much before the caret, else after)
+    before: string,
+    lead: string,
+    lead-back: bool,
+    // at the box's left edge, not by the caret
+    from-left: bool,
+    // rows under the caret's
+    row: int,
+    // typed: 1 pops, 2 slides in; deleted: 11 fades, 12 falls, 13 scatters
+    kind: int,
+    dx: float,
+    dy: float,
+    turn: float,
+}
+
 export struct VimMark {
     dy: int,
     from: int,
@@ -906,6 +925,14 @@ export global AppState {
     in-out property <bool> app-audio-only: true;
     in-out property <bool> noise-suppression: true;
     in-out property <bool> strong-noise;
+    // typing effects in the message box (src/typefx.rs): typed letters (0 off, 1 pop, 2
+    // slide), deleted text (0 off, 1 fade, 2 fall, 3 scatter), and how long they take
+    in-out property <int> type-in;
+    in-out property <int> type-out;
+    in-out property <int> type-ms: 260;
+    in-out property <[TypeGhost]> type-ghosts;
+    // the box's text changed (the caret at this byte)
+    callback text-typed(string, int);
     in-out property <bool> auto-gain;
     // the voice message being recorded (src/voicemsg.rs): "" | opening | on | done; rec-here: in
     // the chat on screen (it waits in its own); rec-at: how far it has played, 0 to 1

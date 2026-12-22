@@ -34,6 +34,7 @@ mod palette;
 mod people;
 mod theme;
 mod threads;
+mod typefx;
 mod vim;
 mod vimre;
 mod voicemsg;
@@ -2440,6 +2441,7 @@ fn wire_callbacks(win: &AppWindow) {
         }
         with_app(|app, ui| {
             let s = st(ui);
+            typefx::quiet();
             if backend::send_message(app, ui, &text) {
                 app.reply = None;
                 s.set_draft("".into());
@@ -2461,6 +2463,7 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_reply_to("".into());
         })
     });
+    s.on_text_typed(|text, caret| typefx::changed(&ui(), &text, caret));
     s.on_rec_start(|| with_app(voicemsg::start));
     s.on_rec_stop(|| voicemsg::stop(&ui()));
     s.on_rec_discard(|| voicemsg::discard(&ui()));

@@ -1907,6 +1907,48 @@ export component SmoothCaret inherits Rectangle {
 // Highlights a text field can't draw itself: vim's visual block, or what a `:s` being typed
 // will replace. Placed under the field (same x / y), measured from where the caret is, one
 // character cell at a time (exact for a monospaced font, close for others).
+// Letters coming into a text field and leaving it (src/typefx.rs), over it: each a copy that
+// moves and fades by itself. At the field's place, with its font.
+export component TypeGhosts inherits Rectangle {
+    // the caret's top left, in the field's coordinates
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> font-size;
+    in property <string> font-family;
+    in property <color> tint: Theme.accent;
+    one := Text { text: "0"; font-size: root.font-size; font-family: root.font-family; visible: false; }
+    two := Text { text: "0\n0"; font-size: root.font-size; font-family: root.font-family; visible: false; }
+    dot := Text { text: "."; font-size: root.font-size; font-family: root.font-family; visible: false; }
+    property <length> lh: two.preferred-height - one.preferred-height;
+    for g in AppState.type-ghosts: Rectangle {
+        property <float> t: 0;
+        animate t { duration: AppState.type-ms * 1ms; easing: g.kind < 10 ? ease-out : g.kind == 12 ? ease-in : ease-out-quad; }
+        init => { self.t = 1; }
+        // (with a dot after them, taken off again: a space at the end counts too)
+        lead := Text { text: g.lead + "."; font-size: root.font-size; font-family: root.font-family; visible: false; }
+        before := Text { text: g.before + "."; font-size: root.font-size; font-family: root.font-family; visible: false; }
+        property <length> skip: lead.preferred-width - dot.preferred-width;
+        width: letter.preferred-width;
+        height: root.lh;
+        // a typed letter ends at the caret; deleted text starts by it
+        x: g.kind < 10 ? root.cx - self.width : (g.from-left ? 0px : root.cx + (g.lead-back ? -self.skip : self.skip)) + before.preferred-width - dot.preferred-width;
+        y: root.cy + g.row * root.lh;
+        letter := Text {
+            text: g.text;
+            font-size: root.font-size;
+            font-family: root.font-family;
+            color: g.kind < 10 ? root.tint : Theme.text;
+            x: g.kind == 13 ? g.dx * 1px * parent.t : 0px;
+            y: g.kind == 2 ? (1 - parent.t) * root.lh * 0.6
+                : g.kind == 12 ? g.dy * 1px * parent.t
+                : g.kind == 13 ? (g.dy * parent.t * parent.t - 18 * parent.t) * 1px : 0px;
+            transform-scale: g.kind == 1 ? 1.9 - 0.9 * parent.t : g.kind == 13 ? 1 - 0.4 * parent.t : 1;
+            transform-rotation: g.kind == 13 ? g.turn * 1deg * parent.t : 0deg;
+            opacity: g.kind < 10 ? 0.9 * (1 - parent.t) : 1 - parent.t;
+        }
+    }
+}
+
 export component VimMarks inherits Rectangle {
     in property <[VimMark]> marks;
     // the caret's top left, in the field's coordinates

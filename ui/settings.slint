@@ -2865,6 +2865,51 @@ component CursorPage inherits VerticalLayout {
         }
     }
     Section {
+        title: "TYPING EFFECTS";
+        open: false;
+        Card {
+            height: tl.preferred-height;
+            tl := VerticalLayout {
+                padding: 16px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                SettingRow {
+                    title: "Letters you type";
+                    desc: "In the message box: a letter pops, or slides into place.";
+                    Segmented {
+                        width: 240px;
+                        options: ["Off", "Pop", "Slide"];
+                        selected: AppState.type-in;
+                        picked(i) => { AppState.type-in = i; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "Text you delete";
+                    desc: "A letter, a word, a line or all of it.";
+                    Segmented {
+                        width: 300px;
+                        options: ["Off", "Fade", "Fall", "Scatter"];
+                        selected: AppState.type-out;
+                        picked(i) => { AppState.type-out = i; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
+                    title: "How long";
+                    desc: AppState.type-ms + " ms";
+                    NumSlider {
+                        slider-width: 220px;
+                        enabled: AppState.type-in + AppState.type-out > 0;
+                        value: AppState.type-ms;
+                        soft-min: 100; soft-max: 800; hard-min: 50; hard-max: 2000; step: 10; unit: "ms";
+                        changed(v) => { AppState.type-ms = v; AppState.caret-changed(); }
+                    }
+                }
+            }
+        }
+    }
+    Section {
         title: "MOVEMENT";
         open: false;
         Card {

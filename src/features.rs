@@ -2002,6 +2002,9 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.voice_sensitivity = s.get_input_sensitivity();
     p.voice_noise = s.get_noise_suppression();
     p.voice_noise_strong = s.get_strong_noise();
+    p.type_in = s.get_type_in();
+    p.type_out = s.get_type_out();
+    p.type_ms = s.get_type_ms();
     p.voice_gain = s.get_auto_gain();
     p.voice_input = s.get_input_device().to_string();
     p.voice_output = s.get_output_device().to_string();
@@ -2182,6 +2185,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_input_sensitivity(p.voice_sensitivity);
         s.set_noise_suppression(p.voice_noise);
         s.set_strong_noise(p.voice_noise_strong);
+        s.set_type_in(p.type_in.clamp(0, 2));
+        s.set_type_out(p.type_out.clamp(0, 3));
+        s.set_type_ms(p.type_ms.clamp(50, 2000));
         s.set_auto_gain(p.voice_gain);
         s.set_input_device(p.voice_input.clone().into());
         s.set_output_device(p.voice_output.clone().into());
