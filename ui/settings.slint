@@ -1993,6 +1993,21 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Remember open rooms";
+                    desc: AppState.keep-rooms ? "A server opens at the room you left there, after a restart too." : "A server opens at the room you left there until Zeux closes; after a restart, at its own page.";
+                    off-default: AppState.keep-rooms;
+                    reset => { AppState.keep-rooms = false; AppState.caret-changed(); }
+                    Toggle {
+                        controlled: true;
+                        checked: AppState.keep-rooms;
+                        toggled(on) => {
+                            AppState.keep-rooms = on;
+                            AppState.caret-changed();
+                        }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Quick reactions";
                     desc: "How many of your recent reactions show on a message when you hover it.";
                     off-default: AppState.quick-reactions != 8;

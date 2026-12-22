@@ -2010,6 +2010,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.cloud_links = s.get_cloud_links();
     p.cloud_hosts = s.get_cloud_hosts().to_string();
     p.chat_previews = s.get_chat_previews();
+    p.keep_rooms = s.get_keep_rooms();
     p.presence = s.get_presence_state().to_string();
     p.status_msg = s.get_status_msg().to_string();
     p.private_receipts = s.get_private_receipts();
@@ -2225,6 +2226,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_cloud_links(p.cloud_links);
         s.set_cloud_hosts(p.cloud_hosts.clone().into());
         s.set_chat_previews(p.chat_previews);
+        s.set_keep_rooms(p.keep_rooms);
         s.set_presence_state(p.presence.clone().into());
         s.set_status_msg(p.status_msg.clone().into());
         s.set_private_receipts(p.private_receipts);

@@ -1512,7 +1512,6 @@ fn profile_changed(app: &mut App, ui: &AppWindow) {
     app.ws = 0;
     app.dm = None;
     app.last_server.clear();
-    app.last_channel.clear();
     if let Some(p) = with_net(|n| build(n, app.profiles.first(), &app.x.order)) {
         app.profiles[0] = p;
     }
@@ -2216,7 +2215,7 @@ fn open_pending(app: &mut App, ui: &AppWindow) {
                 app.ws = wi;
                 s.set_active_workspace(wi as i32);
                 s.set_active_kind(w.kind.into());
-                app.last_channel.insert((0, wi, si), ci);
+                app.last_rooms.set(&sd.server.id, crate::room_id(&sd.channels[ci]), sd.server.protocol != "mumble");
                 select_server(app, ui, si);
                 return;
             }
@@ -2994,7 +2993,6 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             }
             app.p = 0;
             app.last_server.clear();
-            app.last_channel.clear();
             let s = st(ui);
             s.set_me_name("".into());
             s.set_me_handle("".into());
@@ -3007,7 +3005,6 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             with_net(|n| n.real = false);
             app.p = app.p.saturating_sub(1);
             app.last_server.clear();
-            app.last_channel.clear();
             apply_profile(app, ui);
         }
         return;
@@ -3027,7 +3024,6 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         app.profiles.insert(0, new);
         with_net(|n| n.real = true);
         app.last_server.clear();
-        app.last_channel.clear();
         if switch {
             app.p = 0;
             with_net(|n| n.switch_on_login = false);

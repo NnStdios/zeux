@@ -15,6 +15,7 @@ mod fontchain;
 mod forward;
 mod fonts;
 mod images;
+mod lastroom;
 pub mod launch;
 mod material;
 mod menus;
@@ -75,8 +76,9 @@ struct App {
     plugins: Rc<VecModel<Plugin>>,
     store: Rc<VecModel<Plugin>>,
     images: HashMap<String, Image>,
-    last_server: HashMap<(usize, usize), usize>,
-    last_channel: HashMap<(usize, usize, usize), usize>,
+    /// (profile, workspace) -> the server open there last, by its ID.
+    last_server: HashMap<(usize, usize), String>,
+    last_rooms: lastroom::LastRooms,
     switcher: Vec<Target>,
     themes: Vec<theme::ThemeSpec>,
     fonts: Vec<String>,
@@ -533,7 +535,8 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
         features::side_reset(app, ui);
         return;
     }
-    let srv = *app.last_server.get(&(app.p, i)).unwrap_or(&0);
+    let last = app.last_server.get(&(app.p, i));
+    let srv = app.prof().workspaces.get(i).and_then(|w| w.servers.iter().position(|sd| last.is_some_and(|l| sd.server.id == *l))).unwrap_or(0);
     select_server(app, ui, srv);
 }
 
@@ -551,7 +554,8 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
     let s = st(ui);
     app.server = i;
     app.dm = None;
-    app.last_server.insert((app.p, app.ws), i);
+    let id = app.prof().workspaces[app.ws].servers[i].server.id.to_string();
+    app.last_server.insert((app.p, app.ws), id);
     features::set_active_rail(app, ui);
     let sd = &app.profiles[app.p].workspaces[app.ws].servers[i];
     s.set_server_name(sd.server.name.clone());
@@ -566,7 +570,7 @@ fn select_server(app: &mut App, ui: &AppWindow, i: usize) {
     features::refresh_members(app, ui);
     // the room you had open here, else the server's own page (also while it has no rooms:
     // a Mumble server that isn't connected)
-    match app.last_channel.get(&(app.p, app.ws, i)).copied().filter(|&ch| ch < sd.channels.len()) {
+    match app.last_rooms.get(&sd.server.id).and_then(|r| sd.channels.iter().position(|c| room_id(c) == r)) {
         Some(ch) => {
             app.channel = ch;
             refresh_channels(app, ui);
@@ -587,7 +591,8 @@ fn open_server_home(app: &mut App, ui: &AppWindow) {
     }
     let s = st(ui);
     app.dm = None;
-    app.last_channel.remove(&(app.p, app.ws, app.server));
+    let id = app.prof().workspaces[app.ws].servers[app.server].server.id.to_string();
+    app.last_rooms.forget(&id);
     s.set_home_page("overview".into());
     s.set_server_home(true);
     player::left_chat(ui);
@@ -630,6 +635,19 @@ fn server_rooms(sd: &mock::ServerData) -> Vec<RoomCard> {
     v.into_iter().map(|x| x.1).collect()
 }
 
+/// What names a room among its server's (the demo's have no IDs).
+fn room_id(c: &mock::ChannelData) -> &str {
+    if c.id.is_empty() { &c.name } else { &c.id }
+}
+
+/// The server opens at this room the next time.
+fn left_open(app: &mut App, ws: usize, server: usize, channel: usize) {
+    let Some(sd) = app.profiles[app.p].workspaces.get(ws).and_then(|w| w.servers.get(server)) else { return };
+    if let Some(c) = sd.channels.get(channel) {
+        app.last_rooms.set(&sd.server.id, room_id(c), sd.server.protocol != "mumble" && backend::is_real(app));
+    }
+}
+
 fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     // a workspace without servers (Home) has no channels to pick
     if app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).is_none() {
@@ -645,7 +663,7 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     s.set_show_emoji(false);
     s.set_show_gif(false);
     app.channel = real;
-    app.last_channel.insert((app.p, app.ws, app.server), real);
+    left_open(app, app.ws, app.server, real);
     if let Some(ch) = app.prof().workspaces[app.ws].servers[app.server].channels.get(real) {
         let key = format!("{}/{}/{}", app.prof().profile.name, app.prof().workspaces[app.ws].servers[app.server].server.id, ch.name);
         switch_draft(app, ui, key);
@@ -926,6 +944,7 @@ fn store_drafts(app: &mut App, ui: &AppWindow) {
         drafts::save_text(&text);
         app.drafts_written = text;
     }
+    app.last_rooms.store(st(ui).get_keep_rooms());
 }
 
 /// A notification was clicked: its chat opens (in the real profile) and the window comes up.
@@ -980,7 +999,7 @@ fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
                 s.set_active_workspace(ws as i32);
                 s.set_active_kind(app.prof().workspaces[ws].kind.into());
             }
-            app.last_channel.insert((app.p, ws, server), channel);
+            left_open(app, ws, server, channel);
             let is_voice = app.prof().workspaces[ws].servers[server].channels[channel].kind == "voice";
             select_server(app, ui, server);
             if is_voice && app.prof().workspaces[ws].kind == "mumble" {
@@ -1308,7 +1327,7 @@ pub fn run(launch: Launch) {
         store: Rc::new(VecModel::from(if DEMO { mock::store_plugins() } else { vec![] })),
         images: HashMap::new(),
         last_server: HashMap::new(),
-        last_channel: HashMap::new(),
+        last_rooms: if prefs.keep_rooms { lastroom::LastRooms::load() } else { Default::default() },
         switcher: vec![],
         themes,
         fonts: vec![],

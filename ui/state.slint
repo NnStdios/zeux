@@ -1527,6 +1527,8 @@ export global AppState {
     callback cloud-save(int, int);
     // the last message under each chat's name in the sidebar
     in-out property <bool> chat-previews: true;
+    // a server opens at the room you left there after a restart too
+    in-out property <bool> keep-rooms;
     // what attachments become before they're sent (the defaults; each file can change it)
     in-out property <bool> upload-mp4;
     in-out property <bool> upload-png;
