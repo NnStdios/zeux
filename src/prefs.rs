@@ -1015,7 +1015,7 @@ pub fn write_file(f: &std::path::Path, text: &str) {
 }
 
 /// The user's Vim / Neovim config, first found: (path, contents, is Lua).
-pub fn find_vimrc() -> Option<(PathBuf, String, bool)> {
+pub fn find_vimrc() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
     let mut c: Vec<PathBuf> = Vec::new();
     let nvim = if cfg!(windows) {
@@ -1037,11 +1037,7 @@ pub fn find_vimrc() -> Option<(PathBuf, String, bool)> {
         c.push(h.join(".vim").join("vimrc"));
         c.push(h.join("vimfiles").join("vimrc"));
     }
-    c.into_iter().find_map(|p| {
-        let text = std::fs::read_to_string(&p).ok()?;
-        let lua = p.extension().is_some_and(|e| e == "lua");
-        Some((p, text, lua))
-    })
+    c.into_iter().find(|p| p.is_file())
 }
 
 // ------------------------------------------------------------------ share codes

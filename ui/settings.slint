@@ -2497,7 +2497,7 @@ component KeybindsPage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Use my vim / nvim config";
-                desc: AppState.vimrc-info != "" ? AppState.vimrc-info : "Reads mappings, mapleader and a few options (ignorecase, smartcase, clipboard) from init.lua / init.vim / .vimrc. Plugins, functions and autocommands are skipped.";
+                desc: AppState.vimrc-info != "" ? AppState.vimrc-info : "Reads mappings, mapleader and a few options (ignorecase, smartcase, clipboard) from init.lua / init.vim / .vimrc and the files of yours they read. Plugins, functions and autocommands are skipped.";
                 Toggle {
                     controlled: true;
                     checked: AppState.vimrc-enabled;

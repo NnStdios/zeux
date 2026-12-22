@@ -1564,13 +1564,17 @@ fn load_vimrc(app: &mut App, ui: &AppWindow, on: bool) {
         s.set_vimrc_info("".into());
         return;
     }
-    match prefs::find_vimrc() {
-        Some((path, text, lua)) => {
-            let r = if lua { v.source_lua(&text) } else { v.source_vimscript(&text) };
+    match prefs::find_vimrc().and_then(|p| Some((v.source_config(&p)?, p))) {
+        Some((r, path)) => {
             s.set_vimrc_info(
                 format!(
-                    "{}: {} mappings, {} options{}",
+                    "{}{}: {} mappings, {} options{}",
                     path.display(),
+                    match r.files {
+                        0 | 1 => String::new(),
+                        2 => " and a file it reads".into(),
+                        n => format!(" and {} files it reads", n - 1),
+                    },
                     r.maps,
                     r.options,
                     if r.skipped > 0 { format!(" ({} lines skipped: plugins, functions…)", r.skipped) } else { String::new() }

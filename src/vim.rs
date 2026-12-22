@@ -5,7 +5,7 @@
 //! work across them like in Vim: counts, registers (`"a`–`"z`, `"0`, `"+`), `d c y g~ gu gU > <` with
 //! any motion or `iw aw i" a( ip …`, `x X s S D C Y p P J r ~ u Ctrl+R Ctrl+A/X`, `.` repeat,
 //! macros (`q{reg}` … `q`, `@{reg}`, `@@`), search (`/ ? n N * #`) and key mappings (`:map` and
-//! friends, or loaded from the user's vimrc / init.lua, see [`Vim::source_vimscript`]).
+//! friends, or loaded from the user's vimrc / init.lua, see [`Vim::source_config`]).
 //!
 //! Keys that have no meaning inside the message box drive the app instead and come back as
 //! [`Effect`]s: Enter in normal mode sends, Ctrl+D/U/F/B/E/Y scroll the chat, Ctrl+W h/j/k/l moves
@@ -16,6 +16,7 @@
 
 use slint::platform::Key;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 // ------------------------------------------------------------------ keys
 
@@ -585,6 +586,25 @@ pub struct SourceReport {
     pub maps: usize,
     pub options: usize,
     pub skipped: usize,
+    /// How many files were read.
+    pub files: usize,
+}
+
+impl SourceReport {
+    fn add(&mut self, r: SourceReport) {
+        self.maps += r.maps;
+        self.options += r.options;
+        self.skipped += r.skipped;
+        self.files += r.files;
+    }
+}
+
+/// The user's config while it's read: where `require` and `:source` look, the files being read
+/// (one inside another), and the ones read so far (each is read once).
+struct Config {
+    root: PathBuf,
+    at: Vec<PathBuf>,
+    seen: Vec<PathBuf>,
 }
 
 enum M {
@@ -728,6 +748,7 @@ pub struct Vim {
     depth: u32,
     budget: u32,
     sourcing: bool,
+    config: Option<Config>,
     // per call
     effects: Vec<Effect>,
     message: String,
@@ -801,6 +822,7 @@ impl Default for Vim {
             depth: 0,
             budget: 0,
             sourcing: false,
+            config: None,
             effects: Vec::new(),
             message: String::new(),
             passthrough: false,
@@ -3699,18 +3721,103 @@ impl Vim {
 
     // ---- the user's vimrc ----
 
+    /// Reads the user's config from its first file on: that file and the ones it reads itself
+    /// (`:source`, `:runtime`, `require` of its own modules), then what Neovim reads without
+    /// being told (`plugin/`, `after/plugin/`). Plugins' own files aren't among them.
+    pub fn source_config(&mut self, first: &Path) -> Option<SourceReport> {
+        let dir = first.parent()?.to_path_buf();
+        // a ~/.vimrc has its other files in ~/.vim (vimfiles on Windows)
+        let at_home = first.ends_with(".vimrc") || first.ends_with("_vimrc");
+        let root = [".vim", "vimfiles"].map(|d| dir.join(d)).into_iter().find(|d| at_home && d.is_dir()).unwrap_or(dir);
+        self.config = Some(Config { root: root.clone(), at: Vec::new(), seen: Vec::new() });
+        let rep = self.include(first).map(|mut rep| {
+            for d in ["plugin", "after/plugin"] {
+                let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(d)).into_iter().flatten().flatten().map(|f| f.path()).collect();
+                files.retain(|f| f.extension().is_some_and(|e| e == "lua" || e == "vim"));
+                files.sort();
+                for f in files {
+                    rep.add(self.include(&f).unwrap_or_default());
+                }
+            }
+            rep
+        });
+        self.config = None;
+        rep
+    }
+
+    /// Reads one more file of the config, once. None: there's no such file.
+    fn include(&mut self, file: &Path) -> Option<SourceReport> {
+        let c = self.config.as_mut()?;
+        let file = std::fs::canonicalize(file).ok()?;
+        if c.seen.contains(&file) || c.seen.len() >= 200 {
+            return Some(SourceReport::default());
+        }
+        if !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() < 1 << 20) {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&std::fs::read(&file).ok()?).into_owned();
+        let lua = file.extension().is_some_and(|e| e == "lua");
+        c.seen.push(file.clone());
+        c.at.push(file);
+        let mut rep = if lua { self.source_lua(&text) } else { self.source_vimscript(&text) };
+        if let Some(c) = self.config.as_mut() {
+            c.at.pop();
+        }
+        rep.files += 1;
+        Some(rep)
+    }
+
+    /// The file a `:source` names.
+    fn sourced(&self, name: &str) -> Option<PathBuf> {
+        let c = self.config.as_ref()?;
+        let name = name.trim().trim_matches(['"', '\'']);
+        let home = || std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+        let under = |d: PathBuf, rest: &str| d.join(rest.trim_start_matches(['/', '\\']));
+        for here in ["<sfile>:p:h", "<sfile>:h", "%:p:h"] {
+            if let Some(rest) = name.strip_prefix(here) {
+                return Some(under(c.at.last()?.parent()?.to_path_buf(), rest));
+            }
+        }
+        if let Some(rest) = name.strip_prefix('~') {
+            return Some(under(home()?, rest));
+        }
+        if let Some(rest) = name.strip_prefix('$') {
+            let n = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
+            let dir = if &rest[..n] == "HOME" { home()? } else { PathBuf::from(std::env::var_os(&rest[..n])?) };
+            return Some(under(dir, &rest[n..]));
+        }
+        // (an absolute one stays as it is)
+        Some(c.root.join(name))
+    }
+
+    /// The config's own Lua module of this name (a plugin's: None).
+    fn lua_module(&self, name: &str) -> Option<PathBuf> {
+        let c = self.config.as_ref()?;
+        if name.contains("..") || !name.chars().all(|c| c.is_alphanumeric() || "_-./".contains(c)) {
+            return None;
+        }
+        let m = c.root.join("lua").join(name.replace('.', "/").trim_start_matches('/'));
+        [m.with_extension("lua"), m.join("init.lua")].into_iter().find(|p| p.is_file())
+    }
+
     /// Reads mappings, `mapleader` and a few options from a vimrc / init.vim. Everything else
     /// (plugins, autocommands, functions, colors) is skipped; a chat box has no use for it.
     pub fn source_vimscript(&mut self, text: &str) -> SourceReport {
         let mut rep = SourceReport::default();
-        self.sourcing = true;
+        let was = std::mem::replace(&mut self.sourcing, true);
         let mut in_function = false;
-        let mut in_lua = false;
+        // a `lua << EOF` block: what ends it, and the Lua in it so far
+        let mut in_lua: Option<(String, String)> = None;
         for raw in text.lines() {
             let l = raw.trim().trim_start_matches(':').trim();
-            if in_lua {
-                if l == "EOF" {
-                    in_lua = false;
+            if let Some((end, lua)) = &mut in_lua {
+                if l == end {
+                    let lua = std::mem::take(lua);
+                    in_lua = None;
+                    rep.add(self.source_lua(&lua));
+                } else {
+                    lua.push_str(raw);
+                    lua.push('\n');
                 }
                 continue;
             }
@@ -3728,8 +3835,9 @@ impl Vim {
                 rep.skipped += 1;
                 continue;
             }
-            if l.starts_with("lua") && l.contains("<<") {
-                in_lua = true;
+            if let Some(end) = l.strip_prefix("lua").and_then(|r| r.trim_start().strip_prefix("<<")) {
+                let end = end.trim().trim_start_matches("trim").trim();
+                in_lua = Some((if end.is_empty() { "." } else { end }.to_string(), String::new()));
                 continue;
             }
             let word = l.split(|c: char| c.is_whitespace() || c == '!').next().unwrap_or("");
@@ -3753,32 +3861,48 @@ impl Vim {
                 } else {
                     rep.skipped += 1;
                 }
+            } else if word == "lua" {
+                rep.add(self.source_lua(&l[3..]));
+            } else if matches!(word, "source" | "so" | "luafile" | "runtime" | "ru") {
+                let name = l[word.len() + bang as usize..].trim();
+                match self.sourced(name).and_then(|f| self.include(&f)) {
+                    Some(r) => rep.add(r),
+                    None => rep.skipped += 1,
+                }
             } else {
                 rep.skipped += 1;
             }
         }
-        self.sourcing = false;
+        self.sourcing = was;
         self.message.clear();
         rep
     }
 
     /// The same for an init.lua: `vim.keymap.set(...)`, `vim.api.nvim_set_keymap(...)`,
-    /// `vim.g.mapleader = ...` and `vim.opt.<option> = ...`, with plain string arguments.
+    /// `vim.g.mapleader = ...` and `vim.opt.<option> = ...`, with plain string arguments, also
+    /// under a name the file gives them (`local map = vim.keymap.set`); `vim.cmd` with
+    /// Vimscript in it, and `require` of the config's own modules.
     pub fn source_lua(&mut self, text: &str) -> SourceReport {
         let mut rep = SourceReport::default();
-        self.sourcing = true;
+        let was = std::mem::replace(&mut self.sourcing, true);
         // statements in file order
         let mut events: Vec<(usize, u8)> = Vec::new();
-        for (pat, kind) in [("vim.keymap.set(", 0u8), ("vim.api.nvim_set_keymap(", 1), ("vim.g.mapleader", 2), ("vim.opt.", 3), ("vim.o.", 3)] {
+        for (pat, kind) in lua_names(text) {
             let mut from = 0;
-            while let Some(i) = text[from..].find(pat) {
+            while let Some(i) = text[from..].find(&pat) {
                 let at = from + i;
-                // skip comments
-                let line_start = text[..at].rfind('\n').map_or(0, |x| x + 1);
-                if !text[line_start..at].contains("--") {
-                    events.push((at + pat.len(), kind));
-                }
                 from = at + pat.len();
+                // part of a longer name, or the function being defined
+                let before = &text[..at];
+                if before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == ':') || before.trim_end().ends_with("function") {
+                    continue;
+                }
+                // skip comments
+                let line_start = before.rfind('\n').map_or(0, |x| x + 1);
+                let block = before.rfind("--[[").is_some_and(|b| !before[b..].contains("]]"));
+                if !text[line_start..at].contains("--") && !block {
+                    events.push((from, kind));
+                }
             }
         }
         events.sort();
@@ -3850,6 +3974,28 @@ impl Vim {
                         }
                     }
                 }
+                // require("x"), require "x", pcall(require, "x")
+                4 => {
+                    let t = tail.trim_start().trim_start_matches(['(', ',']).trim_start();
+                    if let Some((LuaVal::Str(name), _)) = lua_value(t).filter(|_| t.starts_with(['"', '\'', '['])) {
+                        if let Some(r) = self.lua_module(&name).and_then(|f| self.include(&f)) {
+                            rep.add(r);
+                        }
+                    }
+                }
+                // vim.cmd("…"), vim.cmd [[…]]: Vimscript
+                5 => {
+                    let t = tail.trim_start().trim_start_matches('(').trim_start();
+                    if let Some((LuaVal::Str(cmds), _)) = lua_value(t).filter(|_| t.starts_with(['"', '\'', '['])) {
+                        rep.add(self.source_vimscript(&cmds));
+                    }
+                }
+                // dofile("…"), vim.cmd.source("…")
+                6 => {
+                    if let Some(LuaVal::Str(name)) = lua_args(tail).first() {
+                        rep.add(self.sourced(name).and_then(|f| self.include(&f)).unwrap_or_default());
+                    }
+                }
                 _ => {
                     let name: String = tail.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
                     let rest = tail[name.len()..].trim_start();
@@ -3880,7 +4026,7 @@ impl Vim {
                 }
             }
         }
-        self.sourcing = false;
+        self.sourcing = was;
         rep
     }
 }
@@ -4133,6 +4279,46 @@ fn classify(s: &str) -> LuaVal {
         }
     }
     LuaVal::Other(t.to_string())
+}
+
+/// What a Lua config calls to set keys and options, each with what it is (`Vim::source_lua`):
+/// Neovim's own names, and the names this file gives them.
+fn lua_names(text: &str) -> Vec<(String, u8)> {
+    let own = [("vim.keymap.set(", 0u8), ("vim.api.nvim_set_keymap(", 1), ("vim.g.mapleader", 2), ("vim.opt.", 3), ("vim.o.", 3), ("require", 4), ("vim.cmd", 5), ("dofile(", 6), ("vim.cmd.source(", 6)];
+    let mut v: Vec<(String, u8)> = own.iter().map(|(p, k)| (p.to_string(), *k)).collect();
+    let mut add = |name: &str, end: &str, kind: u8| {
+        let pat = format!("{name}{end}");
+        if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') && !v.iter().any(|x| x.0 == pat) {
+            v.push((pat, kind));
+        }
+    };
+    let mut rest = text;
+    while let Some(i) = rest.find("local ") {
+        rest = &rest[i + 6..];
+        // local function map(mode, lhs, rhs, opts) … vim.keymap.set(…)
+        if let Some((name, after)) = rest.strip_prefix("function ").and_then(|f| f.split_once('(')) {
+            let (params, body) = after.split_once(')').unwrap_or((after, ""));
+            let body = &body[..body.char_indices().nth(600).map_or(body.len(), |x| x.0)];
+            if params.split(',').count() >= 3 && params.trim_start().starts_with('m') && (body.contains("keymap.set(") || body.contains("nvim_set_keymap(")) {
+                add(name.trim(), "(", 0);
+            }
+            continue;
+        }
+        let line = rest.lines().next().unwrap_or("");
+        let Some((name, value)) = line.split_once('=') else { continue };
+        let value = value.split("--").next().unwrap_or("").trim().trim_end_matches(';');
+        match value {
+            "vim.keymap.set" => add(name.trim(), "(", 0),
+            "vim.keymap" => add(name.trim(), ".set(", 0),
+            "vim.api.nvim_set_keymap" => add(name.trim(), "(", 1),
+            "vim.api" => add(name.trim(), ".nvim_set_keymap(", 1),
+            "vim.g" => add(name.trim(), ".mapleader", 2),
+            "vim.opt" | "vim.o" => add(name.trim(), ".", 3),
+            "vim.cmd" => add(name.trim(), "", 5),
+            _ => {}
+        }
+    }
+    v
 }
 
 /// The arguments of a call, `s` being what follows its `(`.
@@ -4733,7 +4919,7 @@ mod tests {
         let rep = v.source_vimscript(
             "\" comment\nlet mapleader = \" \"\nset ignorecase smartcase number\ninoremap jk <Esc>\nnnoremap <leader>w :w<CR>\nnnoremap Y y$\nfunction! Foo()\n  nnoremap x y\nendfunction\nautocmd BufRead * echo 1\n",
         );
-        assert_eq!(rep, SourceReport { maps: 3, options: 4, skipped: 2 });
+        assert_eq!(rep, SourceReport { maps: 3, options: 4, skipped: 2, files: 0 });
         assert!(v.opts.ignorecase && v.opts.smartcase);
         // jk leaves insert mode; j alone waits, then is typed
         let (mut t, mut c, mut a) = ("ab".to_string(), 2, 2);
@@ -4757,9 +4943,39 @@ mod tests {
         let rep = l.source_lua(
             "vim.g.mapleader = ' '\nvim.opt.smartcase = true\nvim.keymap.set('i', 'jj', '<Esc>')\nvim.keymap.set({'n','v'}, '<leader>y', '\"+y')\nvim.keymap.set('n', '<leader>f', function() end)\n-- vim.keymap.set('n', 'a', 'b')\nvim.api.nvim_set_keymap('n', 'H', '^', { noremap = true })\n",
         );
-        assert_eq!(rep, SourceReport { maps: 3, options: 2, skipped: 1 });
+        assert_eq!(rep, SourceReport { maps: 3, options: 2, skipped: 1, files: 0 });
         assert_eq!(l.mappings()[1].lhs, vec![Tok::Ch(' '), Tok::Ch('y')]);
         assert_eq!(l.mappings()[1].modes, "nx");
+    }
+
+    #[test]
+    fn a_config_of_several_files() {
+        let dir = std::env::temp_dir().join(format!("zeux-vim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = |name: &str, text: &str| {
+            let p = dir.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        };
+        // the usual layout: options and keys in modules, some Vimscript, plugins not here
+        file("init.lua", "require('config.options')\nrequire \"config.keys\"\nlocal ok, t = pcall(require, 'telescope')\nvim.cmd [[\n  source old.vim\n  colorscheme x\n]]\n--[[\nvim.keymap.set('n', 'zz', 'x')\n]]\n");
+        file("lua/config/options.lua", "local g = vim.g\ng.mapleader = ' '\nlocal opt = vim.opt\nopt.smartcase = true\n");
+        file("lua/config/keys/init.lua", "local map = vim.keymap.set\nmap('n', '<leader>q', 'dd', { desc = 'x' })\nlocal function nmap(mode, lhs, rhs, opts)\n  vim.keymap.set(mode, lhs, rhs, opts)\nend\nnmap('i', 'jk', '<Esc>')\nrequire('config.keys')\nremap('n', 'a', 'b')\n");
+        file("old.vim", "source <sfile>:h/more/last.vim\nlua << EOF\nvim.keymap.set('n', 'H', '^')\nEOF\nsource gone.vim\n");
+        file("more/last.vim", "nnoremap L $\nsource old.vim\n");
+        file("plugin/own.vim", "inoremap jj <Esc>\n");
+        file("plugin/notes.txt", "inoremap no no\n");
+        let mut v = Vim::default();
+        let rep = v.source_config(&dir.join("init.lua")).unwrap();
+        let mut lhs: Vec<String> = v.mappings().iter().map(|m| notation(&m.lhs)).collect();
+        lhs.sort();
+        assert_eq!(lhs, [" q", "H", "L", "jj", "jk"].map(String::from), "{rep:?}");
+        assert!(v.opts.smartcase);
+        assert_eq!((rep.maps, rep.options, rep.files), (5, 2, 6));
+        assert!(v.source_config(&dir.join("none.lua")).is_none());
+        // without a config folder nothing else is read
+        assert_eq!(v.source_vimscript("source old.vim\n").skipped, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
