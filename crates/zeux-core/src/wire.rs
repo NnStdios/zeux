@@ -86,18 +86,22 @@ pub(crate) fn take(path: &str) -> std::io::Result<Vec<u8>> {
     Ok(b)
 }
 
-/// A protocol name read off the wire, kept for the rest of the run (the model holds them as
-/// `&'static str`): each distinct name is kept once.
-pub(crate) fn protocol<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+/// A name kept for the rest of the run (the model holds protocols as `&'static str`): each
+/// distinct one is kept once.
+pub fn intern(s: &str) -> &'static str {
     static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let s = String::deserialize(d)?;
     let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(n) = names.iter().find(|n| **n == s) {
-        return Ok(n);
+        return n;
     }
-    let n: &'static str = Box::leak(s.into_boxed_str());
+    let n: &'static str = Box::leak(s.to_string().into_boxed_str());
     names.push(n);
-    Ok(n)
+    n
+}
+
+/// A protocol name read off the wire.
+pub(crate) fn protocol<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    String::deserialize(d).map(|s| intern(&s))
 }
 
 #[cfg(test)]

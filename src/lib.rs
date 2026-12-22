@@ -1421,6 +1421,7 @@ pub fn run(launch: Launch) {
         .select();
 
     let ui = AppWindow::new().expect("create window");
+    backend::show_platforms(&ui);
     let t_new = t0.elapsed().as_secs_f64() * 1000.0;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     if launch.has_placement {
@@ -3189,6 +3190,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_connect_account(|p, server, user, password, extra| backend::connect(&p, &server, &user, &password, &extra));
     s.on_login_protocol(|p| backend::login_protocol(&p));
     s.on_cancel_login(|| backend::cancel_login());
+    s.on_pick_login_method(|p, i| backend::pick_login_method(&p, i.max(0) as usize));
+    s.on_connect_platform(|p| backend::connect_platform(&p));
     s.on_add_mumble_server(|server, password| backend::add_mumble_server(&server, &password));
     s.on_server_link(|what| {
         with_app(|app, ui| {

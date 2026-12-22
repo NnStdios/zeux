@@ -4,10 +4,10 @@
 //! One process serves every account of its protocol. It starts with the first account and
 //! stops when the last one ends. If it exits while accounts still run, it is started again
 //! (after 1 s, doubling to a minute while it keeps failing soon after a start) and told to
-//! restore each of them; commands sent while it's down are dropped. Its stderr goes to a log
-//! file, kept from the last start.
+//! restore each of them (one that was still signing in fails instead); commands sent while
+//! it's down are dropped. Its stderr goes to a log file, kept from the last start.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -26,6 +26,8 @@ pub struct Plugin {
     pub protocol: String,
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// The folder it runs in; none: Zeux's.
+    pub dir: Option<PathBuf>,
     /// What it can do. Voice is off whatever it says, until plugins get a voice path.
     pub capabilities: Capabilities,
     /// Where its stderr goes; none: Zeux's own stderr.
@@ -42,7 +44,7 @@ pub struct ProcessConnector {
 
 impl ProcessConnector {
     pub fn new(plugin: Plugin) -> Self {
-        let protocol: &'static str = Box::leak(plugin.protocol.clone().into_boxed_str());
+        let protocol: &'static str = wire::intern(&plugin.protocol);
         let mut caps = plugin.capabilities.clone();
         caps.voice = false;
         caps.voice_in_every_channel = false;
@@ -131,6 +133,9 @@ impl Running {
 fn start(plugin: &Plugin) -> std::io::Result<Running> {
     let mut cmd = tokio::process::Command::new(&plugin.program);
     cmd.args(&plugin.args).env("ZEUX_WIRE_DIR", wire::dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
+    if let Some(d) = &plugin.dir {
+        cmd.current_dir(d);
+    }
     if let Some(log) = &plugin.log {
         if let Some(d) = log.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -176,6 +181,8 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
     let mut presence = crate::watch_presence();
     let mut wait = Duration::from_secs(1);
     let mut first: Vec<(String, Start)> = Vec::new();
+    // sent a sign-in it hasn't answered yet
+    let mut signing_in: HashSet<String> = HashSet::new();
     let notice = |account: &str, text: String| events.send(Event::Notice { account: account.into(), text });
     // the accounts it was asked for, while it isn't running; told to restore when it is
     let take = |m: Msg, accounts: &mut HashMap<String, (PathBuf, oneshot::Sender<()>)>, first: &mut Vec<(String, Start)>| match m {
@@ -229,6 +236,9 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
         let mut told: Vec<String> = Vec::new();
         for (account, start) in first.drain(..) {
             if let Some((dir, _)) = accounts.get(&account) {
+                if let Start::Login(_) = start {
+                    signing_in.insert(account.clone());
+                }
                 p.send(&ToPlugin::Start { account: account.clone(), dir: dir.clone(), start });
                 told.push(account);
             }
@@ -243,6 +253,9 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
             tokio::select! {
                 m = rx.recv() => match m {
                     Some(Msg::Open { account, dir, start, done }) => {
+                        if let Start::Login(_) = start {
+                            signing_in.insert(account.clone());
+                        }
                         p.send(&ToPlugin::Start { account: account.clone(), dir: dir.clone(), start });
                         accounts.insert(account, (dir, done));
                     }
@@ -253,6 +266,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                     }
                     Some(Msg::Close { account }) => {
                         accounts.remove(&account);
+                        signing_in.remove(&account);
                         if accounts.is_empty() {
                             break false;
                         }
@@ -265,8 +279,14 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                     }
                 }
                 m = p.out.recv() => match m {
-                    Some(Ok(FromPlugin::Event(e))) => events.send(e),
+                    Some(Ok(FromPlugin::Event(e))) => {
+                        if let Event::LoggedIn { account } = &e {
+                            signing_in.remove(account);
+                        }
+                        events.send(e);
+                    }
                     Some(Ok(FromPlugin::Ended { account })) => {
+                        signing_in.remove(&account);
                         if let Some((_, done)) = accounts.remove(&account) {
                             let _ = done.send(());
                         }
@@ -297,6 +317,15 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
         let log = plugin.log.as_deref().map(|l| format!(" (its log: {})", l.display())).unwrap_or_default();
         eprintln!("zeux plugin {protocol}: stopped, {status}; starting it again in {}s{log}", wait.as_secs());
         let name = if plugin.capabilities.name.is_empty() { protocol } else { plugin.capabilities.name.as_str() };
+        // nothing is saved for these to restore, and the password isn't sent a second time
+        for account in signing_in.drain() {
+            if let Some((dir, done)) = accounts.remove(&account) {
+                let _ = std::fs::remove_dir_all(&dir);
+                events.send(Event::LoginFailed { protocol, error: format!("the plugin stopped ({status})") });
+                events.send(Event::AccountGone(account));
+                let _ = done.send(());
+            }
+        }
         for account in accounts.keys() {
             notice(account, format!("{name} stopped ({status}); starting it again"));
         }
@@ -347,8 +376,9 @@ n=0
 while IFS= read -r l; do
   n=$((n+1))
   case "$l" in
+    *'"Start"'*early*) exit 4 ;;
     *'"Start"'*'"Restore"'*) echo '{"v":1,"m":{"Event":{"Notice":{"account":"t/a","text":"restore"}}}}' ;;
-    *'"Start"'*) echo '{"v":1,"m":{"Event":{"Notice":{"account":"t/a","text":"login"}}}}' ;;
+    *'"Start"'*) echo '{"v":1,"m":{"Event":{"Notice":{"account":"t/a","text":"login"}}}}' ; echo '{"v":1,"m":{"Event":{"LoggedIn":{"account":"t/a"}}}}' ;;
     *'"Presence"'*) echo '{"v":1,"m":{"Event":{"Notice":{"account":"t/a","text":"presence"}}}}' ;;
     *crash*) exit 3 ;;
     *bye*) echo '{"v":1,"m":{"Ended":{"account":"t/a"}}}' ;;
@@ -388,7 +418,8 @@ done
         let c = ProcessConnector::new(Plugin {
             protocol: "t".into(),
             program: "sh".into(),
-            args: vec![script.display().to_string()],
+            args: vec!["plugin.sh".into()],
+            dir: Some(base.clone()),
             capabilities: Capabilities { reactions: true, voice: true, ..Default::default() },
             log: Some(log.clone()),
         });
@@ -425,11 +456,39 @@ done
     }
 
     #[tokio::test]
+    async fn a_crash_while_signing_in_fails_the_login() {
+        let base = std::env::temp_dir().join(format!("zeux-plugin-early-{}", std::process::id()));
+        let dir = base.join("a");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(base.join("plugin.sh"), SCRIPT).unwrap();
+        let c = ProcessConnector::new(Plugin {
+            protocol: "t".into(),
+            program: "sh".into(),
+            args: vec!["plugin.sh".into()],
+            dir: Some(base.clone()),
+            capabilities: Capabilities::default(),
+            log: None,
+        });
+        let ev = Events::new(|| {});
+        let (_tx, rx) = mpsc::unbounded_channel();
+        let login = crate::LoginRequest::Plugin { protocol: "t", method: "early".into(), fields: Default::default() };
+        tokio::time::timeout(Duration::from_secs(5), c.run(Ctx { id: "t/a".into(), dir: dir.clone(), events: ev.clone() }, Start::Login(login), rx))
+            .await
+            .expect("run returns");
+        let got = ev.drain();
+        assert!(got.iter().any(|e| matches!(e, Event::LoginFailed { error, .. } if error.contains("stopped"))), "{got:?}");
+        assert!(got.iter().any(|e| matches!(e, Event::AccountGone(a) if a == "t/a")), "{got:?}");
+        assert!(!dir.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
     async fn a_missing_program_fails_the_login() {
         let c = ProcessConnector::new(Plugin {
             protocol: "nope".into(),
             program: "/nonexistent/zeux-plugin".into(),
             args: vec![],
+            dir: None,
             capabilities: Capabilities::default(),
             log: None,
         });

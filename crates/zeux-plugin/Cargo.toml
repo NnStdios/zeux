@@ -1,0 +1,15 @@
+[package]
+name = "zeux-plugin"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: write a messaging platform as a plugin, a program of its own that Zeux starts."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+zeux-core = { path = "../zeux-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-std", "io-util"] }
+
+# A whole plugin, and what tests/echo.rs runs.
+[[example]]
+name = "zeux-echo"
+path = "examples/echo/main.rs"

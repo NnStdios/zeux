@@ -181,6 +181,8 @@ export component AddAccountModal inherits Glass {
     property <string> auto-server;
     // Mumble: adding a server to an identity you have (else making a new identity)
     property <bool> server-step: root.p == "mumble" && AppState.add-server-for != "";
+    // a plugin's platform: its fields are its manifest's
+    property <bool> from-plugin: root.p != "matrix" && root.p != "mumble" && root.p != "discord";
     init => {
         AppState.login-error = "";
         AppState.login-protocol(root.p);
@@ -207,7 +209,7 @@ export component AddAccountModal inherits Glass {
         }
         HorizontalLayout {
             spacing: 10px;
-            for pr in ["matrix", "mumble", "discord"]: Rectangle {
+            for pr in AppState.login-platforms: Rectangle {
                 horizontal-stretch: 1;
                 height: 74px;
                 border-radius: Theme.r-md;
@@ -231,6 +233,7 @@ export component AddAccountModal inherits Glass {
                         color: Theme.text;
                         font-weight: 650;
                         horizontal-alignment: center;
+                        overflow: elide;
                     }
                 }
                 pta := TouchArea {
@@ -461,6 +464,61 @@ export component AddAccountModal inherits Glass {
                 }
             }
         }
+        if root.from-plugin: VerticalLayout {
+            spacing: 12px;
+            if AppState.login-methods.length > 1: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for m[mi] in AppState.login-methods: Button {
+                    text: m;
+                    kind: AppState.login-method == mi ? "secondary" : "ghost";
+                    height: 30px;
+                    enabled: AppState.discord-step == "";
+                    clicked => { AppState.pick-login-method(root.p, mi); }
+                }
+            }
+            if AppState.discord-step == "": VerticalLayout {
+                spacing: 12px;
+                for f in AppState.login-fields: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: f.label; color: Theme.text-muted; font-size: Theme.fs-xs; font-weight: 650; }
+                    SecretField {
+                        secret: f.secret;
+                        placeholder: f.placeholder;
+                        text: f.value;
+                        changed text => { f.value = self.text; }
+                        accepted => { AppState.connect-platform(root.p); }
+                    }
+                }
+            }
+            if AppState.discord-step == "qr": HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 152px;
+                    height: 152px;
+                    border-radius: Theme.r-md;
+                    background: #ffffff;
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: AppState.discord-qr;
+                        image-rendering: pixelated;
+                    }
+                }
+            }
+            if AppState.discord-text != "": Text {
+                text: AppState.discord-text;
+                color: Theme.text;
+                font-weight: 650;
+                wrap: word-wrap;
+            }
+            if AppState.login-note != "": Text {
+                text: AppState.login-note;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                wrap: word-wrap;
+            }
+        }
         if AppState.login-error != "": Text {
             text: AppState.login-error;
             color: Theme.danger;
@@ -479,11 +537,13 @@ export component AddAccountModal inherits Glass {
                 }
             }
             Button {
-                text: root.p == "discord" && (AppState.discord-step == "qr" || AppState.discord-step == "scanned") ? "Waiting for your phone…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
+                text: (root.p == "discord" || root.from-plugin) && (AppState.discord-step == "qr" || AppState.discord-step == "scanned") ? "Waiting for your phone…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
                 enabled: !AppState.login-busy;
                 clicked => {
                     if (root.server-step) {
                         AppState.add-mumble-server(root.server, root.password);
+                    } else if (root.from-plugin) {
+                        AppState.connect-platform(root.p);
                     } else if (root.p == "discord" && AppState.demo) {
                         AppState.add-account(root.p, root.handle);
                         AppState.show-add-account = false;

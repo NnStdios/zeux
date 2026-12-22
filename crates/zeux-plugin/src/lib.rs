@@ -1,0 +1,234 @@
+//! Write a messaging platform for Zeux as a plugin: a program of its own, which Zeux starts
+//! when you have an account on it (docs/PLAN.md §9.1).
+//!
+//! Implement [`Connector`] as the platforms inside Zeux do, and hand it to [`serve`]:
+//!
+//! ```no_run
+//! use zeux_plugin::*;
+//!
+//! struct Irc;
+//!
+//! impl Connector for Irc {
+//!     fn protocol(&self) -> &'static str {
+//!         "irc"
+//!     }
+//!     // Zeux reads them from plugin.toml, before it starts the plugin
+//!     fn capabilities(&self) -> Capabilities {
+//!         Capabilities::default()
+//!     }
+//!     fn run(&self, ctx: Ctx, start: Start, mut rx: Commands) -> BoxFuture {
+//!         Box::pin(async move {
+//!             // sign in, say what there is with ctx.send(Event::…), and do what rx asks
+//!             while let Some(cmd) = rx.recv().await {}
+//!         })
+//!     }
+//! }
+//!
+//! fn main() {
+//!     serve(Irc)
+//! }
+//! ```
+//!
+//! Beside the program goes its manifest, `plugin.toml` ([`manifest`] says what is in it); the
+//! two in a folder of their own in `plugins/` in Zeux's folder (`~/.config/zeux`, on Windows
+//! `%LOCALAPPDATA%\Zeux`). `examples/echo` is a whole one.
+//!
+//! - `run` is called for each account and lives as long as it does. It returns when the
+//!   account is gone (signed out, or its login failed: `Event::LoginFailed`, then
+//!   [`Ctx::forget`]).
+//! - `ctx.dir` is the account's own folder. Keep its session there: after a restart, of Zeux
+//!   or of the plugin, the account comes back with [`Start::Restore`] and nothing else.
+//! - **stdout is the wire**: print with `eprintln!`, which goes to `logs/plugin-<protocol>.log`
+//!   in Zeux's folder. Never print a password or a token.
+//! - A panic ends the plugin; Zeux starts it again.
+//! - When Zeux closes, `rx` does: a second is left to say goodbye and return.
+
+use std::collections::HashMap;
+use std::io::IsTerminal;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::{Notify, mpsc};
+
+pub use zeux_core::*;
+
+use wire::{FromPlugin, ToPlugin};
+
+/// What Zeux asks of an account, as it comes.
+pub type Commands = mpsc::UnboundedReceiver<AccountCommand>;
+
+/// How long the accounts have to end once Zeux is gone (it kills the plugin after 3 s).
+const GOODBYE: Duration = Duration::from_secs(1);
+
+/// Runs the plugin: call it from `main`. It ends the program when Zeux closes its stdin.
+pub fn serve(connector: impl Connector) -> ! {
+    if std::io::stdin().is_terminal() {
+        eprintln!("This is a plugin for Zeux ({}): Zeux starts it. Put its folder, with plugin.toml, in plugins/ in Zeux's folder.", connector.protocol());
+        std::process::exit(2);
+    }
+    // a panic in one account would leave it dead with nobody told: the whole plugin stops
+    // instead, and Zeux starts it again
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        hook(p);
+        std::process::exit(101);
+    }));
+    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("can't start: {e}");
+            std::process::exit(1);
+        }
+    };
+    let r = rt.block_on(serve_on(&connector, BufReader::new(tokio::io::stdin()), tokio::io::stdout()));
+    if let Err(e) = &r {
+        eprintln!("the pipe to Zeux: {e}");
+    }
+    std::process::exit(i32::from(r.is_err()));
+}
+
+/// The same over any two pipes; returns once `input` ends.
+async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, mut out: impl AsyncWrite + Unpin) -> std::io::Result<()> {
+    let wake = Arc::new(Notify::new());
+    let w = wake.clone();
+    let events = Events::new(move || w.notify_one());
+    let (ended_tx, mut ended) = mpsc::unbounded_channel::<String>();
+    let mut accounts: HashMap<String, mpsc::UnboundedSender<AccountCommand>> = HashMap::new();
+    let mut lines = input.lines();
+    loop {
+        tokio::select! {
+            line = lines.next_line() => {
+                let Some(line) = line? else { break };
+                if line.trim().is_empty() {
+                    continue;
+                }
+                match wire::decode::<ToPlugin>(&line) {
+                    Ok(ToPlugin::Presence(p)) => set_presence(p),
+                    Ok(ToPlugin::Start { account, dir, start }) => {
+                        let (tx, rx) = mpsc::unbounded_channel();
+                        let run = connector.run(Ctx { id: account.clone(), dir, events: events.clone() }, start, rx);
+                        let done = ended_tx.clone();
+                        accounts.insert(account.clone(), tx);
+                        tokio::spawn(async move {
+                            run.await;
+                            let _ = done.send(account);
+                        });
+                    }
+                    Ok(ToPlugin::Command { account, cmd }) => {
+                        if let Some(tx) = accounts.get(&account) {
+                            let _ = tx.send(cmd);
+                        }
+                    }
+                    // (not the line itself: it can have a password in it)
+                    Err(e) => eprintln!("a line from Zeux wasn't understood: {e}"),
+                }
+            }
+            _ = wake.notified() => send_events(&events, &mut out).await?,
+            Some(account) = ended.recv() => {
+                // what it said last goes before its end
+                send_events(&events, &mut out).await?;
+                accounts.remove(&account);
+                send(&FromPlugin::Ended { account }, &mut out).await?;
+                out.flush().await?;
+            }
+        }
+    }
+    // Zeux is gone: the accounts' commands end, and they have a moment to
+    let mut left = accounts.len();
+    drop(accounts);
+    let _ = tokio::time::timeout(GOODBYE, async {
+        while left > 0 && ended.recv().await.is_some() {
+            left -= 1;
+        }
+    })
+    .await;
+    Ok(())
+}
+
+async fn send_events(events: &Events, out: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+    for e in events.drain() {
+        send(&FromPlugin::Event(e), out).await?;
+    }
+    out.flush().await
+}
+
+async fn send(m: &FromPlugin, out: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+    match wire::encode(m) {
+        Ok(mut line) => {
+            line.push('\n');
+            out.write_all(line.as_bytes()).await
+        }
+        Err(e) => {
+            eprintln!("an event couldn't be sent: {e}");
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static SAID_GOODBYE: AtomicBool = AtomicBool::new(false);
+
+    struct Parrot;
+
+    impl Connector for Parrot {
+        fn protocol(&self) -> &'static str {
+            "parrot"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn run(&self, ctx: Ctx, _: Start, mut rx: Commands) -> BoxFuture {
+            Box::pin(async move {
+                while let Some(cmd) = rx.recv().await {
+                    match cmd {
+                        AccountCommand::Send { text, .. } => ctx.notice(text),
+                        AccountCommand::Logout => {
+                            ctx.notice("bye");
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                SAID_GOODBYE.store(true, Ordering::SeqCst);
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn serves_accounts_and_ends_with_its_input() {
+        let (mut zeux, stdin) = tokio::io::duplex(4096);
+        let (stdout, from) = tokio::io::duplex(4096);
+        let served = tokio::spawn(async move { serve_on(&Parrot, BufReader::new(stdin), stdout).await });
+        let mut from = BufReader::new(from).lines();
+        let start = |a: &str| ToPlugin::Start { account: a.into(), dir: "/nowhere".into(), start: Start::Restore };
+        let cmd = |a: &str, cmd| ToPlugin::Command { account: a.into(), cmd };
+        let say = |t: &str| AccountCommand::Send { room: "r".into(), text: t.into(), reply_to: None };
+        let mut tell = String::from("not json\n\n");
+        for m in [start("p/a"), start("p/b"), cmd("p/a", say("one")), cmd("p/a", AccountCommand::Logout)] {
+            tell += &(wire::encode(&m).unwrap() + "\n");
+        }
+        zeux.write_all(tell.as_bytes()).await.unwrap();
+        let mut got = Vec::new();
+        loop {
+            match wire::decode::<FromPlugin>(&from.next_line().await.unwrap().unwrap()).unwrap() {
+                FromPlugin::Event(Event::Notice { account, text }) => got.push(format!("{account} {text}")),
+                FromPlugin::Ended { account } => {
+                    got.push(format!("{account} ended"));
+                    break;
+                }
+                m => panic!("{m:?}"),
+            }
+        }
+        assert_eq!(got, ["p/a one", "p/a bye", "p/a ended"]);
+        // the other account is still there, and ends by itself when Zeux does
+        assert!(!SAID_GOODBYE.load(Ordering::SeqCst));
+        drop(zeux);
+        served.await.unwrap().unwrap();
+        assert!(SAID_GOODBYE.load(Ordering::SeqCst));
+    }
+}

@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 pub mod details;
 pub mod emoji;
 pub mod fold;
+pub mod manifest;
 pub mod media;
 pub mod search;
 pub mod spoiler;
@@ -940,14 +941,23 @@ pub enum LoginRequest {
     /// reports each step with `Event::LoginProgress`, then `LoggedIn` or `LoginFailed`; to
     /// cancel, send `AccountCommand::Logout` to the account those steps name.
     DiscordQr,
+    /// A plugin's protocol: the way to sign in that was picked and what was filled in, both by
+    /// their ids in its manifest (`manifest::LoginMethod`).
+    Plugin {
+        #[serde(deserialize_with = "wire::protocol")]
+        protocol: Protocol,
+        method: String,
+        fields: std::collections::BTreeMap<String, Secret>,
+    },
 }
 
 impl LoginRequest {
-    pub fn protocol(&self) -> &'static str {
+    pub fn protocol(&self) -> Protocol {
         match self {
             LoginRequest::Matrix { .. } => "matrix",
             LoginRequest::Mumble { .. } => "mumble",
             LoginRequest::DiscordQr => "discord",
+            LoginRequest::Plugin { protocol, .. } => protocol,
         }
     }
 }

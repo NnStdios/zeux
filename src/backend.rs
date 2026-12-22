@@ -9,6 +9,7 @@
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
+use zeux_core::manifest::Manifest;
 use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind, RoomChange};
 
 /// Separates the account id from the server id in `Server.id`.
@@ -1319,7 +1320,10 @@ fn empty_profile() -> ProfileData {
             WorkspaceData { kind: "matrix", name: "Matrix", servers: vec![] },
             WorkspaceData { kind: "mumble", name: "Mumble", servers: vec![] },
             WorkspaceData { kind: "discord", name: "Discord", servers: vec![] },
-        ],
+        ]
+        .into_iter()
+        .chain(plugins().iter().map(|m| WorkspaceData { kind: core::wire::intern(&m.protocol), name: &m.name, servers: vec![] }))
+        .collect(),
         dms: vec![],
         inbox: vec![],
         live: vec![],
@@ -1708,9 +1712,54 @@ pub fn go_to_account(app: &mut App, ui: &AppWindow, account: &str) {
     }
 }
 
-/// The protocols built into Zeux.
+/// The protocols built into Zeux, then the plugins'.
 fn connectors() -> Vec<Box<dyn core::Connector>> {
-    vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector), Box::new(zeux_discord::DiscordConnector)]
+    let mut all: Vec<Box<dyn core::Connector>> = vec![Box::new(zeux_matrix::MatrixConnector), Box::new(zeux_mumble::MumbleConnector), Box::new(zeux_discord::DiscordConnector)];
+    if let Some(data) = crate::prefs::config_dir() {
+        all.extend(plugins().iter().map(|m| Box::new(core::process::ProcessConnector::new(m.plugin(&data))) as Box<dyn core::Connector>));
+    }
+    all
+}
+
+/// The protocol plugins in Zeux's folder (`plugins/`), as they were when it started.
+fn plugins() -> &'static [Manifest] {
+    static FOUND: std::sync::OnceLock<Vec<Manifest>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        let (found, bad) = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
+        for (dir, why) in bad {
+            eprintln!("zeux: the plugin in {} can't be used: {why}", dir.display());
+        }
+        found
+    })
+}
+
+fn plugin(protocol: &str) -> Option<&'static Manifest> {
+    plugins().iter().find(|m| m.protocol == protocol)
+}
+
+/// The plugins' names, colours and icons for the UI, and their place in the add-account dialog.
+pub fn show_platforms(ui: &AppWindow) {
+    let t = ui.global::<crate::Theme>();
+    t.on_platform_name(|p| plugin(&p).map_or(p.clone(), |m| m.name.as_str().into()));
+    t.on_platform_color(|p| plugin(&p).and_then(|m| m.rgb()).map_or_else(|| person_color(&p), c));
+    let icons: HashMap<&str, slint::Image> = plugins()
+        .iter()
+        .filter_map(|m| {
+            let path = m.icon_path()?;
+            match slint::Image::load_from_path(&path) {
+                Ok(i) => Some((m.protocol.as_str(), i)),
+                Err(_) => {
+                    eprintln!("zeux: can't read {}", path.display());
+                    None
+                }
+            }
+        })
+        .collect();
+    t.on_platform_icon(move |p| icons.get(p.as_str()).cloned().unwrap_or_default());
+    if !plugins().is_empty() {
+        let all = ["matrix", "mumble", "discord"].into_iter().chain(plugins().iter().map(|m| m.protocol.as_str()));
+        st(ui).set_login_platforms(model(all.map(SharedString::from).collect()));
+    }
 }
 
 /// What a protocol can do, as its connector says (nothing, for one Zeux doesn't have). The
@@ -1810,18 +1859,20 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_login_busy(false);
                 s.set_login_error(format!("{}: {error}", caps(protocol).name).into());
                 with_net(|n| n.switch_on_login = false);
-                if protocol == "discord" {
+                if in_steps(protocol) {
                     discord_login_done(&s);
                 }
             }
-            // Discord's QR code steps, for the add-account dialog
-            Event::LoginProgress { account, step, .. } => discord_login_step(&st(ui), account, step),
+            // a QR code's steps (Discord's, a plugin's), for the add-account dialog
+            Event::LoginProgress { account, protocol, step } => discord_login_step(&st(ui), account, protocol, step),
             Event::LoggedIn { account } => {
                 let s = st(ui);
                 s.set_login_busy(false);
                 s.set_login_error("".into());
-                if account.starts_with("discord/") {
+                if in_steps(account.split('/').next().unwrap_or("")) {
                     discord_login_done(&s);
+                    // what was typed (a password) isn't kept
+                    s.set_login_fields(Default::default());
                 }
                 // signed in from this profile: it shows it
                 with_net(|n| {
@@ -3150,11 +3201,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
     let mut live: Vec<(LiveItem, Target)> = Vec::new();
     for (i, acc) in n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)) {
         p.accounts.push(ui_account(i, acc));
-        let ws = match acc.protocol {
-            "matrix" => 1,
-            "discord" => 3,
-            _ => 2,
-        };
+        let Some(ws) = p.workspaces.iter().position(|w| w.kind == acc.protocol) else { continue };
         for si in n.servers.get(&acc.id).into_iter().flatten() {
             let id = format!("{}{SEP}{}", acc.id, si.id);
             if n.profiles.hides(n.profiles.active, &id) {
@@ -6424,6 +6471,11 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
         }
         _ => return,
     };
+    sign_in(&s, req);
+}
+
+/// Sends a sign-in off; the dialog waits for its answer.
+fn sign_in(s: &AppState, req: LoginRequest) {
     if NET.with(|n| n.borrow().is_none()) {
         s.set_login_error("The network part is off (ZEUX_NO_BACKEND).".into());
         return;
@@ -6434,14 +6486,47 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
     send(Command::Login(req));
 }
 
+/// The dialog's Connect on a plugin's platform.
+pub fn connect_platform(protocol: &str) {
+    let ui = ui();
+    let s = st(&ui);
+    let Some(m) = plugin(protocol).filter(|_| !s.get_login_busy()) else { return };
+    let values: Vec<String> = s.get_login_fields().iter().map(|f| f.value.to_string()).collect();
+    match m.login(s.get_login_method().max(0) as usize, &values) {
+        Ok(req) => {
+            DISCORD_CANCEL.set(false);
+            sign_in(&s, req);
+        }
+        Err(why) => s.set_login_error(why.into()),
+    }
+}
+
+/// The dialog shows one of the ways to sign in to a plugin's platform.
+pub fn pick_login_method(protocol: &str, i: usize) {
+    let ui = ui();
+    let s = st(&ui);
+    let ways = plugin(protocol).map_or(&[][..], |m| &m.login);
+    let way = ways.get(i).cloned().unwrap_or_default();
+    s.set_login_methods(model(ways.iter().map(|l| l.name.as_str().into()).collect()));
+    s.set_login_method(i as i32);
+    s.set_login_note(way.note.into());
+    s.set_login_fields(model(way.fields.into_iter().map(|f| crate::LoginField { label: f.label.into(), placeholder: f.placeholder.into(), secret: f.secret, value: f.value.into() }).collect()));
+    s.set_login_error("".into());
+}
+
+/// Its sign-in can go in steps (`Event::LoginProgress`).
+fn in_steps(protocol: &str) -> bool {
+    protocol == "discord" || plugin(protocol).is_some()
+}
+
 thread_local! {
     /// The add-account dialog closed before Discord's sign-in said which account it is: stop
     /// it as soon as it does.
     static DISCORD_CANCEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A step of Discord's QR sign-in: into the add-account dialog.
-fn discord_login_step(s: &AppState, account: String, step: LoginStep) {
+/// A step of Discord's QR sign-in, or a plugin's: into the add-account dialog.
+fn discord_login_step(s: &AppState, account: String, protocol: &str, step: LoginStep) {
     if DISCORD_CANCEL.replace(false) {
         send(Command::Account { account, cmd: AccountCommand::Logout });
         return;
@@ -6459,7 +6544,7 @@ fn discord_login_step(s: &AppState, account: String, step: LoginStep) {
         }
         LoginStep::Scanned { name, .. } => {
             s.set_discord_step("scanned".into());
-            s.set_discord_text(format!("Scanned as {name}. Confirm the sign-in in the Discord app on your phone.").into());
+            s.set_discord_text(format!("Scanned as {name}. Confirm the sign-in in the {} app on your phone.", caps(protocol).name).into());
         }
     }
 }
@@ -6477,6 +6562,7 @@ fn discord_login_done(s: &AppState) {
 pub fn cancel_login() {
     let ui = ui();
     let s = st(&ui);
+    s.set_login_fields(Default::default());
     if s.get_discord_step().is_empty() {
         return;
     }
@@ -6556,6 +6642,7 @@ pub fn login_protocol(p: &str) {
     let ui = ui();
     let s = st(&ui);
     let ids: Vec<(String, String)> = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "mumble").map(|a| (a.id.clone(), a.handle.clone())).collect()).unwrap_or_default();
+    pick_login_method(p, 0);
     if p != "mumble" {
         s.set_add_server_for("".into());
         return;
@@ -7117,7 +7204,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
                 "scanned" => LoginStep::Scanned { name: "tester".into(), avatar: String::new() },
                 _ => LoginStep::Qr("https://discord.com/ra/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE".into()),
             };
-            discord_login_step(&s, String::new(), step);
+            discord_login_step(&s, String::new(), "discord", step);
         }
         "action" => {
             let (a, t) = v.split_once('=').unwrap_or((v, ""));

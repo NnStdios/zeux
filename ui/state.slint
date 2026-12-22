@@ -151,6 +151,14 @@ export struct Reactor {
     color: color,
 }
 
+// a field of a plugin's sign-in (its manifest's), and what is typed in it
+export struct LoginField {
+    label: string,
+    placeholder: string,
+    secret: bool,
+    value: string,
+}
+
 /// A piece of a formatted message: "md" (StyledText), "quote", or "code" (text as typed).
 // a part of a message's text under a block selection: byte offsets into its raw text
 export struct VisSpan {
@@ -1995,9 +2003,19 @@ export global AppState {
     pure callback login-server-of(string) -> string;
     // the full user id a Matrix login will use, from the two fields ("" if it can't tell)
     pure callback login-preview(string, string) -> string;
+    // the platforms you can add an account on: the three in Zeux, then the plugins'
+    in-out property <[string]> login-platforms: ["matrix", "mumble", "discord"];
+    // a plugin's sign-in: its ways to (their names), the one picked, its fields and its note
+    in-out property <[string]> login-methods;
+    in-out property <int> login-method;
+    in-out property <[LoginField]> login-fields;
+    in-out property <string> login-note;
+    callback pick-login-method(string, int);
+    // sign in to a plugin's platform with what is in the fields
+    callback connect-platform(string);
     in-out property <bool> login-busy;
     in-out property <string> login-error;
-    // Discord's QR sign-in: "" (not started) | "waiting" | "qr" (show discord-qr) | "scanned";
+    // Discord's QR sign-in, or a plugin's that takes steps: "" (not started) | "waiting" | "qr" (show discord-qr) | "scanned";
     // the line to show with it; the account of the sign-in in progress (to cancel it)
     in-out property <string> discord-step;
     in-out property <string> discord-text;

@@ -1,0 +1,17 @@
+# Copy this folder's plugin.toml and the built program (zeux-echo, zeux-echo.exe) to
+# plugins/echo/ in Zeux's folder.
+protocol = "echo"
+name = "Echo"
+version = "0.1.0"
+wire = 1
+program = "zeux-echo"
+color = "#e0a458"
+
+[capabilities]
+replies = true
+
+[[login]]
+id = "name"
+name = "Name"
+note = "Nothing leaves this computer: one room, which says back what you write."
+fields = [{ id = "name", label = "Your name", placeholder = "ana" }]

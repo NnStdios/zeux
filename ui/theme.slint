@@ -296,13 +296,18 @@ export global Theme {
         if (p == "matrix") { return matrix; }
         if (p == "mumble") { return mumble; }
         if (p == "discord") { return discord; }
-        return accent;
+        return p == "home" || p == "" ? accent : platform-color(p);
     }
+    // a plugin's platform, from its manifest (src/backend.rs)
+    pure callback platform-name(string) -> string;
+    pure callback platform-color(string) -> color;
+    // an empty picture: it has none
+    pure callback platform-icon(string) -> image;
     public pure function proto-name(p: string) -> string {
         if (p == "matrix") { return "Matrix"; }
         if (p == "mumble") { return "Mumble"; }
         if (p == "discord") { return "Discord"; }
-        return "Home";
+        return p == "home" || p == "" ? "Home" : platform-name(p);
     }
     public pure function status-color(s: string) -> color {
         if (s == "online") { return success; }

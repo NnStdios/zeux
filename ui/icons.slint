@@ -1,3 +1,5 @@
+import { Theme } from "theme.slint";
+
 export global Icons {
     out property <image> bell: @image-url("icons/bell.svg");
     out property <image> bell-off: @image-url("icons/bell-off.svg");
@@ -78,7 +80,8 @@ export global Icons {
         if (p == "matrix") { return proto-matrix; }
         if (p == "mumble") { return proto-mumble; }
         if (p == "discord") { return proto-discord; }
-        return home;
+        if (p == "home" || p == "") { return home; }
+        return Theme.platform-icon(p).width > 0 ? Theme.platform-icon(p) : puzzle;
     }
     out property <image> copy: @image-url("icons/copy.svg");
     out property <image> link: @image-url("icons/link.svg");

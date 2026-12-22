@@ -11037,6 +11037,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "zeux-plugin"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "zeux-core",
+]
+
+[[package]]
 name = "zeux-voice"
 version = "0.1.0"
 dependencies = [
