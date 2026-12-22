@@ -2084,6 +2084,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     crate::threads::list_in(ui, rows, loading);
                 }
             }
+            Event::Restarted { account } => restarted(app, ui, &account),
             Event::Notice { text, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
@@ -4978,9 +4979,45 @@ pub fn focus_changed(focused: bool) {
         return;
     }
     if focused {
-        account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+        account_cmd(&key.0, AccountCommand::Open { room: key.1, read: true });
     } else {
         account_cmd(&key.0, AccountCommand::Close);
+    }
+}
+
+/// The account's platform crashed and is back, knowing nothing of what it was asked: what never
+/// came is asked for again, and the open chat opened again.
+fn restarted(app: &App, ui: &AppWindow, account: &str) {
+    let mine = with_net(|n| {
+        n.pics.asked.retain(|k| n.pics.thumbs.contains_key(k));
+        n.pics.asked_links.retain(|k| n.pics.previews.contains_key(k));
+        n.invites_busy.retain(|k| k.0 != account);
+        n.joining.retain(|k| k.0 != account);
+        n.talking.remove(account);
+        let mine = n.open.clone().filter(|o| o.0 == account);
+        if mine.is_some() {
+            n.older_asked = None;
+            n.at_old = false;
+        }
+        mine
+    })
+    .flatten();
+    AVATARS.with(|a| {
+        let mut a = a.borrow_mut();
+        let a = &mut *a;
+        a.asked.retain(|k| a.pics.contains_key(k) || !k.starts_with(account));
+    });
+    let s = st(ui);
+    s.set_avatar_rev(s.get_avatar_rev().wrapping_add(1));
+    s.set_media_fetching("".into());
+    s.set_new_chat_busy(false);
+    let Some(key) = mine else { return };
+    s.set_viewing_old(false);
+    s.set_typing("".into());
+    if on_screen(app, ui).as_ref() == Some(&key) {
+        // (behind another window nothing is read by it)
+        let read = ui.global::<crate::Theme>().get_focused();
+        account_cmd(&key.0, AccountCommand::Open { room: key.1, read });
     }
 }
 
@@ -5031,9 +5068,9 @@ fn without_joins(infos: &[core::MessageInfo]) -> Vec<core::MessageInfo> {
 }
 
 /// The joins-and-leaves setting changed: the open chat comes again, with them or without.
-pub fn joins_changed(app: &mut App, _ui: &AppWindow) {
+pub fn joins_changed(app: &mut App, ui: &AppWindow) {
     if let Some((account, room)) = open_key(app).filter(|_| is_real(app) && !with_net(|n| n.at_old).unwrap_or(false)) {
-        account_cmd(&account, AccountCommand::Open { room });
+        account_cmd(&account, AccountCommand::Open { room, read: ui.global::<crate::Theme>().get_focused() });
     }
 }
 
@@ -5394,7 +5431,7 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
         n.older_asked = None;
     });
     s.set_history_start(false);
-    account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    account_cmd(&key.0, AccountCommand::Open { room: key.1, read: true });
     chat_lock(ui);
     true
 }
@@ -5467,7 +5504,7 @@ pub fn open_dm(app: &mut App, ui: &AppWindow) -> bool {
     set_open(&key);
     with_net(|n| n.older_asked = None);
     st(ui).set_history_start(false);
-    account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    account_cmd(&key.0, AccountCommand::Open { room: key.1, read: true });
     chat_lock(ui);
     true
 }
@@ -5909,7 +5946,7 @@ pub fn back_to_latest(app: &mut App, ui: &AppWindow) {
         })
     });
     crate::at_bottom(|| set_messages(app, ui, kept.flatten().unwrap_or_default()));
-    account_cmd(&key.0, AccountCommand::Open { room: key.1 });
+    account_cmd(&key.0, AccountCommand::Open { room: key.1, read: true });
 }
 
 /// Older messages shown, scrolled near their end: the ones after them.
@@ -6065,7 +6102,7 @@ pub fn clock_changed(app: &mut App, ui: &AppWindow) {
     rebuild(app, ui);
     // (asked for again, its messages come as they are; older ones looked at stay as they were)
     if let Some((account, room)) = open_key(app).filter(|_| !with_net(|n| n.at_old).unwrap_or(false)) {
-        account_cmd(&account, AccountCommand::Open { room });
+        account_cmd(&account, AccountCommand::Open { room, read: true });
     }
 }
 
@@ -6866,7 +6903,7 @@ pub fn account_power(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
     rebuild(app, ui);
     // its chat on screen: what it was asked while it was off, it didn't hear
     if let Some((_, room)) = open_key(app).filter(|(a, _)| on && *a == acc.id) {
-        account_cmd(&acc.id, AccountCommand::Open { room });
+        account_cmd(&acc.id, AccountCommand::Open { room, read: true });
     }
     toast(ui, &format!("{} {}", acc.handle, if on { "is connecting" } else { "is off" }));
 }

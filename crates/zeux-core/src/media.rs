@@ -33,7 +33,7 @@ impl PartialEq for Picture {
 impl serde::Serialize for Picture {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::{Error, SerializeStruct};
-        let path = crate::wire::put(&self.rgba).map_err(|e| S::Error::custom(format!("can't write a picture: {e}")))?;
+        let path = crate::wire::put(&self.rgba, "rgba").map_err(|e| S::Error::custom(format!("can't write a picture: {e}")))?;
         let mut st = s.serialize_struct("Picture", 3)?;
         st.serialize_field("width", &self.width)?;
         st.serialize_field("height", &self.height)?;

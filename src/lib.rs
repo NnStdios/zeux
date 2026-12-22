@@ -1533,6 +1533,7 @@ pub fn run(launch: Launch) {
         // what others are told, before any account says anything
         zeux_core::set_presence(features::presence_of(&prefs));
         zeux_core::set_indexing(features::indexing_of(&prefs));
+        zeux_core::set_discord_writing(prefs.discord_writing);
         // first: outside demo builds it makes the only profile
         backend::start(app);
         features::apply_prefs(app, ui, &prefs, prefs::Sections::ALL, true);

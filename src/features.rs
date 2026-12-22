@@ -2322,7 +2322,7 @@ fn index_delete(ui: &AppWindow) {
 /// A privacy setting changed: every account follows it, and it's saved.
 pub fn privacy_changed(ui: &AppWindow) {
     presence_changed(ui);
-    zeux_discord::set_writing(st(ui).get_discord_writing());
+    zeux_core::set_discord_writing(st(ui).get_discord_writing());
     save_soon(ui);
 }
 
@@ -2406,7 +2406,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         zeux_core::set_metered_check(crate::metered::now);
         zeux_core::set_indexing(indexing_of(p));
         s.set_discord_writing(p.discord_writing);
-        zeux_discord::set_writing(p.discord_writing);
+        zeux_core::set_discord_writing(p.discord_writing);
         s.set_ptt(p.voice_ptt);
         s.set_ptt_key(p.voice_ptt_key as i32);
         s.set_ptt_key_name(crate::ptt::name(p.voice_ptt_key).into());

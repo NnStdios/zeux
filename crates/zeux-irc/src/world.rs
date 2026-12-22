@@ -952,15 +952,17 @@ impl World {
 
     pub fn command(&mut self, cmd: AccountCommand) {
         match cmd {
-            AccountCommand::Open { room } => {
+            AccountCommand::Open { room, read } => {
                 let Some(i) = self.by_id(&room) else { return };
                 if self.viewing.as_ref() != Some(&room) {
                     self.rooms[i].shown = PAGE;
                 }
                 self.viewing = Some(room);
-                self.reading = true;
-                let r = &mut self.rooms[i];
-                (r.unread, r.mentions) = (0, 0);
+                self.reading = read;
+                if read {
+                    let r = &mut self.rooms[i];
+                    (r.unread, r.mentions) = (0, 0);
+                }
                 (self.list, self.timeline, self.members) = (true, true, true);
                 // a chat with someone: what was said before (a channel's came as we joined)
                 let r = &self.rooms[i];
@@ -1383,7 +1385,7 @@ mod tests {
     }
 
     fn open(w: &mut World, room: &str) {
-        w.command(AccountCommand::Open { room: room.into() });
+        w.command(AccountCommand::Open { room: room.into(), read: true });
     }
 
     fn say(w: &mut World, room: &str, text: &str) {

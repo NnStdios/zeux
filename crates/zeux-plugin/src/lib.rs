@@ -40,7 +40,8 @@
 //!   or of the plugin, the account comes back with [`Start::Restore`] and nothing else.
 //! - **stdout is the wire**: print with `eprintln!`, which goes to `logs/plugin-<protocol>.log`
 //!   in Zeux's folder. Never print a password or a token.
-//! - A panic ends the plugin; Zeux starts it again.
+//! - A panic ends the plugin; Zeux starts it again, restores its accounts, and opens the room
+//!   on screen again.
 //! - When Zeux closes, `rx` does: a second is left to say goodbye and return.
 
 use std::collections::HashMap;
@@ -74,7 +75,7 @@ pub fn serve(connector: impl Connector) -> ! {
         hook(p);
         std::process::exit(101);
     }));
-    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("can't start: {e}");
@@ -105,6 +106,8 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
                 }
                 match wire::decode::<ToPlugin>(&line) {
                     Ok(ToPlugin::Presence(p)) => set_presence(p),
+                    Ok(ToPlugin::Indexing(i)) => set_indexing(i),
+                    Ok(ToPlugin::DiscordWriting(on)) => set_discord_writing(on),
                     Ok(ToPlugin::Start { account, dir, start }) => {
                         let (tx, rx) = mpsc::unbounded_channel();
                         let run = connector.run(Ctx { id: account.clone(), dir, events: events.clone() }, start, rx);

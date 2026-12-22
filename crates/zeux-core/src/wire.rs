@@ -6,7 +6,9 @@
 //! Pictures don't go through the pipe: a [`Picture`](crate::media::Picture) is written as a
 //! file of raw pixels in the wire folder and sent as its path; the side that reads it deletes
 //! it. A plugin may instead send the path of an image file it has (`{"file":"…"}`, a PNG,
-//! JPEG, GIF, WebP or JPEG XL), and Zeux decodes it.
+//! JPEG, GIF, WebP or JPEG XL), and Zeux decodes it. A voice message to send goes as a file
+//! too. The folder and what is in it are only yours to read: the pictures of encrypted chats
+//! pass through it.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{AccountCommand, Event, Presence, Start};
+use crate::{AccountCommand, Event, Indexing, Presence, Start};
 
 /// The version of the wire. A change that an older side would misread raises it.
 pub const VERSION: u32 = 1;
@@ -29,6 +31,10 @@ pub enum ToPlugin {
     /// What others are told about you, for every account; sent before the first `Start` and
     /// whenever it changes.
     Presence(Presence),
+    /// Whether encrypted chats are kept in a search index, told as `Presence` is.
+    Indexing(Indexing),
+    /// Whether Zeux may write to Discord, told as `Presence` is.
+    DiscordWriting(bool),
 }
 
 /// What a plugin tells Zeux.
@@ -64,19 +70,68 @@ pub fn decode<T: DeserializeOwned>(line: &str) -> Result<T, String> {
 }
 
 /// Where pictures wait to be read: `ZEUX_WIRE_DIR` (Zeux sets it for its plugins), else a
-/// folder in the system's temporary one.
+/// folder in the user's runtime one (Linux: in memory, gone at logout), or the temporary one.
 pub fn dir() -> PathBuf {
-    std::env::var_os("ZEUX_WIRE_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("zeux-wire"))
+    std::env::var_os("ZEUX_WIRE_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        let own = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir());
+        own.unwrap_or_else(std::env::temp_dir).join("zeux-wire")
+    })
 }
 
-/// Writes pixels to a new file in the wire folder; its path.
-pub(crate) fn put(bytes: &[u8]) -> std::io::Result<PathBuf> {
+/// Deletes what a side that ended left unread (what is read is read at once).
+pub(crate) fn sweep() {
+    let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 600);
+    for e in std::fs::read_dir(dir()).into_iter().flatten().flatten().filter(old) {
+        if e.path().extension().is_some_and(|x| x == "rgba" || x == "bytes") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Writes them to a new file in the wire folder; its path.
+pub(crate) fn put(bytes: &[u8], kind: &str) -> std::io::Result<PathBuf> {
     static N: AtomicU64 = AtomicU64::new(0);
     let d = dir();
-    std::fs::create_dir_all(&d)?;
-    let p = d.join(format!("{}-{}.rgba", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    std::fs::write(&p, bytes)?;
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    let mut file = std::fs::OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        folder.mode(0o700);
+        file.mode(0o600);
+    }
+    folder.create(&d)?;
+    // (a name left by a process with the same id: the next one)
+    let (p, mut f) = loop {
+        let p = d.join(format!("{}-{}.{kind}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        match file.open(&p) {
+            Ok(f) => break (p, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    if let Err(e) = std::io::Write::write_all(&mut f, bytes) {
+        // (full: not half a file)
+        let _ = std::fs::remove_file(&p);
+        return Err(e);
+    }
     Ok(p)
+}
+
+/// Bytes that go by file, for `#[serde(with)]`.
+pub(crate) mod bytes {
+    use super::*;
+
+    pub fn serialize<S: serde::Serializer>(b: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        put(b, "bytes").map_err(serde::ser::Error::custom)?.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let path = String::deserialize(d)?;
+        take(&path).map_err(|e| serde::de::Error::custom(format!("{path}: {e}")))
+    }
 }
 
 /// The file's bytes, and the file gone.
@@ -163,5 +218,23 @@ mod tests {
         assert_eq!((back.width, back.height, back.rgba.as_slice()), (2, 1, &[1u8, 2, 3, 4, 5, 6, 7, 8][..]));
         // read once: the file is gone
         assert!(serde_json::from_str::<Picture>(&json).is_err());
+    }
+
+    #[test]
+    fn a_voice_message_goes_by_a_file_only_we_can_read() {
+        let cmd = AccountCommand::SendVoice { room: "r".into(), file: vec![7; 5000], duration_ms: 20, waveform: vec![0.5], reply_to: None };
+        let json = serde_json::to_string(&cmd).unwrap();
+        assert!(json.len() < 1000, "{json}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let mode = std::fs::metadata(v["SendVoice"]["file"].as_str().unwrap()).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
+        }
+        match serde_json::from_str(&json).unwrap() {
+            AccountCommand::SendVoice { file, .. } => assert_eq!(file, vec![7; 5000]),
+            m => panic!("{m:?}"),
+        }
     }
 }

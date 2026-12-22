@@ -371,7 +371,7 @@ impl Online {
                 }
                 // the channel on screen, again (a new session knows nothing of the old one)
                 if let Some(room) = self.open.clone() {
-                    self.open_room(&room, true).await;
+                    self.open_room(&room, true, self.focused).await;
                 }
             }
             "RESUMED" => {
@@ -533,10 +533,10 @@ impl Online {
     }
 
     /// The user opened a channel (`again`: the same one after reconnecting).
-    async fn open_room(&mut self, room: &str, again: bool) {
+    async fn open_room(&mut self, room: &str, again: bool, read: bool) {
         let changed = self.open.as_deref() != Some(room);
         self.open = Some(room.to_string());
-        self.focused = true;
+        self.focused = read;
         if changed {
             self.typing.clear();
             self.ack_at = None;
@@ -703,7 +703,7 @@ impl Online {
                 self.logout().await;
                 return false;
             }
-            AccountCommand::Open { room } => self.open_key(&room).await,
+            AccountCommand::Open { room, read } => self.open_key(&room, read).await,
             AccountCommand::Close => {
                 self.focused = false;
                 self.ack_at = None;
@@ -828,10 +828,10 @@ impl Online {
     }
 
     /// The app opened a room, or a thread in it.
-    async fn open_key(&mut self, key: &str) {
+    async fn open_key(&mut self, key: &str, read: bool) {
         let Some(thread) = zeux_core::split_thread(key).1 else {
             self.thread_key = None;
-            return self.open_room(key, false).await;
+            return self.open_room(key, false, read).await;
         };
         let known = self.st.as_ref().is_some_and(|s| s.chan(thread).is_some_and(|(_, c)| c.is_thread()));
         if !known {
@@ -841,7 +841,7 @@ impl Online {
             return;
         }
         self.thread_key = Some((thread.to_string(), key.to_string()));
-        self.open_room(thread, false).await;
+        self.open_room(thread, false, read).await;
     }
 
     /// The pins panel: the channel's pinned messages, asked when the panel opens (the newest
@@ -923,7 +923,7 @@ impl Online {
 impl Online {
     /// Writing is on (Settings) and the account is up. Else tells the user why not.
     fn may_write(&self) -> bool {
-        if !crate::writing() {
+        if !zeux_core::discord_writing() {
             self.ctx.notice("Zeux only reads Discord until you turn on Settings → Accounts → Write to Discord (after a few days of reading without trouble). Write in the Discord app meanwhile.");
             return false;
         }
@@ -979,7 +979,7 @@ impl Online {
 
     fn typing_now(&mut self, room: &str, typing: bool) {
         // Discord has no "stopped typing": it ends by itself or with the message
-        if !typing || !crate::writing() || !zeux_core::presence().typing || self.st.is_none() {
+        if !typing || !zeux_core::discord_writing() || !zeux_core::presence().typing || self.st.is_none() {
             return;
         }
         if self.typed.as_ref().is_some_and(|(r, at)| r == room && at.elapsed() < TYPING_EVERY) {

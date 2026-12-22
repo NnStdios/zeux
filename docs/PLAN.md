@@ -514,7 +514,7 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
   2. A platform's process that hangs, not only one that ends: it's asked now and then whether it's there, and started again if it doesn't answer.
   3. A "Restart" for a platform in Settings → Plugins, and what it said before it stopped (its log).
   4. What you were doing survives a crash of the UI: drafts and the open chat are kept as they change, and a small watcher opens the window again. The platforms' processes could stay up meanwhile.
-  5. Commands sent while a platform is down are dropped now: a message should wait, or show as not sent.
+  5. ~~Commands sent while a platform is down are dropped~~: done. What you do meanwhile (a message, a reaction, a file) waits and goes once it's back; what only the screen asked for is asked again (`Event::Restarted`: pictures, previews, the open chat). Left: one sent in the instant before the crash, already in the dead process's pipe, is lost without a word.
 
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.

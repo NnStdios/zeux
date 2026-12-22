@@ -126,7 +126,7 @@ fn on_a_network() {
     p.welcome();
     let account = wait(&mut z, connected);
     let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.clone(), cmd });
-    send(&z, AccountCommand::Open { room: "#den".into() });
+    send(&z, AccountCommand::Open { room: "#den".into(), read: true });
     send(&z, AccountCommand::Send { room: "#den".into(), text: "hello".into(), reply_to: None });
     assert_eq!(p.hear("PRIVMSG"), "PRIVMSG #den :hello");
     p.say(":ana!a@h PRIVMSG #den :hi nn");

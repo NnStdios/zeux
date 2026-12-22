@@ -175,6 +175,7 @@ impl Manifest {
             dir: Some(self.dir.clone()),
             capabilities: self.capabilities.clone(),
             log: Some(process::log_path(data_dir, &self.protocol)),
+            patience: process::PATIENCE,
         }
     }
 

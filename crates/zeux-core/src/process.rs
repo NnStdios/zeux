@@ -4,8 +4,9 @@
 //! One process serves every account of its protocol. It starts with the first account and
 //! stops when the last one ends. If it exits while accounts still run, it is started again
 //! (after 1 s, doubling to a minute while it keeps failing soon after a start) and told to
-//! restore each of them (one that was still signing in fails instead); commands sent while
-//! it's down are dropped. Its stderr goes to a log file, kept from the last start.
+//! restore each of them (one that was still signing in fails instead), and `Event::Restarted`
+//! says so. What was sent while it's down waits for it, but for what only the screen asked
+//! ([`waits`]). Its stderr goes to a log file, kept from the last start and the one before.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,12 @@ pub struct Plugin {
     pub capabilities: Capabilities,
     /// Where its stderr goes; none: Zeux's own stderr.
     pub log: Option<PathBuf>,
+    /// The longest wait before it's started again, while it keeps stopping.
+    pub patience: Duration,
 }
+
+/// `Plugin::patience`, unless there's a reason for another.
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 pub struct ProcessConnector {
     protocol: &'static str,
@@ -145,15 +151,21 @@ impl Running {
 }
 
 fn start(plugin: &Plugin) -> std::io::Result<Running> {
+    wire::sweep();
     let mut cmd = tokio::process::Command::new(&plugin.program);
     cmd.args(&plugin.args).env("ZEUX_WIRE_DIR", wire::dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
     if let Some(d) = &plugin.dir {
         cmd.current_dir(d);
     }
+    // no console window of its own (CREATE_NO_WINDOW)
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     if let Some(log) = &plugin.log {
         if let Some(d) = log.parent() {
             let _ = std::fs::create_dir_all(d);
         }
+        // after a crash, what it said last is in the one before
+        let _ = std::fs::rename(log, log.with_extension("old.log"));
         match std::fs::File::create(log) {
             Ok(f) => {
                 cmd.stderr(f);
@@ -189,17 +201,31 @@ fn start(plugin: &Plugin) -> std::io::Result<Running> {
     Ok(Running { stdin: in_tx, out, child, since: Instant::now() })
 }
 
+/// A command that is still wanted when the plugin is back. Not what the screen asked for: it
+/// asks again after `Event::Restarted`.
+fn waits(cmd: &AccountCommand) -> bool {
+    use AccountCommand::*;
+    !matches!(
+        cmd,
+        Open { .. } | OpenAt { .. } | Close | Typing { .. } | LoadOlder { .. } | LoadNewer { .. } | Media { .. } | Avatar { .. } | Preview { .. } | Search { .. } | StopSearch
+    )
+}
+
 /// Runs the plugin for as long as it has accounts.
 async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, mut rx: mpsc::UnboundedReceiver<Msg>) {
     let mut accounts: HashMap<String, (PathBuf, oneshot::Sender<()>)> = HashMap::new();
     let mut presence = crate::watch_presence();
+    let mut indexing = crate::watch_indexing();
+    let mut writing = crate::watch_discord_writing();
     let mut wait = Duration::from_secs(1);
     let mut first: Vec<(String, Start)> = Vec::new();
+    // sent while it was down
+    let mut held: Vec<(String, AccountCommand)> = Vec::new();
     // sent a sign-in it hasn't answered yet
     let mut signing_in: HashSet<String> = HashSet::new();
     let notice = |account: &str, text: String| events.send(Event::Notice { account: account.into(), text });
     // the accounts it was asked for, while it isn't running; told to restore when it is
-    let take = |m: Msg, accounts: &mut HashMap<String, (PathBuf, oneshot::Sender<()>)>, first: &mut Vec<(String, Start)>| match m {
+    let take = |m: Msg, accounts: &mut HashMap<String, (PathBuf, oneshot::Sender<()>)>, first: &mut Vec<(String, Start)>, held: &mut Vec<(String, AccountCommand)>| match m {
         Msg::Open { account, dir, start, done } => {
             accounts.insert(account.clone(), (dir, done));
             first.push((account, start));
@@ -207,13 +233,18 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
         Msg::Close { account } => {
             accounts.remove(&account);
             first.retain(|(a, _)| *a != account);
+            held.retain(|(a, _)| *a != account);
         }
-        Msg::Command { .. } => {}
+        Msg::Command { account, cmd } => {
+            if accounts.contains_key(&account) && waits(&cmd) {
+                held.push((account, cmd));
+            }
+        }
     };
     loop {
         if accounts.is_empty() {
             match rx.recv().await {
-                Some(m) => take(m, &mut accounts, &mut first),
+                Some(m) => take(m, &mut accounts, &mut first, &mut held),
                 None => return,
             }
             continue;
@@ -241,11 +272,14 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                     let _ = done.send(());
                     events.send(Event::Account(offline(&account, protocol, &text)));
                 }
+                held.clear();
                 eprintln!("zeux plugin {protocol}: {text}");
                 continue;
             }
         };
         p.send(&ToPlugin::Presence(presence.borrow_and_update().clone()));
+        p.send(&ToPlugin::Indexing(*indexing.borrow_and_update()));
+        p.send(&ToPlugin::DiscordWriting(*writing.borrow_and_update()));
         // those asked for since the last start as they were asked, the others restored
         let mut told: Vec<String> = Vec::new();
         for (account, start) in first.drain(..) {
@@ -260,7 +294,11 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
         for (account, (dir, _)) in &accounts {
             if !told.contains(account) {
                 p.send(&ToPlugin::Start { account: account.clone(), dir: dir.clone(), start: Start::Restore });
+                events.send(Event::Restarted { account: account.clone() });
             }
+        }
+        for (account, cmd) in held.drain(..) {
+            p.send(&ToPlugin::Command { account, cmd });
         }
         // until it exits, or has no accounts left
         let ended = loop {
@@ -290,6 +328,16 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 changed = presence.changed() => {
                     if changed.is_ok() {
                         p.send(&ToPlugin::Presence(presence.borrow_and_update().clone()));
+                    }
+                }
+                changed = indexing.changed() => {
+                    if changed.is_ok() {
+                        p.send(&ToPlugin::Indexing(*indexing.borrow_and_update()));
+                    }
+                }
+                changed = writing.changed() => {
+                    if changed.is_ok() {
+                        p.send(&ToPlugin::DiscordWriting(*writing.borrow_and_update()));
                     }
                 }
                 m = p.out.recv() => match m {
@@ -350,12 +398,12 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
             tokio::select! {
                 _ = &mut until => break,
                 m = rx.recv() => match m {
-                    Some(m) => take(m, &mut accounts, &mut first),
+                    Some(m) => take(m, &mut accounts, &mut first, &mut held),
                     None => return,
                 },
             }
         }
-        wait = (wait * 2).min(Duration::from_secs(60));
+        wait = (wait * 2).min(plugin.patience);
     }
 }
 
@@ -406,6 +454,7 @@ done
             .into_iter()
             .filter_map(|e| match e {
                 Event::Notice { text, .. } => Some(text),
+                Event::Restarted { account } => Some(format!("{account} again: restarted")),
                 _ => None,
             })
             .collect()
@@ -436,6 +485,7 @@ done
             dir: Some(base.clone()),
             capabilities: Capabilities { reactions: true, voice: true, ..Default::default() },
             log: Some(log.clone()),
+            patience: PATIENCE,
         });
         let caps = c.capabilities();
         assert!(caps.reactions && !caps.voice);
@@ -457,12 +507,21 @@ done
 
         // it exits: started again, and the account restored, not logged in again
         seen.clear();
-        tx.send(AccountCommand::Open { room: "crash".into() }).unwrap();
+        tx.send(AccountCommand::Open { room: "crash".into(), read: true }).unwrap();
         until(&ev, &mut seen, "stopped").await;
+        // while it's down: what was to be done waits, what was only looked at doesn't (after a
+        // start, the script counts presence, indexing, writing, start)
+        tx.send(AccountCommand::Open { room: "r".into(), read: true }).unwrap();
+        tx.send(AccountCommand::Send { room: "r".into(), text: "kept".into(), reply_to: None }).unwrap();
+        until(&ev, &mut seen, "again: restarted").await;
         until(&ev, &mut seen, "restore").await;
+        until(&ev, &mut seen, "cmd 5").await;
         assert!(!seen.iter().any(|s| s == "login"), "{seen:?}");
+        tx.send(AccountCommand::Close).unwrap();
+        until(&ev, &mut seen, "cmd 6").await;
+        assert!(log.with_extension("old.log").exists());
 
-        tx.send(AccountCommand::Open { room: "bye".into() }).unwrap();
+        tx.send(AccountCommand::Open { room: "bye".into(), read: true }).unwrap();
         tokio::time::timeout(Duration::from_secs(5), run).await.expect("the account ends").unwrap();
         assert!(woke.load(Ordering::SeqCst) > 0);
         assert!(log.exists());
@@ -482,6 +541,7 @@ done
             dir: Some(base.clone()),
             capabilities: Capabilities::default(),
             log: None,
+            patience: PATIENCE,
         });
         let ev = Events::new(|| {});
         let (_tx, rx) = mpsc::unbounded_channel();
@@ -505,6 +565,7 @@ done
             dir: None,
             capabilities: Capabilities::default(),
             log: None,
+            patience: PATIENCE,
         });
         let ev = Events::new(|| {});
         let dir = std::env::temp_dir().join(format!("zeux-plugin-missing-{}", std::process::id()));

@@ -19,7 +19,7 @@
 //! Signing in (only with the QR code, which gives Zeux a sign-in of its own: a token copied
 //! from another client looks stolen to Discord) and out, reading (phases 1–3), and
 //! writing (Phase 4), which stays off until the user turns it on in Settings after the
-//! read-only trial (Gate B): [`set_writing`].
+//! read-only trial (Gate B): [`zeux_core::set_discord_writing`].
 
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
@@ -41,18 +41,6 @@ use profile::{Build, Host, ORIGIN, Profile};
 use rest::Rest;
 use safety::SafetyLog;
 use store::SavedUser;
-
-/// Whether the user allows writing from Zeux (Settings → Write to Discord). Off by default.
-static WRITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The user turned writing on or off (and at start, from the saved setting).
-pub fn set_writing(on: bool) {
-    WRITING.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub(crate) fn writing() -> bool {
-    WRITING.load(std::sync::atomic::Ordering::Relaxed)
-}
 
 pub struct DiscordConnector;
 

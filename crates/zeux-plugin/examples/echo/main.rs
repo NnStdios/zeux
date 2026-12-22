@@ -66,7 +66,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: Commands) {
     let show = |messages: &[MessageInfo]| ctx.send(Event::Timeline { account: ctx.id.clone(), room: ROOM.into(), messages: messages.to_vec(), at_start: true });
     while let Some(cmd) = rx.recv().await {
         match cmd {
-            AccountCommand::Open { room } if room == ROOM => show(&messages),
+            AccountCommand::Open { room, .. } if room == ROOM => show(&messages),
             AccountCommand::Send { room, text, .. } if room == ROOM => {
                 let id = messages.len();
                 let ts_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_millis() as u64;

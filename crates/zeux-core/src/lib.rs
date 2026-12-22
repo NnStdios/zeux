@@ -789,6 +789,10 @@ pub enum Event {
     /// Messages followed for a notification (`AccountCommand::Watch`): as they are now (their
     /// reactions), sent again as they change. Only those found.
     Watched { account: String, room: String, messages: Vec<MessageInfo> },
+    /// The account's program stopped and is running again (`process`): it knows nothing of what
+    /// it was asked before, so the open room is opened again and what never came asked for again.
+    /// Zeux's own, not a plugin's to send.
+    Restarted { account: String },
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
     /// Where an account's encryption stands, or a step of setting it up / verifying.
@@ -988,8 +992,9 @@ pub enum LoginStep {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum AccountCommand {
-    /// The room is on screen: follow its timeline (and stop following the one before).
-    Open { room: String },
+    /// The room is on screen: follow its timeline (and stop following the one before). `read`:
+    /// it's in front of you, so what is in it is read, and what comes, until `Close`.
+    Open { room: String, read: bool },
     /// The open room isn't in front of you any more (another account's chat, Home, a server's
     /// page, or Zeux lost the focus): its new messages stay unread until it's opened again
     /// (`Open`, the same room: read up to the end then).
@@ -1089,7 +1094,15 @@ pub enum AccountCommand {
     SendFile { room: String, path: String, reply_to: Option<String> },
     /// A voice message: an OGG/Opus file, its length, and how loud it is over it (each 0 to 1).
     /// Only where the protocol has them (Matrix).
-    SendVoice { room: String, file: Vec<u8>, duration_ms: u64, waveform: Vec<f32>, reply_to: Option<String> },
+    SendVoice {
+        room: String,
+        /// (over the wire: the path of a file with it, which the reader deletes)
+        #[serde(with = "wire::bytes")]
+        file: Vec<u8>,
+        duration_ms: u64,
+        waveform: Vec<f32>,
+        reply_to: Option<String>,
+    },
     /// A link's preview, fetched by the server (Matrix: the homeserver's URL previews).
     Preview { url: String },
     /// An attachment's address for streaming it (answered with `Event::StreamUrl`). An
@@ -1250,7 +1263,7 @@ pub fn watch_presence() -> tokio::sync::watch::Receiver<Presence> {
 
 /// Whether encrypted chats are kept in an index on this computer, to search them (Settings →
 /// Accounts → Privacy). Off keeps what there is, for when it's turned on again.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Indexing {
     #[default]
     Off,
@@ -1299,6 +1312,27 @@ pub fn set_indexing(to: Indexing) {
 /// Wakes when it changes.
 pub fn watch_indexing() -> tokio::sync::watch::Receiver<Indexing> {
     indexing_tx().subscribe()
+}
+
+static WRITING: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> = std::sync::OnceLock::new();
+
+fn writing_tx() -> &'static tokio::sync::watch::Sender<bool> {
+    WRITING.get_or_init(|| tokio::sync::watch::channel(false).0)
+}
+
+/// Whether Zeux may write to Discord (Settings → Write to Discord). Set before the accounts
+/// start, and when it changes; off until then.
+pub fn set_discord_writing(on: bool) {
+    writing_tx().send_if_modified(|old| std::mem::replace(old, on) != on);
+}
+
+pub fn discord_writing() -> bool {
+    *writing_tx().borrow()
+}
+
+/// Wakes when it changes.
+pub fn watch_discord_writing() -> tokio::sync::watch::Receiver<bool> {
+    writing_tx().subscribe()
 }
 
 /// How loud each person is for you (0..2, 1 = as sent; muted: 0), by the name voice shows

@@ -1121,9 +1121,9 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                 }
                 Err(e) => ctx.notice(format!("Import failed: {e}")),
             },
-            AccountCommand::Open { room } => {
+            AccountCommand::Open { room, read } => {
                 if let Some((k, ch)) = split_id(&room) {
-                    forward(&sessions, k, AccountCommand::Open { room: ch });
+                    forward(&sessions, k, AccountCommand::Open { room: ch, read });
                 }
             }
             // a private chat with someone on a server: "<server>\u{1f}<name>"
@@ -2046,11 +2046,11 @@ async fn session(
             cmd = rx.recv() => {
                 let Some(cmd) = cmd else { return End::Stop };
                 match cmd {
-                    AccountCommand::Open { room } => {
+                    AccountCommand::Open { room, read } => {
                         let Ok(ch) = room.parse::<u32>() else { continue };
                         let mut w = world.lock().unwrap();
-                        w.open = Some(ch);
-                        if w.unread.remove(&ch).is_some() {
+                        w.open = read.then_some(ch);
+                        if read && w.unread.remove(&ch).is_some() {
                             publish(&w, conn);
                         }
                         send_members(ctx, key, &w);

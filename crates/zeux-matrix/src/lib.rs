@@ -667,10 +667,7 @@ impl Account {
                     } else if msg == "reopen" {
                         if let Some(key) = self.open.as_ref().filter(|o| !o.at).map(|o| o.key.clone()) {
                             let seen = self.open.take().is_some_and(|o| o.seen);
-                            self.open_room(&key, None).await;
-                            if let Some(o) = self.open.as_mut() {
-                                o.seen = seen;
-                            }
+                            self.open_room(&key, None, seen).await;
                         }
                     } else if let Some(n) = msg.strip_prefix("notice:") {
                         self.ctx.notice(n);
@@ -830,8 +827,8 @@ impl Account {
 
     async fn command(&mut self, cmd: AccountCommand) {
         match cmd {
-            AccountCommand::Open { room } => self.open_room(&room, None).await,
-            AccountCommand::OpenAt { room, event } => self.open_room(&room, Some(&event)).await,
+            AccountCommand::Open { room, read } => self.open_room(&room, None, read).await,
+            AccountCommand::OpenAt { room, event } => self.open_room(&room, Some(&event), false).await,
             AccountCommand::AtDate { room, ts_ms } => {
                 let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
                 let (ev, account) = (self.ctx.events.clone(), self.ctx.id.clone());
@@ -1634,11 +1631,11 @@ impl Account {
     }
 
     /// Opens a room at its latest messages, or around one of them (`at`).
-    async fn open_room(&mut self, room: &str, at: Option<&str>) {
+    async fn open_room(&mut self, room: &str, at: Option<&str>, read: bool) {
         if at.is_none() && self.open.as_ref().is_some_and(|o| o.key == room && !o.at) {
             // shown again: send what we have (the UI may have dropped it)
             if let Some(mut o) = self.open.take() {
-                o.seen = true;
+                o.seen = read;
                 // (with where what came meanwhile starts)
                 if o.read_to.is_some() {
                     self.publish_timeline(&mut o);
@@ -1649,7 +1646,7 @@ impl Account {
                 let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
                 self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: room.to_string(), messages: o.shown.clone(), at_start });
                 // looked at again: what came in meanwhile is read now
-                if let Some(r) = self.client.get_room(&o.room) {
+                if let Some(r) = self.client.get_room(&o.room).filter(|_| read) {
                     let t = o.timeline.clone();
                     tokio::spawn(async move { read_up(&t, &r).await });
                 }
@@ -1679,7 +1676,7 @@ impl Account {
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
         let may_delete = r.power_levels_or_default().await.user_can_redact_event_of_other(&self.me);
-        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: if at.is_some() { usize::MAX } else { SHOWN }, retried: HashSet::new(), _typing: typing, seen: at.is_none(), asked_replies: HashSet::new(), at: at.is_some(), may_delete, read_to: read_to(&r, thread).await.filter(|_| at.is_none()).map(|e| (e, zeux_core::time::now_ms())), first_new: None };
+        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: if at.is_some() { usize::MAX } else { SHOWN }, retried: HashSet::new(), _typing: typing, seen: read, asked_replies: HashSet::new(), at: at.is_some(), may_delete, read_to: read_to(&r, thread).await.filter(|_| at.is_none()).map(|e| (e, zeux_core::time::now_ms())), first_new: None };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -1692,7 +1689,9 @@ impl Account {
             if n < 40 {
                 let _ = timeline.paginate_backwards(60).await;
             }
-            read_up(&timeline, &r).await;
+            if read {
+                read_up(&timeline, &r).await;
+            }
         });
     }
 
