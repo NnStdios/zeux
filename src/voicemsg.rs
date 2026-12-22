@@ -11,6 +11,8 @@ use zeux_voice::{Clip, Playing, Recorder};
 
 /// Bars in the message box, and in a message's card.
 pub const BARS: usize = 60;
+/// Held and dragged up this far (px), it's kept to listen to instead of sent.
+const KEPT_UP: f32 = 80.0;
 /// Shorter than this is a slip of the finger, not a message.
 const SHORTEST: Duration = Duration::from_millis(400);
 
@@ -157,6 +159,32 @@ pub fn stop(ui: &AppWindow) {
     show(ui);
 }
 
+/// The microphone button, held, was let go `up` px above where it was pressed: sent, or kept
+/// when it was dragged up. Before the microphone opened there is nothing to send.
+pub fn let_go(app: &mut App, ui: &AppWindow, up: f32) {
+    st(ui).set_rec_hold(false);
+    // (stopped on its own meanwhile, at the longest it can be: it waits)
+    if !REC.with(|r| matches!(r.borrow().as_ref().map(|r| &r.what), Some(What::On(_) | What::Opening))) {
+        return;
+    }
+    if up > KEPT_UP {
+        stop(ui);
+    } else {
+        send(app, ui);
+    }
+    show(ui);
+}
+
+/// Another window took the focus while it was held: the release won't come here. It waits.
+pub fn held_away(ui: &AppWindow) {
+    let s = st(ui);
+    if s.get_rec_hold() {
+        s.set_rec_hold(false);
+        stop(ui);
+        show(ui);
+    }
+}
+
 /// Throws it away.
 pub fn discard(ui: &AppWindow) {
     REC.with(|r| r.borrow_mut().take());
@@ -246,6 +274,7 @@ fn show(ui: &AppWindow) {
         let r = r.borrow();
         let Some(rec) = r.as_ref() else {
             s.set_rec_state("".into());
+            s.set_rec_hold(false);
             // the next one starts in the chat on screen
             s.set_rec_here(true);
             return;

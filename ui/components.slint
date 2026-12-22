@@ -517,6 +517,7 @@ export component IconButton inherits Rectangle {
     // the keyboard is on it (a pane's cursor: the title bar, a chat's header)
     in property <bool> kb: false;
     out property <bool> hovered: ta.has-hover;
+    out property <bool> pressed: ta.pressed;
     // Ctrl was held when the click began (read it in `clicked`)
     out property <bool> ctrl;
     callback clicked();

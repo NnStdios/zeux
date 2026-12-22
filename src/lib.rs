@@ -1516,7 +1516,7 @@ pub fn run(launch: Launch) {
                 ..
             } = ev
             {
-                left_release_after(weak.clone());
+                left_release_after(weak.clone(), pointer.get().1);
             }
             if matches!(ev, WindowEvent::Focused(true))
                 || matches!(ev, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())
@@ -1534,6 +1534,9 @@ pub fn run(launch: Launch) {
                 if let Some(ui) = weak.upgrade() {
                     ui.global::<CaretFx>().set_window_active(*f);
                     ui.global::<Theme>().set_focused(*f);
+                    if !*f {
+                        voicemsg::held_away(&ui);
+                    }
                 }
                 // the open chat is read as messages come only while Zeux is in front
                 let f = *f;
@@ -1963,7 +1966,7 @@ fn left_press_after(weak: slint::Weak<AppWindow>) {
 /// the island pressed in is selected (AppState.island-press). Not at the press: the island
 /// would light until the release, and then the one the click went to. A press that selected
 /// text (a message's) leaves the keyboard in it, or the selection would end at once.
-fn left_release_after(weak: slint::Weak<AppWindow>) {
+fn left_release_after(weak: slint::Weak<AppWindow>, y: f32) {
     Timer::single_shot(Duration::ZERO, move || {
         if let Some(ui) = weak.upgrade() {
             let s = st(&ui);
@@ -1974,6 +1977,10 @@ fn left_release_after(weak: slint::Weak<AppWindow>) {
             s.set_text_kept(selected);
             s.set_cross_sel(i_slint_core::items::cross_selection::active());
             s.set_left_release(s.get_left_release().wrapping_add(1));
+            if s.get_rec_hold() {
+                let up = s.get_press_y() - y / ui.window().scale_factor().max(0.1);
+                with_app(|app, ui| voicemsg::let_go(app, ui, up));
+            }
         }
     });
 }
@@ -2030,7 +2037,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             let position = at();
             w.dispatch_event(WindowEvent::PointerMoved { position });
             w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
-            left_release_after(ui.as_weak());
+            left_release_after(ui.as_weak(), position.y * w.scale_factor());
         }
         "click" | "rclick" => {
             let position = at();
@@ -2047,7 +2054,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             w.dispatch_event(WindowEvent::PointerPressed { position, button });
             w.dispatch_event(WindowEvent::PointerReleased { position, button });
             if k == "click" {
-                left_release_after(ui.as_weak());
+                left_release_after(ui.as_weak(), position.y * w.scale_factor());
             }
         }
         // `wheel:dy` in the middle of the window, `wheel:dy@x,y` at a place

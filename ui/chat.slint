@@ -2128,7 +2128,14 @@ component RecordBar inherits Rectangle {
                 seek(f) => { AppState.rec-seek(f); }
             }
         }
-        if !root.done: IconButton {
+        if AppState.rec-hold: Text {
+            text: "Let go to send, drag up to keep";
+            color: Theme.text-muted;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !root.done && !AppState.rec-hold: IconButton {
             icon: Icons.stop;
             size: 36px;
             clicked => { AppState.rec-stop(); }
@@ -3728,12 +3735,25 @@ export component ChatPanel inherits Rectangle {
                             }
                         }
                         // a voice message, where there are such (its place is the text's once you type)
-                        if AppState.server-protocol == "matrix" && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: IconButton {
+                        if AppState.server-protocol == "matrix" && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: mic := IconButton {
                             icon: Icons.mic;
                             size: 36px;
                             icon-size: 19px;
                             y: parent.height - self.height - 7px;
-                            clicked => { AppState.rec-start(); }
+                            clicked => {
+                                if (!AppState.rec-hold) {
+                                    AppState.rec-start();
+                                }
+                            }
+                            // held: it records until it's let go (src/voicemsg.rs, let_go)
+                            Timer {
+                                interval: 300ms;
+                                running: mic.pressed && AppState.rec-state == "";
+                                triggered => {
+                                    AppState.rec-hold = true;
+                                    AppState.rec-start();
+                                }
+                            }
                         }
                         IconButton {
                             icon: Icons.send;

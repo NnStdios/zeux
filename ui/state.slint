@@ -958,6 +958,8 @@ export global AppState {
     in-out property <[float]> rec-bars;
     in-out property <float> rec-at;
     in-out property <bool> rec-playing;
+    // recording for as long as the microphone button is held: let go, it's sent
+    in-out property <bool> rec-hold;
     callback rec-start();
     callback rec-stop();
     callback rec-discard();
