@@ -1,7 +1,7 @@
 //! The platforms built into Zeux, each in a process of its own (docs/PLAN.md §9.1): Zeux starts
 //! itself again as `zeux --platform matrix` and talks to it as to a plugin, so one that crashes
-//! is started again and the rest goes on. Mumble still runs in Zeux itself: voice has no way
-//! through the wire yet.
+//! is started again and the rest goes on. The microphone and speakers are Zeux's own: a call's
+//! packets go through the wire (`zeux_core::voice`).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ pub fn connectors(data: Option<&Path>) -> Vec<Box<dyn Connector>> {
     };
     vec![
         apart(Box::new(zeux_matrix::MatrixConnector), PATIENCE),
-        Box::new(zeux_mumble::MumbleConnector),
+        apart(Box::new(zeux_mumble::MumbleConnector), PATIENCE),
         // an account that signs in every minute for hours is one Discord looks at
         apart(Box::new(zeux_discord::DiscordConnector), Duration::from_secs(15 * 60)),
     ]
@@ -53,6 +53,7 @@ pub fn serve() -> bool {
     zeux_core::set_metered_check(crate::metered::now);
     match name.to_str() {
         Some("matrix") => zeux_plugin::serve(zeux_matrix::MatrixConnector),
+        Some("mumble") => zeux_plugin::serve(zeux_mumble::MumbleConnector),
         Some("discord") => zeux_plugin::serve(zeux_discord::DiscordConnector),
         _ => {
             eprintln!("zeux --platform: there is no {}", name.to_string_lossy());
