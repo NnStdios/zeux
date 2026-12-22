@@ -3184,6 +3184,11 @@ pub fn open_link_private(ui: &AppWindow, url: &str) {
 /// On Windows through ShellExecute: `explorer <link>` opened a File Explorer window instead
 /// of the browser for some links (it splits its argument at commas, among other things).
 pub fn shell_open(what: &str) {
+    // a scripted test run leaves the rest of the computer alone
+    if std::env::var_os("ZEUX_MEMSTEPS").is_some() {
+        eprintln!("(would open {what})");
+        return;
+    }
     #[cfg(windows)]
     {
         let what = what.to_string();
