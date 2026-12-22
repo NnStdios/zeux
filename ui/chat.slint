@@ -4154,11 +4154,14 @@ export component ChatPanel inherits Rectangle {
                                 property <string> now: AppState.type-in + AppState.type-out > 0 ? self.text : "";
                                 changed now => { AppState.text-typed(self.now, self.cursor-position-byte-offset, false); }
                                 property <int> epoch: AppState.draft-epoch;
-                                changed epoch => {
-                                    // another chat's draft: the caret and selection it was left with
+                                // another chat's draft: the caret and selection it was left with
+                                function place-caret() {
                                     self.set-selection-offsets(AppState.draft-anchor, AppState.draft-cursor);
                                     root.vim-marks = AppState.draft-marks;
                                 }
+                                changed epoch => { self.place-caret(); }
+                                // (the first chat opened: the box is made with its draft in it)
+                                init => { self.place-caret(); }
                                 key-pressed(e) => {
                                     // the emoji picker (before vim, which has its own Ctrl+E)
                                     if (e.modifiers.control && !e.modifiers.alt && (e.text == "e" || e.text == "E")) {
