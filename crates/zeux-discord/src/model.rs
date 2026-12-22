@@ -819,7 +819,7 @@ impl State {
                 .voice
                 .iter()
                 .filter(|v| v.channel == c.id)
-                .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), muted: v.muted, deafened: v.deafened, is_me: v.user == self.me.id })
+                .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), avatar: String::new(), muted: v.muted, deafened: v.deafened, is_me: v.user == self.me.id })
                 .collect(),
         }
     }

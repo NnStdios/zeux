@@ -27,6 +27,7 @@ component VoiceUserRow inherits Rectangle {
             size: 20px;
             y: (parent.height - self.height) / 2;
             initials: u.initials;
+            url: u.avatar;
             tone: u.color;
             talking: u.talking && !u.muted;
         }

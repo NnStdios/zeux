@@ -350,7 +350,7 @@ pub struct ProfileData {
 
 fn vu(name: &str, talking: bool, muted: bool, deaf: bool, streaming: bool) -> VoiceUser {
     let p = person(name);
-    VoiceUser { name: s(p.name), initials: p.initials(), color: c(p.color), talking, muted, deafened: deaf, streaming, is_me: false }
+    VoiceUser { name: s(p.name), avatar: Default::default(), initials: p.initials(), color: c(p.color), talking, muted, deafened: deaf, streaming, is_me: false }
 }
 
 fn cat(name: &str) -> ChannelData {

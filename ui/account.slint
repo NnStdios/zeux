@@ -387,6 +387,13 @@ export component AccountDialog inherits Glass {
         // ---------------- Mumble: the certificate ----------------
         if a.protocol == "mumble": VerticalLayout {
             spacing: 10px;
+            Label { text: "YOUR PICTURE"; }
+            HorizontalLayout {
+                spacing: 8px;
+                Line { text: "The others see it on every server of this identity, when the server allows pictures."; horizontal-stretch: 1; vertical-alignment: center; }
+                Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
+                if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
+            }
             Label { text: "SERVERS"; }
             HorizontalLayout {
                 spacing: 8px;

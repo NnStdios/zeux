@@ -84,6 +84,8 @@ impl ChannelKind {
 pub struct VoiceUserInfo {
     pub id: String,
     pub name: String,
+    /// Their picture (fetch with `AccountCommand::Avatar`), "" for none.
+    pub avatar: String,
     pub muted: bool,
     pub deafened: bool,
     pub is_me: bool,
@@ -899,7 +901,8 @@ pub enum AccountCommand {
     ChangeRoom { room: String, change: RoomChange },
     /// Matrix: makes a room or a space (`Event::ChatReady` / `ChatFailed`).
     CreateRoom(NewRoom),
-    /// Your own name or picture (Matrix; the account says the new one with `Event::Account`).
+    /// Your own name (Matrix) or picture (Matrix, Mumble); the account says the new one with
+    /// `Event::Account`.
     Profile(ProfileChange),
     /// Matrix: which rooms of a space (`ServerInfo::id`) aren't joined (`Event::Joinable`).
     Browse { server: String },

@@ -17,7 +17,7 @@
 //!
 //! Account folder: `account.toml` (user; per server: host, port, server password, server
 //! fingerprint, whether to connect at start), `cert.pem`, `key.pem`, `muted-{key}.txt`, and
-//! `chat-{key}.db` for a server whose chat is kept (chatlog.rs).
+//! `chat-{key}.db` for a server whose chat is kept (chatlog.rs), `picture.img` (your picture).
 
 mod chatlog;
 mod crypt;
@@ -30,7 +30,7 @@ use prost::Message as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -57,6 +57,9 @@ impl Connector for MumbleConnector {
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Saved {
     user: String,
+    /// Which picture is in `picture.img` ("": you have none).
+    #[serde(default)]
+    picture: String,
     #[serde(default)]
     servers: Vec<SavedServer>,
     // a file from when an account was one server: that server
@@ -90,6 +93,9 @@ struct SavedServer {
     /// Its chat is kept on this computer (chatlog.rs).
     #[serde(default)]
     keep: bool,
+    /// Which of your pictures it was given last (`Saved::picture`).
+    #[serde(default)]
+    picture: String,
 }
 
 impl SavedServer {
@@ -118,6 +124,7 @@ fn load(dir: &Path) -> Result<Saved, String> {
             auto: true,
             name: String::new(),
             keep: false,
+            picture: String::new(),
         });
         let _ = std::fs::rename(dir.join("muted.txt"), dir.join("muted-0.txt"));
         store(dir, &s);
@@ -440,6 +447,10 @@ struct User {
     self_mute: bool,
     self_deaf: bool,
     suppress: bool,
+    /// Known to the server, which then keeps their picture.
+    registered: bool,
+    /// Their picture's name in `World::pictures` ("{key}/{hash}"), "" for none.
+    picture: String,
 }
 
 #[derive(Default)]
@@ -459,6 +470,8 @@ struct World {
     prefix: String,
     /// The pictures in the messages kept, by message id.
     images: HashMap<String, Arc<Vec<u8>>>,
+    /// The users' pictures, by name.
+    pictures: HashMap<String, Arc<Vec<u8>>>,
     /// Where the chat is kept on this computer, for a server the user chose it for.
     log: Option<chatlog::Log>,
 }
@@ -505,6 +518,7 @@ impl World {
                 .map(|(s, u)| VoiceUserInfo {
                     id: format!("{}/{s}", conn.key),
                     name: u.name.clone(),
+                    avatar: self.picture_of(u),
                     muted: u.mute || u.self_mute || u.suppress,
                     deafened: u.deaf || u.self_deaf,
                     is_me: Some(*s) == self.me,
@@ -573,6 +587,35 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// A user's picture, once it's here.
+    fn picture_of(&self, u: &User) -> String {
+        if self.pictures.contains_key(&u.picture) { u.picture.clone() } else { String::new() }
+    }
+
+    /// The server said something of a user's picture: the picture, or only its hash. True when
+    /// it has to be asked for.
+    fn picture_in(&mut self, key: u32, session: u32, bytes: Option<Vec<u8>>, hash: Option<Vec<u8>>) -> bool {
+        let bytes = bytes.filter(|b| !b.is_empty());
+        let hash = hash.filter(|h| !h.is_empty()).map(|h| format!("{key}/{}", hex(&h)));
+        let Some(u) = self.users.get_mut(&session) else { return false };
+        u.picture = match (&bytes, hash) {
+            (_, Some(h)) => h,
+            // the one asked for comes without its hash
+            (Some(_), None) if !u.picture.is_empty() && !self.pictures.contains_key(&u.picture) => std::mem::take(&mut u.picture),
+            (Some(b), None) => format!("{key}/{}", &hex(&Sha256::digest(b))[..40]),
+            (None, None) => String::new(),
+        };
+        let name = u.picture.clone();
+        if let Some(b) = bytes.filter(|b| b.len() <= 4 << 20) {
+            self.pictures.insert(name.clone(), Arc::new(b));
+            if self.pictures.len() > 300 {
+                let used: HashSet<&String> = self.users.values().map(|u| &u.picture).collect();
+                self.pictures.retain(|n, _| used.contains(n));
+            }
+        }
+        !name.is_empty() && !self.pictures.contains_key(&name)
     }
 
     /// The server's own name: its root channel's, unless that is just "Root".
@@ -905,6 +948,42 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                 }
                 publish_all(&ctx, &acc.lock().unwrap());
             }
+            AccountCommand::Profile(ProfileChange::Name(_)) => {}
+            AccountCommand::Profile(ProfileChange::Picture(path)) => {
+                let made = match path {
+                    None => Ok(None),
+                    Some(p) => tokio::task::spawn_blocking(move || own_picture(&p)).await.map_err(|e| e.to_string()).and_then(|r| r).map(Some),
+                };
+                let file = picture_path(&ctx.dir);
+                let done = made.and_then(|m| match m {
+                    Some(b) => std::fs::write(&file, &b).map(|()| hex(&Sha256::digest(&b))[..40].to_string()).map_err(|e| e.to_string()),
+                    None => {
+                        let _ = std::fs::remove_file(&file);
+                        Ok(String::new())
+                    }
+                });
+                match done {
+                    Ok(name) => {
+                        let mut a = acc.lock().unwrap();
+                        a.saved.picture = name;
+                        store(&ctx.dir, &a.saved);
+                        ctx.send(Event::Account(account_info(&ctx, &a.saved)));
+                        // the servers you're on get it now, the others when they're connected
+                        for tx in sessions.values() {
+                            let _ = tx.send(AccountCommand::Profile(ProfileChange::Picture(None)));
+                        }
+                    }
+                    Err(e) => ctx.notice(format!("Mumble: couldn't change your picture: {e}")),
+                }
+            }
+            AccountCommand::Avatar { url } => match picture_owner(&url) {
+                None => send_picture(&ctx, url, std::fs::read(picture_path(&ctx.dir)).ok().map(Arc::new)),
+                Some(k) => forward(&sessions, k, AccountCommand::Avatar { url }),
+            },
+            AccountCommand::SaveAvatar { url, path, then } => match picture_owner(&url) {
+                None => save_picture(&ctx, std::fs::read(picture_path(&ctx.dir)).ok().map(Arc::new), path, then),
+                Some(k) => forward(&sessions, k, AccountCommand::SaveAvatar { url, path, then }),
+            },
             AccountCommand::ExportIdentity { path } => match export_identity(&ctx.dir, Path::new(&path), "") {
                 Ok(()) => ctx.notice(format!("Certificate saved to {path}")),
                 Err(e) => ctx.notice(format!("Export failed: {e}")),
@@ -1173,6 +1252,70 @@ fn keep_chat(ctx: &Ctx, world: &Mutex<World>, key: u32, on: bool) {
     }
 }
 
+fn picture_path(dir: &Path) -> PathBuf {
+    dir.join("picture.img")
+}
+
+/// The server whose user's picture this is ("{key}/{hash}"); None: your own ("me/{hash}").
+fn picture_owner(url: &str) -> Option<u32> {
+    url.split_once('/').and_then(|(k, _)| k.parse().ok())
+}
+
+/// A file made ready to be your picture: upright, at most 600 px (as Mumble's own client makes
+/// them), and small enough for a server's usual limit.
+fn own_picture(path: &str) -> Result<Vec<u8>, String> {
+    let file = std::fs::read(path).map_err(|e| e.to_string())?;
+    let (b, _) = media::profile_picture(&file, 600)?;
+    Ok(media::shrink_to(&b, 96_000)?.0)
+}
+
+/// Tells the server your picture, when it doesn't have it: it keeps a registered user's, and
+/// forgets anyone else's once they leave.
+fn tell_picture(ctx: &Ctx, acc: &AccRef, key: u32, w: &World, limit: u32) -> Option<Vec<u8>> {
+    let me = w.me.and_then(|m| w.users.get(&m))?;
+    let mut a = acc.lock().unwrap();
+    let now = a.saved.picture.clone();
+    let s = a.saved.servers.iter_mut().find(|s| s.key == key)?;
+    if s.picture == now && (me.registered || now.is_empty()) {
+        return None;
+    }
+    let texture = if now.is_empty() { Vec::new() } else { std::fs::read(picture_path(&ctx.dir)).ok()? };
+    let texture = match limit as usize {
+        l if l == 0 || texture.len() <= l => texture,
+        l => media::shrink_to(&texture, l).ok()?.0,
+    };
+    s.picture = now;
+    store(&ctx.dir, &a.saved);
+    Some(proto::frame(kind::USER_STATE, &proto::UserState { session: w.me, texture: Some(texture), ..Default::default() }))
+}
+
+/// Answers `AccountCommand::Avatar`.
+fn send_picture(ctx: &Ctx, url: String, bytes: Option<Arc<Vec<u8>>>) {
+    let (ev, account) = (ctx.events.clone(), ctx.id.clone());
+    tokio::task::spawn_blocking(move || {
+        let picture = bytes.as_ref().and_then(|b| media::decode(b, 128).ok());
+        let animation = bytes.as_ref().and_then(|b| media::decode_animation(b, 128));
+        ev.send(Event::Avatar { account, url, picture, animation });
+    });
+}
+
+/// Saves a picture to a file, and says so.
+fn save_picture(ctx: &Ctx, bytes: Option<Arc<Vec<u8>>>, path: String, then: AfterSave) {
+    let (text, then) = match bytes.map(|b| std::fs::write(&path, b.as_slice())) {
+        Some(Ok(())) => match then {
+            AfterSave::Open => match open_file(&path) {
+                Ok(()) => (String::new(), then),
+                Err(e) => (format!("Saved to {path}, but couldn't open it: {e}"), AfterSave::Toast),
+            },
+            AfterSave::Toast => (format!("Saved to {path}"), then),
+            _ => (String::new(), then),
+        },
+        Some(Err(e)) => (format!("Couldn't save it: {e}"), AfterSave::Toast),
+        None => ("That picture is gone".into(), AfterSave::Toast),
+    };
+    ctx.send(Event::Saved { account: ctx.id.clone(), text, path, then });
+}
+
 fn account_info(ctx: &Ctx, s: &Saved) -> AccountInfo {
     let n = s.servers.len();
     AccountInfo {
@@ -1180,7 +1323,7 @@ fn account_info(ctx: &Ctx, s: &Saved) -> AccountInfo {
         protocol: "mumble",
         handle: s.user.clone(),
         display_name: s.user.clone(),
-        avatar: String::new(),
+        avatar: if s.picture.is_empty() { String::new() } else { format!("me/{}", s.picture) },
         server: match n {
             0 => "no servers yet".into(),
             1 => s.servers[0].address().trim_start_matches("mumble://").to_string(),
@@ -1454,6 +1597,15 @@ async fn session(
                         if let Some(v) = u.self_mute { e.self_mute = v; }
                         if let Some(v) = u.self_deaf { e.self_deaf = v; }
                         if let Some(v) = u.suppress { e.suppress = v; }
+                        if u.user_id.is_some() { e.registered = true; }
+                        if u.texture.is_some() || u.texture_hash.is_some() {
+                            if w.picture_in(key, s, u.texture, u.texture_hash) {
+                                out.extend(proto::frame(kind::REQUEST_BLOB, &proto::RequestBlob { session_texture: vec![s] }));
+                            } else if let Some(ch) = w.open {
+                                // on their messages too
+                                send_timeline(ctx, key, &w, ch);
+                            }
+                        }
                         dirty = true;
                     }
                     kind::USER_REMOVE => {
@@ -1490,6 +1642,7 @@ async fn session(
                         if !want.on && from != 0 {
                             out.extend(proto::frame(kind::USER_STATE, &proto::UserState { session: s.session, channel_id: Some(0), ..Default::default() }));
                         }
+                        out.extend(tell_picture(ctx, acc, key, &w, rt.image_limit).unwrap_or_default());
                         // keep its name for when it isn't connected
                         let name = w.name().unwrap_or_default();
                         {
@@ -1752,19 +1905,24 @@ async fn session(
                     }
                     AccountCommand::SaveMedia { event, path, then, .. } => {
                         let bytes = world.lock().unwrap().images.get(&event).cloned();
-                        let (text, then) = match bytes.map(|b| std::fs::write(&path, b.as_slice())) {
-                            Some(Ok(())) => match then {
-                                AfterSave::Open => match open_file(&path) {
-                                    Ok(()) => (String::new(), then),
-                                    Err(e) => (format!("Saved to {path}, but couldn't open it: {e}"), AfterSave::Toast),
-                                },
-                                AfterSave::Toast => (format!("Saved to {path}"), then),
-                                _ => (String::new(), then),
-                            },
-                            Some(Err(e)) => (format!("Couldn't save it: {e}"), AfterSave::Toast),
-                            None => ("That picture is gone".into(), AfterSave::Toast),
-                        };
-                        ctx.send(Event::Saved { account: ctx.id.clone(), text, path, then });
+                        save_picture(ctx, bytes, path, then);
+                    }
+                    AccountCommand::Avatar { url } => {
+                        let bytes = world.lock().unwrap().pictures.get(&url).cloned();
+                        send_picture(ctx, url, bytes);
+                    }
+                    AccountCommand::SaveAvatar { url, path, then } => {
+                        let bytes = world.lock().unwrap().pictures.get(&url).cloned();
+                        save_picture(ctx, bytes, path, then);
+                    }
+                    // your picture changed (the account has it)
+                    AccountCommand::Profile(_) => {
+                        let frame = tell_picture(ctx, acc, key, &world.lock().unwrap(), rt.image_limit);
+                        if let Some(f) = frame {
+                            if let Err(e) = wr.write_all(&f).await {
+                                return End::Retry(format!("send: {e}"));
+                            }
+                        }
                     }
                     AccountCommand::Join { channel } => {
                         let Ok(ch) = channel.parse::<u32>() else { continue };
@@ -1842,9 +2000,7 @@ async fn session(
                             }
                         }
                     }
-                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Watch { .. } | AccountCommand::Threads { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::OpenAt { .. } | AccountCommand::LoadNewer { .. } | AccountCommand::Search { .. } | AccountCommand::StopSearch | AccountCommand::SendVoice { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::RoomSettings { .. } | AccountCommand::ChangeRoom { .. } | AccountCommand::CreateRoom(_) | AccountCommand::Profile(_) | AccountCommand::Browse { .. } | AccountCommand::JoinRoom { .. } | AccountCommand::AnswerInvite { .. }
-                    | AccountCommand::Avatar { .. }
-                    | AccountCommand::SaveAvatar { .. }
+                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Watch { .. } | AccountCommand::Threads { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::OpenAt { .. } | AccountCommand::LoadNewer { .. } | AccountCommand::Search { .. } | AccountCommand::StopSearch | AccountCommand::SendVoice { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::RoomSettings { .. } | AccountCommand::ChangeRoom { .. } | AccountCommand::CreateRoom(_) | AccountCommand::Browse { .. } | AccountCommand::JoinRoom { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Preview { .. }
                     | AccountCommand::StreamUrl { .. }
                     | AccountCommand::Logout
@@ -1862,7 +2018,12 @@ async fn session(
 }
 
 fn send_timeline(ctx: &Ctx, key: u32, w: &World, ch: u32) {
-    let messages = w.history.get(&ch).cloned().unwrap_or_default();
+    let mut messages = w.history.get(&ch).cloned().unwrap_or_default();
+    for m in &mut messages {
+        // (a session's number can be someone else's after a reconnect)
+        let who = m.sender_id.rsplit('/').next().and_then(|s| s.parse().ok()).and_then(|s: u32| w.users.get(&s));
+        m.sender_avatar = who.filter(|u| u.name == m.sender).map(|u| w.picture_of(u)).unwrap_or_default();
+    }
     ctx.send(Event::Timeline { account: ctx.id.clone(), room: format!("{key}/{ch}"), messages, at_start: true });
 }
 
@@ -1909,6 +2070,27 @@ mod tests {
         assert_eq!(s.meta, "mumble://voice.example.net · 1 online");
         assert_eq!(s.channels[2].id, "4/3");
         assert_eq!(s.channels[2].users[0].id, "4/7");
+    }
+
+    #[test]
+    fn peoples_pictures() {
+        let mut w = World::default();
+        w.users.insert(7, User { name: "ana".into(), ..Default::default() });
+        let shown = |w: &World| w.picture_of(&w.users[&7]);
+        // a small one comes by itself
+        assert!(!w.picture_in(3, 7, Some(b"small".to_vec()), None));
+        assert!(shown(&w).starts_with("3/"));
+        // a large one: its hash, then (asked for) the picture without the hash
+        assert!(w.picture_in(3, 7, None, Some(vec![0xab, 0xcd])));
+        assert_eq!(shown(&w), "");
+        assert!(!w.picture_in(3, 7, Some(b"large".to_vec()), None));
+        assert_eq!(shown(&w), "3/abcd");
+        // the same hash again: nothing to ask for; and gone
+        assert!(!w.picture_in(3, 7, None, Some(vec![0xab, 0xcd])));
+        assert!(!w.picture_in(3, 7, Some(vec![]), None));
+        assert_eq!((shown(&w).as_str(), picture_owner("3/abcd"), picture_owner("me/abcd")), ("", Some(3), None));
+        // someone who left
+        assert!(!w.picture_in(3, 8, None, Some(vec![1])));
     }
 
     #[test]

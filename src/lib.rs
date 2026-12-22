@@ -1049,6 +1049,7 @@ fn me_user(ui: &AppWindow) -> VoiceUser {
     let s = st(ui);
     VoiceUser {
         name: s.get_me_name(),
+        avatar: s.get_me_avatar(),
         initials: s.get_me_initials(),
         color: s.get_me_color(),
         talking: false,

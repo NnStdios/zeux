@@ -2283,6 +2283,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                     .iter()
                     .map(|u| VoiceUser {
                         name: u.name.clone().into(),
+                        avatar: avatar_key(&acc.id, &u.avatar),
                         initials: initials(&u.name),
                         color: person_color(&u.name),
                         talking: n.talking.get(&acc.id).is_some_and(|(t, me)| if u.is_me { *me } else { t.contains(&u.id) }),

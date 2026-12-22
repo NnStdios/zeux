@@ -151,14 +151,27 @@ pub struct UserState {
     pub self_mute: Option<bool>,
     #[prost(bool, optional, tag = "10")]
     pub self_deaf: Option<bool>,
+    /// The user's picture, or (a larger one) only its SHA-1: ask for it with [`RequestBlob`].
+    #[prost(bytes = "vec", optional, tag = "11")]
+    pub texture: Option<Vec<u8>>,
     #[prost(string, optional, tag = "14")]
     pub comment: Option<String>,
     #[prost(string, optional, tag = "15")]
     pub hash: Option<String>,
+    #[prost(bytes = "vec", optional, tag = "17")]
+    pub texture_hash: Option<Vec<u8>>,
     #[prost(bool, optional, tag = "18")]
     pub priority_speaker: Option<bool>,
     #[prost(bool, optional, tag = "19")]
     pub recording: Option<bool>,
+}
+
+/// Asks for what the server left out of its messages for its size.
+#[derive(Clone, PartialEq, Message)]
+pub struct RequestBlob {
+    /// The users whose picture to send.
+    #[prost(uint32, repeated, packed = "false", tag = "1")]
+    pub session_texture: Vec<u32>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -280,6 +293,7 @@ pub mod kind {
     pub const TEXT_MESSAGE: u16 = 11;
     pub const PERMISSION_DENIED: u16 = 12;
     pub const CRYPT_SETUP: u16 = 15;
+    pub const REQUEST_BLOB: u16 = 23;
     pub const SERVER_CONFIG: u16 = 24;
 }
 

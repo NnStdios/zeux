@@ -2153,11 +2153,11 @@ async fn call_of(room: &Room) -> Vec<VoiceUserInfo> {
         if v.iter().any(|u: &VoiceUserInfo| u.id == uid.as_str()) {
             continue;
         }
-        let name = match room.get_member_no_sync(&uid).await {
-            Ok(Some(m)) => m.name().to_string(),
-            _ => uid.localpart().to_string(),
+        let (name, avatar) = match room.get_member_no_sync(&uid).await {
+            Ok(Some(m)) => (m.name().to_string(), m.avatar_url().map(|u| u.to_string()).unwrap_or_default()),
+            _ => (uid.localpart().to_string(), String::new()),
         };
-        v.push(VoiceUserInfo { id: uid.to_string(), name, muted: false, deafened: false, is_me: uid == me });
+        v.push(VoiceUserInfo { id: uid.to_string(), name, avatar, muted: false, deafened: false, is_me: uid == me });
     }
     v
 }
