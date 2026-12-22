@@ -19,6 +19,25 @@ Notes for anyone (people and coding agents) changing this repository.
 - Tests: `cargo test --profile fastrel --workspace`.
 - The demo data still compiles: `cargo check --features demo`.
 
+## How surfaces look
+
+What a surface is decides how it's drawn, on every page. Colours and radii come from `Theme`,
+never as fixed values, so themes keep working.
+
+- **Island** (the rail, the sidebar, the chat, a page): `Glass`. Islands stand beside each
+  other, never one in another.
+- **Block of rows** in an island (Home's inbox, a group of settings): one card round all of them,
+  `Theme.glass` with a 1 px `Theme.glass-border` and `Theme.r-lg`. Its rows have no surface
+  of their own: `transparent`, and `Theme.hover` under the pointer.
+- **Tile**, something you click by itself (a favourite, a call to join): `Theme.hover` with a 1 px
+  `Theme.glass-border` and `Theme.r-md`, `Theme.hover-strong` under the pointer. Tiles stand
+  apart from each other, not in a block.
+- **No surface**: a list that fills its island (rooms, members, messages), and the label
+  above a block or tiles (`SectionLabel`), which stays outside it.
+- **Popover** (menus, dialogs, pickers): `Glass` with `popup: true`.
+- The keyboard's place is an outline in the accent colour, and `SelectFlash` when it arrives.
+  The accent as a fill is for the one main button, and for what is on or picked.
+
 ## Files
 
 - Text files use LF line endings, and `.gitattributes` keeps them that way (`* text=auto
