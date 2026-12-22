@@ -115,7 +115,7 @@ impl Recorder {
         };
         // from here on, whatever fails closes the microphone (its drop)
         let mut rec = Recorder { clip: Default::default(), stop, threads: vec![mic] };
-        let mut take = Take::new(rate, settings.noise_suppression, settings.auto_gain)?;
+        let mut take = Take::new(rate, settings.noise_suppression, settings.strong_noise, settings.auto_gain)?;
         rec.clip.lock().unwrap().pre_skip = take.enc.lookahead();
         let (into, flag) = (rec.clip.clone(), rec.stop.clone());
         let enc = std::thread::Builder::new()
@@ -199,17 +199,19 @@ fn babble(tx: std::sync::mpsc::Sender<Vec<f32>>, ready: std::sync::mpsc::Sender<
 struct Take {
     rs: Resampler,
     pending: Vec<f32>,
-    denoise: Option<Box<nnnoiseless::DenoiseState<'static>>>,
+    denoise: Option<Denoiser>,
+    strong: bool,
     agc: Option<Agc>,
     enc: Encoder,
 }
 
 impl Take {
-    fn new(rate: u32, denoise: bool, auto_gain: bool) -> Result<Take, String> {
+    fn new(rate: u32, denoise: bool, strong: bool, auto_gain: bool) -> Result<Take, String> {
         Ok(Take {
             rs: Resampler::new(rate, RATE),
             pending: Vec::new(),
-            denoise: denoise.then(nnnoiseless::DenoiseState::new),
+            denoise: denoise.then(Denoiser::default),
+            strong,
             agc: auto_gain.then(Agc::default),
             enc: Encoder::new(BITRATE)?,
         })
@@ -222,11 +224,8 @@ impl Take {
             let mut frame: Vec<f32> = self.pending.drain(..FRAME).collect();
             let mut voice = 1.0;
             if let Some(d) = &mut self.denoise {
-                for ten in frame.chunks_mut(nnnoiseless::DenoiseState::FRAME_SIZE) {
-                    let mut out = [0f32; nnnoiseless::DenoiseState::FRAME_SIZE];
-                    ten.iter_mut().for_each(|x| *x *= 32767.0);
-                    voice = d.process_frame(&mut out, ten);
-                    ten.iter_mut().zip(out).for_each(|(x, o)| *x = o / 32767.0);
+                for ten in frame.chunks_mut(crate::denoise::TEN) {
+                    voice = d.run(ten, self.strong);
                 }
             }
             let rms = |f: &[f32]| (f.iter().map(|x| x * x).sum::<f32>() / f.len() as f32).sqrt();
@@ -254,7 +253,7 @@ mod tests {
 
     /// Two seconds, the second one silent, as a 44.1 kHz microphone would give it.
     fn recorded() -> Clip {
-        let mut take = Take::new(44_100, false, false).unwrap();
+        let mut take = Take::new(44_100, false, false, false).unwrap();
         let clip = Mutex::new(Clip { pre_skip: take.enc.lookahead(), ..Default::default() });
         let tone: Vec<f32> = (0..88_200).map(|i| if i < 44_100 { (i as f32 * 440.0 * std::f32::consts::TAU / 44_100.0).sin() * 0.3 } else { 0.0 }).collect();
         tone.chunks(441).for_each(|c| assert!(take.run(c, &clip)));

@@ -5021,6 +5021,7 @@ pub fn voice_config(ui: &AppWindow) -> core::VoiceConfig {
         ptt: s.get_ptt(),
         sensitivity: s.get_input_sensitivity(),
         noise_suppression: s.get_noise_suppression(),
+        strong_noise: s.get_strong_noise(),
         auto_gain: s.get_auto_gain(),
         input: s.get_input_device().to_string(),
         output: s.get_output_device().to_string(),

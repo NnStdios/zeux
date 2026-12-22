@@ -2142,6 +2142,12 @@ component VoicePage inherits VerticalLayout {
                 desc: "RNNoise, on this computer. Also keeps keyboards and fans from opening the mic.";
                 Toggle { checked <=> AppState.noise-suppression; toggled => { AppState.voice-settings-changed(); } }
             }
+            if AppState.noise-suppression: Divider { }
+            if AppState.noise-suppression: SettingRow {
+                title: "Stronger";
+                desc: "For a loud keyboard: hardly anything is heard between your words. Your voice goes out 30 ms later.";
+                Toggle { checked <=> AppState.strong-noise; toggled => { AppState.voice-settings-changed(); } }
+            }
             Divider { }
             SettingRow {
                 title: "Automatic gain";

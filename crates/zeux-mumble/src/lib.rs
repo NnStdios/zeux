@@ -624,6 +624,7 @@ impl Rt {
             ptt: c.ptt,
             sensitivity: c.sensitivity,
             noise_suppression: c.noise_suppression,
+            strong_noise: c.strong_noise,
             auto_gain: c.auto_gain,
             bitrate: self.bitrate(),
             input: (!c.input.is_empty()).then(|| c.input.clone()),

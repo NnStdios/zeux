@@ -71,6 +71,7 @@ fn open(ui: &AppWindow, chat: Chat) {
     let cfg = backend::voice_config(ui);
     let settings = zeux_voice::Settings {
         noise_suppression: cfg.noise_suppression,
+        strong_noise: cfg.strong_noise,
         auto_gain: cfg.auto_gain,
         input: (!cfg.input.is_empty()).then_some(cfg.input),
         ..Default::default()
