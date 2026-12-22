@@ -507,12 +507,14 @@ export component AddAccountModal inherits Glass {
                 }
             }
             if AppState.discord-text != "": Text {
+                min-width: 0px;
                 text: AppState.discord-text;
                 color: Theme.text;
                 font-weight: 650;
                 wrap: word-wrap;
             }
             if AppState.login-note != "": Text {
+                min-width: 0px;
                 text: AppState.login-note;
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
@@ -762,9 +764,11 @@ export component UserProfileCard inherits Glass {
                             text: root.u.handle;
                             color: Theme.text-muted;
                             font-size: Theme.fs-md * 1.08;
+                            overflow: elide;
                         }
                     }
                     if root.u.activity != "": Text {
+                        min-width: 0px;
                         text: root.u.activity;
                         color: Theme.text-faint;
                         font-size: Theme.fs-md;
@@ -789,6 +793,7 @@ export component UserProfileCard inherits Glass {
                             padding: 16px;
                             spacing: 12px;
                             Text {
+                                min-width: 0px;
                                 text: root.u.about;
                                 color: Theme.text.with-alpha(0.9);
                                 font-size: Theme.fs-md * 1.05;
@@ -1457,6 +1462,7 @@ export component ForwardDialog inherits Glass {
                     }
                     if AppState.forward-msg.text != "": Text {
                         max-height: Theme.fs-sm * 1.45 * 3;
+                        min-width: 0px;
                         text: AppState.forward-msg.text;
                         color: Theme.text;
                         font-size: Theme.fs-sm;
@@ -1664,6 +1670,7 @@ export component PinsPanel inherits Glass {
                             // long ones: their first few lines
                             if p.text != "": Text {
                                 max-height: Theme.fs-sm * 1.45 * 6;
+                                min-width: 0px;
                                 text: p.text;
                                 color: Theme.text;
                                 font-size: Theme.fs-sm;
@@ -1861,6 +1868,7 @@ export component ThreadsPanel inherits Glass {
                             }
                             Text {
                                 max-height: Theme.fs-sm * 1.45 * 3;
+                                min-width: 0px;
                                 text: t.text != "" ? t.text : t.file-name != "" ? t.file-name : t.media-kind;
                                 color: Theme.text;
                                 font-size: Theme.fs-sm;

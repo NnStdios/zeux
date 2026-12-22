@@ -211,6 +211,9 @@ component CloudLine inherits Rectangle {
 // A block of a message's text (or of its code): selected with the mouse, or from the keyboard
 // (`v` in the timeline, src/visual.rs).
 component MessageText inherits StyledText {
+    // (a layout would make it as wide as its longest word, past the chat's edge: it breaks instead;
+    // the same for every text here that somebody wrote)
+    min-width: 0px;
     in property <int> of;
     in property <int> nth;
     in property <TextBlock> b;
@@ -668,8 +671,10 @@ component MessageRow inherits Rectangle {
                             colorize: Theme.text-faint;
                         }
                         Rectangle {
-                            width: rat.preferred-width;
+                            width: min(rat.preferred-width, max(100px, root.width - 240px));
                             rat := Text {
+                                width: parent.width;
+                                overflow: elide;
                                 text: m.reply-author;
                                 color: rta.has-hover ? Theme.text : Theme.text-muted;
                                 font-size: Theme.fs-xs;
@@ -707,11 +712,15 @@ component MessageRow inherits Rectangle {
                         spacing: 8px;
                         alignment: start;
                         Rectangle {
-                            width: at.preferred-width;
+                            // (a name longer than the chat is wide is cut, not the time after it)
+                            width: min(at.preferred-width, max(120px, root.width - 240px));
+                            clip: true;
                             // the name and the time are selectable text, as the message's, so a drag
                             // across messages shows them selected as it copies them (src/lib.rs
                             // copy_messages): `zeux-head:<row>`. A press on the name opens the user.
                             at := StyledText {
+                                x: 0px;
+                                width: self.preferred-width;
                                 text: @markdown("**\{m.author}**");
                                 default-color: m.role-color == transparent ? Theme.text : (Theme.dark ? m.role-color : m.role-color.darker(0.45));
                                 default-font-size: Theme.fs-md;
@@ -767,6 +776,7 @@ component MessageRow inherits Rectangle {
                         }
                     }
                     if m.text != "" && m.blocks.length == 0 && !m.jumbo && m.emoji-pics.length == 0: Text {
+                        min-width: 0px;
                         text: m.text + (m.edited ? "  (edited)" : "");
                         wrap: word-wrap;
                         color: m.pending ? Theme.text-faint : Theme.text.with-alpha(0.92);
@@ -777,6 +787,7 @@ component MessageRow inherits Rectangle {
                         spacing: 8px;
                         alignment: start;
                         Text {
+                            min-width: 0px;
                             text: m.text;
                             wrap: word-wrap;
                             font-family: Theme.emoji-family;
@@ -904,6 +915,7 @@ component MessageRow inherits Rectangle {
                     }
                     // not sent: under the message, as one in a group has no line with its time
                     if m.failed || m.waiting: Text {
+                        min-width: 0px;
                         text: m.waiting ? "Waiting for the server. It goes out by itself."
                             : "Not sent" + (m.send-error != "" ? ": " + m.send-error : "");
                         wrap: word-wrap;
@@ -1418,14 +1430,17 @@ component MessageRow inherits Rectangle {
                                     text: m.embed-site;
                                     color: Theme.text-faint;
                                     font-size: Theme.fs-xs;
+                                    overflow: elide;
                                 }
                                 if m.embed-title != "": Text {
+                                    min-width: 0px;
                                     text: m.embed-title;
                                     color: Theme.accent;
                                     font-weight: 650;
                                     wrap: word-wrap;
                                 }
                                 if m.embed-desc != "": Text {
+                                    min-width: 0px;
                                     text: m.embed-desc;
                                     color: Theme.text-muted;
                                     font-size: Theme.fs-sm;
@@ -1503,7 +1518,9 @@ component MessageRow inherits Rectangle {
                         m: m;
                         index: root.index;
                     }
-                    if m.reactions.length > 0: HorizontalLayout {
+                    // (as many lines as they need: in one, they made the whole message wider
+                    // than the chat, its text cut off too)
+                    if m.reactions.length > 0: FlexboxLayout {
                         alignment: start;
                         spacing: 6px;
                         padding-top: 2px;
