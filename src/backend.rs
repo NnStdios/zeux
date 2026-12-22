@@ -712,13 +712,23 @@ impl Pics {
         if let Some((f, _)) = &anim {
             bytes += f.iter().map(|i| px(&i)).sum::<usize>();
         }
-        if self.thumbs.insert(id.to_string(), img).is_none() {
-            self.order.push_back(id.to_string());
-            self.bytes += bytes;
+        let frames = |f: &ModelRc<Image>| f.iter().map(|i| px(&i)).sum::<usize>();
+        match self.thumbs.insert(id.to_string(), img) {
+            None => self.order.push_back(id.to_string()),
+            // (a sharper one in the place of the first small one)
+            Some(old) => {
+                let was = anim.as_ref().filter(|_| !self.sharp.contains(id)).and_then(|_| self.anims.get(id)).map_or(0, |(f, _)| frames(f));
+                self.bytes = self.bytes.saturating_sub(px(&old) + was);
+            }
         }
+        self.bytes += bytes;
         // the viewer's sharper frames stay
-        if let Some(a) = anim.filter(|_| !self.sharp.contains(id)) {
-            self.anims.insert(id.to_string(), a);
+        if let Some(a) = anim {
+            if self.sharp.contains(id) {
+                self.bytes = self.bytes.saturating_sub(frames(&a.0));
+            } else {
+                self.anims.insert(id.to_string(), a);
+            }
         }
         self.trim();
     }
@@ -4522,9 +4532,8 @@ fn media_in(app: &mut App, ui: &AppWindow, event: &str, full: bool, picture: Opt
         }
         return;
     }
-    if more {
-        with_net(|n| n.pics.stepping.insert(event.to_string()));
-    }
+    // (more: its frames, or a sharper still in the place of this one)
+    with_net(|n| if more { n.pics.stepping.insert(event.to_string()) } else { n.pics.stepping.remove(event) });
     let img = picture.as_ref().map(to_image);
     // with `more`, one frame is no animation: the still at its frames' size, until they come
     let (low, animation) = match animation {

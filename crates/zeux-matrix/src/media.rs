@@ -312,8 +312,18 @@ fn too_small(got: u32, whole: u32, want: u32) -> bool {
     got > 0 && got * 10 < need * 9
 }
 
+/// What a way to get a picture is good for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// Something to look at while the next one comes: it's soft, or still when the picture moves.
+    First,
+    /// The server's scaled one: good unless it came too small (then as `First`).
+    Scaled,
+    Good,
+}
+
 /// Ways to get a picture of the attachment, the first to try first.
-fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestParameters> {
+fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<(Way, MediaRequestParameters)> {
     let file = |s: MediaSource| MediaRequestParameters { source: s, format: MediaFormat::File };
     let scaled = |s: MediaSource| {
         let side = UInt::from(max_side.clamp(96, 1600));
@@ -323,7 +333,7 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
         Content::Msg(MessageType::Image(i)) => {
             let inf = i.info.as_deref();
             if full {
-                return vec![file(i.source.clone())];
+                return vec![(Way::Good, file(i.source.clone()))];
             }
             let size = inf.and_then(|x| x.size).map(u64::from).unwrap_or(u64::MAX);
             let mime = inf.and_then(|x| x.mimetype.as_deref()).unwrap_or("");
@@ -331,40 +341,42 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
             // server's thumbnail of it wouldn't
             let maybe = matches!(mime, "image/gif" | "image/webp" | "image/jxl");
             let animated = inf.and_then(|x| x.is_animated).unwrap_or(maybe);
-            let mut v = vec![];
-            // small ones (and those the server can't scale: JPEG XL, animations) as they are
-            let whole_first = size < 600_000 || mime == "image/jxl" || animated;
-            if whole_first {
-                v.push(file(i.source.clone()));
-            }
-            // (a small thumbnail comes last: it's only for when nothing better can be had)
+            let plain = matches!(i.source, MediaSource::Plain(_));
             let whole = side_of(inf.and_then(|x| x.width), inf.and_then(|x| x.height));
             let small = |i: &matrix_sdk::ruma::events::room::ThumbnailInfo| too_small(side_of(i.width, i.height), whole, max_side);
-            let (last, thumb) = match inf.and_then(|x| x.thumbnail_source.clone().map(|t| (t, x.thumbnail_info.as_deref().is_some_and(small)))) {
-                Some((t, true)) => (Some(t), None),
-                Some((t, false)) => (None, Some(t)),
-                None => (None, None),
-            };
-            v.extend(thumb.map(file));
-            if matches!(i.source, MediaSource::Plain(_)) {
-                v.push(scaled(i.source.clone()));
+            let thumb = inf.and_then(|x| x.thumbnail_source.clone().map(|t| (file(t), x.thumbnail_info.as_deref().is_some_and(small))));
+            let of_server = plain.then(|| scaled(i.source.clone()));
+            let itself = (Way::Good, file(i.source.clone()));
+            let mut v = vec![];
+            // small ones as they are, at once
+            if size < 600_000 {
+                v.push(itself);
+                v.extend(thumb.map(|(t, _)| (Way::Good, t)));
+                v.extend(of_server.map(|t| (Way::Good, t)));
+            // those the server can't scale (JPEG XL), or not as they move: its still one, then the file
+            } else if mime == "image/jxl" || animated {
+                v.extend(thumb.map(|(t, _)| t).or(of_server).map(|t| (Way::First, t)));
+                v.push(itself);
+            } else {
+                let good = thumb.as_ref().is_some_and(|(_, small)| !small);
+                // (a small one the sender made: only where the server can't make a better one)
+                v.extend(thumb.filter(|(_, small)| !small || !plain).map(|(t, small)| (if small { Way::First } else { Way::Good }, t)));
+                v.extend(of_server.map(|t| (if good { Way::Good } else { Way::Scaled }, t)));
+                v.push(itself);
             }
-            if !whole_first {
-                v.push(file(i.source.clone()));
-            }
-            v.extend(last.map(file));
             v
         }
-        Content::Msg(MessageType::Video(vd)) => vd.info.as_deref().and_then(|x| x.thumbnail_source.clone()).map(|t| vec![file(t)]).unwrap_or_default(),
-        Content::Sticker(s) => vec![file(s.source.clone().into())],
+        Content::Msg(MessageType::Video(vd)) => vd.info.as_deref().and_then(|x| x.thumbnail_source.clone()).map(|t| vec![(Way::Good, file(t))]).unwrap_or_default(),
+        Content::Sticker(s) => vec![(Way::Good, file(s.source.clone().into()))],
         _ => vec![],
     }
 }
 
-/// The attachment's picture, in steps ([`zm::in_steps`]): `send` gets its still, then its
-/// frames when it moves. For the timeline (scaled to `max_side`; it stays in the SDK's media
-/// cache) or, when `full`, whole for the viewer (at most 4096 px; kept out of the cache).
-/// `Ok(false)`: it has no picture (a video without a poster).
+/// The attachment's picture, in steps: `send` gets the first there is to see (with `more`), a
+/// sharper one in its place, then its frames when it moves ([`zm::in_steps`]). For the timeline
+/// (scaled to `max_side`; it stays in the SDK's media cache) or, when `full`, whole for the
+/// viewer (at most 4096 px; kept out of the cache). `Ok(false)`: it has no picture (a video
+/// without a poster).
 pub async fn picture<F: FnMut(Option<Picture>, Option<zm::Animation>, bool) + Send + 'static>(client: &Client, c: &Content, max_side: u32, full: bool, mut send: F) -> Result<bool, String> {
     let mut last = String::new();
     let side = if full { 4096 } else { max_side };
@@ -372,39 +384,43 @@ pub async fn picture<F: FnMut(Option<Picture>, Option<zm::Animation>, bool) + Se
         Content::Msg(MessageType::Image(i)) => i.info.as_deref().map_or(0, |x| side_of(x.width, x.height)),
         _ => 0,
     };
-    let ways = picture_requests(c, full, side);
-    // a server's scaled picture that came too small: used when nothing after it can be had
-    let mut soft = None;
-    let n = ways.len();
-    let got = |req: MediaRequestParameters| async move { (matches!(req.format, MediaFormat::Thumbnail(_)), client.media().get_media_content(&req, !full).await) };
-    for (at, req) in ways.into_iter().map(Some).chain([None]).enumerate() {
-        let (scaled, r) = match req {
-            Some(req) => got(req).await,
-            None => match soft.take() {
-                Some(b) => (false, Ok(b)),
-                None => break,
-            },
+    // something is on screen already
+    let mut shown = false;
+    for (way, req) in picture_requests(c, full, side) {
+        // (its size isn't known: a small one first would make its place in the chat small too)
+        if way == Way::First && whole == 0 {
+            continue;
+        }
+        let bytes = match client.media().get_media_content(&req, !full).await {
+            Ok(b) => b,
+            Err(e) => {
+                last = e.to_string();
+                continue;
+            }
         };
+        // (servers scale to a few sizes of their own, often 800x600 at most)
+        let soft = way == Way::First || way == Way::Scaled && zm::dimensions(&bytes).is_some_and(|(w, h)| too_small(w.max(h), whole, side));
+        let r = tokio::task::spawn_blocking(move || {
+            let r = if soft { zm::decode(&bytes, side).map(|p| send(Some(p), None, true)) } else { zm::in_steps(&bytes, side, full, &mut send) };
+            (r, send)
+        })
+        .await;
         match r {
-            // (servers scale to a few sizes of their own, often 800x600 at most)
-            Ok(bytes) if scaled && at + 1 < n && zm::dimensions(&bytes).is_some_and(|(w, h)| too_small(w.max(h), whole, side)) => soft = Some(bytes),
-            Ok(bytes) => {
-                let r = tokio::task::spawn_blocking(move || {
-                    let r = zm::in_steps(&bytes, side, full, &mut send);
-                    (r, send)
-                })
-                .await;
+            Ok((Ok(()), _)) if !soft => return Ok(true),
+            Ok((r, s)) => {
+                send = s;
                 match r {
-                    Ok((Ok(()), _)) => return Ok(true),
-                    Ok((Err(e), s)) => {
-                        last = format!("can't show it: {e}");
-                        send = s;
-                    }
-                    Err(e) => return Err(e.to_string()),
+                    Ok(()) => shown = true,
+                    Err(e) => last = format!("can't show it: {e}"),
                 }
             }
-            Err(e) => last = e.to_string(),
+            Err(e) => return Err(e.to_string()),
         }
+    }
+    if shown {
+        // nothing better is to be had: it stays
+        send(None, None, false);
+        return Ok(true);
     }
     if last.is_empty() { Ok(false) } else { Err(last) }
 }
@@ -647,6 +663,31 @@ mod tests {
         // sizes not known
         assert!(!too_small(0, 4000, 1100));
         assert!(too_small(320, 0, 1100));
+    }
+
+    #[test]
+    fn something_to_see_first() {
+        let ways = |v: serde_json::Value, url: serde_json::Value| {
+            let mut m = serde_json::json!({ "msgtype": "m.image", "body": "a", "info": v });
+            m.as_object_mut().unwrap().extend(url.as_object().unwrap().clone());
+            let c = Content::Msg(serde_json::from_value::<MessageType>(m).unwrap());
+            picture_requests(&c, false, 1100).into_iter().map(|(w, r)| (w, matches!(r.format, MediaFormat::Thumbnail(_)))).collect::<Vec<_>>()
+        };
+        let plain = || serde_json::json!({ "url": "mxc://x.y/z" });
+        // a large still one: the server's scaled one, then itself if that's soft
+        let still = serde_json::json!({ "mimetype": "image/png", "size": 5_000_000, "w": 4000, "h": 3000 });
+        assert_eq!(ways(still, plain()), [(Way::Scaled, true), (Way::Good, false)]);
+        // a large moving one: a still one of it first
+        let gif = serde_json::json!({ "mimetype": "image/gif", "size": 9_000_000, "w": 800, "h": 600 });
+        assert_eq!(ways(gif, plain()), [(Way::First, true), (Way::Good, false)]);
+        // a small file is as quick as its thumbnail
+        let little = serde_json::json!({ "mimetype": "image/png", "size": 50_000, "w": 400, "h": 300 });
+        assert_eq!(ways(little, plain())[0], (Way::Good, false));
+        // encrypted (the server can't scale it): the sender's small one first
+        let key = serde_json::json!({ "kty": "oct", "key_ops": ["encrypt", "decrypt"], "alg": "A256CTR", "k": "aWF6-32KGYaC3A_FEUCk1Bt0JA37zP0wrStgmdCaW-0", "ext": true });
+        let file = |u: &str| serde_json::json!({ "url": u, "key": key, "iv": "w+sE15fzSc0AAAAAAAAAAA", "hashes": { "sha256": "fdSLu/YkRx3Wyh3KQabP3rd6+SFiKg5lsJZQHtkSAYA" }, "v": "v2" });
+        let locked = serde_json::json!({ "mimetype": "image/jpeg", "size": 5_000_000, "w": 4000, "h": 3000, "thumbnail_file": file("mxc://x.y/t"), "thumbnail_info": { "w": 320, "h": 240 } });
+        assert_eq!(ways(locked, serde_json::json!({ "file": file("mxc://x.y/z") })), [(Way::First, false), (Way::Good, false)]);
     }
 
     #[test]
