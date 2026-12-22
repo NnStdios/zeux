@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, RoomInfo } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, Button, SoftScroll, SectionLabel, Divider } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, Button, SoftScroll, SectionLabel, Divider, Toggle } from "components.slint";
 import { SecretField, Field } from "account.slint";
 
 // One of a few values, a button each.
@@ -212,6 +212,26 @@ export component RoomDialog inherits Glass {
                         kind: "secondary";
                         text: "Turn on…";
                         clicked => { AppState.room-set("encrypt", ""); }
+                    }
+                }
+                if r.encrypted && !r.space && (AppState.search-index || AppState.index-kept): HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        Label { text: "In the search index"; }
+                        Text {
+                            text: r.indexed ? "Its messages are kept on this computer (not encrypted), to search them at once." : "Left out: nothing of it is kept for searching. A search here reads its history back.";
+                            color: Theme.text;
+                            font-size: Theme.fs-sm;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        controlled: true;
+                        checked: r.indexed;
+                        toggled(on) => { AppState.room-set("index", on ? "yes" : "no"); }
                     }
                 }
                 if r.can-invite: Field {

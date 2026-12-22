@@ -162,6 +162,7 @@ pub async fn settings(room: &Room, me: &UserId) -> RoomSettings {
         banned,
         address: room.canonical_alias().map(|a| a.to_string()).unwrap_or_default(),
         listed: listed.ok().and_then(Result::ok).map(|v| v == Visibility::Public),
+        indexed: true,
     }
 }
 
@@ -274,6 +275,8 @@ pub async fn change(room: &Room, change: RoomChange) -> Result<Option<RoomPerson
             let v = if on { Visibility::Public } else { Visibility::Private };
             room.privacy_settings().update_room_visibility(v).await.map_err(err)?;
         }
+        // (not the room's own: the account sees to it)
+        RoomChange::Indexed(_) => {}
         RoomChange::Leave => room.leave().await.map_err(err)?,
     }
     Ok(None)

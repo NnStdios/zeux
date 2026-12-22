@@ -776,7 +776,7 @@ component AccountsPage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Search index for encrypted chats";
-                desc: AppState.search-index ? "On: " + (AppState.index-note == "" ? "starting." : AppState.index-note + ". The text is on this computer, not encrypted.") : AppState.index-kept ? "Paused: " + AppState.index-note + " still on this computer. Nothing new comes in, and searches don't use it." : "Off: the server can't search an encrypted chat, so each search reads its history back again. On: Zeux reads it once, slowly in the background, and keeps the text on this computer (not encrypted) to search at once.";
+                desc: AppState.search-index ? "On: " + (AppState.index-note == "" ? "starting." : AppState.index-note + ". The text is on this computer, not encrypted. A room's settings can leave it out.") : AppState.index-kept ? "Paused: " + AppState.index-note + " still on this computer. Nothing new comes in, and searches don't use it." : "Off: the server can't search an encrypted chat, so each search reads its history back again. On: Zeux reads it once, slowly in the background, and keeps the text on this computer (not encrypted) to search at once.";
                 off-default: AppState.search-index;
                 reset => { AppState.search-index = false; AppState.index-changed(); }
                 HorizontalLayout {

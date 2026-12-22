@@ -945,7 +945,7 @@ impl Account {
                     t.abort();
                 }
                 if room.is_empty() {
-                    let s = search::Everywhere { client: self.client.clone(), query, id, me: self.me.clone(), events: self.ctx.events.clone(), account: self.ctx.id.clone(), index: self.index.clone() };
+                    let s = search::Everywhere { client: self.client.clone(), query, id, me: self.me.clone(), events: self.ctx.events.clone(), account: self.ctx.id.clone(), index: self.index.clone(), left_out: index::skipped(&self.ctx.dir) };
                     self.search = Some(tokio::spawn(s.run(from)));
                     return;
                 }
@@ -975,13 +975,23 @@ impl Account {
             AccountCommand::RoomSettings { room } => {
                 let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else { return };
                 let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
+                let indexed = !index::skipped(&self.ctx.dir).contains(&room);
                 tokio::spawn(async move {
-                    ev.send(Event::RoomSettings { account: id, settings: room::settings(&r, &me).await });
+                    ev.send(Event::RoomSettings { account: id, settings: RoomSettings { indexed, ..room::settings(&r, &me).await } });
                 });
             }
             AccountCommand::ChangeRoom { room, change } => {
                 let Some(r) = OwnedRoomId::try_from(room.as_str()).ok().and_then(|id| self.client.get_room(&id)) else { return };
                 let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                if let RoomChange::Indexed(on) = change {
+                    let (dir, shared) = (self.ctx.dir.clone(), self.index.clone());
+                    let latest = r.latest_event_timestamp().map_or(0, |t| t.get().into());
+                    tokio::task::spawn_blocking(move || {
+                        let error = index::skip(&dir, &shared, &room, latest, !on).err();
+                        ev.send(Event::RoomChanged { account: id, room, change, error, person: None });
+                    });
+                    return;
+                }
                 tokio::spawn(async move {
                     let (person, error) = match room::change(&r, change.clone()).await {
                         Ok(p) => (p, None),

@@ -269,6 +269,8 @@ pub struct Everywhere {
     pub events: Events,
     pub account: String,
     pub index: Shared,
+    /// The rooms that aren't in the index as you asked for that.
+    pub left_out: HashSet<String>,
 }
 
 /// Where the next stretch of one starts: messages before `before`, the server's results on from
@@ -379,6 +381,10 @@ impl Everywhere {
             None => notes.push("Encrypted chats aren't searched: that needs the search index (Settings, Accounts & profiles)".into()),
             Some(s) if s.waiting > 0 => notes.push(format!("The index is still reading {} encrypted chat{}", s.waiting, if s.waiting == 1 { "" } else { "s" })),
             _ => {}
+        }
+        let out = self.client.joined_rooms().iter().filter(|r| self.left_out.contains(r.room_id().as_str()) && only.as_ref().is_none_or(|o| o.iter().any(|x| x == r.room_id()))).count();
+        if state.is_some() && out > 0 {
+            notes.push(format!("{out} chat{} you left out of the index {} searched", if out == 1 { "" } else { "s" }, if out == 1 { "isn't" } else { "aren't" }));
         }
         if self.query.words.is_empty() {
             notes.push("Chats that aren't encrypted are searched only for words".into());

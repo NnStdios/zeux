@@ -11,6 +11,7 @@ use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, UInt};
 use matrix_sdk::{Client, Room};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +34,36 @@ pub type Shared = Arc<Mutex<Option<Index>>>;
 
 pub fn path(dir: &Path) -> PathBuf {
     dir.join("search.db")
+}
+
+/// The rooms left out of the index, one a line. Not in the database: it stays when that's deleted.
+fn skipped_path(dir: &Path) -> PathBuf {
+    dir.join("search-skip.txt")
+}
+
+pub fn skipped(dir: &Path) -> HashSet<String> {
+    std::fs::read_to_string(skipped_path(dir)).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
+
+/// Leaves a room out of the index and deletes what's in it of the room, or takes it in again.
+/// Takes a moment for a big room.
+pub fn skip(dir: &Path, shared: &Shared, room: &str, latest: u64, out: bool) -> Result<(), String> {
+    // (held to the end: the crawl reads the list with it, so it can't take the room in again)
+    let mut on = shared.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = skipped(dir);
+    if out { all.insert(room.to_string()) } else { all.remove(room) };
+    let mut lines: Vec<String> = all.into_iter().collect();
+    lines.sort();
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(skipped_path(dir), text).map_err(|e| format!("Couldn't save that: {e}"))?;
+    let failed = |e: rusqlite::Error| format!("The search index: {e}");
+    match on.as_mut() {
+        Some(i) if out => i.forget(room).map_err(failed),
+        Some(i) => i.adopt(room, latest).map_err(failed),
+        // paused: what was kept of the room goes all the same
+        None if out && path(dir).exists() => Index::open(dir).and_then(|mut i| i.forget(room)).map_err(failed),
+        None => Ok(()),
+    }
 }
 
 /// Deletes the index (a database's files).
@@ -520,12 +551,15 @@ impl Filler {
             .filter(|r| r.encryption_state().is_encrypted() && !r.is_space())
             .map(|r| (r.room_id().to_string(), r.latest_event_timestamp().map_or(0, |t| t.get().into())))
             .collect();
-        self.with(|i| rooms.iter().try_for_each(|(r, at)| i.adopt(r, *at)));
+        self.with(|i| {
+            let out = skipped(&self.dir);
+            rooms.iter().filter(|(r, _)| !out.contains(r)).try_for_each(|(r, at)| i.adopt(r, *at))
+        });
     }
 
     /// What a sync brought.
     fn arrived(&self, u: matrix_sdk::sync::RoomUpdates) {
-        let known: std::collections::HashSet<String> = self.with(|i| i.rooms()).unwrap_or_default().into_iter().collect();
+        let known: HashSet<String> = self.with(|i| i.rooms()).unwrap_or_default().into_iter().collect();
         for id in u.left.keys().filter(|id| known.contains(id.as_str())) {
             self.with(|i| i.forget(id.as_str()));
         }
@@ -664,6 +698,32 @@ mod tests {
         assert_eq!(ids(&all(next, 2).0), ["!a:x.org $1"]);
         // from a moment on, whatever had it
         assert_eq!(ids(&all(Some((30, 0)), 9).0), ["!b:x.org $3", "!a:x.org $1"]);
+    }
+
+    #[test]
+    fn left_out() {
+        let dir = std::env::temp_dir().join(format!("zeux-skip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut i = Index::open(&dir).unwrap();
+        i.adopt("!a", 1).unwrap();
+        i.adopt("!b", 1).unwrap();
+        i.add("!a", &[says("$1", 1, "secret")]).unwrap();
+        let shared: Shared = Arc::new(Mutex::new(Some(i)));
+        let rooms = || Index::open(&dir).unwrap().rooms().unwrap();
+        let messages = || Index::open(&dir).unwrap().stats().unwrap().messages;
+        skip(&dir, &shared, "!a", 5, true).unwrap();
+        assert_eq!((rooms(), messages(), skipped(&dir)), (vec!["!b".to_string()], 0, HashSet::from(["!a".to_string()])));
+        skip(&dir, &shared, "!a", 5, false).unwrap();
+        assert_eq!((rooms().len(), skipped(&dir).len()), (2, 0));
+        // paused
+        *shared.lock().unwrap() = None;
+        skip(&dir, &shared, "!b", 5, true).unwrap();
+        skip(&dir, &shared, "!a", 5, true).unwrap();
+        assert_eq!((rooms().len(), skipped(&dir).len()), (0, 2));
+        // the choice stays when the index is deleted
+        delete(&dir);
+        assert_eq!((path(&dir).exists(), skipped(&dir).len()), (false, 2));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

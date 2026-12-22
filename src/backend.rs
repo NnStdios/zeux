@@ -2640,6 +2640,7 @@ fn show_room(ui: &AppWindow, loading: bool) {
             None => "",
         }
         .into(),
+        indexed: r.indexed,
     });
     s.set_room_perms(model(r.levels.iter().map(|(k, l)| RoomPerm { key: k.into(), label: permission(k).into(), level: level(*l) }).collect()));
     let people = |v: &[core::RoomPerson]| {
@@ -2683,6 +2684,7 @@ pub fn room_set(ui: &AppWindow, what: &str, value: &str) {
         "unban" => change_room(ui, RoomChange::Unban(v)),
         "address" => change_room(ui, RoomChange::Address(v)),
         "list" => change_room(ui, RoomChange::Listed(v == "yes")),
+        "index" => change_room(ui, RoomChange::Indexed(v == "yes")),
         "leave" => {
             // the last admin leaving leaves nobody who can change it
             let last = r.level >= 100 && !r.people.iter().any(|p| !p.me && p.level >= 100);

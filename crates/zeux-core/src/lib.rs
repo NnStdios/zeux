@@ -225,6 +225,8 @@ pub struct RoomSettings {
     pub address: String,
     /// It's in its server's list of public rooms (None: the server didn't say).
     pub listed: Option<bool>,
+    /// Its messages may go in the search index (Settings → Accounts → Privacy).
+    pub indexed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -269,6 +271,8 @@ pub enum RoomChange {
     Address(String),
     /// In the server's list of public rooms, or not.
     Listed(bool),
+    /// In the search index on this computer, or left out of it (nobody else sees that).
+    Indexed(bool),
     Leave,
 }
 
@@ -316,6 +320,7 @@ impl RoomSettings {
             RoomChange::Remove { who, .. } => self.people.retain(|p| p.id != *who),
             RoomChange::Unban(who) => self.banned.retain(|p| p.id != *who),
             RoomChange::Listed(on) => self.listed = Some(*on),
+            RoomChange::Indexed(on) => self.indexed = *on,
             // (what it becomes is the server's to say)
             RoomChange::Address(_) | RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::Leave => {}
         }

@@ -1022,6 +1022,7 @@ pub fn room_settings(name: &str, topic: &str, space: bool) -> zeux_core::RoomSet
         banned: vec![person("@spam:example.org", "Free Crypto", 0, false)],
         address: format!("#{}:matrix.org", name.to_lowercase().replace(' ', "-")),
         listed: Some(false),
+        indexed: true,
         ..Default::default()
     }
 }
