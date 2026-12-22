@@ -3005,6 +3005,12 @@ pub fn dm_room(app: &App, i: usize) -> Option<String> {
     is_real(app).then(|| with_net(|n| n.dm_keys.get(i).map(|k| k.1.clone())).flatten()).flatten()
 }
 
+thread_local! {
+    /// The channel on screen when its Mumble server went offline (server, channel): it's
+    /// opened again when the server is back, if its page is still what's shown.
+    static LEFT_AT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
 /// Puts the accounts' state into the real profile, keeping the user where they are.
 fn rebuild(app: &mut App, ui: &AppWindow) {
     // a popover frozen under another one shows what changed (Settings' account list)
@@ -3097,7 +3103,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             Some(sv) => {
                 app.server = sv;
                 let sd = &app.profiles[0].workspaces[ws].servers[sv];
-                let here = here_channel.and_then(|id| sd.channels.iter().position(|c| c.id == id));
+                let here = here_channel.as_ref().and_then(|id| sd.channels.iter().position(|c| c.id == *id));
                 app.channel = here.unwrap_or(sd.default_channel);
                 s.set_server_meta(sd.meta.clone().into());
                 s.set_server_name(sd.server.name.clone());
@@ -3113,8 +3119,20 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
                 refresh_servers(app, ui);
                 refresh_channels(app, ui);
                 // a Mumble server that went offline under an open channel: its page says so
+                let server = app.profiles[0].workspaces[ws].servers[sv].server.id.to_string();
                 if gone {
                     open_server_home(app, ui);
+                    LEFT_AT.with(|l| *l.borrow_mut() = here_channel.map(|c| (server, c)));
+                } else if let Some((at, channel)) = LEFT_AT.with(|l| l.borrow().clone()) {
+                    let back = app.profiles[0].workspaces[ws].servers[sv].channels.iter().position(|c| c.id == channel);
+                    let waits = at == server && s.get_server_home();
+                    if !waits || back.is_some() {
+                        LEFT_AT.with(|l| *l.borrow_mut() = None);
+                    }
+                    if let Some(i) = back.filter(|_| waits) {
+                        s.set_server_home(false);
+                        crate::select_channel(app, ui, i);
+                    }
                 }
             }
             None if app.profiles[0].workspaces[ws].servers.is_empty() => {
