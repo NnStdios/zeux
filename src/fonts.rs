@@ -55,6 +55,16 @@ pub fn downloads() -> Option<PathBuf> {
     Some(crate::prefs::config_dir()?.join("fonts"))
 }
 
+/// Those Slint has now.
+static LOADED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Deletes a downloaded family's files (its folder, only if it is one of [`downloaded`]).
+/// What is drawn in it stays so until Zeux starts again.
+pub fn remove(family: &str) -> std::io::Result<()> {
+    let dir = downloads().filter(|_| downloaded().iter().any(|f| f == family)).ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::remove_dir_all(dir.join(family))
+}
+
 /// The families downloaded so far.
 pub fn downloaded() -> Vec<String> {
     let Some(dirs) = downloads().and_then(|d| std::fs::read_dir(d).ok()) else { return Vec::new() };
@@ -70,7 +80,6 @@ fn files(dir: &std::path::Path) -> Vec<PathBuf> {
 /// Gives Slint a downloaded family's files, once. `false`: it isn't downloaded.
 pub fn load(family: &str) -> bool {
     use slint::fontique_012::{fontique, shared_collection};
-    static LOADED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let Some(dir) = downloads().filter(|_| zeux_cloud::fonts::is_name(family)).map(|d| d.join(family)) else { return false };
     let files = files(&dir);
     let Ok(mut loaded) = LOADED.lock() else { return false };

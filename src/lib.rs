@@ -2729,6 +2729,7 @@ fn wire_callbacks(win: &AppWindow) {
             features::save_soon(ui);
         })
     });
+    s.on_drop_font(|name| with_app(|app, ui| features::drop_font(app, ui, &name)));
     s.on_get_font(|f| with_app(|app, ui| features::get_font(app, ui, &f)));
     // from before the font list: on puts the system font first, off takes it to the end
     s.on_set_font_system(|on| {

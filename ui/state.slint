@@ -21,6 +21,8 @@ export struct FontHit {
     installed: bool,
     // on its way from Google
     coming: bool,
+    // came from there: its files are Zeux's own, and can go
+    downloaded: bool,
 }
 
 export struct Workspace {
@@ -1124,6 +1126,8 @@ export global AppState {
     in-out property <bool> font-src-google: true;
     // downloads one from Google Fonts and uses it
     callback get-font(string);
+    // deletes a downloaded one
+    callback drop-font(string);
     callback set-translucent(bool);
     // ---- vim mode in the composer ----
     in-out property <bool> vim-enabled: false;

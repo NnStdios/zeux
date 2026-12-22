@@ -1881,12 +1881,13 @@ component AppearancePage inherits VerticalLayout {
                         }
                         Text {
                             width: 56px;
-                            text: h.source == "google" ? "Google" : h.source == "bundled" ? "Bundled" : "System";
+                            text: h.source == "google" || h.downloaded ? "Google" : h.source == "bundled" ? "Bundled" : "System";
                             color: Theme.text-faint;
                             font-size: Theme.fs-xs;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
+                        if h.downloaded: Rectangle { width: 26px; }
                     }
                     fta := TouchArea {
                         mouse-cursor: pointer;
@@ -1903,6 +1904,15 @@ component AppearancePage inherits VerticalLayout {
                             }
                             return reject;
                         }
+                    }
+                    // (over the row's own click)
+                    if h.downloaded: IconButton {
+                        x: parent.width - self.width - 8px;
+                        y: (parent.height - self.height) / 2;
+                        size: 26px;
+                        icon-size: 14px;
+                        icon: Icons.close;
+                        clicked => { AppState.drop-font(h.name); }
                     }
                 }
             }

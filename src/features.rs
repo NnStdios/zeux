@@ -1892,11 +1892,12 @@ pub fn font_hits(app: &App, ui: &AppWindow) {
     let q = app.x.font_query.to_lowercase();
     let hit = |name: &str| name.to_lowercase().contains(&q);
     let bundled = crate::fonts::family();
+    let ours = crate::fonts::downloaded();
     let mut v: Vec<FontHit> = Vec::new();
     let mut push = |name: &str, source: &str, installed: bool| {
         let (label, family) = font_label(name);
         let coming = !installed && app.x.fonts_coming.iter().any(|f| f == name);
-        v.push(FontHit { name: name.into(), label: label.into(), family: family.into(), source: source.into(), installed, coming });
+        v.push(FontHit { name: name.into(), label: label.into(), family: family.into(), source: source.into(), installed, coming, downloaded: installed && ours.iter().any(|f| f == name) });
     };
     if s.get_font_src_bundled() {
         if let Some(b) = bundled.filter(|b| hit(b)) {
@@ -1926,6 +1927,19 @@ pub fn font_hits(app: &App, ui: &AppWindow) {
         }
     }
     s.set_font_hits(model(v));
+}
+
+/// A downloaded font goes: its files, and from the fonts in use.
+pub fn drop_font(app: &mut App, ui: &AppWindow, name: &str) {
+    if let Err(e) = crate::fonts::remove(name) {
+        return crate::backend::toast(ui, &format!("Couldn't remove {name}: {e}"));
+    }
+    app.fonts.retain(|f| f != name);
+    st(ui).set_font_count(app.fonts.len() as i32);
+    app.x.font_chain.retain(|f| f != name);
+    apply_font_chain(app, ui);
+    save_soon(ui);
+    font_hits(app, ui);
 }
 
 /// Downloads a font from Google Fonts and uses it.
