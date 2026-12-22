@@ -1298,7 +1298,8 @@ fn profile_row(n: &Net, i: usize) -> Profile {
     let Some(one) = n.profiles.list.get(i) else { return empty_profile().profile };
     let accounts: Vec<&AccountInfo> = n.accounts.iter().filter(|a| n.profiles.has(i, &a.id)).collect();
     let chats = |a: &AccountInfo| {
-        let rooms = n.servers.get(&a.id).into_iter().flatten().flat_map(|s| &s.channels).filter(|c| c.unread).count();
+        let servers = n.servers.get(&a.id).into_iter().flatten().filter(|s| !n.profiles.hides(i, &format!("{}{SEP}{}", a.id, s.id)));
+        let rooms = servers.flat_map(|s| &s.channels).filter(|c| c.unread && !room_hidden(n, i, &a.id, &c.id)).count();
         rooms + n.dms.get(&a.id).into_iter().flatten().filter(|d| d.unread > 0).count()
     };
     let unread: usize = accounts.iter().map(|a| chats(a)).sum();
@@ -1355,14 +1356,51 @@ fn server_colors(id: &str) -> (u32, u32) {
     SERVER_COLORS[hash(id) % SERVER_COLORS.len()]
 }
 
-/// The servers the open profile hides (their ids), of the accounts it shows.
+/// Whether profile `i` hides this room of an account.
+fn room_hidden(n: &Net, i: usize, account: &str, room: &str) -> bool {
+    n.profiles.hides(i, &format!("{account}{SEP}{room}"))
+}
+
+/// The servers the open profile hides, and the rooms of the others (their ids), of the
+/// accounts it shows.
 fn hidden_servers(n: &Net) -> Vec<(String, HiddenServer)> {
     let accounts = n.accounts.iter().filter(|a| n.profiles.here(&a.id));
-    accounts
-        .flat_map(|a| n.servers.get(&a.id).into_iter().flatten().map(move |s| (format!("{}{SEP}{}", a.id, s.id), a, s)))
-        .filter(|(id, _, _)| n.profiles.hides(n.profiles.active, id))
-        .map(|(id, a, s)| (id, HiddenServer { name: s.name.clone().into(), account: a.handle.clone().into(), protocol: a.protocol.into(), avatar: avatar_key(&a.id, &s.avatar), initials: initials(&s.name), color: c(server_colors(&s.id).0) }))
-        .collect()
+    let servers = accounts.flat_map(|a| n.servers.get(&a.id).into_iter().flatten().map(move |s| (format!("{}{SEP}{}", a.id, s.id), a, s)));
+    let mut v = Vec::new();
+    for (id, a, s) in servers {
+        let row = HiddenServer { name: s.name.clone().into(), account: a.handle.clone().into(), protocol: a.protocol.into(), avatar: avatar_key(&a.id, &s.avatar), initials: initials(&s.name), color: c(server_colors(&s.id).0) };
+        if n.profiles.hides(n.profiles.active, &id) {
+            v.push((id, row));
+            continue;
+        }
+        for ch in s.channels.iter().filter(|ch| room_hidden(n, n.profiles.active, &a.id, &ch.id)) {
+            v.push((format!("{}{SEP}{}", a.id, ch.id), HiddenServer { name: ch.name.clone().into(), account: format!("{} · {}", s.name, a.handle).into(), ..row.clone() }));
+        }
+    }
+    v
+}
+
+/// A room's menu can hide it. Not a Mumble channel: its tree is one thing.
+pub fn can_hide_room(app: &App, ws: usize, server: usize, channel: usize) -> bool {
+    let sd = app.prof().workspaces.get(ws).and_then(|w| w.servers.get(server));
+    can_hide(app) && sd.is_some_and(|sd| sd.server.protocol != "mumble" && sd.channels.get(channel).is_some_and(|c| c.kind != "category"))
+}
+
+/// The open profile stops showing a room of a server it shows.
+pub fn hide_room(app: &mut App, ui: &AppWindow, ws: usize, server: usize, channel: usize) {
+    let Some(sd) = app.prof().workspaces.get(ws).and_then(|w| w.servers.get(server)) else { return };
+    let Some(ch) = sd.channels.get(channel) else { return };
+    let Some(account) = sd.server.id.split(SEP).next() else { return };
+    let (id, name) = (format!("{account}{SEP}{}", ch.id), ch.name.clone());
+    let Some(profile) = with_net(|n| {
+        n.profiles.hide_here(&id, true);
+        crate::profiles::save(&n.profiles);
+        n.profiles.list[n.profiles.active].name.clone()
+    }) else {
+        return;
+    };
+    rebuild(app, ui);
+    toast(ui, &format!("{name} is hidden in {profile}. Settings → Accounts & profiles brings it back."));
 }
 
 /// A server's menu can hide it: on the real accounts, where there is somewhere else to see it.
@@ -1396,13 +1434,17 @@ pub fn unhide_server(app: &mut App, ui: &AppWindow, i: usize) {
     rebuild(app, ui);
 }
 
-/// A room of a server the open profile hides (a notification's): the profile that shows it
-/// opens, or, when none does, this one shows the server again.
+/// A room the open profile hides, itself or with its server (a notification's): the profile
+/// that shows it opens, or, when none does, this one shows it again.
 pub fn go_to_hidden(app: &mut App, ui: &AppWindow, account: &str, room: &str) {
-    let Some((id, to)) = with_net(|n| {
+    let Some((id, own, to)) = with_net(|n| {
         let s = n.servers.get(account)?.iter().find(|s| s.channels.iter().any(|c| c.id == room))?;
         let id = format!("{account}{SEP}{}", s.id);
-        n.profiles.hides(n.profiles.active, &id).then(|| (id.clone(), n.profiles.shown_elsewhere(account, &id)))
+        let own = format!("{account}{SEP}{room}");
+        (n.profiles.hides(n.profiles.active, &id) || n.profiles.hides(n.profiles.active, &own)).then(|| {
+            let to = n.profiles.shown_elsewhere(account, &id, &own);
+            (id, own, to)
+        })
     })
     .flatten()
     .filter(|_| is_real(app)) else {
@@ -1413,6 +1455,7 @@ pub fn go_to_hidden(app: &mut App, ui: &AppWindow, account: &str, room: &str) {
     }
     with_net(|n| {
         n.profiles.hide_here(&id, false);
+        n.profiles.hide_here(&own, false);
         crate::profiles::save(&n.profiles);
     });
     rebuild(app, ui);
@@ -2770,7 +2813,12 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
             if n.profiles.hides(n.profiles.active, &id) {
                 continue;
             }
-            let si = &in_order(si, room_order(si, orders.rooms.get(&id)), orders.own.get(&id).map_or(&[], |v| v));
+            let mut si = in_order(si, room_order(si, orders.rooms.get(&id)), orders.own.get(&id).map_or(&[], |v| v));
+            let opens = si.channels.get(si.default_channel).map(|c| c.id.clone());
+            si.channels.retain(|ch| !room_hidden(n, n.profiles.active, &acc.id, &ch.id));
+            let first = || si.channels.iter().position(|c| c.kind != core::ChannelKind::Category);
+            si.default_channel = si.channels.iter().position(|c| Some(&c.id) == opens.as_ref()).or_else(first).unwrap_or(0);
+            let si = &si;
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
             for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {

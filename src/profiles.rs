@@ -1,5 +1,5 @@
 //! Your profiles, in `profiles.toml` next to `prefs.toml`: each is a name, which of the
-//! accounts it shows, and which of their servers it doesn't. The accounts themselves are signed in once, for all of them, and stay
+//! accounts it shows, and which of their servers and rooms it doesn't. The accounts themselves are signed in once, for all of them, and stay
 //! connected whichever profile is open.
 
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ pub struct One {
     /// The accounts' ids; None: every account, the ones added later too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Vec<String>>,
-    /// The servers it doesn't show, by their id in the UI ("{account}\u{1f}{server}").
+    /// The servers and rooms it doesn't show, by their id in the UI ("{account}\u{1f}{id}").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
 }
@@ -87,12 +87,12 @@ impl Profiles {
         self.has(self.active, account)
     }
 
-    /// Profile `i` doesn't show this server.
+    /// Profile `i` doesn't show this server or room.
     pub fn hides(&self, i: usize, server: &str) -> bool {
         self.list.get(i).is_some_and(|p| p.hidden.iter().any(|s| s == server))
     }
 
-    /// The open profile shows a server or not.
+    /// The open profile shows a server (or a room) or not.
     pub fn hide_here(&mut self, server: &str, on: bool) {
         let Some(p) = self.list.get_mut(self.active) else { return };
         p.hidden.retain(|s| s != server);
@@ -101,9 +101,9 @@ impl Profiles {
         }
     }
 
-    /// Where a server the open profile hides is shown.
-    pub fn shown_elsewhere(&self, account: &str, server: &str) -> Option<usize> {
-        (0..self.list.len()).find(|&i| self.has(i, account) && !self.hides(i, server))
+    /// Where a room the open profile hides (it, or its server) is shown.
+    pub fn shown_elsewhere(&self, account: &str, server: &str, room: &str) -> Option<usize> {
+        (0..self.list.len()).find(|&i| self.has(i, account) && !self.hides(i, server) && !self.hides(i, room))
     }
 
     /// The name as it can be used for profile `i` (None: a new one), or why it can't.
@@ -202,7 +202,14 @@ mod tests {
         // a server of it hidden in one of them
         let server = format!("a{}!games", crate::backend::SEP);
         p.hide_here(&server, true);
-        assert!(p.hides(0, &server) && !p.hides(1, &server) && p.shown_elsewhere("a", &server) == Some(1));
+        assert!(p.hides(0, &server) && !p.hides(1, &server) && p.shown_elsewhere("a", &server, "") == Some(1));
+        // a room of it hidden where the server is shown: nowhere else then
+        let room = format!("a{}!dice", crate::backend::SEP);
+        p.active = 1;
+        p.hide_here(&room, true);
+        assert!(p.shown_elsewhere("a", &server, &room).is_none());
+        p.hide_here(&room, false);
+        p.active = 0;
         // written and read back the same
         let text = toml::to_string(&p).unwrap();
         assert_eq!(toml::from_str::<Profiles>(&text).unwrap(), p);

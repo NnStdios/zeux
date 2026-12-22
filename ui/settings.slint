@@ -659,8 +659,8 @@ component AccountsPage inherits VerticalLayout {
             }
         }
     }
-    // servers the open profile doesn't show (hidden from their menu)
-    if AppState.hidden-servers.length > 0: SectionLabel { text: "SERVERS HIDDEN IN THIS PROFILE"; }
+    // servers and rooms the open profile doesn't show (hidden from their menu)
+    if AppState.hidden-servers.length > 0: SectionLabel { text: "HIDDEN IN THIS PROFILE"; }
     if AppState.hidden-servers.length > 0: Card {
         height: hsl.preferred-height;
         hsl := VerticalLayout {

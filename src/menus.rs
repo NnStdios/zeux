@@ -725,6 +725,12 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                         items.push(MenuItem { checked: now == how, ..item(&format!("rooms:{how}"), label) });
                     }
                 }
+                if let ("channel" | "room", &[Chat::Channel { ws, server, channel }]) = (what, &c[..]) {
+                    if backend::can_hide_room(app, ws, server, channel) {
+                        items.push(divider());
+                        items.push(item("hide-room", "Hide in this profile"));
+                    }
+                }
                 items.extend(pics);
                 items.extend(order);
             }
@@ -839,6 +845,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         _ if id.starts_with("rail:") => features::rail_edit(app, ui, OPEN_ROW.with(|o| o.get()), &id[5..]),
+        "hide-room" => {
+            if let &[Chat::Channel { ws, server, channel }] = &chats[..] {
+                backend::hide_room(app, ui, ws, server, channel);
+            }
+        }
         "hide-server" => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::hide_server(app, ui, ws, sv);
