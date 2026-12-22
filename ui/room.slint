@@ -122,30 +122,35 @@ export component RoomDialog inherits Glass {
                     font-weight: 750;
                     overflow: elide;
                 }
+                // (whole: whose settings these are, in as many lines as it takes)
                 Text {
                     text: (r.space ? "Space settings" : "Room settings") + " · " + r.account;
                     color: Theme.text-faint;
                     font-size: Theme.fs-xs;
-                    overflow: elide;
+                    wrap: word-wrap;
                 }
-            }
-            if r.can-picture: Button {
-                y: (parent.height - self.height) / 2;
-                height: 30px;
-                kind: "secondary";
-                text: "Picture…";
-                clicked => { AppState.room-set("picture", ""); }
-            }
-            if r.can-picture && r.avatar != "": Button {
-                y: (parent.height - self.height) / 2;
-                height: 30px;
-                kind: "ghost";
-                text: "Remove it";
-                clicked => { AppState.room-set("no-picture", ""); }
+                // under the name, not beside it: they left it no room
+                if r.can-picture: HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    padding-top: 5px;
+                    Button {
+                        height: 28px;
+                        kind: "secondary";
+                        text: r.avatar != "" ? "Change picture…" : "Add a picture…";
+                        clicked => { AppState.room-set("picture", ""); }
+                    }
+                    if r.avatar != "": Button {
+                        height: 28px;
+                        kind: "ghost";
+                        text: "Remove picture";
+                        clicked => { AppState.room-set("no-picture", ""); }
+                    }
+                }
             }
             IconButton {
                 icon: Icons.x;
-                y: (parent.height - self.height) / 2;
+                y: 0;
                 clicked => { AppState.show-room = false; }
             }
         }
