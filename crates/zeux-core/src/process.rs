@@ -5,7 +5,8 @@
 //! stops when the last one ends. If it exits while accounts still run, it is started again
 //! (after 1 s, doubling to a minute while it keeps failing soon after a start) and told to
 //! restore each of them (one that was still signing in fails instead), and `Event::Restarted`
-//! says so. What was sent while it's down waits for it, but for what only the screen asked
+//! says so. `Event::Platform` says how the program is doing, and [`Connector::restart`] ends
+//! and starts it by hand (one that hangs, or waits to be started again). What was sent while it's down waits for it, but for what only the screen asked
 //! ([`waits`]). Its stderr goes to a log file, kept from the last start and the one before.
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::wire::{self, FromPlugin, ToPlugin};
-use crate::{AccountCommand, BoxFuture, Capabilities, Connector, Ctx, Event, Events, Start, Status};
+use crate::{AccountCommand, BoxFuture, Capabilities, Connector, Ctx, Event, Events, ProgramState, Start, Status};
 
 /// How to start a plugin.
 #[derive(Clone, Debug)]
@@ -108,6 +109,16 @@ impl Connector for ProcessConnector {
         })
     }
 
+    fn apart(&self) -> bool {
+        true
+    }
+
+    fn restart(&self) {
+        if let Some((tx, _)) = self.sup.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = tx.send(Msg::Restart);
+        }
+    }
+
     /// The plugin has ended: its accounts said goodbye.
     fn close(&self) -> BoxFuture {
         let sup = self.sup.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -127,6 +138,16 @@ enum Msg {
     /// Zeux dropped the account (it is shutting down): the plugin isn't told, it ends with
     /// its stdin.
     Close { account: String },
+    /// End it and start it again now, or don't wait any longer to.
+    Restart,
+}
+
+/// Why it no longer runs.
+enum End {
+    /// By itself.
+    Stopped,
+    NoAccounts,
+    Asked,
 }
 
 struct Running {
@@ -223,6 +244,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
     let mut held: Vec<(String, AccountCommand)> = Vec::new();
     // sent a sign-in it hasn't answered yet
     let mut signing_in: HashSet<String> = HashSet::new();
+    let say = |state: ProgramState| events.send(Event::Platform { protocol, state });
     let notice = |account: &str, text: String| events.send(Event::Notice { account: account.into(), text });
     // the accounts it was asked for, while it isn't running; told to restore when it is
     let take = |m: Msg, accounts: &mut HashMap<String, (PathBuf, oneshot::Sender<()>)>, first: &mut Vec<(String, Start)>, held: &mut Vec<(String, AccountCommand)>| match m {
@@ -240,6 +262,8 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 held.push((account, cmd));
             }
         }
+        // (it's being started)
+        Msg::Restart => {}
     };
     loop {
         if accounts.is_empty() {
@@ -274,9 +298,11 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 }
                 held.clear();
                 eprintln!("zeux plugin {protocol}: {text}");
+                say(ProgramState::Failed { why: text });
                 continue;
             }
         };
+        say(ProgramState::Running);
         p.send(&ToPlugin::Presence(presence.borrow_and_update().clone()));
         p.send(&ToPlugin::Indexing(*indexing.borrow_and_update()));
         p.send(&ToPlugin::DiscordWriting(*writing.borrow_and_update()));
@@ -320,10 +346,11 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                         accounts.remove(&account);
                         signing_in.remove(&account);
                         if accounts.is_empty() {
-                            break false;
+                            break End::NoAccounts;
                         }
                     }
-                    None => break false,
+                    Some(Msg::Restart) => break End::Asked,
+                    None => break End::NoAccounts,
                 },
                 changed = presence.changed() => {
                     if changed.is_ok() {
@@ -341,6 +368,8 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                     }
                 }
                 m = p.out.recv() => match m {
+                    // Zeux's own to say
+                    Some(Ok(FromPlugin::Event(Event::Platform { .. } | Event::Restarted { .. }))) => {}
                     Some(Ok(FromPlugin::Event(e))) => {
                         if let Event::LoggedIn { account } = &e {
                             signing_in.remove(account);
@@ -353,32 +382,34 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                             let _ = done.send(());
                         }
                         if accounts.is_empty() {
-                            break false;
+                            break End::NoAccounts;
                         }
                     }
                     Some(Err(e)) => eprintln!("zeux plugin {protocol}: a line it sent: {e}"),
-                    None => break true,
+                    None => break End::Stopped,
                 },
             }
         };
-        if !ended {
-            // no accounts left: closing its stdin tells it to end; a moment, then it's killed
+        let status = if let End::Stopped = ended {
+            p.child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string())
+        } else {
+            // closing its stdin tells it to end; a moment, then it's killed
             drop(p.stdin);
             if tokio::time::timeout(Duration::from_secs(3), p.child.wait()).await.is_err() {
                 let _ = p.child.kill().await;
             }
-            if rx.is_closed() && accounts.is_empty() {
-                return;
+            if let End::NoAccounts = ended {
+                say(ProgramState::Idle);
+                if rx.is_closed() && accounts.is_empty() {
+                    return;
+                }
+                continue;
             }
-            continue;
-        }
-        let status = p.child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+            "restarted".to_string()
+        };
         if p.since.elapsed() > Duration::from_secs(60) {
             wait = Duration::from_secs(1);
         }
-        let log = plugin.log.as_deref().map(|l| format!(" (its log: {})", l.display())).unwrap_or_default();
-        eprintln!("zeux plugin {protocol}: stopped, {status}; starting it again in {}s{log}", wait.as_secs());
-        let name = if plugin.capabilities.name.is_empty() { protocol } else { plugin.capabilities.name.as_str() };
         // nothing is saved for these to restore, and the password isn't sent a second time
         for account in signing_in.drain() {
             if let Some((dir, done)) = accounts.remove(&account) {
@@ -388,20 +419,40 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 let _ = done.send(());
             }
         }
+        if let End::Asked = ended {
+            wait = Duration::from_secs(1);
+            if accounts.is_empty() {
+                say(ProgramState::Idle);
+            }
+            continue;
+        }
+        let log = plugin.log.as_deref().map(|l| format!(" (its log: {})", l.display())).unwrap_or_default();
+        eprintln!("zeux plugin {protocol}: stopped, {status}; starting it again in {}s{log}", wait.as_secs());
+        say(ProgramState::Stopped { why: status.clone(), secs: wait.as_secs() });
+        let name = if plugin.capabilities.name.is_empty() { protocol } else { plugin.capabilities.name.as_str() };
         for account in accounts.keys() {
             notice(account, format!("{name} stopped ({status}); starting it again"));
         }
         // what comes in meanwhile is kept for when it's back
         let until = tokio::time::sleep(wait);
         tokio::pin!(until);
-        loop {
+        // (nobody left to be back for: the next account starts it)
+        while !accounts.is_empty() {
             tokio::select! {
                 _ = &mut until => break,
                 m = rx.recv() => match m {
+                    Some(Msg::Restart) => {
+                        // (doubled below)
+                        wait = Duration::from_millis(500);
+                        break;
+                    }
                     Some(m) => take(m, &mut accounts, &mut first, &mut held),
                     None => return,
                 },
             }
+        }
+        if accounts.is_empty() {
+            say(ProgramState::Idle);
         }
         wait = (wait * 2).min(plugin.patience);
     }
@@ -455,6 +506,7 @@ done
             .filter_map(|e| match e {
                 Event::Notice { text, .. } => Some(text),
                 Event::Restarted { account } => Some(format!("{account} again: restarted")),
+                Event::Platform { state, .. } => Some(format!("program: {state:?}")),
                 _ => None,
             })
             .collect()
@@ -500,7 +552,7 @@ done
         let run = tokio::spawn(c.run(Ctx { id: "t/a".into(), dir: base.join("a"), events: ev.clone() }, Start::Login(crate::LoginRequest::DiscordQr), rx));
         let mut seen = Vec::new();
         until(&ev, &mut seen, "login").await;
-        assert_eq!(seen[0], "presence", "presence goes first: {seen:?}");
+        assert_eq!(seen[..2], ["program: Running", "presence"], "presence goes first: {seen:?}");
 
         tx.send(AccountCommand::Logout).unwrap();
         until(&ev, &mut seen, "cmd").await;
@@ -520,9 +572,27 @@ done
         tx.send(AccountCommand::Close).unwrap();
         until(&ev, &mut seen, "cmd 6").await;
         assert!(log.with_extension("old.log").exists());
+        assert!(seen.iter().any(|s| s.starts_with("program: Stopped") && s.contains("exit status: 3")), "{seen:?}");
+
+        // asked to restart: it's back at once, with no word of a crash
+        seen.clear();
+        c.restart();
+        until(&ev, &mut seen, "again: restarted").await;
+        until(&ev, &mut seen, "restore").await;
+        assert!(!seen.iter().any(|s| s.contains("topped")), "{seen:?}");
+
+        // after a crash it waits a second; not when asked
+        tx.send(AccountCommand::Open { room: "crash".into(), read: true }).unwrap();
+        until(&ev, &mut seen, "stopped").await;
+        seen.clear();
+        let t = Instant::now();
+        c.restart();
+        until(&ev, &mut seen, "restore").await;
+        assert!(t.elapsed() < Duration::from_millis(900), "{:?}", t.elapsed());
 
         tx.send(AccountCommand::Open { room: "bye".into(), read: true }).unwrap();
         tokio::time::timeout(Duration::from_secs(5), run).await.expect("the account ends").unwrap();
+        until(&ev, &mut seen, "program: Idle").await;
         assert!(woke.load(Ordering::SeqCst) > 0);
         assert!(log.exists());
         let _ = std::fs::remove_dir_all(&base);

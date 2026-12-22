@@ -715,6 +715,18 @@ pub enum OrderItem {
     Folder { name: String, servers: Vec<String> },
 }
 
+/// A platform's program, when it's one of its own (`process`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProgramState {
+    /// It has no accounts, so it isn't running.
+    Idle,
+    Running,
+    /// It stopped by itself (`why`), and is started again in `secs`.
+    Stopped { why: String, secs: u64 },
+    /// It can't be started: its accounts are offline until it's asked for again.
+    Failed { why: String },
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
     /// An account appeared or its status changed.
@@ -793,6 +805,12 @@ pub enum Event {
     /// it was asked before, so the open room is opened again and what never came asked for again.
     /// Zeux's own, not a plugin's to send.
     Restarted { account: String },
+    /// What a platform's program is doing (`process`). Zeux's own, not a plugin's to send.
+    Platform {
+        #[serde(deserialize_with = "wire::protocol")]
+        protocol: Protocol,
+        state: ProgramState,
+    },
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
     /// Where an account's encryption stands, or a step of setting it up / verifying.
@@ -1152,6 +1170,18 @@ pub enum AccountCommand {
 pub enum Command {
     Login(LoginRequest),
     Account { account: String, cmd: AccountCommand },
+    /// Settings → Plugins, for a protocol.
+    Platform { protocol: String, change: PlatformChange },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlatformChange {
+    /// Its accounts connect (again).
+    On,
+    /// Its accounts stop, and nobody can sign in; what they saved stays.
+    Off,
+    /// Its program ends and starts again, also one that couldn't be started before.
+    Restart,
 }
 
 // ------------------------------------------------------------------ bus
@@ -1457,6 +1487,11 @@ pub trait Connector: Send + Sync + 'static {
     fn close(&self) -> BoxFuture {
         Box::pin(async {})
     }
+    /// It runs as a program of its own, which `restart` ends and starts again.
+    fn apart(&self) -> bool {
+        false
+    }
+    fn restart(&self) {}
 }
 
 /// How long closing Zeux waits for its connectors: a little more than a plugin's accounts have
@@ -1470,9 +1505,10 @@ pub struct Hub {
 }
 
 impl Hub {
-    /// Starts the runtime and every account saved under `data_dir/accounts`.
+    /// Starts the runtime and every account saved under `data_dir/accounts`, but for the
+    /// protocols that are `off` (`PlatformChange`).
     /// `wake` is called (from any thread) when events are waiting; call [`Hub::drain`] then.
-    pub fn start(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>, wake: impl Fn() + Send + Sync + 'static) -> Hub {
+    pub fn start(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>, off: Vec<String>, wake: impl Fn() + Send + Sync + 'static) -> Hub {
         let events = Events::new(wake);
         let (tx, rx) = mpsc::unbounded_channel();
         let ev = events.clone();
@@ -1486,7 +1522,7 @@ impl Hub {
                         return;
                     }
                 };
-                rt.block_on(dispatch(data_dir, connectors, ev, rx));
+                rt.block_on(dispatch(data_dir, connectors, off, ev, rx));
                 rt.shutdown_timeout(std::time::Duration::from_millis(500));
             })
             .ok();
@@ -1544,20 +1580,57 @@ fn new_folder(base: &Path) -> PathBuf {
     }
 }
 
-async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>, events: Events, mut rx: mpsc::UnboundedReceiver<Command>) {
-    use std::collections::HashMap;
-    let mut accounts: HashMap<String, mpsc::UnboundedSender<AccountCommand>> = HashMap::new();
-    let spawn = |c: &dyn Connector, id: String, dir: PathBuf, start: Start, accounts: &mut HashMap<String, mpsc::UnboundedSender<AccountCommand>>| {
-        let (atx, arx) = mpsc::unbounded_channel();
-        accounts.insert(id.clone(), atx);
-        tokio::spawn(c.run(Ctx { id, dir, events: events.clone() }, start, arx));
-    };
-    if let Some(d) = &data_dir {
-        for c in &connectors {
-            for (id, dir) in saved_accounts(d, c.protocol()) {
-                spawn(c.as_ref(), id, dir, Start::Restore, &mut accounts);
+/// The accounts that run, and what stops them.
+struct Accounts {
+    events: Events,
+    data_dir: Option<PathBuf>,
+    running: std::collections::HashMap<String, (mpsc::UnboundedSender<AccountCommand>, tokio::task::JoinHandle<()>)>,
+    /// Told to stop, and maybe still at it.
+    ending: std::collections::HashMap<String, tokio::task::JoinHandle<()>>,
+}
+
+impl Accounts {
+    fn spawn(&mut self, c: &dyn Connector, id: String, dir: PathBuf, start: Start) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let run = c.run(Ctx { id: id.clone(), dir, events: self.events.clone() }, start, rx);
+        // turned off and on again at once: one at a time has its folder
+        let before = self.ending.remove(&id);
+        let task = tokio::spawn(async move {
+            if let Some(b) = before {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), b).await;
+            }
+            run.await
+        });
+        self.running.insert(id, (tx, task));
+    }
+
+    /// Starts the saved accounts of a protocol that aren't running.
+    fn restore(&mut self, c: &dyn Connector) {
+        let Some(d) = &self.data_dir else { return };
+        for (id, dir) in saved_accounts(d, c.protocol()) {
+            if self.running.get(&id).is_none_or(|(tx, _)| tx.is_closed()) {
+                self.spawn(c, id, dir, Start::Restore);
             }
         }
+    }
+
+    fn stop(&mut self, protocol: &str) {
+        self.ending.retain(|_, t| !t.is_finished());
+        let ids: Vec<String> = self.running.keys().filter(|id| id.split('/').next() == Some(protocol)).cloned().collect();
+        for id in ids {
+            // (its commands end here)
+            if let Some((_, task)) = self.running.remove(&id) {
+                self.ending.insert(id, task);
+            }
+        }
+    }
+}
+
+async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>, off: Vec<String>, events: Events, mut rx: mpsc::UnboundedReceiver<Command>) {
+    let mut off: std::collections::HashSet<String> = off.into_iter().collect();
+    let mut accounts = Accounts { events: events.clone(), data_dir: data_dir.clone(), running: Default::default(), ending: Default::default() };
+    for c in connectors.iter().filter(|c| !off.contains(c.protocol())) {
+        accounts.restore(c.as_ref());
     }
     while let Some(cmd) = rx.recv().await {
         match cmd {
@@ -1567,6 +1640,10 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
                     events.send(Event::LoginFailed { protocol, error: format!("{protocol} is not supported yet") });
                     continue;
                 };
+                if off.contains(protocol) {
+                    events.send(Event::LoginFailed { protocol, error: "it's turned off (Settings → Plugins)".into() });
+                    continue;
+                }
                 let Some(d) = &data_dir else {
                     events.send(Event::LoginFailed { protocol, error: "no folder to keep the account in".into() });
                     continue;
@@ -1578,12 +1655,30 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
                     continue;
                 }
                 let id = format!("{protocol}/{}", dir.file_name().unwrap_or_default().to_string_lossy());
-                spawn(c.as_ref(), id, dir, Start::Login(req), &mut accounts);
+                accounts.spawn(c.as_ref(), id, dir, Start::Login(req));
             }
             Command::Account { account, cmd } => {
-                if let Some(tx) = accounts.get(&account) {
+                if let Some((tx, _)) = accounts.running.get(&account) {
                     if tx.send(cmd).is_err() {
-                        accounts.remove(&account);
+                        accounts.running.remove(&account);
+                    }
+                }
+            }
+            Command::Platform { protocol, change } => {
+                let Some(c) = connectors.iter().find(|c| c.protocol() == protocol) else { continue };
+                match change {
+                    PlatformChange::Off => {
+                        off.insert(protocol.clone());
+                        accounts.stop(&protocol);
+                    }
+                    PlatformChange::On => {
+                        off.remove(&protocol);
+                        accounts.restore(c.as_ref());
+                    }
+                    PlatformChange::Restart if off.contains(&protocol) => {}
+                    PlatformChange::Restart => {
+                        c.restart();
+                        accounts.restore(c.as_ref());
                     }
                 }
             }
@@ -1682,6 +1777,64 @@ mod tests {
         let shown = format!("{:?}", Secret("mfa.abc123".into()));
         assert!(!shown.contains("abc123"), "{shown}");
         assert_eq!(LoginRequest::DiscordQr.protocol(), "discord");
+    }
+
+    /// A platform whose accounts take a moment to stop, and say when they start and have.
+    struct Slow;
+
+    impl Connector for Slow {
+        fn protocol(&self) -> &'static str {
+            "slow"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn run(&self, ctx: Ctx, _: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
+            Box::pin(async move {
+                ctx.notice("start");
+                while rx.recv().await.is_some() {}
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                ctx.notice("end");
+            })
+        }
+    }
+
+    #[test]
+    fn a_platform_goes_off_and_on() {
+        let data = std::env::temp_dir().join(format!("zeux-off-test-{}", std::process::id()));
+        std::fs::create_dir_all(accounts_dir(&data).join("slow/a1")).unwrap();
+        let hub = Hub::start(Some(data.clone()), vec![Box::new(Slow)], vec!["slow".into()], || {});
+        let mut seen: Vec<String> = Vec::new();
+        let mut until = |n: usize| {
+            for _ in 0..100 {
+                seen.extend(hub.drain().into_iter().filter_map(|e| match e {
+                    Event::Notice { text, .. } => Some(text),
+                    Event::LoginFailed { error, .. } => Some(error),
+                    _ => None,
+                }));
+                if seen.len() >= n {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            seen.clone()
+        };
+        let set = |change| hub.send(Command::Platform { protocol: "slow".into(), change });
+        // off from the start: no accounts, and no signing in
+        set(PlatformChange::Restart);
+        hub.send(Command::Login(LoginRequest::Plugin { protocol: "slow", method: String::new(), fields: Default::default() }));
+        let s = until(1);
+        assert!(s.len() == 1 && s[0].contains("turned off"), "{s:?}");
+        set(PlatformChange::On);
+        // on already: nothing starts twice
+        set(PlatformChange::On);
+        assert_eq!(until(2)[1..], ["start"]);
+        // off and on at once: the old one ends first
+        set(PlatformChange::Off);
+        set(PlatformChange::On);
+        assert_eq!(until(4)[1..], ["start", "end", "start"]);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

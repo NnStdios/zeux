@@ -51,7 +51,7 @@ fn a_plugin_from_its_folder_to_a_chat() {
     let (found, bad) = manifest::find(&data);
     assert!(bad.is_empty(), "{bad:?}");
     let m = &found[0];
-    let hub = || Zeux(Hub::start(Some(data.clone()), vec![Box::new(ProcessConnector::new(m.plugin(&data)))], || {}), VecDeque::new());
+    let hub = || Zeux(Hub::start(Some(data.clone()), vec![Box::new(ProcessConnector::new(m.plugin(&data)))], vec![], || {}), VecDeque::new());
 
     let mut h = hub();
     h.send(Command::Login(m.login(0, &["ana".into()]).unwrap()));

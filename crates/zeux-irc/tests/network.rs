@@ -108,7 +108,7 @@ fn on_a_network() {
     std::fs::copy(env!("CARGO_BIN_EXE_zeux-irc"), dir.join(format!("zeux-irc{}", std::env::consts::EXE_SUFFIX))).unwrap();
     let (found, bad) = manifest::find(&data);
     assert!(bad.is_empty(), "{bad:?}");
-    let hub = || Zeux(Hub::start(Some(data.clone()), vec![Box::new(ProcessConnector::new(found[0].plugin(&data)))], || {}), VecDeque::new());
+    let hub = || Zeux(Hub::start(Some(data.clone()), vec![Box::new(ProcessConnector::new(found[0].plugin(&data)))], vec![], || {}), VecDeque::new());
     let mut z = hub();
 
     // a sign-in the server turns down leaves nothing behind

@@ -503,7 +503,7 @@ export component HomeDashboard inherits Glass {
                         font-weight: 700;
                     }
                     Text {
-                        text: "Sign in to a Matrix account or connect to a Mumble server.";
+                        text: "Sign in to a Matrix account or connect to a Mumble server." + (AppState.platforms-off != "" ? " Turned off in Settings → Plugins, with their accounts: \{AppState.platforms-off}." : "");
                         color: Theme.text-muted;
                         font-size: Theme.fs-sm;
                         wrap: word-wrap;

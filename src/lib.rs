@@ -33,6 +33,7 @@ mod mictest;
 mod mock;
 mod notify;
 mod platforms;
+mod plugins;
 mod player;
 mod prefs;
 mod profiles;
@@ -1435,7 +1436,9 @@ pub fn run(launch: Launch) {
         .select();
 
     let ui = AppWindow::new().expect("create window");
+    plugins::start(&prefs.platforms_off);
     backend::show_platforms(&ui);
+    plugins::show(&ui);
     let t_new = t0.elapsed().as_secs_f64() * 1000.0;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     if launch.has_placement {
@@ -3184,6 +3187,11 @@ fn wire_callbacks(win: &AppWindow) {
     });
 
     // plugins, accounts
+    s.on_platform_power(|p, on| with_app(|app, ui| plugins::power(app, ui, &p, on)));
+    s.on_platform_restart(|p| plugins::restart(&p));
+    s.on_platform_log(|p| plugins::log(&ui(), &p));
+    s.on_open_plugins_folder(|| plugins::open_folder(false));
+    s.on_open_logs_folder(|| plugins::open_folder(true));
     s.on_toggle_plugin(|i| {
         with_app(|app, _| {
             if let Some(mut p) = app.plugins.row_data(i as usize) {

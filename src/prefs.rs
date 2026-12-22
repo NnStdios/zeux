@@ -215,6 +215,8 @@ pub struct Prefs {
     pub only_unread: bool,
     /// The rail's order is told to your other Matrix clients (Element, Cinny).
     pub tell_order: bool,
+    /// Platforms turned off in Settings → Plugins, by their protocol. Only on this machine.
+    pub platforms_off: Vec<String>,
     /// What others are told (zeux_core::Presence): "online" | "idle" | "dnd" | "invisible", a status
     /// message, private read receipts, typing notifications. Only on this machine.
     pub presence: String,
@@ -360,6 +362,7 @@ impl Default for Prefs {
             only_unread: false,
             keep_rooms: false,
             tell_order: false,
+            platforms_off: Vec::new(),
             presence: "online".into(),
             status_msg: String::new(),
             auto_away: false,
@@ -546,6 +549,7 @@ impl Prefs {
                 put("keep_rooms", self.keep_rooms.to_string());
             put("only_unread", self.only_unread.to_string());
                 put("tell_order", self.tell_order.to_string());
+                put("platforms_off", self.platforms_off.join(","));
                 put("presence", self.presence.clone());
                 put("status_msg", self.status_msg.clone());
                 put("private_receipts", self.private_receipts.to_string());
@@ -853,6 +857,7 @@ impl Prefs {
                 "keep_rooms" => self.keep_rooms = b,
                 "only_unread" => self.only_unread = b,
                 "tell_order" => self.tell_order = b,
+                "platforms_off" => self.platforms_off = list(&v),
                 "presence" if matches!(v.as_str(), "online" | "idle" | "dnd" | "invisible") => self.presence = v.clone(),
                 "status_msg" => self.status_msg = v.clone(),
                 "private_receipts" => self.private_receipts = b,

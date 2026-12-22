@@ -9,6 +9,7 @@
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use zeux_core::manifest::Manifest;
 use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind, RoomChange};
 
@@ -1248,8 +1249,9 @@ pub fn start(app: &mut App) {
     }
     let data = crate::prefs::config_dir();
     let connectors = connectors();
-    let saved = data.as_ref().map(|d| connectors.iter().map(|c| core::saved_accounts(d, c.protocol()).len()).sum::<usize>()).unwrap_or(0);
-    let hub = core::Hub::start(data, connectors, || {
+    let saved = data.as_ref().map(|d| connectors.iter().filter(|c| !crate::plugins::is_off(c.protocol())).map(|c| core::saved_accounts(d, c.protocol()).len()).sum::<usize>()).unwrap_or(0);
+    let off = app.x.prefs.platforms_off.clone();
+    let hub = core::Hub::start(data, connectors, off, || {
         let _ = slint::invoke_from_event_loop(pump);
     });
     NET.with(|n| {
@@ -1722,16 +1724,70 @@ fn connectors() -> Vec<Box<dyn core::Connector>> {
     all
 }
 
-/// The protocol plugins in Zeux's folder (`plugins/`), as they were when it started.
-fn plugins() -> &'static [Manifest] {
-    static FOUND: std::sync::OnceLock<Vec<Manifest>> = std::sync::OnceLock::new();
+/// The protocol plugins in Zeux's folder (`plugins/`), as they were when it started, and those
+/// that can't be used, with why.
+fn found() -> &'static (Vec<Manifest>, Vec<(PathBuf, String)>) {
+    static FOUND: std::sync::OnceLock<(Vec<Manifest>, Vec<(PathBuf, String)>)> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
-        let (found, bad) = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
-        for (dir, why) in bad {
+        let all = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
+        for (dir, why) in &all.1 {
             eprintln!("zeux: the plugin in {} can't be used: {why}", dir.display());
         }
-        found
+        all
     })
+}
+
+fn plugins() -> &'static [Manifest] {
+    &found().0
+}
+
+pub fn unusable() -> &'static [(PathBuf, String)] {
+    &found().1
+}
+
+/// Every platform there is: its protocol, version ("": it's Zeux's own), what it can do, and
+/// whether it runs as a program of its own.
+pub fn platforms() -> Vec<(&'static str, &'static str, core::Capabilities, bool)> {
+    known().iter().map(|(p, c, apart)| (*p, plugin(p).map_or("", |m| if m.version.is_empty() { "unknown" } else { &m.version }), c.clone(), *apart)).collect()
+}
+
+/// The protocol of each account there is.
+pub fn account_protocols() -> Vec<&'static str> {
+    with_net(|n| n.accounts.iter().map(|a| a.protocol).collect()).unwrap_or_default()
+}
+
+pub fn platform_change(protocol: &str, change: core::PlatformChange) {
+    send(Command::Platform { protocol: protocol.to_string(), change });
+}
+
+/// Settings → Plugins: a platform goes on or off. Off: its accounts leave the app, but stay
+/// signed in and in their profiles.
+pub fn platform_power(app: &mut App, ui: &AppWindow, protocol: &str, on: bool) {
+    show_login_platforms(ui);
+    if on {
+        platform_change(protocol, core::PlatformChange::On);
+        return;
+    }
+    let of = |id: &str| id.split('/').next() == Some(protocol);
+    if with_net(|n| n.voice.as_deref().is_some_and(of)).unwrap_or(false) {
+        leave_voice(ui);
+    }
+    // (a sign-in under way)
+    let s = st(ui);
+    if s.get_login_busy() && s.get_add_account_protocol() == protocol {
+        cancel_login();
+        s.set_login_busy(false);
+    }
+    platform_change(protocol, core::PlatformChange::Off);
+    let ids: Vec<String> = with_net(|n| n.accounts.iter().filter(|a| of(&a.id)).map(|a| a.id.clone()).collect()).unwrap_or_default();
+    for id in &ids {
+        drop_account(ui, id);
+    }
+    if !ids.is_empty() {
+        rebuild(app, ui);
+        show_invites(app, ui);
+        features::refresh_friends(app, ui);
+    }
 }
 
 fn plugin(protocol: &str) -> Option<&'static Manifest> {
@@ -1757,18 +1813,25 @@ pub fn show_platforms(ui: &AppWindow) {
         })
         .collect();
     t.on_platform_icon(move |p| icons.get(p.as_str()).cloned().unwrap_or_default());
-    if !plugins().is_empty() {
-        let all = ["matrix", "mumble", "discord"].into_iter().chain(plugins().iter().map(|m| m.protocol.as_str()));
-        st(ui).set_login_platforms(model(all.map(SharedString::from).collect()));
-    }
+    show_login_platforms(ui);
+}
+
+/// The platforms you can add an account on: the ones that are on.
+fn show_login_platforms(ui: &AppWindow) {
+    let all = ["matrix", "mumble", "discord"].into_iter().chain(plugins().iter().map(|m| m.protocol.as_str()));
+    st(ui).set_login_platforms(model(all.filter(|p| !crate::plugins::is_off(p)).map(SharedString::from).collect()));
 }
 
 /// What a protocol can do, as its connector says (nothing, for one Zeux doesn't have). The
 /// demo's servers go by it too.
 pub fn caps(protocol: &str) -> core::Capabilities {
-    static CAPS: std::sync::OnceLock<Vec<(&'static str, core::Capabilities)>> = std::sync::OnceLock::new();
-    let all = CAPS.get_or_init(|| connectors().iter().map(|c| (c.protocol(), c.capabilities())).collect());
-    all.iter().find(|(p, _)| *p == protocol).map(|(_, c)| c.clone()).unwrap_or_default()
+    known().iter().find(|(p, ..)| *p == protocol).map(|(_, c, _)| c.clone()).unwrap_or_default()
+}
+
+/// Every connector's protocol, what it can do, and whether it runs as a program of its own.
+fn known() -> &'static [(&'static str, core::Capabilities, bool)] {
+    static KNOWN: std::sync::OnceLock<Vec<(&'static str, core::Capabilities, bool)>> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| connectors().iter().map(|c| (c.protocol(), c.capabilities(), c.apart())).collect())
 }
 
 /// What the open chat's protocol can do.
@@ -1812,9 +1875,54 @@ pub fn pump() {
     with_app(|app, ui| apply_all(app, ui, events));
 }
 
+/// Takes an account out of the app (its folder is another matter).
+fn drop_account(ui: &AppWindow, id: &str) {
+    if with_net(|n| n.voice.as_deref() == Some(id)).unwrap_or(false) {
+        st(ui).set_in_voice(false);
+    }
+    with_net(|n| {
+        n.accounts.retain(|a| a.id != id);
+        n.servers.remove(id);
+        n.dms.remove(id);
+        n.invites.remove(id);
+        n.friends.remove(id);
+        n.talking.remove(id);
+        n.indexes.remove(id);
+        if n.voice.as_deref() == Some(id) {
+            n.voice = None;
+        }
+        n.msgs.retain(|k, _| k.0 != id);
+        n.msgs_ts.retain(|k, _| k.0 != id);
+        if n.dialog.as_deref() == Some(id) {
+            n.dialog = None;
+        }
+    });
+    if st(ui).get_account_shown().handle.is_empty() || st(ui).get_show_account() {
+        st(ui).set_show_account(false);
+    }
+}
+
+/// Said by an account of a platform that was turned off, before it stopped.
+fn from_off(e: &Event) -> bool {
+    let account = match e {
+        Event::Account(a) => &a.id,
+        Event::Servers { account, .. }
+        | Event::Friends { account, .. }
+        | Event::Invites { account, .. }
+        | Event::SearchIndex { account, .. }
+        | Event::Talking { account, .. }
+        | Event::Notice { account, .. } => account,
+        _ => return false,
+    };
+    crate::plugins::is_off(account.split('/').next().unwrap_or(""))
+}
+
 fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
     let mut rebuild_needed = false;
     for e in events {
+        if from_off(&e) {
+            continue;
+        }
         match e {
             Event::Account(info) => {
                 // (said once, when it happens: at a start too)
@@ -1829,30 +1937,11 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 rebuild_needed = true;
             }
             Event::AccountGone(id) => {
-                if with_net(|n| n.voice.as_deref() == Some(id.as_str())).unwrap_or(false) {
-                    st(ui).set_in_voice(false);
-                }
                 with_net(|n| {
-                    n.accounts.retain(|a| a.id != id);
                     n.profiles.forget(&id);
                     crate::profiles::save(&n.profiles);
-                    n.servers.remove(&id);
-                    n.dms.remove(&id);
-                    n.invites.remove(&id);
-                    n.friends.remove(&id);
-                    n.talking.remove(&id);
-                    if n.voice.as_deref() == Some(id.as_str()) {
-                        n.voice = None;
-                    }
-                    n.msgs.retain(|k, _| k.0 != id);
-                    n.msgs_ts.retain(|k, _| k.0 != id);
-                    if n.dialog.as_deref() == Some(id.as_str()) {
-                        n.dialog = None;
-                    }
                 });
-                if st(ui).get_account_shown().handle.is_empty() || st(ui).get_show_account() {
-                    st(ui).set_show_account(false);
-                }
+                drop_account(ui, &id);
                 rebuild_needed = true;
             }
             Event::LoginFailed { protocol, error } => {
@@ -2086,6 +2175,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
             }
             Event::Restarted { account } => restarted(app, ui, &account),
+            Event::Platform { protocol, state } => crate::plugins::program(ui, protocol, state),
             Event::Notice { text, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
@@ -3396,6 +3486,7 @@ thread_local! {
 
 /// Puts the accounts' state into the real profile, keeping the user where they are.
 fn rebuild(app: &mut App, ui: &AppWindow) {
+    crate::plugins::show(ui);
     // a popover frozen under another one shows what changed (Settings' account list)
     if ui.global::<crate::Theme>().get_xray_layered() {
         crate::backdrop::request_soon(ui);

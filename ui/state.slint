@@ -565,6 +565,22 @@ export struct Plugin {
     downloads: string,
 }
 
+// a platform in Settings → Plugins (src/plugins.rs)
+export struct PlatformEntry {
+    id: string,
+    name: string,
+    about: string,       // its version, its accounts
+    abilities: string,
+    state: string,       // "Running", "Off"…
+    tone: int,           // how the state is shown: 0 quiet, 1 good, 2 wait, 3 bad
+    problem: string,     // what went wrong with it, if anything did
+    on: bool,
+    apart: bool,         // a program of its own: it can be restarted, and has a log
+    broken: bool,        // a plugin that can't be used (`problem` says why)
+    log-open: bool,
+    log: string,
+}
+
 export struct ThemePreset {
     name: string,
     bg: color,
@@ -1052,6 +1068,9 @@ export global AppState {
     in-out property <bool> show-add-account;
     in-out property <string> add-account-protocol: "matrix";
     in-out property <int> plugin-tab;
+    in-out property <[PlatformEntry]> platforms;
+    // the names of those turned off ("Matrix, Discord")
+    in-out property <string> platforms-off;
     in-out property <string> startup-ms: "…";
     // When the loading screen appeared, ms since process start (-1: not shown).
     in-out property <int> splash-ms: -1;
@@ -1973,6 +1992,11 @@ export global AppState {
     callback set-font-size(float);
     callback toggle-plugin(int);
     callback install-plugin(int);
+    callback platform-power(string, bool);
+    callback platform-restart(string);
+    callback platform-log(string);
+    callback open-plugins-folder();
+    callback open-logs-folder();
     callback add-account(string, string);
     callback emoji-picked(string);
     callback reload-themes();
