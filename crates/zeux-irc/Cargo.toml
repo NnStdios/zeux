@@ -1,0 +1,18 @@
+[package]
+name = "zeux-irc"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: IRC, as a plugin (a program of its own that Zeux starts)."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+zeux-plugin = { path = "../zeux-plugin" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util"] }
+# as zeux-mumble has them
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+base64 = "0.22"
+# server-time's timestamps
+chrono = { version = "0.4", default-features = false, features = ["std"] }

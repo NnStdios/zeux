@@ -1,0 +1,39 @@
+# IRC for Zeux. Copy this file, icon.svg and the built program (zeux-irc, zeux-irc.exe) to
+# plugins/irc/ in Zeux's folder.
+protocol = "irc"
+name = "IRC"
+version = "0.1.0"
+wire = 1
+program = "zeux-irc"
+color = "#5fb98e"
+icon = "icon.svg"
+chat_hint = "#channel or a nickname"
+
+[capabilities]
+replies = true
+resend = true
+mentions_only = true
+start_chat = true
+channel_order = true
+
+[[login]]
+id = "network"
+name = "Network"
+note = "Encrypted, port 6697 unless you add another (host:port). A password signs you in to your account there (SASL)."
+fields = [
+    { id = "server", label = "Server", value = "irc.libera.chat" },
+    { id = "nick", label = "Nickname", placeholder = "ana" },
+    { id = "password", label = "Account password", secret = true, optional = true },
+    { id = "account", label = "Account, if it isn't the nickname", optional = true },
+    { id = "channels", label = "Channels to join", placeholder = "#linux, #rust", optional = true },
+]
+
+[[login]]
+id = "bouncer"
+name = "Bouncer"
+note = "A bouncer (ZNC, soju) or a server with a password of its own. ZNC takes it as user/network:password."
+fields = [
+    { id = "server", label = "Server", placeholder = "bnc.example.org:6697" },
+    { id = "nick", label = "Nickname", placeholder = "ana" },
+    { id = "server_password", label = "Server password", secret = true },
+]

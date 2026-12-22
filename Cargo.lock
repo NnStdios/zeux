@@ -10996,6 +10996,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zeux-irc"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "rustls-native-certs",
+ "serde",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "zeux-plugin",
+]
+
+[[package]]
 name = "zeux-matrix"
 version = "0.1.0"
 dependencies = [
