@@ -1369,6 +1369,13 @@ fn server_colors(id: &str) -> (u32, u32) {
     SERVER_COLORS[hash(id) % SERVER_COLORS.len()]
 }
 
+/// A chat some profile shows. One that every profile hides (it, its server or its account)
+/// notifies of nothing: there is nowhere to open it.
+fn shown_somewhere(p: &crate::profiles::Profiles, account: &str, servers: &[core::ServerInfo], room: &str) -> bool {
+    let server = servers.iter().find(|s| s.channels.iter().any(|c| c.id == room)).map_or("", |s| s.id.as_str());
+    p.shown_elsewhere(account, &format!("{account}{SEP}{server}"), &format!("{account}{SEP}{room}")).is_some()
+}
+
 /// Whether profile `i` hides this room of an account.
 fn room_hidden(n: &Net, i: usize, account: &str, room: &str) -> bool {
     n.profiles.hides(i, &format!("{account}{SEP}{room}"))
@@ -1758,7 +1765,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     }
                     let old = n.servers.get(&account).zip(n.dms.get(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
                     let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() };
-                    crate::notify::changes(old, &servers, &dms, o)
+                    let mut notes = crate::notify::changes(old, &servers, &dms, o);
+                    notes.retain(|x| shown_somewhere(&n.profiles, &account, &servers, &x.room));
+                    notes
                 })
                 .unwrap_or_default();
                 let mut notes = notes;
@@ -6109,6 +6118,23 @@ mod tests {
         assert!(near(fit(MediaKind::Image, 100, 50), (200.0, 100.0)));
         assert!(near(fit(MediaKind::Image, 16, 8), (48.0, 24.0)));
     }
+    #[test]
+    fn hidden_everywhere_is_quiet() {
+        let room = |id: &str| core::ChannelInfo { id: id.into(), ..Default::default() };
+        let servers = [core::ServerInfo { id: "!games".into(), channels: vec![room("!dice"), room("!cards")], ..Default::default() }];
+        let mut p = crate::profiles::Profiles::default();
+        assert!(shown_somewhere(&p, "a", &servers, "!dice") && shown_somewhere(&p, "a", &servers, "!a-dm"));
+        p.hide_here(&format!("a{SEP}!dice"), true);
+        assert!(!shown_somewhere(&p, "a", &servers, "!dice") && shown_somewhere(&p, "a", &servers, "!cards"));
+        p.hide_here(&format!("a{SEP}!games"), true);
+        assert!(!shown_somewhere(&p, "a", &servers, "!cards"));
+        // another profile shows it: a click opens it there
+        p.add("Games").unwrap();
+        p.active = 1;
+        p.set_here("a", true, &[]);
+        assert!(shown_somewhere(&p, "a", &servers, "!cards"));
+    }
+
     #[test]
     fn previews_are_one_line() {
         use super::one_line;
