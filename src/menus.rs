@@ -54,6 +54,10 @@ fn order_items(app: &App, i: usize) -> Vec<MenuItem> {
                     v.push(item(&format!("rail:into:{f}"), &format!("Move to {name}")));
                 }
             }
+            if backend::can_hide(app) {
+                v.push(divider());
+                v.push(item("hide-server", "Hide in this profile"));
+            }
         }
     }
     v
@@ -835,6 +839,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         _ if id.starts_with("rail:") => features::rail_edit(app, ui, OPEN_ROW.with(|o| o.get()), &id[5..]),
+        "hide-server" => {
+            if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
+                backend::hide_server(app, ui, ws, sv);
+            }
+        }
         "link-connect" | "link-disconnect" | "link-remove" => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::server_link(app, ui, ws, sv, &id[5..]);

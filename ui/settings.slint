@@ -644,6 +644,55 @@ component AccountsPage inherits VerticalLayout {
             }
         }
     }
+    // servers the open profile doesn't show (hidden from their menu)
+    if AppState.hidden-servers.length > 0: SectionLabel { text: "SERVERS HIDDEN IN THIS PROFILE"; }
+    if AppState.hidden-servers.length > 0: Card {
+        height: hsl.preferred-height;
+        hsl := VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            for h[hi] in AppState.hidden-servers: HorizontalLayout {
+                height: 50px;
+                padding-left: 10px;
+                padding-right: 12px;
+                spacing: 12px;
+                Avatar {
+                    size: 32px;
+                    y: (parent.height - self.height) / 2;
+                    initials: h.initials;
+                    url: h.avatar;
+                    square: true;
+                    protocol: h.protocol;
+                    ring: Theme.popup;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: h.name;
+                        color: Theme.text;
+                        font-weight: 650;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: h.account;
+                        color: Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        overflow: elide;
+                    }
+                }
+                Button {
+                    y: (parent.height - self.height) / 2;
+                    height: 26px;
+                    text: "Show";
+                    kind: "secondary";
+                    clicked => { AppState.unhide-server(hi); }
+                }
+            }
+        }
+    }
     Card {
         height: pvl.preferred-height;
         pvl := VerticalLayout {

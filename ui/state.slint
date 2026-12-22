@@ -595,6 +595,15 @@ export struct TypeGhost {
     turn: float,
 }
 
+// A server the open profile doesn't show (Settings → Accounts & profiles)
+export struct HiddenServer {
+    name: string,
+    account: string,
+    protocol: string,
+    avatar: string,
+    initials: string,
+}
+
 export struct VimMark {
     dy: int,
     from: int,
@@ -1015,6 +1024,9 @@ export global AppState {
     in-out property <int> own-profiles;
     callback new-profile();
     callback rename-profile(int);
+    // the servers hidden in the open one, and showing one of them again
+    in-out property <[HiddenServer]> hidden-servers;
+    callback unhide-server(int);
     callback delete-profile(int);
     // an account goes into the open profile, or out of it
     callback account-here(int, bool);

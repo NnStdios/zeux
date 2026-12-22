@@ -948,6 +948,7 @@ fn at_bottom(f: impl FnOnce()) {
 /// The account's chat `room` opens, at its newest messages. `false`: it isn't there.
 pub(crate) fn open_chat_of(app: &mut App, ui: &AppWindow, account: &str, room: &str) -> bool {
     backend::go_to_account(app, ui, account);
+    backend::go_to_hidden(app, ui, account, room);
     let Some(t) = backend::target_of(app, account, room).filter(|_| backend::is_real(app)) else { return false };
     // at its newest messages (the one clicked), not where it was left
     at_bottom(|| open_target(app, ui, t));
@@ -2305,6 +2306,7 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_new_profile(|| with_app(|_, ui| backend::new_profile(ui)));
+    s.on_unhide_server(|i| with_app(|app, ui| backend::unhide_server(app, ui, i.max(0) as usize)));
     s.on_rename_profile(|i| with_app(|_, ui| backend::rename_profile(ui, i.max(0) as usize)));
     s.on_delete_profile(|i| with_app(|_, ui| backend::delete_profile(ui, i.max(0) as usize)));
     s.on_account_here(|i, on| with_app(|app, ui| backend::account_here(app, ui, i.max(0) as usize, on)));

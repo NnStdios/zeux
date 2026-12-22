@@ -1345,6 +1345,70 @@ pub fn show_profiles(app: &App, ui: &AppWindow) {
     s.set_profiles(model(rows));
     s.set_active_profile(active as i32);
     s.set_own_profiles(own as i32);
+    s.set_hidden_servers(model(if is_real(app) { with_net(|n| hidden_servers(n).into_iter().map(|x| x.1).collect()).unwrap_or_default() } else { vec![] }));
+}
+
+/// The servers the open profile hides (their ids), of the accounts it shows.
+fn hidden_servers(n: &Net) -> Vec<(String, HiddenServer)> {
+    let accounts = n.accounts.iter().filter(|a| n.profiles.here(&a.id));
+    accounts
+        .flat_map(|a| n.servers.get(&a.id).into_iter().flatten().map(move |s| (format!("{}{SEP}{}", a.id, s.id), a, s)))
+        .filter(|(id, _, _)| n.profiles.hides(n.profiles.active, id))
+        .map(|(id, a, s)| (id, HiddenServer { name: s.name.clone().into(), account: a.handle.clone().into(), protocol: a.protocol.into(), avatar: avatar_key(&a.id, &s.avatar), initials: initials(&s.name) }))
+        .collect()
+}
+
+/// A server's menu can hide it: on the real accounts, where there is somewhere else to see it.
+pub fn can_hide(app: &App) -> bool {
+    is_real(app) && own_profiles() > 1
+}
+
+/// The open profile stops showing a server; its account stays as it was, and so do the other
+/// profiles.
+pub fn hide_server(app: &mut App, ui: &AppWindow, ws: usize, server: usize) {
+    let Some(sv) = app.prof().workspaces.get(ws).and_then(|w| w.servers.get(server)).map(|s| s.server.clone()) else { return };
+    let Some(profile) = with_net(|n| {
+        n.profiles.hide_here(&sv.id, true);
+        crate::profiles::save(&n.profiles);
+        n.profiles.list[n.profiles.active].name.clone()
+    }) else {
+        return;
+    };
+    rebuild(app, ui);
+    toast(ui, &format!("{} is hidden in {profile}. Settings → Accounts & profiles brings it back.", sv.name));
+}
+
+/// Settings' list of hidden servers: the `i`th is shown again.
+pub fn unhide_server(app: &mut App, ui: &AppWindow, i: usize) {
+    with_net(|n| {
+        if let Some((id, _)) = hidden_servers(n).into_iter().nth(i) {
+            n.profiles.hide_here(&id, false);
+            crate::profiles::save(&n.profiles);
+        }
+    });
+    rebuild(app, ui);
+}
+
+/// A room of a server the open profile hides (a notification's): the profile that shows it
+/// opens, or, when none does, this one shows the server again.
+pub fn go_to_hidden(app: &mut App, ui: &AppWindow, account: &str, room: &str) {
+    let Some((id, to)) = with_net(|n| {
+        let s = n.servers.get(account)?.iter().find(|s| s.channels.iter().any(|c| c.id == room))?;
+        let id = format!("{account}{SEP}{}", s.id);
+        n.profiles.hides(n.profiles.active, &id).then(|| (id.clone(), n.profiles.shown_elsewhere(account, &id)))
+    })
+    .flatten()
+    .filter(|_| is_real(app)) else {
+        return;
+    };
+    if let Some(i) = to {
+        return open_profile(app, ui, i);
+    }
+    with_net(|n| {
+        n.profiles.hide_here(&id, false);
+        crate::profiles::save(&n.profiles);
+    });
+    rebuild(app, ui);
 }
 
 /// Every account, with whether the open profile shows it (Settings → Accounts).
@@ -2673,6 +2737,9 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
         };
         for si in n.servers.get(&acc.id).into_iter().flatten() {
             let id = format!("{}{SEP}{}", acc.id, si.id);
+            if n.profiles.hides(n.profiles.active, &id) {
+                continue;
+            }
             let si = &in_order(si, room_order(si, orders.rooms.get(&id)), orders.own.get(&id).map_or(&[], |v| v));
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();

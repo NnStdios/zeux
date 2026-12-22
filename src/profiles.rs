@@ -1,5 +1,5 @@
-//! Your profiles, in `profiles.toml` next to `prefs.toml`: each is a name and which of the
-//! accounts it shows. The accounts themselves are signed in once, for all of them, and stay
+//! Your profiles, in `profiles.toml` next to `prefs.toml`: each is a name, which of the
+//! accounts it shows, and which of their servers it doesn't. The accounts themselves are signed in once, for all of them, and stay
 //! connected whichever profile is open.
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,9 @@ pub struct One {
     /// The accounts' ids; None: every account, the ones added later too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Vec<String>>,
+    /// The servers it doesn't show, by their id in the UI ("{account}\u{1f}{server}").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
 }
 
 impl Default for Profiles {
@@ -84,6 +87,25 @@ impl Profiles {
         self.has(self.active, account)
     }
 
+    /// Profile `i` doesn't show this server.
+    pub fn hides(&self, i: usize, server: &str) -> bool {
+        self.list.get(i).is_some_and(|p| p.hidden.iter().any(|s| s == server))
+    }
+
+    /// The open profile shows a server or not.
+    pub fn hide_here(&mut self, server: &str, on: bool) {
+        let Some(p) = self.list.get_mut(self.active) else { return };
+        p.hidden.retain(|s| s != server);
+        if on {
+            p.hidden.push(server.to_string());
+        }
+    }
+
+    /// Where a server the open profile hides is shown.
+    pub fn shown_elsewhere(&self, account: &str, server: &str) -> Option<usize> {
+        (0..self.list.len()).find(|&i| self.has(i, account) && !self.hides(i, server))
+    }
+
     /// The name as it can be used for profile `i` (None: a new one), or why it can't.
     fn name(&self, name: &str, i: Option<usize>) -> Result<String, String> {
         let name = name.trim();
@@ -101,7 +123,7 @@ impl Profiles {
         let name = self.name(name, None)?;
         // a colour none has yet, as long as there are any
         let color = (0..).find(|c| self.list.iter().all(|p| p.color != *c)).unwrap_or(0);
-        self.list.push(One { name, color, accounts: Some(vec![]) });
+        self.list.push(One { name, color, accounts: Some(vec![]), hidden: vec![] });
         Ok(self.list.len() - 1)
     }
 
@@ -142,8 +164,11 @@ impl Profiles {
 
     /// An account signed out: no profile has it any more.
     pub fn forget(&mut self, account: &str) {
-        for ids in self.list.iter_mut().filter_map(|p| p.accounts.as_mut()) {
-            ids.retain(|a| a != account);
+        for p in &mut self.list {
+            if let Some(ids) = &mut p.accounts {
+                ids.retain(|a| a != account);
+            }
+            p.hidden.retain(|s| s.split(crate::backend::SEP).next() != Some(account));
         }
     }
 
@@ -174,11 +199,15 @@ mod tests {
         p.active = 0;
         p.set_here("a", false, &["a".into(), "b".into()]);
         assert!(!p.here("a") && p.here("b") && p.elsewhere("a") == Some(1));
+        // a server of it hidden in one of them
+        let server = format!("a{}!games", crate::backend::SEP);
+        p.hide_here(&server, true);
+        assert!(p.hides(0, &server) && !p.hides(1, &server) && p.shown_elsewhere("a", &server) == Some(1));
         // written and read back the same
         let text = toml::to_string(&p).unwrap();
         assert_eq!(toml::from_str::<Profiles>(&text).unwrap(), p);
         p.forget("a");
-        assert_eq!(p.list[1].accounts, Some(vec![]));
+        assert_eq!((&p.list[1].accounts, p.list[0].hidden.len()), (&Some(vec![]), 0));
         // the open one stays open when another goes, and the last can't go
         assert_eq!(p.add("Work"), Ok(2));
         assert_eq!((p.list[1].color, p.list[2].color), (1, 2));
