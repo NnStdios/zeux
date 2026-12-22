@@ -2379,8 +2379,9 @@ component VoicePage inherits VerticalLayout {
             }
         }
     }
-    SectionLabel { text: "SCREENSHARE (ZEUX STREAM)"; }
-    Card {
+    // (not built yet: only the demo shows what's planned)
+    if AppState.demo: SectionLabel { text: "SCREENSHARE (ZEUX STREAM)"; }
+    if AppState.demo: Card {
         height: sl.preferred-height;
         sl := VerticalLayout {
             padding: 16px;
@@ -3667,8 +3668,9 @@ component PluginsPage inherits VerticalLayout {
     spacing: 16px;
     PageTitle {
         title: "Plugins";
+        subtitle: AppState.demo ? "" : "Not built yet: this page will list them, with what each may do.";
     }
-    Segmented {
+    if AppState.demo: Segmented {
         width: 300px;
         options: ["Installed", "Plugin store"];
         selected <=> AppState.plugin-tab;
@@ -3680,7 +3682,7 @@ component PluginsPage inherits VerticalLayout {
             toggled => { AppState.toggle-plugin(i); }
         }
     }
-    if AppState.plugin-tab == 1: VerticalLayout {
+    if AppState.demo && AppState.plugin-tab == 1: VerticalLayout {
         spacing: 10px;
         SearchField { placeholder: "Search plugins & themes"; }
         for p[i] in AppState.store-plugins: PluginCard {
@@ -3711,7 +3713,7 @@ component AboutPage inherits VerticalLayout {
                 font-weight: 800;
             }
             Text {
-                text: "Version " + AppState.version + " · UI prototype (mock data, no backend)";
+                text: "Version " + AppState.version + (AppState.demo ? " · demo with made-up data" : " · in development");
                 color: Theme.text-muted;
                 font-size: Theme.fs-sm;
             }
@@ -3792,7 +3794,7 @@ component AboutPage inherits VerticalLayout {
             padding: 18px;
             spacing: 8px;
             Text { text: "Protocols: Matrix (matrix-rust-sdk) · Mumble (own Rust impl) · Discord (low-risk mode)"; color: Theme.text-muted; font-size: Theme.fs-sm; }
-            Text { text: "Screenshare: Zeux Stream: native capture, HW encode (AV1/HEVC/H.264), QUIC/MoQ relay"; color: Theme.text-muted; font-size: Theme.fs-sm; }
+            Text { text: "Planned: sharing the screen (native capture, hardware encoding, QUIC), video calls, plugins"; color: Theme.text-muted; font-size: Theme.fs-sm; }
             Text { text: "Plan & architecture: docs/PLAN.md"; color: Theme.text-muted; font-size: Theme.fs-sm; }
         }
     }

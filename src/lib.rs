@@ -2736,6 +2736,10 @@ fn wire_callbacks(win: &AppWindow) {
         with_app(|app, ui| {
             let s = st(ui);
             s.set_show_stream_picker(false);
+            // (the demo shows how it's meant to look)
+            if !DEMO {
+                return backend::toast(ui, if src == -2 { "Video calls aren't built yet" } else { "Sharing the screen isn't built yet" });
+            }
             if !s.get_in_voice() {
                 return;
             }

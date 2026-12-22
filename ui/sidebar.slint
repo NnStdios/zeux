@@ -396,6 +396,9 @@ export component VoiceCard inherits Rectangle {
                     clicked => {
                         if (AppState.streaming) {
                             AppState.stop-stream();
+                        } else if (!AppState.demo) {
+                            // says that it isn't built yet
+                            AppState.start-stream(-1);
                         } else {
                             AppState.show-stream-picker = true;
                         }
@@ -405,6 +408,11 @@ export component VoiceCard inherits Rectangle {
             IconButton {
                 icon: Icons.video;
                 size: 32px;
+                clicked => {
+                    if (!AppState.demo) {
+                        AppState.start-stream(-2);
+                    }
+                }
             }
             IconButton {
                 icon: Icons.hangup;
