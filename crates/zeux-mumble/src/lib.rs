@@ -429,6 +429,23 @@ pub fn text_to_html(s: &str) -> String {
     out
 }
 
+/// `text` as the messages a server takes (`most` bytes of HTML each, 0: no limit).
+fn fitting(text: String, most: u32) -> Vec<String> {
+    let html = |t: &str| t.chars().map(|c| match c { '<' | '>' | '\n' => 4, '&' => 5, '"' => 6, c => c.len_utf8() }).sum::<usize>();
+    let most = most as usize;
+    if most == 0 || html(&text) <= most {
+        return vec![text];
+    }
+    let mut bytes = most;
+    loop {
+        let parts = split::split(&text, split::Limit { chars: 0, bytes });
+        if bytes < 64 || parts.iter().all(|p| html(p) <= most) {
+            return parts;
+        }
+        bytes = bytes * 9 / 10;
+    }
+}
+
 /// Opens a file with the app the system has for it.
 fn open_file(path: &str) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -789,12 +806,14 @@ struct Rt {
     max_bandwidth: Option<u32>,
     /// The longest message with a picture the server takes (0: no limit).
     image_limit: u32,
+    /// The longest text message, as HTML (0: no limit).
+    text_limit: u32,
     sent: VoiceStatus,
 }
 
 impl Rt {
     fn new() -> Rt {
-        Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, call: None, seq: 0, ping_ms: 0, max_bandwidth: None, image_limit: 131_072, sent: VoiceStatus::default() }
+        Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, call: None, seq: 0, ping_ms: 0, max_bandwidth: None, image_limit: 131_072, text_limit: 5000, sent: VoiceStatus::default() }
     }
 
     fn udp_good(&self) -> bool {
@@ -1701,6 +1720,9 @@ async fn session(
                                     c.bitrate(rate);
                                 }
                             }
+                            if let Some(l) = c.message_length {
+                                rt.text_limit = l;
+                            }
                             if let Some(l) = c.image_message_length {
                                 rt.image_limit = l;
                             }
@@ -2068,23 +2090,25 @@ async fn session(
                     }
                     AccountCommand::Send { room, text, .. } => {
                         let Ok(ch) = room.parse::<u32>() else { continue };
-                        let msg = world.lock().unwrap().address(ch, text_to_html(&text));
-                        let away = msg.is_none();
-                        if let Some(msg) = msg {
-                            if let Err(e) = wr.write_all(&proto::frame(kind::TEXT_MESSAGE, &msg)).await {
-                                return End::Retry(format!("send: {e}"));
+                        for text in fitting(text, rt.text_limit) {
+                            let msg = world.lock().unwrap().address(ch, text_to_html(&text));
+                            let away = msg.is_none();
+                            if let Some(msg) = msg {
+                                if let Err(e) = wr.write_all(&proto::frame(kind::TEXT_MESSAGE, &msg)).await {
+                                    return End::Retry(format!("send: {e}"));
+                                }
                             }
+                            // the server doesn't echo our own messages
+                            let mut w = world.lock().unwrap();
+                            let (me, sid) = (w.my_name(), w.me.map(|s| format!("{key}/{s}")).unwrap_or_default());
+                            let id = w.next_id();
+                            let send_error = if away { format!("{} isn't on the server now", w.people.get(&ch).cloned().unwrap_or_default()) } else { String::new() };
+                            w.push(ch, MessageInfo { id, sender_id: sid, sender: me, ts_ms: time::now_ms(), text, own: true, failed: away, send_error, ..Default::default() });
+                            if ch >= PRIVATE {
+                                publish(&w, conn);
+                            }
+                            send_timeline(ctx, key, &w, ch);
                         }
-                        // the server doesn't echo our own messages
-                        let mut w = world.lock().unwrap();
-                        let (me, sid) = (w.my_name(), w.me.map(|s| format!("{key}/{s}")).unwrap_or_default());
-                        let id = w.next_id();
-                        let send_error = if away { format!("{} isn't on the server now", w.people.get(&ch).cloned().unwrap_or_default()) } else { String::new() };
-                        w.push(ch, MessageInfo { id, sender_id: sid, sender: me, ts_ms: time::now_ms(), text, own: true, failed: away, send_error, ..Default::default() });
-                        if ch >= PRIVATE {
-                            publish(&w, conn);
-                        }
-                        send_timeline(ctx, key, &w, ch);
                     }
                     AccountCommand::SendFile { room, path, .. } => {
                         let Ok(ch) = room.parse::<u32>() else { continue };
@@ -2244,6 +2268,15 @@ fn send_timeline(ctx: &Ctx, key: u32, w: &World, ch: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_texts_fit_as_html() {
+        assert_eq!(fitting("a\nb".into(), 5000), ["a\nb"]);
+        let long = "a < b && c\n".repeat(900);
+        let parts = fitting(long.clone(), 5000);
+        assert!(parts.len() > 2 && parts.iter().all(|p| text_to_html(p).len() <= 5000));
+        assert_eq!(fitting(long.clone(), 0), [long]);
+    }
 
     #[test]
     fn html_round_trip() {

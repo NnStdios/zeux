@@ -24,6 +24,7 @@ pub mod manifest;
 pub mod media;
 pub mod search;
 pub mod spoiler;
+pub mod split;
 pub mod time;
 pub mod process;
 pub mod voice;

@@ -48,7 +48,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
+use zeux_core::split::{Limit, split};
 use zeux_core::*;
+
+/// The longest text of one message: an event is 64 KiB at most, with the text in it twice (as
+/// written and as HTML), and a third more once encrypted.
+const LONGEST: Limit = Limit { chars: 0, bytes: 16_000 };
 
 /// How many of the newest timeline items are sent to the UI.
 const SHOWN: usize = 400;
@@ -859,6 +864,12 @@ impl Account {
                             let _ = r.typing_notice(typing).await;
                         });
                     }
+                }
+            }
+            AccountCommand::Send { room, text, reply_to } if !LONGEST.fits(&text) => {
+                let mut reply_to = reply_to;
+                for text in split(&text, LONGEST) {
+                    Box::pin(self.command(AccountCommand::Send { room: room.clone(), text, reply_to: reply_to.take() })).await;
                 }
             }
             AccountCommand::Send { room, text, reply_to } => {

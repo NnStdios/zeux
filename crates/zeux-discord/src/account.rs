@@ -26,6 +26,7 @@ use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 use crate::gateway::Message;
+use zeux_core::split::{Limit, split};
 use zeux_core::{AccountCommand, AfterSave, Ctx, Event, Secret, Status};
 
 /// Messages per page, as the client asks.
@@ -75,6 +76,8 @@ struct Online {
     fetches: Arc<Semaphore>,
     /// Our last "typing" (channel, when), so it goes out once every ~10 s at most.
     typed: Option<(String, Instant)>,
+    /// The last message on its way to each channel: it's done when this is dropped.
+    sends: HashMap<String, tokio::sync::oneshot::Receiver<()>>,
     /// Links the app asked a card for before Discord sent one (it unfurls a link a moment
     /// after the message): the card goes out when it comes.
     asked: HashSet<String>,
@@ -130,6 +133,7 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
         typing: HashMap::new(),
         fetches: Arc::new(Semaphore::new(4)),
         typed: None,
+        sends: HashMap::new(),
         asked: HashSet::new(),
         thread_key: None,
         friends: None,
@@ -1007,8 +1011,23 @@ impl Online {
         if text.trim().is_empty() || !self.may_write() || !self.can_send(room, 0) {
             return;
         }
-        if text.chars().count() > MAX_TEXT {
-            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
+        // too long: as several (its mentions and emoji are longer as Discord writes them)
+        let encoded = |t: &str| self.st.as_ref().map_or(t.chars().count(), |s| s.encode(room, t, "").chars().count());
+        if encoded(text) > MAX_TEXT {
+            let mut most = MAX_TEXT;
+            let mut parts = split(text, Limit { chars: most, bytes: 0 });
+            while most > 200 && parts.iter().any(|p| encoded(p) > MAX_TEXT) {
+                most -= 100;
+                parts = split(text, Limit { chars: most, bytes: 0 });
+            }
+            if parts.len() < 2 || parts.iter().any(|p| encoded(p) > MAX_TEXT) {
+                self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
+                return;
+            }
+            let mut reply_to = reply_to;
+            for p in parts {
+                self.send_text(room, &p, reply_to.take());
+            }
             return;
         }
         // a reply to a thread's first message is the thread itself: it goes without the
@@ -1023,10 +1042,6 @@ impl Online {
         };
         let nonce = nonce();
         let content = self.st.as_ref().map(|s| s.encode(room, text, "")).unwrap_or_else(|| text.to_string());
-        if content.chars().count() > MAX_TEXT {
-            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
-            return;
-        }
         let mut body = json!({"mobile_network_type": "unknown", "content": content, "nonce": nonce, "tts": false});
         if let Some(r) = &reply {
             body["message_reference"] = self.reference(room, r);
@@ -1066,8 +1081,15 @@ impl Online {
         }
         self.typed = None;
         let (path, referer, tx, channel, log) = (format!("/channels/{room}/messages"), self.referer(room), self.done_tx.clone(), room.to_string(), self.log.clone());
+        // after the one before it in the channel, so they come in the order they were written
+        let (done, next) = tokio::sync::oneshot::channel::<()>();
+        let before = self.sends.insert(room.to_string(), next);
         self.spawn_rest(|rest| {
             tokio::spawn(async move {
+                let _done = done;
+                if let Some(b) = before {
+                    let _ = b.await;
+                }
                 let mut body = body;
                 if let Some(up) = upload {
                     match upload_file(&rest, &log, &channel, &referer, &up).await {

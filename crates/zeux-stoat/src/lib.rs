@@ -30,11 +30,15 @@ use tokio_rustls::rustls;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use zeux_plugin::split::{Limit, split};
 use zeux_plugin::*;
 
 use api::{Api, Fail, percent};
 use model::{Channel, Message, Server, clean, id_at, is_id, list, read};
 use world::{FRIEND, PAGE, Saved, Turn, Which, World};
+
+/// The longest message Stoat takes.
+const LONGEST: Limit = Limit { chars: 2000, bytes: 0 };
 
 const FILE: &str = "account.toml";
 /// The server wants to hear from us every 10 to 30 s.
@@ -647,7 +651,10 @@ impl Account {
             }
             C::Send { room, text, reply_to } => {
                 let content = self.w.encode(&room, &text, "");
-                self.say(room, content, reply_to.into_iter().filter(|r| is_id(r)).collect());
+                let mut replies: Vec<String> = reply_to.into_iter().filter(|r| is_id(r)).collect();
+                for part in split(&content, LONGEST) {
+                    self.say(room.clone(), part, std::mem::take(&mut replies));
+                }
             }
             C::SendFile { room, path, reply_to } => self.send_file(room, path, reply_to.into_iter().filter(|r| is_id(r)).collect()),
             C::Resend { room, event } => {
