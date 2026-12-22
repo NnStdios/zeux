@@ -2365,6 +2365,18 @@ component VoicePage inherits VerticalLayout {
                     toggled(on) => { AppState.overlay-talking = on; AppState.overlay-changed(); }
                 }
             }
+            if AppState.call-overlay: Divider { }
+            if AppState.call-overlay: SettingRow {
+                title: "New messages in it";
+                desc: "What would pop up shows there too for a few seconds, also when you're not in a call. Anyone who sees your screen can read it.";
+                off-default: AppState.overlay-notes;
+                reset => { AppState.overlay-notes = false; AppState.overlay-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.overlay-notes;
+                    toggled(on) => { AppState.overlay-notes = on; AppState.overlay-changed(); }
+                }
+            }
         }
     }
     SectionLabel { text: "SCREENSHARE (ZEUX STREAM)"; }

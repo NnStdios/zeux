@@ -265,6 +265,12 @@ fn read_time(text: &str, min_ms: u64, max_ms: u64) -> std::time::Duration {
     std::time::Duration::from_millis((2000 + 60 * chars).clamp(min_ms, max_ms.max(min_ms)))
 }
 
+/// How long a message stays where it shows by itself.
+pub fn time_for(s: &crate::AppState, text: &str) -> std::time::Duration {
+    let (min, max) = range(s);
+    read_time(text, min, max)
+}
+
 fn range(s: &crate::AppState) -> (u64, u64) {
     (s.get_notify_min_ms().max(0) as u64, s.get_notify_max_ms().max(0) as u64)
 }

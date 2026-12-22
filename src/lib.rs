@@ -1783,6 +1783,12 @@ fn memtest(file: String) {
                 }
                 // a file on disk, in the player
                 "play" => player::play_file(ui, &v),
+                // new messages in the call overlay, one a line: `note:name|text`
+                "note" => {
+                    let (name, body) = v.split_once('|').unwrap_or((v.as_str(), ""));
+                    let n = notify::Note { title: name.into(), body: body.into(), room: name.into(), event: String::new(), account: "test".into(), avatar: String::new(), picture: None, name: name.into(), mention: name.contains('·'), popup: true, fresh: true, late: None };
+                    overlay::notes(ui, &[n]);
+                }
                 // a notification in the title bar's island (`notice:room|name|text`), and with a
                 // message ID, that message with a reaction (`notice:room|name|text|id|✅`)
                 "notice" => {

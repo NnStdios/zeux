@@ -2034,6 +2034,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.overlay_size = s.get_overlay_size();
     p.overlay_strength = s.get_overlay_strength();
     p.overlay_talking = s.get_overlay_talking();
+    p.overlay_notes = s.get_overlay_notes();
     p.voice_input = s.get_input_device().to_string();
     p.voice_output = s.get_output_device().to_string();
     p.upload_mp4 = s.get_upload_mp4();
@@ -2254,6 +2255,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_overlay_size(p.overlay_size);
         s.set_overlay_strength(p.overlay_strength);
         s.set_overlay_talking(p.overlay_talking);
+        s.set_overlay_notes(p.overlay_notes);
         s.set_overlay_possible(crate::overlay::possible());
         crate::overlay::settings_changed(ui);
         s.set_input_device(p.voice_input.clone().into());

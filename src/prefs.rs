@@ -238,6 +238,8 @@ pub struct Prefs {
     pub overlay_size: i32,
     pub overlay_strength: f32,
     pub overlay_talking: bool,
+    /// New messages in it too.
+    pub overlay_notes: bool,
     pub voice_input: String,
     pub voice_output: String,
     /// What attachments are turned into before sending (each file can change it).
@@ -336,6 +338,7 @@ impl Default for Prefs {
             overlay_size: 100,
             overlay_strength: 0.6,
             overlay_talking: false,
+            overlay_notes: false,
             voice_input: String::new(),
             voice_output: String::new(),
             upload_mp4: false,
@@ -500,6 +503,7 @@ impl Prefs {
                 put("overlay_size", self.overlay_size.to_string());
                 put("overlay_strength", self.overlay_strength.to_string());
                 put("overlay_talking", self.overlay_talking.to_string());
+                put("overlay_notes", self.overlay_notes.to_string());
                 put("voice_input", self.voice_input.clone());
                 put("voice_output", self.voice_output.clone());
             }
@@ -796,6 +800,7 @@ impl Prefs {
                 "overlay_size" => self.overlay_size = v.parse().unwrap_or(100).clamp(50, 300),
                 "overlay_strength" => self.overlay_strength = v.parse().unwrap_or(0.6f32).clamp(0.0, 1.0),
                 "overlay_talking" => self.overlay_talking = b,
+                "overlay_notes" => self.overlay_notes = b,
                 "voice_input" => self.voice_input = v.clone(),
                 "voice_output" => self.voice_output = v.clone(),
                 "upload_mp4" => self.upload_mp4 = b,

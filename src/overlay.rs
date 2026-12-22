@@ -1,25 +1,29 @@
 //! The call overlay (Settings → Voice & video, off until it's turned on): who is in your call
 //! and who talks, in a small window over the others while Zeux isn't in front, as over a game.
+//! With its own switch it also shows new messages for a few seconds, in a call or not.
 //! It's an ordinary window that stays on top, lets the pointer through and never takes the
 //! keyboard: nothing goes into the game. So a game in exclusive fullscreen covers it.
 //!
 //! Wayland lets no window put itself on top: on Hyprland a window rule does it (README).
 
-use crate::{App, AppWindow, CallOverlay, OverlayPerson, Theme, backend, st, voice_spot, with_app};
+use crate::{App, AppWindow, CallOverlay, OverlayNote, OverlayPerson, Theme, backend, st, voice_spot, with_app};
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// From the edges of the screen, at 100 %.
 const MARGIN: f64 = 24.0;
 /// At most this many rows; those who talk stay among them.
 const MOST: usize = 12;
+/// At most this many messages, the latest.
+const NOTES: usize = 3;
 
 struct Overlay {
     win: CallOverlay,
     people: Rc<VecModel<OverlayPerson>>,
+    notes: Rc<VecModel<OverlayNote>>,
     shown: bool,
     /// The size and place it was last given.
     placed: Option<(i32, i32, u32, u32)>,
@@ -29,6 +33,67 @@ thread_local! {
     static OVERLAY: RefCell<Option<Overlay>> = const { RefCell::new(None) };
     static TIMER: slint::Timer = slint::Timer::default();
     static MAKING: Cell<bool> = const { Cell::new(false) };
+    /// The messages it shows, the latest first.
+    static WAITING: RefCell<Vec<Shown>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A message in it, until its time is up.
+struct Shown {
+    note: OverlayNote,
+    /// its picture (`backend::avatar_of`): it may still be on its way
+    avatar: slint::SharedString,
+    until: Instant,
+}
+
+/// New messages while Zeux isn't in front (those that may pop up): into it, if that's on.
+pub fn notes(ui: &AppWindow, notes: &[crate::notify::Note]) {
+    let s = st(ui);
+    if !s.get_call_overlay() || !s.get_overlay_notes() {
+        return;
+    }
+    WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        for n in notes {
+            let note = OverlayNote {
+                title: n.title.as_str().into(),
+                text: n.body.lines().next().unwrap_or_default().into(),
+                initials: backend::initials(&n.name),
+                tone: backend::person_color(&n.room),
+                square: n.mention,
+                ..Default::default()
+            };
+            let until = Instant::now() + crate::notify::time_for(&s, &format!("{}{}", n.title, n.body));
+            w.insert(0, Shown { note, avatar: backend::avatar_key(&n.account, &n.avatar), until });
+        }
+        w.truncate(NOTES);
+    });
+}
+
+/// Those whose time isn't up; none with Zeux in front, where they're seen.
+fn waiting(front: bool) -> Vec<OverlayNote> {
+    WAITING.with(|w| {
+        let mut w = w.borrow_mut();
+        let now = Instant::now();
+        w.retain(|n| !front && n.until > now);
+        w.iter()
+            .map(|n| {
+                let picture = backend::avatar_of(&n.avatar);
+                OverlayNote { pictured: picture.size().width > 0, picture, ..n.note.clone() }
+            })
+            .collect()
+    })
+}
+
+/// Fills a list in place where it's as long as it was, so nothing is made anew.
+fn fill<T: Clone + PartialEq + 'static>(to: &VecModel<T>, rows: Vec<T>) {
+    if to.row_count() != rows.len() {
+        return to.set_vec(rows);
+    }
+    for (i, r) in rows.into_iter().enumerate() {
+        if to.row_data(i).as_ref() != Some(&r) {
+            to.set_row_data(i, r);
+        }
+    }
 }
 
 /// The backend is asked for a window's attributes as it's made: is it the overlay's?
@@ -73,7 +138,8 @@ fn tick(app: &mut App, ui: &AppWindow) {
     // (asked of the window itself: one opened behind another gets no event about it)
     let front = ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(true);
     let rows = if front { Vec::new() } else { people(app, ui, s.get_overlay_talking()) };
-    if rows.is_empty() {
+    let notes = waiting(front);
+    if rows.is_empty() && notes.is_empty() {
         OVERLAY.with(|o| {
             if let Some(o) = o.borrow_mut().as_mut().filter(|o| o.shown) {
                 o.shown = false;
@@ -93,20 +159,15 @@ fn tick(app: &mut App, ui: &AppWindow) {
         let Ok(win) = made else { return };
         let people = Rc::new(VecModel::default());
         win.set_people(ModelRc::from(people.clone()));
-        OVERLAY.with(|o| *o.borrow_mut() = Some(Overlay { win, people, shown: false, placed: None }));
+        let notes = Rc::new(VecModel::default());
+        win.set_notes(ModelRc::from(notes.clone()));
+        OVERLAY.with(|o| *o.borrow_mut() = Some(Overlay { win, people, notes, shown: false, placed: None }));
     }
     OVERLAY.with(|o| {
         let mut o = o.borrow_mut();
         let Some(o) = o.as_mut() else { return };
-        if o.people.row_count() == rows.len() {
-            for (i, r) in rows.into_iter().enumerate() {
-                if o.people.row_data(i).as_ref() != Some(&r) {
-                    o.people.set_row_data(i, r);
-                }
-            }
-        } else {
-            o.people.set_vec(rows);
-        }
+        fill(&o.people, rows);
+        fill(&o.notes, notes);
         let corner = s.get_overlay_corner();
         o.win.set_to_right(corner.ends_with("right"));
         o.win.set_to_bottom(corner.starts_with("bottom"));

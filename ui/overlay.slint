@@ -14,8 +14,22 @@ export struct OverlayPerson {
     deafened: bool,
 }
 
+// a new message: whose it is or where, and its text
+export struct OverlayNote {
+    title: string,
+    text: string,
+    initials: string,
+    tone: color,
+    picture: image,
+    pictured: bool,
+    // a server's icon, not a person's picture
+    square: bool,
+}
+
 export component CallOverlay inherits Window {
     in property <[OverlayPerson]> people;
+    // under the call (above it in a bottom corner), the latest nearest to it
+    in property <[OverlayNote]> notes;
     // 1: 100 %
     in property <float> zoom: 1;
     in property <float> strength: 0.6;
@@ -23,8 +37,10 @@ export component CallOverlay inherits Window {
     in property <bool> to-bottom;
     in property <color> talk: #3ddc84;
     // what's in the window needs this much room (the window is sized to it)
-    out property <length> want-w: 240px * root.zoom;
-    out property <length> want-h: max(1px, root.people.length * 34px * root.zoom);
+    out property <length> want-w: (root.notes.length > 0 ? 320px : 240px) * root.zoom;
+    out property <length> want-h: max(1px, root.call-h + root.notes.length * root.note-h);
+    property <length> call-h: root.people.length * 34px * root.zoom;
+    property <length> note-h: 66px * root.zoom;
     title: "Zeux overlay";
     no-frame: true;
     always-on-top: true;
@@ -84,6 +100,64 @@ export component CallOverlay inherits Window {
                 height: self.width;
                 y: (parent.height - self.height) / 2;
                 colorize: #ff6b6b;
+            }
+        }
+    }
+    for n[i] in root.notes: Rectangle {
+        x: root.to-right ? root.width - self.width : 0;
+        y: (root.to-bottom ? root.height - root.call-h - (i + 1) * root.note-h : root.call-h + i * root.note-h) + 2px * root.zoom;
+        width: min(root.width, max(140px * root.zoom, line.preferred-width));
+        height: root.note-h - 4px * root.zoom;
+        border-radius: 12px * root.zoom;
+        // (text to read: never fainter than this)
+        background: #0c0e12.with-alpha(max(0.55, root.strength));
+        line := HorizontalLayout {
+            padding: 8px * root.zoom;
+            padding-right: 12px * root.zoom;
+            spacing: 9px * root.zoom;
+            Rectangle {
+                width: 30px * root.zoom;
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                border-radius: n.square ? 8px * root.zoom : self.width / 2;
+                background: n.tone;
+                clip: true;
+                if !n.pictured: Text {
+                    text: n.initials;
+                    color: white;
+                    font-size: 12px * root.zoom;
+                    font-weight: 700;
+                    width: 100%;
+                    height: 100%;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if n.pictured: Image {
+                    source: n.picture;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: cover;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px * root.zoom;
+                Text {
+                    text: n.title;
+                    max-width: 250px * root.zoom;
+                    color: white;
+                    font-size: 13px * root.zoom;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: n.text;
+                    max-width: 250px * root.zoom;
+                    max-height: 17px * root.zoom;
+                    color: #d5d9e0;
+                    font-size: 12.5px * root.zoom;
+                    overflow: elide;
+                }
             }
         }
     }

@@ -906,6 +906,7 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
         return;
     }
     let mut pops: Vec<crate::notify::Note> = notes.into_iter().filter(|n| n.popup && n.late.is_none()).collect();
+    crate::overlay::notes(ui, &pops);
     // the pop-up and the sound each have their own setting
     if !pops.is_empty() && s.get_notify_sound() {
         let out = s.get_output_device().to_string();
