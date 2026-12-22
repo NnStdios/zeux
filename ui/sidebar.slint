@@ -71,6 +71,12 @@ component VoiceUserRow inherits Rectangle {
     }
 }
 
+component DropLine inherits Rectangle {
+    height: 2px;
+    border-radius: 1px;
+    background: Theme.accent;
+}
+
 component ChannelRow inherits VerticalLayout {
     in property <Channel> ch;
     in property <int> index;
@@ -81,7 +87,20 @@ component ChannelRow inherits VerticalLayout {
     property <bool> is-category: ch.kind == "category";
     property <length> indent: ch.depth * 14px;
     spacing: 1px;
+    // a room being dragged: which half of this row the pointer is over (0: another row)
+    property <length> top: root.absolute-position.y;
+    property <int> half: AppState.room-drag < 0 || AppState.room-drag-y < root.top || AppState.room-drag-y >= root.top + root.height ? 0
+        : AppState.room-drag-y < root.top + root.height / 2 ? 1 : 2;
+    changed half => {
+        if (root.half > 0) {
+            AppState.room-to = root.index;
+            AppState.room-after = root.half == 2;
+        }
+    }
+    property <bool> lands: AppState.room-drag >= 0 && AppState.room-to == root.index && AppState.room-drag != root.index;
 
+    // where it would land
+    if root.lands && !AppState.room-after: DropLine { }
     if is-category: Rectangle {
         height: 30px;
         border-radius: Theme.r-sm;
@@ -119,6 +138,7 @@ component ChannelRow inherits VerticalLayout {
     }
     if !is-category: Rectangle {
         height: 32px;
+        opacity: AppState.room-drag == root.index ? 0.35 : 1;
         border-radius: Theme.r-sm + 1px;
         background: root.selected ? Theme.hover-strong : (rta.has-hover ? Theme.hover : transparent);
         border-width: root.cursor ? 1px : 0px;
@@ -189,9 +209,15 @@ component ChannelRow inherits VerticalLayout {
                 background: Theme.text;
             }
         }
+        property <length> press-y;
+        property <bool> dragged;
         rta := TouchArea {
-            mouse-cursor: pointer;
+            mouse-cursor: AppState.room-drag >= 0 ? MouseCursor.grabbing : MouseCursor.pointer;
             clicked => {
+                if (parent.dragged) {
+                    parent.dragged = false;
+                    return;
+                }
                 AppState.side-cursor = root.index;
                 if (ch.kind == "voice") {
                     AppState.join-voice(root.index);
@@ -207,6 +233,26 @@ component ChannelRow inherits VerticalLayout {
                 if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
                     AppState.open-ctx-menu("channel", root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    parent.press-y = self.mouse-y;
+                    parent.dragged = false;
+                }
+                if (AppState.room-drag >= 0 && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
+                    AppState.room-drag = -1;
+                    if (e.kind == PointerEventKind.up && AppState.room-to >= 0) {
+                        AppState.room-drop(root.index, AppState.room-to, AppState.room-after);
+                    }
+                }
+            }
+            moved => {
+                if (self.pressed && AppState.rooms-move && (parent.dragged || abs(self.mouse-y - parent.press-y) > 8px)) {
+                    if (!parent.dragged) {
+                        parent.dragged = true;
+                        AppState.room-to = -1;
+                        AppState.room-drag = root.index;
+                    }
+                    AppState.room-drag-y = self.absolute-position.y + self.mouse-y;
+                }
             }
         }
     }
@@ -214,6 +260,7 @@ component ChannelRow inherits VerticalLayout {
         u: u;
         indent: 30px + root.indent;
     }
+    if root.lands && AppState.room-after: DropLine { }
 }
 
 // a room of the space you aren't in: dimmed, a click says what it is and offers to join it

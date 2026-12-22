@@ -1248,7 +1248,7 @@ fn profile_changed(app: &mut App, ui: &AppWindow) {
     app.dm = None;
     app.last_server.clear();
     app.last_channel.clear();
-    if let Some(p) = with_net(|n| build(n, app.profiles.first(), &app.x.order.rooms)) {
+    if let Some(p) = with_net(|n| build(n, app.profiles.first(), &app.x.order)) {
         app.profiles[0] = p;
     }
     apply_profile(app, ui);
@@ -2133,14 +2133,16 @@ fn room_order<'a>(si: &core::ServerInfo, chosen: Option<&'a String>) -> &'a str 
     chosen.map_or(if si.bridged { "activity" } else { "space" }, |s| s.as_str())
 }
 
-/// The server with its rooms in this order, each category's among themselves.
-fn in_order(si: &core::ServerInfo, how: &str) -> core::ServerInfo {
+/// The server with its rooms in this order, each category's among themselves (`own`: the ids
+/// as you dragged them; a room that isn't there yet goes after those that are).
+fn in_order(si: &core::ServerInfo, how: &str, own: &[String]) -> core::ServerInfo {
     let mut si = si.clone();
     let opens = si.channels.get(si.default_channel).map(|c| c.id.clone());
     for rooms in si.channels.split_mut(|c| c.kind == core::ChannelKind::Category) {
         match how {
             "activity" => rooms.sort_by_key(|c| std::cmp::Reverse(c.ts_ms)),
             "name" => rooms.sort_by_cached_key(|c| c.name.to_lowercase()),
+            "own" => rooms.sort_by_cached_key(|c| own.iter().position(|id| *id == c.id).unwrap_or(usize::MAX)),
             _ => {}
         }
     }
@@ -2476,8 +2478,62 @@ pub fn set_order(app: &mut App, ui: &AppWindow, ws: usize, server: usize, how: &
     rebuild(app, ui);
 }
 
+/// The open server's rooms can be dragged into an order of your own.
+pub fn rooms_move(app: &App) -> bool {
+    app.ws > 0 && takes_rooms(app, app.ws, app.server)
+}
+
+/// The room `from` dragged to `to`'s place (before it, or `after` it), both by their place in
+/// the server. It stays in its category: that is the space's to say.
+pub fn move_room(app: &mut App, ui: &AppWindow, from: usize, to: usize, after: bool) {
+    let (p, ws, sv) = (app.p, app.ws, app.server);
+    if !rooms_move(app) {
+        return;
+    }
+    let rooms = &mut app.profiles[p].workspaces[ws].servers[sv].channels;
+    let cats: Vec<bool> = rooms.iter().map(|c| c.kind == "category").collect();
+    let Some(at) = moved_to(&cats, from, to, after) else {
+        return toast(ui, "A room stays in its category");
+    };
+    if at == from {
+        return;
+    }
+    let open = rooms.get(app.channel).map(|c| c.id.clone());
+    let r = rooms.remove(from);
+    rooms.insert(at, r);
+    let ids: Vec<String> = rooms.iter().map(|c| c.id.clone()).collect();
+    // (the open one is told by its place)
+    if from == app.channel {
+        app.channel = at;
+    } else if let Some(i) = open.and_then(|id| ids.iter().position(|x| *x == id)).filter(|_| is_real(app)) {
+        app.channel = i;
+    } else if from < app.channel && at >= app.channel {
+        app.channel -= 1;
+    } else if from > app.channel && at <= app.channel {
+        app.channel += 1;
+    }
+    let Some(id) = matrix_server(app, ws, sv) else { return crate::refresh_channels(app, ui) };
+    app.x.order.own.insert(id.clone(), ids);
+    app.x.order.rooms.insert(id, "own".into());
+    crate::rail::save(&app.x.order);
+    rebuild(app, ui);
+}
+
+/// Where a row lands when it's dragged from `from` to before or after `to`: its place once it's
+/// taken out. None: in another category (`cats`: which rows are categories).
+fn moved_to(cats: &[bool], from: usize, to: usize, after: bool) -> Option<usize> {
+    if from >= cats.len() || to >= cats.len() || cats[from] {
+        return None;
+    }
+    // before a category's name is after the last room of the one above it, and after its name
+    // before its first
+    let gap = to + usize::from(after);
+    let of = |gap: usize| cats[..gap].iter().filter(|c| **c).count();
+    (of(gap) == of(from)).then_some(if gap > from { gap - 1 } else { gap })
+}
+
 /// What the real profile shows, from what the accounts reported.
-fn build(n: &mut Net, old: Option<&ProfileData>, orders: &std::collections::BTreeMap<String, String>) -> ProfileData {
+fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) -> ProfileData {
     let mut p = empty_profile();
     let old_server = |id: &str| old.and_then(|o| o.workspaces.iter().flat_map(|w| w.servers.iter()).find(|s| s.server.id.as_str() == id));
     let mut dm_keys = Vec::new();
@@ -2493,7 +2549,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &std::collections::BTre
         };
         for si in n.servers.get(&acc.id).into_iter().flatten() {
             let id = format!("{}{SEP}{}", acc.id, si.id);
-            let si = &in_order(si, room_order(si, orders.get(&id)));
+            let si = &in_order(si, room_order(si, orders.rooms.get(&id)), orders.own.get(&id).map_or(&[], |v| v));
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
             for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {
@@ -2671,7 +2727,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         .flatten();
     let here_dm = if showing { app.dm.and_then(|d| with_net(|n| n.dm_keys.get(d).cloned()).flatten()) } else { None };
 
-    let new = with_net(|n| build(n, if real { Some(&app.profiles[0]) } else { None }, &app.x.order.rooms)).expect("net");
+    let new = with_net(|n| build(n, if real { Some(&app.profiles[0]) } else { None }, &app.x.order)).expect("net");
     let start = new.start;
     if !real {
         app.profiles.insert(0, new);
@@ -5726,14 +5782,33 @@ mod tests {
         let cat = core::ChannelInfo { id: "cat".into(), kind: core::ChannelKind::Category, ..Default::default() };
         let mut si = core::ServerInfo { channels: vec![ch("b", 1), ch("C", 3), ch("a", 2), cat, ch("z", 1), ch("y", 9)], ..Default::default() };
         let ids = |s: core::ServerInfo| s.channels.iter().map(|c| c.id.clone()).collect::<Vec<_>>().join(" ");
-        assert_eq!(ids(in_order(&si, "space")), "b C a cat z y");
-        assert_eq!(ids(in_order(&si, "name")), "a b C cat y z");
-        let latest = in_order(&si, "activity");
+        assert_eq!(ids(in_order(&si, "space", &[])), "b C a cat z y");
+        assert_eq!(ids(in_order(&si, "name", &[])), "a b C cat y z");
+        // dragged: one that came since goes last
+        let own = ["y", "z", "a", "b"].map(String::from);
+        assert_eq!(ids(in_order(&si, "own", &own)), "a b C cat y z");
+        let latest = in_order(&si, "activity", &[]);
         // the room to open first is still the same one
         assert_eq!((latest.default_channel, ids(latest)), (2, "C a b cat y z".into()));
         assert_eq!(room_order(&si, None), "space");
         si.bridged = true;
         assert_eq!((room_order(&si, None), room_order(&si, Some(&"name".to_string()))), ("activity", "name"));
+    }
+
+    #[test]
+    fn dragged_rooms() {
+        // a, b, category, c, d
+        let cats = [false, false, true, false, false];
+        assert_eq!(moved_to(&cats, 0, 1, true), Some(1));
+        assert_eq!(moved_to(&cats, 1, 0, false), Some(0));
+        assert_eq!(moved_to(&cats, 3, 4, true), Some(4));
+        assert_eq!(moved_to(&cats, 4, 3, false), Some(3));
+        // where it is already
+        assert_eq!((moved_to(&cats, 0, 1, false), moved_to(&cats, 0, 0, true)), (Some(0), Some(0)));
+        // the category's name: above it ends the rooms before, under it start its own
+        assert_eq!((moved_to(&cats, 0, 2, false), moved_to(&cats, 4, 2, true)), (Some(1), Some(3)));
+        // never into another category, and a category stays
+        assert_eq!((moved_to(&cats, 0, 3, false), moved_to(&cats, 3, 1, true), moved_to(&cats, 2, 0, false)), (None, None, None));
     }
 
     #[test]

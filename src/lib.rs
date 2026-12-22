@@ -422,6 +422,7 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
     s.set_active_channel(if home { -1 } else { app.visible.iter().position(|&r| r == app.channel).map(|x| x as i32).unwrap_or(-1) });
     s.set_server_offline(sd.offline.clone().into());
     s.set_server_connecting(sd.connecting);
+    s.set_rooms_move(backend::rooms_move(app));
     backend::show_joinable(app, ui);
 }
 
@@ -2350,6 +2351,14 @@ fn wire_callbacks(win: &AppWindow) {
             let Some(p) = notify::line_at(i, j) else { return };
             notify::pick(Some(p));
             menus::open(app, ui, "notice", 0, x, y);
+        })
+    });
+    s.on_room_drop(|from, to, after| {
+        with_app(|app, ui| {
+            let at = |vi: i32| app.visible.get(vi.max(0) as usize).copied();
+            if let (Some(from), Some(to)) = (at(from), at(to)) {
+                backend::move_room(app, ui, from, to, after);
+            }
         })
     });
     s.on_toggle_category(|vi| {

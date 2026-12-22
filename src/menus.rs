@@ -717,7 +717,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 // the order of its rooms (a Matrix space's)
                 if let Some(now) = at.and_then(|(ws, sv)| backend::order_of(app, ws, sv)) {
                     items.push(divider());
-                    for (how, label) in [("space", "Rooms as the space has them"), ("activity", "Rooms by latest message"), ("name", "Rooms by name")] {
+                    for (how, label) in [("space", "Rooms as the space has them"), ("activity", "Rooms by latest message"), ("name", "Rooms by name"), ("own", "My order (drag the rooms)")] {
                         items.push(MenuItem { checked: now == how, ..item(&format!("rooms:{how}"), label) });
                     }
                 }

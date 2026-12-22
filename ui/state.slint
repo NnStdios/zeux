@@ -972,6 +972,14 @@ export global AppState {
     // dragging rail row `rail-drag` (-1: nothing); `rail-drag-at`: the row under the pointer
     // and how far down it (3.5: halfway down row 3)
     in-out property <int> rail-drag: -1;
+    // dragging the sidebar's room `room-drag` (-1: none) with the pointer at `room-drag-y` in
+    // the window: it lands by the row `room-to`, above or under it
+    in property <bool> rooms-move;
+    in-out property <int> room-drag: -1;
+    in-out property <length> room-drag-y;
+    in-out property <int> room-to: -1;
+    in-out property <bool> room-after;
+    callback room-drop(from: int, to: int, after: bool);
     in-out property <float> rail-drag-at;
     callback rail-drop(int, float);
     // a small dialog asking for one line of text (a folder's name), or only yes or no

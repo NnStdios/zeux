@@ -13,9 +13,12 @@ pub struct Order {
     #[serde(default, rename = "item")]
     pub items: Vec<Item>,
     /// How a server's rooms are ordered, by the server: "space" (as the space has them),
-    /// "activity" or "name". One not here: its own way (a bridge's by activity).
+    /// "activity", "name" or "own". One not here: its own way (a bridge's by activity).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rooms: BTreeMap<String, String>,
+    /// The order you dragged a server's rooms into (their ids), by the server.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub own: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
