@@ -2896,6 +2896,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));
     s.on_player_mouse(|x, y, w| player::mouse(x, y, &w));
     s.on_player_resized(|w, h| player::set_area(w, h));
+    s.on_player_in_view(player::in_view);
     s.on_pick_mpv_config(|| player::pick_config_dir(&ui()));
     s.on_copy_link(|i| with_app(|app, ui| backend::copy_link(app, ui, i.max(0) as usize)));
     s.on_login_server_of(|u| backend::server_of_user(&u).into());

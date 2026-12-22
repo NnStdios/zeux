@@ -2717,8 +2717,12 @@ export component InlinePlayer inherits Rectangle {
     }
     init => {
         AppState.player-resized(self.width / 1phx, self.height / 1phx);
+        AppState.player-in-view();
         keys.focus();
     }
+    // (scrolled away, this is gone, and nothing answers a new frame)
+    property <image> frame: AppState.player-frame;
+    changed frame => { AppState.player-in-view(); }
     changed width => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
     changed height => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
     // a click on it takes the keyboard (the chat's island, pressed in, leaves it here); Esc

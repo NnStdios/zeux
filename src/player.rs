@@ -14,7 +14,7 @@
 
 use crate::{AppState, AppWindow};
 use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -375,6 +375,9 @@ fn post(shared: &Arc<Shared>) {
             let canvas = s.frame_canvas.load(Ordering::Acquire);
             st.set_player_canvas(canvas);
             st.set_player_has_frame(!canvas);
+            if !canvas && st.get_player_inline() && !st.get_player_fullscreen() && !st.get_player_paused() {
+                unseen_frame();
+            }
         }
         let (status, dirty) = {
             let Ok(mut g) = s.status.lock() else { return };
@@ -822,6 +825,36 @@ pub fn pick_config_dir(ui: &AppWindow) {
     crate::features::save_soon(ui);
 }
 
+thread_local! {
+    /// Frames of the video in the chat since it was last known to be on screen; `None`: it was
+    /// scrolled away and paused for it.
+    static UNSEEN: Cell<Option<u32>> = const { Cell::new(Some(0)) };
+}
+
+/// A frame came for a video playing in the chat. Nobody took the last ones: its message was
+/// scrolled away, so it pauses.
+fn unseen_frame() {
+    match UNSEEN.get() {
+        Some(n) if n < 20 => UNSEEN.set(Some(n + 1)),
+        Some(_) => {
+            with_player(|a, h, _| {
+                h.set(a, "pause", "yes");
+            });
+            UNSEEN.set(None);
+        }
+        None => {}
+    }
+}
+
+/// The video in the chat is on screen: it goes on if it was paused for being scrolled away.
+pub fn in_view() {
+    if UNSEEN.replace(Some(0)).is_none() {
+        with_player(|a, h, _| {
+            h.set(a, "pause", "no");
+        });
+    }
+}
+
 /// A chat opened (`key`: which): a video playing in another one's timeline stops with it.
 pub fn chat_changed(ui: &AppWindow, key: &str) {
     thread_local! {
@@ -983,6 +1016,7 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     let big = st.get_player_start_big();
     st.set_player_start_big(false);
     st.set_media_fetching("".into());
+    UNSEEN.set(Some(0));
     if big {
         h.cmd(a, &["set", "pause", "yes"]);
     }

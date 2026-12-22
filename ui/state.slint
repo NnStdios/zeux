@@ -1601,6 +1601,9 @@ export global AppState {
     // shows this cursor now, before the mouse moves (a press changes it without a move)
     callback cursor-now(string);
     callback player-resized(float, float);
+    // a video playing in the chat is on screen (told again with each frame): scrolled away it
+    // pauses, and goes on once it's back
+    callback player-in-view();
 
     // ---- cursor and settings sharing ----
     callback caret-changed();
