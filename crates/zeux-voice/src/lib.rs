@@ -377,9 +377,9 @@ impl Engine {
         self.shared.gains.lock().unwrap().remove(&speaker);
     }
 
-    /// How loud `speaker` is for you from now on: 0 silences them, 1 is as sent, up to 2.
+    /// How loud `speaker` is for you from now on: 0 silences them, 1 is as sent, up to 4.
     pub fn set_gain(&self, speaker: u32, gain: f32) {
-        let g = gain.clamp(0.0, 2.0);
+        let g = gain.clamp(0.0, 4.0);
         let mut gains = self.shared.gains.lock().unwrap();
         if (g - 1.0).abs() < f32::EPSILON {
             gains.remove(&speaker);

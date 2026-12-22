@@ -9,6 +9,7 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Person {
+    /// As the slider says it, 0 to 2 (`gain` is what it does to the sound).
     pub volume: f32,
     pub muted: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -81,8 +82,23 @@ pub fn unlink(all: &mut Vec<Linked>, a: &Account) {
     all.retain(|l| l.accounts.len() > 1);
 }
 
+/// How much a volume turns the sound up or down. Loudness isn't heard evenly: half the signal
+/// is far from half as loud, so the slider goes by its cube below 100 %, and by its square
+/// above (four times the signal at 200 %).
+pub fn gain(volume: f32) -> f32 {
+    if volume <= 1.0 { volume.max(0.0).powi(3) } else { volume * volume }
+}
+
+/// The volume that sounds as `gain` does.
+fn volume_of(gain: f32) -> f32 {
+    if gain <= 1.0 { gain.max(0.0).cbrt() } else { gain.sqrt() }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct File {
+    /// What the volumes mean: 1, as `gain` has it; 0 (before Dec 22, 2026), the gain itself.
+    #[serde(default)]
+    scale: u8,
     #[serde(default)]
     people: BTreeMap<String, Person>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -98,7 +114,7 @@ fn path() -> Option<PathBuf> {
 
 /// The file's text for these people (only those with something set, by name).
 pub fn to_text(people: &HashMap<String, Person>, linked: &[Linked]) -> String {
-    let f = File { people: people.iter().filter(|(_, p)| !p.is_default()).map(|(n, p)| (n.clone(), p.clone())).collect(), linked: linked.to_vec() };
+    let f = File { scale: 1, people: people.iter().filter(|(_, p)| !p.is_default()).map(|(n, p)| (n.clone(), p.clone())).collect(), linked: linked.to_vec() };
     toml::to_string(&f).unwrap_or_default()
 }
 
@@ -110,6 +126,10 @@ pub fn from_text(text: &str) -> Result<People, toml::de::Error> {
         .into_iter()
         .map(|(n, mut p)| {
             p.volume = if p.volume.is_finite() { p.volume.clamp(0.0, 2.0) } else { 1.0 };
+            if f.scale == 0 {
+                // they sound the same as before
+                p.volume = volume_of(p.volume);
+            }
             (n, p)
         })
         .collect();
@@ -131,10 +151,10 @@ pub fn load() -> People {
 
 pub fn save(people: &HashMap<String, Person>, linked: &[Linked]) {
     let Some(p) = path() else { return };
-    let text = to_text(people, linked);
-    if text.trim().is_empty() && !p.exists() {
+    if people.values().all(Person::is_default) && linked.is_empty() && !p.exists() {
         return;
     }
+    let text = to_text(people, linked);
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -161,7 +181,7 @@ mod tests {
         assert_eq!(back["ana"], m["ana"]);
         assert_eq!(back["luka \"the\" one"], m["luka \"the\" one"]);
         // out of range, and missing fields
-        let back = from_text("[people.x]\nvolume = 9\n[people.y]\nnote = \"hi\"\n").unwrap().0;
+        let back = from_text("scale = 1\n[people.x]\nvolume = 9\n[people.y]\nnote = \"hi\"\n").unwrap().0;
         assert_eq!(back["x"].volume, 2.0);
         assert_eq!(back["y"], Person { volume: 1.0, muted: false, note: "hi".into() });
         assert_eq!(from_text("").unwrap(), People::default());
@@ -186,5 +206,18 @@ mod tests {
         assert_eq!((linked_with(&all, &mx).len(), linked_with(&all, &mu).len()), (0, 2));
         unlink(&mut all, &mu);
         assert!(all.is_empty());
+    }
+
+    #[test]
+    fn volumes_from_before_sound_the_same() {
+        let old = from_text("[people.x]\nvolume = 0.2\n[people.y]\nvolume = 1.5\n[people.z]\nvolume = 0.0\n").unwrap().0;
+        assert!((old["x"].volume - 0.585).abs() < 0.001);
+        for (n, g) in [("x", 0.2), ("y", 1.5), ("z", 0.0)] {
+            assert!((gain(old[n].volume) - g).abs() < 0.001);
+        }
+        // and only once
+        let again = from_text(&to_text(&old, &[])).unwrap().0;
+        assert_eq!(again["x"], old["x"]);
+        assert_eq!((gain(1.0), gain(2.0)), (1.0, 4.0));
     }
 }

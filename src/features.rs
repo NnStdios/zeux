@@ -1420,7 +1420,7 @@ fn load_people() -> crate::people::People {
 
 /// What voice plays each person at (it reads these as their audio comes in).
 fn tell_voice(people: &HashMap<String, PersonPrefs>) {
-    zeux_core::set_person_volumes(people.iter().map(|(n, p)| (n.clone(), if p.muted { 0.0 } else { p.volume })).collect());
+    zeux_core::set_person_volumes(people.iter().map(|(n, p)| (n.clone(), if p.muted { 0.0 } else { crate::people::gain(p.volume) })).collect());
 }
 
 /// Changes what's set for the open profile's person, on all of their linked accounts, and keeps it.

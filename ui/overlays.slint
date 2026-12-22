@@ -558,6 +558,19 @@ export component AddAccountModal inherits Glass {
     }
 }
 
+// The slider of a person's voice volume (0–200 %, AppState.user's), drawn to the marked ones
+// when it's near.
+component VolumeSlider inherits FSlider {
+    pure function near(v: float, s: float) -> float { return abs(v - s) < 0.025 ? s : v; }
+    controlled: true;
+    marks: [0.05, 0.125, 0.25, 0.375, 0.45, 0.5];
+    value: AppState.user.volume / 2;
+    enabled: !AppState.user.muted;
+    changed(v) => {
+        AppState.set-user-volume(near(near(near(near(near(near(round(v * 200) / 100, 0.1), 0.25), 0.5), 0.75), 0.9), 1));
+    }
+}
+
 // One of someone's linked accounts on their profile (Connections).
 component ConnectionRow inherits Rectangle {
     in property <UserConnection> c;
@@ -808,13 +821,9 @@ export component UserProfileCard inherits Glass {
                                 active-tint: Theme.danger;
                                 clicked => { AppState.toggle-user-mute(); }
                             }
-                            FSlider {
+                            VolumeSlider {
                                 horizontal-stretch: 1;
                                 y: (parent.height - self.height) / 2;
-                                // 0..200 %
-                                value: root.u.volume / 2;
-                                enabled: !root.u.muted;
-                                changed(v) => { AppState.set-user-volume(v * 2); }
                             }
                         }
                     }
@@ -983,12 +992,9 @@ component PersonVolume inherits VerticalLayout {
             active-tint: Theme.danger;
             clicked => { AppState.toggle-user-mute(); }
         }
-        FSlider {
+        VolumeSlider {
             horizontal-stretch: 1;
             y: (parent.height - self.height) / 2;
-            value: AppState.user.volume / 2;
-            enabled: !AppState.user.muted;
-            changed(v) => { AppState.set-user-volume(v * 2); }
         }
     }
 }
