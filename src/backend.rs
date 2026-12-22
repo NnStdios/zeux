@@ -3006,8 +3006,9 @@ pub fn dm_room(app: &App, i: usize) -> Option<String> {
 }
 
 thread_local! {
-    /// The channel on screen when its Mumble server went offline (server, channel): it's
-    /// opened again when the server is back, if its page is still what's shown.
+    /// The channel on screen when its Mumble server went offline, or when it was gone from its
+    /// server (server, channel): it's opened again when it's back, if the server's page is
+    /// still what's shown.
     static LEFT_AT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
 }
 
@@ -3116,10 +3117,16 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
                 } else if home {
                     s.set_channel_name(sd.server.name.clone());
                 }
-                let gone = sd.channels.is_empty() && !s.get_server_home();
+                // the open channel isn't there: its Mumble server went offline (the server's page
+                // says so), or it was deleted or left. Never the next one in its place: what is
+                // being typed would go there
+                let offline = sd.channels.is_empty();
+                let gone = !home && (offline || (here_channel.is_some() && here.is_none()));
+                if gone && !offline {
+                    toast(ui, &format!("{} is gone from {}", s.get_channel_name(), sd.server.name));
+                }
                 refresh_servers(app, ui);
                 refresh_channels(app, ui);
-                // a Mumble server that went offline under an open channel: its page says so
                 let server = app.profiles[0].workspaces[ws].servers[sv].server.id.to_string();
                 if gone {
                     open_server_home(app, ui);
