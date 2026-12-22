@@ -345,7 +345,17 @@ fn step_to(list: &[usize], at: Option<usize>, dir: i32, place: impl Fn(usize) ->
 
 #[cfg(test)]
 mod step_tests {
-    use super::step_to;
+    use super::{platform_filter, step_to};
+
+    #[test]
+    fn an_at_names_a_platform() {
+        let p = [("matrix", "Matrix".to_string()), ("mumble", "Mumble".to_string()), ("discord", "Discord".to_string())];
+        let f = |q: &str| platform_filter(q, &p);
+        assert_eq!(f("@matrix gen eral"), (vec!["matrix".to_string()], "gen eral".to_string()));
+        assert_eq!(f("dice @m").0, ["matrix", "mumble"]);
+        assert_eq!(f("@ana"), (vec![], "@ana".to_string()));
+        assert_eq!(f("@"), (vec![], "@".to_string()));
+    }
 
     #[test]
     fn minutes() {
@@ -1369,12 +1379,29 @@ fn tick_voice(app: &mut App) {
 }
 
 // ------------------------------------------------------------------ switcher
+/// The `@matrix` or `@discord` in what's searched for: whether a platform (its id) is let
+/// through, and the rest of the search. An `@` with no platform of that name is text.
+fn platform_filter(q: &str, platforms: &[(&str, String)]) -> (Vec<String>, String) {
+    let (mut only, mut rest) = (Vec::new(), Vec::new());
+    for w in q.split_whitespace() {
+        let of: Vec<String> = match w.strip_prefix('@').filter(|n| !n.is_empty()) {
+            Some(n) => platforms.iter().filter(|(id, name)| id.starts_with(n) || name.to_lowercase().starts_with(n)).map(|p| p.0.to_string()).collect(),
+            None => vec![],
+        };
+        if of.is_empty() { rest.push(w) } else { only.extend(of) }
+    }
+    (only, rest.join(" "))
+}
+
 fn switcher_query(app: &mut App, ui: &AppWindow, q: &str) {
     let q = q.to_lowercase();
+    let platforms: Vec<(&str, String)> = app.prof().workspaces.iter().skip(1).map(|w| (w.kind, backend::caps(w.kind).name)).collect();
+    let (only, q) = platform_filter(&q, &platforms);
+    let wanted = |kind: &str| only.is_empty() || only.iter().any(|o| o == kind);
     // how well it matches decides the order (fold::rank); unread only breaks near-ties
     let mut items: Vec<(i32, SwitcherItem, Target)> = Vec::new();
     let p = app.prof();
-    for (wi, w) in p.workspaces.iter().enumerate().skip(1) {
+    for (wi, w) in p.workspaces.iter().enumerate().skip(1).filter(|(_, w)| wanted(w.kind)) {
         for (si, sd) in w.servers.iter().enumerate() {
             for (ci, ch) in sd.channels.iter().enumerate() {
                 if ch.kind == "category" {
@@ -1403,7 +1430,7 @@ fn switcher_query(app: &mut App, ui: &AppWindow, q: &str) {
             }
         }
     }
-    for (di, d) in p.dms.iter().enumerate() {
+    for (di, d) in p.dms.iter().enumerate().filter(|(_, d)| wanted(&d.item.protocol)) {
         let Some(m) = fold::rank(&d.item.name, &q) else {
             continue;
         };

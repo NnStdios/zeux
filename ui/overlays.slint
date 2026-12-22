@@ -45,7 +45,7 @@ export component SwitcherBody inherits VerticalLayout {
         }
         field := SearchField {
             height: root.field-h;
-            placeholder: "Where to? Rooms, channels, people, servers, settings…";
+            placeholder: "Where to? Rooms, channels, people; @matrix: only there";
             text <=> root.query;
             edited(t) => { AppState.switcher-query(t); }
             accepted => { AppState.switcher-pick(AppState.switcher-index); }
