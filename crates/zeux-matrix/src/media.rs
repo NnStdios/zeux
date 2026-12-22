@@ -300,6 +300,18 @@ fn source(c: &Content) -> Option<MediaSource> {
     })
 }
 
+fn side_of(w: Option<UInt>, h: Option<UInt>) -> u32 {
+    let n = |x: Option<UInt>| x.map_or(0, |x| u64::from(x).min(1 << 20) as u32);
+    n(w).max(n(h))
+}
+
+/// Whether a scaled picture (its longer side, 0: unknown) would show soft where one `want` px
+/// large fits, when the original is `whole` px (0: unknown).
+fn too_small(got: u32, whole: u32, want: u32) -> bool {
+    let need = if whole == 0 { want } else { want.min(whole) };
+    got > 0 && got * 10 < need * 9
+}
+
 /// Ways to get a picture of the attachment, the first to try first.
 fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestParameters> {
     let file = |s: MediaSource| MediaRequestParameters { source: s, format: MediaFormat::File };
@@ -325,15 +337,22 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
             if whole_first {
                 v.push(file(i.source.clone()));
             }
-            if let Some(t) = inf.and_then(|x| x.thumbnail_source.clone()) {
-                v.push(file(t));
-            }
+            // (a small thumbnail comes last: it's only for when nothing better can be had)
+            let whole = side_of(inf.and_then(|x| x.width), inf.and_then(|x| x.height));
+            let small = |i: &matrix_sdk::ruma::events::room::ThumbnailInfo| too_small(side_of(i.width, i.height), whole, max_side);
+            let (last, thumb) = match inf.and_then(|x| x.thumbnail_source.clone().map(|t| (t, x.thumbnail_info.as_deref().is_some_and(small)))) {
+                Some((t, true)) => (Some(t), None),
+                Some((t, false)) => (None, Some(t)),
+                None => (None, None),
+            };
+            v.extend(thumb.map(file));
             if matches!(i.source, MediaSource::Plain(_)) {
                 v.push(scaled(i.source.clone()));
             }
             if !whole_first {
                 v.push(file(i.source.clone()));
             }
+            v.extend(last.map(file));
             v
         }
         Content::Msg(MessageType::Video(vd)) => vd.info.as_deref().and_then(|x| x.thumbnail_source.clone()).map(|t| vec![file(t)]).unwrap_or_default(),
@@ -349,8 +368,26 @@ fn picture_requests(c: &Content, full: bool, max_side: u32) -> Vec<MediaRequestP
 pub async fn picture<F: FnMut(Option<Picture>, Option<zm::Animation>, bool) + Send + 'static>(client: &Client, c: &Content, max_side: u32, full: bool, mut send: F) -> Result<bool, String> {
     let mut last = String::new();
     let side = if full { 4096 } else { max_side };
-    for req in picture_requests(c, full, side) {
-        match client.media().get_media_content(&req, !full).await {
+    let whole = match c {
+        Content::Msg(MessageType::Image(i)) => i.info.as_deref().map_or(0, |x| side_of(x.width, x.height)),
+        _ => 0,
+    };
+    let ways = picture_requests(c, full, side);
+    // a server's scaled picture that came too small: used when nothing after it can be had
+    let mut soft = None;
+    let n = ways.len();
+    let got = |req: MediaRequestParameters| async move { (matches!(req.format, MediaFormat::Thumbnail(_)), client.media().get_media_content(&req, !full).await) };
+    for (at, req) in ways.into_iter().map(Some).chain([None]).enumerate() {
+        let (scaled, r) = match req {
+            Some(req) => got(req).await,
+            None => match soft.take() {
+                Some(b) => (false, Ok(b)),
+                None => break,
+            },
+        };
+        match r {
+            // (servers scale to a few sizes of their own, often 800x600 at most)
+            Ok(bytes) if scaled && at + 1 < n && zm::dimensions(&bytes).is_some_and(|(w, h)| too_small(w.max(h), whole, side)) => soft = Some(bytes),
             Ok(bytes) => {
                 let r = tokio::task::spawn_blocking(move || {
                     let r = zm::in_steps(&bytes, side, full, &mut send);
@@ -600,6 +637,17 @@ pub async fn link_preview(client: &Client, url: &str) -> Result<Option<zeux_core
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_thumbnails_are_passed_over() {
+        // 800 of 4000 px where 1100 fit; enough when the picture itself is no larger
+        assert!(too_small(800, 4000, 1100));
+        assert!(!too_small(800, 820, 1100));
+        assert!(!too_small(1000, 4000, 1100));
+        // sizes not known
+        assert!(!too_small(0, 4000, 1100));
+        assert!(too_small(320, 0, 1100));
+    }
 
     #[test]
     fn voice_messages_are_read() {

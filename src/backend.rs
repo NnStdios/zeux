@@ -1187,7 +1187,8 @@ fn fit(kind: MediaKind, w: u32, h: u32) -> (f32, f32) {
     // up to 560 wide, and wider the wider its shape past 2:1 (a 4:1 banner 1120, at most
     // 1400), so a wide strip uses the room beside it instead of being a thin line
     let (max_w, max_h) = if kind == MediaKind::Sticker { (180.0, 180.0) } else { ((280.0 * w / h).clamp(560.0, 1400.0), 440.0) };
-    let s = (max_w / w).min(max_h / h).min(if kind == MediaKind::Sticker { 1.0 } else { 2.0 });
+    // (a picture never larger than it is; a small video may be, its controls need the room)
+    let s = (max_w / w).min(max_h / h).min(if kind == MediaKind::Video { 2.0 } else { 1.0 });
     // in its own shape (the box crops to fill): a tiny one at least 48 px along its longer
     // side, never a short side stretched to 48, which zoomed into a wide strip
     let s = s.max(48.0 / w.max(h)).min((max_w / w).min(max_h / h));
@@ -7580,8 +7581,9 @@ mod tests {
         // up to 2:1, as before
         assert!(near(fit(MediaKind::Image, 1920, 1080), (560.0, 315.0)));
         assert!(near(fit(MediaKind::Image, 1000, 800), (550.0, 440.0)));
-        // small ones: up to twice their size; a tiny one 48 px along its longer side
-        assert!(near(fit(MediaKind::Image, 100, 50), (200.0, 100.0)));
+        // small ones: as they are; a tiny one 48 px along its longer side
+        assert!(near(fit(MediaKind::Image, 100, 50), (100.0, 50.0)));
+        assert!(near(fit(MediaKind::Video, 100, 50), (200.0, 100.0)));
         assert!(near(fit(MediaKind::Image, 16, 8), (48.0, 24.0)));
     }
     #[test]
