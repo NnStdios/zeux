@@ -5,9 +5,9 @@
 //! - Capture runs at the device's rate, is mixed down to mono, resampled to 48 kHz, cleaned
 //!   by RNNoise when noise suppression is on, gated by push-to-talk or by voice detection,
 //!   and encoded as 20 ms Opus frames.
-//! - Each speaker gets an Opus decoder and a short buffer (about 40 ms before it starts, so
-//!   late packets don't click); lost frames are concealed by Opus. The output callback mixes
-//!   whatever the buffers hold.
+//! - Each speaker gets an Opus decoder and a short buffer, as long as their packets need
+//!   (`jitter.rs`); lost frames are concealed by Opus. The output callback mixes whatever the
+//!   buffers hold.
 //!
 //! Devices: WASAPI on Windows; elsewhere PulseAudio's simple API, loaded at run time, which
 //! PipeWire also serves (pipewire-pulse).
@@ -22,12 +22,14 @@ mod calls;
 mod clip;
 mod deep;
 mod denoise;
+mod jitter;
 mod ogg;
 mod opus;
 use agc::Agc;
 pub use calls::serve_calls;
 use denoise::Denoiser;
 pub use denoise::Noise;
+use jitter::Jitter;
 pub use opus::{HIGHEST, LOWEST};
 pub use clip::{CLIP_BITRATE, Clip, Playing, Recorder, bars};
 pub use opus::{Decoder, Encoder};
@@ -176,15 +178,18 @@ impl Resampler {
     }
 }
 
-struct Speaker {
+/// Someone's packets on their way to samples at the output device's rate.
+struct Incoming {
     dec: Decoder,
     rs: Resampler,
-    /// Samples at the output device's rate.
-    buf: VecDeque<f32>,
-    /// Waiting to have enough before playing.
-    primed: bool,
     next_seq: Option<u64>,
-    heard: Instant,
+}
+
+/// What of theirs is to be played.
+struct Speaker {
+    sound: Jitter,
+    /// When sound last came out.
+    heard: Option<Instant>,
 }
 
 struct Shared {
@@ -196,8 +201,10 @@ struct Shared {
     level: AtomicU32,
     out_rate: AtomicU32,
     settings: Mutex<Settings>,
+    /// (apart from `speakers`: the speakers' callback never waits for something to be decoded)
+    incoming: Mutex<HashMap<u32, Incoming>>,
     speakers: Mutex<HashMap<u32, Speaker>>,
-    /// How loud each speaker is for you (missing: 1), applied as their audio comes in.
+    /// How loud each speaker is for you (missing: 1), as it's played.
     gains: Mutex<HashMap<u32, f32>>,
     stop: AtomicBool,
 }
@@ -246,6 +253,7 @@ impl Engine {
             level: AtomicU32::new(0),
             out_rate: AtomicU32::new(RATE),
             settings: Mutex::new(settings),
+            incoming: Mutex::new(HashMap::new()),
             speakers: Mutex::new(HashMap::new()),
             gains: Mutex::new(HashMap::new()),
             stop: AtomicBool::new(false),
@@ -259,7 +267,18 @@ impl Engine {
                 .spawn(move || {
                     if clip::fake() {
                         shared.out_rate.store(RATE, Ordering::Relaxed);
-                        clip::babble(tx, ready_tx, &shared.stop)
+                        // (what's heard is played too, to nobody: who talks is told from it)
+                        std::thread::scope(|s| {
+                            s.spawn(|| {
+                                let (began, mut ms) = (Instant::now(), 0);
+                                while !shared.stop.load(Ordering::Relaxed) {
+                                    mix(&shared, &mut [0.0; 480]);
+                                    ms += 10;
+                                    std::thread::sleep((began + Duration::from_millis(ms)).saturating_duration_since(Instant::now()));
+                                }
+                            });
+                            clip::babble(tx, ready_tx, &shared.stop)
+                        })
                     } else {
                         devices::run(shared, tx, ready_tx)
                     }
@@ -294,7 +313,7 @@ impl Engine {
     pub fn set_deafened(&self, on: bool) {
         self.shared.deafened.store(on, Ordering::Relaxed);
         if on {
-            self.shared.speakers.lock().unwrap().values_mut().for_each(|s| s.buf.clear());
+            self.shared.speakers.lock().unwrap().values_mut().for_each(|s| s.sound.clear());
         }
     }
     pub fn set_ptt(&self, down: bool) {
@@ -316,12 +335,11 @@ impl Engine {
             return;
         }
         let out_rate = self.shared.out_rate.load(Ordering::Relaxed);
-        let gain = self.shared.gains.lock().unwrap().get(&speaker).copied().unwrap_or(1.0);
-        let mut sp = self.shared.speakers.lock().unwrap();
-        let s = match sp.entry(speaker) {
+        let mut inc = self.shared.incoming.lock().unwrap();
+        let s = match inc.entry(speaker) {
             std::collections::hash_map::Entry::Occupied(o) => o.into_mut(),
             std::collections::hash_map::Entry::Vacant(v) => match Decoder::new() {
-                Ok(dec) => v.insert(Speaker { dec, rs: Resampler::new(RATE, out_rate), buf: VecDeque::new(), primed: false, next_seq: None, heard: Instant::now() }),
+                Ok(dec) => v.insert(Incoming { dec, rs: Resampler::new(RATE, out_rate), next_seq: None }),
                 Err(_) => return,
             },
         };
@@ -340,31 +358,21 @@ impl Engine {
             let _ = s.dec.decode(opus, &mut pcm);
         }
         let n = (pcm.len() / 480).max(1) as u64;
-        s.next_seq = Some(seq + n);
+        s.next_seq = (!last).then_some(seq + n);
         let mut out = Vec::with_capacity(pcm.len() * out_rate as usize / RATE as usize + 2);
         s.rs.run(&pcm, &mut out);
-        s.buf.extend(out.into_iter().map(|x| x * gain));
-        // no more than 300 ms behind
-        let cap = out_rate as usize * 3 / 10;
-        while s.buf.len() > cap {
-            s.buf.pop_front();
-        }
-        if last || s.buf.len() >= out_rate as usize / 25 {
-            s.primed = true;
-        }
-        if last {
-            s.next_seq = None;
-        }
-        s.heard = Instant::now();
+        let mut sp = self.shared.speakers.lock().unwrap();
+        sp.entry(speaker).or_insert_with(|| Speaker { sound: Jitter::new(out_rate), heard: None }).sound.push(&out, last);
     }
 
-    /// The speakers heard in the last 250 ms.
+    /// Those whose sound is playing (a gap between two packets isn't the end of it).
     pub fn speaking(&self) -> Vec<u32> {
         let sp = self.shared.speakers.lock().unwrap();
-        sp.iter().filter(|(_, s)| s.heard.elapsed() < Duration::from_millis(250)).map(|(k, _)| *k).collect()
+        sp.iter().filter(|(_, s)| s.heard.is_some_and(|t| t.elapsed() < Duration::from_millis(150))).map(|(k, _)| *k).collect()
     }
 
     pub fn forget(&self, speaker: u32) {
+        self.shared.incoming.lock().unwrap().remove(&speaker);
         self.shared.speakers.lock().unwrap().remove(&speaker);
         self.shared.gains.lock().unwrap().remove(&speaker);
     }
@@ -397,26 +405,21 @@ fn mix(shared: &Shared, out: &mut [f32]) {
     if shared.deafened.load(Ordering::Relaxed) {
         return;
     }
+    let gains = shared.gains.lock().unwrap().clone();
     let mut sp = shared.speakers.lock().unwrap();
-    for s in sp.values_mut() {
-        if !s.primed {
-            continue;
-        }
-        for x in out.iter_mut() {
-            match s.buf.pop_front() {
-                Some(v) => *x += v,
-                None => {
-                    // ran dry: wait for a buffer again
-                    s.primed = false;
-                    break;
-                }
-            }
+    for (n, s) in sp.iter_mut() {
+        s.sound.mix(out, gains.get(n).copied().unwrap_or(1.0));
+        if s.sound.playing() {
+            s.heard = Some(Instant::now());
         }
     }
-    for x in out.iter_mut() {
-        // soft limit so two loud people don't clip hard
-        *x = x.tanh();
-    }
+    out.iter_mut().for_each(|x| *x = limit(*x));
+}
+
+/// So two loud people don't clip hard: as it is up to 0.8, bent in under 1 from there.
+fn limit(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.8 { x } else { (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh()).copysign(x) }
 }
 
 /// The capture thread: device rate → 48 kHz → denoise → gate → Opus.
@@ -924,6 +927,13 @@ mod tests {
             assert!(s[0].abs() < 0.01 && s[s.len() - 1].abs() < 0.01);
         }
         assert_ne!(cue_samples(Cue::Mute, 48_000), cue_samples(Cue::Unmute, 48_000));
+    }
+
+    #[test]
+    fn only_the_loudest_is_bent() {
+        assert_eq!((limit(0.8), limit(-0.3)), (0.8, -0.3));
+        assert!(limit(4.0) <= 1.0 && limit(-4.0) >= -1.0 && limit(0.9) > 0.85);
+        assert!((0..400).all(|i| limit(i as f32 / 100.0) <= limit((i + 1) as f32 / 100.0)));
     }
 
     #[test]
