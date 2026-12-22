@@ -1,0 +1,45 @@
+# Stoat for Zeux. Copy this file, icon.svg and the built program (zeux-stoat, zeux-stoat.exe) to
+# plugins/stoat/ in Zeux's folder.
+protocol = "stoat"
+name = "Stoat"
+version = "0.1.0"
+wire = 1
+program = "zeux-stoat"
+color = "#e08a4f"
+icon = "icon.svg"
+chat_hint = "name#1234, or an invite link"
+
+[capabilities]
+reactions = true
+replies = true
+edits = true
+redactions = true
+resend = true
+pins = true
+pinning = true
+search = true
+uploads = "Any"
+mentions_only = true
+start_chat = true
+channel_order = true
+profile = true
+
+[[login]]
+id = "password"
+name = "Password"
+note = "Zeux isn't made or checked by Stoat. The password goes only to the server and isn't kept: Zeux keeps the session it gives, which you can end in Stoat's settings."
+fields = [
+    { id = "server", label = "Server", value = "stoat.chat" },
+    { id = "email", label = "Email", placeholder = "ana@example.org" },
+    { id = "password", label = "Password", secret = true },
+    { id = "code", label = "Two-factor or recovery code, if you use them", optional = true },
+]
+
+[[login]]
+id = "token"
+name = "Session token"
+note = "From a browser you're signed in with (the X-Session-Token its requests carry). It is that browser's session: signing out there signs out Zeux too."
+fields = [
+    { id = "server", label = "Server", value = "stoat.chat" },
+    { id = "token", label = "Session token", secret = true },
+]

@@ -11062,6 +11062,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "zeux-stoat"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "reqwest",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "toml",
+ "zeux-plugin",
+]
+
+[[package]]
 name = "zeux-voice"
 version = "0.1.0"
 dependencies = [
