@@ -2173,7 +2173,13 @@ export component ChatPanel inherits Rectangle {
     }
     property <int> tick: AppState.scroll-tick;
     changed tick => {
-        if (AppState.restore-from-bottom > 0) {
+        if (AppState.viewing-old) {
+            // older messages round one that was asked for: the jump to it says where, these
+            // ticks would pull the list back down
+            root.pinned = false;
+            root.anchored = false;
+            AppState.restore-from-bottom = 0;
+        } else if (AppState.restore-from-bottom > 0) {
             // a chat left scrolled up: back where it was, held there while its rows get
             // measured (the anchor's timer lets go)
             root.pinned = false;
@@ -2198,8 +2204,9 @@ export component ChatPanel inherits Rectangle {
     // isn't interrupted
     property <int> follow: AppState.follow-tick;
     changed follow => {
-        // (held in place: by where it is held, the rows round it may not be measured yet)
-        if ((root.anchored ? root.from-bottom : list.content-height - list.visible-height + list.content-y) <= 240px) {
+        // (held in place: by where it is held, the rows round it may not be measured yet;
+        // the ones after older messages aren't new, they come in under them)
+        if (!AppState.viewing-old && (root.anchored ? root.from-bottom : list.content-height - list.visible-height + list.content-y) <= 240px) {
             list.content-y = min(0px, list.visible-height - list.content-height);
             root.pinned = true;
         }
@@ -2428,6 +2435,10 @@ export component ChatPanel inherits Rectangle {
     property <length> from-bottom;
     property <bool> anchored;
     function want-older() {
+        // (on the way to a message the view passes places it doesn't stay at)
+        if (root.reveal-dir != 0) {
+            return;
+        }
         if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -max(600px, 2 * list.visible-height)) {
             AppState.load-older();
         }
@@ -2477,13 +2488,19 @@ export component ChatPanel inherits Rectangle {
             input.focus();
         }
     }
-    // go to a message Rust picked (a pinned one), most likely above what is on screen
+    // go to a message Rust picked (a pinned one), most likely above what is on screen (else
+    // the way there turns round at the top); it comes to the middle, with what's round it
     property <int> jtick: AppState.jump-tick;
     changed jtick => {
         timeline.focus();
+        root.reveal-middle = true;
+        root.reveal-turned = false;
         AppState.cursor-msg = AppState.messages.length;
         AppState.flash-msg = AppState.jump-msg;
         root.select-msg(AppState.jump-msg);
+        // (the first and the last one: there at once)
+        root.reveal-middle = root.reveal-dir != 0;
+        root.reveal-turned = root.reveal-dir == 0;
     }
     property <int> etick: AppState.edit-tick;
     changed etick => {
@@ -2512,18 +2529,41 @@ export component ChatPanel inherits Rectangle {
     }
     // the timeline is scrolling toward the selected message (-1 up, 1 down, 0 no)
     property <int> reveal-dir;
+    // it goes to the middle of the view, not just into it; it has turned round at an end
+    property <bool> reveal-middle;
+    property <bool> reveal-turned: true;
+    // now to the middle: a moment after it came into view, its place and size are known then
+    property <bool> centering;
+    center-timer := Timer {
+        interval: 40ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.centering = true;
+        }
+    }
     // `g` typed in the timeline (for gg), Ctrl+W typed
     property <bool> tl-g;
     property <bool> tl-w;
 
     function scroll-to-msg(y: length, h: length) {
         let top = -list.content-y;
-        if (y < top) {
+        if (root.centering) {
+            root.centering = false;
+            list.content-y = min(0px, max(list.visible-height - list.content-height, (list.visible-height - h) / 2 - y));
+        } else if (y < top) {
             list.content-y = -y;
         } else if (y + h > top + list.visible-height) {
             list.content-y = max(list.visible-height - list.content-height, -(y + h - list.visible-height));
         }
+        if (root.reveal-middle) {
+            root.reveal-middle = false;
+            center-timer.start();
+            center-timer.restart();
+        }
+        root.reveal-turned = true;
         root.reveal-dir = 0;
+        root.want-older();
     }
     // Jump to present: the list to its newest message, and held at the bottom there while the
     // rows on the way get measured (setting content-y alone left it short of the bottom, where
@@ -2564,7 +2604,13 @@ export component ChatPanel inherits Rectangle {
             let y = list.content-y - root.reveal-dir * 90px;
             list.content-y = max(lowest, min(0px, y));
             if (list.content-y == lowest || list.content-y == 0px) {
-                root.reveal-dir = 0;
+                if (root.reveal-turned) {
+                    root.reveal-dir = 0;
+                    root.reveal-middle = false;
+                } else {
+                    root.reveal-turned = true;
+                    root.reveal-dir = -root.reveal-dir;
+                }
             }
         }
     }
@@ -3049,7 +3095,7 @@ export component ChatPanel inherits Rectangle {
                             m: m;
                             index: i;
                             selected: i == AppState.cursor-msg && AppState.pane == "timeline";
-                            sought: i == AppState.cursor-msg && root.reveal-dir != 0;
+                            sought: i == AppState.cursor-msg && (root.reveal-dir != 0 || root.centering);
                             reveal(y, h) => { root.scroll-to-msg(row.y + y, h); }
                             wheel(d) => { return root.wheel(d); }
                             picked => {
