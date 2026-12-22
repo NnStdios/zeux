@@ -321,6 +321,8 @@ struct Player {
     /// made bigger from the chat ("expand"): the mode it had then; leaving fullscreen, or the
     /// whole window, goes back into the chat
     back: Option<i32>,
+    /// the spectrum is drawn (`visualise`): the audio track it is made from
+    wave: Option<String>,
 }
 
 /// What `start_with` was asked to play.
@@ -439,6 +441,7 @@ fn post(shared: &Arc<Shared>) {
         if dirty & D_LOADED != 0 {
             st.set_player_loading(!status.loaded);
             if status.loaded {
+                visualise(&ui);
                 // a volume picked while it was loading, before mpv had audio to apply it to
                 let (v, m) = (st.get_player_volume(), st.get_player_mute());
                 with_player(|a, h, _| {
@@ -1040,6 +1043,7 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_tachytome(tachytome);
     st.set_player_has_frame(false);
     st.set_player_canvas(false);
+    st.set_player_wave(false);
     st.set_player_frame(Image::default());
     st.set_player_pos(0.0);
     st.set_player_dur(0.0);
@@ -1052,8 +1056,55 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     st.set_player_cached(0.0);
     st.set_player_audio_only(audio || sound);
     st.set_show_player(true);
-    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false, back: None }));
+    PLAYER.with(|p| *p.borrow_mut() = Some(Player { h, shared, threads, src, retried: false, back: None, wave: None }));
     true
+}
+
+/// mpv's own spectrum of the sound, in the accent colour: in the big player, for a sound
+/// without a cover, drawn see-through like the rest of its window (not with Animations off).
+/// Made only while it shows: a file card in the chat has none.
+fn visualise(ui: &AppWindow) {
+    /// this mpv can't (its ffmpeg lacks the filter)
+    static CANT: AtomicBool = AtomicBool::new(false);
+    let st = ui.global::<AppState>();
+    let theme = ui.global::<crate::Theme>();
+    let Some(a) = api() else { return };
+    let on = PLAYER.with(|p| {
+        let mut p = p.borrow_mut();
+        let Some(p) = p.as_mut() else { return false };
+        let want = st.get_player_audio_only() && !st.get_player_inline() && !st.get_player_loading() && theme.get_animations() && !CANT.load(Ordering::Relaxed);
+        let aid = p.h.get(a, "aid");
+        if want && p.wave.is_none() && aid.parse::<u32>().is_ok() && p.h.get(a, "current-tracks/video/id").is_empty() {
+            let (w, h) = unpack(p.shared.area.load(Ordering::Acquire));
+            p.h.set(a, "lavfi-complex", &spectrum(&aid, w, h, theme.get_accent()));
+            p.wave = Some(aid);
+            // no sound after it was asked for: without it then
+            let shared = p.shared.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+                let mute = PLAYER.with(|p| p.borrow().as_ref().is_some_and(|p| Arc::ptr_eq(&p.shared, &shared) && p.wave.is_some() && p.h.get(a, "audio-codec-name").is_empty()));
+                if mute {
+                    log_line("this mpv can't draw the spectrum");
+                    CANT.store(true, Ordering::Relaxed);
+                    visualise(&crate::ui());
+                }
+            });
+        } else if !want {
+            if let Some(aid) = p.wave.take() {
+                p.h.set(a, "lavfi-complex", "");
+                p.h.set(a, "aid", &aid);
+            }
+        }
+        p.wave.is_some()
+    });
+    st.set_player_wave(on);
+}
+
+/// The filters that split the sound: to the speakers, and into a spectrum half the view's size.
+fn spectrum(aid: &str, w: u32, h: u32, c: slint::Color) -> String {
+    let (w, h) = ((w / 2).clamp(160, 960) & !1, (h / 2).clamp(90, 540) & !1);
+    // (half of it for each side of the stereo sound: they add up)
+    let half = [c.red(), c.green(), c.blue()].map(|v| format!("{:.2}", f32::from(v) / 510.0)).join("|");
+    format!("[aid{aid}]asplit[ao][a];[a]showcqt=s={w}x{h}:fps=30:bar_h={h}:sono_h=0:axis_h=0:axis=0:count=2:bar_v=9:cscheme={half}|{half},format=yuv420p[vo]")
 }
 
 /// The mode the player had when it was made bigger from the chat (`Player::back`).
@@ -1263,6 +1314,14 @@ fn with_player(f: impl FnOnce(&'static Api, H, &Arc<Shared>)) {
 /// back: fullscreen, then the whole window, then into the chat if it can play there, else closed),
 /// "close".
 pub fn command(ui: &AppWindow, what: &str, v: f32) {
+    act(ui, what, v);
+    // (made bigger, or back in the chat)
+    if ui.global::<AppState>().get_player_audio_only() {
+        visualise(ui);
+    }
+}
+
+fn act(ui: &AppWindow, what: &str, v: f32) {
     let st = ui.global::<AppState>();
     match what {
         "close" => {

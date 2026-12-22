@@ -2381,11 +2381,11 @@ export component PlayerView inherits Rectangle {
             source: AppState.player-frame;
             visible: AppState.player-has-frame;
         }
-        // a sound without a cover: a quiet glow of the accent behind a wave (something that
-        // follows the sound itself is on the TODO list)
+        // a sound without a cover: a quiet glow of the accent, behind the sound's spectrum
+        // (src/player.rs, visualise) or a still wave
         if AppState.player-audio-only && !AppState.player-has-frame: Rectangle {
             background: @radial-gradient(circle, Theme.accent.with-alpha(0.16) 0%, #00000000 70%);
-            Image {
+            if !AppState.player-wave: Image {
                 source: Icons.sound-wave;
                 width: 88px;
                 height: 88px;

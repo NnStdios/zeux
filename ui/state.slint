@@ -1542,6 +1542,8 @@ export global AppState {
     in-out property <bool> player-has-frame;
     // a sound's frame: mpv's messages and menus only, see-through, over Zeux's own view
     in-out property <bool> player-canvas;
+    // a sound's spectrum is in that picture
+    in-out property <bool> player-wave;
     in-out property <string> player-title;
     // the message whose attachment plays (-1: a file of one's own), and its id
     in-out property <int> player-message: -1;
