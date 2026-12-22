@@ -541,6 +541,25 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - **More files with a preview** (nn): models and the like. Which kinds first is to be asked (STL, OBJ, glTF; PDF, text).
 - **Mumble without being connected** (nn): what exactly is to be asked: a server's kept chat can be read without a connection already.
 
+### Round 27 (nn, Dec 22)
+- ~~**A chat came back "way less scrolled"**~~: done. A platform sends only the newest page of a chat that's opened again, and the place wasn't on it. The list on screen stays now, and older pages are asked for until the message at its top is in it (`behind` in src/backend.rs; Discord 4 pages at most).
+- ~~**Memory**~~: Matrix's process kept over 500 MB it had freed (measured: 789 → 255 MB once given back). Every process now gives it back (`crates/zeux-core/src/memory.rs`, Linux with glibc), and the Matrix store's caches are smaller. In Zeux's own it was pictures: only those on screen and the newest four of a chat are loaded, and 96 MB of them kept (was 256).
+- ~~**Profile pictures turned into letters**~~: done. One that is moving and large was kept once per account, and when the store was full those on screen went too, and one that failed to load was never tried again. Now one copy for all accounts, frames go before stills, and a failed one is tried again after 10 s, 1, 5 and 30 min.
+- ~~**A muted server still showed in the inbox and had its mark**~~: done; muting also takes what's already there out of the inbox.
+- ~~**Reactions made a message wider than the chat**~~: done, they wrap. So did a long word, a long link and a long name: words and links break onto the next line, names are cut.
+- ~~**A room's settings cut its title off**~~: done, it wraps.
+- ~~**Pictures get better as they load**~~: done for Matrix: the server's or the sender's small one shows at once, the sharp one takes its place, then the frames of one that moves. (Small files are loaded whole at once.)
+- ~~**The big player for voice messages**~~: back (it had been hidden with voice messages).
+- ~~**The drawn cursor in every one-line field**~~: done: one field (`LineInput` in ui/components.slint) for the login, searches, numbers, colours and codes.
+- ~~**Space brought up mpv's own controls**~~: done: with Zeux's controls on, mpv's (also uosc and ModernZ) are told to stay hidden; Del brings them back.
+- ~~**Esc typed `hlsearch` into the message box and sent it**~~ (vim): done. A mapping's `<Cmd>…<CR>` worked in insert mode only; in normal mode its letters were typed as keys and its Enter sent the message.
+- ~~**Always ask where to save**~~: done: Settings → Media → Ask where to save, off by default. Off, pictures go to Pictures/Zeux and the rest to Downloads (it used to ask for attachments and not for pictures). The viewer's Save saves the original file of any picture now.
+- ~~**A search found nothing in a chat of who joined and left, nor by date outside Matrix**~~: done. What the server itself says can be found (on Stoat its history is read for it, as its search looks only at what people wrote). Where a platform's search isn't used (Discord, IRC), dates work, older messages are loaded and looked through, and the panel says how far back it got.
+- **Mumble without being connected** (nn): seeing who is in the calls matters, the old chat hardly. Without a connection a server tells only how many are on it (its UDP ping); who is where needs a connection, which others see. To decide with nn.
+- **More files with a preview** (nn): low priority, as many as possible without a cost to who doesn't use them; perhaps as a plugin.
+- **Local copies encrypted** (nn): fine if there's no downside; must not get in the way of a mobile port.
+- **Fluxer**: next, a step of its own.
+
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
 - ~~**Turning an account off in Settings doesn't stick**~~: done in round 11, tried with a Mumble account (off, reopened Settings, restarted: still off; on again connects), not with Matrix. The switch now moves at once (`account_power` sets `off` and rebuilds; the account confirms or puts it back). Matrix probably went unheard: after a failed sync the account slept inside its loop for up to a minute, so the switch and every other command waited; that wait is now a timer beside the other branches. A Matrix account whose saved session can't be opened can now be switched off (kept) and on (tries again). A Mumble account with no servers can't be off, and says so. It was: switching a matrix.org account off showed the toast but the switch flipped back on, also after reopening Settings. To try: a matrix.org account off, restart, still off.
