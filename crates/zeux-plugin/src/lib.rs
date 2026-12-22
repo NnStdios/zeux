@@ -42,6 +42,9 @@
 //!   in Zeux's folder. Never print a password or a token.
 //! - A panic ends the plugin; Zeux starts it again, restores its accounts, and opens the room
 //!   on screen again.
+//! - One that hangs is started again too: Zeux asks every 10 s whether it's there (`serve`
+//!   answers), and after 30 s without an answer, or with a task that kept its thread all that
+//!   time, it ends it. Long work goes to `tokio::task::spawn_blocking`.
 //! - Calls: say `voice` in the manifest, give channels the kind [`ChannelKind::Voice`], and on
 //!   `AccountCommand::Join` and then `Voice` open one with [`Ctx::call`] ([`voice`] shows it). It
 //!   carries Opus; Zeux has the microphone, and all the user sets about it.
@@ -50,7 +53,7 @@
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, mpsc};
@@ -105,6 +108,25 @@ impl Audio for Wire {
     }
 }
 
+/// Whether a task holds on to its thread (a lock never let go, a loop without end): the
+/// accounts on it, and those that wait for them, are dead though the program runs.
+struct Workers(Instant, Vec<(u64, Duration)>);
+
+impl Workers {
+    fn now() -> Self {
+        let m = tokio::runtime::Handle::current().metrics();
+        Workers(Instant::now(), (0..m.num_workers()).map(|i| (m.worker_park_unpark_count(i), m.worker_total_busy_duration(i))).collect())
+    }
+
+    /// Whether one has been at a single task since this was last asked. An even count is a
+    /// thread at work, and between tasks the time it has worked goes up. (Questions that waited
+    /// and come all at once say nothing about it.)
+    fn stuck(&mut self) -> bool {
+        let before = std::mem::replace(self, Self::now());
+        self.0 - before.0 > Duration::from_millis(100) && self.1.iter().zip(&before.1).any(|(now, then)| now == then && now.0 % 2 == 0)
+    }
+}
+
 /// Runs the plugin: call it from `main`. It ends the program when Zeux closes its stdin.
 pub fn serve(connector: impl Connector) -> ! {
     if std::io::stdin().is_terminal() {
@@ -143,6 +165,10 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
     let sound = Arc::new(Wire { out: say_tx, calls: Mutex::default() });
     set_audio(sound.clone());
     let mut lines = input.lines();
+    let mut workers = Workers::now();
+    let mut stuck_before = false;
+    send(&FromPlugin::Alive { ping: 0, stuck: false }, &mut out).await?;
+    out.flush().await?;
     loop {
         tokio::select! {
             // a call's packets don't wait for anything else
@@ -175,6 +201,15 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
                         if let Some(tx) = accounts.get(&account) {
                             let _ = tx.send(cmd);
                         }
+                    }
+                    Ok(ToPlugin::Ping(ping)) => {
+                        let stuck = workers.stuck();
+                        if stuck && !stuck_before {
+                            eprintln!("a task has kept its thread since Zeux last asked: if it goes on, Zeux starts this again");
+                        }
+                        stuck_before = stuck;
+                        send(&FromPlugin::Alive { ping, stuck }, &mut out).await?;
+                        out.flush().await?;
                     }
                     Ok(ToPlugin::Voice { account, call, hear }) => sound.heard(account, call, hear),
                     // (not the line itself: it can have a password in it)
@@ -265,6 +300,38 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_task_that_keeps_its_thread_is_stuck() {
+        // (the test itself isn't on one of the workers)
+        let rest = || tokio::time::sleep(Duration::from_millis(150));
+        rest().await;
+        let mut w = Workers::now();
+        rest().await;
+        assert!(!w.stuck(), "nothing to do");
+        // at work all the time, but on one thing after the other
+        let busy = tokio::spawn(async {
+            loop {
+                std::thread::sleep(Duration::from_micros(100));
+                tokio::task::yield_now().await;
+            }
+        });
+        rest().await;
+        w.stuck();
+        rest().await;
+        assert!(!w.stuck(), "busy");
+        busy.abort();
+        let held = tokio::spawn(async { std::thread::sleep(Duration::from_millis(700)) });
+        rest().await;
+        w.stuck();
+        rest().await;
+        assert!(w.stuck(), "held");
+        held.await.unwrap();
+        rest().await;
+        w.stuck();
+        rest().await;
+        assert!(!w.stuck(), "let go");
+    }
+
     #[tokio::test]
     async fn serves_accounts_and_ends_with_its_input() {
         let (mut zeux, stdin) = tokio::io::duplex(4096);
@@ -275,13 +342,14 @@ mod tests {
         let cmd = |a: &str, cmd| ToPlugin::Command { account: a.into(), cmd };
         let say = |t: &str| AccountCommand::Send { room: "r".into(), text: t.into(), reply_to: None };
         let mut tell = String::from("not json\n\n");
-        for m in [start("p/a"), start("p/b"), cmd("p/a", say("one")), cmd("p/a", AccountCommand::Logout)] {
+        for m in [start("p/a"), start("p/b"), ToPlugin::Ping(7), cmd("p/a", say("one")), cmd("p/a", AccountCommand::Logout)] {
             tell += &(wire::encode(&m).unwrap() + "\n");
         }
         zeux.write_all(tell.as_bytes()).await.unwrap();
         let mut got = Vec::new();
         loop {
             match wire::decode::<FromPlugin>(&from.next_line().await.unwrap().unwrap()).unwrap() {
+                FromPlugin::Alive { ping, stuck } => got.push(format!("alive {ping} {stuck}")),
                 FromPlugin::Event(Event::Notice { account, text }) => got.push(format!("{account} {text}")),
                 FromPlugin::Ended { account } => {
                     got.push(format!("{account} ended"));
@@ -290,7 +358,7 @@ mod tests {
                 m => panic!("{m:?}"),
             }
         }
-        assert_eq!(got, ["p/a one", "p/a bye", "p/a ended"]);
+        assert_eq!(got, ["alive 0 false", "alive 7 false", "p/a one", "p/a bye", "p/a ended"]);
         // the other account is still there, and ends by itself when Zeux does
         assert!(!SAID_GOODBYE.load(Ordering::SeqCst));
         drop(zeux);

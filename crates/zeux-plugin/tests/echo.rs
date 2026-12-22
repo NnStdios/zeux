@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zeux_core::process::ProcessConnector;
-use zeux_core::{AccountCommand, Command, Event, Hub, Status, manifest};
+use zeux_core::{AccountCommand, Command, Event, Hub, ProgramState, Status, manifest};
 
 /// Cargo builds the examples for the tests, beside them.
 fn built() -> PathBuf {
@@ -82,6 +82,46 @@ fn a_plugin_from_its_folder_to_a_chat() {
     h.send(Command::Account { account: account.clone(), cmd: AccountCommand::Logout });
     wait(&mut h, |e| matches!(e, Event::AccountGone(a) if a == account).then_some(()));
     assert!(zeux_core::saved_accounts(&data, "echo").is_empty());
+    drop(h);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// Frozen from outside, as one that waits for something that never comes: Zeux notices, and what
+/// you wrote to it meanwhile is said once it's back.
+#[cfg(unix)]
+#[test]
+fn a_frozen_plugin_is_started_again() {
+    let data = std::env::temp_dir().join(format!("zeux-frozen-test-{}", std::process::id()));
+    let dir = manifest::plugins_dir(&data).join("echo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("plugin.toml"), include_str!("../examples/echo/plugin.toml")).unwrap();
+    let program = dir.join("zeux-echo");
+    std::fs::copy(built(), &program).unwrap();
+    let account = zeux_core::accounts_dir(&data).join("echo/a1");
+    std::fs::create_dir_all(&account).unwrap();
+    std::fs::write(account.join("name.txt"), "ana").unwrap();
+
+    let mut plugin = manifest::find(&data).0[0].plugin(&data);
+    plugin.ping = Duration::from_millis(300);
+    let mut h = Zeux(Hub::start(Some(data.clone()), vec![Box::new(ProcessConnector::new(plugin))], vec![], || {}), VecDeque::new());
+    let room = wait(&mut h, |e| match e {
+        Event::Servers { servers, .. } => Some(servers[0].channels[0].id.clone()),
+        _ => None,
+    });
+    let stop = std::process::Command::new("pkill").args(["-STOP", "-f"]).arg(&program).status().unwrap();
+    assert!(stop.success());
+    std::thread::sleep(Duration::from_millis(700));
+    h.send(Command::Account { account: "echo/a1".into(), cmd: AccountCommand::Send { room, text: "hello".into(), reply_to: None } });
+    let why = wait(&mut h, |e| match e {
+        Event::Platform { state: ProgramState::Stopped { why, .. }, .. } => Some(why),
+        _ => None,
+    });
+    assert!(why.contains("no answer"), "{why}");
+    let said = wait(&mut h, |e| match e {
+        Event::Timeline { messages, .. } => Some(messages.iter().map(|m| m.text.clone()).collect::<Vec<_>>()),
+        _ => None,
+    });
+    assert_eq!(said, ["hello", "hello"]);
     drop(h);
     let _ = std::fs::remove_dir_all(&data);
 }

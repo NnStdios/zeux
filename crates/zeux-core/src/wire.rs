@@ -39,6 +39,9 @@ pub enum ToPlugin {
     DiscordWriting(bool),
     /// About a call it started (`FromPlugin::Voice`), by the number it gave it.
     Voice { account: String, call: u32, hear: Hear },
+    /// Are you there? Answered with `FromPlugin::Alive` and its number before the next line is
+    /// read. Only one that has said `Alive` is asked.
+    Ping(u64),
 }
 
 /// What a plugin tells Zeux.
@@ -48,6 +51,10 @@ pub enum FromPlugin {
     /// A call: `Say::Start` opens one, with a number of the plugin's choosing that the account
     /// didn't use before.
     Voice { account: String, call: u32, say: Say },
+    /// It's there: said once at the start, with 0, and then to each `Ping`. One that has said
+    /// it and then stops answering is ended and started again. `stuck`: something in it has
+    /// got nowhere since the last `Ping`, though this much of it still answers.
+    Alive { ping: u64, stuck: bool },
     /// An account's `run` returned (signed out, its login failed): it gets no more commands.
     Ended { account: String },
 }

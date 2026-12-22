@@ -6,8 +6,16 @@
 //! (after 1 s, doubling to a minute while it keeps failing soon after a start) and told to
 //! restore each of them (one that was still signing in fails instead), and `Event::Restarted`
 //! says so. `Event::Platform` says how the program is doing, and [`Connector::restart`] ends
-//! and starts it by hand (one that hangs, or waits to be started again). What was sent while it's down waits for it, but for what only the screen asked
-//! ([`waits`]). Its stderr goes to a log file, kept from the last start and the one before.
+//! and starts it by hand (or doesn't wait any longer to). What was sent while it's down waits
+//! for it, but for what only the screen asked ([`waits`]).
+//!
+//! One that hangs is started again too: it's asked every [`PING`] whether it's there, and killed
+//! when it hasn't answered [`MISSES`] times in a row, or has said as often that it's stuck. The
+//! waits are counted in questions, not by the clock, so a computer that slept isn't taken for a
+//! plugin that did. What it was sent after a question it never answered it hasn't read (it
+//! answers before it reads on), so that waits for the next start as well.
+//!
+//! Its stderr goes to a log file, kept from the last start and the one before.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -37,10 +45,18 @@ pub struct Plugin {
     pub log: Option<PathBuf>,
     /// The longest wait before it's started again, while it keeps stopping.
     pub patience: Duration,
+    /// How often it's asked whether it's there.
+    pub ping: Duration,
 }
 
 /// `Plugin::patience`, unless there's a reason for another.
 pub const PATIENCE: Duration = Duration::from_secs(60);
+
+/// `Plugin::ping`, but for tests.
+pub const PING: Duration = Duration::from_secs(10);
+
+/// So many questions without an answer, and it hangs.
+const MISSES: u64 = 3;
 
 pub struct ProcessConnector {
     protocol: &'static str,
@@ -187,6 +203,55 @@ enum End {
     Stopped,
     NoAccounts,
     Asked,
+    /// It hangs; how.
+    Hung(String),
+}
+
+/// Whether a run of the plugin still answers.
+#[derive(Default)]
+struct Pulse {
+    /// The last question's number.
+    asked: u64,
+    /// The last one answered; none: it never said it answers, so it isn't asked.
+    answered: Option<u64>,
+    /// Answers in a row that said it's stuck.
+    stuck: u64,
+    /// What it was sent after a question it hasn't answered yet, by that question's number.
+    unread: Vec<(u64, String, AccountCommand)>,
+}
+
+impl Pulse {
+    fn missed(&self) -> u64 {
+        self.answered.map_or(0, |a| self.asked.saturating_sub(a))
+    }
+
+    fn alive(&mut self, ping: u64, stuck: bool) {
+        self.answered = Some(ping);
+        self.stuck = if stuck { self.stuck + 1 } else { 0 };
+        self.unread.retain(|(n, ..)| *n > ping);
+    }
+
+    /// The next question, or how it hangs.
+    fn ask(&mut self, every: Duration) -> Result<Option<u64>, String> {
+        let secs = (every * MISSES as u32).as_secs();
+        if self.missed() >= MISSES {
+            return Err(format!("no answer for {secs} s"));
+        }
+        if self.stuck >= MISSES {
+            return Err(format!("stuck for {secs} s"));
+        }
+        if self.answered.is_none() {
+            return Ok(None);
+        }
+        self.asked += 1;
+        Ok(Some(self.asked))
+    }
+
+    fn sent(&mut self, account: &str, cmd: &AccountCommand) {
+        if self.missed() > 0 && waits(cmd) {
+            self.unread.push((self.asked, account.into(), cmd.clone()));
+        }
+    }
 }
 
 struct Running {
@@ -366,7 +431,11 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
             p.send(&ToPlugin::Command { account, cmd });
         }
         let mut calls = Calls::default();
-        // until it exits, or has no accounts left
+        let mut pulse = Pulse::default();
+        let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + plugin.ping, plugin.ping);
+        // (after a sleep, or a busy moment: one question, not all that were missed)
+        ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // until it exits, hangs, or has no accounts left
         let ended = loop {
             tokio::select! {
                 m = rx.recv() => match m {
@@ -379,6 +448,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                     }
                     Some(Msg::Command { account, cmd }) => {
                         if accounts.contains_key(&account) {
+                            pulse.sent(&account, &cmd);
                             p.send(&ToPlugin::Command { account, cmd });
                         }
                     }
@@ -392,6 +462,11 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                     }
                     Some(Msg::Restart) => break End::Asked,
                     None => break End::NoAccounts,
+                },
+                _ = ping.tick() => match pulse.ask(plugin.ping) {
+                    Ok(Some(n)) => p.send(&ToPlugin::Ping(n)),
+                    Ok(None) => {}
+                    Err(how) => break End::Hung(how),
                 },
                 changed = presence.changed() => {
                     if changed.is_ok() {
@@ -422,6 +497,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                             calls.say(account, call, say, &p, &events);
                         }
                     }
+                    Some(Ok(FromPlugin::Alive { ping, stuck })) => pulse.alive(ping, stuck),
                     Some(Ok(FromPlugin::Ended { account })) => {
                         calls.end(&account);
                         signing_in.remove(&account);
@@ -438,22 +514,33 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
             }
         };
         drop(calls);
-        let status = if let End::Stopped = ended {
-            p.child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string())
-        } else {
-            // closing its stdin tells it to end; a moment, then it's killed
-            drop(p.stdin);
-            if tokio::time::timeout(Duration::from_secs(3), p.child.wait()).await.is_err() {
+        // one that doesn't answer isn't given time to end: it could still wake up and do what
+        // it hasn't read, which the next one is told again
+        let silent = pulse.missed() >= if let End::Asked = ended { 2 } else { MISSES };
+        if silent && !matches!(ended, End::NoAccounts) {
+            let _ = p.child.kill().await;
+            held.extend(pulse.unread.into_iter().map(|(_, account, cmd)| (account, cmd)).filter(|(a, _)| accounts.contains_key(a) && !signing_in.contains(a)));
+        }
+        // closing its stdin tells it to end; a moment, then it's killed
+        drop(p.stdin);
+        let exit = match tokio::time::timeout(Duration::from_secs(3), p.child.wait()).await {
+            Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
+            Err(_) => {
                 let _ = p.child.kill().await;
+                "it closed its output".into()
             }
-            if let End::NoAccounts = ended {
+        };
+        let status = match &ended {
+            End::Stopped => exit,
+            End::Hung(how) => how.clone(),
+            End::Asked => "restarted".into(),
+            End::NoAccounts => {
                 say(ProgramState::Idle);
                 if rx.is_closed() && accounts.is_empty() {
                     return;
                 }
                 continue;
             }
-            "restarted".to_string()
         };
         if p.since.elapsed() > Duration::from_secs(60) {
             wait = Duration::from_secs(1);
@@ -586,6 +673,7 @@ done
             capabilities: Capabilities { reactions: true, voice: true, ..Default::default() },
             log: Some(log.clone()),
             patience: PATIENCE,
+            ping: PING,
         });
         let caps = c.capabilities();
         assert!(caps.reactions && caps.voice);
@@ -646,6 +734,91 @@ done
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Answers until "freeze" or "wedge": then it reads nothing more, or says it's stuck.
+    const HANGS: &str = r#"
+echo '{"v":1,"m":{"Alive":{"ping":0,"stuck":false}}}'
+stuck=false
+while IFS= read -r l; do
+  case "$l" in
+    *'"Ping"'*) n=${l##*:}; n=${n%%\}*}; echo "{\"v\":1,\"m\":{\"Alive\":{\"ping\":$n,\"stuck\":$stuck}}}" ;;
+    *freeze*) exec sleep 60 ;;
+    *wedge*) stuck=true ;;
+    *'"Command"'*) t=${l##*'"text":"'}; echo "{\"v\":1,\"m\":{\"Event\":{\"Notice\":{\"account\":\"t/a\",\"text\":\"did ${t%%\"*}\"}}}}" ;;
+  esac
+done
+"#;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_that_hangs_is_started_again() {
+        let base = std::env::temp_dir().join(format!("zeux-plugin-hangs-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("plugin.sh"), HANGS).unwrap();
+        let ping = Duration::from_millis(200);
+        let c = ProcessConnector::new(Plugin {
+            protocol: "t".into(),
+            program: "sh".into(),
+            args: vec!["plugin.sh".into()],
+            dir: Some(base.clone()),
+            capabilities: Capabilities::default(),
+            log: None,
+            patience: PATIENCE,
+            ping,
+        });
+        let ev = Events::new(|| {});
+        let (tx, rx) = mpsc::unbounded_channel();
+        let _run = tokio::spawn(c.run(Ctx { id: "t/a".into(), dir: base.join("a"), events: ev.clone() }, Start::Restore, rx));
+        let send = |text: &str| tx.send(AccountCommand::Send { room: "r".into(), text: text.into(), reply_to: None }).unwrap();
+        let mut seen = Vec::new();
+
+        // one that answers is left alone
+        send("first");
+        until(&ev, &mut seen, "did first").await;
+        tokio::time::sleep(ping * 8).await;
+        seen.extend(notices(&ev));
+        assert!(!seen.iter().any(|s| s.contains("topped")), "{seen:?}");
+
+        // what it was sent once it was silent is done by the next one, and only once
+        send("freeze");
+        tokio::time::sleep(ping * 5 / 2).await;
+        send("later");
+        until(&ev, &mut seen, "did later").await;
+        assert!(seen.iter().any(|s| s.starts_with("program: Stopped") && s.contains("no answer")), "{seen:?}");
+        assert!(!seen.iter().any(|s| s.contains("did freeze")), "{seen:?}");
+        send("on");
+        until(&ev, &mut seen, "did on").await;
+        assert_eq!(seen.iter().filter(|s| s.contains("did later")).count(), 1, "{seen:?}");
+
+        // half of it hangs: it has read what it was sent, so that isn't sent again
+        seen.clear();
+        send("wedge");
+        send("read");
+        until(&ev, &mut seen, "again: restarted").await;
+        send("back");
+        until(&ev, &mut seen, "did back").await;
+        assert!(seen.iter().any(|s| s.starts_with("program: Stopped") && s.contains("stuck")), "{seen:?}");
+        assert_eq!(seen.iter().filter(|s| s.contains("did read")).count(), 1, "{seen:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_one_that_answered_is_asked() {
+        let mut p = Pulse::default();
+        for _ in 0..10 {
+            assert_eq!(p.ask(PING), Ok(None));
+        }
+        p.alive(0, false);
+        assert_eq!((p.ask(PING), p.ask(PING)), (Ok(Some(1)), Ok(Some(2))));
+        // a late answer to the first: what came after the second may still be unread
+        let cmd = AccountCommand::Logout;
+        p.sent("t/a", &cmd);
+        p.alive(1, false);
+        assert_eq!((p.missed(), p.unread.len()), (1, 1));
+        p.alive(2, false);
+        assert_eq!((p.missed(), p.unread.len()), (0, 0));
+        assert_eq!((p.ask(PING), p.ask(PING), p.ask(PING)), (Ok(Some(3)), Ok(Some(4)), Ok(Some(5))));
+        assert_eq!(p.ask(PING), Err("no answer for 30 s".into()));
+    }
+
     #[tokio::test]
     async fn a_crash_while_signing_in_fails_the_login() {
         let base = std::env::temp_dir().join(format!("zeux-plugin-early-{}", std::process::id()));
@@ -660,6 +833,7 @@ done
             capabilities: Capabilities::default(),
             log: None,
             patience: PATIENCE,
+            ping: PING,
         });
         let ev = Events::new(|| {});
         let (_tx, rx) = mpsc::unbounded_channel();
@@ -684,6 +858,7 @@ done
             capabilities: Capabilities::default(),
             log: None,
             patience: PATIENCE,
+            ping: PING,
         });
         let ev = Events::new(|| {});
         let dir = std::env::temp_dir().join(format!("zeux-plugin-missing-{}", std::process::id()));

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use zeux_core::process::{PATIENCE, Plugin, ProcessConnector};
+use zeux_core::process::{PATIENCE, PING, Plugin, ProcessConnector};
 use zeux_core::voice::{Audio, Hear, Opening, Say, set_audio};
 use zeux_core::{AccountCommand, Capabilities, Command, Event, Hub, PlatformChange, VoiceConfig, accounts_dir};
 
@@ -28,6 +28,7 @@ fn zeux(data: &Path) -> Hub {
         capabilities: Capabilities { voice: true, ..Default::default() },
         log: None,
         patience: PATIENCE,
+        ping: PING,
     };
     Hub::start(Some(data.into()), vec![Box::new(ProcessConnector::new(plugin))], vec![], || {})
 }

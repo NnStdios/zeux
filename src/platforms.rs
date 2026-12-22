@@ -6,7 +6,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use zeux_core::process::{PATIENCE, Plugin, ProcessConnector, log_path};
+use zeux_core::process::{PATIENCE, PING, Plugin, ProcessConnector, log_path};
 use zeux_core::{Connector, accounts_dir};
 
 /// The built-in platforms, `data` being Zeux's folder. `ZEUX_ONE_PROCESS`: all of them in
@@ -22,6 +22,7 @@ pub fn connectors(data: Option<&Path>) -> Vec<Box<dyn Connector>> {
             capabilities: c.capabilities(),
             log: Some(log_path(data, c.protocol())),
             patience,
+            ping: PING,
         }))
     };
     vec![
