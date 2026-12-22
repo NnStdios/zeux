@@ -1161,6 +1161,13 @@ pub fn reactors(who: &str) -> Vec<crate::Reactor> {
     })
 }
 
+/// Someone's colour, the same wherever they show. On Mumble an ID is the connection's, a new
+/// one each time: their name stands for them there.
+fn colour_of(id: &str, name: &str) -> Color {
+    let connection = !id.starts_with('@') && id.contains('/');
+    person_color(if connection { name } else { id })
+}
+
 pub(crate) fn person_color(id: &str) -> Color {
     c(PEOPLE_COLORS[hash(id) % PEOPLE_COLORS.len()])
 }
@@ -2299,7 +2306,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                         name: u.name.clone().into(),
                         avatar: avatar_key(&acc.id, &u.avatar),
                         initials: initials(&u.name),
-                        color: person_color(&u.name),
+                        color: colour_of(&u.id, &u.name),
                         talking: n.talking.get(&acc.id).is_some_and(|(t, me)| if u.is_me { *me } else { t.contains(&u.id) }),
                         muted: u.muted,
                         deafened: u.deafened,
@@ -3122,7 +3129,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             author: m.sender.clone().into(),
             avatar: avatar_key(account, &m.sender_avatar),
             initials: initials(&m.sender),
-            color: person_color(&m.sender_id),
+            color: colour_of(&m.sender_id, &m.sender),
             role_color: Color::from_argb_u8(0, 0, 0, 0),
             time: if m.failed { "not sent".into() } else { core::time::clock(m.ts_ms).into() },
             text: match m.kind {
@@ -4540,7 +4547,7 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
                 name: m.name.clone().into(),
                 avatar: avatar_key(account, &m.avatar),
                 initials: initials(&m.name),
-                color: person_color(&m.id),
+                color: colour_of(&m.id, &m.name),
                 role_color: if m.admin { c(0x56d8f5) } else { Color::from_argb_u8(0, 0, 0, 0) },
                 status: m.presence.clone().into(),
                 // their status message; without one, their address (when the name hides it; a
