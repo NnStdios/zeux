@@ -655,6 +655,25 @@ impl World {
         }
     }
 
+    /// The server refused a text of yours (in `channel`, when it says so): the latest one of
+    /// the last seconds not marked yet. The channel it's in.
+    fn refused(&mut self, channel: Option<u32>, why: &str) -> Option<u32> {
+        let recent = time::now_ms().saturating_sub(15_000);
+        let (ch, i) = self
+            .history
+            .iter()
+            .filter(|(c, _)| channel.is_none_or(|x| x == **c))
+            .filter_map(|(c, h)| h.iter().rposition(|m| m.own && !m.failed && m.ts_ms >= recent).map(|i| (*c, i)))
+            .max_by_key(|(c, i)| self.history[c][*i].ts_ms)?;
+        let m = &mut self.history.get_mut(&ch)?[i];
+        m.failed = true;
+        m.send_error = why.to_string();
+        if let Some(log) = &self.log {
+            let _ = log.refused(ch, &m.text);
+        }
+        Some(ch)
+    }
+
     fn next_id(&mut self) -> String {
         self.seq += 1;
         format!("{}{}", self.prefix, self.seq)
@@ -778,6 +797,9 @@ enum End {
     Stop,
     /// Try again later; the text says why.
     Retry(String),
+    /// Someone removed you, or the server wants something else first: it stays off until you
+    /// connect again.
+    Out(String),
     /// The server showed another certificate than the one kept, this one: only the user can
     /// say whether to trust it.
     Cert(String),
@@ -1220,6 +1242,12 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
                 }
                 return;
             }
+            End::Out(why) => {
+                show_offline(&ctx, &acc, key, Some((&why, false)));
+                let name = acc.lock().unwrap().saved.servers.iter().find(|s| s.key == key).map(|s| if s.name.is_empty() { s.host.clone() } else { s.name.clone() });
+                ctx.notice(format!("{}: {why}", name.unwrap_or_default()));
+                return;
+            }
             End::Retry(why) => {
                 // never got in: say why and stop (opening it again tries again)
                 if !ever_connected {
@@ -1490,6 +1518,10 @@ async fn session(
     let mut ticks = 0u32;
     let mut synced = false;
     let mut dirty = false;
+    // voice is being joined from text only: the server hasn't said yet that you're in
+    let mut joining = false;
+    // it said no, maybe before "voice on" got here
+    let mut kept_out = false;
     let key = conn.key;
     let publish = |w: &World, c: &Conn| {
         set_info(ctx, acc, c.key, Some(w.snapshot(c)));
@@ -1588,7 +1620,8 @@ async fn session(
                 match k {
                     kind::REJECT => {
                         let r = proto::Reject::decode(body.as_slice()).unwrap_or_default();
-                        return End::Retry(proto::reject_reason(&r));
+                        let why = proto::reject_reason(&r);
+                        return if proto::reject_stays(&r) { End::Out(format!("Can't connect: {why}")) } else { End::Retry(why) };
                     }
                     kind::CHANNEL_STATE => {
                         let Ok(c) = proto::ChannelState::decode(body.as_slice()) else { continue };
@@ -1608,6 +1641,7 @@ async fn session(
                     kind::USER_STATE => {
                         let Ok(u) = proto::UserState::decode(body.as_slice()) else { continue };
                         let Some(s) = u.session else { continue };
+                        if u.channel_id.is_some() && Some(s) == w.me { joining = false; }
                         let e = w.users.entry(s).or_default();
                         if let Some(n) = u.name { e.name = n; }
                         if let Some(c) = u.channel_id { e.channel = c; }
@@ -1631,8 +1665,11 @@ async fn session(
                         if let Ok(u) = proto::UserRemove::decode(body.as_slice()) {
                             if let Some(s) = u.session {
                                 if Some(s) == w.me {
-                                    let why = u.reason.filter(|r| !r.is_empty()).map(|r| format!("removed from the server: {r}")).unwrap_or_else(|| "removed from the server".into());
-                                    return End::Retry(why);
+                                    // (coming back by itself would be ignoring whoever did it)
+                                    let by = u.actor.and_then(|a| w.users.get(&a)).map(|a| format!(" by {}", a.name)).unwrap_or_default();
+                                    let what = if u.ban == Some(true) { "You were banned from the server" } else { "You were removed from the server" };
+                                    let why = u.reason.filter(|r| !r.is_empty()).map(|r| format!(": {r}")).unwrap_or_default();
+                                    return End::Out(format!("{what}{by}{why}"));
                                 }
                                 w.users.remove(&s);
                                 if let Some(e) = &rt.engine {
@@ -1729,8 +1766,29 @@ async fn session(
                     }
                     kind::PERMISSION_DENIED => {
                         let p = proto::PermissionDenied::decode(body.as_slice()).unwrap_or_default();
-                        let why = p.reason.filter(|r| !r.is_empty()).unwrap_or_else(|| "permission denied".into());
-                        ctx.notice(format!("Mumble: {why}"));
+                        let channel = p.channel_id.and_then(|c| w.channels.get(&c)).map(|c| c.name.clone()).unwrap_or_default();
+                        let why = proto::denied(&p, &channel);
+                        let kind = p.r#type.unwrap_or(1);
+                        // a text of yours: it's in the chat already, as the server only speaks
+                        // up when it refuses one
+                        let text = kind == 4 || (kind == 1 && p.permission == Some(0x200));
+                        if let Some(ch) = text.then(|| w.refused(p.channel_id, &why)).flatten() {
+                            send_timeline(ctx, key, &w, ch);
+                        }
+                        // not let into the channel you joined voice with: not into voice either,
+                        // where you'd be heard in the channel you're still in
+                        if joining && (kind == 9 || (kind == 1 && matches!(p.permission, Some(0x2 | 0x4)))) {
+                            joining = false;
+                            kept_out = true;
+                            want.on = false;
+                            rt.engine = None;
+                            out.extend(self_state(w.me, want, false));
+                            rt.report(ctx, why);
+                        } else {
+                            ctx.notice(format!("Mumble: {why}"));
+                        }
+                        // the voice card says where you are, not where you wanted to go
+                        dirty = true;
                     }
                     _ => {}
                 }
@@ -1946,12 +2004,15 @@ async fn session(
                     }
                     AccountCommand::Join { channel } => {
                         let Ok(ch) = channel.parse::<u32>() else { continue };
-                        let me = world.lock().unwrap().me;
+                        let (me, from) = { let w = world.lock().unwrap(); (w.me, w.my_channel()) };
+                        joining = !want.on && ch != from;
+                        kept_out = false;
                         let u = proto::UserState { session: me, channel_id: Some(ch), ..Default::default() };
                         if let Err(e) = wr.write_all(&proto::frame(kind::USER_STATE, &u)).await {
                             return End::Retry(format!("send: {e}"));
                         }
                     }
+                    AccountCommand::Voice { on: true } if kept_out => kept_out = false,
                     AccountCommand::Voice { on } => {
                         want.on = on;
                         let me = world.lock().unwrap().me;
@@ -2110,6 +2171,40 @@ mod tests {
         let got: Vec<_> = w.members(9, 4).into_iter().map(|m| (m.id, m.name, m.status)).collect();
         let want = [("9/3", "Bora", "in Games"), ("9/2", "Zoki", "in Games"), ("9/1", "ana", "in Root")];
         assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
+    }
+
+    #[test]
+    fn a_refused_text_says_so() {
+        let mut w = World::default();
+        let mine = |id: &str, ago: u64, text: &str| MessageInfo { id: id.into(), own: true, text: text.into(), ts_ms: time::now_ms() - ago, ..Default::default() };
+        w.push(1, mine("old", 60_000, "from before"));
+        w.push(1, mine("a", 900, "one"));
+        w.push(1, mine("b", 500, "two"));
+        w.push(1, MessageInfo { id: "c".into(), text: "someone's".into(), ts_ms: time::now_ms(), ..Default::default() });
+        w.push(2, mine("d", 700, "elsewhere"));
+        let failed = |w: &World| w.history.values().flatten().filter(|m| m.failed).map(|m| m.id.clone()).collect::<Vec<_>>();
+        // where it says, the latest of yours; two refusals are two texts
+        assert_eq!(w.refused(Some(1), "no"), Some(1));
+        assert_eq!(failed(&w), ["b"]);
+        assert_eq!(w.refused(Some(1), "no"), Some(1));
+        // one from a minute ago went through long since
+        assert_eq!(w.refused(Some(1), "no"), None);
+        // no channel said: the latest anywhere
+        assert_eq!(w.refused(None, "too long"), Some(2));
+        assert_eq!(w.history[&2][0].send_error, "too long");
+    }
+
+    #[test]
+    fn what_was_denied() {
+        let p = |t: i32, bit: u32, reason: &str| proto::PermissionDenied { r#type: Some(t), permission: (bit > 0).then_some(bit), reason: (!reason.is_empty()).then(|| reason.into()), ..Default::default() };
+        assert_eq!(proto::denied(&p(1, 0x200, ""), "Lobby"), "you may not write in Lobby");
+        assert_eq!(proto::denied(&p(1, 0x4, ""), "Team A"), "you may not go into Team A");
+        assert_eq!(proto::denied(&p(9, 0, ""), "Team A"), "Team A is full");
+        assert_eq!(proto::denied(&p(0, 0, "not today"), ""), "not today");
+        assert_eq!(proto::denied(&p(1, 0x8000, ""), ""), "permission denied");
+        // no use trying again with a wrong password; a name in use frees up
+        let r = |t| proto::reject_stays(&proto::Reject { r#type: Some(t), reason: None });
+        assert!(r(3) && r(4) && !r(5) && !r(6));
     }
 
     #[test]

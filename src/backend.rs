@@ -3094,6 +3094,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         s.set_channel_name(d.item.name.clone());
     }
     show_me(app, ui);
+    follow_voice(ui);
     chat_lock(ui);
     refresh_workspaces(app, ui);
     if app.ws > 0 {
@@ -4704,6 +4705,19 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     account_cmd(&key.0, AccountCommand::Open { room: key.1 });
     chat_lock(ui);
     true
+}
+
+/// The voice card names the channel you are in, as the server has it: someone can move you, and
+/// a server can keep you out of the one you picked.
+fn follow_voice(ui: &AppWindow) {
+    let at = with_net(|n| {
+        let (account, id) = n.voice_server.as_ref()?.split_once(SEP)?;
+        let here = n.servers.get(account)?.iter().find(|s| s.id == id)?;
+        here.channels.iter().find(|c| c.users.iter().any(|u| u.is_me)).map(|c| c.name.clone())
+    });
+    if let Some(name) = at.flatten().filter(|_| st(ui).get_in_voice()) {
+        st(ui).set_voice_channel(name.into());
+    }
 }
 
 /// Your bar at the foot of the sidebar: the account of the chat or server you're in (on Home

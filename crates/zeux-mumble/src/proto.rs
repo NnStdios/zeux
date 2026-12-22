@@ -316,6 +316,50 @@ pub fn raw_frame(kind: u16, body: &[u8]) -> Vec<u8> {
     v
 }
 
+/// Trying again by itself is no use: the server wants something else from the user first (a
+/// password, another name, a certificate). A name still in use (your own last connection, not
+/// timed out yet) or a full server pass.
+pub fn reject_stays(r: &Reject) -> bool {
+    matches!(r.r#type.unwrap_or(0), 1..=4 | 7)
+}
+
+/// What the server wouldn't let you do; `channel` is the name of the one it names.
+pub fn denied(p: &PermissionDenied, channel: &str) -> String {
+    let there = |what: &str, joint: &str| if channel.is_empty() { format!("you may not {what} here") } else { format!("you may not {what} {joint} {channel}") };
+    let why = match p.r#type.unwrap_or(if p.permission.is_some() { 1 } else { 0 }) {
+        1 => match p.permission.unwrap_or(0) {
+            0x2 | 0x4 if channel.is_empty() => "you may not go into that channel".to_string(),
+            0x2 | 0x4 => format!("you may not go into {channel}"),
+            0x8 => there("speak", "in"),
+            0x10 => there("mute or deafen others", "in"),
+            0x20 => there("move people", "in"),
+            0x40 | 0x400 => there("make channels", "in"),
+            0x200 => there("write", "in"),
+            0x800 => there("listen", "to"),
+            0x1_0000 => "you may not remove anyone from the server".into(),
+            0x2_0000 => "you may not ban anyone".into(),
+            _ => String::new(),
+        },
+        2 => "SuperUser can't be changed".into(),
+        3 => "the server doesn't take that channel name".into(),
+        4 => "the text is too long for this server".into(),
+        6 => "not in a temporary channel".into(),
+        7 => "it needs a certificate".into(),
+        8 => "the server doesn't take that user name".into(),
+        9 if channel.is_empty() => "the channel is full".into(),
+        9 => format!("{channel} is full"),
+        10 => "channels can't be nested any deeper".into(),
+        11 => "the server has as many channels as it takes".into(),
+        _ => String::new(),
+    };
+    // the server's own words, when it has some
+    match p.reason.as_deref().filter(|r| !r.is_empty()) {
+        Some(r) => r.to_string(),
+        None if why.is_empty() => "permission denied".into(),
+        None => why,
+    }
+}
+
 pub fn reject_reason(r: &Reject) -> String {
     let what = match r.r#type.unwrap_or(0) {
         1 => "wrong client version",

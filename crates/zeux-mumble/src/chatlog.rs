@@ -43,6 +43,12 @@ impl Log {
         Ok(())
     }
 
+    /// The latest message of yours with this text goes: the server refused it.
+    pub fn refused(&self, channel: u32, text: &str) -> rusqlite::Result<()> {
+        self.0.execute("DELETE FROM message WHERE id = (SELECT max(id) FROM message WHERE channel = ? AND own = 1 AND text = ?)", params![channel, text])?;
+        Ok(())
+    }
+
     /// What's kept, the oldest first: the channel, the message (without an id) and its picture.
     pub fn load(&self) -> rusqlite::Result<Vec<(u32, MessageInfo, Option<Vec<u8>>)>> {
         let mut q = self.0.prepare("SELECT channel, ts, sender, own, mention, text, picture FROM message ORDER BY id")?;
