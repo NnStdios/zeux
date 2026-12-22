@@ -4782,6 +4782,39 @@ pub fn typing(app: &mut App, ui: &AppWindow) {
     }
 }
 
+/// Why nothing can go out in a room now ("": it can). What was written for it stays then.
+fn blocked(a: &core::AccountInfo, servers: &[core::ServerInfo], dm: bool, room: &str) -> &'static str {
+    let room = core::split_thread(room).0;
+    if a.off {
+        "Not sent: this account is turned off (Settings → Accounts)"
+    } else if matches!(&a.status, core::Status::Offline(why) if why.starts_with("signed out")) {
+        "Not sent: this account is signed out (Settings → Accounts)"
+    } else if a.protocol == "mumble" && !dm && !servers.iter().any(|s| s.offline.is_empty() && s.channels.iter().any(|c| c.id == room)) {
+        "Not sent: this server isn't connected"
+    } else {
+        ""
+    }
+}
+
+/// `blocked` for a room of an account.
+pub fn cannot_send(account: &str, room: &str) -> &'static str {
+    with_net(|n| {
+        let Some(a) = n.accounts.iter().find(|a| a.id == account) else { return "" };
+        let dm = n.dms.get(account).into_iter().flatten().any(|d| d.room == room);
+        blocked(a, n.servers.get(account).map_or(&[][..], |s| s.as_slice()), dm, room)
+    })
+    .unwrap_or("")
+}
+
+/// Whether the open chat takes what you write; if not, it says why.
+pub fn takes_messages(app: &App, ui: &AppWindow) -> bool {
+    let why = open_key(app).map_or("", |(a, r)| cannot_send(&a, &r));
+    if !why.is_empty() {
+        toast(ui, why);
+    }
+    why.is_empty()
+}
+
 /// Sends a message in a real chat, then the files waiting in its composer. `true`: handled
 /// (nothing to show locally: the echo comes back).
 pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
@@ -6178,6 +6211,31 @@ mod tests {
         p.active = 1;
         p.set_here("a", true, &[]);
         assert!(shown_somewhere(&p, "a", &servers, "!cards"));
+    }
+
+    #[test]
+    fn what_cannot_go_out() {
+        let account = |protocol, status, off| core::AccountInfo {
+            id: "a".into(),
+            protocol,
+            handle: String::new(),
+            display_name: String::new(),
+            avatar: String::new(),
+            server: String::new(),
+            status,
+            note: String::new(),
+            off,
+        };
+        let offline = |why: &str| core::Status::Offline(why.into());
+        // no network: it goes out later
+        assert_eq!(blocked(&account("matrix", offline("no answer"), false), &[], false, "!a"), "");
+        assert!(blocked(&account("matrix", offline("turned off"), true), &[], false, "!a").contains("turned off"));
+        assert!(blocked(&account("matrix", offline("signed out by the server"), false), &[], false, "!a").contains("signed out"));
+        let on = core::ServerInfo { channels: vec![core::ChannelInfo { id: "1/2".into(), ..Default::default() }], ..Default::default() };
+        let mumble = account("mumble", core::Status::Connected, false);
+        assert_eq!(blocked(&mumble, std::slice::from_ref(&on), false, "1/2"), "");
+        let down = core::ServerInfo { offline: "Reconnecting".into(), ..on };
+        assert!(!blocked(&mumble, &[down], false, "1/2").is_empty());
     }
 
     #[test]

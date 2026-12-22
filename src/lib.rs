@@ -2495,6 +2495,10 @@ fn wire_callbacks(win: &AppWindow) {
     });
 
     s.on_send_message(|text| {
+        // (what's in the box stays there)
+        if !with_app(|app, ui| backend::takes_messages(app, ui)) {
+            return;
+        }
         let text = text.trim().to_string();
         // an edit: saved if its text changed (emptied: it stays as it was)
         let edited = with_app(|app, ui| {

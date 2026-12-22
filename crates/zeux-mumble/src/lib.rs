@@ -1242,6 +1242,7 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
                             Some(AccountCommand::SelfState { mute, deaf }) => { want.mute = mute; want.deaf = deaf; }
                             Some(AccountCommand::VoiceConfig(c)) => want.config = c,
                             Some(AccountCommand::KeepChat { on, .. }) => keep_chat(&ctx, &world, key, on),
+                            Some(AccountCommand::Send { .. } | AccountCommand::SendFile { .. }) => ctx.notice("Not sent: the server isn't connected"),
                             Some(_) => {}
                         }
                     }

@@ -231,6 +231,13 @@ pub fn seek(ui: &AppWindow, f: f32) {
 /// Sends it, straight from recording too.
 pub fn send(app: &mut App, ui: &AppWindow) {
     stop(ui);
+    // (it's still there to send later)
+    let why = REC.with(|r| r.borrow().as_ref().map_or("", |r| backend::cannot_send(&r.chat.0, &r.chat.1)));
+    if !why.is_empty() {
+        backend::toast(ui, why);
+        show(ui);
+        return;
+    }
     let Some(rec) = REC.with(|r| r.borrow_mut().take()) else {
         show(ui);
         return;
