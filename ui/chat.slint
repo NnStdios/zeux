@@ -1231,7 +1231,7 @@ component MessageRow inherits Rectangle {
                                         clicked => { AppState.copy-media(root.index); }
                                     }
                                     // the big player (Tachytome, the keys)
-                                    if fc.audio && !m.voice: IconButton {
+                                    if fc.audio: IconButton {
                                         icon: Icons.maximize-2;
                                         y: (parent.height - self.height) / 2;
                                         clicked => {
