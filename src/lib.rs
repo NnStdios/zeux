@@ -310,11 +310,9 @@ fn put_draft(ui: &AppWindow, text: &str) {
     s.set_draft_epoch(s.get_draft_epoch() + 1);
 }
 
-/// A reaction was added: it goes first in the recent ones.
-/// A reaction on a message in the title bar's notifications: yours toggled (and, put on, it's
-/// one you used).
 /// A reaction picked on a desktop notification (its action): it goes on the message, and is
 /// one you used.
+#[cfg(all(unix, not(target_os = "macos")))]
 fn react_from_popup(account: &str, room: &str, event: &str, key: &str) {
     with_app(|app, ui| {
         reacted(app, ui, key);

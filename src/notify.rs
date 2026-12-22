@@ -787,7 +787,7 @@ pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
                 });
             }
             #[cfg(not(all(unix, not(target_os = "macos"))))]
-            drop(shown);
+            let _ = shown;
         }
     });
 }
