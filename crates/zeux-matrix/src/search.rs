@@ -1,7 +1,9 @@
 //! Searching a room's whole history. The server looks (`/search`) where it can: for words, in a
-//! room that isn't encrypted. Anything else is looked through here, reading the history back
-//! page by page (decrypting what there are keys for), a stretch at a time.
+//! room that isn't encrypted. Anything else is looked through here: in the index, for a room
+//! that's in it (index.rs), and past that reading the history back page by page (decrypting
+//! what there are keys for), a stretch at a time.
 
+use crate::index::{Place, Reach, Shared};
 use crate::{fill_from, media, strip_reply_fallback};
 use matrix_sdk::Room;
 use matrix_sdk::room::MessagesOptions;
@@ -29,11 +31,24 @@ pub struct Searching {
     pub me: OwnedUserId,
     pub events: Events,
     pub account: String,
+    pub index: Shared,
 }
 
-/// Where the next stretch starts: the server's results or the history, by its first letter.
+/// Where the next stretch starts: the server's results, the history or the index, by its
+/// first letter.
 const SERVER: char = 's';
 const HISTORY: char = 'h';
+const INDEX: char = 'i';
+
+/// What a look in the index came to.
+enum Looked {
+    /// All that was asked for was told.
+    Done,
+    /// Everything in it was told; the history goes on from this token.
+    Past(String),
+    /// The room (or what's asked for) isn't in it.
+    Nothing,
+}
 
 impl Searching {
     pub async fn run(self, from: String) {
@@ -44,7 +59,72 @@ impl Searching {
         if server && (self.ask_server(token.clone()).await || !from.is_empty()) {
             return;
         }
+        if from.is_empty() || from.starts_with(INDEX) {
+            let place = token.as_deref().and_then(|t| t.split_once(':')).and_then(|(ts, id)| Some((ts.parse().ok()?, id.parse().ok()?)));
+            match self.look_up(place).await {
+                Looked::Done => {}
+                Looked::Past(t) => self.read_back(Some(t)).await,
+                Looked::Nothing => self.read_back(None).await,
+            }
+            return;
+        }
         self.read_back(token).await;
+    }
+
+    /// Looks in the index, from this place on.
+    async fn look_up(&self, mut place: Option<Place>) -> Looked {
+        let name = self.room.room_id().to_string();
+        let ask = |place| {
+            let i = self.index.lock().unwrap_or_else(|e| e.into_inner());
+            let i = i.as_ref()?;
+            let reach = i.reach(&name).ok()??;
+            Some((reach, i.look(&name, &self.query, place, 500).ok()?))
+        };
+        let mut names = HashMap::new();
+        let mut hits = 0;
+        loop {
+            let Some((reach, (messages, next))) = ask(place) else { return if hits == 0 { Looked::Nothing } else { self.found(vec![], String::new(), String::new(), true); Looked::Done } };
+            // all of what's asked for is older than what's in it: straight there
+            if reach.back.as_ref().is_some_and(|b| self.query.until_ms > 0 && self.query.until_ms <= b.1) {
+                return Looked::Nothing;
+            }
+            let mut rows = Vec::new();
+            for mut m in messages {
+                self.name(&mut m, &mut names).await;
+                if self.query.finds((&m).into()) {
+                    rows.push(m);
+                }
+            }
+            hits += rows.len();
+            place = next;
+            let Reach { back, hole, locked } = reach;
+            let back = back.filter(|b| b.1 >= self.query.since_ms);
+            let past = back.as_ref().filter(|_| next.is_none() && hits < ENOUGH);
+            let end = past.is_none() && (next.is_none() || hits >= ENOUGH);
+            let more = match (next, &back) {
+                _ if !end => String::new(),
+                (Some((ts, id)), _) => format!("{INDEX}{ts}:{id}"),
+                (None, Some((t, _))) => format!("{HISTORY}{t}"),
+                (None, None) => String::new(),
+            };
+            let mut note = Vec::new();
+            if let Some((ts, _)) = next.or(back.as_ref().map(|b| (b.1, 0))) {
+                note.push(format!("Looked back to {}", time::day_label(ts)));
+            }
+            if let Some(ts) = hole {
+                note.push(format!("some from before {} aren't in the index yet", time::day_label(ts)));
+            }
+            if locked > 0 {
+                note.push(format!("{locked} couldn't be decrypted"));
+            }
+            self.found(rows, note.join(" · "), more, end);
+            if let Some((t, _)) = past {
+                return Looked::Past(t.clone());
+            }
+            if end {
+                return Looked::Done;
+            }
+        }
     }
 
     fn found(&self, messages: Vec<MessageInfo>, note: String, more: String, done: bool) {
@@ -77,12 +157,12 @@ impl Searching {
             let mut rows = Vec::new();
             let mut last = u64::MAX;
             for raw in res.results.iter().filter_map(|x| x.result.as_ref()) {
-                let Some(mut m) = row(raw.json().get(), &self.me) else { continue };
+                let Some(Row::Message(mut m)) = row(raw.json().get(), &self.me) else { continue };
                 last = last.min(m.ts_ms);
                 if seen.insert(m.id.clone()) {
                     self.name(&mut m, &mut names).await;
-                    if self.query.allows((&m).into()) {
-                        rows.push(m);
+                    if self.query.allows((&*m).into()) {
+                        rows.push(*m);
                     }
                 }
             }
@@ -121,13 +201,13 @@ impl Searching {
             let mut rows = Vec::new();
             let mut last = 0;
             for e in &res.chunk {
-                let Some(mut m) = row(e.raw().json().get(), &self.me) else { continue };
+                let Some(Row::Message(mut m)) = row(e.raw().json().get(), &self.me) else { continue };
                 last = m.ts_ms;
                 locked += usize::from(m.kind == MsgKind::Undecryptable);
                 if seen.insert(m.id.clone()) {
                     self.name(&mut m, &mut names).await;
-                    if self.query.finds((&m).into()) {
-                        rows.push(m);
+                    if self.query.finds((&*m).into()) {
+                        rows.push(*m);
                     }
                 }
             }
@@ -169,9 +249,16 @@ impl Searching {
     }
 }
 
-/// An event of the history as a message; None for anything that isn't one. An edit is the
-/// message it edits, as it says it now.
-fn row(json: &str, me: &UserId) -> Option<MessageInfo> {
+/// What an event of the history is to a search.
+pub enum Row {
+    Message(Box<MessageInfo>),
+    /// This event was deleted.
+    Deleted(String),
+}
+
+/// An event of the history as a message, or what it deleted; None for anything else. An edit
+/// is the message it edits, as it says it now.
+pub fn row(json: &str, me: &UserId) -> Option<Row> {
     #[derive(Deserialize)]
     struct Ev {
         #[serde(rename = "type")]
@@ -180,8 +267,13 @@ fn row(json: &str, me: &UserId) -> Option<MessageInfo> {
         sender: OwnedUserId,
         origin_server_ts: u64,
         content: serde_json::Value,
+        redacts: Option<String>,
     }
     let e: Ev = serde_json::from_str(json).ok()?;
+    if e.kind == "m.room.redaction" {
+        // (newer rooms have it in the content)
+        return e.redacts.or_else(|| Some(e.content.get("redacts")?.as_str()?.to_string())).map(Row::Deleted);
+    }
     let mut m = MessageInfo {
         id: e.event_id,
         sender: e.sender.localpart().to_string(),
@@ -209,10 +301,11 @@ fn row(json: &str, me: &UserId) -> Option<MessageInfo> {
             let c = serde_json::from_value(e.content).ok()?;
             m.media = media::info_of(&media::Content::Sticker(c));
         }
-        "m.room.encrypted" => m.kind = MsgKind::Undecryptable,
+        // (a deleted one says nothing any more)
+        "m.room.encrypted" if e.content.get("algorithm").is_some() => m.kind = MsgKind::Undecryptable,
         _ => return None,
     }
-    Some(m)
+    Some(Row::Message(Box::new(m)))
 }
 
 #[cfg(test)]
@@ -222,8 +315,12 @@ mod tests {
     #[test]
     fn rows() {
         let me = matrix_sdk::ruma::user_id!("@me:x.org");
-        let ev = |kind: &str, content: serde_json::Value| {
+        let any = |kind: &str, content: serde_json::Value| {
             row(&serde_json::json!({"type": kind, "event_id": "$1", "sender": "@ana:x.org", "origin_server_ts": 5, "content": content}).to_string(), me)
+        };
+        let ev = |kind: &str, content: serde_json::Value| match any(kind, content) {
+            Some(Row::Message(m)) => Some(*m),
+            _ => None,
         };
         let m = ev("m.room.message", serde_json::json!({"msgtype": "m.text", "body": "> <@me:x.org> old\n\nnew", "m.mentions": {"user_ids": ["@me:x.org"]}})).unwrap();
         assert_eq!((m.id.as_str(), m.sender.as_str(), m.text.as_str(), m.mentions_me, m.own, m.ts_ms), ("$1", "ana", "new", true, false, 5));
@@ -235,7 +332,9 @@ mod tests {
         assert_eq!((m.id.as_str(), m.text.as_str(), m.edited), ("$0", "now", true));
         let m = ev("m.room.message", serde_json::json!({"msgtype": "m.file", "body": "plan.pdf", "url": "mxc://x/y"})).unwrap();
         assert_eq!((m.file_name.as_str(), m.media.map(|x| x.kind)), ("plan.pdf", Some(MediaKind::File)));
-        assert_eq!(ev("m.room.encrypted", serde_json::json!({})).unwrap().kind, MsgKind::Undecryptable);
+        assert_eq!(ev("m.room.encrypted", serde_json::json!({"algorithm": "m.megolm.v1.aes-sha2"})).unwrap().kind, MsgKind::Undecryptable);
+        assert!(ev("m.room.encrypted", serde_json::json!({})).is_none());
+        assert!(matches!(any("m.room.redaction", serde_json::json!({"redacts": "$0"})), Some(Row::Deleted(id)) if id == "$0"));
         // deleted, or no message at all
         assert!(ev("m.room.message", serde_json::json!({})).is_none() && ev("m.reaction", serde_json::json!({})).is_none());
     }

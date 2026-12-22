@@ -59,6 +59,8 @@ struct Net {
     at_old: bool,
     /// The search in the open chat: its number, what it asks for, and where it goes on from.
     search: (u32, core::search::Search, String),
+    /// How each account's search index is doing.
+    indexes: HashMap<String, core::IndexState>,
     reply_event: Option<String>,
     /// The account shown in the account dialog.
     dialog: Option<String>,
@@ -1218,6 +1220,7 @@ pub fn start(app: &mut App) {
             jump: None,
             at_old: false,
             search: Default::default(),
+            indexes: HashMap::new(),
             reply_event: None,
             dialog: None,
             real: false,
@@ -1842,6 +1845,17 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 s.set_pins_loading(!done);
                 s.set_found_note(note.into());
                 s.set_found_more(!more.is_empty());
+            }
+            Event::SearchIndex { account, state } => {
+                let all = with_net(|n| {
+                    n.indexes.insert(account, state);
+                    n.indexes.retain(|a, _| n.accounts.iter().any(|x| x.id == *a));
+                    n.indexes.values().copied().collect::<Vec<_>>()
+                });
+                let all = all.unwrap_or_default();
+                let s = st(ui);
+                s.set_index_kept(all.iter().any(|i| i.messages > 0));
+                s.set_index_note(index_note(&all).into());
             }
             Event::AtLatest { account, room } => {
                 if with_net(|n| n.at_old).unwrap_or(false) && open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
@@ -4970,6 +4984,23 @@ pub fn looked(m: &Message) -> core::search::Looked<'_> {
         own: m.own,
         ..Default::default()
     }
+}
+
+/// "48,210 messages, 12 MB · still reading 3 chats, at 3 March 2021".
+fn index_note(all: &[core::IndexState]) -> String {
+    let messages: u64 = all.iter().map(|i| i.messages).sum();
+    let bytes: u64 = all.iter().map(|i| i.bytes).sum();
+    let digits = messages.to_string();
+    let grouped: Vec<&str> = digits.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or_default()).collect();
+    let mut note = format!("{} message{}, {:.1} MB", grouped.join(","), if messages == 1 { "" } else { "s" }, bytes as f64 / (1 << 20) as f64);
+    let waiting: u32 = all.iter().map(|i| i.waiting).sum();
+    if waiting > 0 {
+        note.push_str(&format!(" · still reading {waiting} chat{}", if waiting == 1 { "" } else { "s" }));
+        if let Some(at) = all.iter().map(|i| i.back_to_ms).max().filter(|t| *t > 0) {
+            note.push_str(&format!(", at {}", core::time::day_label(at)));
+        }
+    }
+    note
 }
 
 /// The panel closed: a search still going on has nobody to show to.

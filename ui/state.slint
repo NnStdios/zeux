@@ -1743,6 +1743,12 @@ export global AppState {
     in-out property <bool> discord-writing: false;
     // one of them changed: every account follows, and it's saved
     callback privacy-changed();
+    // encrypted chats kept in a search index on this computer; what's in it, for the user
+    in-out property <bool> search-index: false;
+    in-out property <bool> index-kept: false;
+    in-out property <string> index-note;
+    callback index-changed();
+    callback index-delete();
     // the message box's text changed (typing notifications)
     callback draft-edited();
     // Add account's tab changed (or it opened): Mumble asks for a server if you have an identity

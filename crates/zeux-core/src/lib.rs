@@ -657,6 +657,8 @@ pub enum Event {
     /// the ones already sent. `note`: how far it looked, for the user. `more`: what to pass as
     /// `from` to look further back ("": the start of the chat was reached). `done`: it stopped.
     Found { account: String, room: String, id: u32, messages: Vec<MessageInfo>, note: String, more: String, done: bool },
+    /// How the account's search index is doing (`set_indexing`).
+    SearchIndex { account: String, state: IndexState },
     /// The answer to `AccountCommand::RoomSettings`.
     RoomSettings { account: String, settings: RoomSettings },
     /// A change was made, or why it wasn't. `person`: who got a role.
@@ -1077,6 +1079,43 @@ pub fn presence() -> Presence {
 /// Wakes when the presence changes.
 pub fn watch_presence() -> tokio::sync::watch::Receiver<Presence> {
     presence_tx().subscribe()
+}
+
+/// Whether encrypted chats are kept in an index on this computer, to search them (Settings →
+/// Accounts → Privacy). Off keeps what there is, for when it's turned on again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Indexing {
+    #[default]
+    Off,
+    On,
+    /// Off, and what was kept is deleted.
+    Deleted,
+}
+
+/// How big an account's index is and how far it goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IndexState {
+    pub messages: u64,
+    pub bytes: u64,
+    /// Chats not read to their start yet, and about where the reading is (0: nowhere).
+    pub waiting: u32,
+    pub back_to_ms: u64,
+}
+
+static INDEXING: std::sync::OnceLock<tokio::sync::watch::Sender<Indexing>> = std::sync::OnceLock::new();
+
+fn indexing_tx() -> &'static tokio::sync::watch::Sender<Indexing> {
+    INDEXING.get_or_init(|| tokio::sync::watch::channel(Indexing::default()).0)
+}
+
+/// Set before the accounts start, and when it changes.
+pub fn set_indexing(to: Indexing) {
+    indexing_tx().send_if_modified(|old| std::mem::replace(old, to) != to);
+}
+
+/// Wakes when it changes.
+pub fn watch_indexing() -> tokio::sync::watch::Receiver<Indexing> {
+    indexing_tx().subscribe()
 }
 
 /// How loud each person is for you (0..2, 1 = as sent; muted: 0), by the name voice shows

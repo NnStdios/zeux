@@ -2014,6 +2014,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.status_msg = s.get_status_msg().to_string();
     p.private_receipts = s.get_private_receipts();
     p.send_typing = s.get_send_typing();
+    p.search_index = s.get_search_index();
     p.discord_writing = s.get_discord_writing();
     p.voice_ptt = s.get_ptt();
     p.voice_ptt_key = s.get_ptt_key().clamp(1, 254) as u32;
@@ -2126,6 +2127,34 @@ pub fn presence_of(p: &Prefs) -> zeux_core::Presence {
     zeux_core::Presence { state: p.presence.clone(), status: p.status_msg.clone(), private_receipts: p.private_receipts, typing: p.send_typing }
 }
 
+/// Whether encrypted chats are indexed, from the prefs.
+pub fn indexing_of(p: &Prefs) -> zeux_core::Indexing {
+    if p.search_index { zeux_core::Indexing::On } else { zeux_core::Indexing::Off }
+}
+
+/// The search index turned on or off.
+fn index_changed(ui: &AppWindow) {
+    zeux_core::set_indexing(if st(ui).get_search_index() { zeux_core::Indexing::On } else { zeux_core::Indexing::Off });
+    save_soon(ui);
+}
+
+/// Deletes the search index, once that's confirmed.
+fn index_delete(ui: &AppWindow) {
+    let a = Ask {
+        title: "Delete the search index?",
+        body: "The messages kept for searching are deleted from this computer, and it's turned off. The chats themselves stay as they are.",
+        action: "Delete it",
+        confirm: true,
+        danger: true,
+        ..Default::default()
+    };
+    ask(ui, a, |_, ui, _| {
+        st(ui).set_search_index(false);
+        zeux_core::set_indexing(zeux_core::Indexing::Deleted);
+        save_soon(ui);
+    });
+}
+
 /// A privacy setting changed: every account follows it, and it's saved.
 pub fn privacy_changed(ui: &AppWindow) {
     let s = st(ui);
@@ -2196,6 +2225,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_private_receipts(p.private_receipts);
         s.set_send_typing(p.send_typing);
         zeux_core::set_presence(presence_of(p));
+        s.set_search_index(p.search_index);
+        zeux_core::set_indexing(indexing_of(p));
         s.set_discord_writing(p.discord_writing);
         zeux_discord::set_writing(p.discord_writing);
         s.set_ptt(p.voice_ptt);
@@ -2759,6 +2790,8 @@ pub fn wire(win: &AppWindow) {
 
     // cursor and sharing
     s.on_privacy_changed(|| privacy_changed(&ui()));
+    s.on_index_changed(|| index_changed(&ui()));
+    s.on_index_delete(|| index_delete(&ui()));
     s.on_draft_edited(|| with_app(|app, ui| crate::backend::typing(app, ui)));
     s.on_caret_changed(|| {
         let ui = ui();

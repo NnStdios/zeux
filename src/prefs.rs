@@ -210,6 +210,8 @@ pub struct Prefs {
     pub status_msg: String,
     pub private_receipts: bool,
     pub send_typing: bool,
+    /// Encrypted chats are kept in a search index on this computer (zeux_core::Indexing).
+    pub search_index: bool,
     /// Typing effects in the message box (src/typefx.rs): typed letters (0 off, 1 pop, 2
     /// slide), deleted text (0 off, 1 fade, 2 fall, 3 scatter), and how long they take.
     pub type_in: i32,
@@ -308,6 +310,7 @@ impl Default for Prefs {
             status_msg: String::new(),
             private_receipts: false,
             send_typing: true,
+            search_index: false,
             type_in: 0,
             type_out: 0,
             type_ms: 260,
@@ -468,6 +471,7 @@ impl Prefs {
                 put("status_msg", self.status_msg.clone());
                 put("private_receipts", self.private_receipts.to_string());
                 put("send_typing", self.send_typing.to_string());
+                put("search_index", self.search_index.to_string());
                 put("discord_writing", self.discord_writing.to_string());
                 put("voice_ptt", self.voice_ptt.to_string());
                 put("voice_ptt_key", self.voice_ptt_key.to_string());
@@ -746,6 +750,7 @@ impl Prefs {
                 "status_msg" => self.status_msg = v.clone(),
                 "private_receipts" => self.private_receipts = b,
                 "send_typing" => self.send_typing = b,
+                "search_index" => self.search_index = b,
                 "type_in" => self.type_in = v.parse().unwrap_or(0),
                 "type_out" => self.type_out = v.parse().unwrap_or(0),
                 "type_ms" => self.type_ms = v.parse().unwrap_or(self.type_ms),

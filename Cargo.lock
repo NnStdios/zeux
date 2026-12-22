@@ -10493,6 +10493,7 @@ dependencies = [
  "matrix-sdk-ui",
  "mime",
  "mp4parse",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",

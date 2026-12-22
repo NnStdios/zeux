@@ -11,6 +11,7 @@
 #![recursion_limit = "256"]
 
 mod e2ee;
+mod index;
 mod media;
 mod room;
 mod search;
@@ -389,6 +390,8 @@ struct Account {
     watched: HashMap<String, Watching>,
     /// The search going on (one at a time).
     search: Option<tokio::task::JoinHandle<()>>,
+    /// The encrypted rooms' search index, while it's on.
+    index: index::Shared,
 }
 
 /// A room followed for a notification's messages.
@@ -414,7 +417,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), search: None }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -455,6 +458,9 @@ impl Account {
         let mut pres_rx = zeux_core::watch_presence();
         let mut pres = pres_rx.borrow_and_update().clone();
         tokio::spawn(push_presence(self.client.clone(), pres.clone()));
+        // the search index takes what the syncs bring
+        let fill = |a: &Account| index::Filling::start(&a.client, &a.me, &a.ctx.dir, a.ctx.events.clone(), &a.ctx.id, &a.index);
+        let mut filling = (!self.off).then(|| fill(&self));
         let mut sync = (!self.off).then(|| Syncing::start(&client, &pres));
         let mut first = true;
         // a room's latest message, unread count or read state changed after the sync that
@@ -586,6 +592,10 @@ impl Account {
                     } else if let Some(n) = msg.strip_prefix("notice:") {
                         self.ctx.notice(n);
                     } else if let Some(w) = msg.strip_prefix("e2ee:") {
+                        if w == "verify" {
+                            // (most old messages can't be read before that)
+                            self.index_keys(false);
+                        }
                         let step = match w { "verify" => E2eeStep::Verify, "setup" => E2eeStep::Setup, _ => E2eeStep::Idle };
                         self.note_e2ee().await;
                         e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, step).await;
@@ -625,6 +635,7 @@ impl Account {
                 cmd = rx.recv() => {
                     let Some(cmd) = cmd else { break };
                     if let AccountCommand::Logout = cmd {
+                        drop(filling);
                         self.logout().await;
                         return;
                     }
@@ -633,11 +644,13 @@ impl Account {
                             self.off = !on;
                             if on {
                                 let _ = std::fs::remove_file(off_path(&self.ctx.dir));
+                                filling = Some(fill(&self));
                                 sync = Some(Syncing::start(&client, &pres));
                                 self.set_status(Status::Connecting);
                             } else {
                                 let _ = std::fs::write(off_path(&self.ctx.dir), b"");
                                 sync = None;
+                                filling = None;
                                 self.set_status(Status::Offline("turned off".into()));
                             }
                             self.announce();
@@ -881,7 +894,7 @@ impl Account {
                     self.ctx.send(Event::Found { account: self.ctx.id.clone(), room, id, messages: vec![], note: String::new(), more: String::new(), done: true });
                     return;
                 };
-                let s = search::Searching { room: r, key: room, query, id, me: self.me.clone(), events: self.ctx.events.clone(), account: self.ctx.id.clone() };
+                let s = search::Searching { room: r, key: room, query, id, me: self.me.clone(), events: self.ctx.events.clone(), account: self.ctx.id.clone(), index: self.index.clone() };
                 self.search = Some(tokio::spawn(s.run(from)));
             }
             AccountCommand::StopSearch => {
@@ -1172,8 +1185,20 @@ impl Account {
     async fn keys_changed(&mut self) {
         self.note_e2ee().await;
         let st = e2ee::status(&self.client).await;
+        if st.verified && st.recovery {
+            self.index_keys(true);
+        }
         self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status });
         self.retry_all();
+    }
+
+    /// Whether old messages' keys can be had, for the search index.
+    fn index_keys(&self, have: bool) {
+        if let Some(i) = self.index.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            if let Err(e) = i.keys(have) {
+                eprintln!("zeux: search index: {e}");
+            }
+        }
     }
 
     /// "E2EE · device X · verified · recovery on" in Settings → Accounts.
