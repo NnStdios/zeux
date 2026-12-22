@@ -547,6 +547,7 @@ impl Account {
                             self.set_status(Status::Connected);
                             self.note_messages(&resp);
                             self.publish_rooms().await;
+                            self.tell_put_out(&resp).await;
                             // someone came online, went away or set a status: the open room's list
                             // (the same when someone in it joined, left or got a role)
                             let people = self.open.as_ref().and_then(|o| resp.rooms.joined.get(&o.room)).is_some_and(changes_people);
@@ -1711,6 +1712,25 @@ impl Account {
         }
     }
 
+    /// Says who took you out of a room, and why: it's gone from the lists.
+    async fn tell_put_out(&self, resp: &matrix_sdk::sync::SyncResponse) {
+        use matrix_sdk::sync::State;
+        for (id, up) in &resp.rooms.left {
+            let state = match &up.state {
+                State::Before(v) | State::After(v) => v,
+            };
+            let events = state.iter().map(|e| e.json().get()).chain(up.timeline.events.iter().map(|e| e.raw().json().get()));
+            let Some(out) = put_out(events, self.me.as_str()) else { continue };
+            let Some(room) = self.client.get_room(id) else { continue };
+            let by = match OwnedUserId::try_from(out.by.as_str()) {
+                Ok(u) => room.get_member_no_sync(&u).await.ok().flatten().map(|m| m.name().to_string()),
+                Err(_) => None,
+            };
+            let name = room.display_name().await.map(|n| n.to_string()).unwrap_or_else(|_| "a room".into());
+            self.ctx.notice(out.says(by.as_deref().unwrap_or(&out.by), &name));
+        }
+    }
+
     async fn publish_rooms(&mut self) {
         self.repair_dms().await;
         self.publish_invites().await;
@@ -1776,7 +1796,45 @@ async fn space_order(client: &Client) -> Vec<zeux_core::OrderItem> {
     ordered.into_iter().map(|(_, id)| OrderItem::Server(id)).collect()
 }
 
-/// A DM with a user (the existing one, else a new one), or a room joined by alias or id.
+/// Someone else ended your being in a room.
+#[derive(Debug, PartialEq)]
+struct PutOut {
+    by: String,
+    ban: bool,
+    /// What you were there: "join", "invite" or "knock".
+    was: String,
+    reason: String,
+}
+
+/// Who put you out, from the events (their JSON) of a room you're no longer in; None: you left.
+fn put_out<'a>(events: impl Iterator<Item = &'a str>, me: &str) -> Option<PutOut> {
+    let text = |v: &serde_json::Value, at: &str| v.pointer(at).and_then(|t| t.as_str()).unwrap_or_default().trim().to_string();
+    // the last word on you
+    let e = events.filter_map(|e| serde_json::from_str::<serde_json::Value>(e).ok()).filter(|e| text(e, "/type") == "m.room.member" && text(e, "/state_key") == me).last()?;
+    let (by, now) = (text(&e, "/sender"), text(&e, "/content/membership"));
+    if by == me || !matches!(now.as_str(), "leave" | "ban") {
+        return None;
+    }
+    let was = [text(&e, "/unsigned/prev_content/membership"), text(&e, "/prev_content/membership")].into_iter().find(|w| !w.is_empty()).unwrap_or_else(|| "join".into());
+    // (banned after you had left: you weren't there)
+    if was == "leave" || was == "ban" {
+        return None;
+    }
+    Some(PutOut { by, ban: now == "ban", was, reason: text(&e, "/content/reason") })
+}
+
+impl PutOut {
+    fn says(&self, by: &str, room: &str) -> String {
+        let what = match (self.ban, self.was.as_str()) {
+            (true, _) => format!("{by} banned you from {room}"),
+            (_, "invite") => format!("{by} took back the invitation to {room}"),
+            (_, "knock") => format!("{by} didn't let you into {room}"),
+            _ => format!("{by} removed you from {room}"),
+        };
+        if self.reason.is_empty() { what } else { format!("{what}: {}", short_err(&self.reason)) }
+    }
+}
+
 /// A sync's news for a room is about who is in it, or what they may do.
 fn changes_people(up: &matrix_sdk::sync::JoinedRoomUpdate) -> bool {
     use matrix_sdk::sync::State;
@@ -1787,6 +1845,7 @@ fn changes_people(up: &matrix_sdk::sync::JoinedRoomUpdate) -> bool {
     state.iter().any(|e| about(e.get_field("type").ok().flatten())) || up.timeline.events.iter().any(|e| about(e.raw().get_field("type").ok().flatten()))
 }
 
+/// A DM with a user (the existing one, else a new one), or a room joined by alias or id.
 async fn start_chat(client: &Client, target: &str) -> Result<String, String> {
     use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedUserId};
     if target.starts_with('@') {
@@ -2979,6 +3038,24 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn who_put_you_out() {
+        let e = |who: &str, by: &str, now: &str, was: &str| {
+            serde_json::json!({"type": "m.room.member", "state_key": who, "sender": by, "content": {"membership": now, "reason": "too loud"}, "unsigned": {"prev_content": {"membership": was}}}).to_string()
+        };
+        let out = |v: &[String]| put_out(v.iter().map(|s| s.as_str()), "@me:x").map(|p| p.says("Ana", "Kafana"));
+        assert_eq!(out(&[e("@me:x", "@ana:x", "leave", "join")]).as_deref(), Some("Ana removed you from Kafana: too loud"));
+        assert_eq!(out(&[e("@me:x", "@ana:x", "ban", "join")]).as_deref(), Some("Ana banned you from Kafana: too loud"));
+        assert_eq!(out(&[e("@me:x", "@ana:x", "leave", "invite")]).as_deref(), Some("Ana took back the invitation to Kafana: too loud"));
+        assert_eq!(out(&[e("@me:x", "@ana:x", "leave", "knock")]).as_deref(), Some("Ana didn't let you into Kafana: too loud"));
+        // you left, someone else had to go, or a ban once you weren't there
+        assert_eq!(out(&[e("@me:x", "@me:x", "leave", "join")]), None);
+        assert_eq!(out(&[e("@eve:x", "@ana:x", "leave", "join"), "not json".into()]), None);
+        assert_eq!(out(&[e("@me:x", "@ana:x", "ban", "leave")]), None);
+        // the last word counts
+        assert_eq!(out(&[e("@me:x", "@ana:x", "leave", "join"), e("@me:x", "@me:x", "leave", "join")]), None);
+    }
+
     #[test]
     fn previews_before_opening() {
         let text = |b: &str| preview_of(&MessageType::text_plain(b));
