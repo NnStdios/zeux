@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Account } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, Button, SearchField, Segmented, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, Button, SearchField, Segmented, LineInput, SoftScroll } from "components.slint";
 
 // A one-line text field; `secret` hides what is typed.
 export component SecretField inherits Rectangle {
@@ -22,27 +22,15 @@ export component SecretField inherits Rectangle {
     border-width: 1px;
     border-color: input.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
     clip: true;
-    input := TextInput {
+    input := LineInput {
         x: 10px;
         width: parent.width - 20px;
-        text <=> root.text;
-        input-type: root.secret ? InputType.password : InputType.text;
-        color: Theme.text;
-        font-size: Theme.fs-sm;
-        font-family: root.mono ? Theme.mono-family : Theme.font-family;
-        vertical-alignment: center;
-        single-line: true;
-        selection-background-color: Theme.selection(Theme.accent);
-        selection-foreground-color: Theme.selection-text;
-        accepted => { root.accepted(self.text); }
-    }
-    if root.text == "": Text {
-        x: 10px;
-        text: root.placeholder;
-        color: Theme.text-faint;
-        font-size: Theme.fs-sm;
-        vertical-alignment: center;
         height: parent.height;
+        text <=> root.text;
+        placeholder: root.placeholder;
+        secret: root.secret;
+        font-family: root.mono ? Theme.mono-family : Theme.font-family;
+        accepted(t) => { root.accepted(t); }
     }
 }
 

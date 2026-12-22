@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, UserProfile, UserConnection } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, Spinner } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, SectionLabel, Divider, Button, SearchField, Kbd, FSlider, VSlider, Toggle, Segmented, SoftScroll, Spinner, LineInput } from "components.slint";
 import { SecretField } from "account.slint";
 
 // The quick switcher's field, its rows and its keys: in a dialog in the middle of the window
@@ -842,16 +842,11 @@ export component UserProfileCard inherits Glass {
                             background: Theme.hover;
                             border-width: 1px;
                             border-color: note.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-                            note := TextInput {
-                                selection-background-color: Theme.selection(Theme.accent);
-                                selection-foreground-color: Theme.selection-text;
+                            note := LineInput {
                                 x: 12px;
                                 width: parent.width - 24px;
                                 text: root.u.note;
-                                color: Theme.text;
                                 font-size: Theme.fs-md;
-                                vertical-alignment: center;
-                                single-line: true;
                                 edited => { AppState.set-user-note(self.text); }
                             }
                             if note.text == "" && !note.has-focus: Text {

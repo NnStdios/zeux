@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, PlatformEntry, Account, Profile, ThemePreset, Macro, VimResult, VimMark, FontEntry } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, ColorDot, IconShape, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, SoftScroll, Glide } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, ColorDot, IconShape, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, SoftScroll, Glide, LineInput } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -2944,17 +2944,12 @@ component MacroRow inherits HorizontalLayout {
         background: Theme.hover;
         border-width: 1px;
         border-color: keys.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-        keys := TextInput {
-            selection-background-color: Theme.selection(Theme.accent);
-            selection-foreground-color: Theme.selection-text;
+        keys := LineInput {
             x: 10px;
             width: parent.width - 20px;
             text: root.m.keys;
-            color: Theme.text;
             font-family: Theme.mono-family;
             font-size: Theme.fs-sm;
-            vertical-alignment: center;
-            single-line: true;
             accepted => { AppState.set-macro(root.m.reg, self.text); }
             changed has-focus => {
                 if (!self.has-focus && self.text != root.m.keys) {
@@ -3056,15 +3051,10 @@ component KeybindsPage inherits VerticalLayout {
                     background: Theme.hover;
                     border-width: 1px;
                     border-color: reg.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-                    reg := TextInput {
-                        selection-background-color: Theme.selection(Theme.accent);
-                        selection-foreground-color: Theme.selection-text;
+                    reg := LineInput {
                         text <=> root.new-reg;
                         horizontal-alignment: center;
-                        vertical-alignment: center;
-                        color: Theme.text;
                         font-family: Theme.mono-family;
-                        single-line: true;
                     }
                 }
                 Rectangle {
@@ -3074,16 +3064,11 @@ component KeybindsPage inherits VerticalLayout {
                     background: Theme.hover;
                     border-width: 1px;
                     border-color: nk.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-                    nk := TextInput {
-                        selection-background-color: Theme.selection(Theme.accent);
-                        selection-foreground-color: Theme.selection-text;
+                    nk := LineInput {
                         x: 10px;
                         width: parent.width - 20px;
-                        color: Theme.text;
                         font-family: Theme.mono-family;
                         font-size: Theme.fs-sm;
-                        vertical-alignment: center;
-                        single-line: true;
                         accepted => {
                             if (self.text != "") {
                                 AppState.set-macro(root.new-reg, self.text);
@@ -3141,8 +3126,6 @@ component KeybindsPage inherits VerticalLayout {
 
 // ---------------- Cursor ----------------
 component CursorPage inherits VerticalLayout {
-    // vim's mode in the code field
-    property <string> code-mode: "insert";
     spacing: 18px;
     property <string> import-result;
     PageTitle {
@@ -3786,39 +3769,13 @@ component CursorPage inherits VerticalLayout {
                         border-width: 1px;
                         border-color: code.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
                         clip: true;
-                        code := TextInput {
-                            selection-background-color: Theme.selection(Theme.accent);
-                            selection-foreground-color: Theme.selection-text;
+                        code := LineInput {
                             x: 10px;
                             width: parent.width - 20px;
-                            color: Theme.text;
                             font-family: Theme.mono-family;
                             font-size: Theme.fs-xs;
-                            vertical-alignment: center;
-                            single-line: true;
+                            vim: true;
                             accepted => { root.import-result = AppState.import-cursor(self.text); }
-                        key-pressed(e) => {
-                            if (!AppState.vim-enabled || e.text == Key.Return) {
-                                return reject;
-                            }
-                            let r = AppState.vim-key-field(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
-                            root.code-mode = r.mode;
-                            if (!r.handled) {
-                                return reject;
-                            }
-                            if (r.text != self.text) {
-                                self.text = r.text;
-                            }
-                            self.set-selection-offsets(r.anchor, r.cursor);
-                            return accept;
-                        }
-                        changed has-focus => {
-                            if (self.has-focus) {
-                                AppState.vim-field-reset();
-                                root.code-mode = "insert";
-                            }
-                        }
-                        text-cursor-width: AppState.vim-enabled && root.code-mode != "insert" ? self.font-size * 0.6 : 2px;
                         }
                         if code.text == "" && !code.has-focus: Text {
                             x: 10px;
@@ -4000,7 +3957,29 @@ component SharePage inherits VerticalLayout {
                             root.code-mode = "insert";
                         }
                     }
-                    text-cursor-width: AppState.vim-enabled && root.code-mode != "insert" ? self.font-size * 0.6 : 2px;
+                    text-cursor-width: 0px; // drawn by SmoothCaret
+                    property <length> cx;
+                    property <length> cy;
+                    cursor-position-changed(pos) => {
+                        self.cx = pos.x;
+                        self.cy = pos.y;
+                    }
+                }
+                if code.has-focus: SmoothCaret {
+                    x: code.x;
+                    y: code.y;
+                    width: code.width;
+                    height: code.height;
+                    target-x: code.cx;
+                    target-y: code.cy;
+                    line-height: code.font-metrics.ascent - code.font-metrics.descent;
+                    char-width: code.font-size * 0.6;
+                    focused: code.has-focus;
+                    shown: !code.has-selection || root.code-mode == "visual";
+                    mode: AppState.vim-enabled ? root.code-mode : "insert";
+                    glyph: AppState.char-at(code.text, code.cursor-position-byte-offset);
+                    glyph-size: code.font-size;
+                    glyph-family: Theme.mono-family;
                 }
                 if code.text == "" && !code.has-focus: Text {
                     x: 10px;

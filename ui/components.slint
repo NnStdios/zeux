@@ -921,696 +921,6 @@ export component VSlider inherits Rectangle {
     }
 }
 
-// A slider with a value box, like Blender's: the slider covers a comfortable ("soft") range,
-// the box takes any number you type within the hard limits (Enter or leaving it applies, Esc
-// cancels, Up / Down nudge by a step). The value is in real units, shown with `decimals`.
-export component NumSlider inherits HorizontalLayout {
-    in-out property <float> value;
-    in property <float> soft-min: 0;
-    in property <float> soft-max: 1;
-    in property <float> hard-min: -1000000;
-    in property <float> hard-max: 1000000;
-    // the slider snaps to this (0 = smooth); typed values aren't snapped
-    in property <float> step: 0;
-    in property <int> decimals: 0;
-    in property <string> unit;
-    in property <bool> enabled: true;
-    // slider position = fraction ^ (1 / curve): above 1 gives the low end more room
-    in property <float> curve: 1;
-    // values the slider is drawn to when it's near one (eight at most, above 0; typed ones
-    // aren't), and where they are on it (`mark-at`)
-    in property <[float]> snaps;
-    in property <[float]> marks;
-    in property <length> slider-width: 240px;
-    in property <length> box-width: 64px;
-    callback changed(float);
-    spacing: 8px;
-    alignment: end;
-    // the slider's range: the soft one, stretched to a value beyond it. Dragging on past an end
-    // keeps going (up to the hard limits) with the knob held at that end, so letting go never
-    // moves it; typed values work the same way.
-    property <float> lo: min(root.soft-min, root.value);
-    property <float> hi: max(root.soft-max, root.value);
-    property <float> span: max(0.000001, root.hi - root.lo);
-    // the range when the drag started: it holds still while you drag
-    property <float> drag-lo;
-    property <float> drag-hi;
-    // `v`, or snap `i` when the knob, at `at`, is within a few px of it
-    pure function pulled(v: float, i: int, at: float) -> float {
-        let s = root.snaps[i];
-        return i < root.snaps.length && abs(pow(max(0, (s - root.drag-lo) / max(0.000001, root.drag-hi - root.drag-lo)), 1 / root.curve) - at) < 5px / root.slider-width ? s : v;
-    }
-    pure function snapped(v: float, at: float) -> float {
-        return pulled(pulled(pulled(pulled(pulled(pulled(pulled(pulled(v, 0, at), 1, at), 2, at), 3, at), 4, at), 5, at), 6, at), 7, at);
-    }
-    pure function shown(v: float) -> string {
-        let m = pow(10, root.decimals);
-        return round(v * m) / m;
-    }
-    // the owner keeps the value: setting it here would cut `value` loose from the setting it
-    // shows, and a reset, a preset or an import would no longer move the slider
-    function apply(v: float) {
-        root.changed(max(root.hard-min, min(root.hard-max, v)));
-    }
-    FSlider {
-        width: root.slider-width;
-        enabled: root.enabled;
-        controlled: true;
-        overshoot: true;
-        marks: root.marks;
-        value: pow(max(0, min(1, (root.value - root.lo) / root.span)), 1 / root.curve);
-        grabbed => {
-            root.drag-lo = root.lo;
-            root.drag-hi = root.hi;
-        }
-        changed(v) => {
-            let span = max(0.000001, root.drag-hi - root.drag-lo);
-            // a little past an end is still the end (a hand that overshoots); further on, the
-            // value goes on at the track's own rate
-            let past = v > 1.05 ? v - 1.05 : v < -0.05 ? v + 0.05 : 0;
-            let raw = root.drag-lo + pow(max(0, min(1, v)), root.curve) * span + past * span;
-            root.apply(root.snapped(root.step > 0 ? round(raw / root.step) * root.step : raw, v));
-        }
-    }
-    box := Rectangle {
-        width: root.box-width;
-        height: 26px;
-        border-radius: Theme.r-sm;
-        background: field.has-focus ? Theme.hover-strong : Theme.hover;
-        border-width: 1px;
-        border-color: field.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-        opacity: root.enabled ? 1 : 0.4;
-        property <string> label: root.shown(root.value);
-        changed label => {
-            if (!field.has-focus) {
-                field.text = self.label;
-            }
-        }
-        HorizontalLayout {
-            padding-left: 7px;
-            padding-right: 6px;
-            spacing: 2px;
-            field := TextInput {
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-                font-size: Theme.fs-sm;
-                color: Theme.text;
-                selection-background-color: Theme.selection(Theme.accent);
-                selection-foreground-color: Theme.selection-text;
-                enabled: root.enabled;
-                single-line: true;
-                text: box.label;
-                accepted => {
-                    if (self.text.is-float()) {
-                        root.apply(self.text.to-float());
-                    }
-                    self.text = box.label;
-                    self.select-all();
-                }
-                changed has-focus => {
-                    if (self.has-focus) {
-                        self.select-all();
-                    } else {
-                        if (self.text.is-float()) {
-                            root.apply(self.text.to-float());
-                        }
-                        self.text = box.label;
-                    }
-                }
-                key-pressed(e) => {
-                    if (e.text == Key.Escape) {
-                        self.text = box.label;
-                        self.clear-focus();
-                        return accept;
-                    }
-                    if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
-                        let d = root.step > 0 ? root.step : pow(10, -root.decimals);
-                        root.apply(root.value + (e.text == Key.UpArrow ? d : -d) * (e.modifiers.shift ? 10 : 1));
-                        self.text = box.label;
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-            if root.unit != "": Text {
-                text: root.unit;
-                vertical-alignment: center;
-                font-size: Theme.fs-xs;
-                color: Theme.text-faint;
-            }
-        }
-    }
-}
-
-// A number box (the color picker's R G B, H S V): type, or the wheel over it nudges it.
-component NumField inherits Rectangle {
-    in property <string> label;
-    in property <float> value;
-    in property <float> lo: 0;
-    in property <float> hi: 255;
-    in property <int> decimals: 0;
-    callback changed(float);
-    horizontal-stretch: 1;
-    height: 26px;
-    border-radius: Theme.r-sm;
-    background: nf.has-focus ? Theme.hover-strong : Theme.hover;
-    border-width: 1px;
-    border-color: nf.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-    property <string> shown: root.value.to-fixed(root.decimals);
-    changed shown => {
-        if (!nf.has-focus) {
-            nf.text = self.shown;
-        }
-    }
-    function apply(v: float) {
-        root.changed(max(root.lo, min(root.hi, v)));
-    }
-    TouchArea {
-        scroll-event(e) => {
-            let step = root.decimals > 0 ? 0.01 : 1;
-            root.apply(root.value + (e.delta-y > 0 ? step : -step));
-            return accept;
-        }
-    }
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
-        spacing: 4px;
-        Text {
-            text: root.label;
-            color: Theme.text-faint;
-            font-size: 10px;
-            font-weight: 700;
-            vertical-alignment: center;
-        }
-        nf := TextInput {
-            selection-background-color: Theme.selection(Theme.accent);
-            selection-foreground-color: Theme.selection-text;
-            vertical-alignment: center;
-            single-line: true;
-            font-size: Theme.fs-xs;
-            font-family: Theme.mono-family;
-            color: Theme.text;
-            text: root.shown;
-            input-type: decimal;
-            edited => {
-                if (self.text.is-float()) {
-                    root.apply(self.text.to-float());
-                }
-            }
-            accepted => {
-                if (self.text.is-float()) {
-                    root.apply(self.text.to-float());
-                }
-                self.text = root.shown;
-            }
-            changed has-focus => {
-                if (!self.has-focus) {
-                    self.text = root.shown;
-                }
-            }
-            key-pressed(e) => {
-                if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
-                    let step = root.decimals > 0 ? 0.01 : 1;
-                    root.apply(root.value + (e.text == Key.UpArrow ? step : -step));
-                    return accept;
-                }
-                if (e.text == Key.Escape) {
-                    self.text = root.shown;
-                    self.clear-focus();
-                    return accept;
-                }
-                return reject;
-            }
-        }
-    }
-}
-
-// A color picker: saturation × brightness square, hue bar and a hex box. `value` is what it
-// shows; `changed` fires as you drag or type. With `alpha`, an opacity bar too, and the hex box
-// takes #rrggbbaa (#rrggbb keeps the opacity as it is).
-export component ColorPicker inherits VerticalLayout {
-    in property <color> value;
-    in property <bool> alpha: false;
-    callback changed(color);
-    spacing: 8px;
-    property <float> hue;
-    property <float> sat;
-    property <float> val;
-    property <float> alp: 1;
-    // where the value came from: our own drag (keep hue and saturation as dragged, even where
-    // the color can't tell them, like black) or outside
-    property <color> sent;
-    function take() {
-        if (root.value != root.sent) {
-            let c = root.value.to-hsv();
-            if (c.saturation > 0.001 && c.value > 0.001) {
-                root.hue = c.hue;
-            }
-            if (c.value > 0.001) {
-                root.sat = c.saturation;
-            }
-            root.val = c.value;
-            root.alp = root.alpha ? c.alpha : 1;
-        }
-    }
-    function send() {
-        root.sent = hsv(root.hue, root.sat, root.val, root.alpha ? root.alp : 1);
-        root.changed(root.sent);
-    }
-    init => { root.take(); }
-    changed value => { root.take(); }
-    sv := Rectangle {
-        height: 120px;
-        border-radius: Theme.r-sm;
-        clip: true;
-        background: hsv(root.hue, 1, 1);
-        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
-        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
-        Rectangle {
-            x: root.sat * parent.width - self.width / 2;
-            y: (1 - root.val) * parent.height - self.height / 2;
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            border-width: 2px;
-            border-color: #ffffff;
-            drop-shadow-blur: 4px;
-            drop-shadow-color: #00000088;
-        }
-        TouchArea {
-            mouse-cursor: crosshair;
-            function at() {
-                root.sat = max(0, min(1, self.mouse-x / sv.width));
-                root.val = 1 - max(0, min(1, self.mouse-y / sv.height));
-                root.send();
-            }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) {
-                    self.at();
-                }
-            }
-            moved => {
-                if (self.pressed) {
-                    self.at();
-                }
-            }
-        }
-    }
-    hb := Rectangle {
-        height: 14px;
-        border-radius: 7px;
-        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
-        Rectangle {
-            x: root.hue / 360 * (parent.width - self.width);
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            border-width: 2px;
-            border-color: #ffffff;
-            background: hsv(root.hue, 1, 1);
-            drop-shadow-blur: 4px;
-            drop-shadow-color: #00000088;
-        }
-        TouchArea {
-            mouse-cursor: pointer;
-            function at() {
-                root.hue = max(0, min(359.9, self.mouse-x / hb.width * 360));
-                root.send();
-            }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) {
-                    self.at();
-                }
-            }
-            moved => {
-                if (self.pressed) {
-                    self.at();
-                }
-            }
-        }
-    }
-    // opacity: the color from clear to solid, over a checkerboard
-    if root.alpha: ab := Rectangle {
-        height: 14px;
-        border-radius: 7px;
-        clip: true;
-        for i in 2 * ceil(ab.width / 7px): Rectangle {
-            x: floor(i / 2) * 7px;
-            y: mod(i, 2) * 7px;
-            width: 7px;
-            height: 7px;
-            background: mod(floor(i / 2) + i, 2) == 0 ? #ffffff : #c4c4c4;
-        }
-        Rectangle {
-            background: @linear-gradient(90deg, hsv(root.hue, root.sat, root.val, 0) 0%, hsv(root.hue, root.sat, root.val) 100%);
-        }
-        Rectangle {
-            x: root.alp * (parent.width - self.width);
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
-            border-width: 2px;
-            border-color: #ffffff;
-            background: hsv(root.hue, root.sat, root.val, root.alp);
-            drop-shadow-blur: 4px;
-            drop-shadow-color: #00000088;
-        }
-        TouchArea {
-            mouse-cursor: pointer;
-            function at() {
-                root.alp = max(0, min(1, (self.mouse-x - 7px) / (ab.width - 14px)));
-                root.send();
-            }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) {
-                    self.at();
-                }
-            }
-            moved => {
-                if (self.pressed) {
-                    self.at();
-                }
-            }
-        }
-    }
-    // how the value is typed: hex, 0–255, 0–1 or hue / saturation / value (shared by every picker)
-    HorizontalLayout {
-        spacing: 2px;
-        for m[i] in ["HEX", "RGB", "0–1", "HSV"]: Rectangle {
-            height: 20px;
-            horizontal-stretch: 1;
-            border-radius: Theme.r-sm;
-            background: AppState.color-mode == i ? Theme.accent.with-alpha(0.2) : mta.has-hover ? Theme.hover : transparent;
-            Text {
-                text: m;
-                font-size: 10px;
-                font-weight: AppState.color-mode == i ? 750 : 550;
-                color: AppState.color-mode == i ? Theme.text : Theme.text-muted;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            mta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { AppState.color-mode = i; }
-            }
-        }
-    }
-    // 0–255 and 0–1: the color's channels
-    property <float> cr: root.value.red;
-    property <float> cg: root.value.green;
-    property <float> cb: root.value.blue;
-    function set-rgb(r: float, g: float, b: float) {
-        root.sent = transparent;
-        root.changed(rgba(r, g, b, root.alpha ? root.alp : 1));
-    }
-    if AppState.color-mode == 1 || AppState.color-mode == 2: HorizontalLayout {
-        property <float> k: AppState.color-mode == 1 ? 1 : 255;
-        spacing: 4px;
-        NumField { label: "R"; value: root.cr / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(v * parent.k, root.cg, root.cb); } }
-        NumField { label: "G"; value: root.cg / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(root.cr, v * parent.k, root.cb); } }
-        NumField { label: "B"; value: root.cb / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(root.cr, root.cg, v * parent.k); } }
-        if root.alpha: NumField { label: "A"; value: AppState.color-mode == 1 ? root.alp * 255 : root.alp; hi: AppState.color-mode == 1 ? 255 : 1; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.alp = AppState.color-mode == 1 ? v / 255 : v; root.send(); } }
-    }
-    if AppState.color-mode == 3: HorizontalLayout {
-        spacing: 4px;
-        NumField { label: "H"; value: root.hue; hi: 359.9; decimals: 0; changed(v) => { root.hue = v; root.send(); } }
-        NumField { label: "S"; value: root.sat * 100; hi: 100; decimals: 0; changed(v) => { root.sat = v / 100; root.send(); } }
-        NumField { label: "V"; value: root.val * 100; hi: 100; decimals: 0; changed(v) => { root.val = v / 100; root.send(); } }
-        if root.alpha: NumField { label: "A"; value: root.alp * 100; hi: 100; decimals: 0; changed(v) => { root.alp = v / 100; root.send(); } }
-    }
-    if AppState.color-mode == 0: HorizontalLayout {
-        spacing: 8px;
-        Rectangle {
-            width: 26px;
-            height: 26px;
-            border-radius: Theme.r-sm;
-            clip: true;
-            background: #c4c4c4;
-            border-width: 1px;
-            border-color: Theme.glass-border;
-            Rectangle { x: 0; y: 0; width: 13px; height: 13px; background: #ffffff; }
-            Rectangle { x: 13px; y: 13px; width: 13px; height: 13px; background: #ffffff; }
-            Rectangle { background: root.value; }
-        }
-        Rectangle {
-            height: 26px;
-            border-radius: Theme.r-sm;
-            background: hexf.has-focus ? Theme.hover-strong : Theme.hover;
-            border-width: 1px;
-            border-color: hexf.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-            property <string> label: AppState.color-hex(root.alpha ? root.value : root.value.with-alpha(1));
-            changed label => {
-                if (!hexf.has-focus) {
-                    hexf.text = self.label;
-                }
-            }
-            hexf := TextInput {
-                selection-background-color: Theme.selection(Theme.accent);
-                selection-foreground-color: Theme.selection-text;
-                x: 8px;
-                width: parent.width - 16px;
-                vertical-alignment: center;
-                single-line: true;
-                font-size: Theme.fs-sm;
-                font-family: Theme.mono-family;
-                color: Theme.text;
-                text: parent.label;
-                function apply() {
-                    let p = AppState.parse-color(self.text);
-                    if (p.valid) {
-                        // six digits: the color, with the opacity it had
-                        let six = self.text.character-count <= 7;
-                        root.sent = transparent;
-                        root.changed(p.color.with-alpha(!root.alpha ? 1 : six ? root.alp : p.color.alpha / 255));
-                    }
-                }
-                accepted => { self.apply(); }
-                edited => {
-                    let n = self.text.character-count;
-                    if (n == 6 || n == 7 || (root.alpha && (n == 8 || n == 9))) {
-                        self.apply();
-                    }
-                }
-                key-pressed(e) => {
-                    if (e.text == Key.Escape) {
-                        self.text = parent.label;
-                        self.clear-focus();
-                        return accept;
-                    }
-                    return reject;
-                }
-            }
-        }
-    }
-}
-
-// A colour to pick or show, in the icons' shape (Theme.icon-radius: the window's corners while
-// the icons follow them). `on`: it's the one in use. A see-through colour lies over a checker,
-// so it still shows; `glow`: drawn as a soft glow (the caret's glow).
-export component ColorDot inherits Rectangle {
-    in property <color> value;
-    in property <bool> on: false;
-    in property <bool> glow: false;
-    in property <bool> hovered: false;
-    callback clicked();
-    width: 24px;
-    height: 24px;
-    property <length> r: Theme.icon-radius(min(self.width, self.height));
-    property <bool> see-through: root.value.to-hsv().alpha < 0.995;
-    if root.see-through && !root.glow: IconShape {
-        r: root.r;
-        fill: @linear-gradient(135deg, #f2f2f2 0%, #f2f2f2 50%, #3c3c3c 50%, #3c3c3c 100%);
-    }
-    IconShape {
-        r: root.r;
-        fill: root.glow ? @radial-gradient(circle, root.value 0%, root.value.with-alpha(0) 80%) : root.value;
-        stroke: root.on ? Theme.text-muted : (ta.has-hover || root.hovered) ? Theme.text-faint : Theme.glass-border;
-        stroke-width: root.on ? 3px : 1px;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-// A colour swatch that opens a colour picker over the page (it closes on a click outside it
-// or Escape), so the settings around it don't move. It shows the colour it sets, with a pencil
-// in its corner (it can be changed); `marked`: a colour of your own is on.
-export component ColorSwatch inherits Rectangle {
-    in property <color> value;
-    in property <bool> alpha: false;
-    in property <bool> marked: false;
-    // drawn as a glow (the caret's swatches)
-    in property <bool> glow: false;
-    callback changed(color);
-    // a gradient's stop: its position (0–1) in a field above the picker
-    in property <bool> has-pos: false;
-    in property <float> pos;
-    callback pos-changed(float);
-    // opens the picker (a double click on a gradient's stop)
-    public function open() { pop.show(); }
-    width: 24px;
-    height: 24px;
-    ColorDot {
-        width: root.width;
-        height: root.height;
-        value: root.value;
-        on: root.marked;
-        glow: root.glow;
-        clicked => { pop.show(); }
-    }
-    Rectangle {
-        x: root.width - self.width + 4px;
-        y: root.height - self.height + 4px;
-        width: 13px;
-        height: 13px;
-        border-radius: 6.5px;
-        background: Theme.popup;
-        border-width: 1px;
-        border-color: Theme.glass-border;
-        Image {
-            source: Icons.edit;
-            width: 8px;
-            height: 8px;
-            colorize: Theme.text-muted;
-        }
-    }
-    pop := PopupWindow {
-        x: root.width - self.width;
-        y: root.height + 8px;
-        width: 284px;
-        height: box.preferred-height;
-        close-policy: close-on-click-outside;
-        box := Rectangle {
-            border-radius: Theme.r-md;
-            background: Theme.popup;
-            border-width: 1px;
-            border-color: Theme.popup-border;
-            drop-shadow-blur: 18px;
-            drop-shadow-color: #00000066;
-            FocusScope {
-                init => { self.focus(); }
-                key-pressed(e) => {
-                    if (e.text == Key.Escape) {
-                        pop.close();
-                        return accept;
-                    }
-                    reject
-                }
-            }
-            VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
-                if root.has-pos: HorizontalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Position";
-                        color: Theme.text-muted;
-                        font-size: Theme.fs-xs;
-                        vertical-alignment: center;
-                    }
-                    NumField {
-                        label: "%";
-                        value: root.pos * 100;
-                        hi: 100;
-                        decimals: 1;
-                        changed(v) => { root.pos-changed(v / 100); }
-                    }
-                }
-                ColorPicker {
-                    alpha: root.alpha;
-                    value: root.value;
-                    changed(c) => { root.changed(c); }
-                }
-            }
-        }
-    }
-}
-
-export component Segmented inherits Rectangle {
-    in property <[string]> options;
-    in-out property <int> selected;
-    callback picked(int);
-    height: 34px;
-    border-radius: Theme.r-sm + 2px;
-    background: Theme.hover;
-    border-width: 1px;
-    border-color: Theme.glass-border;
-    HorizontalLayout {
-        padding: 3px;
-        spacing: 2px;
-        for opt[i] in root.options: Rectangle {
-            horizontal-stretch: 1;
-            border-radius: Theme.r-sm;
-            background: i == root.selected ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.hover : transparent;
-            border-width: i == root.selected ? 1px : 0px;
-            border-color: Theme.accent.with-alpha(0.5);
-            animate background { duration: Theme.anim; easing: Motion.ease; }
-            Text {
-                text: opt;
-                font-size: Theme.fs-sm;
-                font-weight: i == root.selected ? 650 : 500;
-                color: i == root.selected ? Theme.text : Theme.text-muted;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            sta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.selected = i;
-                    root.picked(i);
-                }
-            }
-        }
-    }
-}
-
-export component SectionLabel inherits Text {
-    color: Theme.text-faint;
-    font-size: Theme.fs-xs;
-    font-weight: 700;
-    letter-spacing: 0.6px;
-}
-
-export component Divider inherits Rectangle {
-    height: 1px;
-    background: Theme.divider;
-}
-
-// Something still loading: a quarter ring going round.
-export component Spinner inherits Rectangle {
-    in property <color> tone: #ffffffaa;
-    in property <length> stroke-width: 2px;
-    width: 18px;
-    height: 18px;
-    Path {
-        width: root.width;
-        height: root.height;
-        viewbox-width: 18;
-        viewbox-height: 18;
-        // drawn where it is now, not turned as a picture (that wobbled by a pixel)
-        property <angle> a: mod(animation-tick(), 900ms) / 900ms * 360deg;
-        commands: "M " + (9 + 7.5 * sin(self.a)) + " " + (9 - 7.5 * cos(self.a))
-            + " A 7.5 7.5 0 0 1 " + (9 + 7.5 * cos(self.a)) + " " + (9 + 7.5 * sin(self.a));
-        stroke: root.tone;
-        stroke-width: root.stroke-width;
-        stroke-line-cap: round;
-    }
-}
-
-// Skeleton block with a "shimmer" effect (runs only while it is visible).
-export component Skeleton inherits Rectangle {
-    border-radius: 6px;
-    background: Theme.hover-strong;
-    clip: true;
-    Rectangle {
-        width: 40%;
-        x: (mod(Theme.pulse / 1ms, 1400) / 1400) * (parent.width * 1.6) - parent.width * 0.4;
-        background: @linear-gradient(90deg, transparent 0%, Theme.text.with-alpha(0.07) 50%, transparent 100%);
-    }
-}
-
 // The text caret, drawn instead of the TextInput's own (set its text-cursor-width to 0 and feed
 // this from cursor-position-changed). Everything about it comes from the Caret global: shape,
 // color, blink, glide and a trail ("smear" stretches it from where it was, like Neovide; "ghosts"
@@ -1986,6 +1296,790 @@ export component SmoothCaret inherits Rectangle {
     }
 }
 
+// One line of text to type in, with the drawn caret: every text field that has one line is this
+// (a box round it is its own). What doesn't fit moves along as the caret does.
+export component LineInput inherits Rectangle {
+    in-out property <string> text;
+    // shown while there's nothing typed
+    in property <string> placeholder;
+    // what is typed doesn't show
+    in property <bool> secret: false;
+    in property <InputType> input-type: root.secret ? InputType.password : InputType.text;
+    in property <bool> enabled: true;
+    // vim's keys in it while vim mode is on: Esc to normal mode, a second Esc as without vim
+    in property <bool> vim: false;
+    property <string> vim-mode: "insert";
+    in property <length> font-size: Theme.fs-sm;
+    in property <string> font-family: Theme.font-family;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    callback key-pressed(KeyEvent) -> EventResult;
+    public function select-all() { input.select-all(); }
+    forward-focus: input;
+    preferred-height: input.preferred-height;
+    min-width: 10px;
+    clip: true;
+    property <length> cx;
+    property <length> along;
+    // it had the keyboard when another window took it: its caret stays, as an outline
+    property <bool> held;
+    changed has-focus => {
+        if (CaretFx.window-active) {
+            root.held = root.has-focus;
+        }
+        if (root.has-focus && root.vim) {
+            AppState.vim-field-reset();
+            root.vim-mode = "insert";
+        }
+    }
+    function follow() {
+        if (root.cx + root.along < 0px) {
+            root.along = -root.cx;
+        } else if (root.cx + root.along > root.width - 2px) {
+            root.along = root.width - 2px - root.cx;
+        }
+    }
+    changed width => { root.follow(); }
+    if root.text == "" && root.placeholder != "": Text {
+        x: 0;
+        width: parent.width;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.text-faint;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    input := TextInput {
+        x: min(0px, max(root.width - self.width, root.along));
+        width: max(root.width, self.preferred-width + 2px);
+        height: parent.height;
+        text <=> root.text;
+        enabled: root.enabled;
+        input-type: root.input-type;
+        color: Theme.text;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        horizontal-alignment: root.horizontal-alignment;
+        vertical-alignment: center;
+        single-line: true;
+        text-cursor-width: 0px; // drawn by SmoothCaret
+        selection-background-color: Theme.selection(Theme.accent);
+        selection-foreground-color: Theme.selection-text;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+        key-pressed(e) => {
+            if (root.vim && AppState.vim-enabled && e.text != Key.Return) {
+                let r = AppState.vim-key-field(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                root.vim-mode = r.mode;
+                if (r.handled) {
+                    if (r.text != self.text) {
+                        self.text = r.text;
+                        root.edited(self.text);
+                    }
+                    self.set-selection-offsets(r.anchor, r.cursor);
+                    return accept;
+                }
+            }
+            return root.key-pressed(e);
+        }
+        cursor-position-changed(pos) => {
+            root.cx = pos.x;
+            root.follow();
+        }
+    }
+    if input.has-focus || root.held: SmoothCaret {
+        target-x: input.x + (root.text == "" && root.horizontal-alignment == TextHorizontalAlignment.left ? 0px : root.cx);
+        target-y: (parent.height - self.line-height) / 2;
+        line-height: input.font-metrics.ascent - input.font-metrics.descent;
+        char-width: input.font-size * 0.58;
+        focused: input.has-focus;
+        shown: !input.has-selection || root.vim-mode == "visual";
+        mode: root.vim && AppState.vim-enabled ? root.vim-mode : "insert";
+        glyph: AppState.char-at(input.text, input.cursor-position-byte-offset);
+        glyph-size: input.font-size;
+        glyph-family: root.font-family;
+    }
+}
+
+// A slider with a value box, like Blender's: the slider covers a comfortable ("soft") range,
+// the box takes any number you type within the hard limits (Enter or leaving it applies, Esc
+// cancels, Up / Down nudge by a step). The value is in real units, shown with `decimals`.
+export component NumSlider inherits HorizontalLayout {
+    in-out property <float> value;
+    in property <float> soft-min: 0;
+    in property <float> soft-max: 1;
+    in property <float> hard-min: -1000000;
+    in property <float> hard-max: 1000000;
+    // the slider snaps to this (0 = smooth); typed values aren't snapped
+    in property <float> step: 0;
+    in property <int> decimals: 0;
+    in property <string> unit;
+    in property <bool> enabled: true;
+    // slider position = fraction ^ (1 / curve): above 1 gives the low end more room
+    in property <float> curve: 1;
+    // values the slider is drawn to when it's near one (eight at most, above 0; typed ones
+    // aren't), and where they are on it (`mark-at`)
+    in property <[float]> snaps;
+    in property <[float]> marks;
+    in property <length> slider-width: 240px;
+    in property <length> box-width: 64px;
+    callback changed(float);
+    spacing: 8px;
+    alignment: end;
+    // the slider's range: the soft one, stretched to a value beyond it. Dragging on past an end
+    // keeps going (up to the hard limits) with the knob held at that end, so letting go never
+    // moves it; typed values work the same way.
+    property <float> lo: min(root.soft-min, root.value);
+    property <float> hi: max(root.soft-max, root.value);
+    property <float> span: max(0.000001, root.hi - root.lo);
+    // the range when the drag started: it holds still while you drag
+    property <float> drag-lo;
+    property <float> drag-hi;
+    // `v`, or snap `i` when the knob, at `at`, is within a few px of it
+    pure function pulled(v: float, i: int, at: float) -> float {
+        let s = root.snaps[i];
+        return i < root.snaps.length && abs(pow(max(0, (s - root.drag-lo) / max(0.000001, root.drag-hi - root.drag-lo)), 1 / root.curve) - at) < 5px / root.slider-width ? s : v;
+    }
+    pure function snapped(v: float, at: float) -> float {
+        return pulled(pulled(pulled(pulled(pulled(pulled(pulled(pulled(v, 0, at), 1, at), 2, at), 3, at), 4, at), 5, at), 6, at), 7, at);
+    }
+    pure function shown(v: float) -> string {
+        let m = pow(10, root.decimals);
+        return round(v * m) / m;
+    }
+    // the owner keeps the value: setting it here would cut `value` loose from the setting it
+    // shows, and a reset, a preset or an import would no longer move the slider
+    function apply(v: float) {
+        root.changed(max(root.hard-min, min(root.hard-max, v)));
+    }
+    FSlider {
+        width: root.slider-width;
+        enabled: root.enabled;
+        controlled: true;
+        overshoot: true;
+        marks: root.marks;
+        value: pow(max(0, min(1, (root.value - root.lo) / root.span)), 1 / root.curve);
+        grabbed => {
+            root.drag-lo = root.lo;
+            root.drag-hi = root.hi;
+        }
+        changed(v) => {
+            let span = max(0.000001, root.drag-hi - root.drag-lo);
+            // a little past an end is still the end (a hand that overshoots); further on, the
+            // value goes on at the track's own rate
+            let past = v > 1.05 ? v - 1.05 : v < -0.05 ? v + 0.05 : 0;
+            let raw = root.drag-lo + pow(max(0, min(1, v)), root.curve) * span + past * span;
+            root.apply(root.snapped(root.step > 0 ? round(raw / root.step) * root.step : raw, v));
+        }
+    }
+    box := Rectangle {
+        width: root.box-width;
+        height: 26px;
+        border-radius: Theme.r-sm;
+        background: field.has-focus ? Theme.hover-strong : Theme.hover;
+        border-width: 1px;
+        border-color: field.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        opacity: root.enabled ? 1 : 0.4;
+        property <string> label: root.shown(root.value);
+        changed label => {
+            if (!field.has-focus) {
+                field.text = self.label;
+            }
+        }
+        HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 6px;
+            spacing: 2px;
+            field := LineInput {
+                horizontal-stretch: 1;
+                font-size: Theme.fs-sm;
+                enabled: root.enabled;
+                text: box.label;
+                accepted => {
+                    if (self.text.is-float()) {
+                        root.apply(self.text.to-float());
+                    }
+                    self.text = box.label;
+                    self.select-all();
+                }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        self.select-all();
+                    } else {
+                        if (self.text.is-float()) {
+                            root.apply(self.text.to-float());
+                        }
+                        self.text = box.label;
+                    }
+                }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        self.text = box.label;
+                        self.clear-focus();
+                        return accept;
+                    }
+                    if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                        let d = root.step > 0 ? root.step : pow(10, -root.decimals);
+                        root.apply(root.value + (e.text == Key.UpArrow ? d : -d) * (e.modifiers.shift ? 10 : 1));
+                        self.text = box.label;
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            if root.unit != "": Text {
+                text: root.unit;
+                vertical-alignment: center;
+                font-size: Theme.fs-xs;
+                color: Theme.text-faint;
+            }
+        }
+    }
+}
+
+// A number box (the color picker's R G B, H S V): type, or the wheel over it nudges it.
+component NumField inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    in property <float> lo: 0;
+    in property <float> hi: 255;
+    in property <int> decimals: 0;
+    callback changed(float);
+    horizontal-stretch: 1;
+    height: 26px;
+    border-radius: Theme.r-sm;
+    background: nf.has-focus ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: nf.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+    property <string> shown: root.value.to-fixed(root.decimals);
+    changed shown => {
+        if (!nf.has-focus) {
+            nf.text = self.shown;
+        }
+    }
+    function apply(v: float) {
+        root.changed(max(root.lo, min(root.hi, v)));
+    }
+    TouchArea {
+        scroll-event(e) => {
+            let step = root.decimals > 0 ? 0.01 : 1;
+            root.apply(root.value + (e.delta-y > 0 ? step : -step));
+            return accept;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 4px;
+        Text {
+            text: root.label;
+            color: Theme.text-faint;
+            font-size: 10px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        nf := LineInput {
+            font-size: Theme.fs-xs;
+            font-family: Theme.mono-family;
+            text: root.shown;
+            input-type: decimal;
+            edited => {
+                if (self.text.is-float()) {
+                    root.apply(self.text.to-float());
+                }
+            }
+            accepted => {
+                if (self.text.is-float()) {
+                    root.apply(self.text.to-float());
+                }
+                self.text = root.shown;
+            }
+            changed has-focus => {
+                if (!self.has-focus) {
+                    self.text = root.shown;
+                }
+            }
+            key-pressed(e) => {
+                if (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                    let step = root.decimals > 0 ? 0.01 : 1;
+                    root.apply(root.value + (e.text == Key.UpArrow ? step : -step));
+                    return accept;
+                }
+                if (e.text == Key.Escape) {
+                    self.text = root.shown;
+                    self.clear-focus();
+                    return accept;
+                }
+                return reject;
+            }
+        }
+    }
+}
+
+// A color picker: saturation × brightness square, hue bar and a hex box. `value` is what it
+// shows; `changed` fires as you drag or type. With `alpha`, an opacity bar too, and the hex box
+// takes #rrggbbaa (#rrggbb keeps the opacity as it is).
+export component ColorPicker inherits VerticalLayout {
+    in property <color> value;
+    in property <bool> alpha: false;
+    callback changed(color);
+    spacing: 8px;
+    property <float> hue;
+    property <float> sat;
+    property <float> val;
+    property <float> alp: 1;
+    // where the value came from: our own drag (keep hue and saturation as dragged, even where
+    // the color can't tell them, like black) or outside
+    property <color> sent;
+    function take() {
+        if (root.value != root.sent) {
+            let c = root.value.to-hsv();
+            if (c.saturation > 0.001 && c.value > 0.001) {
+                root.hue = c.hue;
+            }
+            if (c.value > 0.001) {
+                root.sat = c.saturation;
+            }
+            root.val = c.value;
+            root.alp = root.alpha ? c.alpha : 1;
+        }
+    }
+    function send() {
+        root.sent = hsv(root.hue, root.sat, root.val, root.alpha ? root.alp : 1);
+        root.changed(root.sent);
+    }
+    init => { root.take(); }
+    changed value => { root.take(); }
+    sv := Rectangle {
+        height: 120px;
+        border-radius: Theme.r-sm;
+        clip: true;
+        background: hsv(root.hue, 1, 1);
+        Rectangle { background: @linear-gradient(90deg, #ffffff 0%, #ffffff00 100%); }
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+        Rectangle {
+            x: root.sat * parent.width - self.width / 2;
+            y: (1 - root.val) * parent.height - self.height / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            border-width: 2px;
+            border-color: #ffffff;
+            drop-shadow-blur: 4px;
+            drop-shadow-color: #00000088;
+        }
+        TouchArea {
+            mouse-cursor: crosshair;
+            function at() {
+                root.sat = max(0, min(1, self.mouse-x / sv.width));
+                root.val = 1 - max(0, min(1, self.mouse-y / sv.height));
+                root.send();
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.at();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    self.at();
+                }
+            }
+        }
+    }
+    hb := Rectangle {
+        height: 14px;
+        border-radius: 7px;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.7%, #00ff00 33.3%, #00ffff 50%, #0000ff 66.7%, #ff00ff 83.3%, #ff0000 100%);
+        Rectangle {
+            x: root.hue / 360 * (parent.width - self.width);
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: hsv(root.hue, 1, 1);
+            drop-shadow-blur: 4px;
+            drop-shadow-color: #00000088;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            function at() {
+                root.hue = max(0, min(359.9, self.mouse-x / hb.width * 360));
+                root.send();
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.at();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    self.at();
+                }
+            }
+        }
+    }
+    // opacity: the color from clear to solid, over a checkerboard
+    if root.alpha: ab := Rectangle {
+        height: 14px;
+        border-radius: 7px;
+        clip: true;
+        for i in 2 * ceil(ab.width / 7px): Rectangle {
+            x: floor(i / 2) * 7px;
+            y: mod(i, 2) * 7px;
+            width: 7px;
+            height: 7px;
+            background: mod(floor(i / 2) + i, 2) == 0 ? #ffffff : #c4c4c4;
+        }
+        Rectangle {
+            background: @linear-gradient(90deg, hsv(root.hue, root.sat, root.val, 0) 0%, hsv(root.hue, root.sat, root.val) 100%);
+        }
+        Rectangle {
+            x: root.alp * (parent.width - self.width);
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            border-width: 2px;
+            border-color: #ffffff;
+            background: hsv(root.hue, root.sat, root.val, root.alp);
+            drop-shadow-blur: 4px;
+            drop-shadow-color: #00000088;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            function at() {
+                root.alp = max(0, min(1, (self.mouse-x - 7px) / (ab.width - 14px)));
+                root.send();
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.at();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    self.at();
+                }
+            }
+        }
+    }
+    // how the value is typed: hex, 0–255, 0–1 or hue / saturation / value (shared by every picker)
+    HorizontalLayout {
+        spacing: 2px;
+        for m[i] in ["HEX", "RGB", "0–1", "HSV"]: Rectangle {
+            height: 20px;
+            horizontal-stretch: 1;
+            border-radius: Theme.r-sm;
+            background: AppState.color-mode == i ? Theme.accent.with-alpha(0.2) : mta.has-hover ? Theme.hover : transparent;
+            Text {
+                text: m;
+                font-size: 10px;
+                font-weight: AppState.color-mode == i ? 750 : 550;
+                color: AppState.color-mode == i ? Theme.text : Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            mta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.color-mode = i; }
+            }
+        }
+    }
+    // 0–255 and 0–1: the color's channels
+    property <float> cr: root.value.red;
+    property <float> cg: root.value.green;
+    property <float> cb: root.value.blue;
+    function set-rgb(r: float, g: float, b: float) {
+        root.sent = transparent;
+        root.changed(rgba(r, g, b, root.alpha ? root.alp : 1));
+    }
+    if AppState.color-mode == 1 || AppState.color-mode == 2: HorizontalLayout {
+        property <float> k: AppState.color-mode == 1 ? 1 : 255;
+        spacing: 4px;
+        NumField { label: "R"; value: root.cr / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(v * parent.k, root.cg, root.cb); } }
+        NumField { label: "G"; value: root.cg / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(root.cr, v * parent.k, root.cb); } }
+        NumField { label: "B"; value: root.cb / parent.k; hi: 255 / parent.k; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.set-rgb(root.cr, root.cg, v * parent.k); } }
+        if root.alpha: NumField { label: "A"; value: AppState.color-mode == 1 ? root.alp * 255 : root.alp; hi: AppState.color-mode == 1 ? 255 : 1; decimals: AppState.color-mode == 1 ? 0 : 3; changed(v) => { root.alp = AppState.color-mode == 1 ? v / 255 : v; root.send(); } }
+    }
+    if AppState.color-mode == 3: HorizontalLayout {
+        spacing: 4px;
+        NumField { label: "H"; value: root.hue; hi: 359.9; decimals: 0; changed(v) => { root.hue = v; root.send(); } }
+        NumField { label: "S"; value: root.sat * 100; hi: 100; decimals: 0; changed(v) => { root.sat = v / 100; root.send(); } }
+        NumField { label: "V"; value: root.val * 100; hi: 100; decimals: 0; changed(v) => { root.val = v / 100; root.send(); } }
+        if root.alpha: NumField { label: "A"; value: root.alp * 100; hi: 100; decimals: 0; changed(v) => { root.alp = v / 100; root.send(); } }
+    }
+    if AppState.color-mode == 0: HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: Theme.r-sm;
+            clip: true;
+            background: #c4c4c4;
+            border-width: 1px;
+            border-color: Theme.glass-border;
+            Rectangle { x: 0; y: 0; width: 13px; height: 13px; background: #ffffff; }
+            Rectangle { x: 13px; y: 13px; width: 13px; height: 13px; background: #ffffff; }
+            Rectangle { background: root.value; }
+        }
+        Rectangle {
+            height: 26px;
+            border-radius: Theme.r-sm;
+            background: hexf.has-focus ? Theme.hover-strong : Theme.hover;
+            border-width: 1px;
+            border-color: hexf.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+            property <string> label: AppState.color-hex(root.alpha ? root.value : root.value.with-alpha(1));
+            changed label => {
+                if (!hexf.has-focus) {
+                    hexf.text = self.label;
+                }
+            }
+            hexf := LineInput {
+                x: 8px;
+                width: parent.width - 16px;
+                font-size: Theme.fs-sm;
+                font-family: Theme.mono-family;
+                text: parent.label;
+                function apply() {
+                    let p = AppState.parse-color(self.text);
+                    if (p.valid) {
+                        // six digits: the color, with the opacity it had
+                        let six = self.text.character-count <= 7;
+                        root.sent = transparent;
+                        root.changed(p.color.with-alpha(!root.alpha ? 1 : six ? root.alp : p.color.alpha / 255));
+                    }
+                }
+                accepted => { self.apply(); }
+                edited => {
+                    let n = self.text.character-count;
+                    if (n == 6 || n == 7 || (root.alpha && (n == 8 || n == 9))) {
+                        self.apply();
+                    }
+                }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        self.text = parent.label;
+                        self.clear-focus();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+        }
+    }
+}
+
+// A colour to pick or show, in the icons' shape (Theme.icon-radius: the window's corners while
+// the icons follow them). `on`: it's the one in use. A see-through colour lies over a checker,
+// so it still shows; `glow`: drawn as a soft glow (the caret's glow).
+export component ColorDot inherits Rectangle {
+    in property <color> value;
+    in property <bool> on: false;
+    in property <bool> glow: false;
+    in property <bool> hovered: false;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    property <length> r: Theme.icon-radius(min(self.width, self.height));
+    property <bool> see-through: root.value.to-hsv().alpha < 0.995;
+    if root.see-through && !root.glow: IconShape {
+        r: root.r;
+        fill: @linear-gradient(135deg, #f2f2f2 0%, #f2f2f2 50%, #3c3c3c 50%, #3c3c3c 100%);
+    }
+    IconShape {
+        r: root.r;
+        fill: root.glow ? @radial-gradient(circle, root.value 0%, root.value.with-alpha(0) 80%) : root.value;
+        stroke: root.on ? Theme.text-muted : (ta.has-hover || root.hovered) ? Theme.text-faint : Theme.glass-border;
+        stroke-width: root.on ? 3px : 1px;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A colour swatch that opens a colour picker over the page (it closes on a click outside it
+// or Escape), so the settings around it don't move. It shows the colour it sets, with a pencil
+// in its corner (it can be changed); `marked`: a colour of your own is on.
+export component ColorSwatch inherits Rectangle {
+    in property <color> value;
+    in property <bool> alpha: false;
+    in property <bool> marked: false;
+    // drawn as a glow (the caret's swatches)
+    in property <bool> glow: false;
+    callback changed(color);
+    // a gradient's stop: its position (0–1) in a field above the picker
+    in property <bool> has-pos: false;
+    in property <float> pos;
+    callback pos-changed(float);
+    // opens the picker (a double click on a gradient's stop)
+    public function open() { pop.show(); }
+    width: 24px;
+    height: 24px;
+    ColorDot {
+        width: root.width;
+        height: root.height;
+        value: root.value;
+        on: root.marked;
+        glow: root.glow;
+        clicked => { pop.show(); }
+    }
+    Rectangle {
+        x: root.width - self.width + 4px;
+        y: root.height - self.height + 4px;
+        width: 13px;
+        height: 13px;
+        border-radius: 6.5px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        Image {
+            source: Icons.edit;
+            width: 8px;
+            height: 8px;
+            colorize: Theme.text-muted;
+        }
+    }
+    pop := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + 8px;
+        width: 284px;
+        height: box.preferred-height;
+        close-policy: close-on-click-outside;
+        box := Rectangle {
+            border-radius: Theme.r-md;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.popup-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000066;
+            FocusScope {
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        pop.close();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            VerticalLayout {
+                padding: 12px;
+                spacing: 10px;
+                if root.has-pos: HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Position";
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                    }
+                    NumField {
+                        label: "%";
+                        value: root.pos * 100;
+                        hi: 100;
+                        decimals: 1;
+                        changed(v) => { root.pos-changed(v / 100); }
+                    }
+                }
+                ColorPicker {
+                    alpha: root.alpha;
+                    value: root.value;
+                    changed(c) => { root.changed(c); }
+                }
+            }
+        }
+    }
+}
+
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> selected;
+    callback picked(int);
+    height: 34px;
+    border-radius: Theme.r-sm + 2px;
+    background: Theme.hover;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for opt[i] in root.options: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: Theme.r-sm;
+            background: i == root.selected ? Theme.accent.with-alpha(0.22) : sta.has-hover ? Theme.hover : transparent;
+            border-width: i == root.selected ? 1px : 0px;
+            border-color: Theme.accent.with-alpha(0.5);
+            animate background { duration: Theme.anim; easing: Motion.ease; }
+            Text {
+                text: opt;
+                font-size: Theme.fs-sm;
+                font-weight: i == root.selected ? 650 : 500;
+                color: i == root.selected ? Theme.text : Theme.text-muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            sta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.selected = i;
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+export component SectionLabel inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.fs-xs;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+// Something still loading: a quarter ring going round.
+export component Spinner inherits Rectangle {
+    in property <color> tone: #ffffffaa;
+    in property <length> stroke-width: 2px;
+    width: 18px;
+    height: 18px;
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: 18;
+        viewbox-height: 18;
+        // drawn where it is now, not turned as a picture (that wobbled by a pixel)
+        property <angle> a: mod(animation-tick(), 900ms) / 900ms * 360deg;
+        commands: "M " + (9 + 7.5 * sin(self.a)) + " " + (9 - 7.5 * cos(self.a))
+            + " A 7.5 7.5 0 0 1 " + (9 + 7.5 * cos(self.a)) + " " + (9 + 7.5 * sin(self.a));
+        stroke: root.tone;
+        stroke-width: root.stroke-width;
+        stroke-line-cap: round;
+    }
+}
+
+// Skeleton block with a "shimmer" effect (runs only while it is visible).
+export component Skeleton inherits Rectangle {
+    border-radius: 6px;
+    background: Theme.hover-strong;
+    clip: true;
+    Rectangle {
+        width: 40%;
+        x: (mod(Theme.pulse / 1ms, 1400) / 1400) * (parent.width * 1.6) - parent.width * 0.4;
+        background: @linear-gradient(90deg, transparent 0%, Theme.text.with-alpha(0.07) 50%, transparent 100%);
+    }
+}
+
 // Highlights a text field can't draw itself: vim's visual block, or what a `:s` being typed
 // will replace. Placed under the field (same x / y), measured from where the caret is, one
 // character cell at a time (exact for a monospaced font, close for others).
@@ -2073,13 +2167,8 @@ export component SearchField inherits Rectangle {
     // vim's keys in it while vim mode is on (Settings' search): Esc to normal mode, a second
     // Esc as without vim
     in property <bool> vim: false;
-    property <string> vim-mode: "insert";
     // counted, so a press that lands in a search field leaves it there (AppState.island-press)
     changed focused => {
-        if (self.focused && root.vim) {
-            AppState.vim-field-reset();
-            root.vim-mode = "insert";
-        }
         if (self.focused) {
             AppState.field-tick += 1;
             if (self.island != "") {
@@ -2092,7 +2181,6 @@ export component SearchField inherits Rectangle {
     public function grab() {
         input.focus();
     }
-    property <length> caret-x;
     height: 34px;
     border-radius: Theme.r-sm + 2px;
     background: Theme.hover;
@@ -2112,77 +2200,31 @@ export component SearchField inherits Rectangle {
             colorize: Theme.text-faint;
         }
         // a narrow field (a narrow chat's header) keeps its text inside it
-        Rectangle {
+        input := LineInput {
             horizontal-stretch: 1;
-            clip: true;
-            input := TextInput {
-                text <=> root.text;
-                color: Theme.text;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-                single-line: true;
-                text-cursor-width: 0px; // drawn by SmoothCaret
-                selection-background-color: Theme.selection(Theme.accent);
-                selection-foreground-color: Theme.selection-text;
-                edited => { root.edited(self.text); }
-                accepted => { root.accepted(self.text); }
-                cursor-position-changed(pos) => {
-                    root.caret-x = pos.x;
-                    caret.wake();
+            text <=> root.text;
+            placeholder: root.placeholder;
+            vim: root.vim;
+            edited(t) => { root.edited(t); }
+            accepted(t) => { root.accepted(t); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.escape();
+                    return accept;
                 }
-                key-pressed(e) => {
-                    if (root.vim && AppState.vim-enabled && e.text != Key.Return) {
-                        let r = AppState.vim-key-field(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
-                        root.vim-mode = r.mode;
-                        if (r.handled) {
-                            if (r.text != self.text) {
-                                self.text = r.text;
-                                root.edited(self.text);
-                            }
-                            self.set-selection-offsets(r.anchor, r.cursor);
-                            caret.wake();
-                            return accept;
-                        }
-                    }
-                    if (e.text == Key.Escape) {
-                        root.escape();
-                        return accept;
-                    }
-                    // Ctrl+J / Ctrl+N and Ctrl+K / Ctrl+P as the arrows (where the window leaves
-                    // them to it: a picker over the app)
-                    if (root.arrows-out && e.modifiers.control && !e.modifiers.alt) {
-                        if (e.text == "j" || e.text == "n") { root.arrow("down"); return accept; }
-                        if (e.text == "k" || e.text == "p") { root.arrow("up"); return accept; }
-                    }
-                    if (root.arrows-out && !e.modifiers.control && !e.modifiers.alt) {
-                        if (e.text == Key.DownArrow) { root.arrow("down"); return accept; }
-                        if (e.text == Key.UpArrow) { root.arrow("up"); return accept; }
-                        if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) { root.arrow("backtab"); return accept; }
-                        if (e.text == Key.Tab) { root.arrow("tab"); return accept; }
-                    }
-                    return reject;
+                // Ctrl+J / Ctrl+N and Ctrl+K / Ctrl+P as the arrows (where the window leaves
+                // them to it: a picker over the app)
+                if (root.arrows-out && e.modifiers.control && !e.modifiers.alt) {
+                    if (e.text == "j" || e.text == "n") { root.arrow("down"); return accept; }
+                    if (e.text == "k" || e.text == "p") { root.arrow("up"); return accept; }
                 }
-            }
-            caret := SmoothCaret {
-                target-x: root.text == "" ? 0px : root.caret-x;
-                target-y: (parent.height - self.line-height) / 2;
-                line-height: input.font-metrics.ascent - input.font-metrics.descent;
-                char-width: input.font-size * 0.58;
-                focused: input.has-focus;
-                shown: !input.has-selection || root.vim-mode == "visual";
-                mode: root.vim && AppState.vim-enabled ? root.vim-mode : "insert";
-                glyph: AppState.char-at(input.text, input.cursor-position-byte-offset);
-                glyph-size: input.font-size;
-            }
-            if root.text == "": Text {
-                x: 0;
-                text: root.placeholder;
-                color: Theme.text-faint;
-                font-size: Theme.fs-sm;
-                vertical-alignment: center;
-                height: parent.height;
-                width: parent.width;
-                overflow: elide;
+                if (root.arrows-out && !e.modifiers.control && !e.modifiers.alt) {
+                    if (e.text == Key.DownArrow) { root.arrow("down"); return accept; }
+                    if (e.text == Key.UpArrow) { root.arrow("up"); return accept; }
+                    if (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) { root.arrow("backtab"); return accept; }
+                    if (e.text == Key.Tab) { root.arrow("tab"); return accept; }
+                }
+                return reject;
             }
         }
     }
