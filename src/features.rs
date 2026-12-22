@@ -2169,6 +2169,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.type_out = s.get_type_out();
     p.type_ms = s.get_type_ms();
     p.voice_gain = s.get_auto_gain();
+    p.voice_msg_kbps = s.get_voice_msg_kbps();
     p.overlay = s.get_call_overlay();
     p.overlay_corner = s.get_overlay_corner().to_string();
     p.overlay_screen = s.get_overlay_screen().to_string();
@@ -2416,6 +2417,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_type_out(p.type_out.clamp(0, 3));
         s.set_type_ms(p.type_ms.clamp(50, 2000));
         s.set_auto_gain(p.voice_gain);
+        s.set_voice_msg_kbps(p.voice_msg_kbps);
         s.set_call_overlay(p.overlay);
         s.set_overlay_corner(p.overlay_corner.clone().into());
         s.set_overlay_screen(p.overlay_screen.clone().into());

@@ -243,6 +243,8 @@ pub struct Prefs {
     pub voice_noise_kind: i32,
     /// Automatic microphone gain.
     pub voice_gain: bool,
+    /// What voice messages are recorded at (kbit/s).
+    pub voice_msg_kbps: i32,
     /// The call overlay (src/overlay.rs): on, its corner, its size in %, how dark its rows
     /// are, and only the ones who talk. Only on this machine.
     pub overlay: bool,
@@ -374,6 +376,7 @@ impl Default for Prefs {
             voice_noise: true,
             voice_noise_kind: 0,
             voice_gain: false,
+            voice_msg_kbps: zeux_voice::CLIP_BITRATE / 1000,
             overlay: false,
             overlay_corner: "top-left".into(),
             overlay_screen: String::new(),
@@ -556,6 +559,7 @@ impl Prefs {
                 put("voice_noise", self.voice_noise.to_string());
                 put("voice_noise_kind", self.voice_noise_kind.to_string());
                 put("voice_gain", self.voice_gain.to_string());
+                put("voice_msg_kbps", self.voice_msg_kbps.to_string());
                 put("overlay", self.overlay.to_string());
                 put("overlay_corner", self.overlay_corner.clone());
                 put("overlay_screen", self.overlay_screen.clone());
@@ -875,6 +879,7 @@ impl Prefs {
                 "voice_noise_strong" => self.voice_noise_kind = b as i32,
                 "voice_noise_kind" => self.voice_noise_kind = v.parse().unwrap_or(0).clamp(0, 2),
                 "voice_gain" => self.voice_gain = b,
+                "voice_msg_kbps" => self.voice_msg_kbps = v.parse().unwrap_or(zeux_voice::CLIP_BITRATE / 1000).clamp(8, 128),
                 "overlay" => self.overlay = b,
                 "overlay_corner" if matches!(v.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") => self.overlay_corner = v.clone(),
                 "overlay_screen" => self.overlay_screen = v.clone(),

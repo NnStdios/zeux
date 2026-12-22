@@ -5,8 +5,9 @@ use crate::*;
 
 /// A recording stops by itself after this long.
 const LONGEST: usize = 15 * 60 * 50;
-/// What a message is encoded at: a voice is clear at this, and a minute is about 240 KB.
-const BITRATE: i32 = 32_000;
+/// What a message is encoded at unless chosen otherwise (bit/s): a voice is clear at this, and
+/// a minute is about 240 KB.
+pub const CLIP_BITRATE: i32 = 32_000;
 
 /// A recorded message.
 #[derive(Clone, Default)]
@@ -98,6 +99,7 @@ pub struct Recorder {
 
 impl Recorder {
     /// Opens the microphone (`Settings`: the device, noise suppression, automatic gain).
+    /// `settings.bitrate` is the message's ([`CLIP_BITRATE`], unless chosen otherwise).
     pub fn start(settings: &Settings) -> Result<Recorder, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
@@ -115,7 +117,7 @@ impl Recorder {
         };
         // from here on, whatever fails closes the microphone (its drop)
         let mut rec = Recorder { clip: Default::default(), stop, threads: vec![mic] };
-        let mut take = Take::new(rate, settings.noise, settings.auto_gain)?;
+        let mut take = Take::new(rate, settings.noise, settings.auto_gain, settings.bitrate)?;
         let denoise = settings.noise_suppression;
         rec.clip.lock().unwrap().pre_skip = take.enc.lookahead();
         let (into, flag) = (rec.clip.clone(), rec.stop.clone());
@@ -209,13 +211,13 @@ struct Take {
 }
 
 impl Take {
-    fn new(rate: u32, noise: crate::Noise, auto_gain: bool) -> Result<Take, String> {
+    fn new(rate: u32, noise: crate::Noise, auto_gain: bool, bitrate: i32) -> Result<Take, String> {
         Ok(Take {
             rs: Resampler::new(rate, RATE),
             pending: Vec::new(),
             noise,
             agc: auto_gain.then(Agc::default),
-            enc: Encoder::new(BITRATE)?,
+            enc: Encoder::new(bitrate)?,
         })
     }
 
@@ -255,7 +257,7 @@ mod tests {
 
     /// Two seconds, the second one silent, as a 44.1 kHz microphone would give it.
     fn recorded() -> Clip {
-        let mut take = Take::new(44_100, crate::Noise::Normal, false).unwrap();
+        let mut take = Take::new(44_100, crate::Noise::Normal, false, CLIP_BITRATE).unwrap();
         let clip = Mutex::new(Clip { pre_skip: take.enc.lookahead(), ..Default::default() });
         let tone: Vec<f32> = (0..88_200).map(|i| if i < 44_100 { (i as f32 * 440.0 * std::f32::consts::TAU / 44_100.0).sin() * 0.3 } else { 0.0 }).collect();
         tone.chunks(441).for_each(|c| assert!(take.run(c, &mut None, &clip)));

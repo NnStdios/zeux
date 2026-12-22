@@ -2551,6 +2551,20 @@ component VoicePage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
+                property <[int]> rates: [16, 32, 64, 96];
+                title: "Voice message quality";
+                desc: "\{AppState.voice-msg-kbps} kbit/s, about \{Math.round(AppState.voice-msg-kbps * 7.5)} KB a minute. For the ones you record from now on.";
+                off-default: AppState.voice-msg-kbps != 32;
+                reset => { AppState.voice-msg-kbps = 32; AppState.voice-settings-changed(); }
+                Segmented {
+                    width: 300px;
+                    options: ["Low", "Normal", "High", "Best"];
+                    selected: AppState.voice-msg-kbps <= 16 ? 0 : AppState.voice-msg-kbps <= 32 ? 1 : AppState.voice-msg-kbps <= 64 ? 2 : 3;
+                    picked(i) => { AppState.voice-msg-kbps = parent.rates[i]; AppState.voice-settings-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Push to talk";
                 desc: AppState.ptt-binding ? "Press the key or mouse button to use (Esc cancels)." : "Works while Zeux is in the background too. Click the key to change it.";
                 HorizontalLayout {

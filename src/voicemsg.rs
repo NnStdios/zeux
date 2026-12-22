@@ -89,6 +89,7 @@ pub fn settings(ui: &AppWindow) -> zeux_voice::Settings {
             _ => zeux_voice::Noise::Normal,
         },
         auto_gain: cfg.auto_gain,
+        bitrate: st(ui).get_voice_msg_kbps() * 1000,
         input: (!cfg.input.is_empty()).then_some(cfg.input),
         ..Default::default()
     }

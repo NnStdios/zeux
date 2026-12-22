@@ -26,7 +26,7 @@ mod opus;
 use agc::Agc;
 use denoise::Denoiser;
 pub use denoise::Noise;
-pub use clip::{Clip, Playing, Recorder, bars};
+pub use clip::{CLIP_BITRATE, Clip, Playing, Recorder, bars};
 pub use opus::{Decoder, Encoder};
 
 /// The microphone level of the running engine (dBFS × −100), `u32::MAX` when none runs.
