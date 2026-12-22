@@ -3440,7 +3440,7 @@ export component ChatPanel inherits Rectangle {
                                     }
                                 }
                                 property <string> now: AppState.type-in + AppState.type-out > 0 ? self.text : "";
-                                changed now => { AppState.text-typed(self.now, self.cursor-position-byte-offset); }
+                                changed now => { AppState.text-typed(self.now, self.cursor-position-byte-offset, false); }
                                 property <int> epoch: AppState.draft-epoch;
                                 changed epoch => {
                                     // another chat's draft: the caret and selection it was left with
@@ -3671,7 +3671,7 @@ export component ChatPanel inherits Rectangle {
                         }
                     }
                     // typing effects, over the text (and past the box's edges)
-                    if AppState.type-in + AppState.type-out > 0: TypeGhosts {
+                    if AppState.type-in + AppState.type-out > 0 && !AppState.type-tried: TypeGhosts {
                         x: box.absolute-position.x - typing.absolute-position.x + input.x;
                         y: box.absolute-position.y - typing.absolute-position.y + input.y;
                         width: 0px;

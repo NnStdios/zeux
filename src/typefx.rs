@@ -17,8 +17,9 @@ const LETTERS: usize = 48;
 const LINES: usize = 12;
 
 thread_local! {
-    /// the text as last seen, and the box it was in (`AppState.draft-epoch`)
-    static LAST: RefCell<(String, i32)> = const { RefCell::new((String::new(), -1)) };
+    /// the text as last seen, and the box it was in (`AppState.draft-epoch`; -1 the "Try it"
+    /// field of the cursor's settings)
+    static LAST: RefCell<(String, i32)> = const { RefCell::new((String::new(), -2)) };
     static GHOSTS: Rc<VecModel<TypeGhost>> = Default::default();
 }
 
@@ -27,10 +28,11 @@ pub fn quiet() {
     LAST.with(|l| l.borrow_mut().0.clear());
 }
 
-/// The message box's text is `text` now, its caret at byte `caret`.
-pub fn changed(ui: &AppWindow, text: &str, caret: i32) {
+/// The message box's text is `text` now (`tried`: the "Try it" field's), its caret at byte
+/// `caret`.
+pub fn changed(ui: &AppWindow, text: &str, caret: i32, tried: bool) {
     let s = ui.global::<AppState>();
-    let epoch = s.get_draft_epoch();
+    let epoch = if tried { -1 } else { s.get_draft_epoch() };
     let (old, was) = LAST.with(|l| l.replace((text.to_string(), epoch)));
     let (come, go) = (s.get_type_in(), s.get_type_out());
     // another chat's draft, or a recalled message: nobody typed it
@@ -60,6 +62,7 @@ pub fn changed(ui: &AppWindow, text: &str, caret: i32) {
         let n = new.len();
         g.extend(new);
         s.set_type_ghosts(g.clone().into());
+        s.set_type_tried(tried);
         let g = Rc::downgrade(g);
         // (one that left early isn't there any more: at worst a newer one goes a bit sooner)
         slint::Timer::single_shot(Duration::from_millis(ms + 80), move || {

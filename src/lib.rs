@@ -2465,7 +2465,7 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_reply_to("".into());
         })
     });
-    s.on_text_typed(|text, caret| typefx::changed(&ui(), &text, caret));
+    s.on_text_typed(|text, caret, tried| typefx::changed(&ui(), &text, caret, tried));
     s.on_rec_start(|| with_app(voicemsg::start));
     s.on_rec_stop(|| voicemsg::stop(&ui()));
     s.on_rec_discard(|| voicemsg::discard(&ui()));

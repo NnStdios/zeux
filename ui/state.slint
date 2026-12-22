@@ -942,8 +942,10 @@ export global AppState {
     in-out property <int> type-out;
     in-out property <int> type-ms: 260;
     in-out property <[TypeGhost]> type-ghosts;
-    // the box's text changed (the caret at this byte)
-    callback text-typed(string, int);
+    // they are of the "Try it" field on the cursor's page, not the message box
+    in-out property <bool> type-tried;
+    // the box's text changed (the caret at this byte; whether it's that field's)
+    callback text-typed(string, int, bool);
     in-out property <bool> auto-gain;
     // the voice message being recorded (src/voicemsg.rs): "" | opening | on | done; rec-here: in
     // the chat on screen (it waits in its own); rec-at: how far it has played, 0 to 1

@@ -3,7 +3,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, Motion, Caret } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Plugin, Account, Profile, ThemePreset, Macro, VimResult, VimMark, FontEntry } from "state.slint";
-import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, ColorDot, IconShape, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, SoftScroll, Glide } from "components.slint";
+import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, Button, Toggle, FSlider, NumSlider, ColorSwatch, ColorDot, IconShape, Segmented, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, SoftScroll, Glide } from "components.slint";
 
 component PageTitle inherits VerticalLayout {
     in property <string> title;
@@ -2934,7 +2934,7 @@ component CursorPage inherits VerticalLayout {
                 padding-bottom: 6px;
                 SettingRow {
                     title: "Letters you type";
-                    desc: "In the message box: a letter pops, or slides into place.";
+                    desc: "In the message box: a letter pops, or slides into place. Try it in the field below.";
                     Segmented {
                         width: 240px;
                         options: ["Off", "Pop", "Slide"];
@@ -3865,6 +3865,8 @@ component CursorTestBar inherits Rectangle {
                         root.demo = false;
                     }
                 }
+                property <string> now: AppState.type-in + AppState.type-out > 0 ? self.text : "";
+                changed now => { AppState.text-typed(self.now, self.cursor-position-byte-offset, true); }
                 cursor-position-changed(pos) => {
                     caret.wake();
                     root.cx = pos.x;
@@ -3918,6 +3920,16 @@ component CursorTestBar inherits Rectangle {
                 ink-size: box.font-size;
                 ink-family: box.font-family;
                 glyph-family: box.font-family;
+            }
+            if AppState.type-in + AppState.type-out > 0 && AppState.type-tried: TypeGhosts {
+                x: box.x;
+                y: box.y;
+                width: 0px;
+                height: 0px;
+                cx: root.cx;
+                cy: root.cy;
+                font-size: box.font-size;
+                font-family: box.font-family;
             }
         }
     }
