@@ -424,6 +424,7 @@ component FavoritesSection inherits VerticalLayout {
 }
 
 export component HomeDashboard inherits Glass {
+    radius: Theme.r-island;
     clip: true;
     property <bool> wide: self.width >= 1250px;
     // too narrow for the favorites beside the inbox (a window tiled to half a 1080p screen):
@@ -763,6 +764,7 @@ component FriendRow inherits Rectangle {
 // Home → Friends: everyone you have a DM with and your friends, on every account the rail shows, a group per
 // account; the Online tab, and Pending (requests to chat, both ways).
 export component FriendsPage inherits Glass {
+    radius: Theme.r-island;
     clip: true;
     VerticalLayout {
         padding: 24px;

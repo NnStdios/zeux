@@ -180,11 +180,17 @@ export global Theme {
     // the member list has room beside the rail, the sidebar and a chat of 420 px (the padding
     // and the gaps round them all 50 px): in a narrower window (half a 1080p screen) it steps
     // aside, as the window's minimum can't keep a tiling window manager from going below it
-    out property <bool> members-fit: win-w - 74px - sidebar-w - members-w - 50px >= 420px;
+    out property <bool> members-fit: win-w - 74px - sidebar-w - members-w - 5 * island-gap >= 420px;
 
     // Shape
     in-out property <length> radius: 14px;
     out property <length> r-lg: radius;
+    // how far the islands stand apart, and from the window's edges. At 0 they are connected
+    // panels: square, and two of them share one line (`island-step`: from one's end to the
+    // next one's start)
+    in-out property <length> island-gap: 10px;
+    out property <length> island-step: island-gap < 1px ? -border-w : island-gap;
+    out property <length> r-island: island-gap < 1px ? 0px : radius;
     out property <length> r-md: radius * 0.72;
     out property <length> r-sm: radius * 0.5;
     // corner shape of panels and popovers, like Hyprland's rounding_power: 2 is a circle,

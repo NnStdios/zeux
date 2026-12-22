@@ -881,6 +881,7 @@ component ServerButton inherits Rectangle {
 }
 
 export component Rail inherits Glass {
+    radius: Theme.r-island;
     width: 74px;
     property <bool> home: AppState.active-kind == "home";
     // a click on the rail's empty space (not on a button): the rail is the pane now

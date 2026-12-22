@@ -1934,6 +1934,7 @@ component MemberRow inherits Rectangle {
 
 // The member list. Keyboard (Ctrl+W l from the chat): j / k, Enter opens the profile, / filters.
 export component MembersPanel inherits Glass {
+    radius: Theme.r-island;
     width: Theme.members-w;
     clip: true;
     // bump: put the focus in the filter field (it may be open already)
@@ -2150,13 +2151,15 @@ export component ChatPanel inherits Rectangle {
     // (their shadows are in the app's layer under all the islands)
     changed box-top => { AppState.chat-box-top = self.box-top; }
     chat-bg := Glass {
+        radius: Theme.r-island;
         shade: false;
         x: 0;
         y: 0;
         width: root.width;
-        height: root.split ? root.box-top - 10px : root.height;
+        height: root.split ? root.box-top - Theme.island-step : root.height;
     }
     if root.split: Glass {
+        radius: Theme.r-island;
         shade: false;
         x: 0;
         y: root.box-top;
@@ -3137,7 +3140,7 @@ export component ChatPanel inherits Rectangle {
             padding-left: root.split ? 0px : 16px;
             padding-right: root.split ? 0px : 16px;
             padding-bottom: root.split ? 0px : 8px;
-            spacing: root.split ? 14px : 5px;
+            spacing: root.split ? Theme.island-step + 4px : 5px;
             HorizontalLayout {
                 height: 16px;
                 padding-left: root.split ? 22px : 6px;
@@ -3889,12 +3892,14 @@ export component ChatPanel inherits Rectangle {
     // the keyboard in the chat (its header, messages, or the box in it): the chat's island
     // outlined, in its own shape; split, the message box's island lights up while you type in it
     if AppState.pane == "header" || AppState.pane == "timeline" || (!root.split && AppState.pane == "composer"): IslandRing {
+        radius: Theme.r-island;
         x: 0;
         y: 0;
         width: chat-bg.width;
         height: chat-bg.height;
     }
     if root.split && AppState.pane == "composer": IslandRing {
+        radius: Theme.r-island;
         x: 0;
         y: root.box-top;
         width: root.width;

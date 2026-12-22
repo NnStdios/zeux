@@ -2024,6 +2024,19 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Space between islands";
+                    desc: Theme.island-gap < 1px ? "None: the rail, the sidebar and the chat are connected panels, with one line between them."
+                        : "How far the rail, the sidebar and the chat stand apart. At 0 they are connected panels.";
+                    off-default: abs(Theme.island-gap / 1px - 10) > 0.5;
+                    reset => { Theme.island-gap = 10px; AppState.caret-changed(); }
+                    NumSlider {
+                        value: Theme.island-gap / 1px;
+                        soft-min: 0; soft-max: 24; hard-min: 0; hard-max: 40; step: 1; unit: "px";
+                        changed(v) => { Theme.island-gap = round(v) * 1px; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Soft ends";
                     desc: AppState.soft-ends <= 0 ? "Off: the top and the bottom stop a scroll where they are."
                         : "How far a list gives past the top or the bottom, like a rubber band, before it springs back.";

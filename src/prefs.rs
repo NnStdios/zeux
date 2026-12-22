@@ -253,6 +253,8 @@ pub struct Prefs {
     pub scroll_ms: u32,
     pub scroll_curve: String,
     pub soft_ends: u32,
+    /// px between the islands (0: connected panels)
+    pub island_gap: u32,
     /// how many recent reactions the hover toolbar offers
     pub quick_reactions: u32,
     pub composer_island: bool,
@@ -333,6 +335,7 @@ impl Default for Prefs {
             scroll_ms: 400,
             scroll_curve: "out-expo".into(),
             soft_ends: 20,
+            island_gap: 10,
             quick_reactions: 8,
             composer_island: false,
             top_island: true,
@@ -493,6 +496,7 @@ impl Prefs {
             put("scroll_ms", self.scroll_ms.to_string());
             put("scroll_curve", self.scroll_curve.clone());
             put("soft_end_px", self.soft_ends.to_string());
+            put("island_gap", self.island_gap.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
             put("composer_island", self.composer_island.to_string());
             put("top_island", self.top_island.to_string());
@@ -803,6 +807,7 @@ impl Prefs {
                 "scroll_ms" => self.scroll_ms = u.unwrap_or(self.scroll_ms).min(2000),
                 "scroll_curve" => self.scroll_curve = crate::easing::normalize(&v),
                 // ("soft_ends" was zeux-7's, kept for everyone at its 48 px default: dropped)
+                "island_gap" => self.island_gap = u.unwrap_or(self.island_gap).min(40),
                 "soft_end_px" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
                 "quick_reactions" => self.quick_reactions = u.unwrap_or(self.quick_reactions).clamp(1, 16),
                 "composer_island" => self.composer_island = b,

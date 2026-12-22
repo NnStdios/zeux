@@ -167,6 +167,7 @@ component JoinCard inherits Rectangle {
 }
 
 export component ServerHome inherits Glass {
+    radius: Theme.r-island;
     clip: true;
     property <color> pc: Theme.proto(AppState.server-protocol);
     sfl := SoftScroll {
