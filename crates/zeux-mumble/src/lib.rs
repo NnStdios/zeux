@@ -565,6 +565,7 @@ impl World {
                 kind: ChannelKind::Voice,
                 topic: html_to_text(&c.description).lines().next().unwrap_or("").to_string(),
                 unread: unread && !self.muted.contains(&id),
+                count: 0,
                 mentions,
                 preview: String::new(),
                 last_event: String::new(),

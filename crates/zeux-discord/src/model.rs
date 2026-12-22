@@ -807,6 +807,7 @@ impl State {
             kind: if voice { ChannelKind::Voice } else { ChannelKind::Text },
             topic: c.topic.clone(),
             unread: !voice && self.unread(c, g.joined_ms),
+            count: 0,
             mentions: self.read.get(&c.id).map(|r| r.mentions).unwrap_or(0),
             preview: String::new(),
             last_event: String::new(),

@@ -1256,6 +1256,7 @@ impl World {
                     name: r.target.strip_prefix('#').filter(|n| !n.is_empty()).unwrap_or(&r.target).into(),
                     topic: r.topic.clone(),
                     unread: r.unread > 0 && !muted,
+                    count: r.unread,
                     mentions: if muted { 0 } else { r.mentions },
                     preview: r.preview.clone(),
                     last_event: r.last_event.clone(),

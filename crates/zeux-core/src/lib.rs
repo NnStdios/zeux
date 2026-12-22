@@ -116,6 +116,8 @@ pub struct ChannelInfo {
     pub kind: ChannelKind,
     pub topic: String,
     pub unread: bool,
+    /// How many messages are unread (0: not known, or none).
+    pub count: u32,
     pub mentions: u32,
     /// Its latest message as "Who: what", for the inbox before it's opened ("": not known).
     pub preview: String,

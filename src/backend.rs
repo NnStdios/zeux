@@ -50,6 +50,8 @@ struct Net {
     /// When the latest message kept in `msgs` was sent: the room list's own time may be
     /// later (a message since, in a chat not open), and then what's kept is not its latest.
     msgs_ts: HashMap<(String, String), u64>,
+    /// The last message of each chat you had on screen, by its id: read.
+    read_to: HashMap<(String, String), String>,
     members: HashMap<(String, String), Vec<Member>>,
     /// Who else `@` reaches in each room (`core::GroupMention`), from its members' event.
     groups: HashMap<(String, String), Vec<core::GroupMention>>,
@@ -127,6 +129,31 @@ impl Net {
         let mut v: Vec<Message> = self.msgs.get(key).into_iter().flatten().rev().filter(|m| !m.system).take(n).cloned().collect();
         v.reverse();
         v
+    }
+
+    /// Those of a chat's newest kept messages that are new to you, at most the inbox's lines:
+    /// not your own or what's before them, nor what you had on screen. `count` is how many the
+    /// platform says are unread (0: it doesn't say).
+    fn news(&self, key: &(String, String), ts_ms: u64, count: usize) -> Vec<Message> {
+        let mut v = self.newest_kept(key, ts_ms, if count > 0 { count.min(INBOX_LINES) } else { INBOX_LINES });
+        let read = self.read_to.get(key);
+        let seen = v.iter().rposition(|m| m.own || read.is_some_and(|r| m.id == r.as_str()));
+        match seen {
+            Some(i) if i + 1 < v.len() => drop(v.drain(..=i)),
+            // the latest is read or yours, yet the chat is unread (marked so by hand), or it
+            // isn't known how much of it is new: the latest alone
+            Some(_) => drop(v.drain(..v.len() - 1)),
+            None if count == 0 && read.is_none() => drop(v.drain(..v.len().saturating_sub(1))),
+            None => {}
+        }
+        v
+    }
+
+    /// The chat is on screen, up to its latest message: what's kept of it is read.
+    fn read_now(&mut self, key: &(String, String)) {
+        if let Some(m) = self.msgs.get(key).into_iter().flatten().rev().find(|m| !m.system) {
+            self.read_to.insert(key.clone(), m.id.to_string());
+        }
     }
 }
 
@@ -1272,6 +1299,7 @@ pub fn start(app: &mut App) {
             dm_keys: vec![],
             msgs: HashMap::new(),
             msgs_ts: HashMap::new(),
+            read_to: HashMap::new(),
             members: HashMap::new(),
             groups: HashMap::new(),
             e2ee: HashMap::new(),
@@ -1904,6 +1932,7 @@ fn drop_account(ui: &AppWindow, id: &str) {
         n.indexes.remove(id);
         n.msgs.retain(|k, _| k.0 != id);
         n.msgs_ts.retain(|k, _| k.0 != id);
+        n.read_to.retain(|k, _| k.0 != id);
         if n.dialog.as_deref() == Some(id) {
             n.dialog = None;
         }
@@ -3377,7 +3406,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
             for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {
-                let newest = n.newest_kept(&(acc.id.clone(), ch.id.clone()), ch.ts_ms, INBOX_LINES);
+                let newest = n.news(&(acc.id.clone(), ch.id.clone()), ch.ts_ms, ch.count as usize);
                 let last = newest.last().cloned();
                 inbox.push((
                     ch.ts_ms,
@@ -3466,8 +3495,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
         });
         if d.unread > 0 || d.mentions > 0 {
             let it = &p.dms.last().unwrap().item;
-            // as many as are unread, up to the inbox's lines
-            let newest = n.newest_kept(&key, d.ts_ms, (d.unread as usize).clamp(1, INBOX_LINES));
+            let newest = n.news(&key, d.ts_ms, (d.unread as usize).max(1));
             let last = newest.last().cloned();
             let preview = if it.preview.is_empty() { unread_text(d.mentions) } else { it.preview.to_string() };
             inbox.push((
@@ -5031,6 +5059,7 @@ fn set_open(key: &(String, String)) {
     // (a chat opens at its latest messages, also one left at older ones)
     let old = with_net(|n| {
         n.at_old = false;
+        n.read_now(key);
         n.open.replace(key.clone())
     })
     .flatten();
@@ -5100,6 +5129,7 @@ pub fn focus_changed(focused: bool) {
         return;
     }
     if focused {
+        with_net(|n| n.read_now(&key));
         account_cmd(&key.0, AccountCommand::Open { room: key.1, read: true });
     } else {
         account_cmd(&key.0, AccountCommand::Close);
@@ -5224,10 +5254,14 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
         return;
     }
     let kept = light(&msgs);
+    let focused = ui.global::<crate::Theme>().get_focused();
     let newest = infos.iter().filter(|m| m.kind != MsgKind::System).map(|m| m.ts_ms).max().unwrap_or(0);
     with_net(|n| {
         n.msgs.insert(key.clone(), kept.clone());
         n.msgs_ts.insert(key.clone(), newest);
+        if n.open.as_ref() == Some(&key) && focused {
+            n.read_now(&key);
+        }
     });
     let real = with_net(|n| n.real).unwrap_or(false);
     if !real {
@@ -6534,6 +6568,7 @@ pub fn mark_read(app: &App, rooms: &[(String, String, Option<usize>)]) {
         return;
     }
     for (acc, rooms) in rooms_by_account(rooms) {
+        with_net(|n| rooms.iter().for_each(|r| n.read_now(&(acc.clone(), r.clone()))));
         account_cmd(&acc, AccountCommand::MarkRead { rooms });
     }
 }
