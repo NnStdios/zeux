@@ -2579,6 +2579,7 @@ export component PlayerView inherits Rectangle {
             }
             if (e.text == Key.Delete && !e.modifiers.control && !e.modifiers.alt) {
                 AppState.player-ui-mode = Math.mod(AppState.player-ui-mode + 1, 3);
+                AppState.player-cmd("controls", 0);
                 root.note = AppState.player-ui-mode == 0 ? "Controls: auto" : AppState.player-ui-mode == 1 ? "Controls: always" : "Controls: never";
                 note-timer.start();
                 note-timer.restart();
@@ -3019,6 +3020,7 @@ export component InlinePlayer inherits Rectangle {
             }
             if (e.text == Key.Delete && !e.modifiers.control && !e.modifiers.alt) {
                 AppState.player-ui-mode = Math.mod(AppState.player-ui-mode + 1, 3);
+                AppState.player-cmd("controls", 0);
                 return accept;
             }
             let v0 = AppState.player-volume;

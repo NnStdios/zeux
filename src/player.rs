@@ -447,6 +447,7 @@ fn post(shared: &Arc<Shared>) {
             st.set_player_loading(!status.loaded);
             if status.loaded {
                 visualise(&ui);
+                controls(&ui);
                 // a volume picked while it was loading, before mpv had audio to apply it to
                 let (v, m) = (st.get_player_volume(), st.get_player_mute());
                 with_player(|a, h, _| {
@@ -1114,6 +1115,13 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     .into_iter()
     .flatten()
     .collect();
+    // the controls of the user's config stay away from the start (their scripts read this as
+    // they load; `controls` has more)
+    if st.get_player_ui_mode() != 2 {
+        for o in ["osc-visibility=never", "modernz-visibility=never"] {
+            h.cmd(a, &["change-list", "script-opts", "append", o]);
+        }
+    }
     // a script that trashes the file after cutting a clip mustn't trash Zeux's cached copy
     // (scripts ignore options they don't know)
     if in_cache(what) {
@@ -1428,9 +1436,25 @@ pub fn command(ui: &AppWindow, what: &str, v: f32) {
     }
 }
 
+/// One set of controls: with Zeux's on, those of the user's mpv config (its osc, ModernZ and
+/// others like it, uosc) stay hidden, also when paused or at a file's start, where they show by
+/// themselves; with Zeux's off (Del), they are as their config has them.
+fn controls(ui: &AppWindow) {
+    let own = ui.global::<AppState>().get_player_ui_mode() == 2;
+    with_player(|a, h, _| {
+        h.cmd(a, &["script-message", "osc-visibility", if own { "auto" } else { "never" }, "no-osd"]);
+        let uosc = "timeline,controls,volume,top_bar,window_border,audio_indicator,buffering_indicator,pause_indicator";
+        h.cmd(a, &["script-message", "disable-elements", "zeux", if own { "" } else { uosc }]);
+    });
+}
+
 fn act(ui: &AppWindow, what: &str, v: f32) {
     let st = ui.global::<AppState>();
     match what {
+        "controls" => {
+            controls(ui);
+            return;
+        }
         "close" => {
             close(ui);
             return;
