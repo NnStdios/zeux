@@ -1958,11 +1958,14 @@ export component Toast inherits Rectangle {
     property <bool> shown;
     changed tick => {
         self.shown = true;
-        hide.stop();
+        // (stop and start alone only flip `running` there and back, which the timer doesn't
+        // see: a message right after another went with the first one's time)
         hide.start();
+        hide.restart();
     }
     hide := Timer {
-        interval: 2600ms;
+        // a long one takes longer to read
+        interval: 2600ms + max(0, AppState.toast.character-count - 30) * 50ms;
         running: false;
         triggered => {
             self.stop();
