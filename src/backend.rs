@@ -4486,6 +4486,8 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
 fn same_message(a: &Message, b: &Message) -> bool {
     a.id == b.id
         && a.text == b.text
+        && a.author == b.author
+        && a.avatar == b.avatar
         && a.day_divider == b.day_divider
         && a.pending == b.pending
         && a.time == b.time
