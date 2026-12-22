@@ -206,7 +206,21 @@ component MessageRow inherits Rectangle {
         }
     }
     changed flash => { self.flash-now(); }
+    // it has just come in: it fades in, rising a little
+    property <bool> comes;
+    property <duration> came-at;
+    property <float> here: root.comes ? clamp((animation-tick() - root.came-at) / max(1ms, Theme.anim), 0, 1) : 1;
+    changed here => {
+        // (nothing asks for the time once it's there, so nothing is drawn for it)
+        if (self.here >= 1) {
+            self.comes = false;
+        }
+    }
     init => {
+        if (AppState.fresh-from >= 0 && self.index >= AppState.fresh-from && Theme.animations) {
+            self.came-at = animation-tick();
+            self.comes = true;
+        }
         self.report();
         if (self.selected || self.sought) {
             self.reveal(self.y, self.height);
@@ -263,8 +277,9 @@ component MessageRow inherits Rectangle {
         background: root.selected ? Theme.accent : Theme.mention;
     }
     ta := TouchArea {
-        y: root.top;
+        y: root.top + (1 - root.here) * (1 - root.here) * 8px;
         height: root.height - root.top;
+        opacity: 0.1 + 0.9 * root.here;
         clicked => { root.picked(); }
         // a left press anywhere on the message, its text too (which takes the press itself, to
         // select): the message becomes the timeline's

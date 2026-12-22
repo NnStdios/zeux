@@ -3180,6 +3180,17 @@ fn demo_voice(app: &mut App, ui: &AppWindow, ms: u64, waveform: &[f32]) {
     push_message(app, ui, m);
 }
 
+/// Messages from this one on have just come in: their rows, made in the next moment, fade in.
+fn fresh_from(ui: &AppWindow, i: usize) {
+    st(ui).set_fresh_from(i as i32);
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(200), move || {
+        if let Some(ui) = weak.upgrade() {
+            st(&ui).set_fresh_from(-1);
+        }
+    });
+}
+
 fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {
     // grouping with the previous message
     if let Some(last) = app.messages.row_data(app.messages.row_count().wrapping_sub(1)) {
@@ -3188,6 +3199,7 @@ fn push_message(app: &mut App, ui: &AppWindow, mut m: Message) {
     let mut one = [m];
     app.fill_images(&mut one);
     let m = one[0].clone();
+    fresh_from(ui, app.messages.row_count());
     app.messages.push(m.clone());
     // in a thread: it goes there
     if threads::demo_push(app, &m) {

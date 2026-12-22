@@ -1390,6 +1390,9 @@ export global AppState {
     // the message the chat went to (a pinned one, an edit picked from the keys) flashes when
     // its row shows (Theme.flash-select); -1 once it has
     in-out property <int> flash-msg: -1;
+    // rows from here on have just come in: they fade in (-1: none; set for a moment only, so a
+    // row that is made again by scrolling doesn't)
+    in-out property <int> fresh-from: -1;
     // right-click menus (a chat, a server, a platform, Home, the mic): what's in them comes from Rust
     in-out property <bool> show-ctx-menu;
     in-out property <string> ctx-menu-title;

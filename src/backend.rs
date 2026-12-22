@@ -4416,6 +4416,9 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
     let kept = at.filter(|&k| k + old.len() <= msgs.len() && old.iter().zip(&msgs[k..]).all(|(a, b)| *a == b.id));
     if let Some(k) = kept {
         let added = k + old.len() < msgs.len();
+        if added {
+            crate::fresh_from(ui, k + old.len());
+        }
         let mut above: Vec<Message> = msgs[..k].to_vec();
         if !above.is_empty() {
             app.fill_images(&mut above);
