@@ -1348,13 +1348,18 @@ pub fn show_profiles(app: &App, ui: &AppWindow) {
     s.set_hidden_servers(model(if is_real(app) { with_net(|n| hidden_servers(n).into_iter().map(|x| x.1).collect()).unwrap_or_default() } else { vec![] }));
 }
 
+/// The colours of a server without a picture, by its id.
+fn server_colors(id: &str) -> (u32, u32) {
+    SERVER_COLORS[hash(id) % SERVER_COLORS.len()]
+}
+
 /// The servers the open profile hides (their ids), of the accounts it shows.
 fn hidden_servers(n: &Net) -> Vec<(String, HiddenServer)> {
     let accounts = n.accounts.iter().filter(|a| n.profiles.here(&a.id));
     accounts
         .flat_map(|a| n.servers.get(&a.id).into_iter().flatten().map(move |s| (format!("{}{SEP}{}", a.id, s.id), a, s)))
         .filter(|(id, _, _)| n.profiles.hides(n.profiles.active, id))
-        .map(|(id, a, s)| (id, HiddenServer { name: s.name.clone().into(), account: a.handle.clone().into(), protocol: a.protocol.into(), avatar: avatar_key(&a.id, &s.avatar), initials: initials(&s.name) }))
+        .map(|(id, a, s)| (id, HiddenServer { name: s.name.clone().into(), account: a.handle.clone().into(), protocol: a.protocol.into(), avatar: avatar_key(&a.id, &s.avatar), initials: initials(&s.name), color: c(server_colors(&s.id).0) }))
         .collect()
 }
 
@@ -2183,7 +2188,7 @@ fn ui_account(i: usize, a: &AccountInfo) -> Account {
 }
 
 fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, old: Option<&ServerData>) -> ServerData {
-    let (c1, c2) = SERVER_COLORS[hash(&si.id) % SERVER_COLORS.len()];
+    let (c1, c2) = server_colors(&si.id);
     let channels: Vec<mock::ChannelData> = si
         .channels
         .iter()
