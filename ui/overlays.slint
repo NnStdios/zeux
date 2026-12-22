@@ -644,7 +644,8 @@ export component UserProfileCard inherits Glass {
                         padding-top: 14px;
                         IconButton { icon: Icons.message; size: 38px; icon-size: 20px; filled: true; clicked => { AppState.user-message(); } }
                         IconButton { icon: Icons.at; size: 38px; icon-size: 20px; clicked => { AppState.user-mention(); } }
-                        IconButton { icon: Icons.phone; size: 38px; icon-size: 20px; clicked => { AppState.toast = "Calling " + root.u.name + " … (prototype)"; AppState.toast-tick += 1; } }
+                        // (calls to one person aren't built yet)
+                        if AppState.demo: IconButton { icon: Icons.phone; size: 38px; icon-size: 20px; clicked => { AppState.toast = "Calling " + root.u.name + " … (prototype)"; AppState.toast-tick += 1; } }
                     }
                 }
                 VerticalLayout {
@@ -665,7 +666,7 @@ export component UserProfileCard inherits Glass {
                             y: (parent.height - self.height) / 2;
                         }
                     }
-                    HorizontalLayout {
+                    if root.u.handle != root.u.name: HorizontalLayout {
                         spacing: 7px;
                         alignment: start;
                         Image {

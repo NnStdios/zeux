@@ -1192,7 +1192,7 @@ pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
     if let (Some(m), None) = (named.next(), named.next()) {
         // (a chat of two has nobody to remove)
         if all.len() > 2 && !m.id.is_empty() {
-            u.handle = m.id.clone();
+            u.handle = address(m);
             (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
         }
     }
@@ -1231,6 +1231,12 @@ fn demo_connections(app: &App, name: &str, is_me: bool, nick: &str) -> Vec<UserC
 }
 
 /// A real account's person: what the server said about them, nothing made up.
+/// What someone is known by: their user id, or their name where that's all there is (Mumble's
+/// id is only a number for as long as they're connected).
+fn address(m: &Member) -> SharedString {
+    if m.id.is_empty() || m.protocol == "mumble" { m.name.clone() } else { m.id.clone() }
+}
+
 fn real_profile(app: &App, ui: &AppWindow, u: &mut UserProfile) {
     let s = st(ui);
     u.about = "".into();
@@ -1247,15 +1253,18 @@ fn real_profile(app: &App, ui: &AppWindow, u: &mut UserProfile) {
     }
     // the open chat's member list, else a DM with them
     if let Some(m) = s.get_members().iter().find(|m| m.name == u.name) {
-        u.handle = if m.id.is_empty() { m.name.clone() } else { m.id.clone() };
+        u.handle = address(&m);
         u.avatar = m.avatar.clone();
+        // (as in the list: the same person in one colour)
+        (u.color, u.initials) = (m.color, m.initials.clone());
         u.status = m.status.clone();
         if m.activity != m.id {
             u.activity = m.activity.clone();
         }
         u.protocol = m.protocol.clone();
     } else if let Some(d) = app.prof().dms.iter().find(|d| d.item.name == u.name) {
-        u.handle = d.user.clone().into();
+        u.handle = if d.item.protocol == "mumble" { d.item.name.clone() } else { d.user.clone().into() };
+        (u.color, u.initials) = (d.item.color, d.item.initials.clone());
         u.avatar = d.item.avatar.clone();
         u.status = d.item.status.clone();
         u.activity = d.item.activity.clone();
@@ -2546,7 +2555,8 @@ pub fn wire(win: &AppWindow) {
             // (another with the same name may have come up)
             if !m.id.is_empty() {
                 let mut u = st(ui).get_user();
-                (u.handle, u.avatar, u.status) = (m.id.clone(), m.avatar.clone(), m.status.clone());
+                (u.handle, u.avatar, u.status) = (address(&m), m.avatar.clone(), m.status.clone());
+                (u.color, u.initials) = (m.color, m.initials.clone());
                 (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
                 st(ui).set_user(u);
             }
