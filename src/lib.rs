@@ -546,7 +546,11 @@ fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
         s.set_restore_from_bottom(0.0);
     } else if again && app.chat_key.is_some() && s.get_restore_from_bottom() <= 0.0 && s.get_chat_from_bottom() > 2.0 {
         s.set_restore_from_bottom(s.get_chat_from_bottom());
+        s.set_restore_id(s.get_chat_top_id());
+        s.set_restore_off(s.get_chat_top_off());
     }
+    let id = s.get_restore_id();
+    s.set_restore_msg(v.iter().position(|m| !id.is_empty() && m.id == id).map_or(-1, |i| i as i32));
     app.fill_images(&mut v);
     backend::fill_pictures(&mut v);
     app.messages.set_vec(v);
@@ -888,8 +892,8 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
 }
 
 thread_local! {
-    /// Where each chat was left, as a distance from its bottom (only chats scrolled up far).
-    static PLACES: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+    /// Where each chat was left, when not at its bottom.
+    static PLACES: RefCell<HashMap<String, Place>> = RefCell::new(HashMap::new());
     /// The chat whose messages were last put in the list (set_messages)
     static SET_FOR: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The chat opening now opens at its bottom, wherever it was left (a notification's: its
@@ -948,7 +952,17 @@ fn remembered_msg(app: Option<&App>, ui: &AppWindow) -> i32 {
 }
 
 /// Scrolled up at least this far (logical px from the bottom), a chat is found where it was left.
-const KEEP_PLACE: f32 = 600.0;
+const KEEP_PLACE: f32 = 60.0;
+
+/// Where a chat is scrolled to: the message at the top of the view and how far past its top the
+/// view begins; and how far it is from the bottom, for when that message isn't there (a guess:
+/// the list only knows the heights of the rows it has shown).
+#[derive(Clone, Debug, Default)]
+struct Place {
+    id: SharedString,
+    off: f32,
+    from_bottom: f32,
+}
 
 /// Keeps what was typed in the chat being left and puts back what was typed in `key` before,
 /// and keeps where the chat was scrolled to.
@@ -992,11 +1006,16 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     s.set_show_pins(false);
     backend::forget_jump(ui);
     // the place in the chat being left, and the one in the chat coming (0: its bottom)
-    let left = s.get_chat_from_bottom();
+    let left = if s.get_restore_from_bottom() > 0.0 {
+        // (left again before it got there)
+        Place { id: s.get_restore_id(), off: s.get_restore_off(), from_bottom: s.get_restore_from_bottom() }
+    } else {
+        Place { id: s.get_chat_top_id(), off: s.get_chat_top_off(), from_bottom: s.get_chat_from_bottom() }
+    };
     PLACES.with(|p| {
         let mut p = p.borrow_mut();
         if let Some(old) = app.chat_key.as_ref() {
-            if left >= KEEP_PLACE {
+            if left.from_bottom >= KEEP_PLACE {
                 p.insert(old.clone(), left);
             } else {
                 p.remove(old);
@@ -1005,10 +1024,14 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
         if BOTTOM_NEXT.get() {
             p.remove(&key);
         }
-        let at = p.get(&key).copied().unwrap_or(0.0);
-        s.set_restore_from_bottom(at);
+        let at = p.get(&key).cloned().unwrap_or_default();
+        s.set_restore_from_bottom(at.from_bottom);
         // (until the list says where it is: not the chat being left's)
-        s.set_chat_from_bottom(at);
+        s.set_chat_from_bottom(at.from_bottom);
+        s.set_restore_id(at.id.clone());
+        s.set_restore_off(at.off);
+        s.set_chat_top_id(at.id);
+        s.set_chat_top_off(at.off);
     });
     // the message picked in the chat being left, and the pane, if it is one of the chat's;
     // the chat coming picks its own again when the timeline takes the keyboard

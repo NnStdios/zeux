@@ -2556,7 +2556,17 @@ export component ChatPanel inherits Rectangle {
             root.from-bottom = AppState.restore-from-bottom * 1px;
             anchor-timer.start();
             anchor-timer.restart();
-            root.keep-place();
+            root.hold = "";
+            if (AppState.restore-msg >= 0 && AppState.restore-msg < AppState.messages.length) {
+                // to the message that was at the top, however tall the rows on the way turn
+                // out; its row puts itself right, once it's there
+                root.hold-off = AppState.restore-off * 1px;
+                root.hold = AppState.restore-id;
+                list.ensure-row-visible(AppState.restore-msg, ScrollBehavior.instant);
+                root.hold-tick += 1;
+            } else {
+                root.keep-place();
+            }
         } else {
             // its bottom, and it stays there while its rows get measured: nothing held from
             // the chat before (held up there, a list scrolled up pulled it back up between
@@ -2831,6 +2841,11 @@ export component ChatPanel inherits Rectangle {
     // while its rows get measured (until a scroll by hand, or a moment after).
     property <length> from-bottom;
     property <bool> anchored;
+    // the message it's held at (its ID) and how far past its top the view begins; bumped when
+    // it is to look again
+    property <string> hold;
+    property <length> hold-off;
+    property <int> hold-tick;
     function want-older() {
         // (on the way to a message the view passes places it doesn't stay at)
         if (root.reveal-dir != 0) {
@@ -2844,6 +2859,11 @@ export component ChatPanel inherits Rectangle {
         }
     }
     function keep-place() {
+        // (at a message: only its row knows where it is now. The list moves its rows and
+        // content-y together as it measures them; a place noted before that is another one)
+        if (root.hold != "") {
+            return;
+        }
         list.content-y = min(0px, max(list.visible-height - list.content-height, list.visible-height - list.content-height + root.from-bottom));
     }
     property <int> prepended: AppState.prepend-tick;
@@ -3490,19 +3510,38 @@ export component ChatPanel inherits Rectangle {
                         // the topmost row on screen says so (for the day over the chat); with
                         // its index, as a row the list reuses for another stays on top
                         property <int> top-if: self.y <= -list.content-y && self.y + self.height > -list.content-y ? i : -1;
-                        changed top-if => {
+                        function say-day() {
                             if (self.top-if >= 0) {
                                 root.top-msg = self.top-if;
                             }
                         }
-                        init => {
-                            if (self.top-if >= 0) {
-                                root.top-msg = self.top-if;
-                            }
-                        }
+                        changed top-if => { self.say-day(); }
                         padding-top: i == 0 ? root.list-gap : 0px;
                         // the last message keeps a little room under it, off the box
                         padding-bottom: i == AppState.messages.length - 1 ? 8px : 0px;
+                        // the one at the top of the view: where the chat is (AppState.chat-top-id)
+                        property <length> past: -list.content-y - self.y;
+                        // (not while it's held: said once it's let go)
+                        property <bool> top: !root.anchored && self.past >= 0px && self.past < self.height;
+                        function say-top() {
+                            if (self.top) {
+                                AppState.chat-top-id = m.id;
+                                AppState.chat-top-off = self.past / 1px;
+                            }
+                        }
+                        // the one the chat is held at: kept where it was
+                        property <bool> held: root.anchored && root.hold != "" && m.id == root.hold;
+                        property <int> look: root.hold-tick;
+                        function settle() {
+                            if (self.held && abs(self.past - root.hold-off) > 0.5px) {
+                                list.content-y = min(0px, max(list.visible-height - list.content-height, -self.y - root.hold-off));
+                            }
+                        }
+                        changed past => { self.say-top(); self.settle(); }
+                        changed top => { self.say-top(); }
+                        changed held => { self.settle(); }
+                        changed look => { self.settle(); }
+                        init => { self.say-day(); self.settle(); }
                         MessageRow {
                             m: m;
                             index: i;

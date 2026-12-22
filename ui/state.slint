@@ -1846,6 +1846,14 @@ export global AppState {
     // messages that came in under a chat scrolled up (the button that goes to its end says it)
     in-out property <int> new-below;
     in-out property <float> restore-from-bottom;
+    // the message at the top of the view and how far past its top the view begins (px): where
+    // a chat is left. And the one to go back to ("": by the distance from the bottom, as the
+    // message isn't among the ones here)
+    in-out property <string> chat-top-id;
+    in-out property <float> chat-top-off;
+    in-out property <int> restore-msg: -1;
+    in-out property <string> restore-id;
+    in-out property <float> restore-off;
     // an embed's picture or play button: its link plays in the player (in the embed's picture,
     // if videos play in the chat); a link clicked opens in the system's app for it
     callback play-embed(int);
