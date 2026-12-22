@@ -174,6 +174,14 @@ export struct RoomCard {
     users: int,           // in voice (Mumble)
 }
 
+// A line in a shared cloud folder.
+export struct CloudItem {
+    name: string,
+    size: string,
+    // video | audio | image | folder | file
+    kind: string,
+}
+
 export struct Message {
     id: string,
     author: string,
@@ -252,7 +260,7 @@ export struct Message {
     thread-count: int,
     thread-latest: string,
     thread-time: string,
-    // a cloud share link's card: "" none | ask | loading | ready | failed
+    // a cloud share link's card: "" none | ask | loading | ready | locked | failed
     cloud-state: string,
     cloud-name: string,
     // "Video · 3.4 MB · OpenCloud on cloud.example.com", or why it couldn't be looked up
@@ -264,6 +272,9 @@ export struct Message {
     cloud-image-h: length,
     // where the file streams from
     cloud-file: string,
+    // a folder's files and folders, and whether it's one inside the share (its card goes back)
+    cloud-items: [CloudItem],
+    cloud-inside: bool,
     hit: bool,            // matches the chat search
 }
 
@@ -991,6 +1002,8 @@ export global AppState {
     in-out property <bool> prompt-confirm;
     in-out property <bool> prompt-danger;
     in-out property <bool> prompt-unasked;
+    // what's typed shows as dots
+    in-out property <bool> prompt-secret;
     in-out property <string> prompt-body;
     in-out property <string> prompt-title;
     in-out property <string> prompt-text;
@@ -1432,6 +1445,11 @@ export global AppState {
     in-out property <string> cloud-hosts;
     callback cloud-load(int);
     callback cloud-play(int);
+    // its password; a line of its folder, clicked; back up; save it (-1), or a line of its folder
+    callback cloud-password(int);
+    callback cloud-open(int, int);
+    callback cloud-up(int);
+    callback cloud-save(int, int);
     // the last message under each chat's name in the sidebar
     in-out property <bool> chat-previews: true;
     // what attachments become before they're sent (the defaults; each file can change it)

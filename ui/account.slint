@@ -472,7 +472,7 @@ export component PromptDialog inherits Glass {
         }
         if !AppState.prompt-confirm: f := SecretField {
             init => { self.focus(); }
-            secret: false;
+            secret: AppState.prompt-secret;
             placeholder: AppState.prompt-placeholder;
             text <=> AppState.prompt-text;
             accepted => { AppState.prompt-done(AppState.prompt-text); }

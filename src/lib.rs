@@ -2882,6 +2882,10 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_avatar_tone(|key, _rev, or| if key.is_empty() { or } else { backend::avatar_tone(&key, or) });
     s.on_cloud_load(|mi| with_app(|app, _| backend::cloud_load(app, mi.max(0) as usize)));
     s.on_cloud_play(|mi| with_app(|app, ui| backend::cloud_play(app, ui, mi.max(0) as usize)));
+    s.on_cloud_password(|mi| with_app(|app, ui| backend::cloud_password(app, ui, mi.max(0) as usize)));
+    s.on_cloud_open(|mi, item| with_app(|app, ui| backend::cloud_open(app, ui, mi.max(0) as usize, item.max(0) as usize)));
+    s.on_cloud_up(|mi| with_app(|app, _| backend::cloud_up(app, mi.max(0) as usize)));
+    s.on_cloud_save(|mi, item| with_app(|app, ui| backend::cloud_save(app, ui, mi.max(0) as usize, item)));
     s.on_icon_shape(|key, _rev, frac, power| backend::icon_shape(&key, frac, power));
     s.on_player_cmd(|w, v| player::command(&ui(), &w, v));
     s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));

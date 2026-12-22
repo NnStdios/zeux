@@ -150,6 +150,8 @@ pub struct Ask<'a> {
     /// It came up by itself: only its button says yes, so an Enter meant for something else
     /// doesn't.
     pub unasked: bool,
+    /// What's typed shows as dots (a password).
+    pub secret: bool,
 }
 
 /// Opens it; `then` gets what was typed ("" for a yes), or nothing at all if it's closed.
@@ -164,6 +166,7 @@ pub fn ask(ui: &AppWindow, a: Ask, then: impl FnOnce(&mut App, &AppWindow, &str)
     s.set_prompt_confirm(a.confirm);
     s.set_prompt_danger(a.danger);
     s.set_prompt_unasked(a.unasked);
+    s.set_prompt_secret(a.secret);
     s.set_show_prompt(true);
 }
 

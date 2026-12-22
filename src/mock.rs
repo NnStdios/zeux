@@ -160,6 +160,13 @@ pub fn with_embed(mut m: Message, site: &str, title: &str, desc: &str, color: u3
     m
 }
 
+/// A cloud share link's card, not looked up yet (ZEUX_TEST_CLOUD: one that can be).
+pub fn with_cloud(mut m: Message, url: &str) -> Message {
+    m.embed_url = s(url);
+    m.cloud_state = s("ask");
+    m
+}
+
 /// A video link's embed (no picture in the demo: the dark 16:9 box with its play button).
 pub fn with_video(mut m: Message, url: &str) -> Message {
     m.embed_url = s(url);
@@ -556,6 +563,7 @@ fn discord_general() -> Vec<Message> {
             with_embed(msg("tea", "19:02", ""), "youtube.com", "Top 10 raid wipes of the season", "Compilation · 12:41 · 1.2M views", 0xff0033),
             "https://www.youtube.com/watch?v=zeux-demo-0",
         ),
+        with_cloud(msg("sara", "19:10", "the photos from last week"), &std::env::var("ZEUX_TEST_CLOUD").unwrap_or_else(|_| "https://cloud.example.com/s/AbCdEf123456".into())),
     ])
 }
 

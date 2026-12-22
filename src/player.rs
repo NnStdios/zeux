@@ -1432,7 +1432,7 @@ pub fn mouse(x: f32, y: f32, what: &str) {
 /// One frame of a video, a tenth of the way in, as a PNG: for a cloud card whose server has no
 /// picture of the file. Blocks (mpv fetches only what it needs to show that frame); at most
 /// about 20 s.
-pub fn video_frame(url: &str) -> Option<Vec<u8>> {
+pub fn video_frame(url: &str, header: &str) -> Option<Vec<u8>> {
     static N: AtomicU64 = AtomicU64::new(0);
     let a = api()?;
     let dir = std::env::temp_dir().join(format!("zeux-frame-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
@@ -1460,6 +1460,9 @@ pub fn video_frame(url: &str) -> Option<Vec<u8>> {
         ("idle", "no"),
     ] {
         h.opt(a, k, v);
+    }
+    if !header.is_empty() {
+        h.opt(a, "http-header-fields", header);
     }
     if unsafe { (a.initialize)(h.0) } >= 0 {
         h.cmd(a, &["loadfile", url]);

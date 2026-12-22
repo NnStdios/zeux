@@ -271,6 +271,8 @@ struct Pics {
     links_on: bool,
     /// cloud share links: what each one points at
     clouds: HashMap<String, Cloud>,
+    /// the passwords typed for them (kept only while Zeux runs)
+    cloud_keys: HashMap<String, String>,
     /// links looked up (previews and clouds), oldest first: past LINKS_KEPT the oldest go
     link_order: VecDeque<String>,
     /// Settings → cloud links: 0 off, 1 when clicked, 2 at once
@@ -279,16 +281,20 @@ struct Pics {
 
 enum Cloud {
     Loading,
-    Ready { name: SharedString, meta: SharedString, kind: &'static str, file: SharedString, image: Option<(Image, f32)> },
+    Ready { name: SharedString, meta: SharedString, kind: &'static str, share: Box<zeux_cloud::Share>, image: Option<(Image, f32)>, trail: Vec<String> },
+    /// It wants a password (true: the one given was wrong).
+    Locked(bool),
     Failed(SharedString),
 }
 
 /// Fills in a message's cloud share card: one to load, loading, what the link points at.
 fn fill_cloud(x: &mut Message, pics: &Pics) {
     x.cloud_state = "".into();
-    if pics.cloud_mode == 0 || x.embed_url.is_empty() || zeux_cloud::parse_link(&x.embed_url).is_none() {
+    if pics.cloud_mode == 0 || x.embed_url.is_empty() || !zeux_cloud::is_link(&x.embed_url) {
         return;
     }
+    x.cloud_items = ModelRc::default();
+    x.cloud_inside = false;
     match pics.clouds.get(x.embed_url.as_str()) {
         None => x.cloud_state = "ask".into(),
         Some(Cloud::Loading) => x.cloud_state = "loading".into(),
@@ -296,18 +302,41 @@ fn fill_cloud(x: &mut Message, pics: &Pics) {
             x.cloud_state = "failed".into();
             x.cloud_meta = e.clone();
         }
-        Some(Cloud::Ready { name, meta, kind, file, image }) => {
+        Some(Cloud::Locked(wrong)) => {
+            x.cloud_state = "locked".into();
+            x.cloud_meta = if *wrong { "That isn't its password." } else { "It has a password." }.into();
+        }
+        Some(Cloud::Ready { name, meta, kind, share, image, trail }) => {
             x.cloud_state = "ready".into();
             x.cloud_name = name.clone();
             x.cloud_meta = meta.clone();
             x.cloud_kind = (*kind).into();
-            x.cloud_file = file.clone();
+            x.cloud_file = share.file_url.as_str().into();
+            x.cloud_inside = !trail.is_empty();
+            if !share.list.is_empty() {
+                x.cloud_items = ModelRc::new(VecModel::from_iter(share.list.iter().map(|i| CloudItem {
+                    name: i.name.as_str().into(),
+                    size: if i.folder || i.size == 0 { "".into() } else { size_text(i.size).into() },
+                    kind: cloud_kind(i.folder, &i.mime).into(),
+                })));
+            }
             x.has_cloud_image = image.is_some();
             if let Some((img, h)) = image {
                 x.cloud_image = img.clone();
                 x.cloud_image_h = *h;
             }
         }
+    }
+}
+
+/// What a shared file is, as its card marks it.
+fn cloud_kind(folder: bool, mime: &str) -> &'static str {
+    match mime.split('/').next() {
+        _ if folder => "folder",
+        Some("video") => "video",
+        Some("audio") => "audio",
+        Some("image") => "image",
+        _ => "file",
     }
 }
 
@@ -318,37 +347,35 @@ fn cloud_start(url: &str) {
         return;
     }
     with_net(|n| n.pics.clouds.insert(url.to_string(), Cloud::Loading));
+    cloud_look(url, Vec::new());
+}
+
+/// Asks the cloud for the share, or for the folder in it that `trail` (the folders opened one
+/// after another) ends with.
+fn cloud_look(url: &str, trail: Vec<String>) {
+    let password = with_net(|n| n.pics.cloud_keys.get(url).cloned()).flatten().unwrap_or_default();
     let url = url.to_string();
-    zeux_cloud::spawn(url.clone(), move |mut r| {
+    let look = zeux_cloud::Look { url: url.clone(), password, path: trail.last().cloned().unwrap_or_default() };
+    zeux_cloud::spawn(look, move |mut r| {
         // a video the server has no picture of: one of its frames, from mpv
         let needs_frame = r.as_ref().is_ok_and(|s| s.picture.is_none() && s.mime.starts_with("video/") && !s.file_url.is_empty()) && crate::player::available();
         if !needs_frame {
-            let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r));
+            let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r, trail));
             return;
         }
         std::thread::spawn(move || {
             if let Ok(s) = r.as_mut() {
-                s.picture = crate::player::video_frame(&s.file_url).and_then(|png| core::media::decode(&png, 640).ok());
+                s.picture = crate::player::video_frame(&s.file_url, &s.header).and_then(|png| core::media::decode(&png, 640).ok());
             }
-            let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r));
+            let _ = slint::invoke_from_event_loop(move || cloud_in(&url, r, trail));
         });
     });
 }
 
-fn cloud_in(url: &str, r: Result<zeux_cloud::Share, String>) {
+fn cloud_in(url: &str, r: Result<zeux_cloud::Share, zeux_cloud::Miss>, trail: Vec<String>) {
     let c = match r {
-        Ok(s) => {
-            let kind = if s.folder {
-                "folder"
-            } else if s.mime.starts_with("video/") {
-                "video"
-            } else if s.mime.starts_with("audio/") {
-                "audio"
-            } else if s.mime.starts_with("image/") {
-                "image"
-            } else {
-                "file"
-            };
+        Ok(mut s) => {
+            let kind = cloud_kind(s.folder, &s.mime);
             let what = match kind {
                 "folder" => format!("Folder · {} item{}", s.items, if s.items == 1 { "" } else { "s" }),
                 "video" => "Video".into(),
@@ -358,14 +385,16 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, String>) {
             };
             let size = if s.size > 0 { format!(" · {}", size_text(s.size)) } else { String::new() };
             Cloud::Ready {
-                name: s.name.into(),
+                name: s.name.as_str().into(),
                 meta: format!("{what}{size} · {} on {}", s.product, s.host).into(),
                 kind,
-                file: s.file_url.into(),
-                image: s.picture.as_ref().filter(|p| p.width >= 32 && p.height >= 32).map(|p| (to_image(p), (532.0 * p.height as f32 / p.width as f32).min(340.0))),
+                image: s.picture.take().filter(|p| p.width >= 32 && p.height >= 32).map(|p| (to_image(&p), (532.0 * p.height as f32 / p.width as f32).min(340.0))),
+                share: Box::new(s),
+                trail,
             }
         }
-        Err(e) => Cloud::Failed(format!("Couldn't look it up: {e}").into()),
+        Err(zeux_cloud::Miss::Password) => Cloud::Locked(with_net(|n| n.pics.cloud_keys.remove(url)).flatten().is_some()),
+        Err(zeux_cloud::Miss::Other(e)) => Cloud::Failed(format!("Couldn't look it up: {e}").into()),
     };
     with_net(|n| {
         n.pics.clouds.insert(url.to_string(), c);
@@ -415,11 +444,18 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, String>) {
 /// The card's "Show what it is": looks the link of message `mi` up.
 pub fn cloud_load(app: &mut App, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
+    // (a click is a yes, whatever the mode was when the chat was filled)
+    with_net(|n| n.pics.cloud_mode = n.pics.cloud_mode.max(1));
     cloud_start(&m.embed_url);
+    cloud_refill(app, &m.embed_url);
+}
+
+/// The open chat's cards of that link, as things stand.
+fn cloud_refill(app: &mut App, url: &str) {
     with_net(|n| {
         for i in 0..app.messages.row_count() {
             let Some(mut r) = app.messages.row_data(i) else { continue };
-            if r.embed_url == m.embed_url {
+            if r.embed_url == url {
                 fill_cloud(&mut r, &n.pics);
                 app.messages.set_row_data(i, r);
             }
@@ -430,9 +466,97 @@ pub fn cloud_load(app: &mut App, mi: usize) {
 /// The card's Play: streams the shared file in the player.
 pub fn cloud_play(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    if m.cloud_file.is_empty() || !crate::player::play_url(ui, &m.cloud_file, "", &m.cloud_name, mi as i32) {
+    let header = cloud_share(&m.embed_url, |s| s.header.clone()).unwrap_or_default();
+    if m.cloud_file.is_empty() || !crate::player::play_url(ui, &m.cloud_file, &header, &m.cloud_name, mi as i32) {
         open_link(&m.embed_url);
     }
+}
+
+/// What a looked-up link points at.
+fn cloud_share<T>(url: &str, f: impl FnOnce(&zeux_cloud::Share) -> T) -> Option<T> {
+    with_net(|n| match n.pics.clouds.get(url) {
+        Some(Cloud::Ready { share, .. }) => Some(f(share)),
+        _ => None,
+    })
+    .flatten()
+}
+
+/// The card's "Enter password…": asks for it and looks again.
+pub fn cloud_password(app: &mut App, ui: &AppWindow, mi: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let url = m.embed_url.to_string();
+    let host = crate::player::site_of(&url);
+    let mut body = format!("It goes only to {host}, and Zeux forgets it when it closes.");
+    if url.starts_with("http://") {
+        body.push_str(" This link isn't encrypted (http), so others on the way can read it.");
+    }
+    crate::features::ask(ui, crate::features::Ask { title: "The share's password", body: &body, placeholder: "Password", action: "Open", secret: true, ..Default::default() }, move |app, _, text| {
+        if text.is_empty() {
+            return;
+        }
+        with_net(|n| n.pics.cloud_keys.insert(url.clone(), text.to_string()));
+        cloud_start(&url);
+        cloud_refill(app, &url);
+    });
+}
+
+/// A line of a folder's list, clicked: a folder opens in the card, a video or sound plays, any
+/// other file is saved.
+pub fn cloud_open(app: &mut App, ui: &AppWindow, mi: usize, item: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let Some(Some(i)) = cloud_share(&m.embed_url, |s| s.list.get(item).cloned()) else { return };
+    if i.folder {
+        let mut trail = cloud_trail(&m.embed_url);
+        trail.push(i.path);
+        cloud_look(&m.embed_url, trail);
+        return;
+    }
+    let header = cloud_share(&m.embed_url, |s| s.header.clone()).unwrap_or_default();
+    if !matches!(cloud_kind(false, &i.mime), "video" | "audio") || !crate::player::play_url(ui, &i.url, &header, &i.name, -1) {
+        cloud_save(app, ui, mi, item as i32);
+    }
+}
+
+fn cloud_trail(url: &str) -> Vec<String> {
+    with_net(|n| match n.pics.clouds.get(url) {
+        Some(Cloud::Ready { trail, .. }) => trail.clone(),
+        _ => Vec::new(),
+    })
+    .unwrap_or_default()
+}
+
+/// Back to the folder this one was opened from.
+pub fn cloud_up(app: &mut App, mi: usize) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let mut trail = cloud_trail(&m.embed_url);
+    trail.pop();
+    cloud_look(&m.embed_url, trail);
+}
+
+/// Saves the shared file (`item` -1), or one of the folder's, where the user picks.
+pub fn cloud_save(app: &mut App, ui: &AppWindow, mi: usize, item: i32) {
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let what = cloud_share(&m.embed_url, |s| match usize::try_from(item) {
+        Ok(i) => s.list.get(i).filter(|i| !i.folder).map(|i| (i.url.clone(), i.name.clone(), s.header.clone())),
+        Err(_) => Some((s.file_url.clone(), s.name.clone(), s.header.clone())),
+    });
+    let Some(Some((url, name, header))) = what else { return };
+    if url.is_empty() {
+        return;
+    }
+    let path = pick_file(true, &safe_name(&name));
+    if path.is_empty() {
+        return;
+    }
+    toast(ui, &format!("Downloading {name}…"));
+    zeux_cloud::download(url, header, path.into(), move |r| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(|_, ui| match &r {
+                Ok(()) => toast(ui, &format!("Saved {name}")),
+                Err(e) => toast(ui, &format!("Couldn't download {name}: {e}")),
+            })
+        });
+    });
 }
 
 struct Preview {
@@ -487,7 +611,7 @@ impl Pics {
             let Some(old) = self.link_order.pop_front() else { break };
             self.previews.remove(&old);
             self.asked_links.remove(&old);
-            if matches!(self.clouds.get(&old), Some(Cloud::Ready { .. } | Cloud::Failed(_))) {
+            if matches!(self.clouds.get(&old), Some(Cloud::Ready { .. } | Cloud::Locked(_) | Cloud::Failed(_))) {
                 self.clouds.remove(&old);
             }
         }
@@ -4084,7 +4208,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     let hosts = st(ui).get_cloud_hosts().to_string();
     if cloud == 2 || (cloud == 1 && !hosts.trim().is_empty()) {
         for m in infos.iter().rev().take(120) {
-            if !m.link.is_empty() && zeux_cloud::parse_link(&m.link).is_some() && (cloud == 2 || host_listed(&m.link, &hosts)) {
+            if !m.link.is_empty() && zeux_cloud::is_link(&m.link) && (cloud == 2 || host_listed(&m.link, &hosts)) {
                 cloud_start(&m.link);
             }
         }

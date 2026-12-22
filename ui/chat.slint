@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
+import { AppState, Message, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory } from "state.slint";
 import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
@@ -96,6 +96,55 @@ export component ReactionChip inherits Rectangle {
                 alignment: center;
                 EmojiPic { url: root.r.pic; size: 18px; }
             }
+        }
+    }
+}
+
+// A line of a shared cloud folder: opens (a folder), plays (a video or sound) or is saved.
+component CloudLine inherits Rectangle {
+    in property <CloudItem> item;
+    callback open();
+    callback save();
+    height: 30px;
+    border-radius: Theme.r-sm - 2px;
+    background: ta.has-hover || dl.hovered ? Theme.hover : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 8px;
+        Image {
+            width: 15px;
+            height: 15px;
+            y: (parent.height - self.height) / 2;
+            source: root.item.kind == "folder" ? Icons.folder : root.item.kind == "video" ? Icons.video
+                : root.item.kind == "audio" ? Icons.sound-wave : Icons.file;
+            colorize: root.item.kind == "folder" ? Theme.accent : Theme.text-muted;
+        }
+        Text {
+            text: root.item.name;
+            color: Theme.text;
+            font-size: Theme.fs-sm;
+            horizontal-stretch: 1;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.item.size;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+        }
+        dl := IconButton {
+            size: 26px;
+            icon-size: 14px;
+            y: (parent.height - self.height) / 2;
+            icon: Icons.download;
+            visible: root.item.kind != "folder";
+            clicked => { root.save(); }
         }
     }
 }
@@ -914,7 +963,7 @@ component MessageRow inherits Rectangle {
                                             overflow: elide;
                                         }
                                         Text {
-                                            text: m.cloud-state == "ready" || m.cloud-state == "failed" ? m.cloud-meta
+                                            text: m.cloud-state == "ready" || m.cloud-state == "failed" || m.cloud-state == "locked" ? m.cloud-meta
                                                 : m.cloud-state == "loading" ? "Looking it up…"
                                                 : "Its server will see your IP address if you look.";
                                             color: m.cloud-state == "failed" ? Theme.danger : Theme.text-faint;
@@ -967,9 +1016,39 @@ component MessageRow inherits Rectangle {
                                         clip: true;
                                     }
                                 }
+                                // a folder's files: ten lines, the rest by scrolling
+                                if m.cloud-state == "ready" && m.cloud-items.length > 0: Rectangle {
+                                    height: min(m.cloud-items.length, 10) * 30px + 8px;
+                                    border-radius: Theme.r-sm;
+                                    background: Theme.hover;
+                                    clip: true;
+                                    ListView {
+                                        x: 4px;
+                                        y: 4px;
+                                        width: parent.width - 8px;
+                                        height: parent.height - 8px;
+                                        for it[i] in m.cloud-items: CloudLine {
+                                            item: it;
+                                            open => { AppState.cloud-open(root.index, i); }
+                                            save => { AppState.cloud-save(root.index, i); }
+                                        }
+                                    }
+                                }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     alignment: start;
+                                    if m.cloud-state == "locked": Button {
+                                        text: "Enter password…";
+                                        kind: "secondary";
+                                        height: 30px;
+                                        clicked => { AppState.cloud-password(root.index); }
+                                    }
+                                    if m.cloud-state == "ready" && m.cloud-inside: Button {
+                                        text: "Back";
+                                        kind: "secondary";
+                                        height: 30px;
+                                        clicked => { AppState.cloud-up(root.index); }
+                                    }
                                     if m.cloud-state == "ask" || m.cloud-state == "failed": Button {
                                         text: m.cloud-state == "failed" ? "Try again" : "Show what it is";
                                         kind: "secondary";
@@ -980,6 +1059,12 @@ component MessageRow inherits Rectangle {
                                         text: "Play";
                                         height: 30px;
                                         clicked => { AppState.cloud-play(root.index); }
+                                    }
+                                    if m.cloud-state == "ready" && m.cloud-file != "": Button {
+                                        text: "Download…";
+                                        kind: "secondary";
+                                        height: 30px;
+                                        clicked => { AppState.cloud-save(root.index, -1); }
                                     }
                                     Button {
                                         text: "Open in browser";
