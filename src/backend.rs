@@ -4919,12 +4919,18 @@ pub fn chat_on_screen(app: &App, ui: &AppWindow) -> Option<(String, String)> {
     chat.then(|| (String::new(), format!("{}/{}/{}/{}/{}", app.p, app.ws, app.server, s.get_channel_name(), s.get_thread_root())))
 }
 
+/// The message has been sent: until then its ID is only ours, and nobody else would know what
+/// is being answered.
+fn answerable(app: &App, id: &str) -> bool {
+    !id.is_empty() && !app.messages.iter().any(|m| m.id == id && (m.pending || m.failed))
+}
+
 /// The message being answered, once: the banner goes with it.
 pub fn reply_taken(app: &mut App, ui: &AppWindow) -> Option<String> {
     let on = !st(ui).get_reply_to().is_empty();
     app.reply = None;
     st(ui).set_reply_to("".into());
-    with_net(|n| n.reply_event.take()).flatten().filter(|r| on && r.starts_with('$'))
+    with_net(|n| n.reply_event.take()).flatten().filter(|r| on && answerable(app, r))
 }
 
 /// After anything you did (lib.rs `with_app`): left the chat for a page that isn't one (Home,
@@ -5530,7 +5536,7 @@ pub fn send_message(app: &mut App, ui: &AppWindow, text: &str) -> bool {
         account_cmd(&account, AccountCommand::Typing { room: room.clone(), typing: false });
     }
     let reply = if st(ui).get_reply_to().is_empty() { None } else { with_net(|n| n.reply_event.take()).flatten() };
-    let reply = reply.filter(|r| r.starts_with('$'));
+    let reply = reply.filter(|r| answerable(app, r));
     with_net(|n| n.reply_event = None);
     let files = with_net(|n| n.pending.remove(&(account.clone(), room.clone()))).flatten().unwrap_or_default();
     let text = text.to_string();
