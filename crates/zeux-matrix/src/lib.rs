@@ -1910,6 +1910,7 @@ fn body_of(c: &TimelineItemContent) -> String {
         TimelineItemContent::MsgLike(x) => match &x.kind {
             MsgLikeKind::Message(msg) => msg.body().to_string(),
             MsgLikeKind::Sticker(_) => "Sticker".into(),
+            MsgLikeKind::Poll(p) => format!("📊 {}", p.results().question),
             MsgLikeKind::UnableToDecrypt(_) => "🔒 encrypted".into(),
             _ => String::new(),
         },
@@ -2085,7 +2086,13 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                     m.file_name = s.content().body.clone();
                     m.media = media::info_of(&media::Content::Sticker(s.content().clone()));
                 }
-                MsgLikeKind::Poll(p) => m.text = format!("📊 {}", p.fallback_text().unwrap_or_default()),
+                MsgLikeKind::Poll(p) => {
+                    let p = p.results();
+                    let ended = p.end_time.is_some();
+                    let show = ended || p.kind == matrix_sdk::ruma::events::poll::start::PollKind::Disclosed;
+                    let answers: Vec<_> = p.answers.iter().map(|a| (a.text.as_str(), p.votes.get(&a.id).map_or(0, |v| v.len()))).collect();
+                    m.text = poll_text(&p.question, &answers, show, ended);
+                }
                 MsgLikeKind::Redacted => {
                     m.kind = MsgKind::System;
                     m.text = format!("{sender} deleted a message");
@@ -2629,8 +2636,30 @@ fn latest_text(room: &Room) -> String {
     if content.pointer("/m.relates_to/rel_type").and_then(|v| v.as_str()) == Some("m.replace") {
         return String::new();
     }
+    if let Some(q) = content.pointer("/org.matrix.msc3381.poll.start/question").and_then(|q| q.get("org.matrix.msc1767.text").or(q.get("body"))).and_then(|v| v.as_str()) {
+        return format!("📊 {q}");
+    }
     let Ok(c) = serde_json::from_value::<RoomMessageEventContent>(content) else { return String::new() };
     preview_of(&c.msgtype)
+}
+
+/// A poll to read: what it asks, its answers, and how many chose each, unless whoever
+/// started it keeps that to the end.
+fn poll_text(question: &str, answers: &[(&str, usize)], show: bool, ended: bool) -> String {
+    let mut s = format!("📊 **{question}**");
+    for (text, votes) in answers {
+        s.push_str(&format!("\n- {text}"));
+        match votes {
+            0 => {}
+            _ if !show => {}
+            1 => s.push_str(" · 1 vote"),
+            n => s.push_str(&format!(" · {n} votes")),
+        }
+    }
+    if ended {
+        s.push_str("\n\nThe poll has ended.");
+    }
+    s
 }
 
 /// The ID of the message [`latest_text`] says ("" when it says nothing).
@@ -3011,6 +3040,14 @@ mod tests {
         let waits: Vec<u64> = (0..6).map(|_| b.next(t).as_secs()).collect();
         assert_eq!(waits, [5, 10, 20, 40, 60, 60]);
         assert_eq!(b.next(t + Duration::from_secs(200)).as_secs(), 5);
+    }
+
+    #[test]
+    fn polls_are_read() {
+        let answers = [("Kafana", 2), ("Most", 1), ("Home", 0)];
+        assert_eq!(poll_text("Where?", &answers, false, false), "📊 **Where?**\n- Kafana\n- Most\n- Home");
+        assert_eq!(poll_text("Where?", &answers, true, false), "📊 **Where?**\n- Kafana · 2 votes\n- Most · 1 vote\n- Home");
+        assert!(poll_text("Where?", &answers, true, true).ends_with("Home\n\nThe poll has ended."));
     }
 
     #[test]
