@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::voice::{self, Opening, Say};
 use crate::wire::{self, FromPlugin, ToPlugin};
 use crate::{AccountCommand, BoxFuture, Capabilities, Connector, Ctx, Event, Events, ProgramState, Start, Status};
 
@@ -30,7 +31,7 @@ pub struct Plugin {
     pub args: Vec<String>,
     /// The folder it runs in; none: Zeux's.
     pub dir: Option<PathBuf>,
-    /// What it can do. Voice is off whatever it says, until plugins get a voice path.
+    /// What it can do.
     pub capabilities: Capabilities,
     /// Where its stderr goes; none: Zeux's own stderr.
     pub log: Option<PathBuf>,
@@ -55,8 +56,6 @@ impl ProcessConnector {
     pub fn new(plugin: Plugin) -> Self {
         let protocol: &'static str = wire::intern(&plugin.protocol);
         let mut caps = plugin.capabilities.clone();
-        caps.voice = false;
-        caps.voice_in_every_channel = false;
         if caps.name.is_empty() {
             caps.name = plugin.protocol.clone();
         }
@@ -140,6 +139,46 @@ enum Msg {
     Close { account: String },
     /// End it and start it again now, or don't wait any longer to.
     Restart,
+}
+
+/// The calls a run of the plugin has open, hung up when it's over: by account, its latest.
+#[derive(Default)]
+struct Calls(HashMap<String, u32>);
+
+impl Calls {
+    /// What the plugin says of a call goes to the sound, and what that answers back to it.
+    fn say(&mut self, account: String, call: u32, say: Say, p: &Running, events: &Events) {
+        let Some(audio) = voice::audio() else { return };
+        let Say::Start { bitrate } = say else {
+            if let Say::Stop = say {
+                self.0.retain(|a, c| *a != account || *c != call);
+            }
+            return audio.say(&account, call, say);
+        };
+        // (it doesn't keep the pipe open: closing that is what ends the plugin)
+        let (to, id) = (p.stdin.downgrade(), account.clone());
+        let back = Box::new(move |hear| {
+            if let (Some(to), Ok(line)) = (to.upgrade(), wire::encode(&ToPlugin::Voice { account: id.clone(), call, hear })) {
+                let _ = to.send(line);
+            }
+        });
+        self.0.insert(account.clone(), call);
+        audio.open(Opening { account, call, bitrate, events: events.clone(), back });
+    }
+
+    fn end(&mut self, account: &str) {
+        if let (Some(call), Some(audio)) = (self.0.remove(account), voice::audio()) {
+            audio.say(account, call, Say::Stop);
+        }
+    }
+}
+
+impl Drop for Calls {
+    fn drop(&mut self) {
+        for account in self.0.keys().cloned().collect::<Vec<_>>() {
+            self.end(&account);
+        }
+    }
 }
 
 /// Why it no longer runs.
@@ -326,6 +365,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
         for (account, cmd) in held.drain(..) {
             p.send(&ToPlugin::Command { account, cmd });
         }
+        let mut calls = Calls::default();
         // until it exits, or has no accounts left
         let ended = loop {
             tokio::select! {
@@ -343,6 +383,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                         }
                     }
                     Some(Msg::Close { account }) => {
+                        calls.end(&account);
                         accounts.remove(&account);
                         signing_in.remove(&account);
                         if accounts.is_empty() {
@@ -376,7 +417,13 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                         }
                         events.send(e);
                     }
+                    Some(Ok(FromPlugin::Voice { account, call, say })) => {
+                        if accounts.contains_key(&account) {
+                            calls.say(account, call, say, &p, &events);
+                        }
+                    }
                     Some(Ok(FromPlugin::Ended { account })) => {
+                        calls.end(&account);
                         signing_in.remove(&account);
                         if let Some((_, done)) = accounts.remove(&account) {
                             let _ = done.send(());
@@ -390,6 +437,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 },
             }
         };
+        drop(calls);
         let status = if let End::Stopped = ended {
             p.child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string())
         } else {
@@ -540,7 +588,7 @@ done
             patience: PATIENCE,
         });
         let caps = c.capabilities();
-        assert!(caps.reactions && !caps.voice);
+        assert!(caps.reactions && caps.voice);
         assert_eq!(caps.name, "t");
 
         let woke = Arc::new(AtomicUsize::new(0));

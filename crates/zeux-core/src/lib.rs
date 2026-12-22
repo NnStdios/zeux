@@ -26,6 +26,7 @@ pub mod search;
 pub mod spoiler;
 pub mod time;
 pub mod process;
+pub mod voice;
 pub mod wire;
 
 // ------------------------------------------------------------------ model
@@ -1151,7 +1152,8 @@ pub enum AccountCommand {
     Voice { on: bool },
     /// Voice: mute or deafen ourselves.
     SelfState { mute: bool, deaf: bool },
-    /// Voice: the push-to-talk key went down or up.
+    /// Voice: the push-to-talk key went down or up. This and `VoiceConfig` stay in Zeux, which
+    /// has the microphone (`voice`): an account isn't sent them.
     Ptt(bool),
     VoiceConfig(VoiceConfig),
     /// Everything in these rooms (channels) has been seen.
@@ -1366,7 +1368,7 @@ pub fn watch_discord_writing() -> tokio::sync::watch::Receiver<bool> {
 }
 
 /// How loud each person is for you (0..2, 1 = as sent; muted: 0), by the name voice shows
-/// them under. Set by the app whenever one changes; voice adapters read it as audio comes in.
+/// them under. Set by the app whenever one changes; the voice engine follows it.
 static VOLUMES: std::sync::RwLock<Option<std::collections::HashMap<String, f32>>> = std::sync::RwLock::new(None);
 
 pub fn set_person_volumes(v: std::collections::HashMap<String, f32>) {
@@ -1450,7 +1452,7 @@ pub struct Capabilities {
     pub mentions_only: bool,
     /// A chat with someone, or a room, can be started from its address (`StartChat`).
     pub start_chat: bool,
-    /// Voice in Zeux's own calls (`AccountCommand::Voice`).
+    /// Voice in Zeux's own calls (`AccountCommand::Voice`, `Ctx::call`).
     pub voice: bool,
     /// Every channel is a voice channel and a text chat at once (Mumble).
     pub voice_in_every_channel: bool,
@@ -1658,6 +1660,9 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
                 accounts.spawn(c.as_ref(), id, dir, Start::Login(req));
             }
             Command::Account { account, cmd } => {
+                if !voice::asked(&account, &cmd) {
+                    continue;
+                }
                 if let Some((tx, _)) = accounts.running.get(&account) {
                     if tx.send(cmd).is_err() {
                         accounts.running.remove(&account);

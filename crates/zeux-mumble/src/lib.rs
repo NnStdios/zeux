@@ -9,7 +9,7 @@
 //! was connected when Zeux closed). Channel and user ids are "{server key}/{id}", so the UI
 //! can tell the servers of one account apart.
 //!
-//! Voice (`voice.rs`, `crypt.rs`, the engine in zeux-voice): until the user joins voice,
+//! Voice (`voice.rs`, `crypt.rs`; the sound itself is Zeux's, `Ctx::call`): until the user joins voice,
 //! Zeux sits in its channel self-muted and self-deafened, so others see it can't hear them.
 //! Joining starts the microphone and speakers; packets go over UDP, encrypted with the
 //! keys from `CryptSetup`, or through the control connection while UDP doesn't get through.
@@ -767,7 +767,6 @@ struct Want {
     on: bool,
     mute: bool,
     deaf: bool,
-    config: VoiceConfig,
     /// The connection dropped with voice on: the channel to go back to, and since when.
     back: Option<(u32, Instant)>,
 }
@@ -783,10 +782,9 @@ struct Rt {
     udp: Option<Arc<tokio::net::UdpSocket>>,
     /// The server answered a UDP ping: voice can go over UDP.
     last_udp: Option<Instant>,
-    engine: Option<zeux_voice::Engine>,
+    call: Option<zeux_core::voice::Call>,
     /// Our frame counter (10 ms frames).
     seq: u64,
-    talking: (Vec<String>, bool),
     ping_ms: u32,
     max_bandwidth: Option<u32>,
     /// The longest message with a picture the server takes (0: no limit).
@@ -794,18 +792,9 @@ struct Rt {
     sent: VoiceStatus,
 }
 
-/// The setting's number as the voice engine's kind.
-fn noise(n: u8) -> zeux_voice::Noise {
-    match n {
-        1 => zeux_voice::Noise::Strong,
-        2 => zeux_voice::Noise::Deep,
-        _ => zeux_voice::Noise::Normal,
-    }
-}
-
 impl Rt {
     fn new() -> Rt {
-        Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, engine: None, seq: 0, talking: (Vec::new(), false), ping_ms: 0, max_bandwidth: None, image_limit: 131_072, sent: VoiceStatus::default() }
+        Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, call: None, seq: 0, ping_ms: 0, max_bandwidth: None, image_limit: 131_072, sent: VoiceStatus::default() }
     }
 
     fn udp_good(&self) -> bool {
@@ -818,25 +807,29 @@ impl Rt {
         48_000.min(cap).max(8_000)
     }
 
-    fn settings(&self, c: &VoiceConfig) -> zeux_voice::Settings {
-        zeux_voice::Settings {
-            ptt: c.ptt,
-            sensitivity: c.sensitivity,
-            noise_suppression: c.noise_suppression,
-            noise: noise(c.noise),
-            auto_gain: c.auto_gain,
-            bitrate: self.bitrate(),
-            input: (!c.input.is_empty()).then(|| c.input.clone()),
-            output: (!c.output.is_empty()).then(|| c.output.clone()),
+    /// The next packet of ours to send (never, without a call); None: the call is over.
+    async fn mic(&mut self) -> Option<(Vec<u8>, bool)> {
+        match &mut self.call {
+            Some(c) => c.next().await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The names of those on the server: what their volume for you is kept by.
+    fn people(&mut self, key: u32, w: &World) {
+        if let Some(c) = &mut self.call {
+            for (session, u) in &w.users {
+                c.person(&format!("{key}/{session}"), &u.name);
+            }
         }
     }
 
     /// A decrypted (or tunnelled) packet from the server; the ping's timestamp if it was one.
-    fn incoming(&mut self, plain: &[u8]) -> Option<u64> {
+    fn incoming(&mut self, key: u32, plain: &[u8]) -> Option<u64> {
         match voice::parse(self.format, plain)? {
             voice::Packet::Audio(a) => {
-                if let Some(e) = &self.engine {
-                    e.receive(a.session, a.seq, &a.opus, a.last);
+                if let Some(c) = &self.call {
+                    c.hear(&format!("{key}/{}", a.session), a.seq, &a.opus, a.last);
                 }
                 None
             }
@@ -846,7 +839,7 @@ impl Rt {
 
     /// Tells the UI when something it shows changed.
     fn report(&mut self, ctx: &Ctx, error: String) {
-        let s = VoiceStatus { on: self.engine.is_some(), udp: self.udp_good(), ping_ms: self.ping_ms, error, waiting: false };
+        let s = VoiceStatus { on: self.call.is_some(), udp: self.udp_good(), ping_ms: self.ping_ms, error, waiting: false };
         if s != self.sent || !s.error.is_empty() {
             ctx.send(Event::Voice { account: ctx.id.clone(), status: s.clone() });
             self.sent = VoiceStatus { error: String::new(), ..s };
@@ -859,19 +852,6 @@ fn self_state(me: Option<u32>, want: &Want, live: bool) -> Vec<u8> {
     // the server mutes whoever deafens: a deafen that keeps the mic open stays ours alone
     let (mute, deaf) = if !live { (true, true) } else if want.deaf && !want.mute { (false, false) } else { (want.mute || want.deaf, want.deaf) };
     proto::frame(kind::USER_STATE, &proto::UserState { session: me, self_mute: Some(mute), self_deaf: Some(deaf), ..Default::default() })
-}
-
-async fn start_engine(rt: &Rt, want: &Want, tx: &mpsc::UnboundedSender<(Vec<u8>, bool)>) -> Result<zeux_voice::Engine, String> {
-    let settings = rt.settings(&want.config);
-    let tx = tx.clone();
-    let e = tokio::task::spawn_blocking(move || zeux_voice::Engine::start(settings, Box::new(move |p, last| {
-        let _ = tx.send((p, last));
-    })))
-    .await
-    .map_err(|e| e.to_string())??;
-    e.set_muted(want.mute);
-    e.set_deafened(want.deaf);
-    Ok(e)
 }
 
 // ------------------------------------------------------------------ connection
@@ -1170,22 +1150,11 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                     forward(&sessions, v, AccountCommand::Voice { on });
                 }
             }
-            AccountCommand::Ptt(down) => {
-                if let Some(v) = voice {
-                    forward(&sessions, v, AccountCommand::Ptt(down));
-                }
-            }
             AccountCommand::SelfState { mute, deaf } => {
                 want.mute = mute;
                 want.deaf = deaf;
                 for t in sessions.values() {
                     let _ = t.send(AccountCommand::SelfState { mute, deaf });
-                }
-            }
-            AccountCommand::VoiceConfig(c) => {
-                want.config = c.clone();
-                for t in sessions.values() {
-                    let _ = t.send(AccountCommand::VoiceConfig(c.clone()));
                 }
             }
             AccountCommand::MarkRead { rooms } => {
@@ -1386,7 +1355,6 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
                                 return;
                             }
                             Some(AccountCommand::SelfState { mute, deaf }) => { want.mute = mute; want.deaf = deaf; }
-                            Some(AccountCommand::VoiceConfig(c)) => want.config = c,
                             // left while it was away
                             Some(AccountCommand::Voice { on: false }) => { want.on = false; want.back = None; }
                             Some(AccountCommand::KeepChat { on, .. }) => keep_chat(&ctx, &world, key, on),
@@ -1628,8 +1596,7 @@ async fn session(
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     ping.tick().await;
     let mut rt = Rt::new();
-    // the engine's packets to send; UDP datagrams as they come
-    let (vtx, mut vrx) = mpsc::unbounded_channel::<(Vec<u8>, bool)>();
+    // UDP datagrams as they come
     let (utx, mut urx) = mpsc::unbounded_channel::<Vec<u8>>();
     // pictures to send, made small enough off this loop: (channel, picture or why not)
     let (ptx, mut prx) = mpsc::unbounded_channel::<(u32, Result<(Vec<u8>, &'static str), String>)>();
@@ -1643,6 +1610,8 @@ async fn session(
     let mut joining = false;
     // it said no, maybe before "voice on" got here
     let mut kept_out = false;
+    // asked for before the server let us in: gone to then
+    let mut join_first: Option<u32> = None;
     let key = conn.key;
     let publish = |w: &World, c: &Conn| {
         acc.lock().unwrap().dms.insert(c.key, w.dms(c.key));
@@ -1660,7 +1629,7 @@ async fn session(
                 let mut out = Vec::new();
                 match k {
                     kind::UDP_TUNNEL => {
-                        rt.incoming(&body);
+                        rt.incoming(key, &body);
                         continue;
                     }
                     kind::VERSION => {
@@ -1727,6 +1696,10 @@ async fn session(
                         if let Ok(c) = proto::ServerConfig::decode(body.as_slice()) {
                             if let Some(b) = c.max_bandwidth {
                                 rt.max_bandwidth = Some(b);
+                                let rate = rt.bitrate();
+                                if let Some(c) = &mut rt.call {
+                                    c.bitrate(rate);
+                                }
                             }
                             if let Some(l) = c.image_message_length {
                                 rt.image_limit = l;
@@ -1794,8 +1767,8 @@ async fn session(
                                     return End::Out(format!("{what}{by}{why}"));
                                 }
                                 w.users.remove(&s);
-                                if let Some(e) = &rt.engine {
-                                    e.forget(s);
+                                if let Some(c) = &mut rt.call {
+                                    c.gone(&format!("{key}/{s}"));
                                 }
                                 dirty = true;
                             }
@@ -1828,7 +1801,10 @@ async fn session(
                         // a server puts you back in the channel you were last in: without voice
                         // that's a channel you never joined, so the connection waits in the
                         // root, as it does after leaving a call
-                        if !want.on && from != 0 {
+                        if let Some(ch) = join_first.take() {
+                            joining = ch != from;
+                            out.extend(proto::frame(kind::USER_STATE, &proto::UserState { session: s.session, channel_id: Some(ch), ..Default::default() }));
+                        } else if !want.on && from != 0 {
                             out.extend(proto::frame(kind::USER_STATE, &proto::UserState { session: s.session, channel_id: Some(0), ..Default::default() }));
                         }
                         out.extend(tell_picture(ctx, acc, key, &w, rt.image_limit).unwrap_or_default());
@@ -1923,7 +1899,7 @@ async fn session(
                             joining = false;
                             kept_out = true;
                             want.on = false;
-                            rt.engine = None;
+                            rt.call = None;
                             out.extend(self_state(w.me, want, false));
                             rt.report(ctx, why);
                         } else {
@@ -1946,9 +1922,10 @@ async fn session(
                 }
                 if start_voice {
                     let me = world.lock().unwrap().me;
-                    match start_engine(&rt, want, &vtx).await {
-                        Ok(e) => {
-                            rt.engine = Some(e);
+                    match ctx.call(rt.bitrate()).await {
+                        Ok(c) => {
+                            rt.call = Some(c);
+                            rt.people(key, &world.lock().unwrap());
                             if let Err(e) = wr.write_all(&self_state(me, want, true)).await {
                                 return End::Retry(format!("send: {e}"));
                             }
@@ -1966,7 +1943,7 @@ async fn session(
                 let Some(plain) = rt.crypt.as_mut().and_then(|c| c.decrypt(&d)) else { continue };
                 // anything that decrypts proves UDP gets through both ways
                 let was = rt.udp_good();
-                rt.incoming(&plain);
+                rt.incoming(key, &plain);
                 rt.last_udp = Some(Instant::now());
                 if was != rt.udp_good() {
                     rt.report(ctx, String::new());
@@ -1998,13 +1975,23 @@ async fn session(
                 }
                 send_timeline(ctx, key, &w, ch);
             }
-            p = vrx.recv() => {
-                let Some((opus, last)) = p else { continue };
-                if rt.engine.is_none() {
+            p = rt.mic() => {
+                let Some((opus, last)) = p else {
+                    // the sound is gone (a device that can't be opened), or you left: then the
+                    // command that says so comes too
+                    let why = rt.call.take().map(|c| c.why().to_string()).unwrap_or_default();
+                    if !why.is_empty() {
+                        want.on = false;
+                        let me = world.lock().unwrap().me;
+                        if let Err(e) = wr.write_all(&self_state(me, want, false)).await {
+                            return End::Retry(format!("send: {e}"));
+                        }
+                        rt.report(ctx, why);
+                    }
                     continue;
-                }
+                };
                 let pkt = voice::audio(rt.format, rt.seq, &opus, last);
-                rt.seq += (zeux_voice::FRAME / 480) as u64;
+                rt.seq += (zeux_core::voice::FRAME / 480) as u64;
                 if rt.udp_good() {
                     if let (Some(c), Some(u)) = (rt.crypt.as_mut(), rt.udp.as_ref()) {
                         let _ = u.send(&c.encrypt(&pkt)).await;
@@ -2022,20 +2009,7 @@ async fn session(
                     }
                     rt.report(ctx, String::new());
                 }
-                if let Some(e) = &rt.engine {
-                    // each person's volume for you (set in their menu), by the name they're
-                    // shown under
-                    for (session, u) in &world.lock().unwrap().users {
-                        e.set_gain(*session, zeux_core::person_volume(&u.name));
-                    }
-                    let mut users: Vec<String> = e.speaking().iter().map(|s| format!("{key}/{s}")).collect();
-                    users.sort();
-                    let now = (users, e.talking());
-                    if now != rt.talking {
-                        rt.talking = now.clone();
-                        ctx.send(Event::Talking { account: ctx.id.clone(), users: now.0, me: now.1 });
-                    }
-                }
+                rt.people(key, &world.lock().unwrap());
             }
             _ = ping.tick() => {
                 let p = proto::Ping { timestamp: Some(time::now_ms()), ..Default::default() };
@@ -2167,6 +2141,11 @@ async fn session(
                     }
                     AccountCommand::Join { channel } => {
                         let Ok(ch) = channel.parse::<u32>() else { continue };
+                        if !synced {
+                            join_first = Some(ch);
+                            kept_out = false;
+                            continue;
+                        }
                         let (me, from) = { let w = world.lock().unwrap(); (w.me, w.my_channel()) };
                         joining = !want.on && ch != from;
                         kept_out = false;
@@ -2178,10 +2157,20 @@ async fn session(
                     AccountCommand::Voice { on: true } if kept_out => kept_out = false,
                     AccountCommand::Voice { on } => {
                         want.on = on;
+                        if !synced {
+                            // (started once we're in)
+                            if !on {
+                                join_first = None;
+                            }
+                            continue;
+                        }
                         let me = world.lock().unwrap().me;
-                        if on && rt.engine.is_none() {
-                            match start_engine(&rt, want, &vtx).await {
-                                Ok(e) => rt.engine = Some(e),
+                        if on && rt.call.is_none() {
+                            match ctx.call(rt.bitrate()).await {
+                                Ok(c) => {
+                                    rt.call = Some(c);
+                                    rt.people(key, &world.lock().unwrap());
+                                }
                                 Err(e) => {
                                     want.on = false;
                                     rt.report(ctx, e);
@@ -2189,13 +2178,9 @@ async fn session(
                                 }
                             }
                         } else if !on {
-                            rt.engine = None;
-                            if rt.talking != (Vec::new(), false) {
-                                rt.talking = (Vec::new(), false);
-                                ctx.send(Event::Talking { account: ctx.id.clone(), users: Vec::new(), me: false });
-                            }
+                            rt.call = None;
                         }
-                        if let Err(e) = wr.write_all(&self_state(me, want, rt.engine.is_some())).await {
+                        if let Err(e) = wr.write_all(&self_state(me, want, rt.call.is_some())).await {
                             return End::Retry(format!("send: {e}"));
                         }
                         // leaving the call is leaving its channel: back to the root, where
@@ -2211,36 +2196,11 @@ async fn session(
                     AccountCommand::SelfState { mute, deaf } => {
                         want.mute = mute;
                         want.deaf = deaf;
-                        if let Some(e) = &rt.engine {
-                            e.set_muted(mute);
-                            e.set_deafened(deaf);
+                        // (Zeux mutes the microphone itself: this is for the others)
+                        if rt.call.is_some() {
                             let me = world.lock().unwrap().me;
                             if let Err(e) = wr.write_all(&self_state(me, want, true)).await {
                                 return End::Retry(format!("send: {e}"));
-                            }
-                        }
-                    }
-                    AccountCommand::Ptt(down) => {
-                        if let Some(e) = &rt.engine {
-                            e.set_ptt(down);
-                        }
-                    }
-                    AccountCommand::VoiceConfig(c) => {
-                        let devices_changed = c.input != want.config.input || c.output != want.config.output;
-                        want.config = c;
-                        if let Some(e) = &rt.engine {
-                            e.set_settings(rt.settings(&want.config));
-                        }
-                        if devices_changed && rt.engine.is_some() {
-                            rt.engine = None;
-                            match start_engine(&rt, want, &vtx).await {
-                                Ok(e) => rt.engine = Some(e),
-                                Err(e) => {
-                                    want.on = false;
-                                    let me = world.lock().unwrap().me;
-                                    let _ = wr.write_all(&self_state(me, want, false)).await;
-                                    rt.report(ctx, e);
-                                }
                             }
                         }
                     }
@@ -2248,6 +2208,9 @@ async fn session(
                     | AccountCommand::Preview { .. }
                     | AccountCommand::StreamUrl { .. }
                     | AccountCommand::Logout
+                    // (these stay in Zeux)
+                    | AccountCommand::Ptt(_)
+                    | AccountCommand::VoiceConfig(_)
                     | AccountCommand::Typing { .. }
                     | AccountCommand::ExportIdentity { .. }
                     | AccountCommand::ImportIdentity { .. }

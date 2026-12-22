@@ -175,7 +175,15 @@ impl Drop for Recorder {
 /// Voice and the recorder without the microphone or a sound: asked for (`ZEUX_FAKE_MIC`), and
 /// always in a scripted run (`ZEUX_MEMSTEPS`), which must never listen to the room.
 pub(crate) fn fake() -> bool {
-    std::env::var_os("ZEUX_FAKE_MIC").is_some() || std::env::var_os("ZEUX_MEMSTEPS").is_some()
+    PRETEND.load(Ordering::Relaxed) || std::env::var_os("ZEUX_FAKE_MIC").is_some() || std::env::var_os("ZEUX_MEMSTEPS").is_some()
+}
+
+static PRETEND: AtomicBool = AtomicBool::new(false);
+
+/// As if `ZEUX_FAKE_MIC` was set, for tests.
+#[cfg(test)]
+pub(crate) fn pretend() {
+    PRETEND.store(true, Ordering::Relaxed);
 }
 
 /// In the microphone's place: a tone in syllables and words.

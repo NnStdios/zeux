@@ -30,6 +30,17 @@ pub enum Noise {
     Deep,
 }
 
+/// As the setting has it (`VoiceConfig::noise`).
+impl From<u8> for Noise {
+    fn from(n: u8) -> Noise {
+        match n {
+            1 => Noise::Strong,
+            2 => Noise::Deep,
+            _ => Noise::Normal,
+        }
+    }
+}
+
 pub struct Denoiser {
     /// the third kind, once it has loaded
     deep: Option<Deep>,

@@ -83,11 +83,7 @@ pub fn settings(ui: &AppWindow) -> zeux_voice::Settings {
     let cfg = backend::voice_config(ui);
     zeux_voice::Settings {
         noise_suppression: cfg.noise_suppression,
-        noise: match cfg.noise {
-            1 => zeux_voice::Noise::Strong,
-            2 => zeux_voice::Noise::Deep,
-            _ => zeux_voice::Noise::Normal,
-        },
+        noise: cfg.noise.into(),
         auto_gain: cfg.auto_gain,
         bitrate: st(ui).get_voice_msg_kbps() * 1000,
         input: (!cfg.input.is_empty()).then_some(cfg.input),

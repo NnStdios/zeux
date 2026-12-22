@@ -98,6 +98,8 @@ struct Net {
     voice: Option<String>,
     /// The server the call is on (its id in the profile).
     voice_server: Option<String>,
+    /// The channel it's in there, to go back to if its platform is started again.
+    voice_room: Option<String>,
     /// Who talks, by account: their user ids, and whether we do.
     talking: HashMap<String, (HashSet<String>, bool)>,
     ptt_down: bool,
@@ -1251,6 +1253,7 @@ pub fn start(app: &mut App) {
     let connectors = connectors();
     let saved = data.as_ref().map(|d| connectors.iter().filter(|c| !crate::plugins::is_off(c.protocol())).map(|c| core::saved_accounts(d, c.protocol()).len()).sum::<usize>()).unwrap_or(0);
     let off = app.x.prefs.platforms_off.clone();
+    zeux_voice::serve_calls();
     let hub = core::Hub::start(data, connectors, off, || {
         let _ = slint::invoke_from_event_loop(pump);
     });
@@ -1294,6 +1297,7 @@ pub fn start(app: &mut App) {
             viewer_avatar: None,
             voice: None,
             voice_server: None,
+            voice_room: None,
             talking: HashMap::new(),
             ptt_down: false,
             binder: None,
@@ -1877,9 +1881,7 @@ pub fn pump() {
 
 /// Takes an account out of the app (its folder is another matter).
 fn drop_account(ui: &AppWindow, id: &str) {
-    if with_net(|n| n.voice.as_deref() == Some(id)).unwrap_or(false) {
-        st(ui).set_in_voice(false);
-    }
+    call_over(ui, id);
     with_net(|n| {
         n.accounts.retain(|a| a.id != id);
         n.servers.remove(id);
@@ -1888,9 +1890,6 @@ fn drop_account(ui: &AppWindow, id: &str) {
         n.friends.remove(id);
         n.talking.remove(id);
         n.indexes.remove(id);
-        if n.voice.as_deref() == Some(id) {
-            n.voice = None;
-        }
         n.msgs.retain(|k, _| k.0 != id);
         n.msgs_ts.retain(|k, _| k.0 != id);
         if n.dialog.as_deref() == Some(id) {
@@ -2175,7 +2174,15 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 }
             }
             Event::Restarted { account } => restarted(app, ui, &account),
-            Event::Platform { protocol, state } => crate::plugins::program(ui, protocol, state),
+            Event::Platform { protocol, state } => {
+                // (a call waits for a program that is started again, not for one that can't be)
+                if let core::ProgramState::Failed { .. } = state {
+                    if let Some(a) = with_net(|n| n.voice.clone()).flatten().filter(|a| a.split('/').next() == Some(protocol)) {
+                        call_over(ui, &a);
+                    }
+                }
+                crate::plugins::program(ui, protocol, state)
+            }
             Event::Notice { text, .. } => {
                 if !text.is_empty() {
                     toast(ui, &text);
@@ -5103,6 +5110,11 @@ fn restarted(app: &App, ui: &AppWindow, account: &str) {
     s.set_avatar_rev(s.get_avatar_rev().wrapping_add(1));
     s.set_media_fetching("".into());
     s.set_new_chat_busy(false);
+    // back into the call you were in
+    if let Some(room) = with_net(|n| n.voice_room.clone().filter(|_| n.voice.as_deref() == Some(account))).flatten() {
+        account_cmd(account, AccountCommand::Join { channel: room });
+        voice_on(ui, account);
+    }
     let Some(key) = mine else { return };
     s.set_viewing_old(false);
     s.set_typing("".into());
@@ -5534,7 +5546,9 @@ fn follow_voice(ui: &AppWindow) {
     let at = with_net(|n| {
         let (account, id) = n.voice_server.as_ref()?.split_once(SEP)?;
         let here = n.servers.get(account)?.iter().find(|s| s.id == id)?;
-        here.channels.iter().find(|c| c.users.iter().any(|u| u.is_me)).map(|c| c.name.clone())
+        let c = here.channels.iter().find(|c| c.users.iter().any(|u| u.is_me))?;
+        n.voice_room = Some(c.id.clone());
+        Some(c.name.clone())
     });
     if let Some(name) = at.flatten().filter(|_| st(ui).get_in_voice()) {
         st(ui).set_voice_channel(name.into());
@@ -6350,7 +6364,7 @@ pub fn react_to(account: &str, room: &str, event: &str, key: &str) {
     account_cmd(account, AccountCommand::React { room: room.to_string(), event: event.to_string(), key: key.to_string() });
 }
 
-/// Mumble: move into channel `real` of the open server. `true`: handled.
+/// Into the voice channel `real` of the open server. `true`: handled.
 pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     if !is_real(app) || app.ws == 0 {
         return false;
@@ -6366,27 +6380,47 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     let Some(account) = sd.server.id.split(SEP).next().map(str::to_string) else { return true };
     let Some(ch) = sd.channels.get(real).map(|c| c.id.clone()) else { return true };
     let (channel_name, server_name) = (sd.channels[real].name.clone(), sd.server.name.clone());
-    account_cmd(&account, AccountCommand::Join { channel: ch });
-    // in a Mumble channel is in its voice: turn it on (and off on another account)
+    account_cmd(&account, AccountCommand::Join { channel: ch.clone() });
+    // in the channel is in its voice: turn it on (and off on another account)
     let prev = with_net(|n| n.voice.replace(account.clone())).flatten();
-    with_net(|n| n.voice_server = Some(sd.server.id.to_string()));
+    with_net(|n| {
+        n.voice_server = Some(sd.server.id.to_string());
+        n.voice_room = Some(ch);
+    });
     if prev.as_deref() != Some(account.as_str()) {
         if let Some(p) = prev {
             account_cmd(&p, AccountCommand::Voice { on: false });
         }
-        let s = st(ui);
-        account_cmd(&account, AccountCommand::VoiceConfig(voice_config(ui)));
-        account_cmd(&account, AccountCommand::SelfState { mute: s.get_mic_muted(), deaf: s.get_deafened() });
-        account_cmd(&account, AccountCommand::Voice { on: true });
+        voice_on(ui, &account);
     }
     let s = st(ui);
     s.set_in_voice(true);
     s.set_voice_waiting(false);
     s.set_voice_channel(channel_name.into());
     s.set_voice_server(server_name);
-    s.set_voice_protocol("mumble".into());
-    select_channel(app, ui, real);
+    s.set_voice_protocol(sd.server.protocol.clone());
+    if c.voice_in_every_channel {
+        select_channel(app, ui, real); // every channel is voice and text
+    } else {
+        refresh_channel_rows(app);
+    }
     true
+}
+
+/// The account's call starts, muted or not as you are now.
+fn voice_on(ui: &AppWindow, account: &str) {
+    let s = st(ui);
+    account_cmd(account, AccountCommand::VoiceConfig(voice_config(ui)));
+    account_cmd(account, AccountCommand::SelfState { mute: s.get_mic_muted(), deaf: s.get_deafened() });
+    account_cmd(account, AccountCommand::Voice { on: true });
+}
+
+/// The account's call is over by itself: nothing of it opens the microphone again.
+fn call_over(ui: &AppWindow, account: &str) {
+    if with_net(|n| n.voice.take_if(|v| v == account).is_some()).unwrap_or(false) {
+        core::voice::leave(account);
+        st(ui).set_in_voice(false);
+    }
 }
 
 // ------------------------------------------------------------------ voice
@@ -6517,8 +6551,7 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
     }
     let s = st(ui);
     if !status.on && !status.error.is_empty() {
-        with_net(|n| n.voice = None);
-        s.set_in_voice(false);
+        call_over(ui, account);
         return;
     }
     s.set_voice_waiting(status.waiting);
@@ -6903,8 +6936,7 @@ pub fn server_link(app: &mut App, ui: &AppWindow, ws: usize, server: usize, what
         _ => return,
     };
     if what != "connect" && in_voice_here {
-        with_net(|n| n.voice = None);
-        st(ui).set_in_voice(false);
+        call_over(ui, &account);
     }
     account_cmd(&account, cmd);
     if what == "remove" {

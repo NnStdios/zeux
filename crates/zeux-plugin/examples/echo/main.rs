@@ -1,11 +1,16 @@
-//! The smallest whole plugin: an account is a name, with one server and one room, which says
-//! back what you write. `cargo build --example zeux-echo -p zeux-plugin`, then see plugin.toml.
+//! The smallest whole plugin: an account is a name, with one server, a room that says back what
+//! you write, and a voice channel where you hear yourself a second later. `cargo build --example zeux-echo -p zeux-plugin`, then see plugin.toml.
 
+use std::collections::VecDeque;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use tokio::time::Instant;
 use zeux_plugin::*;
 
 const ROOM: &str = "echo";
+const BOOTH: &str = "booth";
+/// How much later you hear yourself.
+const LATER: Duration = Duration::from_secs(1);
 
 struct Echo;
 
@@ -15,7 +20,7 @@ impl Connector for Echo {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { name: "Echo".into(), replies: true, ..Default::default() }
+        Capabilities { name: "Echo".into(), replies: true, voice: true, ..Default::default() }
     }
 
     fn run(&self, ctx: Ctx, start: Start, rx: Commands) -> BoxFuture {
@@ -56,16 +61,73 @@ async fn run(ctx: Ctx, start: Start, mut rx: Commands) {
     };
     account(true);
     let room = ChannelInfo { id: ROOM.into(), name: "echo".into(), topic: "Says back what you write".into(), ..Default::default() };
-    ctx.send(Event::Servers {
-        account: ctx.id.clone(),
-        servers: vec![ServerInfo { id: "here".into(), name: "Echo".into(), channels: vec![room], ..Default::default() }],
-        dms: vec![],
-    });
+    // who is in the voice channel: the echo, and you once you've joined
+    let show_rooms = |me: Option<(bool, bool)>| {
+        let mut users = vec![VoiceUserInfo { id: "echo".into(), name: "Echo".into(), ..Default::default() }];
+        users.extend(me.map(|(muted, deafened)| VoiceUserInfo { id: "me".into(), name: name.clone(), muted, deafened, is_me: true, ..Default::default() }));
+        let booth = ChannelInfo { id: BOOTH.into(), name: "Hear yourself".into(), kind: ChannelKind::Voice, users, ..Default::default() };
+        ctx.send(Event::Servers {
+            account: ctx.id.clone(),
+            servers: vec![ServerInfo { id: "here".into(), name: "Echo".into(), channels: vec![room.clone(), booth], ..Default::default() }],
+            dms: vec![],
+        });
+    };
+    let voice = |on: bool, error: &str| ctx.send(Event::Voice { account: ctx.id.clone(), status: VoiceStatus { on, error: error.into(), ..Default::default() } });
+    show_rooms(None);
 
     let mut messages: Vec<MessageInfo> = Vec::new();
     let show = |messages: &[MessageInfo]| ctx.send(Event::Timeline { account: ctx.id.clone(), room: ROOM.into(), messages: messages.to_vec(), at_start: true });
-    while let Some(cmd) = rx.recv().await {
+    let mut call: Option<voice::Call> = None;
+    let mut state = (false, false);
+    // what you said, waiting to be said back: when, its place in time, the packet
+    let mut tape: VecDeque<(Instant, u64, Vec<u8>, bool)> = VecDeque::new();
+    let mut seq = 0;
+    loop {
+        let due = tape.front().map(|t| t.0);
+        let cmd = tokio::select! {
+            cmd = rx.recv() => cmd,
+            mic = async { call.as_mut().unwrap().next().await }, if call.is_some() => {
+                if let Some((opus, last)) = mic {
+                    tape.push_back((Instant::now() + LATER, seq, opus, last));
+                    seq += 2; // 20 ms
+                } else if let Some(c) = call.take() {
+                    voice(false, c.why());
+                    show_rooms(None);
+                }
+                continue;
+            }
+            _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                if let (Some((_, seq, opus, last)), Some(c)) = (tape.pop_front(), &call) {
+                    c.hear("echo", seq, &opus, last);
+                }
+                continue;
+            }
+        };
+        let Some(cmd) = cmd else { return };
         match cmd {
+            AccountCommand::Voice { on: true } if call.is_none() => match ctx.call(48_000).await {
+                Ok(mut c) => {
+                    // (their volume is kept by their name)
+                    c.person("echo", "Echo");
+                    call = Some(c);
+                    voice(true, "");
+                    show_rooms(Some(state));
+                }
+                Err(e) => voice(false, &e),
+            },
+            AccountCommand::Voice { on: false } => {
+                call = None;
+                tape.clear();
+                voice(false, "");
+                show_rooms(None);
+            }
+            // (Zeux mutes you by itself: this is for others to see)
+            AccountCommand::SelfState { mute, deaf } => {
+                state = (mute, deaf);
+                if call.is_some() {
+                    show_rooms(Some(state));
+                }
+            }
             AccountCommand::Open { room, .. } if room == ROOM => show(&messages),
             AccountCommand::Send { room, text, .. } if room == ROOM => {
                 let id = messages.len();

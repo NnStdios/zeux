@@ -1,6 +1,6 @@
-//! The voice engine: microphone in, speakers out, Opus both ways. Protocol-neutral: the
-//! Mumble adapter (and later Discord) hands it the packets it receives and gets back the
-//! packets to send.
+//! The voice engine: microphone in, speakers out, Opus both ways. Protocol-neutral: a
+//! platform hands it the packets it receives and gets back the packets to send, in Zeux or
+//! from its own process (`calls.rs`).
 //!
 //! - Capture runs at the device's rate, is mixed down to mono, resampled to 48 kHz, cleaned
 //!   by RNNoise when noise suppression is on, gated by push-to-talk or by voice detection,
@@ -18,12 +18,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod agc;
+mod calls;
 mod clip;
 mod deep;
 mod denoise;
 mod ogg;
 mod opus;
 use agc::Agc;
+pub use calls::serve_calls;
 use denoise::Denoiser;
 pub use denoise::Noise;
 pub use opus::{HIGHEST, LOWEST};
@@ -207,6 +209,16 @@ pub struct Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Engine {
+    /// Closes the devices.
+    pub fn stop(&mut self) {
+        if self.threads.is_empty() {
+            return;
+        }
         self.shared.stop.store(true, Ordering::SeqCst);
         for t in self.threads.drain(..) {
             let _ = t.join();
@@ -221,9 +233,14 @@ impl Engine {
     /// Opens the devices and starts listening. Packets to send arrive through `on_packet`
     /// on the engine's own thread.
     pub fn start(settings: Settings, on_packet: OnPacket) -> Result<Engine, String> {
+        Engine::start_as(settings, (false, false), on_packet)
+    }
+
+    /// The same, muted or deafened from the first moment.
+    pub fn start_as(settings: Settings, (muted, deafened): (bool, bool), on_packet: OnPacket) -> Result<Engine, String> {
         let shared = Arc::new(Shared {
-            muted: AtomicBool::new(false),
-            deafened: AtomicBool::new(false),
+            muted: AtomicBool::new(muted),
+            deafened: AtomicBool::new(deafened),
             ptt_down: AtomicBool::new(false),
             talking: AtomicBool::new(false),
             level: AtomicU32::new(0),

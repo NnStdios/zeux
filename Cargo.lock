@@ -10964,6 +10964,7 @@ dependencies = [
 name = "zeux-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blurhash",
  "chrono",
  "image",
@@ -11048,7 +11049,6 @@ dependencies = [
  "tokio-rustls",
  "toml",
  "zeux-core",
- "zeux-voice",
 ]
 
 [[package]]
@@ -11057,6 +11057,7 @@ version = "0.1.0"
 dependencies = [
  "tokio",
  "zeux-core",
+ "zeux-voice",
 ]
 
 [[package]]
@@ -11069,7 +11070,9 @@ dependencies = [
  "realfft",
  "tract-onnx",
  "tract-pulse",
+ "tokio",
  "unsafe-libopus",
+ "zeux-core",
 ]
 
 [[package]]

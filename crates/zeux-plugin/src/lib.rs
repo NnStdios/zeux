@@ -42,11 +42,14 @@
 //!   in Zeux's folder. Never print a password or a token.
 //! - A panic ends the plugin; Zeux starts it again, restores its accounts, and opens the room
 //!   on screen again.
+//! - Calls: say `voice` in the manifest, give channels the kind [`ChannelKind::Voice`], and on
+//!   `AccountCommand::Join` and then `Voice` open one with [`Ctx::call`] ([`voice`] shows it). It
+//!   carries Opus; Zeux has the microphone, and all the user sets about it.
 //! - When Zeux closes, `rx` does: a second is left to say goodbye and return.
 
 use std::collections::HashMap;
 use std::io::IsTerminal;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -54,6 +57,7 @@ use tokio::sync::{Notify, mpsc};
 
 pub use zeux_core::*;
 
+use voice::{Audio, Back, Hear, Opening, Say, set_audio};
 use wire::{FromPlugin, ToPlugin};
 
 /// What Zeux asks of an account, as it comes.
@@ -61,6 +65,45 @@ pub type Commands = mpsc::UnboundedReceiver<AccountCommand>;
 
 /// How long the accounts have to end once Zeux is gone (it kills the plugin after 3 s).
 const GOODBYE: Duration = Duration::from_secs(1);
+
+/// The sound, as a plugin has it: in Zeux, over the wire.
+struct Wire {
+    out: mpsc::UnboundedSender<FromPlugin>,
+    /// The open calls, and who is told what comes back.
+    calls: Mutex<HashMap<(String, u32), Back>>,
+}
+
+impl Wire {
+    fn calls(&self) -> std::sync::MutexGuard<'_, HashMap<(String, u32), Back>> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn heard(&self, account: String, call: u32, hear: Hear) {
+        let over = matches!(hear, Hear::Ended { .. });
+        let key = (account, call);
+        let mut calls = self.calls();
+        if let Some(back) = calls.get(&key) {
+            back(hear);
+        }
+        if over {
+            calls.remove(&key);
+        }
+    }
+}
+
+impl Audio for Wire {
+    fn open(&self, o: Opening) {
+        self.calls().insert((o.account.clone(), o.call), o.back);
+        let _ = self.out.send(FromPlugin::Voice { account: o.account, call: o.call, say: Say::Start { bitrate: o.bitrate } });
+    }
+
+    fn say(&self, account: &str, call: u32, say: Say) {
+        if let Say::Stop = say {
+            self.calls().remove(&(account.to_string(), call));
+        }
+        let _ = self.out.send(FromPlugin::Voice { account: account.into(), call, say });
+    }
+}
 
 /// Runs the plugin: call it from `main`. It ends the program when Zeux closes its stdin.
 pub fn serve(connector: impl Connector) -> ! {
@@ -96,9 +139,19 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
     let events = Events::new(move || w.notify_one());
     let (ended_tx, mut ended) = mpsc::unbounded_channel::<String>();
     let mut accounts: HashMap<String, mpsc::UnboundedSender<AccountCommand>> = HashMap::new();
+    let (say_tx, mut said) = mpsc::unbounded_channel();
+    let sound = Arc::new(Wire { out: say_tx, calls: Mutex::default() });
+    set_audio(sound.clone());
     let mut lines = input.lines();
     loop {
         tokio::select! {
+            // a call's packets don't wait for anything else
+            biased;
+            Some(m) = said.recv() => {
+                send(&m, &mut out).await?;
+                send_calls(&mut said, &mut out).await?;
+                out.flush().await?;
+            }
             line = lines.next_line() => {
                 let Some(line) = line? else { break };
                 if line.trim().is_empty() {
@@ -123,14 +176,15 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
                             let _ = tx.send(cmd);
                         }
                     }
+                    Ok(ToPlugin::Voice { account, call, hear }) => sound.heard(account, call, hear),
                     // (not the line itself: it can have a password in it)
                     Err(e) => eprintln!("a line from Zeux wasn't understood: {e}"),
                 }
             }
-            _ = wake.notified() => send_events(&events, &mut out).await?,
+            _ = wake.notified() => send_events(&events, &mut said, &mut out).await?,
             Some(account) = ended.recv() => {
                 // what it said last goes before its end
-                send_events(&events, &mut out).await?;
+                send_events(&events, &mut said, &mut out).await?;
                 accounts.remove(&account);
                 send(&FromPlugin::Ended { account }, &mut out).await?;
                 out.flush().await?;
@@ -149,11 +203,20 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
     Ok(())
 }
 
-async fn send_events(events: &Events, out: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+async fn send_events(events: &Events, said: &mut mpsc::UnboundedReceiver<FromPlugin>, out: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
     for e in events.drain() {
         send(&FromPlugin::Event(e), out).await?;
+        // (a long list of chats, and someone talking meanwhile)
+        send_calls(said, out).await?;
     }
     out.flush().await
+}
+
+async fn send_calls(said: &mut mpsc::UnboundedReceiver<FromPlugin>, out: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
+    while let Ok(m) = said.try_recv() {
+        send(&m, out).await?;
+    }
+    Ok(())
 }
 
 async fn send(m: &FromPlugin, out: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {

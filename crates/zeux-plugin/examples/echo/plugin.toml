@@ -9,9 +9,10 @@ color = "#e0a458"
 
 [capabilities]
 replies = true
+voice = true
 
 [[login]]
 id = "name"
 name = "Name"
-note = "Nothing leaves this computer: one room, which says back what you write."
+note = "Nothing leaves this computer: a room that says back what you write, and a voice channel where you hear yourself."
 fields = [{ id = "name", label = "Your name", placeholder = "ana" }]

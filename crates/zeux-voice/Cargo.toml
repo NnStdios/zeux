@@ -2,10 +2,11 @@
 name = "zeux-voice"
 version = "0.1.0"
 edition = "2024"
-description = "Zeux: the voice engine (microphone, speakers, Opus, noise suppression, voice detection), protocol-neutral."
+description = "Zeux: the voice engine (microphone, speakers, Opus, noise suppression, voice detection) and the calls that use it, protocol-neutral."
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+zeux-core = { path = "../zeux-core" }
 # libopus translated to Rust: no C toolchain or cmake on any OS
 unsafe-libopus = "0.2"
 # RNNoise in Rust
@@ -15,6 +16,9 @@ nnnoiseless = { version = "0.5", default-features = false }
 tract-onnx = "0.22"
 tract-pulse = "0.22"
 realfft = "3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 # Audio devices. WASAPI on Windows. On Linux cpal would link ALSA, which the
 # cross-compiled build can't: there libpulse-simple is loaded at run time instead

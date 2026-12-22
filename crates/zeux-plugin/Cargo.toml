@@ -9,6 +9,10 @@ license = "MIT OR Apache-2.0"
 zeux-core = { path = "../zeux-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-std", "io-util"] }
 
+[dev-dependencies]
+# a call with tests/voice.rs
+zeux-voice = { path = "../zeux-voice" }
+
 # A whole plugin, and what tests/echo.rs runs.
 [[example]]
 name = "zeux-echo"

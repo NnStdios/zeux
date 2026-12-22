@@ -7,7 +7,8 @@
 //! file of raw pixels in the wire folder and sent as its path; the side that reads it deletes
 //! it. A plugin may instead send the path of an image file it has (`{"file":"…"}`, a PNG,
 //! JPEG, GIF, WebP or JPEG XL), and Zeux decodes it. A voice message to send goes as a file
-//! too. The folder and what is in it are only yours to read: the pictures of encrypted chats
+//! too. A call's sound does go through it: a packet of Opus each 20 ms, in base64
+//! (`Voice`, see [`crate::voice`]). The folder and what is in it are only yours to read: the pictures of encrypted chats
 //! pass through it.
 
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::voice::{Hear, Say};
 use crate::{AccountCommand, Event, Indexing, Presence, Start};
 
 /// The version of the wire. A change that an older side would misread raises it.
@@ -35,12 +37,17 @@ pub enum ToPlugin {
     Indexing(Indexing),
     /// Whether Zeux may write to Discord, told as `Presence` is.
     DiscordWriting(bool),
+    /// About a call it started (`FromPlugin::Voice`), by the number it gave it.
+    Voice { account: String, call: u32, hear: Hear },
 }
 
 /// What a plugin tells Zeux.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum FromPlugin {
     Event(Event),
+    /// A call: `Say::Start` opens one, with a number of the plugin's choosing that the account
+    /// didn't use before.
+    Voice { account: String, call: u32, say: Say },
     /// An account's `run` returned (signed out, its login failed): it gets no more commands.
     Ended { account: String },
 }
@@ -118,6 +125,20 @@ pub(crate) fn put(bytes: &[u8], kind: &str) -> std::io::Result<PathBuf> {
         return Err(e);
     }
     Ok(p)
+}
+
+/// Bytes in the line itself, for `#[serde(with)]`: small ones, that can't wait for a file.
+pub(crate) mod base64 {
+    use super::*;
+    use ::base64::{Engine, engine::general_purpose::STANDARD};
+
+    pub fn serialize<S: serde::Serializer>(b: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(b))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        STANDARD.decode(String::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
 }
 
 /// Bytes that go by file, for `#[serde(with)]`.
@@ -218,6 +239,18 @@ mod tests {
         assert_eq!((back.width, back.height, back.rgba.as_slice()), (2, 1, &[1u8, 2, 3, 4, 5, 6, 7, 8][..]));
         // read once: the file is gone
         assert!(serde_json::from_str::<Picture>(&json).is_err());
+    }
+
+    #[test]
+    fn a_call_as_it_is_written() {
+        let m = FromPlugin::Voice { account: "p/a".into(), call: 3, say: Say::Frame { user: "u".into(), seq: 7, opus: vec![0xfc, 0xff, 0xfe], last: false } };
+        let line = encode(&m).unwrap();
+        assert_eq!(line, r#"{"v":1,"m":{"Voice":{"account":"p/a","call":3,"say":{"Frame":{"user":"u","seq":7,"opus":"/P/+","last":false}}}}}"#);
+        assert!(matches!(decode(&line).unwrap(), FromPlugin::Voice { call: 3, say: Say::Frame { opus, .. }, .. } if opus == [0xfc, 0xff, 0xfe]));
+        // `last` can be left out
+        let to: ToPlugin = decode(r#"{"v":1,"m":{"Voice":{"account":"p/a","call":3,"hear":{"Frame":{"opus":"AA=="}}}}}"#).unwrap();
+        assert!(matches!(to, ToPlugin::Voice { hear: Hear::Frame { opus, last: false }, .. } if opus == [0]));
+        assert!(decode::<ToPlugin>(r#"{"v":1,"m":{"Voice":{"account":"p/a","call":3,"hear":{"Frame":{"opus":"not base64"}}}}}"#).is_err());
     }
 
     #[test]
