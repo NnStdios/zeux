@@ -1345,6 +1345,8 @@ pub fn show_profiles(app: &App, ui: &AppWindow) {
     s.set_profiles(model(rows));
     s.set_active_profile(active as i32);
     s.set_own_profiles(own as i32);
+    let own_rail = with_net(|n| n.profiles.list.get(n.profiles.active).is_some_and(|p| app.x.order.has_own(&p.name))).unwrap_or(false);
+    s.set_own_rail(is_real(app) && own_rail);
     s.set_hidden_servers(model(if is_real(app) { with_net(|n| hidden_servers(n).into_iter().map(|x| x.1).collect()).unwrap_or_default() } else { vec![] }));
 }
 
@@ -1435,8 +1437,25 @@ pub fn open_profile(app: &mut App, ui: &AppWindow, i: usize) {
     profile_changed(app, ui);
 }
 
+/// The rail's order is the open profile's.
+fn open_order(app: &mut App) {
+    if let Some(name) = with_net(|n| n.profiles.list.get(n.profiles.active).map(|p| p.name.clone())).flatten() {
+        app.x.order.open(&name);
+    }
+}
+
+/// The open profile's rail is arranged by itself from now on, or as the others' are.
+pub fn own_order(app: &mut App, ui: &AppWindow, on: bool) {
+    let Some(name) = with_net(|n| n.profiles.list.get(n.profiles.active).map(|p| p.name.clone())).flatten().filter(|_| is_real(app)) else { return };
+    app.x.order.set_own(&name, on);
+    crate::rail::save(&app.x.order);
+    rebuild(app, ui);
+    show_profiles(app, ui);
+}
+
 /// The open profile is another one, or the same with a new name.
 fn profile_changed(app: &mut App, ui: &AppWindow) {
+    open_order(app);
     app.ws = 0;
     app.dm = None;
     app.last_server.clear();
@@ -1489,6 +1508,9 @@ pub fn rename_profile(ui: &AppWindow, i: usize) {
             if app.p == 0 && with_net(|n| n.profiles.active) == Some(i) {
                 app.profiles[0].profile.name = name.into();
             }
+            app.x.order.profile_named(&old, with_net(|n| n.profiles.list[i].name.clone()).as_deref());
+            open_order(app);
+            crate::rail::save(&app.x.order);
             crate::features::store_prefs(app, ui);
             show_profiles(app, ui);
         }
@@ -1511,6 +1533,9 @@ pub fn delete_profile(ui: &AppWindow, i: usize) {
         .flatten() else {
             return;
         };
+        app.x.order.profile_named(&gone.name, None);
+        open_order(app);
+        crate::rail::save(&app.x.order);
         if open && app.p == 0 {
             profile_changed(app, ui);
         }
@@ -2923,6 +2948,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         .flatten();
     let here_dm = if showing { app.dm.and_then(|d| with_net(|n| n.dm_keys.get(d).cloned()).flatten()) } else { None };
 
+    open_order(app);
     let new = with_net(|n| build(n, if real { Some(&app.profiles[0]) } else { None }, &app.x.order)).expect("net");
     let start = new.start;
     if !real {

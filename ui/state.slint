@@ -1029,6 +1029,9 @@ export global AppState {
     in-out property <int> own-profiles;
     callback new-profile();
     callback rename-profile(int);
+    // the open one's rail has an order of its own
+    in-out property <bool> own-rail;
+    callback own-rail-set(bool);
     // the servers hidden in the open one, and showing one of them again
     in-out property <[HiddenServer]> hidden-servers;
     callback unhide-server(int);

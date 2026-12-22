@@ -19,6 +19,15 @@ pub struct Order {
     /// The order you dragged a server's rooms into (their ids), by the server.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub own: BTreeMap<String, Vec<String>>,
+    /// The profiles (by name) whose rail has an order of its own. The open one's is in
+    /// `items` meanwhile.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, Vec<Item>>,
+    /// The profile whose own order is in `items`, and the others' order while it is.
+    #[serde(skip)]
+    live: Option<String>,
+    #[serde(skip)]
+    shared: Vec<Item>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,7 +84,9 @@ pub fn save(o: &Order) {
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    match toml::to_string(o) {
+    let mut o = o.clone();
+    o.put_back();
+    match toml::to_string(&o) {
         Ok(text) => {
             let tmp = p.with_extension("toml.tmp");
             if std::fs::write(&tmp, text).is_ok() {
@@ -87,6 +98,54 @@ pub fn save(o: &Order) {
 }
 
 impl Order {
+    /// The order the profiles share is in `items` again.
+    fn put_back(&mut self) {
+        if let Some(p) = self.live.take() {
+            let own = std::mem::replace(&mut self.items, std::mem::take(&mut self.shared));
+            self.profiles.insert(p, own);
+        }
+    }
+
+    /// The rail shown is this profile's.
+    pub fn open(&mut self, profile: &str) {
+        if self.live.as_deref() == Some(profile) || self.live.is_none() && !self.profiles.contains_key(profile) {
+            return;
+        }
+        self.put_back();
+        if let Some(own) = self.profiles.get(profile).cloned() {
+            self.shared = std::mem::replace(&mut self.items, own);
+            self.live = Some(profile.to_string());
+        }
+    }
+
+    /// The open profile's rail gets an order of its own (as it is now), or goes back to the
+    /// one the others share.
+    pub fn set_own(&mut self, profile: &str, on: bool) {
+        self.open(profile);
+        if on == self.live.is_some() {
+            return;
+        }
+        if on {
+            self.profiles.insert(profile.to_string(), self.items.clone());
+            self.open(profile);
+        } else {
+            self.put_back();
+            self.profiles.remove(profile);
+        }
+    }
+
+    pub fn has_own(&self, profile: &str) -> bool {
+        self.profiles.contains_key(profile)
+    }
+
+    /// A profile has another name now, or is gone (`None`); `open` the open one again after.
+    pub fn profile_named(&mut self, old: &str, new: Option<&str>) {
+        self.put_back();
+        if let (Some(own), Some(new)) = (self.profiles.remove(old), new) {
+            self.profiles.insert(new.to_string(), own);
+        }
+    }
+
     fn placed(&self, id: &str) -> bool {
         self.items.iter().any(|i| match i {
             Item::Server { server } => server == id,
@@ -522,5 +581,35 @@ mod tests {
         o.new_folder(&shown, "b", "Fun \"stuff\"");
         let text = toml::to_string(&o).unwrap();
         assert_eq!(toml::from_str::<Order>(&text).unwrap(), o);
+    }
+
+    #[test]
+    fn a_profile_can_have_an_order_of_its_own() {
+        let shown = ids(&["a", "b", "c"]);
+        let mut o = Order::default();
+        o.open("Me");
+        o.to_top(&shown, "c");
+        o.set_own("Work", true);
+        assert_eq!(flat(&o.arrange(&shown)), "c,a,b");
+        o.to_top(&shown, "b");
+        o.new_folder(&shown, "a", "Games");
+        assert_eq!(flat(&o.arrange(&shown)), "b,c,[1 a]");
+        // the others' stays as it was, in the file too, whichever is open when it's written
+        let mut file = o.clone();
+        file.put_back();
+        let mut read = toml::from_str::<Order>(&toml::to_string(&file).unwrap()).unwrap();
+        assert_eq!(flat(&read.arrange(&shown)), "c,a,b");
+        read.open("Work");
+        assert_eq!(flat(&read.arrange(&shown)), "b,c,[1 a]");
+        o.open("Me");
+        assert_eq!(flat(&o.arrange(&shown)), "c,a,b");
+        // renamed, it keeps it; back to the shared one, it's gone
+        o.profile_named("Work", Some("Job"));
+        o.open("Job");
+        assert!(o.has_own("Job") && !o.has_own("Work"));
+        assert_eq!(flat(&o.arrange(&shown)), "b,c,[1 a]");
+        o.set_own("Job", false);
+        assert!(!o.has_own("Job"));
+        assert_eq!(flat(&o.arrange(&shown)), "c,a,b");
     }
 }

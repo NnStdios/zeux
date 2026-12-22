@@ -644,6 +644,21 @@ component AccountsPage inherits VerticalLayout {
             }
         }
     }
+    // with one of your own profiles open, and another to differ from
+    if AppState.own-profiles > 1 && AppState.active-profile < AppState.own-profiles: Card {
+        height: orl.preferred-height;
+        orl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            SettingRow {
+                title: "This profile's own server order";
+                desc: AppState.own-rail ? "Moving servers and folders in the rail changes this profile only. Off: it takes the order the other profiles share, and its own is gone." : "Off: the profiles share one order. On: this one starts from it, and is then arranged by itself.";
+                Toggle { controlled: true; checked: AppState.own-rail; toggled(on) => { AppState.own-rail-set(on); } }
+            }
+        }
+    }
     // servers the open profile doesn't show (hidden from their menu)
     if AppState.hidden-servers.length > 0: SectionLabel { text: "SERVERS HIDDEN IN THIS PROFILE"; }
     if AppState.hidden-servers.length > 0: Card {

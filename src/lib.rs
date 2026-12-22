@@ -2306,6 +2306,7 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_new_profile(|| with_app(|_, ui| backend::new_profile(ui)));
+    s.on_own_rail_set(|on| with_app(|app, ui| backend::own_order(app, ui, on)));
     s.on_unhide_server(|i| with_app(|app, ui| backend::unhide_server(app, ui, i.max(0) as usize)));
     s.on_rename_profile(|i| with_app(|_, ui| backend::rename_profile(ui, i.max(0) as usize)));
     s.on_delete_profile(|i| with_app(|_, ui| backend::delete_profile(ui, i.max(0) as usize)));
