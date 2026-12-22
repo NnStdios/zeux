@@ -3079,6 +3079,9 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
+    if let Some(d) = app.dm.and_then(|i| app.profiles[0].dms.get(i)) {
+        s.set_channel_name(d.item.name.clone());
+    }
     show_me(app, ui);
     chat_lock(ui);
     refresh_workspaces(app, ui);
@@ -3089,8 +3092,18 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             Some(sv) => {
                 app.server = sv;
                 let sd = &app.profiles[0].workspaces[ws].servers[sv];
-                app.channel = here_channel.and_then(|id| sd.channels.iter().position(|c| c.id == id)).unwrap_or(sd.default_channel);
+                let here = here_channel.and_then(|id| sd.channels.iter().position(|c| c.id == id));
+                app.channel = here.unwrap_or(sd.default_channel);
                 s.set_server_meta(sd.meta.clone().into());
+                s.set_server_name(sd.server.name.clone());
+                // the open room's name and topic, changed while it's open
+                let home = s.get_server_home();
+                if let Some(c) = here.and_then(|_| sd.channels.get(app.channel)).filter(|_| !home) {
+                    s.set_channel_name(c.name.clone().into());
+                    s.set_channel_topic(c.topic.clone().into());
+                } else if home {
+                    s.set_channel_name(sd.server.name.clone());
+                }
                 let gone = sd.channels.is_empty() && !s.get_server_home();
                 refresh_servers(app, ui);
                 refresh_channels(app, ui);
