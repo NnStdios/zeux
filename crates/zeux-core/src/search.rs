@@ -50,7 +50,8 @@ impl<'a> From<&'a MessageInfo> for Looked<'a> {
         Looked {
             sender: &m.sender,
             sender_id: &m.sender_id,
-            text: if matches!(m.kind, MsgKind::System | MsgKind::Undecryptable) { "" } else { &m.text },
+            // (who joined and left is said in a text too, and can be looked for)
+            text: if m.kind == MsgKind::Undecryptable { "" } else { &m.text },
             file_name: &m.file_name,
             media: m.media.as_ref().map(|x| x.kind),
             mentions_me: m.mentions_me,
@@ -214,6 +215,16 @@ mod tests {
 
     fn of(q: &str) -> Search {
         Search::parse_on(q, day(2026, 12, 21)).unwrap()
+    }
+
+    #[test]
+    fn who_joined_and_left() {
+        let m = MessageInfo { kind: MsgKind::System, sender: "Stoat".into(), text: "Ana joined.".into(), ts_ms: 5_000, ..Default::default() };
+        let of = |s: Search| s.finds((&m).into());
+        assert!(of(Search { words: vec!["ana".into()], ..Default::default() }) && of(Search { until_ms: 6_000, ..Default::default() }));
+        assert!(!of(Search { until_ms: 5_000, ..Default::default() }) && !of(Search { has: vec![Has::File], ..Default::default() }));
+        let locked = MessageInfo { kind: MsgKind::Undecryptable, ..m.clone() };
+        assert!(!Search { until_ms: 6_000, ..Default::default() }.finds((&locked).into()));
     }
 
     #[test]

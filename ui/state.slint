@@ -254,7 +254,8 @@ export struct Message {
     color: color,
     role-color: color,
     time: string,
-    sent-min: int,        // when it was sent, in minutes since 1970
+    // the minute it was sent in, since 1970 (0: not known)
+    sent-min: int,
     text: string,
     // nothing but a few emoji: drawn large, as in other chat apps
     jumbo: bool,

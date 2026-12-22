@@ -492,7 +492,7 @@ impl Account {
                 };
                 self.w.came_with(&v);
                 let msgs = messages(&v);
-                let shown: Vec<MessageInfo> = msgs.iter().map(|m| self.w.show(m)).filter(|m| m.kind != MsgKind::System && query.finds(m.into())).collect();
+                let shown: Vec<MessageInfo> = msgs.iter().map(|m| self.w.show(m)).filter(|m| query.finds(m.into())).collect();
                 let kept: Vec<Message> = msgs.into_iter().filter(|m| shown.iter().any(|s| s.id == m.id)).collect();
                 self.w.keep(&kept);
                 if note.is_empty() && over && !more.is_empty() && back_to > 0 {
@@ -828,15 +828,20 @@ impl Account {
     /// Looks through a chat's messages, the latest first.
     fn look(&mut self, channel: String, query: search::Search, id: u32, from: String) {
         self.search.store(id, Ordering::Relaxed);
+        // the server looks for words in what people wrote only: a chat of who joined and left is read
+        let reads = self.w.mostly_told(&channel);
         let (wanted, tx) = (self.search.clone(), self.done.clone());
         let Some(a) = self.api.clone() else {
             return self.finished(Done::Found { channel, id, query, result: Err(Fail::new("not connected")), more: String::new(), over: true, back_to: 0 });
         };
         tokio::spawn(async move {
+            // (`from` of a history that's read has a ~ before it)
+            let reads = reads || from.starts_with('~');
+            let from = from.trim_start_matches('~').to_string();
             let mut before = if !from.is_empty() { from } else if query.until_ms > 0 { id_at(query.until_ms) } else { String::new() };
             let words = phrase(&query.words);
             for page in 1.. {
-                let result = if words.is_empty() {
+                let result = if words.is_empty() || reads {
                     let at = if before.is_empty() { String::new() } else { format!("&before={before}") };
                     a.get(&format!("/channels/{channel}/messages?include_users=true&limit=100&sort=Latest{at}")).await
                 } else {
@@ -855,7 +860,7 @@ impl Account {
                 // the start of the chat, or of the time that was asked for
                 let end = ids.len() < 100 || oldest == before || (query.since_ms > 0 && back_to < query.since_ms);
                 let over = result.is_err() || end || page >= PAGES;
-                let more = if end { String::new() } else { oldest.clone() };
+                let more = if end { String::new() } else if reads { format!("~{oldest}") } else { oldest.clone() };
                 before = oldest;
                 if tx.send(Done::Found { channel: channel.clone(), id, query: query.clone(), result, more, over, back_to }).is_err() || over {
                     return;

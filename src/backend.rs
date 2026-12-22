@@ -67,6 +67,8 @@ struct Net {
     behind: Option<Behind>,
     /// The open chat shows older messages (`AccountCommand::OpenAt`), not its latest ones.
     at_old: bool,
+    /// The search through what's loaded of the open chat, and further back (`look_here`).
+    here: Option<Here>,
     /// The search in the open chat: its number, what it asks for, and where it goes on from.
     search: (u32, core::search::Search, String),
     /// Where each message of the panel is, when every chat was searched.
@@ -1445,6 +1447,7 @@ pub fn start(app: &mut App) {
             behind: None,
             jump: None,
             at_old: false,
+            here: None,
             search: Default::default(),
             found_in: Vec::new(),
             indexes: HashMap::new(),
@@ -2266,6 +2269,7 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     st(ui).set_history_start(at_start);
                     with_net(|n| n.older_asked = None);
                     jump_on(app, ui);
+                    look_here(app, ui);
                 }
             }
             Event::Members { account, room, members, groups } => {
@@ -5281,6 +5285,7 @@ fn set_open(key: &(String, String)) {
     let old = with_net(|n| {
         n.at_old = false;
         n.behind = None;
+        n.here = None;
         n.read_now(key);
         n.open.replace(key.clone())
     })
@@ -6296,9 +6301,14 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
 
 /// Searches the whole open chat for what its search box says, the results in the panel whose
 /// right edge is at x (`more`: on from where the last stretch stopped). Where the platform can't
-/// look past what's loaded (`Capabilities::search`), it's the loaded messages.
+/// look through it itself (`Capabilities::search`), Zeux does (`look_here`).
 pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     let s = st(ui);
+    // Discord: a few pages only (see `jump_on`)
+    let pages = if chat_protocol(app) == "discord" { 4 } else { 10 };
+    if more && with_net(|n| n.here.as_mut().map(|h| h.pages = pages)).flatten().is_some() {
+        return look_here(app, ui);
+    }
     let query = match core::search::Search::parse(&s.get_chat_search()) {
         Ok(q) if q.is_empty() => return,
         Ok(q) => q,
@@ -6333,19 +6343,85 @@ pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     s.set_pins(model(Vec::new()));
     s.set_show_pins(true);
     let Some((account, room)) = key else {
-        let rows: Vec<Message> = app.messages.iter().filter(|m| !m.system && query.finds(looked(m))).collect();
-        s.set_pins(model(rows.into_iter().rev().collect()));
-        s.set_pins_loading(false);
-        s.set_found_note("Only the messages loaded here were searched".into());
-        return;
+        with_net(|n| n.here = Some(Here { query, pages, asked: 0 }));
+        return look_here(app, ui);
     };
     s.set_pins_loading(true);
     let id = with_net(|n| {
+        n.here = None;
         n.found_in.clear();
         n.search = (n.search.0.wrapping_add(1), query.clone(), String::new());
         n.search.0
     });
     account_cmd(&account, AccountCommand::Search { room, query, id: id.unwrap_or(0), from: String::new() });
+}
+
+/// A search of a chat whose platform can't look through it itself: what's loaded is looked
+/// through, then older messages are loaded for it.
+struct Here {
+    query: core::search::Search,
+    /// How many more pages to load before it asks whether to go on.
+    pages: u32,
+    /// How many were asked for.
+    asked: u32,
+}
+
+/// When a message on screen was sent, to the minute (0: not known).
+fn sent(m: &Message) -> u64 {
+    m.sent_min.max(0) as u64 * 60_000
+}
+
+/// The search through the open chat's own list (`Net::here`): when it starts, and each time
+/// older messages came.
+fn look_here(app: &mut App, ui: &AppWindow) {
+    let s = st(ui);
+    let Some(query) = with_net(|n| n.here.as_ref().map(|h| h.query.clone())).flatten() else { return };
+    if !s.get_show_pins() || !s.get_pins_found() {
+        with_net(|n| n.here = None);
+        return;
+    }
+    let found = app.messages.iter().filter(|m| query.finds(looked(m)));
+    let mut rows: Vec<Message> = found
+        .map(|m| {
+            let at = sent(&m);
+            Message { time: if at > 0 { format!("{} at {}", core::time::day_label(at), m.time).into() } else { m.time.clone() }, ..m }
+        })
+        .collect();
+    rows.reverse();
+    if rows.len() != s.get_pins().row_count() {
+        s.set_pins(model(rows));
+    }
+    let oldest = app.messages.iter().map(|m| sent(&m)).find(|t| *t > 0).unwrap_or(0);
+    let start = s.get_history_start() || open_key(app).is_none();
+    // the start of the chat, or of the time that was asked for
+    let end = start || (query.since_ms > 0 && oldest > 0 && oldest < query.since_ms);
+    let asked = with_net(|n| {
+        let h = n.here.as_mut().filter(|h| !end && h.pages > 0)?;
+        h.pages -= 1;
+        h.asked += 1;
+        Some(h.asked)
+    })
+    .flatten();
+    let day = if oldest > 0 { core::time::day_label(oldest) } else { String::new() };
+    s.set_pins_loading(asked.is_some());
+    s.set_found_more(asked.is_none() && !end);
+    s.set_found_note(match (day.as_str(), asked, start) {
+        ("", ..) | (_, Some(_), _) => "".into(),
+        (d, None, true) => format!("Looked back to {d}, where the messages here begin").into(),
+        (d, None, false) => format!("Looked back to {d}").into(),
+    });
+    let Some(asked) = asked else { return };
+    load_older(app, ui);
+    // (an answer that doesn't come)
+    slint::Timer::single_shot(Duration::from_secs(10), move || {
+        crate::with_app(|_, ui| {
+            if with_net(|n| n.here.as_ref().is_some_and(|h| h.asked == asked)).unwrap_or(false) && st(ui).get_pins_loading() {
+                st(ui).set_pins_loading(false);
+                st(ui).set_found_more(true);
+                st(ui).set_found_note("The older messages aren't coming just now".into());
+            }
+        })
+    });
 }
 
 /// What a chat of the account is called in the sidebar.
@@ -6354,7 +6430,7 @@ fn room_name(n: &Net, account: &str, room: &str) -> String {
     channel.or_else(|| n.dms.get(account).into_iter().flatten().find(|d| d.room == room).map(|d| d.name.clone())).unwrap_or_else(|| "A hidden chat".into())
 }
 
-/// A message on screen as a search sees it (when it was sent isn't kept in it).
+/// A message on screen as a search sees it.
 pub fn looked(m: &Message) -> core::search::Looked<'_> {
     use core::MediaKind as K;
     core::search::Looked {
@@ -6371,6 +6447,7 @@ pub fn looked(m: &Message) -> core::search::Looked<'_> {
         },
         mentions_me: m.mentions_me,
         own: m.own,
+        ts_ms: sent(m),
         ..Default::default()
     }
 }
@@ -6397,7 +6474,10 @@ fn index_note(all: &[core::IndexState]) -> String {
 /// The panel closed: a search still going on has nobody to show to.
 pub fn found_closed(app: &App) {
     if let Some((account, _)) = open_key(app) {
-        with_net(|n| n.search.0 = n.search.0.wrapping_add(1));
+        with_net(|n| {
+            n.search.0 = n.search.0.wrapping_add(1);
+            n.here = None;
+        });
         account_cmd(&account, AccountCommand::StopSearch);
     }
 }

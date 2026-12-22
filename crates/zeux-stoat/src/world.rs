@@ -651,6 +651,11 @@ impl World {
         self.timeline |= self.viewed(channel);
     }
 
+    /// A chat where most messages are the server's own words (who joined, who left).
+    pub fn mostly_told(&self, channel: &str) -> bool {
+        self.timelines.get(channel).is_some_and(|t| t.msgs.iter().filter(|m| m.system.is_some()).count() * 2 > t.msgs.len())
+    }
+
     /// Messages that aren't in a chat's list: pinned, or found by a search.
     pub fn keep(&mut self, msgs: &[Message]) {
         if self.aside.len() + msgs.len() > ASIDE {
