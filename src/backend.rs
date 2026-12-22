@@ -2995,6 +2995,11 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
     p
 }
 
+/// The room of a DM in the list (the demo's have none).
+pub fn dm_room(app: &App, i: usize) -> Option<String> {
+    is_real(app).then(|| with_net(|n| n.dm_keys.get(i).map(|k| k.1.clone())).flatten()).flatten()
+}
+
 /// Puts the accounts' state into the real profile, keeping the user where they are.
 fn rebuild(app: &mut App, ui: &AppWindow) {
     // a popover frozen under another one shows what changed (Settings' account list)

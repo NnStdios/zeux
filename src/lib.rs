@@ -664,9 +664,13 @@ fn select_channel(app: &mut App, ui: &AppWindow, real: usize) {
     s.set_show_gif(false);
     app.channel = real;
     left_open(app, app.ws, app.server, real);
-    if let Some(ch) = app.prof().workspaces[app.ws].servers[app.server].channels.get(real) {
-        let key = format!("{}/{}/{}", app.prof().profile.name, app.prof().workspaces[app.ws].servers[app.server].server.id, ch.name);
-        switch_draft(app, ui, key);
+    let sd = &app.prof().workspaces[app.ws].servers[app.server];
+    if let Some(ch) = sd.channels.get(real) {
+        let group = format!("{}/{}", app.prof().profile.name, sd.server.id);
+        let only = sd.channels.iter().filter(|c| c.name == ch.name).count() == 1;
+        let (name, id) = (ch.name.to_string(), room_id(ch).to_string());
+        drafts::adopt(&mut app.drafts, &group, &name, &id, only);
+        switch_draft(app, ui, drafts::key(&group, &id));
     }
     let (p, ws, sv) = (app.p, app.ws, app.server);
     let sd = &mut app.profiles[p].workspaces[ws].servers[sv];
@@ -735,8 +739,13 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     s.set_home_page("dm".into());
     features::set_active_rail(app, ui);
     s.set_loading(false);
-    let key = format!("{}/dm/{}/{}", app.prof().profile.name, app.prof().dms[i].account, app.prof().dms[i].item.name);
-    switch_draft(app, ui, key);
+    let d = &app.prof().dms[i];
+    let group = format!("{}/dm/{}", app.prof().profile.name, d.account);
+    let only = app.prof().dms.iter().filter(|x| x.item.name == d.item.name && x.account == d.account).count() == 1;
+    let name = d.item.name.to_string();
+    let id = backend::dm_room(app, i).unwrap_or_else(|| name.clone());
+    drafts::adopt(&mut app.drafts, &group, &name, &id, only);
+    switch_draft(app, ui, drafts::key(&group, &id));
     let d = &mut app.profiles[app.p].dms[i];
     let was_unread = d.item.unread > 0 || d.mentions > 0;
     d.item.unread = 0;

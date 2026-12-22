@@ -1,6 +1,6 @@
 //! What's typed in a chat and not sent yet (and the message it replies to), per chat, kept in
-//! `drafts.toml` next to `prefs.toml`. A chat is named by profile, server id and channel (or
-//! account and person for a DM), so the names survive restarts.
+//! `drafts.toml` next to `prefs.toml`. A chat is known by its profile, its server's ID and its own
+//! (`key`): by its name, two of the same name shared a draft, and a new name lost it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -47,6 +47,24 @@ pub fn load() -> BTreeMap<String, Draft> {
     }
 }
 
+/// A chat's key: `group` (the profile and the server, or a DM's account) and its ID.
+pub fn key(group: &str, id: &str) -> String {
+    format!("{group}/={id}")
+}
+
+/// Drafts were kept by the chat's name: this one's come along to its key, its threads' too.
+/// (`only`: no other chat has the name. Whose it was can't be told then, so it stays put.)
+pub fn adopt(drafts: &mut BTreeMap<String, Draft>, group: &str, name: &str, id: &str, only: bool) {
+    let old = format!("{group}/{name}");
+    let thread = format!("{old}/thread/");
+    let theirs: Vec<String> = drafts.keys().filter(|k| **k == old || k.starts_with(&thread)).cloned().collect();
+    for k in theirs.into_iter().filter(|_| only) {
+        if let Some(d) = drafts.remove(&k) {
+            drafts.entry(key(group, id) + &k[old.len()..]).or_insert(d);
+        }
+    }
+}
+
 /// The file's text for these drafts (the caller compares it with the last one written).
 pub fn to_text(drafts: &BTreeMap<String, Draft>) -> String {
     let chat = drafts.iter().filter(|(_, d)| !d.is_empty()).map(|(k, d)| (k.clone(), d.clone())).collect();
@@ -62,6 +80,23 @@ pub fn save_text(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kept_by_id() {
+        let d = |t: &str| Draft { text: t.into(), reply: None };
+        let mut m: BTreeMap<String, Draft> = [("Me/s/general".to_string(), d("a")), ("Me/s/general/thread/$1".into(), d("b")), ("Me/s/general talk".into(), d("c"))].into();
+        // two rooms called that: nobody's
+        adopt(&mut m, "Me/s", "general", "!1", false);
+        assert_eq!(m.len(), 3);
+        assert!(!m.contains_key(&key("Me/s", "!1")));
+        adopt(&mut m, "Me/s", "general", "!1", true);
+        let k = key("Me/s", "!1");
+        assert_eq!((&m[&k], &m[&format!("{k}/thread/$1")], &m["Me/s/general talk"]), (&d("a"), &d("b"), &d("c")));
+        // what is there already stays
+        m.insert("Me/s/general".into(), d("old"));
+        adopt(&mut m, "Me/s", "general", "!1", true);
+        assert_eq!((m[&k].text.as_str(), m.len()), ("a", 3));
+    }
 
     #[test]
     fn roundtrip() {
