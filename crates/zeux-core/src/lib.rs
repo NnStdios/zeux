@@ -1416,7 +1416,16 @@ pub trait Connector: Send + Sync + 'static {
     fn protocol(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
     fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture;
+    /// Zeux is closing, and the accounts' commands have ended: done once nothing needs the
+    /// runtime any more. It isn't waited for longer than [`CLOSING`].
+    fn close(&self) -> BoxFuture {
+        Box::pin(async {})
+    }
 }
+
+/// How long closing Zeux waits for its connectors: a little more than a plugin's accounts have
+/// to say goodbye.
+pub const CLOSING: std::time::Duration = std::time::Duration::from_millis(1500);
 
 pub struct Hub {
     tx: mpsc::UnboundedSender<Command>,
@@ -1544,6 +1553,15 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
             }
         }
     }
+    drop(accounts);
+    let _ = tokio::time::timeout(CLOSING, async {
+        // (all at once)
+        let left: Vec<_> = connectors.iter().map(|c| tokio::spawn(c.close())).collect();
+        for c in left {
+            let _ = c.await;
+        }
+    })
+    .await;
 }
 
 #[cfg(test)]

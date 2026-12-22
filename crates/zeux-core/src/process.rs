@@ -38,9 +38,11 @@ pub struct ProcessConnector {
     protocol: &'static str,
     caps: Capabilities,
     plugin: Arc<Plugin>,
-    /// The running supervisor's mailbox, once the first account has started it.
-    sup: Arc<Mutex<Option<mpsc::UnboundedSender<Msg>>>>,
+    /// The running supervisor and its mailbox, once the first account has started it.
+    sup: Arc<Mutex<Option<Supervisor>>>,
 }
+
+type Supervisor = (mpsc::UnboundedSender<Msg>, tokio::task::JoinHandle<()>);
 
 impl ProcessConnector {
     pub fn new(plugin: Plugin) -> Self {
@@ -57,12 +59,12 @@ impl ProcessConnector {
     /// The supervisor's mailbox, starting it if it isn't running.
     fn supervisor(&self, events: &Events) -> mpsc::UnboundedSender<Msg> {
         let mut s = self.sup.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tx) = s.as_ref().filter(|tx| !tx.is_closed()) {
+        if let Some((tx, _)) = s.as_ref().filter(|s| !s.0.is_closed()) {
             return tx.clone();
         }
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(supervise(self.protocol, self.plugin.clone(), events.clone(), rx));
-        *s = Some(tx.clone());
+        let task = tokio::spawn(supervise(self.protocol, self.plugin.clone(), events.clone(), rx));
+        *s = Some((tx.clone(), task));
         tx
     }
 }
@@ -96,6 +98,18 @@ impl Connector for ProcessConnector {
                         }
                     },
                 }
+            }
+        })
+    }
+
+    /// The plugin has ended: its accounts said goodbye.
+    fn close(&self) -> BoxFuture {
+        let sup = self.sup.lock().unwrap_or_else(|e| e.into_inner()).take();
+        Box::pin(async move {
+            if let Some((tx, task)) = sup {
+                // the last mailbox beside the accounts' own, which end now
+                drop(tx);
+                let _ = task.await;
             }
         })
     }
