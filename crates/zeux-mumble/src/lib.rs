@@ -594,6 +594,21 @@ impl World {
         if self.pictures.contains_key(&u.picture) { u.picture.clone() } else { String::new() }
     }
 
+    fn members(&self, key: u32, ch: u32) -> Vec<MemberInfo> {
+        let mut v: Vec<(&u32, &User)> = self.users.iter().collect();
+        v.sort_by_key(|(s, u)| (u.channel != ch, u.name.to_lowercase(), **s));
+        v.into_iter()
+            .map(|(s, u)| MemberInfo {
+                id: format!("{key}/{s}"),
+                name: u.name.clone(),
+                avatar: self.picture_of(u),
+                presence: "online".into(),
+                status: self.channels.get(&u.channel).map(|c| format!("in {}", c.name)).unwrap_or_default(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
     /// The server said something of a user's picture: the picture, or only its hash. True when
     /// it has to be asked for.
     fn picture_in(&mut self, key: u32, session: u32, bytes: Option<Vec<u8>>, hash: Option<Vec<u8>>) -> bool {
@@ -1475,7 +1490,10 @@ async fn session(
     let mut synced = false;
     let mut dirty = false;
     let key = conn.key;
-    let publish = |w: &World, c: &Conn| set_info(ctx, acc, c.key, Some(w.snapshot(c)));
+    let publish = |w: &World, c: &Conn| {
+        set_info(ctx, acc, c.key, Some(w.snapshot(c)));
+        send_members(ctx, c.key, w);
+    };
     loop {
         tokio::select! {
             f = frx.recv() => {
@@ -1828,6 +1846,7 @@ async fn session(
                         if w.unread.remove(&ch).is_some() {
                             publish(&w, conn);
                         }
+                        send_members(ctx, key, &w);
                         send_timeline(ctx, key, &w, ch);
                     }
                     AccountCommand::KeepChat { on, .. } => {
@@ -2017,6 +2036,13 @@ async fn session(
     }
 }
 
+/// The open channel's member list: everyone on the server, those in the channel first, each
+/// with the channel they're in.
+fn send_members(ctx: &Ctx, key: u32, w: &World) {
+    let Some(ch) = w.open else { return };
+    ctx.send(Event::Members { account: ctx.id.clone(), room: format!("{key}/{ch}"), members: w.members(key, ch), groups: vec![] });
+}
+
 fn send_timeline(ctx: &Ctx, key: u32, w: &World, ch: u32) {
     let mut messages = w.history.get(&ch).cloned().unwrap_or_default();
     for m in &mut messages {
@@ -2070,6 +2096,19 @@ mod tests {
         assert_eq!(s.meta, "mumble://voice.example.net · 1 online");
         assert_eq!(s.channels[2].id, "4/3");
         assert_eq!(s.channels[2].users[0].id, "4/7");
+    }
+
+    #[test]
+    fn who_is_on_the_server() {
+        let mut w = World::default();
+        w.channels.insert(0, Chan { name: "Root".into(), ..Default::default() });
+        w.channels.insert(4, Chan { name: "Games".into(), ..Default::default() });
+        for (s, name, channel) in [(1, "ana", 0), (2, "Zoki", 4), (3, "Bora", 4)] {
+            w.users.insert(s, User { name: name.into(), channel, ..Default::default() });
+        }
+        let got: Vec<_> = w.members(9, 4).into_iter().map(|m| (m.id, m.name, m.status)).collect();
+        let want = [("9/3", "Bora", "in Games"), ("9/2", "Zoki", "in Games"), ("9/1", "ana", "in Root")];
+        assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
     }
 
     #[test]
