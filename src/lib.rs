@@ -1567,6 +1567,18 @@ pub fn run(launch: Launch) {
                     if let Some(ui) = weak.upgrade() {
                         use slint::winit_030::WinitWindowAccessor;
                         ui.window().with_winit_window(|w| w.focus_window());
+                        // the system may keep another window in front: then no event says that
+                        // this one hasn't got the focus
+                        let weak = weak.clone();
+                        Timer::single_shot(Duration::from_millis(500), move || {
+                            let Some(ui) = weak.upgrade() else { return };
+                            let on = ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(true);
+                            if !on && ui.global::<Theme>().get_focused() {
+                                ui.global::<CaretFx>().set_window_active(false);
+                                ui.global::<Theme>().set_focused(false);
+                                backend::focus_changed(false);
+                            }
+                        });
                     }
                     if let Some(close) = close_splash {
                         Timer::single_shot(Duration::from_millis(30), move || close());
