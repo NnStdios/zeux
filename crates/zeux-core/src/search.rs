@@ -21,6 +21,8 @@ pub struct Search {
     /// Names or addresses of who sent it (any one of them).
     pub from: Vec<String>,
     pub has: Vec<Has>,
+    /// Names of the chats to look in (any one of them; a search of every chat).
+    pub rooms: Vec<String>,
     /// Only what mentions you.
     pub mentions: bool,
     /// Sent from this moment on, and before this one (0: whenever).
@@ -72,8 +74,9 @@ impl Search {
             };
             let day = || date(v, today).ok_or_else(|| format!("{name}: needs a day, like 5.2.2024, 2024-02-05 or yesterday"));
             match name.as_str() {
-                "from" | "has" | "mentions" | "before" | "after" | "since" | "on" | "during" if v.is_empty() => return Err(format!("{name}: needs something after it")),
+                "from" | "in" | "has" | "mentions" | "before" | "after" | "since" | "on" | "during" if v.is_empty() => return Err(format!("{name}: needs something after it")),
                 "from" => s.from.push(v.trim_start_matches('@').to_string()),
+                "in" => s.rooms.push(v.trim_start_matches('#').to_string()),
                 "mentions" if v.eq_ignore_ascii_case("me") => s.mentions = true,
                 "has" => s.has.push(match v.to_lowercase().as_str() {
                     "link" | "url" => Has::Link,
@@ -102,6 +105,11 @@ impl Search {
     /// Asks for more than words.
     pub fn filtered(&self) -> bool {
         *self != Search { words: self.words.clone(), ..Default::default() }
+    }
+
+    /// Asks for a chat by this name (or for none by name).
+    pub fn wants_room(&self, name: &str) -> bool {
+        self.rooms.is_empty() || self.rooms.iter().any(|r| crate::fold::contains(name, r) > 0)
     }
 
     pub fn finds(&self, m: Looked) -> bool {
@@ -207,10 +215,13 @@ mod tests {
         assert_eq!(s.words, ["release", "two words", "https://x.org/a"]);
         assert_eq!((s.from, s.has), (vec!["Ana Maria".to_string(), "mira:x.org".into()], vec![Has::File]));
         assert!(of("").is_empty() && of("  ").is_empty() && !of("a").filtered() && of("mentions:me").filtered());
+        let s = of(r#"plan in:#kafana in:"Tajna soba""#);
+        assert_eq!((&s.words[..], &s.rooms[..]), (&["plan".to_string()][..], &["kafana".to_string(), "Tajna soba".into()][..]));
+        assert!(s.wants_room("Stara Kafana") && s.wants_room("tajna soba") && !s.wants_room("Projekat") && of("plan").wants_room("Projekat"));
         // in quotes a filter is just text; a time or an unknown name isn't a filter
         assert_eq!(of(r#""from:ana" 12:30 re:plan"#).words, ["from:ana", "12:30", "re:plan"]);
         assert_eq!(of(r#"5"2 inch"#).words, [r#"5"2"#, "inch"]);
-        for bad in ["before:soon", "has:cheese", "from:", "on:31.2.2024", "before:2024-13"] {
+        for bad in ["before:soon", "has:cheese", "from:", "in:", "on:31.2.2024", "before:2024-13"] {
             assert!(Search::parse_on(bad, day(2026, 12, 21)).is_err(), "{bad}");
         }
     }

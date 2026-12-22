@@ -4962,6 +4962,12 @@ pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
         Err(why) => return toast(ui, &why),
     };
     let matrix = chat_protocol(app) == "matrix";
+    if !query.rooms.is_empty() {
+        if !matrix {
+            return toast(ui, "in: looks in Matrix chats only: open one first");
+        }
+        s.set_found_all(true);
+    }
     s.set_found_all_can(matrix && open_key(app).is_some());
     let everywhere = matrix && s.get_found_all();
     let key = open_key(app).filter(|k| matrix && (everywhere || core::split_thread(&k.1).1.is_none()));

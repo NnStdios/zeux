@@ -136,7 +136,7 @@ impl Searching {
         let mut names = HashMap::new();
         let mut seen = HashSet::new();
         for page in 0..SERVER_PAGES {
-            let r = asking(&self.query, Some(self.room.room_id().to_owned()), token.take());
+            let r = asking(&self.query, Some(vec![self.room.room_id().to_owned()]), token.take());
             let Ok(res) = self.room.client().send(r).await else {
                 if page == 0 {
                     return false;
@@ -244,12 +244,12 @@ async fn name(room: &Room, m: &mut MessageInfo, names: &mut HashMap<String, (Str
     (m.sender, m.sender_avatar) = names[&m.sender_id].clone();
 }
 
-/// The server asked for the query's words, the latest first (`room` None: in every room).
-fn asking(query: &Search, room: Option<OwnedRoomId>, from: Option<String>) -> Request {
+/// The server asked for the query's words, the latest first (`rooms` None: in every room).
+fn asking(query: &Search, rooms: Option<Vec<OwnedRoomId>>, from: Option<String>) -> Request {
     let mut c = Criteria::new(query.words.join(" "));
     c.keys = Some(vec![SearchKeys::ContentBody]);
     c.order_by = Some(OrderBy::Recent);
-    c.filter.rooms = room.map(|r| vec![r]);
+    c.filter.rooms = rooms;
     c.event_context.before_limit = UInt::from(0u32);
     c.event_context.after_limit = UInt::from(0u32);
     let mut categories = Categories::new();
@@ -293,13 +293,29 @@ impl Stretch {
 impl Everywhere {
     pub async fn run(self, from: String) {
         let Stretch { before, server } = Stretch::parse(&from);
+        // the chats asked for by name
+        let mut only = None;
+        if !self.query.rooms.is_empty() {
+            let mut v = Vec::new();
+            for r in self.client.joined_rooms() {
+                if r.display_name().await.is_ok_and(|n| self.query.wants_room(&n.to_string())) {
+                    v.push(r.room_id().to_owned());
+                }
+            }
+            if v.is_empty() {
+                let note = format!("No chat is called “{}”", self.query.rooms.join("” or “"));
+                self.events.send(Event::Found { account: self.account.clone(), room: String::new(), id: self.id, messages: vec![], rooms: vec![], note, more: String::new(), done: true });
+                return;
+            }
+            only = Some(v);
+        }
         let mut notes: Vec<String> = Vec::new();
         let mut found: Vec<(String, MessageInfo)> = Vec::new();
         // the server's pages: what each was asked with, and how far back it came
         let mut pages: Vec<(String, u64)> = Vec::new();
         let mut next = server.filter(|_| !self.query.words.is_empty());
         while let Some(token) = next.take() {
-            let r = asking(&self.query, None, Some(token.clone()).filter(|t| !t.is_empty()));
+            let r = asking(&self.query, only.clone(), Some(token.clone()).filter(|t| !t.is_empty()));
             let res = match self.client.send(r).await {
                 Ok(r) => r.search_categories.room_events,
                 Err(e) => {
@@ -343,7 +359,7 @@ impl Everywhere {
             };
             let Some((messages, on)) = looked else { break };
             let had = rows.len();
-            for (room, m) in messages {
+            for (room, m) in messages.into_iter().filter(|(r, _)| only.as_ref().is_none_or(|o| o.iter().any(|x| x.as_str() == r))) {
                 self.take(room, m, before, false, &mut names, &mut rows).await;
             }
             hits += rows.len() - had;

@@ -1437,7 +1437,7 @@ export component PinsPanel inherits Glass {
                 horizontal-alignment: center;
             }
             if !AppState.pins-loading: Text {
-                text: AppState.pins-found ? "Words can be mixed with from:name, has:file (link, image, video, audio), mentions:me, before:5.2.2024, after:, on:yesterday."
+                text: AppState.pins-found ? "Words can be mixed with from:name, in:chat, has:file (link, image, video, audio), mentions:me, before:5.2.2024, after:, on:yesterday."
                     : "Right-click a message and pick Pin message to keep it here, for everyone in the chat.";
                 color: Theme.text-faint;
                 font-size: Theme.fs-sm;
