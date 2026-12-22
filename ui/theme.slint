@@ -156,6 +156,10 @@ export global Theme {
     public pure function selection(base: color) -> color {
         return selection-custom ? selection-color : base.with-alpha(0.38);
     }
+    // selected text over it: its own colour, or black or white on a selection colour that
+    // covers what is under it (Slint's own style has black, unreadable on a dark theme's)
+    out property <color> selection-text: !selection-custom || selection-color.alpha < 150 ? text
+        : (selection-color.red * 0.3 + selection-color.green * 0.59 + selection-color.blue * 0.11 > 140 ? #000000 : #ffffff);
     in-out property <color> danger: #ff5d6c;
     in-out property <color> warning: #f5a524;
     in-out property <color> success: #3bd671;

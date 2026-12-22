@@ -30,6 +30,7 @@ export component SecretField inherits Rectangle {
         vertical-alignment: center;
         single-line: true;
         selection-background-color: Theme.selection(Theme.accent);
+        selection-foreground-color: Theme.selection-text;
         accepted => { root.accepted(self.text); }
     }
     if root.text == "": Text {
@@ -273,6 +274,7 @@ export component AccountDialog inherits Glass {
                         font-family: Theme.mono-family;
                         font-size: Theme.fs-md;
                         selection-background-color: Theme.selection(Theme.accent);
+                        selection-foreground-color: Theme.selection-text;
                     }
                 }
                 HorizontalLayout {

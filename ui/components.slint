@@ -972,6 +972,7 @@ export component NumSlider inherits HorizontalLayout {
                 font-size: Theme.fs-sm;
                 color: Theme.text;
                 selection-background-color: Theme.selection(Theme.accent);
+                selection-foreground-color: Theme.selection-text;
                 enabled: root.enabled;
                 single-line: true;
                 text: box.label;
@@ -1059,6 +1060,8 @@ component NumField inherits Rectangle {
             vertical-alignment: center;
         }
         nf := TextInput {
+            selection-background-color: Theme.selection(Theme.accent);
+            selection-foreground-color: Theme.selection-text;
             vertical-alignment: center;
             single-line: true;
             font-size: Theme.fs-xs;
@@ -1319,6 +1322,8 @@ export component ColorPicker inherits VerticalLayout {
                 }
             }
             hexf := TextInput {
+                selection-background-color: Theme.selection(Theme.accent);
+                selection-foreground-color: Theme.selection-text;
                 x: 8px;
                 width: parent.width - 16px;
                 vertical-alignment: center;
@@ -2066,6 +2071,7 @@ export component SearchField inherits Rectangle {
                 single-line: true;
                 text-cursor-width: 0px; // drawn by SmoothCaret
                 selection-background-color: Theme.selection(Theme.accent);
+                selection-foreground-color: Theme.selection-text;
                 edited => { root.edited(self.text); }
                 accepted => { root.accepted(self.text); }
                 cursor-position-changed(pos) => {

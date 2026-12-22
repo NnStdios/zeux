@@ -2554,6 +2554,8 @@ component MacroRow inherits HorizontalLayout {
         border-width: 1px;
         border-color: keys.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
         keys := TextInput {
+            selection-background-color: Theme.selection(Theme.accent);
+            selection-foreground-color: Theme.selection-text;
             x: 10px;
             width: parent.width - 20px;
             text: root.m.keys;
@@ -2644,6 +2646,8 @@ component KeybindsPage inherits VerticalLayout {
                     border-width: 1px;
                     border-color: reg.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
                     reg := TextInput {
+                        selection-background-color: Theme.selection(Theme.accent);
+                        selection-foreground-color: Theme.selection-text;
                         text <=> root.new-reg;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -2660,6 +2664,8 @@ component KeybindsPage inherits VerticalLayout {
                     border-width: 1px;
                     border-color: nk.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
                     nk := TextInput {
+                        selection-background-color: Theme.selection(Theme.accent);
+                        selection-foreground-color: Theme.selection-text;
                         x: 10px;
                         width: parent.width - 20px;
                         color: Theme.text;
@@ -3368,6 +3374,8 @@ component CursorPage inherits VerticalLayout {
                         border-color: code.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
                         clip: true;
                         code := TextInput {
+                            selection-background-color: Theme.selection(Theme.accent);
+                            selection-foreground-color: Theme.selection-text;
                             x: 10px;
                             width: parent.width - 20px;
                             color: Theme.text;
@@ -3472,6 +3480,8 @@ component SharePage inherits VerticalLayout {
                 border-color: Theme.glass-border;
                 clip: true;
                 out-code := TextInput {
+                    selection-background-color: Theme.selection(Theme.accent);
+                    selection-foreground-color: Theme.selection-text;
                     x: 10px;
                     y: 8px;
                     width: parent.width - 20px;
@@ -3521,6 +3531,8 @@ component SharePage inherits VerticalLayout {
                 border-color: code.has-focus ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
                 clip: true;
                 code := TextInput {
+                    selection-background-color: Theme.selection(Theme.accent);
+                    selection-foreground-color: Theme.selection-text;
                     x: 10px;
                     y: 8px;
                     width: parent.width - 20px;
@@ -3994,6 +4006,7 @@ component CursorTestBar inherits Rectangle {
                 wrap: word-wrap;
                 text-cursor-width: 0px; // drawn by SmoothCaret
                 selection-background-color: Theme.selection(Theme.accent);
+                selection-foreground-color: Theme.selection-text;
                 // you took over: the demo stops
                 changed has-focus => {
                     if (self.has-focus) {

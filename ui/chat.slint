@@ -168,6 +168,7 @@ component MessageText inherits StyledText {
     accessible-id: "zeux-msg:" + root.of;
     // the keyboard's cursor in the text is a block, as vim's; a selection is the accent's
     selection-background-color: root.vis && AppState.vis-caret ? Theme.text.with-alpha(0.55) : Theme.selection(Theme.accent);
+    selection-foreground-color: root.vis && AppState.vis-caret ? (Theme.dark ? #000000 : #ffffff) : Theme.selection-text;
     property <int> vis-start: AppState.vis-start;
     property <int> vis-end: AppState.vis-end;
     init => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
@@ -468,6 +469,7 @@ component MessageRow inherits Rectangle {
                                 default-font-size: Theme.fs-md;
                                 selectable: true;
                                 selection-background-color: Theme.selection(Theme.accent);
+                                selection-foreground-color: Theme.selection-text;
                                 accessible-role: text;
                                 accessible-label: m.author;
                                 accessible-id: "zeux-head:" + root.index;
@@ -501,6 +503,7 @@ component MessageRow inherits Rectangle {
                             vertical-alignment: center;
                             selectable: true;
                             selection-background-color: Theme.selection(Theme.accent);
+                            selection-foreground-color: Theme.selection-text;
                             accessible-role: text;
                             accessible-label: m.time;
                             accessible-id: "zeux-head:" + root.index;
@@ -3559,6 +3562,7 @@ export component ChatPanel inherits Rectangle {
                                 vertical-alignment: top;
                                 text-cursor-width: 0px; // drawn by SmoothCaret
                                 selection-background-color: Theme.selection(root.pc);
+                                selection-foreground-color: Theme.selection-text;
                                 cursor-position-changed(pos) => {
                                     AppState.emoji-complete(self.text, self.cursor-position-byte-offset);
                                     AppState.draft-caret = self.cursor-position-byte-offset;
