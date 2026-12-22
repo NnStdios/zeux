@@ -1534,8 +1534,8 @@ fn profile_row(n: &Net, i: usize) -> Profile {
     let accounts: Vec<&AccountInfo> = n.accounts.iter().filter(|a| n.profiles.has(i, &a.id)).collect();
     let chats = |a: &AccountInfo| {
         let servers = n.servers.get(&a.id).into_iter().flatten().filter(|s| !n.profiles.hides(i, &format!("{}{SEP}{}", a.id, s.id)));
-        let rooms = servers.flat_map(|s| &s.channels).filter(|c| c.unread && !room_hidden(n, i, &a.id, &c.id)).count();
-        rooms + n.dms.get(&a.id).into_iter().flatten().filter(|d| d.unread > 0).count()
+        let rooms = servers.flat_map(|s| &s.channels).filter(|c| c.unread && !c.muted && !room_hidden(n, i, &a.id, &c.id)).count();
+        rooms + n.dms.get(&a.id).into_iter().flatten().filter(|d| d.unread > 0 && !d.muted).count()
     };
     let unread: usize = accounts.iter().map(|a| chats(a)).sum();
     // the one that shows everything is you: your own initials
@@ -2980,8 +2980,8 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
             protocol: acc.protocol.into(),
             account: acc.handle.clone().into(),
             account_color: c(ACCOUNT_COLORS[acc_i % ACCOUNT_COLORS.len()]),
-            unread: channels.iter().any(|c| c.unread),
-            mentions: channels.iter().map(|c| c.mentions).sum(),
+            unread: channels.iter().any(|c| c.news()),
+            mentions: channels.iter().map(|c| c.pings()).sum(),
             muted: channels.iter().any(|c| c.kind != "category") && channels.iter().all(|c| c.muted || c.kind == "category"),
             live: false,
             ..Default::default()
@@ -3531,7 +3531,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
     let mut p = empty_profile();
     let old_server = |id: &str| old.and_then(|o| o.workspaces.iter().flat_map(|w| w.servers.iter()).find(|s| s.server.id.as_str() == id));
     let mut dm_keys = Vec::new();
-    // Home's inbox: every chat with something new, the latest first
+    // Home's inbox: every chat with something new that isn't muted, the latest first
     let mut inbox: Vec<(u64, InboxItem, Target)> = Vec::new();
     let mut live: Vec<(LiveItem, Target)> = Vec::new();
     for (i, acc) in n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)) {
@@ -3550,7 +3550,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
             let si = &si;
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
-            for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| ch.unread || ch.mentions > 0) {
+            for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| (ch.unread || ch.mentions > 0) && !ch.muted) {
                 let newest = n.news(&(acc.id.clone(), ch.id.clone()), ch.ts_ms, ch.count as usize);
                 let last = newest.last().cloned();
                 inbox.push((
@@ -3638,7 +3638,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
             mentions_only: d.mentions_only,
             pending: d.pending,
         });
-        if d.unread > 0 || d.mentions > 0 {
+        if (d.unread > 0 || d.mentions > 0) && !d.muted {
             let it = &p.dms.last().unwrap().item;
             let newest = n.news(&key, d.ts_ms, (d.unread as usize).max(1));
             let last = newest.last().cloned();

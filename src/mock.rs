@@ -269,6 +269,16 @@ pub struct ChannelData {
 }
 
 impl ChannelData {
+    /// Something new in it, and it isn't muted: what a server's mark and the counts go by.
+    pub fn news(&self) -> bool {
+        self.unread && !self.muted
+    }
+
+    /// Its mentions, none when it's muted.
+    pub fn pings(&self) -> i32 {
+        if self.muted { 0 } else { self.mentions }
+    }
+
     pub fn to_ui(&self) -> Channel {
         Channel {
             id: s(&self.id),

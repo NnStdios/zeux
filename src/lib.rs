@@ -436,17 +436,18 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
                 // what the account filter shows, as the inbox below lists it
                 let servers = || p.workspaces.iter().flat_map(|w| &w.servers).filter(|s| features::shown(app, &s.server.protocol, &s.server.account));
                 let dms = || p.dms.iter().filter(|d| features::shown(app, &d.item.protocol, &d.account));
-                let in_rooms: i32 = servers().flat_map(|s| &s.channels).map(|c| c.mentions).sum();
-                let m = in_rooms + dms().map(|d| d.mentions).sum::<i32>();
-                let waiting = in_rooms + dms().map(|d| if d.item.muted { d.mentions } else { d.mentions.max(d.item.unread) }).sum::<i32>();
-                let rooms = servers().flat_map(|s| &s.channels).filter(|c| c.unread).count();
-                let unread_chats = (dms().filter(|d| d.item.unread > 0).count() + rooms) as i32;
+                let in_rooms: i32 = servers().flat_map(|s| &s.channels).map(|c| c.pings()).sum();
+                let heard = || dms().filter(|d| !d.item.muted);
+                let m = in_rooms + heard().map(|d| d.mentions).sum::<i32>();
+                let waiting = in_rooms + heard().map(|d| d.mentions.max(d.item.unread)).sum::<i32>();
+                let rooms = servers().flat_map(|s| &s.channels).filter(|c| c.news()).count();
+                let unread_chats = (heard().filter(|d| d.item.unread > 0).count() + rooms) as i32;
                 Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32, unread_chats, waiting }
             } else {
                 // an account the account filter hides counts for nothing
                 let servers = || w.servers.iter().filter(|s| features::shown(app, &s.server.protocol, &s.server.account));
-                let mentions: i32 = servers().map(|s| s.channels.iter().map(|c| c.mentions).sum::<i32>()).sum();
-                let unread_chats = servers().flat_map(|s| &s.channels).filter(|c| c.unread).count() as i32;
+                let mentions: i32 = servers().map(|s| s.channels.iter().map(|c| c.pings()).sum::<i32>()).sum();
+                let unread_chats = servers().flat_map(|s| &s.channels).filter(|c| c.news()).count() as i32;
                 let unread = unread_chats > 0;
                 let accounts = p.accounts.iter().filter(|a| a.protocol == w.kind).count() as i32;
                 let filtered = app.x.filters.iter().any(|f| f == w.kind);
@@ -458,8 +459,8 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
 
 fn server_ui(sd: &mock::ServerData) -> Server {
     let mut s = sd.server.clone();
-    s.unread = sd.channels.iter().any(|c| c.unread);
-    s.mentions = sd.channels.iter().map(|c| c.mentions).sum();
+    s.unread = sd.channels.iter().any(|c| c.news());
+    s.mentions = sd.channels.iter().map(|c| c.pings()).sum();
     s.live = sd.channels.iter().any(|c| c.users.iter().any(|u| u.streaming));
     let voice: Vec<&VoiceUser> = sd.channels.iter().flat_map(|c| c.users.iter()).collect();
     s.voice_count = voice.len() as i32;

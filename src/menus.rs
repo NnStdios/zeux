@@ -1252,6 +1252,16 @@ fn set_muted(app: &mut App, ui: &AppWindow, chats: &[Chat], muted: bool) {
     let mut rooms = Vec::new();
     {
         let p = app.prof_mut();
+        // out of the inbox at once, what came before too
+        if muted {
+            p.inbox.retain(|(_, t)| {
+                !chats.iter().any(|&c| match (c, t) {
+                    (Chat::Channel { ws, server, channel }, crate::mock::Target::Channel { ws: w, server: s, channel: c }) => (ws, server, channel) == (*w, *s, *c),
+                    (Chat::Dm(i), crate::mock::Target::Dm(d)) => i == *d,
+                    _ => false,
+                })
+            });
+        }
         for &c in chats {
             match c {
                 Chat::Channel { ws, server, channel } => {

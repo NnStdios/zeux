@@ -168,7 +168,7 @@ component ChannelRow inherits VerticalLayout {
                     source: ch.kind == "voice" ? Icons.volume : ch.kind == "announce" ? Icons.megaphone : ch.kind == "rules" ? Icons.shield : Icons.hash;
                     width: 17px;
                     height: 17px;
-                    colorize: root.selected || ch.unread ? Theme.text : Theme.text-faint;
+                    colorize: root.selected || (ch.unread && !ch.muted) ? Theme.text : Theme.text-faint;
                 }
                 if kind.pictured: Avatar {
                     x: (parent.width - self.width) / 2;
@@ -183,8 +183,8 @@ component ChannelRow inherits VerticalLayout {
                 vertical-alignment: center;
                 overflow: elide;
                 font-size: Theme.fs-md * 0.96;
-                font-weight: ch.unread || root.selected ? 650 : 500;
-                color: root.selected || ch.unread ? Theme.text : (ch.muted ? Theme.text-faint : Theme.text-muted);
+                font-weight: (ch.unread && !ch.muted) || root.selected ? 650 : 500;
+                color: root.selected || (ch.unread && !ch.muted) ? Theme.text : (ch.muted ? Theme.text-faint : Theme.text-muted);
             }
             // left with text in its box (not the open one: its box is there)
             if !root.selected && AppState.room-draft(ch.id, ch.name, AppState.drafts-tick) != "": Image {
@@ -211,9 +211,10 @@ component ChannelRow inherits VerticalLayout {
             }
             if ch.mentions > 0: Badge {
                 count: ch.mentions;
+                tone: ch.muted ? Theme.text-faint : Theme.danger;
                 y: (parent.height - self.height) / 2;
             }
-            if ch.unread && ch.mentions == 0 && !root.selected: Rectangle {
+            if ch.unread && !ch.muted && ch.mentions == 0 && !root.selected: Rectangle {
                 width: 6px;
                 height: 6px;
                 y: (parent.height - self.height) / 2;
