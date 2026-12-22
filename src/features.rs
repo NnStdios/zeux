@@ -128,6 +128,7 @@ pub fn rail_edit(app: &mut App, ui: &AppWindow, i: usize, what: &str) {
     }
     crate::rail::save(&app.x.order);
     refresh_rail(app, ui);
+    crate::backend::tell_order_soon(ui);
 }
 
 type Answer = Box<dyn FnOnce(&mut App, &AppWindow, &str)>;
@@ -178,6 +179,7 @@ pub fn ask_folder_name(app: &App, ui: &AppWindow, folder: u32) {
         app.x.order.rename(folder, text);
         crate::rail::save(&app.x.order);
         refresh_rail(app, ui);
+        crate::backend::tell_order_soon(ui);
     });
 }
 
@@ -217,6 +219,7 @@ pub fn rail_drop(app: &mut App, ui: &AppWindow, from: usize, at: f32) {
     app.x.order.drop(&shown, &rows, &what, before, onto);
     crate::rail::save(&app.x.order);
     refresh_rail(app, ui);
+    crate::backend::tell_order_soon(ui);
 }
 
 /// An account's own order for its servers, taken while none of them are placed.
@@ -2027,6 +2030,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.cloud_hosts = s.get_cloud_hosts().to_string();
     p.chat_previews = s.get_chat_previews();
     p.keep_rooms = s.get_keep_rooms();
+    p.tell_order = s.get_tell_order();
     p.presence = s.get_presence_state().to_string();
     p.status_msg = s.get_status_msg().to_string();
     p.private_receipts = s.get_private_receipts();
@@ -2246,6 +2250,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_cloud_hosts(p.cloud_hosts.clone().into());
         s.set_chat_previews(p.chat_previews);
         s.set_keep_rooms(p.keep_rooms);
+        s.set_tell_order(p.tell_order);
         s.set_presence_state(p.presence.clone().into());
         s.set_status_msg(p.status_msg.clone().into());
         s.set_private_receipts(p.private_receipts);
@@ -2838,6 +2843,10 @@ pub fn wire(win: &AppWindow) {
         // where the snapshot stands in for the app (no hole cutting): it shows the change
         crate::backdrop::request_soon(&ui);
         save_soon(&ui);
+    });
+    s.on_tell_order_changed(|| {
+        crate::backend::tell_order_soon(&ui());
+        save_soon(&ui());
     });
     s.on_caret_differs(|key, _| caret_differs(&ui(), &key));
     s.on_caret_reset_key(|key| {

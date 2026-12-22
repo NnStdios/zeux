@@ -12,6 +12,7 @@
 
 mod e2ee;
 mod index;
+mod order;
 mod media;
 mod room;
 mod search;
@@ -710,6 +711,15 @@ impl Account {
                         });
                         continue;
                     }
+                    if let AccountCommand::TellOrder { items } = cmd {
+                        let (c, tx) = (self.client.clone(), fetched_tx.clone());
+                        tokio::spawn(async move {
+                            if let Err(e) = order::tell(&c, &items).await {
+                                let _ = tx.send(format!("notice:Couldn't tell your other clients the order of the servers: {}", short_err(&e.to_string())));
+                            }
+                        });
+                        continue;
+                    }
                     self.command(cmd).await;
                 }
             }
@@ -1191,6 +1201,7 @@ impl Account {
             | AccountCommand::RemoveServer { .. }
             | AccountCommand::KeepChat { .. }
             | AccountCommand::Profile(_)
+            | AccountCommand::TellOrder { .. }
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }
             | AccountCommand::Ptt(_)
@@ -1759,7 +1770,7 @@ impl Account {
 /// space ids and folders `{id, name, content}`, or the older `shortcut` list), else Element's
 /// `space_order` (MSC3230: a string per space, sorted; spaces without one go after, by id).
 async fn space_order(client: &Client) -> Vec<zeux_core::OrderItem> {
-    use matrix_sdk::ruma::events::{GlobalAccountDataEventType, RoomAccountDataEventType};
+    use matrix_sdk::ruma::events::GlobalAccountDataEventType;
     use zeux_core::OrderItem;
     let cinny = client.account().account_data_raw(GlobalAccountDataEventType::from("in.cinny.spaces")).await.ok().flatten();
     if let Some(v) = cinny.and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok()) {
@@ -1780,6 +1791,12 @@ async fn space_order(client: &Client) -> Vec<zeux_core::OrderItem> {
             return items;
         }
     }
+    element_order(client).await.into_iter().map(|(_, id)| OrderItem::Server(id)).collect()
+}
+
+/// The spaces Element has an order for: its string and the space, in that order.
+async fn element_order(client: &Client) -> Vec<(String, String)> {
+    use matrix_sdk::ruma::events::RoomAccountDataEventType;
     let mut ordered: Vec<(String, String)> = Vec::new();
     for room in client.joined_rooms().into_iter().filter(|r| r.is_space()) {
         for t in ["m.space_order", "org.matrix.msc3230.space_order"] {
@@ -1793,7 +1810,7 @@ async fn space_order(client: &Client) -> Vec<zeux_core::OrderItem> {
         }
     }
     ordered.sort();
-    ordered.into_iter().map(|(_, id)| OrderItem::Server(id)).collect()
+    ordered
 }
 
 /// Someone else ended your being in a room.

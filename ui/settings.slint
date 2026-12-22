@@ -659,6 +659,20 @@ component AccountsPage inherits VerticalLayout {
             }
         }
     }
+    if AppState.has-matrix: Card {
+        height: tor.preferred-height;
+        tor := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            SettingRow {
+                title: "The same server order in Element and Cinny";
+                desc: AppState.tell-order ? "Moving a Matrix space in the rail moves it there too, on every device. Cinny gets the folders as well; Element has none. A profile's own order stays here." : "Off: arranging the rail changes nothing outside Zeux.";
+                Toggle { controlled: true; checked: AppState.tell-order; toggled(on) => { AppState.tell-order = on; AppState.tell-order-changed(); } }
+            }
+        }
+    }
     // servers and rooms the open profile doesn't show (hidden from their menu)
     if AppState.hidden-servers.length > 0: SectionLabel { text: "HIDDEN IN THIS PROFILE"; }
     if AppState.hidden-servers.length > 0: Card {

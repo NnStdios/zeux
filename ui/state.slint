@@ -1548,6 +1548,10 @@ export global AppState {
     in-out property <bool> chat-previews: true;
     // a server opens at the room you left there after a restart too
     in-out property <bool> keep-rooms;
+    // the rail's order goes to Element and Cinny too
+    in-out property <bool> tell-order;
+    callback tell-order-changed();
+    in property <bool> has-matrix;
     // what attachments become before they're sent (the defaults; each file can change it)
     in-out property <bool> upload-mp4;
     in-out property <bool> upload-png;

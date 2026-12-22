@@ -1508,6 +1508,38 @@ fn open_order(app: &mut App) {
     }
 }
 
+/// The rail was arranged: the Matrix accounts' other clients are told, if that's on. A little
+/// later, as one move often follows another.
+pub fn tell_order_soon(ui: &AppWindow) {
+    thread_local! {
+        static TELL: slint::Timer = slint::Timer::default();
+    }
+    if !st(ui).get_tell_order() {
+        return TELL.with(|t| t.stop());
+    }
+    TELL.with(|t| t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(2), || with_app(|app, _| tell_order(app))));
+}
+
+fn tell_order(app: &App) {
+    use crate::rail::Suggested;
+    let accounts = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "matrix" && a.status == core::Status::Connected).map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    for a in accounts {
+        let items: Vec<core::OrderItem> = app
+            .x
+            .order
+            .of_account(&format!("{a}{SEP}"))
+            .into_iter()
+            .map(|s| match s {
+                Suggested::Server(s) => core::OrderItem::Server(s),
+                Suggested::Folder { name, servers } => core::OrderItem::Folder { name, servers },
+            })
+            .collect();
+        if !items.is_empty() {
+            account_cmd(&a, AccountCommand::TellOrder { items });
+        }
+    }
+}
+
 /// The open profile's rail is arranged by itself from now on, or as the others' are.
 pub fn own_order(app: &mut App, ui: &AppWindow, on: bool) {
     let Some(name) = with_net(|n| n.profiles.list.get(n.profiles.active).map(|p| p.name.clone())).flatten().filter(|_| is_real(app)) else { return };
@@ -3135,6 +3167,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
             s.set_account_shown(row);
         }
     }
+    s.set_has_matrix(with_net(|n| n.accounts.iter().any(|a| a.protocol == "matrix")).unwrap_or(false));
     app.accounts.set_vec(account_rows(app));
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open

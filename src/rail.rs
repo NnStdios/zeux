@@ -421,6 +421,20 @@ impl Order {
         }
     }
 
+    /// An account's servers (`prefix`ed ids) as the profiles' shared order has them, for its
+    /// other clients: what `suggest` takes, the other way.
+    pub fn of_account(&self, prefix: &str) -> Vec<Suggested> {
+        let items = if self.live.is_some() { &self.shared } else { &self.items };
+        let own = |s: &String| s.strip_prefix(prefix).map(str::to_string);
+        items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Server { server } => own(server).map(Suggested::Server),
+                Item::Folder(f) => Some(f.servers.iter().filter_map(own).collect::<Vec<_>>()).filter(|v| !v.is_empty()).map(|servers| Suggested::Folder { name: f.name.clone(), servers }),
+            })
+            .collect()
+    }
+
     /// An account's own order, while none of its servers (`prefix`ed ids) are placed: they
     /// go at the end in that order, its folders as folders. Gives whether anything changed.
     pub fn suggest(&mut self, prefix: &str, order: &[Suggested]) -> bool {
@@ -466,6 +480,19 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn an_accounts_own_part() {
+        let server = |s: &str| Item::Server { server: s.into() };
+        let folder = |n: u32, name: &str, s: &[&str]| Item::Folder(Folder { folder: n, name: name.into(), open: true, servers: ids(s) });
+        let mut o = Order { items: vec![server("a/1"), folder(1, "Mix", &["b/7", "a/2"]), folder(2, "Theirs", &["b/8"]), server("b/9"), server("a/3")], ..Default::default() };
+        let told = vec![Suggested::Server("1".into()), Suggested::Folder { name: "Mix".into(), servers: ids(&["2"]) }, Suggested::Server("3".into())];
+        assert_eq!(o.of_account("a/"), told);
+        // a profile's own order stays here
+        o.set_own("Work", true);
+        o.items.reverse();
+        assert_eq!(o.of_account("a/"), told);
     }
 
     fn flat(rows: &[Row]) -> String {

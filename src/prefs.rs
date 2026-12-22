@@ -207,6 +207,8 @@ pub struct Prefs {
     pub chat_previews: bool,
     /// The room left on each server is open there again after a restart (src/lastroom.rs).
     pub keep_rooms: bool,
+    /// The rail's order is told to your other Matrix clients (Element, Cinny).
+    pub tell_order: bool,
     /// What others are told (zeux_core::Presence): "online" | "idle" | "dnd" | "invisible", a status
     /// message, private read receipts, typing notifications. Only on this machine.
     pub presence: String,
@@ -321,6 +323,7 @@ impl Default for Prefs {
             cloud_hosts: String::new(),
             chat_previews: true,
             keep_rooms: false,
+            tell_order: false,
             presence: "online".into(),
             status_msg: String::new(),
             private_receipts: false,
@@ -490,6 +493,7 @@ impl Prefs {
             put("chat_previews", self.chat_previews.to_string());
             if local {
                 put("keep_rooms", self.keep_rooms.to_string());
+                put("tell_order", self.tell_order.to_string());
                 put("presence", self.presence.clone());
                 put("status_msg", self.status_msg.clone());
                 put("private_receipts", self.private_receipts.to_string());
@@ -780,6 +784,7 @@ impl Prefs {
                 "cloud_hosts" => self.cloud_hosts = v.clone(),
                 "chat_previews" => self.chat_previews = b,
                 "keep_rooms" => self.keep_rooms = b,
+                "tell_order" => self.tell_order = b,
                 "presence" if matches!(v.as_str(), "online" | "idle" | "dnd" | "invisible") => self.presence = v.clone(),
                 "status_msg" => self.status_msg = v.clone(),
                 "private_receipts" => self.private_receipts = b,

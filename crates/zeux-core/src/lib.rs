@@ -919,6 +919,9 @@ pub enum AccountCommand {
     /// Your own name (Matrix) or picture (Matrix, Mumble); the account says the new one with
     /// `Event::Account`.
     Profile(ProfileChange),
+    /// Matrix: how you ordered the account's servers here, for your other clients (the other way
+    /// of `Event::ServerOrder`).
+    TellOrder { items: Vec<OrderItem> },
     /// Matrix: which rooms of a space (`ServerInfo::id`) aren't joined (`Event::Joinable`).
     Browse { server: String },
     /// Matrix: join one of them, or ask to be let in (`JoinHow::Ask`).
