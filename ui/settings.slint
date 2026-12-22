@@ -2560,8 +2560,8 @@ component VoicePage inherits VerticalLayout {
                 property <float> mb: AppState.voice-msg-kbps * 0.0075;
                 title: "Voice message quality";
                 desc: "About " + (self.mb < 1 ? "\{Math.round(self.mb * 1000)} KB" : "\{Math.round(self.mb * 10) / 10} MB") + " a minute. A voice is clear at 32. For the ones you record from now on.";
-                off-default: AppState.voice-msg-kbps != 32;
-                reset => { AppState.voice-msg-kbps = 32; AppState.voice-msg-changed(); }
+                off-default: AppState.voice-msg-kbps != 64;
+                reset => { AppState.voice-msg-kbps = 64; AppState.voice-msg-changed(); }
                 // what Opus can do
                 NumSlider {
                     value: AppState.voice-msg-kbps;

@@ -5,9 +5,9 @@ use crate::*;
 
 /// A recording stops by itself after this long.
 const LONGEST: usize = 15 * 60 * 50;
-/// What a message is encoded at unless chosen otherwise (bit/s): a voice is clear at this, and
-/// a minute is about 240 KB.
-pub const CLIP_BITRATE: i32 = 32_000;
+/// What a message is encoded at unless chosen otherwise (bit/s): a voice is clear from
+/// 32 on, and this is still only about 480 KB a minute.
+pub const CLIP_BITRATE: i32 = 64_000;
 
 /// A recorded message.
 #[derive(Clone, Default)]
