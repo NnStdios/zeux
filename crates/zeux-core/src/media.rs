@@ -6,7 +6,7 @@ use std::fmt;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use image::{DynamicImage, GenericImageView, imageops::FilterType};
+use image::{DynamicImage, GenericImageView, ImageDecoder, imageops::FilterType, metadata::Orientation};
 
 /// Decoded pixels, RGBA8, row by row.
 #[derive(Clone)]
@@ -129,7 +129,18 @@ fn load(bytes: &[u8]) -> Result<DynamicImage, String> {
         let d = jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
         return DynamicImage::from_decoder(d).map_err(|e| e.to_string());
     }
-    image::load_from_memory(bytes).map_err(|e| e.to_string())
+    let (img, how) = still(bytes).map_err(|e| e.to_string())?;
+    let mut img = DynamicImage::from_decoder(img).map_err(|e| e.to_string())?;
+    img.apply_orientation(how);
+    Ok(img)
+}
+
+/// A file's decoder and which way up its picture goes: cameras keep a photo as the sensor saw
+/// it, and write the turn beside it (EXIF).
+fn still(bytes: &[u8]) -> image::ImageResult<(impl ImageDecoder + '_, Orientation)> {
+    let mut d = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
+    let how = d.orientation().unwrap_or(Orientation::NoTransforms);
+    Ok((d, how))
 }
 
 fn fit(img: DynamicImage, max_side: u32) -> DynamicImage {
@@ -156,9 +167,14 @@ pub fn size_text(bytes: u64) -> String {
     }
 }
 
-/// A picture's size in pixels, read from its header.
+/// A picture's size in pixels as it's shown, read from its header.
 pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+    let (d, how) = still(bytes).ok()?;
+    let (w, h) = d.dimensions();
+    Some(match how {
+        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH => (h, w),
+        _ => (w, h),
+    })
 }
 
 /// A picture made to fit in `max_len` bytes, for protocols that carry it inside the message
@@ -564,6 +580,34 @@ mod tests {
         assert_eq!((tw, th), (800, 400));
         assert_eq!(sniff(&t), Some("image/jpeg"));
         assert!(blurhash(&f.blurhash, 1000, 500).is_some());
+    }
+
+    /// A photo 40 × 20 as the sensor saw it, red on its left half, to be shown a quarter turn
+    /// clockwise.
+    fn turned_photo() -> Vec<u8> {
+        let img = image::RgbImage::from_fn(40, 20, |x, _| if x < 20 { image::Rgb([250, 10, 10]) } else { image::Rgb([10, 10, 250]) });
+        let mut jpeg = Vec::new();
+        img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)).unwrap();
+        // an EXIF part with one entry: orientation 6
+        let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0".to_vec();
+        let mut part = vec![0xff, 0xe1];
+        part.extend_from_slice(&(exif.len() as u16 + 2).to_be_bytes());
+        part.append(&mut exif);
+        jpeg.splice(2..2, part);
+        jpeg
+    }
+
+    #[test]
+    fn photos_stand_the_right_way_up() {
+        let photo = turned_photo();
+        assert_eq!(dimensions(&photo), Some((20, 40)));
+        let p = decode(&photo, 0).unwrap();
+        assert_eq!((p.width, p.height), (20, 40));
+        // the left half came to the top
+        let red = |x: usize, y: usize| p.rgba[(y * 20 + x) * 4] > 150;
+        assert!(red(10, 5) && !red(10, 35), "{:?}", &p.rgba[..8]);
+        let f = image_facts(&photo).unwrap();
+        assert_eq!((f.width, f.height), (20, 40));
     }
 
     #[test]
