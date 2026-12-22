@@ -589,6 +589,15 @@ pub fn refresh_friends(app: &App, ui: &AppWindow) {
             },
         ));
     }
+    if tab != "pending" {
+        for f in crate::backend::friends_without_dm(app) {
+            let r = rank(&f.status);
+            if !shown(app, &f.protocol, &f.account) || (tab == "online" && r >= 2) || !hit(&f.name, &f.handle) {
+                continue;
+            }
+            v.push(((acc_at(&f.account), 0, String::new()), f.account.to_string(), r, f));
+        }
+    }
     v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)).then_with(|| a.3.name.to_lowercase().cmp(&b.3.name.to_lowercase())));
     for i in 0..v.len() {
         if i == 0 || v[i].0 != v[i - 1].0 {
@@ -925,7 +934,8 @@ fn page_open(_app: &mut App, ui: &AppWindow) {
         if s.get_home_page() == "friends" {
             match s.get_friends().row_data(c as usize) {
                 // a request to chat: Enter takes it
-                Some(f) if f.dm < 0 => Box::new(move |s| s.invoke_answer_invite(f.invite, true)),
+                Some(f) if f.invite >= 0 => Box::new(move |s| s.invoke_answer_invite(f.invite, true)),
+                Some(f) if f.dm < 0 => Box::new(move |s| s.invoke_friend_without_dm(f.name)),
                 Some(f) => Box::new(move |s| s.invoke_open_dm(f.dm)),
                 None => return,
             }
@@ -2350,6 +2360,9 @@ pub fn wire(win: &AppWindow) {
     });
     s.on_open_friends(|| with_app(open_friends));
     s.on_friend_filter_changed(|_| with_app(|app, ui| refresh_friends(app, ui)));
+    s.on_friend_without_dm(|name| {
+        with_app(move |_, ui| toast(ui, &format!("Write to {name} in the Discord app first (low-risk mode); the chat is here after that")))
+    });
     s.on_friends_tab_changed(|| with_app(|app, ui| refresh_friends(app, ui)));
     s.on_home_filter_changed(|| with_app(refresh_home));
     s.on_me_menu(|x, y| with_app(|app, ui| crate::menus::open_up(app, ui, "me", x, y)));

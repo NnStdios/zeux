@@ -80,6 +80,8 @@ struct Online {
     asked: HashSet<String>,
     /// The thread on screen: its channel and the app's key for it ("{room}\u{1e}{thread}").
     thread_key: Option<(String, String)>,
+    /// The friends without a DM, as the app has them.
+    friends: Option<Vec<zeux_core::FriendInfo>>,
 }
 
 /// How long a connection must last before its reconnect counter starts over.
@@ -130,6 +132,7 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
         typed: None,
         asked: HashSet::new(),
         thread_key: None,
+        friends: None,
     };
     let mut failures = 0u32;
     let mut resume = false;
@@ -328,6 +331,11 @@ impl Online {
         self.flush_at = None;
         let Some(st) = &self.st else { return };
         self.ctx.send(Event::Servers { account: self.ctx.id.clone(), servers: st.servers(), dms: st.dm_list() });
+        let friends = st.friends_without_dm();
+        if self.friends.as_ref() != Some(&friends) {
+            self.ctx.send(Event::Friends { account: self.ctx.id.clone(), friends: friends.clone() });
+            self.friends = Some(friends);
+        }
     }
 
     async fn dispatch(&mut self, t: &str, d: Value) {

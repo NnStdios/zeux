@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use zeux_core::{ChannelInfo, ChannelKind, DmInfo, MediaInfo, MediaKind, MemberInfo, MessageInfo, MsgKind, OrderItem, ReactionInfo, ServerInfo, VoiceUserInfo};
+use zeux_core::{ChannelInfo, ChannelKind, DmInfo, FriendInfo, MediaInfo, MediaKind, MemberInfo, MessageInfo, MsgKind, OrderItem, ReactionInfo, ServerInfo, VoiceUserInfo};
 
 pub const CDN: &str = "https://cdn.discordapp.com";
 /// The Discord epoch (2015-01-01), in Unix milliseconds.
@@ -820,6 +820,23 @@ impl State {
                 .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), muted: v.muted, deafened: v.deafened, is_me: v.user == self.me.id })
                 .collect(),
         }
+    }
+
+    /// Friends without a DM of their own, by name.
+    pub fn friends_without_dm(&self) -> Vec<FriendInfo> {
+        let with_dm: HashSet<&String> = self.dms.iter().filter(|d| d.kind == DM).flat_map(|d| &d.recipients).collect();
+        let mut v: Vec<FriendInfo> = self
+            .friends
+            .iter()
+            .filter(|id| !with_dm.contains(id))
+            .filter_map(|id| self.users.get(id))
+            .map(|u| {
+                let (presence, status) = self.presence.get(&u.id).cloned().unwrap_or_else(|| ("offline".into(), String::new()));
+                FriendInfo { name: u.name(), avatar: u.avatar_url(), user: u.username.clone(), presence, status }
+            })
+            .collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.user.cmp(&b.user)));
+        v
     }
 
     /// DMs and group DMs, the latest first.
@@ -2023,6 +2040,20 @@ mod tests {
         let mut modded = g.clone();
         modded.my_roles.push("301".into());
         assert!(modded.can_view("200", secret));
+    }
+
+    #[test]
+    fn friends_without_a_dm() {
+        let mut st = State::from_ready(&ready());
+        // 201 has a DM, 202 asked to be a friend
+        assert_eq!(st.friends_without_dm(), vec![]);
+        st.apply("RELATIONSHIP_ADD", &json!({"id": "203", "type": 1, "user": {"id": "203", "username": "three", "global_name": "Three"}}));
+        st.apply("RELATIONSHIP_ADD", &json!({"id": "202", "type": 1}));
+        let v = st.friends_without_dm();
+        assert_eq!(v.iter().map(|f| (f.name.as_str(), f.presence.as_str())).collect::<Vec<_>>(), [("Three", "offline"), ("two", "offline")]);
+        st.apply("CHANNEL_CREATE", &json!({"id": "412", "type": 1, "recipient_ids": ["203"], "last_message_id": null}));
+        st.apply("RELATIONSHIP_REMOVE", &json!({"id": "202", "type": 1}));
+        assert_eq!(st.friends_without_dm(), vec![]);
     }
 
     #[test]

@@ -162,6 +162,18 @@ pub struct DmInfo {
     pub pending: bool,
 }
 
+/// A friend on the service you have no DM with yet (`Event::Friends`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FriendInfo {
+    pub name: String,
+    /// Their picture, as `DmInfo::avatar`.
+    pub avatar: String,
+    pub user: String,
+    /// As in `DmInfo`.
+    pub presence: String,
+    pub status: String,
+}
+
 /// How a room you're not in lets you in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum JoinHow {
@@ -572,6 +584,9 @@ pub enum Event {
     LoginProgress { account: String, protocol: &'static str, step: LoginStep },
     /// Everything an account shows in the sidebar, replacing what it showed before.
     Servers { account: String, servers: Vec<ServerInfo>, dms: Vec<DmInfo> },
+    /// The account's friends without a DM (the others are in `Servers`), replacing the ones
+    /// before.
+    Friends { account: String, friends: Vec<FriendInfo> },
     /// The account's unanswered invitations, replacing the ones before.
     Invites { account: String, invites: Vec<InviteInfo> },
     /// How the account's own client orders its servers (Matrix: Cinny's sidebar with its

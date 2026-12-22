@@ -34,6 +34,8 @@ struct Net {
     /// The DMs of the real profile, in its order: (account, room).
     dm_keys: Vec<(String, String)>,
     invites: HashMap<String, Vec<core::InviteInfo>>,
+    /// Friends without a DM, by account.
+    friends: HashMap<String, Vec<core::FriendInfo>>,
     /// The invites as Home lists them: (account, room).
     invite_keys: Vec<(String, String)>,
     /// Invites answered, waiting for the server: (account, room).
@@ -1078,6 +1080,7 @@ pub fn start(app: &mut App) {
             servers: HashMap::new(),
             dms: HashMap::new(),
             invites: HashMap::new(),
+            friends: HashMap::new(),
             invite_keys: Vec::new(),
             invites_busy: HashSet::new(),
             dm_keys: vec![],
@@ -1405,6 +1408,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     n.servers.remove(&id);
                     n.dms.remove(&id);
                     n.invites.remove(&id);
+                    n.friends.remove(&id);
                     n.talking.remove(&id);
                     if n.voice.as_deref() == Some(id.as_str()) {
                         n.voice = None;
@@ -1507,6 +1511,10 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     n.dms.insert(account, dms);
                 });
                 rebuild_needed = true;
+            }
+            Event::Friends { account, friends } => {
+                with_net(|n| n.friends.insert(account, friends));
+                crate::features::refresh_friends(app, ui);
             }
             Event::Invites { account, invites } => {
                 with_net(|n| {
@@ -1719,6 +1727,36 @@ fn typing_text(names: &[String]) -> String {
         [a, b, c] => format!("{a}, {b} and {c} are typing…"),
         _ => "Several people are typing…".into(),
     }
+}
+
+/// The friends without a DM, on the accounts shown (only on the real profile).
+pub fn friends_without_dm(app: &App) -> Vec<Friend> {
+    if !is_real(app) || app.p != 0 {
+        return vec![];
+    }
+    with_net(|n| {
+        let accounts = n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id));
+        accounts
+            .flat_map(|(i, acc)| n.friends.get(&acc.id).into_iter().flatten().map(move |f| (i, acc, f)))
+            .map(|(i, acc, f)| Friend {
+                name: f.name.clone().into(),
+                handle: f.user.clone().into(),
+                avatar: avatar_key(&acc.id, &f.avatar),
+                initials: initials(&f.name),
+                color: person_color(&f.user),
+                protocol: acc.protocol.into(),
+                account: acc.handle.clone().into(),
+                account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
+                status: f.presence.clone().into(),
+                activity: f.status.clone().into(),
+                section: "".into(),
+                dm: -1,
+                pending: "".into(),
+                invite: -1,
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// Home's Invites, from every account (only on the real profile).
@@ -5440,6 +5478,34 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
                 }
             });
             show_invites(app, ui);
+        }
+        // a made-up Discord account with one DM, and the friends named ("Ana,Marko") without one;
+        // the first is online
+        "fake-friends" => {
+            let id = "discord/fake".to_string();
+            let who = |name: &str, online: bool| core::FriendInfo {
+                name: name.to_string(),
+                user: name.to_lowercase(),
+                presence: if online { "online" } else { "offline" }.into(),
+                ..Default::default()
+            };
+            with_net(|n| {
+                n.accounts.push(core::AccountInfo {
+                    id: id.clone(),
+                    protocol: "discord",
+                    handle: "tester".into(),
+                    display_name: "Tester".into(),
+                    avatar: String::new(),
+                    server: "discord.com".into(),
+                    status: core::Status::Connected,
+                    note: String::new(),
+                    off: false,
+                });
+                n.dms.insert(id.clone(), vec![core::DmInfo { room: "1".into(), name: "With a DM".into(), user: "withadm".into(), presence: "idle".into(), ..Default::default() }]);
+                n.friends.insert(id, v.split(',').enumerate().map(|(i, name)| who(name.trim(), i == 0)).collect());
+            });
+            rebuild(app, ui);
+            Timer::single_shot(Duration::ZERO, || with_app(|_, ui| st(ui).set_home_page("friends".into())));
         }
         "startchat" => start_chat(app, ui, v),
         // a message shown in the open chat only (nothing is sent); `\n` for a line break

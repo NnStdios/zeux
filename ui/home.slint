@@ -670,11 +670,13 @@ component FriendRow inherits Rectangle {
     SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
     animate background { duration: Theme.anim; easing: Motion.ease; }
     ta := TouchArea {
-        mouse-cursor: f.dm >= 0 ? pointer : default;
+        mouse-cursor: f.dm >= 0 || f.invite < 0 ? pointer : default;
         clicked => {
             if (f.dm >= 0) {
                 AppState.open-dm(f.dm);
                 AppState.focus-pane("composer"); AppState.focus-composer += 1;
+            } else if (f.invite < 0) {
+                AppState.friend-without-dm(f.name);
             }
         }
         pointer-event(e) => {
@@ -758,7 +760,7 @@ component FriendRow inherits Rectangle {
     }
 }
 
-// Home → Friends: everyone you have a DM with, on every account the rail shows, a group per
+// Home → Friends: everyone you have a DM with and your friends, on every account the rail shows, a group per
 // account; the Online tab, and Pending (requests to chat, both ways).
 export component FriendsPage inherits Glass {
     clip: true;

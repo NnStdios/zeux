@@ -329,7 +329,7 @@ export struct DmItem {
     account: string,      // the account's handle
 }
 
-/// Someone on Home's Friends page: a person you have a DM with, on any account.
+/// Someone on Home's Friends page: a person you have a DM with, or a friend, on any account.
 export struct Friend {
     name: string,
     handle: string,
@@ -342,9 +342,9 @@ export struct Friend {
     status: string,
     activity: string,
     section: string,      // non-empty = starts a new section
-    dm: int,              // index into AppState.dms (-1: an invite)
+    dm: int,              // index into AppState.dms (-1: an invite, or a friend without a DM)
     pending: string,      // "in": they asked (invite below), "out": you asked, they haven't joined
-    invite: int,          // index into AppState.invites
+    invite: int,          // index into AppState.invites (-1: not one)
 }
 
 /// An invitation the user hasn't answered (Home → Invites).
@@ -746,6 +746,7 @@ export global AppState {
     in-out property <string> friends-tab: "all";   // all | online | pending
     in-out property <int> friends-pending;          // requests both ways, for the tab's count
     callback friends-tab-changed();
+    callback friend-without-dm(string);            // clicked (their name)
     callback open-friends();
     in-out property <[FavItem]> favorites;
     in-out property <[Account]> accounts;
