@@ -132,6 +132,7 @@ pub struct ThemePrefs {
     pub popup_blur: Option<f32>,
     pub popup_style: Option<String>,
     pub popup_passes: Option<f32>,
+    pub popup_grain: Option<f32>,
     pub rounding_power: Option<f32>,
     pub border_width: Option<f32>,
     /// The outer and the inner shadow's parts set over the theme, `theme::Shadow::parts_text`'s
@@ -579,6 +580,9 @@ impl Prefs {
             if let Some(x) = &t.popup_style {
                 put("theme.popup_style", x.clone());
             }
+            if let Some(x) = t.popup_grain {
+                put("theme.popup_grain", x.to_string());
+            }
             if let Some(x) = t.popup_passes {
                 put("theme.popup_blur_passes", x.to_string());
             }
@@ -917,6 +921,7 @@ impl Prefs {
                 "theme.popup_alpha" => t.popup_alpha = f,
                 "theme.popup_blur" => t.popup_blur = f,
                 "theme.popup_style" => t.popup_style = Some(v.clone()),
+                "theme.popup_grain" => t.popup_grain = f,
                 "theme.popup_blur_passes" => t.popup_passes = f,
                 "theme.rounding_power" => t.rounding_power = f,
                 "theme.border_width" => t.border_width = f,

@@ -36,6 +36,8 @@ pub struct ThemeSpec {
     /// "blur" style: radius in px and box-blur passes (1..6).
     pub popup_blur: Option<f32>,
     pub popup_blur_passes: Option<u32>,
+    /// Fine noise over a popover, as on frosted glass: 0 (none) to 1.
+    pub popup_grain: Option<f32>,
     /// Corner shape of panels and popovers (Hyprland's rounding_power): 2 = circle, higher is
     /// squarer, lower cuts the corner (1..10).
     pub rounding_power: Option<f32>,
@@ -480,6 +482,7 @@ pub fn export(ui: &AppWindow, name: &str, font_system: bool) -> String {
         format!("popup_alpha = {}", f(t.get_popup_alpha())),
         format!("popup_blur = {}", f(t.get_popup_blur())),
         format!("popup_blur_passes = {}", t.get_popup_blur_passes()),
+        format!("popup_grain = {}", f(t.get_popup_grain())),
         format!("rounding_power = {}", f(t.get_rounding_power())),
         format!("border_width = {}", f(t.get_border_w())),
         format!("icon_follow = {}", t.get_icon_follow()),
@@ -748,6 +751,7 @@ pub fn key_values(spec: &ThemeSpec) -> std::collections::BTreeMap<&'static str, 
     m.insert("popup_alpha", key_num(spec.popup_alpha.unwrap_or(0.94).clamp(0.0, 1.0)));
     m.insert("popup_blur", key_num(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 400.0)));
     m.insert("popup_style", style.to_string());
+    m.insert("popup_grain", key_num(spec.popup_grain.unwrap_or(0.0).clamp(0.0, 1.0)));
     m.insert("popup_blur_passes", spec.popup_blur_passes.unwrap_or(3).clamp(1, 12).to_string());
     m.insert("rounding_power", key_num(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0)));
     m.insert("border_width", key_num(spec.border_width.unwrap_or(1.0).clamp(0.0, 12.0)));
@@ -782,6 +786,7 @@ pub fn key_value_now(ui: &AppWindow, key: &str) -> Option<String> {
         "popup_alpha" => key_num(t.get_popup_alpha()),
         "popup_blur" => key_num(t.get_popup_blur()),
         "popup_style" => t.get_popup_style().to_string(),
+        "popup_grain" => key_num(t.get_popup_grain()),
         "popup_blur_passes" => t.get_popup_blur_passes().to_string(),
         "rounding_power" => key_num(t.get_rounding_power()),
         "border_width" => key_num(t.get_border_w()),
@@ -843,6 +848,7 @@ pub fn apply(ui: &AppWindow, spec: &ThemeSpec) {
     };
     t.set_popup_style(style.into());
     t.set_popup_blur(spec.popup_blur.unwrap_or(24.0).clamp(0.0, 400.0));
+    t.set_popup_grain(spec.popup_grain.unwrap_or(0.0).clamp(0.0, 1.0));
     t.set_popup_blur_passes(spec.popup_blur_passes.unwrap_or(3).clamp(1, 12) as i32);
     t.set_rounding_power(spec.rounding_power.unwrap_or(2.0).clamp(1.0, 50.0));
     t.set_border_w(spec.border_width.unwrap_or(1.0).clamp(0.0, 12.0));

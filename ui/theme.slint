@@ -65,6 +65,8 @@ export global Theme {
     // "blur" style: radius in px and box-blur passes (more is smoother)
     in-out property <float> popup-blur: 24;
     in-out property <int> popup-blur-passes: 3;
+    // fine grain over a popover's tint, 0 to 1 (frosted glass)
+    in-out property <float> popup-grain: 0;
     // a dialog that covers the app is open in xray style on a see-through window (set by
     // app.slint): the app around it becomes a still snapshot with a hole where the dialog is,
     // so the dialog shows the real window background and the rest of the app stays in place

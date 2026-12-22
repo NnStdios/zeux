@@ -243,6 +243,19 @@ export component Glass inherits Rectangle {
         }
         if root.round: Rectangle { background: root.face; }
     }
+    if popup && Theme.popup-grain > 0: Rectangle {
+        border-radius: root.r-clip;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: @image-url("icons/grain.png");
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+            image-rendering: pixelated;
+            opacity: Theme.popup-grain * 0.5;
+        }
+    }
     if root.layered && root.round: Rectangle {
         border-radius: root.r-clip;
         border-width: Theme.border-w;

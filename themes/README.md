@@ -37,6 +37,7 @@ your themes folder, with every key filled in: a good start for a new theme.
 | `popup_alpha` | 0–1 | How much the tint covers. 0 = no tint, only the edge. |
 | `popup_blur` | px, 0–80 | Blur radius for `popup_style = "blur"`. |
 | `popup_blur_passes` | 1–6 | Box-blur passes for the blur. 3 is close to a Gaussian, more is smoother. |
+| `popup_grain` | 0–1 | Fine noise over popovers, as on frosted glass (default 0; 0.1–0.3 is subtle). |
 | `popup_border` | color | Popover edges (default: `glass_border`). |
 | `selection` | color | Selected text, with alpha (`"#56d8f559"`); default: the accent at 38 %. |
 | `mention` | color | Messages that mention you (their tint and the bar on their left); default: `warning`. |

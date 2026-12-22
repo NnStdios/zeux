@@ -2,6 +2,7 @@
 /dist
 *.png
 !docs/**/*.png
+!ui/**/*.png
 /fonts/bundled
 /fonts/.venv
 /fonts/build-font.log

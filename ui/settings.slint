@@ -1420,6 +1420,20 @@ component AppearancePage inherits VerticalLayout {
                         }
                     }
                 }
+                Divider { }
+                SettingRow {
+                    title: "Grain";
+                    theme-key: "popup_grain";
+                    desc: Theme.popup-grain < 0.005 ? "None." : "Fine noise over it, as on frosted glass.";
+                    NumSlider {
+                        value: Theme.popup-grain * 100;
+                        soft-min: 0; soft-max: 50; hard-min: 0; hard-max: 100; step: 1; unit: "%";
+                        changed(v) => {
+                            Theme.popup-grain = round(v) / 100;
+                            AppState.theme-touched("popup_grain");
+                        }
+                    }
+                }
                 if Theme.popup-style == "blur": VerticalLayout {
                     Divider { }
                     SettingRow {

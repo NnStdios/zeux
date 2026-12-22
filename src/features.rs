@@ -1758,6 +1758,7 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     let keep = (t.get_accent(), t.get_radius(), t.get_glass_alpha(), t.get_window_alpha(), t.get_popup_alpha(), t.get_popup_blur());
     let keep_panel = (t.get_glass_tint(),);
     let keep2 = (t.get_popup_style(), t.get_popup_blur_passes(), t.get_rounding_power(), t.get_border_w());
+    let keep_grain = t.get_popup_grain();
     let keep3 = (t.get_selection_custom(), t.get_selection_color());
     let keep_mention = (t.get_mention_custom(), t.get_mention_color());
     let keep_grad = theme::gradient_now(ui);
@@ -1788,6 +1789,9 @@ pub fn apply_theme_keeping_overrides(app: &mut App, ui: &AppWindow, spec: &theme
     }
     if o("popup_style") {
         t.set_popup_style(keep2.0);
+    }
+    if o("popup_grain") {
+        t.set_popup_grain(keep_grain);
     }
     if o("popup_blur_passes") {
         t.set_popup_blur_passes(keep2.1);
@@ -2097,6 +2101,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     th.popup_alpha = o("popup_alpha").then(|| t.get_popup_alpha());
     th.popup_blur = o("popup_blur").then(|| t.get_popup_blur());
     th.popup_style = o("popup_style").then(|| t.get_popup_style().to_string());
+    th.popup_grain = o("popup_grain").then(|| t.get_popup_grain());
     th.popup_passes = o("popup_blur_passes").then(|| t.get_popup_blur_passes() as f32);
     th.rounding_power = o("rounding_power").then(|| t.get_rounding_power());
     th.border_width = o("border_width").then(|| t.get_border_w());
@@ -2330,6 +2335,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
             ("popup_alpha", th.popup_alpha.is_some()),
             ("popup_blur", th.popup_blur.is_some()),
             ("popup_style", th.popup_style.is_some()),
+            ("popup_grain", th.popup_grain.is_some()),
             ("popup_blur_passes", th.popup_passes.is_some()),
             ("rounding_power", th.rounding_power.is_some()),
             ("border_width", th.border_width.is_some()),
@@ -2362,6 +2368,9 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         }
         if let Some(v) = th.popup_style.as_deref().filter(|v| matches!(*v, "xray" | "blur" | "solid")) {
             t.set_popup_style(v.into());
+        }
+        if let Some(v) = th.popup_grain {
+            t.set_popup_grain(v.clamp(0.0, 1.0));
         }
         if let Some(v) = th.popup_passes {
             t.set_popup_blur_passes((v as i32).clamp(1, 12));
@@ -2938,7 +2947,7 @@ pub fn wire(win: &AppWindow) {
                 "popup_blur" | "popup_blur_passes" => crate::backdrop::reblur_soon(ui),
                 "popup_style" => crate::backdrop::request(ui),
                 // the tint and the popovers' own look are live; the app behind them isn't
-                "popup_alpha" | "popup_tint" | "popup_border" | "selection" | "mention" => {}
+                "popup_alpha" | "popup_grain" | "popup_tint" | "popup_border" | "selection" | "mention" => {}
                 _ => crate::backdrop::request_soon(ui),
             }
             save_soon(ui);
