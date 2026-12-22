@@ -825,6 +825,8 @@ export global AppState {
     // where that island begins in the chat (its shadow is drawn under all the islands)
     in-out property <length> chat-box-top;
     in-out property <bool> show-settings;
+    // Settings' page whose blocks have come in (-1: it was just opened)
+    in-out property <int> settings-settled: -1;
     in-out property <int> settings-page: 1;
     in-out property <bool> show-emoji;
     // the emoji pickers' cells to a row

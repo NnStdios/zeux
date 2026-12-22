@@ -691,6 +691,12 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
                 self.apply_opacity(opacity);
                 self.draw_wrapped_backdrop_blur(item_rc);
                 self.restore_state();
+            } else if opacity > 0. {
+                // Zeux: a panel that fades with a hole or a blur further inside it
+                self.save_state();
+                self.apply_opacity(opacity);
+                self.draw_inner_backdrop_blurs(item_rc, 5);
+                self.restore_state();
             }
             self.render_and_blend_layer(opacity, item_rc)
         } else {
@@ -1362,6 +1368,39 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                 }
             }
             child = item_rc.first_child();
+        }
+    }
+
+    /// Zeux: draws the `BackdropBlur`s up to `depth` items under `parent` onto the current
+    /// target, for an `Opacity` that draws `parent`'s children into a layer: in there they find
+    /// nothing under them. Not those in a clip (what isn't visible is in one) or under an
+    /// `Opacity` of their own.
+    fn draw_inner_backdrop_blurs(&mut self, parent: &ItemRc, depth: usize) {
+        let mut child = parent.first_child();
+        while let Some(item_rc) = child {
+            child = item_rc.next_sibling();
+            let geometry = item_rc.geometry();
+            let item = item_rc.borrow();
+            if items::ItemRef::downcast_pin::<Clip>(item).is_some()
+                || items::ItemRef::downcast_pin::<Opacity>(item).is_some()
+            {
+                continue;
+            }
+            self.save_state();
+            self.translate(geometry.origin.to_vector());
+            if let Some(blur) = items::ItemRef::downcast_pin::<items::BackdropBlur>(item) {
+                self.blur_backdrop(blur, geometry.size);
+            } else if depth > 1 {
+                if items::ItemRef::downcast_pin::<items::Transform>(item).is_some() {
+                    item.as_ref().render(
+                        &mut (self as &mut dyn ItemRenderer),
+                        &item_rc,
+                        geometry.size,
+                    );
+                }
+                self.draw_inner_backdrop_blurs(&item_rc, depth - 1);
+            }
+            self.restore_state();
         }
     }
 

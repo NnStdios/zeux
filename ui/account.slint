@@ -75,6 +75,7 @@ component StatusRow inherits HorizontalLayout {
 }
 
 export component AccountDialog inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "account";
     covers-app: true;
@@ -366,6 +367,7 @@ export component AccountDialog inherits Glass {
 
 // "+" by Direct messages: a DM with someone, or a room to join, on Matrix.
 export component NewChatDialog inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "new-chat";
     covers-app: true;
@@ -420,6 +422,7 @@ export component NewChatDialog inherits Glass {
 
 // One line of text (a folder's name), or a yes or no. AppState.prompt-done gets what was typed.
 export component PromptDialog inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "prompt";
     covers-app: true;

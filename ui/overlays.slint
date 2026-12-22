@@ -130,6 +130,7 @@ export component SwitcherBody inherits VerticalLayout {
 
 // The quick switcher in the middle of the window (AppState.search-centered)
 export component QuickSwitcher inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "switcher";
     covers-app: true;
@@ -163,6 +164,7 @@ component Field inherits VerticalLayout {
 }
 
 export component AddAccountModal inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "add-account";
     covers-app: true;
@@ -520,6 +522,7 @@ component ConnectionRow inherits Rectangle {
 // Connections (their linked accounts: Discord's connected accounts, the other platforms
 // they're on) and In common, on tabs under the name.
 export component UserProfileCard inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "user";
     covers-app: true;
@@ -845,6 +848,9 @@ component RemoveLine inherits Rectangle {
 
 export component UserMenu inherits Glass {
     popup: true;
+    // from the pointer
+    transform-scale: root.pop;
+    transform-origin: { x: clamp(AppState.user-menu-x - root.x, 0px, root.width), y: clamp(AppState.user-menu-y - root.y, 0px, root.height) };
     hole-key: "user-menu";
     covers-app: true;
     // as wide as its lines need
@@ -910,6 +916,9 @@ export component UserMenu inherits Glass {
 // A right-click menu; Rust fills it and acts on the picked line.
 export component ContextMenu inherits Glass {
     popup: true;
+    // from the pointer (or the bar it was opened on)
+    transform-scale: root.pop;
+    transform-origin: { x: clamp(AppState.ctx-menu-x - root.x, 0px, root.width), y: clamp(AppState.ctx-menu-y - root.y, 0px, root.height) };
     hole-key: "ctx-menu";
     // (over the picture viewer it is a plain popover: app.slint's ctx-covers)
     covers-app: !AppState.show-image;
@@ -1069,6 +1078,7 @@ export component ContextMenu inherits Glass {
 
 // Forward a message: pick chats (of the same account), add a message if you like, Send.
 export component ForwardDialog inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "forward";
     covers-app: true;
@@ -1952,6 +1962,7 @@ component UploadOption inherits HorizontalLayout {
 // A file waiting in the composer, looked at before it's sent: the picture or the video's
 // first frame (it plays), and what it's turned into on the way out.
 export component UploadPreview inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "upload";
     covers-app: true;

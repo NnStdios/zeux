@@ -136,6 +136,7 @@ component Label inherits Text {
 }
 
 export component RoomDialog inherits Glass {
+    transform-scale: root.pop;
     in property <length> max-h;
     property <RoomInfo> r: AppState.room;
     property <string> thing: r.space ? "space" : "room";
@@ -401,6 +402,7 @@ export component RoomDialog inherits Glass {
 
 // A new room or space: its name and who can come in. In a space, it's made in it.
 export component NewRoomDialog inherits Glass {
+    transform-scale: root.pop;
     popup: true;
     hole-key: "new-room";
     covers-app: true;

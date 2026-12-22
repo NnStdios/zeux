@@ -25,6 +25,16 @@ component PageTitle inherits VerticalLayout {
 }
 
 component Card inherits Rectangle {
+    // on a page just opened its blocks come in one after another, from the top
+    property <float> shown: 0;
+    property <bool> fresh: AppState.settings-page != AppState.settings-settled;
+    animate shown {
+        duration: root.fresh ? Theme.anim-slow : 0ms;
+        delay: root.fresh && Theme.animations ? clamp((root.absolute-position.y / 1px - 100) * 0.3ms, 0ms, 240ms) : 0ms;
+        easing: Motion.ease;
+    }
+    opacity: root.shown;
+    init => { root.shown = 1; }
     border-radius: Theme.r-lg;
     background: Theme.glass;
     border-width: 1px;
@@ -3805,6 +3815,12 @@ export component SettingsView inherits Glass {
     covers-app: true;
     // a text field let go of the keyboard (Esc): the window's keys take it back
     callback leave-field();
+    // the page is in: what appears on it from here on is just there
+    Timer {
+        interval: 700ms;
+        running: AppState.settings-page != AppState.settings-settled;
+        triggered => { AppState.settings-settled = AppState.settings-page; }
+    }
     // its contents are clipped inside it, not the panel itself: the panel's shadow lies outside
     Rectangle {
         border-radius: Theme.corner-eq(root.radius);

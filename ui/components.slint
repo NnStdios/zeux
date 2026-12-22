@@ -174,9 +174,16 @@ export component Glass inherits Rectangle {
     border-width: root.round && !root.layered ? Theme.border-w : 0px;
     border-color: root.edge;
     border-radius: root.r-clip;
+    // a popover comes in: it fades, and grows a little (`pop`: how much of its size it has;
+    // the panel sets its transform-scale to it). Not one that is a hole in the app's still
+    // snapshot (`hole`): that is cut whole or not at all
+    property <float> shown: 0;
+    animate shown { duration: Theme.anim; easing: Motion.ease; }
+    property <bool> comes-in: popup && !root.hole && !root.waiting && !root.frozen;
+    out property <float> pop: root.comes-in ? 0.96 + 0.04 * root.shown : 1;
     // out of the snapshot the app keeps of itself: see-through, not hidden (a hidden panel
     // would drop the keyboard focus of a field in it, like a color picker's)
-    opacity: popup && (Theme.capturing || (Theme.capturing-lower && root.top) || root.waiting || root.frozen) ? 0 : 1;
+    opacity: popup && (Theme.capturing || (Theme.capturing-lower && root.top) || root.waiting || root.frozen) ? 0 : root.comes-in ? root.shown : 1;
     function report() {
         if (root.popup && root.covers-app) {
             Theme.set-hole(root.hole-key, root.ax, root.ay, root.width, root.height, root.radius);
@@ -188,6 +195,7 @@ export component Glass inherits Rectangle {
     changed height => { root.report(); }
     changed radius => { root.report(); }
     init => {
+        root.shown = 1;
         root.report();
         if (root.popup && Theme.popup-style == "blur" && !Theme.punch) {
             Theme.backdrop-wanted();
@@ -2088,6 +2096,10 @@ export component NavItem inherits Rectangle {
 export component Scrim inherits Rectangle {
     callback dismiss();
     background: Theme.scrim;
+    property <float> shown: 0;
+    animate shown { duration: Theme.anim; easing: Motion.ease; }
+    opacity: root.shown;
+    init => { root.shown = 1; }
     visible: !Theme.capturing && !Theme.capturing-lower;
     // the title bar stays the window's while something is open over it: drag it, double-click
     // it, and its buttons (that corner has nothing of the scrim's, so they get the click) work

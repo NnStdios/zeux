@@ -102,7 +102,8 @@ demo = []
 parley = { path = "vendor/parley" }
 # Slint's OpenGL renderer with one change, in vendor/i-slint-renderer-femtovg/itemrenderer.rs
 # (blur_backdrop): a negative `backdrop-blur` clears what is under it to see-through. Xray
-# popovers on a translucent window cut their hole that way, so the app behind them stays live.
+# popovers on a translucent window cut their hole that way, so the app behind them stays live;
+# and one that fades in cuts it as it goes (draw_inner_backdrop_blurs).
 # Same version as slint: raise both together.
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # Slint's core with one change, in vendor/i-slint-core/model/repeater.rs (row_added) and
