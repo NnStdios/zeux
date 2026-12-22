@@ -2249,6 +2249,12 @@ fn open_pending(app: &mut App, ui: &AppWindow) {
     }
 }
 
+/// The open server of the real profile ("account SEP server").
+fn open_server_id(app: &App) -> Option<String> {
+    let w = (is_real(app) && app.ws > 0).then(|| app.profiles[0].workspaces.get(app.ws)).flatten()?;
+    w.servers.get(app.server).map(|s| s.server.id.to_string())
+}
+
 /// "Message" for the person whose card or menu is open: your chat with them, or a new one.
 pub fn message_user(app: &mut App, ui: &AppWindow) {
     let u = st(ui).get_user();
@@ -2274,6 +2280,12 @@ pub fn message_user(app: &mut App, ui: &AppWindow) {
         let title = format!("Start a chat with {}?", u.name);
         let a = crate::features::Ask { title: &title, body: &format!("{id} gets an invitation to it."), action: "Start", confirm: true, ..Default::default() };
         crate::features::ask(ui, a, move |_, _, _| account_cmd(&account, AccountCommand::StartChat { target: id.clone() }));
+        return;
+    }
+    // Mumble: a private chat with someone on the open server
+    let server = open_server_id(app).filter(|_| u.protocol == "mumble");
+    if let Some((account, server)) = server.as_deref().and_then(|id| id.split_once(SEP)) {
+        account_cmd(account, AccountCommand::StartChat { target: format!("{server}\u{1f}{}", u.name) });
         return;
     }
     toast(ui, &format!("No conversation with {} yet", u.name));
@@ -4871,7 +4883,7 @@ fn blocked(a: &core::AccountInfo, servers: &[core::ServerInfo], dm: bool, room: 
         "Not sent: this account is turned off (Settings → Accounts)"
     } else if signed_out(a) {
         "Not sent: this account is signed out (Settings → Accounts)"
-    } else if a.protocol == "mumble" && !dm && !servers.iter().any(|s| s.offline.is_empty() && s.channels.iter().any(|c| c.id == room)) {
+    } else if a.protocol == "mumble" && !servers.iter().any(|s| s.offline.is_empty() && s.channels.iter().any(|c| c.id == room || (dm && c.id.split('/').next() == room.split('/').next()))) {
         "Not sent: this server isn't connected"
     } else {
         ""
@@ -6336,6 +6348,9 @@ mod tests {
         let on = core::ServerInfo { channels: vec![core::ChannelInfo { id: "1/2".into(), ..Default::default() }], ..Default::default() };
         let mumble = account("mumble", core::Status::Connected, false);
         assert_eq!(blocked(&mumble, std::slice::from_ref(&on), false, "1/2"), "");
+        // a private chat, by its server
+        assert_eq!(blocked(&mumble, std::slice::from_ref(&on), true, "1/3000000000"), "");
+        assert!(!blocked(&mumble, std::slice::from_ref(&on), true, "2/3000000000").is_empty());
         let down = core::ServerInfo { offline: "Reconnecting".into(), ..on };
         assert!(!blocked(&mumble, &[down], false, "1/2").is_empty());
     }

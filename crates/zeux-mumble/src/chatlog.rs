@@ -21,9 +21,22 @@ impl Log {
              CREATE TABLE IF NOT EXISTS message (
                  id INTEGER PRIMARY KEY, channel INTEGER NOT NULL, ts INTEGER NOT NULL, sender TEXT NOT NULL,
                  own INTEGER NOT NULL, mention INTEGER NOT NULL, text TEXT NOT NULL, picture BLOB);
-             CREATE INDEX IF NOT EXISTS by_channel ON message (channel, id);",
+             CREATE INDEX IF NOT EXISTS by_channel ON message (channel, id);
+             CREATE TABLE IF NOT EXISTS person (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
         )?;
         Ok(Log(db))
+    }
+
+    /// Whose private chat `id` stands for, in the place of a channel's number.
+    pub fn person(&self, id: u32, name: &str) -> rusqlite::Result<()> {
+        self.0.prepare_cached("INSERT OR IGNORE INTO person (id, name) VALUES (?, ?)")?.execute(params![id, name])?;
+        Ok(())
+    }
+
+    pub fn people(&self) -> rusqlite::Result<Vec<(u32, String)>> {
+        let mut q = self.0.prepare("SELECT id, name FROM person")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
     }
 
     /// Adds a message; only the channel's latest `keep` stay.

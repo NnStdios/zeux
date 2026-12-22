@@ -460,6 +460,9 @@ struct World {
     me: Option<u32>,
     history: HashMap<u32, Vec<MessageInfo>>,
     unread: HashMap<u32, (bool, u32)>,
+    /// Who you have a private chat with, by its number (`private_id`): its messages are in
+    /// `history` like a channel's.
+    people: BTreeMap<u32, String>,
     /// Channels muted here (Mumble servers keep no such thing); saved in the account's folder.
     muted: HashSet<u32>,
     open: Option<u32>,
@@ -567,11 +570,59 @@ impl World {
         }
     }
 
+    /// The number of the private chat with `name`, there from now on.
+    fn private(&mut self, name: &str) -> u32 {
+        let id = private_id(name);
+        self.people.entry(id).or_insert_with(|| name.to_string());
+        id
+    }
+
+    /// The private chats with something in them, or open.
+    fn dms(&self, key: u32) -> Vec<DmInfo> {
+        self.people
+            .iter()
+            .filter_map(|(&id, name)| {
+                let last = self.history.get(&id).and_then(|h| h.last());
+                if last.is_none() && self.open != Some(id) {
+                    return None;
+                }
+                let on = self.users.values().find(|u| u.name == *name);
+                Some(DmInfo {
+                    room: format!("{key}/{id}"),
+                    name: name.clone(),
+                    user: name.clone(),
+                    avatar: on.map(|u| self.picture_of(u)).unwrap_or_default(),
+                    preview: last.map(|m| if m.text.is_empty() { "Picture".into() } else { m.text.clone() }).unwrap_or_default(),
+                    last_event: last.map(|m| m.id.clone()).unwrap_or_default(),
+                    ts_ms: last.map(|m| m.ts_ms).unwrap_or(0),
+                    unread: self.unread.get(&id).map(|u| u.1.max(1)).unwrap_or(0),
+                    muted: self.muted.contains(&id),
+                    presence: if on.is_some() { "online" } else { "offline" }.into(),
+                    status: on.and_then(|u| self.channels.get(&u.channel)).map(|c| format!("in {}", c.name)).unwrap_or_default(),
+                    ..Default::default()
+                })
+            })
+            .collect()
+    }
+
+    /// A text for a channel or a private chat; None: whom it's for isn't on the server.
+    fn address(&self, ch: u32, message: String) -> Option<proto::TextMessage> {
+        let message = Some(message);
+        match self.people.get(&ch) {
+            None => Some(proto::TextMessage { channel_id: vec![ch], message, ..Default::default() }),
+            Some(name) => {
+                let (s, _) = self.users.iter().find(|(_, u)| u.name == *name)?;
+                Some(proto::TextMessage { session: vec![*s], message, ..Default::default() })
+            }
+        }
+    }
+
     /// Keeps the chat on this computer from now on, with what's here already, and brings back
     /// what was kept before.
     fn keep(&mut self, dir: &Path, key: u32) -> rusqlite::Result<()> {
         let log = chatlog::Log::open(dir, key)?;
         let before = log.load()?;
+        self.people.extend(log.people()?);
         let now = std::mem::take(&mut self.history);
         for (ch, mut m, picture) in before {
             m.id = self.next_id();
@@ -595,7 +646,9 @@ impl World {
     }
 
     fn members(&self, key: u32, ch: u32) -> Vec<MemberInfo> {
-        let mut v: Vec<(&u32, &User)> = self.users.iter().collect();
+        // a private chat's: the two of you
+        let with = self.people.get(&ch);
+        let mut v: Vec<(&u32, &User)> = self.users.iter().filter(|(s, u)| with.is_none_or(|n| *n == u.name || Some(**s) == self.me)).collect();
         v.sort_by_key(|(s, u)| (u.channel != ch, u.name.to_lowercase(), **s));
         v.into_iter()
             .map(|(s, u)| MemberInfo {
@@ -640,7 +693,10 @@ impl World {
 
     fn push(&mut self, channel: u32, m: MessageInfo) {
         // (not the server's welcome: it says it again at every start)
-        if let Some(log) = self.log.as_ref().filter(|_| m.kind != MsgKind::Notice) {
+        if let Some(log) = self.log.as_ref().filter(|_| m.kind != MsgKind::Notice && !m.failed) {
+            if let Some(name) = self.people.get(&channel) {
+                let _ = log.person(channel, name);
+            }
             if let Err(e) = log.add(channel, &m, self.images.get(&m.id).map(|p| p.as_slice()), HISTORY) {
                 eprintln!("zeux: can't keep a Mumble message: {e}");
             }
@@ -662,7 +718,8 @@ impl World {
         let (ch, i) = self
             .history
             .iter()
-            .filter(|(c, _)| channel.is_none_or(|x| x == **c))
+            // (a private text is refused by the channel its reader is in)
+            .filter(|(c, _)| channel.is_none_or(|x| x == **c || self.people.get(c).is_some_and(|n| self.users.values().any(|u| u.name == *n && u.channel == x))))
             .filter_map(|(c, h)| h.iter().rposition(|m| m.own && !m.failed && m.ts_ms >= recent).map(|i| (*c, i)))
             .max_by_key(|(c, i)| self.history[c][*i].ts_ms)?;
         let m = &mut self.history.get_mut(&ch)?[i];
@@ -852,7 +909,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             }
         },
     };
-    let acc: AccRef = Arc::new(Mutex::new(Acc { saved, infos: HashMap::new() }));
+    let acc: AccRef = Arc::new(Mutex::new(Acc { saved, dms: HashMap::new(), infos: HashMap::new() }));
     {
         let a = acc.lock().unwrap();
         ctx.send(Event::Account(account_info(&ctx, &a.saved)));
@@ -965,6 +1022,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                 let mut a = acc.lock().unwrap();
                 a.saved.servers.retain(|s| s.key != k);
                 a.infos.remove(&k);
+                a.dms.remove(&k);
                 store(&ctx.dir, &a.saved);
                 ctx.send(Event::Account(account_info(&ctx, &a.saved)));
                 publish_all(&ctx, &a);
@@ -1039,6 +1097,13 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
             AccountCommand::Open { room } => {
                 if let Some((k, ch)) = split_id(&room) {
                     forward(&sessions, k, AccountCommand::Open { room: ch });
+                }
+            }
+            // a private chat with someone on a server: "<server>\u{1f}<name>"
+            AccountCommand::StartChat { target } => {
+                let to = target.split_once('\u{1f}').and_then(|(s, name)| Some((key_of(&acc, s)?, name.to_string())));
+                if let Some((k, name)) = to {
+                    forward(&sessions, k, AccountCommand::StartChat { target: name });
                 }
             }
             AccountCommand::Close => {
@@ -1125,9 +1190,19 @@ fn by_server(rooms: &[String]) -> BTreeMap<u32, Vec<String>> {
     out
 }
 
+/// A private chat's number, where a channel's goes: above the channels' own (31 bits), and the
+/// same every time for the same name, as drafts and mutes are kept by it.
+fn private_id(name: &str) -> u32 {
+    let h = Sha256::digest(name);
+    PRIVATE | u32::from_be_bytes([h[0], h[1], h[2], h[3]])
+}
+const PRIVATE: u32 = 0x8000_0000;
+
 /// The account's saved servers and what each shows now.
 struct Acc {
     saved: Saved,
+    /// The private chats on each server.
+    dms: HashMap<u32, Vec<DmInfo>>,
     /// A connected server's channels, or what stands in for them.
     infos: HashMap<u32, ServerInfo>,
 }
@@ -1167,7 +1242,8 @@ fn placeholder(s: &SavedServer, offline: &str, connecting: bool) -> ServerInfo {
 
 fn publish_all(ctx: &Ctx, a: &Acc) {
     let servers = a.saved.servers.iter().map(|s| a.infos.get(&s.key).cloned().unwrap_or_else(|| placeholder(s, "Not connected", false))).collect();
-    ctx.send(Event::Servers { account: ctx.id.clone(), servers, dms: vec![] });
+    let dms = a.saved.servers.iter().filter_map(|s| a.dms.get(&s.key)).flatten().cloned().collect();
+    ctx.send(Event::Servers { account: ctx.id.clone(), servers, dms });
 }
 
 /// Server `key` shows `info` now (None: "Not connected").
@@ -1182,7 +1258,14 @@ fn set_info(ctx: &Ctx, acc: &AccRef, key: u32, info: Option<ServerInfo>) {
 
 /// The same server in placeholder form: `offline`, or "Not connected" when it's None.
 fn show_offline(ctx: &Ctx, acc: &AccRef, key: u32, offline: Option<(&str, bool)>) {
-    let s = acc.lock().unwrap().saved.servers.iter().find(|s| s.key == key).cloned();
+    let s = {
+        let mut a = acc.lock().unwrap();
+        for d in a.dms.get_mut(&key).into_iter().flatten() {
+            d.presence = "offline".into();
+            d.status.clear();
+        }
+        a.saved.servers.iter().find(|s| s.key == key).cloned()
+    };
     if let Some(s) = s {
         set_info(ctx, acc, key, offline.map(|(t, c)| placeholder(&s, t, c)));
     }
@@ -1502,7 +1585,8 @@ async fn session(
         let mut w = world.lock().unwrap();
         let (history, open, seq, muted) = (std::mem::take(&mut w.history), w.open, w.seq, std::mem::take(&mut w.muted));
         let (prefix, images, log) = (std::mem::take(&mut w.prefix), std::mem::take(&mut w.images), w.log.take());
-        *w = World { history, open, seq, muted, prefix, images, log, ..Default::default() };
+        let (unread, people) = (std::mem::take(&mut w.unread), std::mem::take(&mut w.people));
+        *w = World { history, open, seq, muted, prefix, images, log, unread, people, ..Default::default() };
     }
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     ping.tick().await;
@@ -1524,6 +1608,7 @@ async fn session(
     let mut kept_out = false;
     let key = conn.key;
     let publish = |w: &World, c: &Conn| {
+        acc.lock().unwrap().dms.insert(c.key, w.dms(c.key));
         set_info(ctx, acc, c.key, Some(w.snapshot(c)));
         send_members(ctx, c.key, w);
     };
@@ -1724,9 +1809,16 @@ async fn session(
                         let html = t.message.as_deref().unwrap_or("");
                         let pictures = inline_images(html);
                         let text = html_text(html, pictures.is_empty());
-                        let actor = t.actor.and_then(|a| w.users.get(&a)).map(|u| u.name.clone()).unwrap_or_else(|| "Server".into());
+                        let from = t.actor.and_then(|a| w.users.get(&a)).map(|u| u.name.clone());
+                        // to you alone: the chat with whoever wrote it (the server itself has
+                        // none: in your channel)
                         let private = t.channel_id.is_empty() && t.tree_id.is_empty();
-                        let ch = t.channel_id.first().or(t.tree_id.first()).copied().unwrap_or_else(|| w.my_channel());
+                        let ch = match from.as_ref().filter(|_| private) {
+                            Some(name) => w.private(name),
+                            None => t.channel_id.first().or(t.tree_id.first()).copied().unwrap_or_else(|| w.my_channel()),
+                        };
+                        let to_channel = private && from.is_none();
+                        let actor = from.unwrap_or_else(|| "Server".into());
                         let me = w.my_name();
                         let id = w.next_id();
                         let m = MessageInfo {
@@ -1734,11 +1826,11 @@ async fn session(
                             sender_id: t.actor.map(|a| format!("{key}/{a}")).unwrap_or_default(),
                             sender: actor,
                             ts_ms: time::now_ms(),
-                            mentions_me: private || (!me.is_empty() && text.to_lowercase().contains(&me.to_lowercase())),
-                            text: if private { format!("(private) {text}") } else { text },
+                            mentions_me: to_channel || (!me.is_empty() && text.to_lowercase().contains(&me.to_lowercase())),
+                            text: if to_channel { format!("(private) {text}") } else { text },
                             ..Default::default()
                         };
-                        let mention = m.mentions_me;
+                        let mention = private || m.mentions_me;
                         let mut pictures = pictures.into_iter();
                         let mut m = m;
                         if let Some(p) = pictures.next() {
@@ -1762,6 +1854,8 @@ async fn session(
                             if mention { e.1 += 1; }
                             dirty = true;
                         }
+                        // (its line in the list, open or not)
+                        dirty |= ch >= PRIVATE;
                         send_timeline(ctx, key, &w, ch);
                     }
                     kind::PERMISSION_DENIED => {
@@ -1839,7 +1933,10 @@ async fn session(
                         continue;
                     }
                 };
-                let msg = proto::TextMessage { channel_id: vec![ch], message: Some(image_html(&bytes, mime)), ..Default::default() };
+                let Some(msg) = world.lock().unwrap().address(ch, image_html(&bytes, mime)) else {
+                    ctx.notice("Not sent: they aren't on the server now");
+                    continue;
+                };
                 if let Err(e) = wr.write_all(&proto::frame(kind::TEXT_MESSAGE, &msg)).await {
                     return End::Retry(format!("send: {e}"));
                 }
@@ -1848,6 +1945,9 @@ async fn session(
                 let mut m = MessageInfo { id: w.next_id(), sender_id: sid, sender: me, ts_ms: time::now_ms(), own: true, ..Default::default() };
                 w.attach(&mut m, bytes);
                 w.push(ch, m);
+                if ch >= PRIVATE {
+                    publish(&w, conn);
+                }
                 send_timeline(ctx, key, &w, ch);
             }
             p = vrx.recv() => {
@@ -1916,6 +2016,14 @@ async fn session(
                             send_timeline(ctx, key, &w, ch);
                         }
                     }
+                    AccountCommand::StartChat { target } => {
+                        let mut w = world.lock().unwrap();
+                        let id = w.private(&target);
+                        // (listed, though it's empty: open)
+                        w.open = Some(id);
+                        publish(&w, conn);
+                        ctx.send(Event::ChatReady { account: ctx.id.clone(), room: format!("{key}/{id}") });
+                    }
                     // what comes in now counts as unread (not in front of you)
                     AccountCommand::Close => world.lock().unwrap().open = None,
                     AccountCommand::MarkRead { rooms } => {
@@ -1938,15 +2046,22 @@ async fn session(
                     }
                     AccountCommand::Send { room, text, .. } => {
                         let Ok(ch) = room.parse::<u32>() else { continue };
-                        let msg = proto::TextMessage { channel_id: vec![ch], message: Some(text_to_html(&text)), ..Default::default() };
-                        if let Err(e) = wr.write_all(&proto::frame(kind::TEXT_MESSAGE, &msg)).await {
-                            return End::Retry(format!("send: {e}"));
+                        let msg = world.lock().unwrap().address(ch, text_to_html(&text));
+                        let away = msg.is_none();
+                        if let Some(msg) = msg {
+                            if let Err(e) = wr.write_all(&proto::frame(kind::TEXT_MESSAGE, &msg)).await {
+                                return End::Retry(format!("send: {e}"));
+                            }
                         }
                         // the server doesn't echo our own messages
                         let mut w = world.lock().unwrap();
                         let (me, sid) = (w.my_name(), w.me.map(|s| format!("{key}/{s}")).unwrap_or_default());
                         let id = w.next_id();
-                        w.push(ch, MessageInfo { id, sender_id: sid, sender: me, ts_ms: time::now_ms(), text, own: true, ..Default::default() });
+                        let send_error = if away { format!("{} isn't on the server now", w.people.get(&ch).cloned().unwrap_or_default()) } else { String::new() };
+                        w.push(ch, MessageInfo { id, sender_id: sid, sender: me, ts_ms: time::now_ms(), text, own: true, failed: away, send_error, ..Default::default() });
+                        if ch >= PRIVATE {
+                            publish(&w, conn);
+                        }
                         send_timeline(ctx, key, &w, ch);
                     }
                     AccountCommand::SendFile { room, path, .. } => {
@@ -2081,7 +2196,7 @@ async fn session(
                             }
                         }
                     }
-                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Resend { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Watch { .. } | AccountCommand::Threads { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::OpenAt { .. } | AccountCommand::LoadNewer { .. } | AccountCommand::Search { .. } | AccountCommand::StopSearch | AccountCommand::SendVoice { .. } | AccountCommand::E2ee(_) | AccountCommand::StartChat { .. } | AccountCommand::RoomSettings { .. } | AccountCommand::ChangeRoom { .. } | AccountCommand::CreateRoom(_) | AccountCommand::Browse { .. } | AccountCommand::JoinRoom { .. } | AccountCommand::AnswerInvite { .. }
+                    AccountCommand::React { .. } | AccountCommand::Redact { .. } | AccountCommand::Resend { .. } | AccountCommand::Edit { .. } | AccountCommand::Pin { .. } | AccountCommand::Pins { .. } | AccountCommand::Watch { .. } | AccountCommand::Threads { .. } | AccountCommand::Forward { .. } | AccountCommand::Notify { .. } | AccountCommand::LoadOlder { .. } | AccountCommand::OpenAt { .. } | AccountCommand::LoadNewer { .. } | AccountCommand::Search { .. } | AccountCommand::StopSearch | AccountCommand::SendVoice { .. } | AccountCommand::E2ee(_) | AccountCommand::RoomSettings { .. } | AccountCommand::ChangeRoom { .. } | AccountCommand::CreateRoom(_) | AccountCommand::Browse { .. } | AccountCommand::JoinRoom { .. } | AccountCommand::AnswerInvite { .. }
                     | AccountCommand::Preview { .. }
                     | AccountCommand::StreamUrl { .. }
                     | AccountCommand::Logout
@@ -2192,6 +2307,36 @@ mod tests {
         // no channel said: the latest anywhere
         assert_eq!(w.refused(None, "too long"), Some(2));
         assert_eq!(w.history[&2][0].send_error, "too long");
+    }
+
+    #[test]
+    fn private_chats() {
+        let mut w = World::default();
+        w.channels.insert(1, Chan { name: "Lobby".into(), ..Default::default() });
+        w.users.insert(5, User { name: "me".into(), ..Default::default() });
+        w.users.insert(9, User { name: "ana".into(), channel: 1, ..Default::default() });
+        w.me = Some(5);
+        let ana = w.private("ana");
+        // the same number the next time too, and never a channel's
+        assert_eq!(ana, private_id("ana"));
+        assert!(ana >= PRIVATE && private_id("luka") != ana);
+        // nothing in it and not open: not in the list
+        assert!(w.dms(3).is_empty());
+        w.push(ana, MessageInfo { id: "m1".into(), text: "psst".into(), ts_ms: time::now_ms(), own: true, ..Default::default() });
+        w.unread.insert(ana, (true, 2));
+        let d = &w.dms(3)[0];
+        assert_eq!((d.name.as_str(), d.preview.as_str(), d.unread, d.presence.as_str(), d.status.as_str()), ("ana", "psst", 2, "online", "in Lobby"));
+        assert_eq!(d.room, format!("3/{ana}"));
+        // it goes to her alone; a channel's text to the channel
+        assert_eq!(w.address(ana, "x".into()).unwrap().session, [9]);
+        assert_eq!(w.address(1, "x".into()).unwrap().channel_id, [1]);
+        let who: Vec<_> = w.members(3, ana).into_iter().map(|m| m.name).collect();
+        assert_eq!(who, ["ana", "me"]);
+        // the channel she's in takes no texts from you
+        assert_eq!(w.refused(Some(1), "no"), Some(ana));
+        w.users.remove(&9);
+        assert!(w.address(ana, "x".into()).is_none());
+        assert_eq!(w.dms(3)[0].presence, "offline");
     }
 
     #[test]
