@@ -1695,7 +1695,7 @@ component AppearancePage inherits VerticalLayout {
                 padding: 12px;
                 spacing: 4px;
                 Text {
-                    text: "Zeux uses the first font in this list that is installed here. Characters it lacks (emoji, other scripts) still come from the system's fallback. Add fonts from the search below; \"System font\" is the desktop's UI font and follows its changes.";
+                    text: "Zeux uses the first font in this list that is installed here. Characters it lacks (emoji, other scripts) still come from the system's fallback. Add fonts from the search below; \"System font\" is the desktop's UI font and follows its changes. One from Google Fonts is downloaded once, when you click it (Google sees your IP address then).";
                     color: Theme.text-faint;
                     font-size: Theme.fs-xs;
                     wrap: word-wrap;
@@ -1825,7 +1825,7 @@ component AppearancePage inherits VerticalLayout {
                             overflow: elide;
                         }
                         Text {
-                            text: h.installed ? "Aa Šđčćž 123" : "not installed";
+                            text: h.installed ? "Aa Šđčćž 123" : h.coming ? "Downloading…" : h.source == "google" ? "Download" : "not installed";
                             font-family: h.family;
                             color: Theme.text-faint;
                             vertical-alignment: center;
@@ -1841,7 +1841,13 @@ component AppearancePage inherits VerticalLayout {
                     }
                     fta := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { AppState.set-font(h.name); }
+                        clicked => {
+                            if (h.source == "google" && !h.installed) {
+                                AppState.get-font(h.name);
+                            } else {
+                                AppState.set-font(h.name);
+                            }
+                        }
                         scroll-event(e) => {
                             if (fglide.wheel(e.delta-y)) {
                                 return accept;

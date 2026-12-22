@@ -69,27 +69,38 @@ pub fn shift(v: &mut Vec<String>, i: usize, d: i32) {
     }
 }
 
-/// Popular Google Fonts, for the search until the font service is there.
+/// Popular Google Fonts, for the search; any other is looked for by the name typed.
+#[rustfmt::skip]
 pub const GOOGLE: &[&str] = &[
-    "Inter",
-    "Manrope",
-    "Outfit",
-    "Plus Jakarta Sans",
-    "Space Grotesk",
-    "DM Sans",
-    "IBM Plex Sans",
-    "Noto Sans",
-    "Roboto",
-    "Open Sans",
-    "Lato",
-    "Nunito",
-    "Rubik",
-    "Work Sans",
-    "JetBrains Mono",
-    "Fira Code",
-    "Source Code Pro",
-    "IBM Plex Mono",
+    "Alegreya", "Alegreya Sans", "Archivo", "Arimo", "Asap", "Assistant", "Atkinson Hyperlegible",
+    "Barlow", "Be Vietnam Pro", "Bitter", "Cabin", "Cairo", "Catamaran", "Chivo", "Comfortaa",
+    "Cousine", "Crimson Pro", "Cuprum", "DM Mono", "DM Sans", "Domine", "Dosis", "EB Garamond",
+    "Encode Sans", "Epilogue", "Exo 2", "Figtree", "Fira Code", "Fira Mono", "Fira Sans",
+    "Fraunces", "Hanken Grotesk", "Heebo", "Hind", "IBM Plex Mono", "IBM Plex Sans",
+    "IBM Plex Serif", "Inconsolata", "Instrument Sans", "Inter", "Inter Tight", "JetBrains Mono",
+    "Josefin Sans", "Jost", "Kanit", "Karla", "Kumbh Sans", "Lato", "Lexend", "Libre Baskerville",
+    "Libre Franklin", "Literata", "Lora", "Manrope", "Maven Pro", "Merriweather",
+    "Merriweather Sans", "Montserrat", "Mukta", "Mulish", "Newsreader", "Noto Sans",
+    "Noto Sans Mono", "Noto Serif", "Nunito", "Nunito Sans", "Onest", "Open Sans", "Oswald",
+    "Outfit", "Overpass", "Overpass Mono", "Oxygen", "PT Mono", "PT Sans", "PT Serif",
+    "Philosopher", "Play", "Playfair Display", "Plus Jakarta Sans", "Poppins", "Prompt",
+    "Public Sans", "Quicksand", "Raleway", "Red Hat Display", "Red Hat Mono", "Red Hat Text",
+    "Roboto", "Roboto Condensed", "Roboto Flex", "Roboto Mono", "Roboto Slab", "Rubik", "Sarabun",
+    "Schibsted Grotesk", "Signika", "Sometype Mono", "Sora", "Source Code Pro", "Source Sans 3",
+    "Source Serif 4", "Space Grotesk", "Space Mono", "Spectral", "Spline Sans", "Spline Sans Mono",
+    "Syne", "Tajawal", "Tinos", "Titillium Web", "Ubuntu", "Ubuntu Mono", "Urbanist",
+    "Varela Round", "Victor Mono", "Vollkorn", "Work Sans", "Yanone Kaffeesatz", "Ysabeau",
+    "Zilla Slab",
 ];
+
+/// What was typed as Google writes a family's name: "source code pro" is "Source Code Pro".
+pub fn google_name(typed: &str) -> String {
+    let word = |w: &str| {
+        let mut c = w.chars();
+        c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default()
+    };
+    typed.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
+}
 
 #[cfg(test)]
 mod tests {
@@ -104,6 +115,13 @@ mod tests {
         assert_eq!(v, ["d", "b", "c", "a"]);
         shift(&mut v, 1, 9);
         assert_eq!(v, ["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn a_google_name() {
+        assert_eq!(google_name("  source code  pro"), "Source Code Pro");
+        assert_eq!(google_name("DM mono"), "DM Mono");
+        assert!(GOOGLE.windows(2).all(|w| w[0] < w[1]), "in order, none twice");
     }
 
     #[test]

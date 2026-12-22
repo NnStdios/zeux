@@ -19,6 +19,8 @@ export struct FontHit {
     family: string,
     source: string,
     installed: bool,
+    // on its way from Google
+    coming: bool,
 }
 
 export struct Workspace {
@@ -1072,6 +1074,8 @@ export global AppState {
     in-out property <bool> font-src-system: true;
     in-out property <bool> font-src-bundled: true;
     in-out property <bool> font-src-google: true;
+    // downloads one from Google Fonts and uses it
+    callback get-font(string);
     callback set-translucent(bool);
     // ---- vim mode in the composer ----
     in-out property <bool> vim-enabled: false;

@@ -43,6 +43,8 @@ pub struct State {
     /// The font list (src/fontchain.rs) and the font search.
     pub font_chain: Vec<String>,
     pub font_query: String,
+    /// Google fonts being downloaded
+    pub fonts_coming: Vec<String>,
 }
 
 impl State {
@@ -1852,6 +1854,12 @@ fn font_label(f: &str) -> (String, String) {
 
 /// Uses the first installed font of the list, and shows the list.
 pub fn apply_font_chain(app: &mut App, ui: &AppWindow) {
+    // at start, before the fonts here are listed: the downloaded ones it names
+    if app.fonts.is_empty() {
+        app.x.font_chain.iter().for_each(|f| {
+            crate::fonts::load(f);
+        });
+    }
     let used = fontchain::resolve(&app.x.font_chain, |f| font_installed(app, f)).map(String::from);
     match used.as_deref() {
         Some(f) if f != fontchain::SYSTEM => {
@@ -1887,7 +1895,8 @@ pub fn font_hits(app: &App, ui: &AppWindow) {
     let mut v: Vec<FontHit> = Vec::new();
     let mut push = |name: &str, source: &str, installed: bool| {
         let (label, family) = font_label(name);
-        v.push(FontHit { name: name.into(), label: label.into(), family: family.into(), source: source.into(), installed });
+        let coming = !installed && app.x.fonts_coming.iter().any(|f| f == name);
+        v.push(FontHit { name: name.into(), label: label.into(), family: family.into(), source: source.into(), installed, coming });
     };
     if s.get_font_src_bundled() {
         if let Some(b) = bundled.filter(|b| hit(b)) {
@@ -1905,10 +1914,50 @@ pub fn font_hits(app: &App, ui: &AppWindow) {
     if s.get_font_src_google() {
         for f in fontchain::GOOGLE.iter().filter(|f| hit(f)) {
             let installed = app.fonts.iter().any(|x| x.eq_ignore_ascii_case(f));
-            push(f, "google", installed);
+            // (one that is here is among the system's above)
+            if !installed || !s.get_font_src_system() {
+                push(f, "google", installed);
+            }
+        }
+        // one that isn't in the list: Google is asked for it when it's clicked
+        let typed = fontchain::google_name(&app.x.font_query);
+        if typed.len() >= 3 && zeux_cloud::fonts::is_name(&typed) && !fontchain::GOOGLE.iter().chain(bundled.iter()).any(|f| f.eq_ignore_ascii_case(&typed)) && !app.fonts.iter().any(|f| f.eq_ignore_ascii_case(&typed)) {
+            push(&typed, "google", false);
         }
     }
     s.set_font_hits(model(v));
+}
+
+/// Downloads a font from Google Fonts and uses it.
+pub fn get_font(app: &mut App, ui: &AppWindow, name: &str) {
+    let Some(dir) = crate::fonts::downloads() else { return };
+    if app.x.fonts_coming.iter().any(|f| f == name) {
+        return;
+    }
+    app.x.fonts_coming.push(name.to_string());
+    font_hits(app, ui);
+    let asked = name.to_string();
+    zeux_cloud::fonts::google(asked.clone(), dir, move |r| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(|app, ui| {
+                app.x.fonts_coming.retain(|f| *f != asked);
+                match r {
+                    Ok(f) => {
+                        crate::fonts::load(&f);
+                        if !app.fonts.contains(&f) {
+                            app.fonts.push(f.clone());
+                            st(ui).set_font_count(app.fonts.len() as i32);
+                        }
+                        fontchain::add(&mut app.x.font_chain, &f);
+                        apply_font_chain(app, ui);
+                        save_soon(ui);
+                    }
+                    Err(e) => crate::backend::toast(ui, &format!("Couldn't get {asked}: {e}")),
+                }
+                font_hits(app, ui);
+            })
+        });
+    });
 }
 
 /// Turns "Use the system font" on or off; on, the font is the desktop's right away.

@@ -50,6 +50,46 @@ pub fn install() {
     });
 }
 
+/// Where fonts downloaded from Google Fonts are kept, a folder for each family.
+pub fn downloads() -> Option<PathBuf> {
+    Some(crate::prefs::config_dir()?.join("fonts"))
+}
+
+/// The families downloaded so far.
+pub fn downloaded() -> Vec<String> {
+    let Some(dirs) = downloads().and_then(|d| std::fs::read_dir(d).ok()) else { return Vec::new() };
+    let mut v: Vec<String> = dirs.flatten().filter(|d| !files(&d.path()).is_empty()).filter_map(|d| d.file_name().into_string().ok()).collect();
+    v.sort_by_key(|f| f.to_lowercase());
+    v
+}
+
+fn files(dir: &std::path::Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "ttf")).collect()
+}
+
+/// Gives Slint a downloaded family's files, once. `false`: it isn't downloaded.
+pub fn load(family: &str) -> bool {
+    use slint::fontique_012::{fontique, shared_collection};
+    static LOADED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let Some(dir) = downloads().filter(|_| zeux_cloud::fonts::is_name(family)).map(|d| d.join(family)) else { return false };
+    let files = files(&dir);
+    let Ok(mut loaded) = LOADED.lock() else { return false };
+    if files.is_empty() || loaded.iter().any(|f| f == family) {
+        return !files.is_empty();
+    }
+    let mut fonts = shared_collection();
+    for f in &files {
+        let Ok(b) = std::fs::read(f) else { continue };
+        // the names in Google's files are those of the font's first weight ("Victor Mono Thin"
+        // in all of them): the folder and the file say which it is
+        let weight = f.file_stem().and_then(|w| w.to_str()?.parse().ok()).map(fontique::FontWeight::new);
+        let name = fontique::FontInfoOverride { family_name: Some(family), weight, ..Default::default() };
+        fonts.register_fonts(fontique::Blob::new(std::sync::Arc::new(b)), Some(name));
+    }
+    loaded.push(family.to_string());
+    true
+}
+
 /// Raised when the pictographs left out change: older copies aren't used.
 const EMOJI_FREE_REV: u32 = 1;
 

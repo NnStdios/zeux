@@ -2134,7 +2134,11 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
 fn scan_system_fonts(weak: slint::Weak<AppWindow>) {
     let mut collection = slint::fontique_012::shared_collection();
     std::thread::spawn(move || {
-        let mut fams: Vec<String> = collection.family_names().map(String::from).collect();
+        let ours = fonts::downloaded();
+        ours.iter().for_each(|f| {
+            fonts::load(f);
+        });
+        let mut fams: Vec<String> = collection.family_names().map(String::from).chain(ours).collect();
         fams.sort_by_key(|a| a.to_lowercase());
         fams.dedup();
         // the bundled font first (it isn't installed, so the system doesn't list it)
@@ -2720,6 +2724,7 @@ fn wire_callbacks(win: &AppWindow) {
             features::save_soon(ui);
         })
     });
+    s.on_get_font(|f| with_app(|app, ui| features::get_font(app, ui, &f)));
     // from before the font list: on puts the system font first, off takes it to the end
     s.on_set_font_system(|on| {
         with_app(|app, ui| {

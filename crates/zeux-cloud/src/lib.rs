@@ -14,6 +14,8 @@
 //!   `/public.php/webdav` with the token as the user name (also ownCloud's).
 //! - Seafile (`/f/<token>`, `/d/<token>`): the file's own headers, and its list of a folder.
 
+pub mod fonts;
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -236,14 +238,14 @@ async fn get_with(client: &reqwest::Client, url: &str, header: &str) -> Result<V
     if !r.status().is_success() {
         return Err(format!("HTTP {}", r.status().as_u16()));
     }
-    body(r).await
+    body(r, MAX_BODY).await
 }
 
-async fn body(mut r: reqwest::Response) -> Result<Vec<u8>, String> {
+async fn body(mut r: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     while let Some(c) = r.chunk().await.map_err(|e| e.to_string())? {
         out.extend_from_slice(&c);
-        if out.len() > MAX_BODY {
+        if out.len() > max {
             return Err("the answer is too big".into());
         }
     }
@@ -260,7 +262,7 @@ async fn propfind(client: &reqwest::Client, url: &str, header: &str) -> Result<V
         404 => return Err("the share doesn't exist (any more)".into()),
         s => return Err(format!("HTTP {s}").into()),
     }
-    let b = body(r).await?;
+    let b = body(r, MAX_BODY).await?;
     Ok(parse_multistatus(&String::from_utf8_lossy(&b))?)
 }
 
@@ -414,7 +416,7 @@ async fn seafile(client: &reqwest::Client, base: &str, token: &str, folder: bool
             404 => return Err("the share doesn't exist (any more)".into()),
             s => return Err(format!("HTTP {s}").into()),
         }
-        let v: serde_json::Value = serde_json::from_slice(&body(r).await?).map_err(|e| format!("the server's answer isn't readable: {e}"))?;
+        let v: serde_json::Value = serde_json::from_slice(&body(r, MAX_BODY).await?).map_err(|e| format!("the server's answer isn't readable: {e}"))?;
         let mut list = dirents(&v, base, token);
         let items = list.len();
         list.truncate(LISTED);
