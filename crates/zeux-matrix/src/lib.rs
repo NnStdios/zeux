@@ -265,7 +265,7 @@ struct Open {
     /// on screen, in front of you: what comes in is read at once. Off after `Close` (left for
     /// another chat or page, or Zeux lost the focus), so it stays unread.
     seen: bool,
-    /// Messages replied to that weren't loaded, already asked for (who wrote them: a reply to
+    /// Replies to messages that weren't loaded, already asked for (who wrote those: a reply to
     /// you mentions you).
     asked_replies: HashSet<OwnedEventId>,
     /// Shown around an older message (`AccountCommand::OpenAt`), not at its latest ones.
@@ -1449,15 +1449,15 @@ impl Account {
                 m.pinned = pins.iter().any(|p| p.as_str() == m.id);
             }
         }
-        // replies to messages that aren't loaded: fetched, so who they answer (you?) shows
+        // replies to messages that aren't loaded: what they answer is fetched, so who that is
+        // (you?) shows. By the reply's own ID, which is what the timeline finds it by.
         let missing: Vec<OwnedEventId> = o
             .items
             .iter()
             .skip(skip)
             .filter_map(|i| i.as_event())
-            .filter_map(|e| e.content().in_reply_to())
-            .filter(|r| matches!(r.event, TimelineDetails::Unavailable | TimelineDetails::Error(_)) && !me.own.contains(&*r.event_id))
-            .map(|r| r.event_id)
+            .filter(|e| e.content().in_reply_to().is_some_and(|r| matches!(r.event, TimelineDetails::Unavailable | TimelineDetails::Error(_))))
+            .filter_map(|e| e.event_id().map(|id| id.to_owned()))
             .filter(|id| !o.asked_replies.contains(id))
             .collect();
         drop(me);
