@@ -1892,7 +1892,7 @@ pub fn run(launch: Launch) {
                 // and looping animations stop (if set so)
                 if let Some(ui) = weak.upgrade() {
                     ui.global::<CaretFx>().set_window_active(*f);
-                    ui.global::<Theme>().set_focused(*f);
+                    set_focused(&ui, *f);
                     if !*f {
                         voicemsg::held_away(&ui);
                     }
@@ -1935,7 +1935,7 @@ pub fn run(launch: Launch) {
                             let on = ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(true);
                             if !on && ui.global::<Theme>().get_focused() {
                                 ui.global::<CaretFx>().set_window_active(false);
-                                ui.global::<Theme>().set_focused(false);
+                                set_focused(&ui, false);
                                 backend::focus_changed(false);
                             }
                         });
@@ -2274,6 +2274,24 @@ fn dropped(path: String) {
             });
         });
     });
+}
+
+/// Zeux got or lost the focus. The looping animations' clock (`Theme.clock`) stops and goes on
+/// with it at once: app.slint does the same a little later, and what was drawn in between was
+/// from where the clock stopped the last time (a moving picture jumped back to its start).
+fn set_focused(ui: &AppWindow, on: bool) {
+    let t = ui.global::<Theme>();
+    if t.get_focused() == on {
+        return;
+    }
+    if t.get_pause_unfocused() {
+        if on {
+            t.set_live_at(i_slint_core::animations::animation_tick() as i64 - t.get_held());
+        } else {
+            t.set_held(t.get_clock());
+        }
+    }
+    t.set_focused(on);
 }
 
 /// A left press about to reach Slint: where it is (logical px) and whether a search field has
