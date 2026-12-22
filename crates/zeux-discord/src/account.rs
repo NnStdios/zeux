@@ -90,6 +90,16 @@ fn backoff(failures: u32) -> Duration {
     Duration::from_millis((base * 1000).min(300_000) + jitter_ms(2000))
 }
 
+/// Seconds for the user: "45 s", "12 min", "3 h".
+fn span(secs: u64) -> String {
+    match secs {
+        0..=99 => format!("{secs} s"),
+        100..=5999 => format!("{} min", secs.div_ceil(60)),
+        6000..=172_799 => format!("{} h", secs.div_ceil(3600)),
+        _ => format!("{} days", secs.div_ceil(86_400)),
+    }
+}
+
 fn far() -> Instant {
     Instant::now() + Duration::from_secs(365 * 24 * 3600)
 }
@@ -937,6 +947,10 @@ impl Online {
                 return false;
             }
         }
+        if let Some(left) = st.timeout_left(room) {
+            self.ctx.notice(&format!("You're timed out on this server for {} more", span(left)));
+            return false;
+        }
         let need = st.send_perm(room) | also;
         if st.perms(room) & need != need {
             self.ctx.notice("You can't send that in this channel");
@@ -1010,7 +1024,21 @@ impl Online {
             body["message_reference"] = self.reference(room, r);
         }
         body["flags"] = json!(0);
+        // too soon for the channel's slow mode: Discord would refuse it, so it isn't sent. The
+        // text stays in the chat, marked as not sent
+        if let Some(left) = self.slow_left(room) {
+            self.ctx.notice(&format!("Slow mode: you can write here again in {}", span(left)));
+            let st = self.st.as_mut().unwrap();
+            if st.pending(room, &nonce, text, "", reply.as_deref()) && st.failed(room, &nonce) && self.open.as_deref() == Some(room) {
+                self.send_timeline(room);
+            }
+            return;
+        }
         self.post_message(room, nonce, text, "", reply.as_deref(), body, None);
+    }
+
+    fn slow_left(&self, room: &str) -> Option<u64> {
+        self.st.as_ref()?.slow_left(room, model::now_ms())
     }
 
     /// What a reply points at, as the client sends it.
@@ -1050,6 +1078,10 @@ impl Online {
 
     fn send_file(&mut self, room: &str, path: &str, reply_to: Option<&str>) {
         if !self.may_write() || !self.can_send(room, ATTACH_FILES) {
+            return;
+        }
+        if let Some(left) = self.slow_left(room) {
+            self.ctx.notice(&format!("Slow mode: you can send here again in {}", span(left)));
             return;
         }
         let file = std::path::Path::new(path);

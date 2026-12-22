@@ -21,6 +21,9 @@ pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const MANAGE_MESSAGES: u64 = 1 << 13;
 pub const ATTACH_FILES: u64 = 1 << 15;
 pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+/// Writing without a channel's slow mode (its own permission since Feb 2026; before, Manage
+/// Messages and Manage Channels had it).
+pub const BYPASS_SLOWMODE: u64 = 1 << 52;
 /// `@everyone`, `@here` and every role notify (else only the mentionable roles).
 pub const MENTION_EVERYONE: u64 = 1 << 17;
 
@@ -52,6 +55,10 @@ pub fn ts_of(id: u64) -> u64 {
     if id == 0 { 0 } else { (id >> 22) + EPOCH_MS }
 }
 
+pub fn now_ms() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
 /// Days since the Discord epoch (a read state's `last_viewed`).
 pub fn days_since_epoch(now_ms: u64) -> u64 {
     now_ms.saturating_sub(EPOCH_MS) / 86_400_000
@@ -71,6 +78,11 @@ fn id_of(v: &Value, k: &str) -> String {
 
 fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
     v.get(k).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// An ISO 8601 time in Unix milliseconds (0: none).
+fn time_of(v: &Value, k: &str) -> u64 {
+    s(v, k).and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(|t| t.timestamp_millis().max(0) as u64).unwrap_or(0)
 }
 
 /// A versioned list (`{entries: [...], version, partial}`) or a plain one.
@@ -152,6 +164,8 @@ pub struct Chan {
     /// A thread: who started it and how many messages it has.
     pub owner: String,
     pub count: u32,
+    /// Slow mode: the seconds between two messages of one person (0: off).
+    pub slow: u64,
 }
 
 impl Chan {
@@ -180,6 +194,7 @@ impl Chan {
             locked: v.pointer("/thread_metadata/locked").and_then(Value::as_bool).unwrap_or(false),
             owner: id_of(v, "owner_id"),
             count: v.get("message_count").and_then(Value::as_u64).unwrap_or(0) as u32,
+            slow: v.get("rate_limit_per_user").and_then(Value::as_u64).unwrap_or(0),
         }
     }
 
@@ -234,6 +249,8 @@ pub struct Guild {
     pub owner: String,
     pub roles: HashMap<String, Role>,
     pub my_roles: Vec<String>,
+    /// Until when we're timed out here (Unix ms; 0 or past: not).
+    pub timeout_ms: u64,
     pub channels: Vec<Chan>,
     pub joined_ms: u64,
     pub member_count: u64,
@@ -280,7 +297,7 @@ impl Guild {
             name: s(p, "name").unwrap_or_default(),
             icon: s(p, "icon"),
             owner: id_of(p, "owner_id"),
-            joined_ms: s(g, "joined_at").and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok()).map(|t| t.timestamp_millis().max(0) as u64).unwrap_or(0),
+            joined_ms: time_of(g, "joined_at"),
             member_count: g.get("member_count").and_then(Value::as_u64).unwrap_or(0),
             default_mentions_only: p.get("default_message_notifications").and_then(Value::as_u64) == Some(1),
             ..Default::default()
@@ -293,9 +310,15 @@ impl Guild {
         guild.emojis = arr(g, "emojis").iter().filter_map(GuildEmoji::from_json).collect();
         let member = member.or_else(|| arr(g, "members").iter().find(|m| member_user(m) == me));
         if let Some(m) = member {
-            guild.my_roles = arr(m, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
+            guild.set_member(m);
         }
         guild
+    }
+
+    /// Our own member object: our roles, and a timeout.
+    fn set_member(&mut self, m: &Value) {
+        self.my_roles = arr(m, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
+        self.timeout_ms = time_of(m, "communication_disabled_until");
     }
 
     fn set_roles(&mut self, roles: &[Value]) {
@@ -561,6 +584,8 @@ pub struct State {
     pub emoji_ids: HashMap<String, String>,
     /// Link cards from messages read, by address.
     pub embeds: HashMap<String, Embed>,
+    /// Channel → when our latest message there went out (Unix ms), for its slow mode.
+    pub sent_ms: HashMap<String, u64>,
 }
 
 impl State {
@@ -931,12 +956,37 @@ impl State {
         }
     }
 
-    /// Our permissions in a channel (all of them in DMs).
+    /// Our permissions in a channel (all of them in DMs). In a timeout only looking is left;
+    /// the owner and administrators can't be timed out.
     pub fn perms(&self, channel: &str) -> u64 {
         match self.chan(channel) {
-            Some((g, c)) => g.permissions(&self.me.id, c),
+            Some((g, c)) => match g.permissions(&self.me.id, c) {
+                u64::MAX => u64::MAX,
+                p if g.timeout_ms > now_ms() => p & (VIEW_CHANNEL | READ_MESSAGE_HISTORY),
+                p => p,
+            },
             None => u64::MAX,
         }
+    }
+
+    /// How many seconds our timeout in the channel's server still lasts.
+    pub fn timeout_left(&self, channel: &str) -> Option<u64> {
+        let (g, c) = self.chan(channel)?;
+        let left = g.timeout_ms.saturating_sub(now_ms());
+        (left > 0 && g.permissions(&self.me.id, c) != u64::MAX).then(|| left.div_ceil(1000))
+    }
+
+    /// How many seconds the channel's slow mode still keeps us from writing.
+    pub fn slow_left(&self, channel: &str, now_ms: u64) -> Option<u64> {
+        let (_, c) = self.chan(channel)?;
+        if c.slow == 0 || self.perms(channel) & BYPASS_SLOWMODE != 0 {
+            return None;
+        }
+        // the ones still on their way count too
+        let sending = self.timelines.get(channel).into_iter().flat_map(|tl| &tl.msgs).filter(|m| m.info.pending).map(|m| m.info.ts_ms).max();
+        let last = sending.max(self.sent_ms.get(channel).copied())?;
+        let left = (last + c.slow * 1000 + 500).saturating_sub(now_ms);
+        (left > 0).then(|| left.div_ceil(1000))
     }
 
     /// A message from the API or the gateway.
@@ -952,6 +1002,10 @@ impl State {
         let author = m.get("author").and_then(User::from_json).unwrap_or_default();
         if !author.id.is_empty() && author.id != self.me.id {
             self.users.entry(author.id.clone()).or_insert_with(|| author.clone());
+        }
+        if !author.id.is_empty() && author.id == self.me.id && matches!(m.get("type").and_then(Value::as_u64), Some(0 | 19)) {
+            let at = self.sent_ms.entry(id_of(m, "channel_id")).or_default();
+            *at = (*at).max(ts_of(sf(m.get("id"))));
         }
         let nick = m.pointer("/member/nick").and_then(Value::as_str).map(str::to_string);
         if let (Some(g), Some(n)) = (&guild, &nick) {
@@ -1517,7 +1571,7 @@ impl State {
                 let gid = id_of(d, "guild_id");
                 if member_user(d) == me {
                     if let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) {
-                        g.my_roles = arr(d, "roles").iter().filter_map(|r| r.as_str().map(str::to_string)).collect();
+                        g.set_member(d);
                         ch.sidebar = true;
                     }
                 }
@@ -1969,6 +2023,44 @@ mod tests {
         let mut modded = g.clone();
         modded.my_roles.push("301".into());
         assert!(modded.can_view("200", secret));
+    }
+
+    #[test]
+    fn slow_mode_and_timeouts() {
+        let mut st = State::from_ready(&ready());
+        // @everyone may write
+        st.guilds[0].roles.get_mut("100").unwrap().perms |= SEND_MESSAGES;
+        let id = 1_300_000_000_000_000_000u64;
+        let at = ts_of(id);
+        let mine = json!({"id": id.to_string(), "channel_id": "110", "guild_id": "100", "type": 0, "content": "hi", "author": {"id": "200", "username": "tester"}});
+        st.apply("MESSAGE_CREATE", &mine);
+        assert_eq!(st.slow_left("110", at), None);
+        let chan = json!({"id": "110", "guild_id": "100", "type": 0, "name": "general", "parent_id": "120", "rate_limit_per_user": 60});
+        st.apply("CHANNEL_UPDATE", &chan);
+        assert_eq!(st.slow_left("110", at + 10_000), Some(51));
+        assert_eq!(st.slow_left("110", at + 61_000), None);
+        assert_eq!(st.slow_left("111", at), None);
+        assert_eq!(st.slow_left("400", at), None);
+        // one still on its way counts, a failed one doesn't
+        st.timelines.insert("110".into(), Timeline::default());
+        let nonce = (id + (100_000u64 << 22)).to_string();
+        st.pending("110", &nonce, "again", "", None);
+        assert_eq!(st.slow_left("110", at + 100_000), Some(61));
+        st.failed("110", &nonce);
+        assert_eq!(st.slow_left("110", at + 100_000), None);
+        // someone who may skip it
+        st.guilds[0].roles.get_mut("100").unwrap().perms |= BYPASS_SLOWMODE;
+        assert_eq!(st.slow_left("110", at), None);
+
+        assert_eq!(st.timeout_left("110"), None);
+        assert!(st.perms("110") & SEND_MESSAGES != 0);
+        let until = |days: i64| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339();
+        st.apply("GUILD_MEMBER_UPDATE", &json!({"guild_id": "100", "user": {"id": "200"}, "roles": [], "communication_disabled_until": until(1)}));
+        assert!(st.timeout_left("110").is_some_and(|s| s > 86_000));
+        assert_eq!(st.perms("110") & (SEND_MESSAGES | VIEW_CHANNEL), VIEW_CHANNEL);
+        st.apply("GUILD_MEMBER_UPDATE", &json!({"guild_id": "100", "user": {"id": "200"}, "roles": [], "communication_disabled_until": until(-1)}));
+        assert_eq!(st.timeout_left("110"), None);
+        assert!(st.perms("110") & SEND_MESSAGES != 0);
     }
 
     #[test]

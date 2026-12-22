@@ -175,6 +175,11 @@ impl Rest {
             if let Some(last) = limits.last {
                 until = until.max(Some(last + Duration::from_millis(120 + jitter_ms(250))));
             }
+            // a long wait (a slow mode, say) isn't waited out: it would hold up every other
+            // request of the account too
+            if let Some(secs) = too_long(until, Instant::now()) {
+                return Err(RestError::Http { status: 429, code: 0, message: format!("Discord asked to slow down; try again in {secs} s") });
+            }
             if let Some(t) = until.filter(|t| *t > Instant::now()) {
                 tokio::time::sleep_until(t.into()).await;
             }
@@ -292,6 +297,11 @@ impl Rest {
     }
 }
 
+/// The seconds until `until`, when that's longer than a request waits.
+fn too_long(until: Option<Instant>, now: Instant) -> Option<u64> {
+    until.map(|t| t.saturating_duration_since(now)).filter(|d| *d > MAX_RETRY_AFTER).map(|d| d.as_secs() + 1)
+}
+
 fn captcha_text() -> String {
     "Discord asked for a captcha. Zeux never solves captchas: it stopped this account. Open the official Discord app, do what it asks there, then remove and add the account again.".into()
 }
@@ -373,6 +383,15 @@ mod tests {
         assert_eq!(major_of("GET /channels/123/messages"), "/channels/123");
         assert_eq!(major_of("GET /guilds/9"), "/guilds/9");
         assert_eq!(major_of("GET /users/@me"), "");
+    }
+
+    #[test]
+    fn long_waits_arent_waited_out() {
+        let now = Instant::now();
+        assert_eq!(too_long(None, now), None);
+        assert_eq!(too_long(Some(now), now), None);
+        assert_eq!(too_long(Some(now + Duration::from_secs(5)), now), None);
+        assert_eq!(too_long(Some(now + Duration::from_secs(3600)), now), Some(3601));
     }
 
     #[test]
