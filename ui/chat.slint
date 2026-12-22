@@ -2318,7 +2318,6 @@ export component MembersPanel inherits Glass {
             } else if (e.text == Key.Return || e.text == "o") {
                 AppState.member-open();
             } else if (e.text == "/") {
-                AppState.member-filter-open = true;
                 root.filter-tick += 1;
             } else if (e.text == "h" || e.text == Key.Escape || e.text == "i") {
                 AppState.pane-move(e.text == "h" ? "h" : "composer");
@@ -2348,42 +2347,24 @@ export component MembersPanel inherits Glass {
                     horizontal-stretch: 1;
                     vertical-alignment: center;
                 }
-                // (as / does; again, it closes)
-                IconButton {
-                    icon: Icons.search;
-                    size: 24px;
-                    icon-size: 14px;
-                    active: AppState.member-filter-open;
-                    clicked => {
-                        if (AppState.member-filter-open) {
-                            AppState.member-filter = "";
-                            AppState.member-filter-changed("");
-                            AppState.member-filter-open = false;
-                        } else {
-                            AppState.member-filter-open = true;
-                            root.filter-tick += 1;
-                        }
-                    }
-                }
             }
-            if AppState.member-filter-open: HorizontalLayout {
+            HorizontalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
                 padding-top: 4px;
+                padding-bottom: 4px;
                 filter := SearchField {
                     island: "members";
                     height: 30px;
-                    placeholder: "Filter members";
+                    placeholder: "Search members";
                     text <=> AppState.member-filter;
                     edited(t) => { AppState.member-filter-changed(t); }
                     accepted => { scope.focus(); }
                     escape => {
                         AppState.member-filter = "";
                         AppState.member-filter-changed("");
-                        AppState.member-filter-open = false;
                         scope.focus();
                     }
-                    init => { self.grab(); }
                     property <int> want: root.filter-tick;
                     changed want => { self.grab(); }
                 }
