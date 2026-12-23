@@ -289,6 +289,8 @@ export struct Message {
     own: bool,
     // pinned in its room (its menu says Unpin)
     pinned: bool,
+    // who has read up to here (user ids, one a line; AppState.reactors), under it
+    seen: string,
     // the start of a thread: its replies (shown under it), the latest ("name: text") and when
     thread-count: int,
     thread-latest: string,
@@ -1646,6 +1648,8 @@ export global AppState {
     in-out property <bool> player-in-chat: true;
     // a video in the chat scrolled out of view: goes on in a small window over it, else pauses
     in-out property <bool> player-float-on: false;
+    // small pictures of who has read up to a message, under it
+    in-out property <bool> show-seen: true;
     // it's there now
     in-out property <bool> player-float;
     // to the message it plays in

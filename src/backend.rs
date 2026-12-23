@@ -3368,6 +3368,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             edited: m.edited,
             own: m.own,
             pinned: m.pinned,
+            seen: m.seen.join("\n").into(),
             thread_count: m.thread_count as i32,
             thread_latest: m.thread_latest.clone().into(),
             thread_time: if m.thread_ts_ms > 0 { core::time::short(m.thread_ts_ms).into() } else { "".into() },
@@ -4963,6 +4964,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.time == b.time
         && a.edited == b.edited
         && a.pinned == b.pinned
+        && a.seen == b.seen
         && a.thread_count == b.thread_count
         && a.thread_latest == b.thread_latest
         && a.thread_time == b.thread_time

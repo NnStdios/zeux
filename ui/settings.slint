@@ -777,6 +777,18 @@ component AccountsPage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
+                title: "Show who has read";
+                desc: "Small pictures under the last message each person has read (Matrix; those with private receipts don't show).";
+                off-default: !AppState.show-seen;
+                reset => { AppState.show-seen = true; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.show-seen;
+                    toggled(on) => { AppState.show-seen = on; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Typing notifications";
                 desc: "Others see when you're typing to them (Matrix).";
                 off-default: !AppState.send-typing;

@@ -1108,6 +1108,7 @@ impl State {
         }
         let me = &self.me.id;
         let info = MessageInfo {
+            seen: vec![],
             sender_avatar: if author.id.is_empty() { String::new() } else { author.avatar_url() },
             sender_id: author.id.clone(),
             own: author.id == *me,

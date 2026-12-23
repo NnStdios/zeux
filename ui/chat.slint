@@ -100,6 +100,65 @@ export component ReactionChip inherits Rectangle {
     }
 }
 
+// Who has read up to a message: small pictures at the right, under it; their names on hover.
+component SeenBy inherits HorizontalLayout {
+    in property <string> ids;
+    property <[Reactor]> who: AppState.reactors(root.ids, AppState.members-rev);
+    property <int> shown: min(8, who.length);
+    property <string> names: who.length == 0 ? ""
+        : who.length == 1 ? who[0].name
+        : who.length == 2 ? who[0].name + " and " + who[1].name
+        : who.length == 3 ? who[0].name + ", " + who[1].name + " and " + who[2].name
+        : who[0].name + ", " + who[1].name + ", " + who[2].name + " and \{who.length - 3} more";
+    alignment: end;
+    padding-top: 2px;
+    Rectangle {
+        width: 16px + max(0, root.shown - 1) * 11px + (root.who.length > root.shown ? more.preferred-width + 5px : 0px);
+        height: 16px;
+        for p[i] in root.who: Avatar {
+            visible: i < root.shown;
+            x: i * 11px;
+            size: 16px;
+            initials: p.initials;
+            tone: p.color;
+            url: p.avatar;
+        }
+        more := Text {
+            visible: root.who.length > root.shown;
+            x: parent.width - self.width;
+            text: "+\{root.who.length - root.shown}";
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            height: parent.height;
+            vertical-alignment: center;
+        }
+        sta := TouchArea {
+            accessible-role: text;
+            accessible-label: "Read by " + root.names;
+        }
+        if sta.has-hover: Glass {
+            x: parent.width - self.width;
+            y: -self.height - 6px;
+            width: min(nl.preferred-width, 340px);
+            height: nl.preferred-height;
+            popup: true;
+            radius: Theme.r-md;
+            nl := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                Text {
+                    text: "Read by " + root.names;
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
 // A line of a shared cloud folder: opens (a folder), plays (a video or sound) or is saved.
 component CloudLine inherits Rectangle {
     in property <CloudItem> item;
@@ -1354,6 +1413,7 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
+                    if m.seen != "" && AppState.show-seen: SeenBy { ids: m.seen; }
                     // the start of a thread: how many replies, the latest, a click away
                     if m.thread-count > 0 && AppState.thread-root == "": HorizontalLayout {
                         alignment: start;

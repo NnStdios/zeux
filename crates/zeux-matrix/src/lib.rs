@@ -39,6 +39,7 @@ use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, RoomExt, RoomPinnedEventsChange, SendTarget, Timeline,
     TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, VirtualTimelineItem,
 };
+use matrix_sdk_ui::timeline::TimelineReadReceiptTracking;
 use matrix_sdk_ui::timeline::thread_list_service::{ThreadListItem, ThreadListPaginationState, ThreadListService};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -2144,7 +2145,9 @@ async fn build_timeline(r: &Room, thread: Option<&str>) -> Result<Timeline, Stri
         Some(t) => TimelineFocus::Thread { thread_id: OwnedEventId::try_from(t).map_err(|e| e.to_string())? },
         None => TimelineFocus::Live { hide_threaded_events: true },
     };
-    r.timeline_builder().with_focus(focus).build().await.map_err(|e| e.to_string())
+    // (how far everyone has read; threads have none of their own there)
+    let receipts = if thread.is_none() { TimelineReadReceiptTracking::MessageLikeEvents } else { TimelineReadReceiptTracking::Disabled };
+    r.timeline_builder().with_focus(focus).track_read_marker_and_receipts(receipts).build().await.map_err(|e| e.to_string())
 }
 
 /// The room's messages around one of them.
@@ -2287,6 +2290,7 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
         },
         sender_id: e.sender().to_string(),
         sender: sender.clone(),
+        seen: e.read_receipts().keys().filter(|u| *u != me && *u != e.sender()).map(|u| u.to_string()).collect(),
         sender_avatar: match e.sender_profile() {
             TimelineDetails::Ready(p) => p.avatar_url.as_ref().map(|u| u.to_string()).unwrap_or_default(),
             _ => String::new(),

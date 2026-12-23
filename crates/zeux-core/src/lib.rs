@@ -418,6 +418,8 @@ pub struct MessageInfo {
     pub text: String,
     pub kind: MsgKind,
     pub own: bool,
+    /// Who has read up to here and no further (user ids), without you and its sender (Matrix).
+    pub seen: Vec<String>,
     pub edited: bool,
     pub pending: bool,
     /// While it's sent with a file: how much of it is up (0 to 1).
