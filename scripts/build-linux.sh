@@ -14,7 +14,7 @@ fi
 cargo build --release --locked
 mkdir -p dist/zeux-linux
 # (with the plugins that come with it, beside it)
-cp target/release/zeux target/release/zeux-irc target/release/zeux-stoat dist/zeux-linux/
+cp target/release/zeux target/release/zeux-irc target/release/zeux-stoat target/release/zeux-fluxer dist/zeux-linux/
 cp -r themes dist/zeux-linux/
 # the bundled font (scripts/build-font.sh); without it Zeux uses the system fonts
 if [ -f fonts/bundled/family.txt ]; then

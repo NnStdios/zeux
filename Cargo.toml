@@ -13,7 +13,7 @@ license = "MIT OR Apache-2.0"
 members = ["crates/*"]
 # built by a plain `cargo build`: Zeux, and the plugins that come with it (BUNDLED in
 # src/backend.rs), whose programs it finds beside its own
-default-members = [".", "crates/zeux-irc", "crates/zeux-stoat"]
+default-members = [".", "crates/zeux-irc", "crates/zeux-stoat", "crates/zeux-fluxer"]
 
 [lib]
 name = "zeux_ui"

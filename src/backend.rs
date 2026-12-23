@@ -1943,9 +1943,10 @@ fn connectors() -> Vec<Box<dyn core::Connector>> {
 }
 
 /// The plugins that come with Zeux (`default-members` in Cargo.toml: built with it).
-const BUNDLED: [core::manifest::Bundled; 2] = [
+const BUNDLED: [core::manifest::Bundled; 3] = [
     core::manifest::Bundled { manifest: include_str!("../crates/zeux-irc/plugin.toml"), icon: include_str!("../crates/zeux-irc/icon.svg") },
     core::manifest::Bundled { manifest: include_str!("../crates/zeux-stoat/plugin.toml"), icon: include_str!("../crates/zeux-stoat/icon.svg") },
+    core::manifest::Bundled { manifest: include_str!("../crates/zeux-fluxer/plugin.toml"), icon: include_str!("../crates/zeux-fluxer/icon.svg") },
 ];
 
 /// The protocol plugins in Zeux's folder (`plugins/`) and those that come with it, as they were

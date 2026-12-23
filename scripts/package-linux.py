@@ -33,7 +33,7 @@ with tarfile.open(out, "w:gz") as tar:
     tar.addfile(d)
     add(tar, "zeux-linux/zeux", path=binary, mode=0o755)
     # the plugins that come with it, beside it
-    for plugin in ("zeux-irc", "zeux-stoat"):
+    for plugin in ("zeux-irc", "zeux-stoat", "zeux-fluxer"):
         add(tar, "zeux-linux/" + plugin, path=os.path.join(os.path.dirname(binary), plugin), mode=0o755)
     add(tar, "zeux-linux/README.txt", data=README.encode())
     for root, _, files in os.walk(themes):
