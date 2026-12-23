@@ -226,6 +226,12 @@ const PIC_BUDGET: usize = 96 << 20;
 const SEEN_KEPT: usize = 12;
 /// How many pictures beyond the one on screen are had already, up and down.
 const AHEAD: usize = 4;
+/// How many pictures are asked for at once, and how many wait behind them (a screenful and
+/// what's round it).
+const ON_WAY: usize = 6;
+const WANTED_KEPT: usize = 40;
+/// A picture asked for keeps its place among those for this long at most.
+const ON_WAY_FOR: Duration = Duration::from_secs(20);
 /// Still pictures the viewer had whole (one of 4096 px square takes 64 MB).
 const STILLS_BUDGET: usize = 48 << 20;
 /// Link previews and cloud cards kept (each may hold a picture); the oldest go first.
@@ -308,6 +314,10 @@ struct Pics {
     /// Attachments that came without a size: sized by their picture once it's here.
     no_size: HashSet<String>,
     asked: HashSet<String>,
+    /// to be asked for, the first one next: (account, room, event, how large)
+    wanted: VecDeque<(String, String, String, u32)>,
+    /// asked for just now, without an answer yet
+    on_way: HashMap<String, std::time::Instant>,
     /// couldn't be had or shown: a file card instead
     failed: HashSet<String>,
     /// (file name, size) of every attachment seen, for the file card and for saving it
@@ -762,6 +772,34 @@ impl Pics {
             let id = self.order.remove(at).unwrap_or_default();
             self.order.push_back(id);
         }
+    }
+
+    /// Wanted now, the first one the most, before those wanted earlier; past WANTED_KEPT the
+    /// earliest are let go of (far off screen by then: asked for when they show up again).
+    fn want(&mut self, account: &str, room: &str, ids: &[String]) {
+        for id in ids.iter().rev() {
+            if self.thumbs.contains_key(id) || self.failed.contains(id) || self.asked.contains(id) {
+                continue;
+            }
+            let Some(&side) = self.sides.get(id) else { continue };
+            self.wanted.retain(|w| w.2 != *id);
+            self.wanted.push_front((account.to_string(), room.to_string(), id.clone(), side));
+        }
+        self.wanted.truncate(WANTED_KEPT);
+    }
+
+    /// What of it can be asked for now.
+    fn next_wanted(&mut self) -> Vec<(String, String, String, u32)> {
+        // (one without an answer for this long doesn't hold up the others)
+        self.on_way.retain(|_, t| t.elapsed() < ON_WAY_FOR);
+        let mut v = Vec::new();
+        while self.on_way.len() < ON_WAY {
+            let Some(w) = self.wanted.pop_front() else { break };
+            self.asked.insert(w.2.clone());
+            self.on_way.insert(w.2.clone(), std::time::Instant::now());
+            v.push(w);
+        }
+        v
     }
 
     /// Over the budget: those not seen for the longest go (asked for again when they show up).
@@ -2487,6 +2525,9 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             }
             Event::Media { event, full, picture, animation, more, error, .. } => {
                 media_in(app, ui, &event, full, picture, animation, more, &error);
+                if !full && !more && with_net(|n| n.pics.on_way.remove(&event).is_some()).unwrap_or(false) {
+                    ask_wanted();
+                }
                 pictures_gone(app);
             }
             Event::Avatar { account, url, picture, animation } => avatar_in(ui, &account, &url, picture, animation),
@@ -4276,25 +4317,28 @@ fn ask_pictures(app: &App, ui: &AppWindow, room: &str, infos: &[core::MessageInf
                 }
             }
         }
-        let seen = n.pics.seen.iter().rev().filter(|s| infos.iter().any(|m| m.id == **s)).cloned();
-        newest.extend(seen);
-        newest
+        let mut first: Vec<String> = n.pics.seen.iter().rev().filter(|s| infos.iter().any(|m| m.id == **s)).cloned().collect();
+        first.extend(newest);
+        first
     })
     .unwrap_or_default();
     pictures_for(app, room, &first);
 }
 
-/// Asks for these pictures of the open chat, those that aren't here or on their way.
+/// These pictures of the open chat are wanted, the first one the most: before all that were
+/// wanted earlier. Those that aren't here or on their way are asked for, a few at a time.
 fn pictures_for(app: &App, room: &str, ids: &[String]) {
     let Some((account, _)) = open_key(app).filter(|k| k.1 == room) else { return };
-    let want: Vec<(String, u32)> = with_net(|n| {
-        let p = &mut n.pics;
-        let new = ids.iter().filter(|id| !p.thumbs.contains_key(*id) && !p.failed.contains(*id));
-        new.filter_map(|id| p.sides.get(id).filter(|_| p.asked.insert(id.clone())).map(|&side| (id.clone(), side))).collect()
-    })
-    .unwrap_or_default();
-    for (event, max_side) in want {
-        account_cmd(&account, AccountCommand::Media { room: room.to_string(), event, full: false, max_side });
+    with_net(|n| n.pics.want(&account, room, ids));
+    ask_wanted();
+}
+
+/// The next pictures wanted are asked for, up to `ON_WAY` at once. All were asked for as they
+/// came by: scrolled fast through a long chat, everything on the way was downloaded and
+/// decoded first, and what was on screen in the end last.
+fn ask_wanted() {
+    for (account, room, event, max_side) in with_net(|n| n.pics.next_wanted()).unwrap_or_default() {
+        account_cmd(&account, AccountCommand::Media { room, event, full: false, max_side });
     }
 }
 
@@ -4322,16 +4366,20 @@ fn pictures_seen(app: &mut App) {
     let Some((_, room)) = open_key(app) else { return };
     let pictured: Vec<SharedString> = app.messages.iter().filter(|m| m.has_image).map(|m| m.id).collect();
     let mut want: Vec<String> = Vec::new();
-    for id in &ids {
+    let mut near: Vec<(usize, String)> = Vec::new();
+    // (the last to come first)
+    for id in ids.iter().rev() {
         let Some(at) = pictured.iter().position(|p| p == id) else { continue };
         with_net(|n| n.pics.see(id));
         want.push(id.to_string());
-        // the nearest first
+        // the nearest first, after all those on screen
         for d in 1..=AHEAD {
-            want.extend(at.checked_sub(d).and_then(|i| pictured.get(i)).map(|s| s.to_string()));
-            want.extend(pictured.get(at + d).map(|s| s.to_string()));
+            near.extend(at.checked_sub(d).and_then(|i| pictured.get(i)).map(|s| (d, s.to_string())));
+            near.extend(pictured.get(at + d).map(|s| (d, s.to_string())));
         }
     }
+    near.sort_by_key(|n| n.0);
+    want.extend(near.into_iter().map(|n| n.1));
     pictures_for(app, &room, &want);
     // one that came back on screen as it was let go of has its picture again if it's here
     pictures_gone(app);
@@ -5297,6 +5345,7 @@ fn set_open(key: &(String, String)) {
         n.at_old = false;
         n.behind = None;
         n.refill = None;
+        n.pics.wanted.clear();
         n.here = None;
         n.read_now(key);
         n.open.replace(key.clone())
@@ -5387,6 +5436,7 @@ pub fn focus_changed(focused: bool) {
 /// came is asked for again, and the open chat opened again.
 fn restarted(app: &App, ui: &AppWindow, account: &str) {
     let mine = with_net(|n| {
+        n.pics.on_way.clear();
         n.pics.asked.retain(|k| n.pics.thumbs.contains_key(k));
         n.pics.asked_links.retain(|k| n.pics.previews.contains_key(k));
         n.invites_busy.retain(|k| k.0 != account);
@@ -8106,6 +8156,33 @@ mod tests {
         // nothing in common: nothing to put it after
         assert_eq!(older_rows(&rows, &["x", "y"]), 0);
         assert_eq!(older_rows(&[], &["x", "y"]), 0);
+    }
+
+    #[test]
+    fn pictures_on_screen_before_those_passed() {
+        let mut p = super::Pics::default();
+        let ids: Vec<String> = (0..100).map(|i| i.to_string()).collect();
+        p.sides.extend(ids.iter().map(|i| (i.clone(), 560)));
+        let asked = |p: &mut super::Pics| p.next_wanted().into_iter().map(|w| w.2).collect::<Vec<_>>();
+        for i in &ids {
+            p.want("a", "r", std::slice::from_ref(i));
+            if i == "0" {
+                assert_eq!(asked(&mut p), ["0"]);
+            }
+        }
+        // the last to come on screen first, and only so many at once
+        assert_eq!(asked(&mut p), ["99", "98", "97", "96", "95"]);
+        assert!(asked(&mut p).is_empty());
+        // one answered: the next; seen again, it's first
+        p.on_way.remove("99");
+        p.want("a", "r", &["80".into(), "2".into()]);
+        assert_eq!(asked(&mut p), ["80"]);
+        p.on_way.clear();
+        assert_eq!(asked(&mut p), ["2", "94", "93", "92", "91", "90"]);
+        // those far behind aren't fetched at all
+        p.on_way.clear();
+        p.wanted.retain(|w| w.2 == "10");
+        assert!(p.wanted.is_empty() && !p.asked.contains("10"));
     }
 
     #[test]
