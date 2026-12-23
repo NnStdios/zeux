@@ -79,6 +79,7 @@ impl Connector for MatrixConnector {
             forward: true,
             search: true,
             uploads: Uploads::Any,
+            voice_messages: true,
             mentions_only: true,
             profile: true,
             start_chat: true,

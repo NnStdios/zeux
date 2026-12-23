@@ -4447,7 +4447,7 @@ export component ChatPanel inherits Rectangle {
                             }
                         }
                         // a voice message, where there are such (its place is the text's once you type)
-                        if AppState.server-protocol == "matrix" && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: mic := IconButton {
+                        if AppState.server-caps.voice-messages && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: mic := IconButton {
                             icon: Icons.mic;
                             size: 36px;
                             icon-size: 19px;

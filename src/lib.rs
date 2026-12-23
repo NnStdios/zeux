@@ -674,6 +674,7 @@ fn set_chat_protocol(s: &AppState, protocol: SharedString) {
         new_threads: c.new_threads,
         e2ee: c.e2ee,
         channel_order: c.channel_order,
+        voice_messages: c.voice_messages,
     });
     s.set_server_protocol(protocol);
 }

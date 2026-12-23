@@ -1458,6 +1458,8 @@ pub struct Capabilities {
     pub search: bool,
     /// What the composer can attach.
     pub uploads: Uploads,
+    /// Voice messages can be recorded and sent (`SendVoice`).
+    pub voice_messages: bool,
     /// Notifications can be only for mentions (else all or nothing).
     pub mentions_only: bool,
     /// A chat with someone, or a room, can be started from its address (`StartChat`).

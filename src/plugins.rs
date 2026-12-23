@@ -167,6 +167,7 @@ fn abilities(c: &Capabilities) -> String {
         (c.pins, "pins"),
         (c.search, "search"),
         (!files.is_empty(), files),
+        (c.voice_messages, "voice messages"),
         (c.voice, "voice"),
         (c.e2ee, "end-to-end encryption"),
     ];
