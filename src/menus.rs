@@ -401,6 +401,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if social && (backend::chat_protocol(app) == "matrix" || !backend::real_chat(app)) && !m.pending && !m.system {
         v.push(icon(if m.pinned { item("msg:unpin", "Unpin message") } else { item("msg:pin", "Pin message") }, "pin"));
     }
+    if backend::covered(&m) {
+        v.push(icon(item("msg:uncover", "Show hidden text"), "eye"));
+    }
     if !m.text.is_empty() {
         v.push(icon(item("msg:copy", "Copy text"), "copy"));
     }
@@ -1023,6 +1026,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             s.set_react_y(s.get_ctx_menu_y());
             s.set_react_for(mi as i32);
         }
+        "uncover" => backend::uncover(app, mi),
         "copy" => features::copy_text(ui, &m.text),
         "copy-msgs" => {
             crate::copy_messages(app, ui);

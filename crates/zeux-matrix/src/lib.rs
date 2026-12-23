@@ -834,7 +834,7 @@ impl Account {
                         let _ = b.await;
                     }
                     let _done = done;
-                    let content = with_mentions(RoomMessageEventContentWithoutRelation::text_markdown(&text), mentions);
+                    let content = with_mentions(text_content(&text), mentions);
                     let r = match reply_to.and_then(|e| OwnedEventId::try_from(e).ok()) {
                         Some(ev) => t.send_reply(content, ev).await.map(|_| ()),
                         None => t.send(content.with_relation(None).into()).await.map(|_| ()),
@@ -900,7 +900,7 @@ impl Account {
                 let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
                 tokio::spawn(async move {
                     // (only those it newly names are notified: the SDK leaves out the old ones)
-                    let content = EditedContent::RoomMessage(with_mentions(RoomMessageEventContentWithoutRelation::text_markdown(&text), mentions));
+                    let content = EditedContent::RoomMessage(with_mentions(text_content(&text), mentions));
                     if let Err(e) = t.edit(&item, content).await {
                         ev.send(Event::Notice { account: id, text: format!("Couldn't edit the message: {}", short_err(&e.to_string())) });
                     }
@@ -2103,10 +2103,31 @@ fn name_of(profile: &TimelineDetails<matrix_sdk_ui::timeline::Profile>, user: &U
 use zeux_core::media::size_text;
 
 /// A message's text, for a quote or a line in a list.
+/// A text's HTML, if it has one.
+fn html_of(t: &MessageType) -> Option<&str> {
+    match t {
+        MessageType::Text(t) => t.formatted.as_ref(),
+        MessageType::Notice(t) => t.formatted.as_ref(),
+        MessageType::Emote(t) => t.formatted.as_ref(),
+        _ => None,
+    }
+    .map(|f| f.body.as_str())
+}
+
+/// A text to send: its Markdown as HTML, and what is between `||` hidden there.
+fn text_content(text: &str) -> RoomMessageEventContentWithoutRelation {
+    if spoiler::find(text).is_empty() {
+        return RoomMessageEventContentWithoutRelation::text_markdown(text);
+    }
+    let marked = spoiler::replace(text, |l| format!("<span data-mx-spoiler>{}</span>", l.trim()));
+    let html = matrix_sdk::ruma::events::room::message::FormattedBody::markdown(&marked).map_or(marked, |f| f.body);
+    RoomMessageEventContentWithoutRelation::text_html(text, html)
+}
+
 fn body_of(c: &TimelineItemContent) -> String {
     match c {
         TimelineItemContent::MsgLike(x) => match &x.kind {
-            MsgLikeKind::Message(msg) => msg.body().to_string(),
+            MsgLikeKind::Message(msg) => spoiler::from_html(msg.body(), html_of(msg.msgtype())),
             MsgLikeKind::Sticker(_) => "Sticker".into(),
             MsgLikeKind::Poll(p) => format!("📊 {}", p.results().question),
             MsgLikeKind::UnableToDecrypt(_) => "🔒 encrypted".into(),
@@ -2308,6 +2329,8 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                         MessageType::Emote(t) => t.formatted.as_ref(),
                         _ => None,
                     };
+                    m.text = spoiler::from_html(&m.text, formatted.map(|f| f.body.as_str()));
+                    m.link = if m.link.is_empty() { String::new() } else { preview_link(&m.text).unwrap_or_default() };
                     if msg.mentions().is_some_and(|x| x.user_ids.contains(me)) || who.named_in(msg.body(), formatted.map(|f| f.body.as_str())) {
                         m.mentions_me = true;
                     }
@@ -2960,7 +2983,7 @@ fn preview_of(t: &MessageType) -> String {
         MessageType::Video(f) => media(f.caption(), &f.filename, &f.body),
         MessageType::Audio(f) if f.voice.is_some() => "Voice message".into(),
         MessageType::Audio(f) => media(f.caption(), &f.filename, &f.body),
-        other => other.body().to_string(),
+        other => spoiler::from_html(other.body(), html_of(other)),
     };
     strip_reply_fallback(&text).to_string()
 }
@@ -3275,6 +3298,19 @@ mod tests {
         assert_eq!(out(&[e("@me:x", "@ana:x", "ban", "leave")]), None);
         // the last word counts
         assert_eq!(out(&[e("@me:x", "@ana:x", "leave", "join"), e("@me:x", "@me:x", "leave", "join")]), None);
+    }
+
+    #[test]
+    fn hidden_text_goes_out_marked() {
+        let html = |t: &str| match text_content(t).msgtype {
+            MessageType::Text(t) => (t.body, t.formatted.map(|f| f.body).unwrap_or_default()),
+            _ => unreachable!(),
+        };
+        let (body, sent) = html("so ||he **dies**|| ok");
+        assert_eq!(body, "so ||he **dies**|| ok");
+        assert_eq!(sent, "so <span data-mx-spoiler>he <strong>dies</strong></span> ok");
+        assert_eq!(html("||all||").1, "<span data-mx-spoiler>all</span>");
+        assert_eq!(html("a || b").1, "");
     }
 
     #[test]

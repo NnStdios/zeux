@@ -20,6 +20,7 @@ pub mod emoji;
 pub mod fold;
 pub mod media;
 pub mod search;
+pub mod spoiler;
 pub mod time;
 
 // ------------------------------------------------------------------ model
@@ -484,7 +485,8 @@ pub struct LinkPreview {
 /// also one left open at the end, or an inline code span) and outside quoted lines (a reply's
 /// fallback quotes the message it answers), as Element and Discord do.
 pub fn preview_link(text: &str) -> Option<String> {
-    first_link(&outside_code(text))
+    // (nor a hidden one's: its card would tell)
+    first_link(&outside_code(&spoiler::masked(text)))
 }
 
 /// The text with code and quoted lines blanked out (each left as a space, so words around

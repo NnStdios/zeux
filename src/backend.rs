@@ -2531,7 +2531,7 @@ pub fn one_line(text: &str) -> String {
         let l = l.trim_start();
         l.starts_with("```") || l.starts_with("~~~")
     };
-    text.lines().filter(|l| !fence(l)).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
+    core::spoiler::masked(text).lines().filter(|l| !fence(l)).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
 }
 
 /// A server's room order: as chosen for it, else its own way.
@@ -3375,7 +3375,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             pending: m.pending,
             uploaded: m.uploaded,
             reply_author: m.reply_author.clone().into(),
-            reply_text: m.reply_text.clone().into(),
+            reply_text: core::spoiler::masked(&m.reply_text).into(),
             file_name: m.file_name.clone().into(),
             file_size: m.file_size.clone().into(),
             reactions: model(
@@ -3402,7 +3402,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             }
             // (a poll's answers are rows of their own, under its question)
             let said = m.poll.as_ref().map_or(x.text.to_string(), |p| format!("📊 **{}**", p.question));
-            let mut blocks = crate::rich::blocks(&said);
+            let mut blocks = crate::rich::blocks_of(&said, UNCOVERED.with(|u| u.borrow().contains(&m.id)));
             // a few emoji alone are drawn large (Discord draws up to 27 so)
             x.jumbo = blocks.is_empty() && core::emoji::emoji_only(&x.text).is_some_and(|n| n <= 27);
             // plain text too is drawn as StyledText, which can be selected
@@ -5624,6 +5624,24 @@ pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
     } else {
         jump_to(app, ui, &p.id);
     }
+}
+
+thread_local! {
+    /// Messages whose hidden text you had shown, until Zeux closes.
+    static UNCOVERED: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
+}
+
+/// Show what a message hides (its blocks clicked, or its menu).
+pub fn uncover(app: &App, mi: usize) {
+    let Some(mut m) = app.messages.row_data(mi) else { return };
+    UNCOVERED.with(|u| u.borrow_mut().insert(m.id.to_string()));
+    m.blocks = model(crate::rich::blocks_of(&m.text, true));
+    app.messages.set_row_data(mi, m);
+}
+
+/// The message hides something still.
+pub fn covered(m: &Message) -> bool {
+    !core::spoiler::find(&m.text).is_empty() && !UNCOVERED.with(|u| u.borrow().contains(m.id.as_str()))
 }
 
 /// The open chat can go to a day (a Matrix room, not a thread).

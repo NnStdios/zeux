@@ -6,7 +6,7 @@ use slint::StyledText;
 
 /// Worth parsing: anything Markdown could change, or a link to make clickable.
 fn has_markup(text: &str) -> bool {
-    text.contains(['`', '*', '_', '~', '[']) || text.contains("http://") || text.contains("https://") || text.lines().any(|l| l.starts_with('>') || l.starts_with('#'))
+    text.contains(HIDDEN) || text.contains(['`', '*', '_', '~', '[']) || text.contains("http://") || text.contains("https://") || text.lines().any(|l| l.starts_with('>') || l.starts_with('#'))
 }
 
 /// A message without formatting, as one block all the same: StyledText, so it can be selected.
@@ -17,6 +17,20 @@ pub fn plain(text: &str) -> TextBlock {
 /// A code block, as typed.
 fn code(text: &str, lang: &str) -> TextBlock {
     TextBlock { kind: "code".into(), lang: lang.into(), ..plain(text) }
+}
+
+/// Where a hidden stretch's blocks link to: a click shows what is under them.
+pub const HIDDEN: &str = "zeux:hidden";
+
+/// A message's blocks, with what is between `||` blacked out until it's `shown`.
+pub fn blocks_of(text: &str, shown: bool) -> Vec<TextBlock> {
+    use zeux_core::spoiler;
+    if spoiler::find(text).is_empty() {
+        return blocks(text);
+    }
+    let text = spoiler::replace(text, |l| if shown { l.to_string() } else { format!("[{}]({HIDDEN})", spoiler::blocks(l)) });
+    let b = blocks(&text);
+    if b.is_empty() { vec![plain(&text)] } else { b }
 }
 
 pub fn blocks(text: &str) -> Vec<TextBlock> {
@@ -99,6 +113,10 @@ pub fn styled(text: &str) -> StyledText {
             s.push_str(&escape_line(body));
         }
     }
+    // hidden text in a grey that reads on dark and light, not in the links' colour
+    if s.contains(HIDDEN) {
+        s = s.replace("[█", "<font color='#82828c'>[█").replace(&format!("]({HIDDEN})"), &format!("]({HIDDEN})</font>"));
+    }
     StyledText::from_markdown(&s).unwrap_or_else(|_| StyledText::from_plain_text(text))
 }
 
@@ -168,6 +186,14 @@ mod tests {
     #[test]
     fn plain_stays_plain() {
         assert!(blocks("hello there").is_empty());
+    }
+
+    #[test]
+    fn hidden_until_shown() {
+        let raw = |t: &str, shown| blocks_of(t, shown).into_iter().map(|b| b.raw.to_string()).collect::<Vec<_>>();
+        assert_eq!(raw("so ||he dies|| ok", false), ["so ██ ████ ok"]);
+        assert_eq!(raw("so ||he dies|| ok", true), ["so he dies ok"]);
+        assert!(blocks_of("nothing hidden", false).is_empty());
     }
 
     #[test]

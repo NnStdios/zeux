@@ -175,7 +175,14 @@ component MessageText inherits StyledText {
     changed vis => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } else { root.clear-selection(); } }
     changed vis-start => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
     changed vis-end => { if (root.vis) { root.set-selection-offsets(AppState.vis-start, AppState.vis-end); } }
-    link-clicked(url) => { AppState.open-link(url); }
+    link-clicked(url) => {
+        // (hidden text, blacked out: src/rich.rs HIDDEN)
+        if (url == "zeux:hidden") {
+            AppState.message-action(root.of, "uncover");
+        } else {
+            AppState.open-link(url);
+        }
+    }
     // a block (Ctrl+V): copies of the text, unseen but for one selection each, over it
     for sp in (root.vis ? AppState.vis-spans : []): StyledText {
         x: 0;

@@ -115,7 +115,7 @@ pub fn msg(author: &str, time: &str, text: &str) -> Message {
 
 /// As the real chats draw a message's text (src/backend.rs): formatted, or plain, selectable.
 pub fn text_blocks(text: &str) -> Vec<crate::TextBlock> {
-    let mut b = crate::rich::blocks(text);
+    let mut b = crate::rich::blocks_of(text, false);
     if b.is_empty() && !text.is_empty() {
         b.push(crate::rich::plain(text));
     }
