@@ -1938,6 +1938,12 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     crate::features::refresh_home(app, ui);
                 }
             }
+            Event::Dated { account, room, event } => {
+                // (still the chat it was asked in)
+                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                    jump_to(app, ui, &event);
+                }
+            }
             Event::Common { account, user, rooms } => common_came(app, ui, &account, &user, &rooms),
             Event::Threads { account, room, messages, loading } => {
                 if room_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
@@ -3491,7 +3497,12 @@ pub fn takes_polls(app: &App) -> bool {
 
 /// What follows "/poll" in a message (None: it isn't one).
 pub fn poll_command(text: &str) -> Option<&str> {
-    let rest = text.strip_prefix("/poll")?;
+    command_rest(text, "/poll")
+}
+
+/// What follows a command in a message.
+pub fn command_rest<'a>(text: &'a str, command: &str) -> Option<&'a str> {
+    let rest = text.strip_prefix(command)?;
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
@@ -5543,12 +5554,49 @@ pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
         }
     }
     // (just opened, it goes to its newest messages: only the way below holds against that)
-    if let Some(i) = app.messages.iter().position(|m| m.id == p.id).filter(|_| !opened) {
-        s.set_jump_msg(i as i32);
-        s.set_jump_tick(s.get_jump_tick() + 1);
+    if opened {
+        jump_far(app, ui, &p.id);
+    } else {
+        jump_to(app, ui, &p.id);
+    }
+}
+
+/// The open chat can go to a day (a Matrix room, not a thread).
+pub fn has_days(app: &App) -> bool {
+    chat_protocol(app) == "matrix" && open_key(app).is_some_and(|k| core::split_thread(&k.1).1.is_none())
+}
+
+/// A day's line in the chat clicked: which day to go to.
+pub fn ask_day(app: &App, ui: &AppWindow) {
+    if !has_days(app) {
         return;
     }
-    with_net(|n| n.jump = Some((p.id.to_string(), 0)));
+    let a = crate::features::Ask { title: "Go to a day", body: "The chat's first message from that day on.", placeholder: "5.2.2024, 5.2., 2024-02, yesterday", action: "Go", ..Default::default() };
+    crate::features::ask(ui, a, |app, ui, day| go_to_day(app, ui, day));
+}
+
+pub fn go_to_day(app: &App, ui: &AppWindow, day: &str) {
+    let Some(ts_ms) = core::search::day_typed(day) else { return toast(ui, "That isn't a day: 5.2.2024, 2024-02 or yesterday, for example") };
+    if let Some((account, room)) = open_key(app) {
+        account_cmd(&account, AccountCommand::AtDate { room, ts_ms });
+    }
+}
+
+/// The open chat goes to one of its messages, however old.
+fn jump_to(app: &mut App, ui: &AppWindow, id: &str) {
+    let s = st(ui);
+    match app.messages.iter().position(|m| m.id.as_str() == id) {
+        Some(i) => {
+            s.set_jump_msg(i as i32);
+            s.set_jump_tick(s.get_jump_tick() + 1);
+        }
+        None => jump_far(app, ui, id),
+    }
+}
+
+fn jump_far(app: &mut App, ui: &AppWindow, id: &str) {
+    let s = st(ui);
+    with_net(|n| n.jump = Some((id.to_string(), 0)));
     // Matrix: straight to it, however old it is, the messages around it in the chat's place
     if let Some((account, room)) = open_key(app).filter(|k| chat_protocol(app) == "matrix" && core::split_thread(&k.1).1.is_none()) {
         with_net(|n| {
@@ -5557,7 +5605,7 @@ pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
         });
         s.set_viewing_old(true);
         s.set_history_start(false);
-        account_cmd(&account, AccountCommand::OpenAt { room, event: p.id.to_string() });
+        account_cmd(&account, AccountCommand::OpenAt { room, event: id.to_string() });
         return;
     }
     jump_on(app, ui);

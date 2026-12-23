@@ -2529,6 +2529,14 @@ fn wire_callbacks(win: &AppWindow) {
         if text.is_empty() && !with_app(|app, _| backend::has_pending(app)) {
             return;
         }
+        // "/date 5.2.2024": the chat goes to that day
+        if let Some(day) = backend::command_rest(&text, "/date").filter(|_| with_app(|app, _| backend::has_days(app))) {
+            with_app(|app, ui| {
+                st(ui).set_draft("".into());
+                if day.is_empty() { backend::ask_day(app, ui) } else { backend::go_to_day(app, ui, day) }
+            });
+            return;
+        }
         // "/poll Where? | Home | Kafana": the poll dialog, filled in with that
         if let Some(rest) = backend::poll_command(&text).filter(|_| with_app(|app, _| backend::takes_polls(app))) {
             with_app(|app, ui| {
@@ -2665,6 +2673,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_back_to_latest(|| with_app(backend::back_to_latest));
     s.on_load_common(|| with_app(|app, ui| backend::load_common(app, ui)));
     s.on_open_common(|i| with_app(|app, ui| backend::open_common(app, ui, i.max(0) as usize)));
+    s.on_ask_day(|| with_app(|app, ui| backend::ask_day(app, ui)));
     s.on_poll_vote(|mi, ai| with_app(|app, ui| backend::poll_vote(app, ui, mi.max(0) as usize, ai.max(0) as usize)));
     s.on_open_new_poll(|| with_app(|app, ui| backend::open_new_poll(app, ui, "")));
     s.on_poll_answer(|i, text| backend::poll_answer(&ui(), i.max(0) as usize, text));

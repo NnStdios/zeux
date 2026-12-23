@@ -387,12 +387,23 @@ component MessageRow inherits Rectangle {
                 background: Theme.divider;
             }
         }
-        Text {
-            text: m.day-divider;
-            color: Theme.text-faint;
-            font-size: Theme.fs-xs;
-            font-weight: 650;
-            vertical-alignment: center;
+        dta := TouchArea {
+            horizontal-stretch: 0;
+            enabled: AppState.server-protocol == "matrix";
+            mouse-cursor: self.enabled ? pointer : default;
+            accessible-role: button;
+            accessible-label: m.day-divider + ": go to another day";
+            accessible-action-default => { self.clicked(); }
+            clicked => { AppState.ask-day(); }
+            HorizontalLayout {
+                Text {
+                    text: m.day-divider;
+                    color: dta.has-hover && dta.enabled ? Theme.text : Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                }
+            }
         }
         Rectangle {
             horizontal-stretch: 1;

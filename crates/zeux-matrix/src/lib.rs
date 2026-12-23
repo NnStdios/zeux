@@ -769,6 +769,17 @@ impl Account {
         match cmd {
             AccountCommand::Open { room } => self.open_room(&room, None).await,
             AccountCommand::OpenAt { room, event } => self.open_room(&room, Some(&event)).await,
+            AccountCommand::AtDate { room, ts_ms } => {
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let (ev, account) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    ev.send(match first_message_from(&r, ts_ms).await {
+                        Ok(Some(event)) => Event::Dated { account, room, event },
+                        Ok(None) => Event::Notice { account, text: "No messages here from that day on".into() },
+                        Err(e) => Event::Notice { account, text: format!("Can't go to that day: {}", short_err(&e)) },
+                    });
+                });
+            }
             AccountCommand::Close => {
                 if let Some(o) = self.open.as_mut() {
                     o.seen = false;
@@ -2076,6 +2087,38 @@ async fn build_timeline_at(r: &Room, event: &str) -> Result<Timeline, String> {
     let target = OwnedEventId::try_from(event).map_err(|e| e.to_string())?;
     let thread_mode = TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true };
     r.timeline_builder().with_focus(TimelineFocus::Event { target, num_context_events: 50, thread_mode }).build().await.map_err(|e| e.to_string())
+}
+
+/// The room's first message at or after a time (None: nothing was said since). The server gives
+/// the first event of any kind; the message after it is looked for from there.
+async fn first_message_from(r: &Room, ts_ms: u64) -> Result<Option<String>, String> {
+    use matrix_sdk::ruma::api::{Direction, client::room::get_event_by_timestamp::v1::Request, error::ErrorKind};
+    use matrix_sdk::ruma::{MilliSecondsSinceUnixEpoch, UInt};
+    let said = |e: &matrix_sdk::deserialized_responses::TimelineEvent| {
+        let thread = e.raw().get_field::<serde_json::Value>("content").ok().flatten().is_some_and(|c| c.pointer("/m.relates_to/rel_type").and_then(|v| v.as_str()) == Some("m.thread"));
+        counts_as_message(e) && !thread
+    };
+    let mut ts = ts_ms;
+    // (a stretch of joins or reactions longer than this is rare)
+    for _ in 0..5 {
+        let at = MilliSecondsSinceUnixEpoch(UInt::try_from(ts).map_err(|e| e.to_string())?);
+        let id = match r.client().send(Request::new(r.room_id().to_owned(), at, Direction::Forward)).await {
+            Ok(a) => a.event_id,
+            Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::NotFound)) => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        let around = r.event_with_context(&id, true, UInt::from(60u32), None).await.map_err(|e| e.to_string())?;
+        let after: Vec<_> = around.event.iter().chain(&around.events_after).collect();
+        if let Some(e) = after.iter().find(|e| said(e)) {
+            return Ok(e.event_id().map(|i| i.to_string()));
+        }
+        let last = after.iter().filter_map(|e| e.raw().get_field::<u64>("origin_server_ts").ok().flatten()).max().unwrap_or(0);
+        if last < ts || around.next_batch_token.is_none() {
+            return Ok(None);
+        }
+        ts = last + 1;
+    }
+    Ok(None)
 }
 
 /// A thread in the room's list: its first message, with the count and the latest reply.

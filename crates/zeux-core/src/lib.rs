@@ -686,6 +686,8 @@ pub enum Event {
     /// A room's pinned messages, the latest first (`AccountCommand::Pins`); sent again as more
     /// of them load (`loading`: some are still on the way).
     Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
+    /// The first message of a room from a time on (`AccountCommand::AtDate`).
+    Dated { account: String, room: String, event: String },
     /// The rooms you share with someone (`AccountCommand::Common`).
     Common { account: String, user: String, rooms: Vec<String> },
     /// A room's threads, each as its first message, the latest active first
@@ -938,6 +940,8 @@ pub enum AccountCommand {
     /// Matrix: show the open room around this message, however old (`Event::Timeline`, as an
     /// open room's always are). `Open` goes back to its latest ones.
     OpenAt { room: String, event: String },
+    /// Matrix: which message the room has first at or after this time (`Event::Dated`).
+    AtDate { room: String, ts_ms: u64 },
     /// The room shown that way: a few newer messages.
     LoadNewer { room: String },
     /// Matrix: search a room's whole history (`Event::Found` with this `id`; it replaces the

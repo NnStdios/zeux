@@ -1426,6 +1426,8 @@ export global AppState {
     callback back-to-latest();
     // a poll's `answer`-th answer picked, or let go; the poll ended
     callback poll-vote(int, int);
+    // a day's line clicked: ask for a day to go to
+    callback ask-day();
     callback poll-end(int);
     callback load-newer();
     // go to pinned message `i` in the chat; unpin it

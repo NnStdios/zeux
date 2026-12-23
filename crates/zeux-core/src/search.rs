@@ -191,6 +191,11 @@ fn date(v: &str, today: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
     }
 }
 
+/// When the day, month or year someone typed starts ("5.2.2024", "2024-02", "yesterday").
+pub fn day_typed(v: &str) -> Option<u64> {
+    date(v.trim(), Local::now().date_naive()).map(|(from, _)| start(from))
+}
+
 /// When a day starts here.
 fn start(d: NaiveDate) -> u64 {
     // (a day whose midnight a clock change skips starts an hour later)
@@ -224,6 +229,14 @@ mod tests {
         for bad in ["before:soon", "has:cheese", "from:", "in:", "on:31.2.2024", "before:2024-13"] {
             assert!(Search::parse_on(bad, day(2026, 12, 21)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_day_typed() {
+        assert_eq!(day_typed(" 5.2.2024 "), Some(start(day(2024, 2, 5))));
+        assert_eq!(day_typed("2024-02"), Some(start(day(2024, 2, 1))));
+        assert_eq!(day_typed("soon"), None);
+        assert_eq!(day_typed(""), None);
     }
 
     #[test]
