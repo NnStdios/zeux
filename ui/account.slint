@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Account } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, Button, SearchField } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, Button, SearchField, SoftScroll } from "components.slint";
 
 // A one-line text field; `secret` hides what is typed.
 export component SecretField inherits Rectangle {
@@ -568,6 +568,112 @@ export component PromptDialog inherits Glass {
                 text: AppState.prompt-action;
                 kind: AppState.prompt-danger ? "danger" : "primary";
                 clicked => { AppState.prompt-done(AppState.prompt-text); }
+            }
+        }
+    }
+}
+
+// A small text file to edit (Zeux's mpv.conf). Esc or a click beside it closes it only when
+// nothing would be lost; else it says so by its buttons.
+export component TextEditDialog inherits Glass {
+    transform-scale: root.pop;
+    popup: true;
+    hole-key: "text-edit";
+    covers-app: true;
+    function save() { AppState.text-edit-save(box.text); }
+    init => {
+        box.text = AppState.text-edit-text;
+        AppState.text-edit-changed = false;
+        AppState.text-edit-nudge = 0;
+        box.focus();
+    }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        HorizontalLayout {
+            Text {
+                text: AppState.text-edit-title;
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 750;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.leave-text-edit(); }
+            }
+        }
+        Text {
+            text: AppState.text-edit-note;
+            color: Theme.text-muted;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.r-md;
+            background: Theme.hover;
+            border-width: 1px;
+            border-color: box.has-focus ? Theme.accent.with-alpha(0.5) : Theme.glass-border;
+            clip: true;
+            view := SoftScroll {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                content-height: max(self.height, box.preferred-height + 20px);
+                box := TextInput {
+                    x: 12px;
+                    y: 10px;
+                    width: parent.width - 24px;
+                    height: max(view.height - 20px, self.preferred-height);
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    font-family: Theme.mono-family;
+                    single-line: false;
+                    wrap: word-wrap;
+                    text-cursor-width: 2px;
+                    selection-background-color: Theme.selection(Theme.accent);
+                    selection-foreground-color: Theme.selection-text;
+                    edited => { AppState.text-edit-changed = self.text != AppState.text-edit-text; }
+                    // the caret's line stays in view
+                    cursor-position-changed(pos) => {
+                        let line = self.font-size * 1.4;
+                        if (pos.y + self.y + view.content-y < 0px) {
+                            view.content-y = min(0px, -pos.y);
+                        } else if (pos.y + self.y + line + 10px + view.content-y > view.height) {
+                            view.content-y = view.height - pos.y - self.y - line - 10px;
+                        }
+                    }
+                    key-pressed(e) => {
+                        if (e.modifiers.control && (e.text == "s" || e.text == Key.Return)) {
+                            root.save();
+                            return accept;
+                        }
+                        return reject;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: AppState.text-edit-nudge > 0 && AppState.text-edit-changed ? "Not saved yet." : "";
+                color: Theme.warning;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: AppState.text-edit-changed ? "Discard" : "Close";
+                kind: "ghost";
+                clicked => { AppState.show-text-edit = false; }
+            }
+            Button {
+                text: "Save";
+                enabled: AppState.text-edit-changed;
+                clicked => { root.save(); }
             }
         }
     }

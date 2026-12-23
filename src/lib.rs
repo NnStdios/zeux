@@ -3010,6 +3010,9 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_player_resized(|w, h| player::set_area(w, h));
     s.on_player_in_view(player::in_view);
     s.on_pick_mpv_config(|| player::pick_config_dir(&ui()));
+    s.on_edit_mpv_file(|name| player::edit_config(&ui(), &name));
+    s.on_import_mpv_config(|| player::import_config(&ui()));
+    s.on_text_edit_save(|text| player::save_config(&ui(), &text));
     s.on_copy_link(|i| with_app(|app, ui| backend::copy_link(app, ui, i.max(0) as usize)));
     s.on_login_server_of(|u| backend::server_of_user(&u).into());
     s.on_login_preview(|u, hs| backend::login_preview(&u, &hs).into());

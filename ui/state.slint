@@ -1337,7 +1337,7 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll;
+        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll || show-text-edit;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
     in-out property <bool> show-room;
@@ -1603,6 +1603,23 @@ export global AppState {
     in-out property <string> mpv-config-dir;
     // Settings → Media's "Pick a folder…" for the mpv config
     callback pick-mpv-config();
+    // Zeux's own mpv.conf / input.conf (used while the user's config isn't): opened in the text
+    // dialog; or taken over from the user's config
+    callback edit-mpv-file(string);
+    callback import-mpv-config();
+    // a small file to edit: its name, what it's for, its text; `edited`: not saved yet
+    in-out property <bool> show-text-edit;
+    in-out property <string> text-edit-title;
+    in-out property <string> text-edit-note;
+    in-out property <string> text-edit-text;
+    in-out property <bool> text-edit-changed;
+    // counts the tries to leave it unsaved: the dialog says so
+    in-out property <int> text-edit-nudge;
+    callback text-edit-save(string);
+    // Esc, or a click beside it
+    public function leave-text-edit() {
+        if (root.text-edit-changed) { root.text-edit-nudge += 1; } else { root.show-text-edit = false; }
+    }
     // videos play in the chat, in the attachment's own place (else in a box over the app)
     in-out property <bool> player-in-chat: true;
     // how far the chat on screen is scrolled up from its bottom (px, kept up to date by the

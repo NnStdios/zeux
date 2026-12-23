@@ -814,6 +814,96 @@ pub fn list_config_dirs(ui: &AppWindow) {
     st.set_tachytome_version(tachytome::VERSION.into());
 }
 
+thread_local! {
+    /// The file open in the text dialog.
+    static EDITED: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
+/// Zeux's own `mpv.conf` or `input.conf`, open to edit.
+pub fn edit_config(ui: &AppWindow, name: &str) {
+    let Some(p) = builtin_dir().map(|d| d.join(name)).filter(|_| matches!(name, "mpv.conf" | "input.conf")) else { return };
+    let text = match std::fs::read_to_string(&p) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return crate::features::toast(ui, &format!("{name} can't be read: {e}")),
+    };
+    let st = ui.global::<AppState>();
+    st.set_text_edit_title(name.into());
+    st.set_text_edit_note(
+        match name {
+            "mpv.conf" => "One option a line, as in mpv's manual: volume=70, sub-font-size=40, ytdl-format=… What Zeux needs to show the picture itself (vo, idle, keep-open) stays as it is.",
+            _ => "One key a line, and what it does: WHEEL_UP add volume 5, or l seek 10. The rest of mpv's keys stay.",
+        }
+        .into(),
+    );
+    // (a text field knows only \n)
+    st.set_text_edit_text(text.replace("\r\n", "\n").into());
+    EDITED.with(|e| *e.borrow_mut() = Some(p));
+    st.set_show_text_edit(true);
+}
+
+pub fn save_config(ui: &AppWindow, text: &str) {
+    let Some(p) = EDITED.with(|e| e.borrow().clone()) else { return };
+    match write_config(&p, text) {
+        Ok(()) => {
+            ui.global::<AppState>().set_show_text_edit(false);
+            crate::features::toast(ui, "Saved: from the next video on");
+        }
+        Err(e) => crate::features::toast(ui, &format!("Couldn't save it: {e}")),
+    }
+}
+
+/// Whole or not at all; emptied, the file goes.
+fn write_config(p: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if text.trim().is_empty() {
+        return match std::fs::remove_file(p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let tmp = p.with_extension("conf.tmp");
+    std::fs::write(&tmp, if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") })?;
+    std::fs::rename(&tmp, p)
+}
+
+/// The two files of the user's mpv config, copied in place of Zeux's own (asked first when there
+/// are some).
+pub fn import_config(ui: &AppWindow) {
+    let picked = ui.global::<AppState>().get_mpv_config_dir().to_string();
+    let from = Some(PathBuf::from(&picked)).filter(|p| !picked.is_empty() && p.is_dir()).or_else(|| config_dirs().into_iter().map(|d| d.1).find(|d| has_files(d)));
+    let (Some(from), Some(to)) = (from.filter(|d| has_files(d)), builtin_dir()) else {
+        return crate::features::toast(ui, "No mpv.conf or input.conf of yours found");
+    };
+    let copy = {
+        let (from, to) = (from.clone(), to.clone());
+        move |ui: &AppWindow| match copy_config(&from, &to) {
+            Ok(names) => crate::features::toast(ui, &format!("Copied {} from {}", names.join(" and "), from.display())),
+            Err(e) => crate::features::toast(ui, &format!("Couldn't copy it: {e}")),
+        }
+    };
+    if !has_files(&to) {
+        return copy(ui);
+    }
+    let body = format!("From {}. What Zeux's own mpv.conf and input.conf have now is lost where yours has the same file.", from.display());
+    let a = crate::features::Ask { title: "Replace Zeux's own mpv config?", body: &body, action: "Replace", confirm: true, ..Default::default() };
+    crate::features::ask(ui, a, move |_, ui, _| copy(ui));
+}
+
+const CONFIG_FILES: [&str; 2] = ["mpv.conf", "input.conf"];
+
+fn has_files(d: &std::path::Path) -> bool {
+    CONFIG_FILES.iter().any(|f| d.join(f).is_file())
+}
+
+fn copy_config(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<Vec<&'static str>> {
+    let mut done = Vec::new();
+    for f in CONFIG_FILES.into_iter().filter(|f| from.join(f).is_file()) {
+        write_config(&to.join(f), &String::from_utf8_lossy(&std::fs::read(from.join(f))?))?;
+        done.push(f);
+    }
+    Ok(done)
+}
+
 /// Settings' "Pick a folder…": any folder as the mpv config (it becomes the one in use).
 pub fn pick_config_dir(ui: &AppWindow) {
     let st = ui.global::<AppState>();
@@ -1607,5 +1697,27 @@ mod tests {
         assert!(!is_media_link("https://www.youtube.com/"));
         assert!(!is_media_link("https://example.org/page.html"));
         assert!(!is_media_link("https://notyoutube.com/watch?v=abc"));
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    #[test]
+    fn own_config_is_written_and_imported() {
+        let d = std::env::temp_dir().join(format!("zeux-mpv-{}", std::process::id()));
+        let (from, to) = (d.join("theirs"), d.join("ours"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        assert!(!super::has_files(&from));
+        std::fs::write(from.join("mpv.conf"), "volume=70").unwrap();
+        std::fs::write(to.join("input.conf"), "l seek 10\n").unwrap();
+        assert_eq!(super::copy_config(&from, &to).unwrap(), ["mpv.conf"]);
+        assert_eq!(std::fs::read_to_string(to.join("mpv.conf")).unwrap(), "volume=70\n");
+        // (theirs has none: ours stays)
+        assert_eq!(std::fs::read_to_string(to.join("input.conf")).unwrap(), "l seek 10\n");
+        super::write_config(&to.join("mpv.conf"), " \n").unwrap();
+        super::write_config(&to.join("mpv.conf"), "").unwrap();
+        assert!(!to.join("mpv.conf").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

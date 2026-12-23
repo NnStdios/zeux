@@ -889,6 +889,33 @@ component MediaPage inherits VerticalLayout {
                     }
                 }
             }
+            // Zeux's own, while the user's isn't used
+            if !AppState.mpv-config && AppState.has-libmpv: Divider { }
+            if !AppState.mpv-config && AppState.has-libmpv: SettingRow {
+                title: "Zeux's own mpv config";
+                desc: "Used while yours isn't: mpv's options (mpv.conf) and its keys (input.conf). Import copies those two from your mpv config; scripts stay there.";
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        text: "mpv.conf";
+                        kind: "secondary";
+                        height: 30px;
+                        clicked => { AppState.edit-mpv-file("mpv.conf"); }
+                    }
+                    Button {
+                        text: "input.conf";
+                        kind: "secondary";
+                        height: 30px;
+                        clicked => { AppState.edit-mpv-file("input.conf"); }
+                    }
+                    Button {
+                        text: "Import";
+                        kind: "ghost";
+                        height: 30px;
+                        clicked => { AppState.import-mpv-config(); }
+                    }
+                }
+            }
             Divider { }
             SettingRow {
                 title: "Tachytome";
