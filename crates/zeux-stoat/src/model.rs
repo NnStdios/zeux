@@ -276,6 +276,8 @@ pub struct Ours {
     pub path: String,
     /// A recording, kept until the server has it.
     pub recorded: Option<std::sync::Arc<Vec<u8>>>,
+    /// How much of its file has gone up.
+    pub up: zeux_plugin::upload::Progress,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

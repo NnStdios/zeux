@@ -58,6 +58,8 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, mpsc};
 
+pub mod upload;
+
 pub use zeux_core::*;
 
 use voice::{Audio, Back, Hear, Opening, Say, set_audio};

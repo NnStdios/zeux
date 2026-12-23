@@ -1155,7 +1155,7 @@ component MessageRow inherits Rectangle {
                                         overflow: elide;
                                     }
                                     if !fc.audio: Text {
-                                        text: m.pending && m.own ? "Uploading" + (m.uploaded > 0 ? " · " + round(m.uploaded * 100) + "%" : "…") + " of " + m.file-size
+                                        text: m.pending && m.own ? "Uploading" + (m.uploaded > 0 ? " · " + round(m.uploaded * 100) + "%" : "…") + (m.file-size == "" ? "" : " of " + m.file-size)
                                             : m.file-size + (m.zeux-cloud ? " · Zeux Cloud · no size limit" : "");
                                         color: Theme.text-faint;
                                         font-size: Theme.fs-xs;

@@ -803,8 +803,9 @@ impl World {
     pub fn sending(&mut self, channel: Id, content: String, reply: Option<Id>, path: String) -> Id {
         self.sent += 1;
         let id = Id(Id::at(time::now_ms()).0 | (self.sent & 0x3f_ffff));
+        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
         let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned());
-        let attachments = name.map(|filename| File { content_type: media::mime_of_name(&filename).into(), filename, ..Default::default() }).into_iter().collect();
+        let attachments = name.map(|filename| File { content_type: media::mime_of_name(&filename).into(), filename, size, ..Default::default() }).into_iter().collect();
         let author = self.users.get(&self.me).cloned().unwrap_or_default();
         let referenced_message = reply.and_then(|r| self.find(channel, r)).cloned().map(|m| Box::new(Message { referenced_message: None, ..m }));
         let m = Message { id, channel_id: channel, author, content, attachments, referenced_message, message_reference: reply.map(|message_id| Reference { message_id, kind: 0 }), ours: Some(Ours { path, ..Default::default() }), ..Default::default() };
@@ -819,6 +820,13 @@ impl World {
                 o.failed = Some(why.into());
             }
         });
+    }
+
+    /// How far its file has gone up is told there.
+    pub fn going_up(&mut self, channel: Id, id: Id) -> upload::Progress {
+        let up = upload::Progress::default();
+        self.change(channel, id, |m| m.ours.iter_mut().for_each(|o| o.up = up.clone()));
+        up
     }
 
     pub fn recorded(&mut self, channel: Id, id: Id, sound: std::sync::Arc<(Vec<u8>, u64, Vec<f32>)>) {
@@ -1171,6 +1179,8 @@ impl World {
     pub fn tick(&mut self) {
         let late: Vec<(Id, Id)> = self.typing.iter().filter(|t| t.2.elapsed() > TYPES).map(|t| (t.0, t.1)).collect();
         late.into_iter().for_each(|(c, u)| self.stopped_typing(c, u));
+        let open = self.viewing.and_then(|v| self.timelines.get(&v));
+        self.timeline |= open.is_some_and(|t| t.msgs.iter().filter_map(|m| m.ours.as_ref()).any(|o| o.failed.is_none() && o.up.done() > 0.0));
     }
 
     // -------------------------------------------------------------- a message
@@ -1273,6 +1283,7 @@ impl World {
         }
         if let Some(o) = &m.ours {
             i.pending = o.failed.is_none();
+            i.uploaded = o.up.done();
             i.failed = o.failed.is_some();
             i.send_error = o.failed.clone().unwrap_or_default();
         }

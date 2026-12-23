@@ -11075,6 +11075,8 @@ dependencies = [
 name = "zeux-plugin"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "http-body",
  "tokio",
  "zeux-core",
  "zeux-voice",

@@ -9,6 +9,7 @@ use reqwest::{Client, Method, Response, Url, redirect};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
+use zeux_plugin::upload::{Counted, Progress};
 use zeux_plugin::*;
 
 use crate::model::{File, clean, list, text};
@@ -335,10 +336,10 @@ impl Api {
     }
 
     /// Posts a message with a file. `about`: more to say of the file (a voice message's length).
-    pub async fn post_file(&self, channel: &str, mut body: Value, name: &str, mime: &str, from: Bytes, about: Value) -> Result<Value, Fail> {
+    pub async fn post_file(&self, channel: &str, mut body: Value, name: &str, mime: &str, from: Bytes, about: Value, up: &Progress) -> Result<Value, Fail> {
         let path = format!("/channels/{channel}/messages");
         if self.ahead {
-            match self.up_ahead(channel, name, mime, &from).await {
+            match self.up_ahead(channel, name, mime, &from, up).await {
                 Ok(mut file) => {
                     merge(&mut file, about);
                     body["attachments"] = json!([file]);
@@ -358,32 +359,33 @@ impl Api {
     }
 
     /// Puts a file where the server says: how the message names it then.
-    async fn up_ahead(&self, channel: &str, name: &str, mime: &str, from: &Bytes) -> Result<Value, Fail> {
+    async fn up_ahead(&self, channel: &str, name: &str, mime: &str, from: &Bytes, up: &Progress) -> Result<Value, Fail> {
         let size = from.len().await?;
         let ask = json!({"attachments": [{"id": 0, "filename": name, "file_size": size, "content_type": mime}]});
         let v = self.call(Method::POST, &format!("/channels/{channel}/attachments"), Some(ask)).await?;
         let plan = v.pointer("/attachments/0").cloned().unwrap_or_default();
         let kind = Some(text(&plan, "content_type")).filter(|k| !k.is_empty()).unwrap_or(mime).to_string();
         let key = text(&plan, "upload_filename");
+        up.start(size);
         if text(&plan, "upload_mode") == "multipart" {
             let step = plan.get("part_size").and_then(Value::as_u64).filter(|s| *s > 0).ok_or_else(|| Fail::new("the server didn't say how to send the file"))?;
             let mut parts: Vec<Value> = list(plan.get("parts"));
             parts.sort_by_key(|p| p.get("part_number").and_then(Value::as_u64));
             for (i, p) in parts.iter().enumerate() {
-                self.put(text(p, "upload_url"), "", from.part(i as u64 * step, step).await?).await?;
+                self.put(text(p, "upload_url"), "", up.body(from.part(i as u64 * step, step).await?)).await?;
             }
             let done = json!({"uploads": [{"upload_filename": key, "upload_id": text(&plan, "upload_id")}]});
             self.call(Method::POST, &format!("/channels/{channel}/attachments/complete"), Some(done)).await?;
         } else {
-            self.put(text(&plan, "upload_url"), &kind, from.all().await?).await?;
+            self.put(text(&plan, "upload_url"), &kind, up.body(from.all().await?)).await?;
         }
         Ok(json!({"id": 0, "filename": name, "upload_filename": key, "file_size": size, "content_type": kind}))
     }
 
     /// (the address is the key to it: no token goes there)
-    async fn put(&self, url: &str, kind: &str, bytes: Vec<u8>) -> Result<(), Fail> {
+    async fn put(&self, url: &str, kind: &str, bytes: Counted) -> Result<(), Fail> {
         safe(url, "https", "http").ok_or_else(|| Fail::new("the server didn't say where to send the file"))?;
-        let mut r = self.http.put(url).timeout(Duration::from_secs(900)).body(bytes);
+        let mut r = self.http.put(url).timeout(Duration::from_secs(900)).body(reqwest::Body::wrap(bytes));
         if !kind.is_empty() {
             r = r.header("content-type", kind);
         }

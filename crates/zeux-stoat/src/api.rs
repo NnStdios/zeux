@@ -9,6 +9,7 @@ use reqwest::{Client, Method, Response, Url, redirect};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
+use zeux_plugin::upload::Progress;
 use zeux_plugin::*;
 
 use crate::model::{clean, text};
@@ -313,12 +314,13 @@ impl Api {
     }
 
     /// Puts a file on the file server: its id there.
-    pub async fn upload(&self, tag: &str, name: &str, mime: &str, bytes: &[u8]) -> Result<String, Fail> {
+    pub async fn upload(&self, tag: &str, name: &str, mime: &str, bytes: &[u8], up: &Progress) -> Result<String, Fail> {
         if self.files.is_empty() {
             return Err(Fail::new("this server takes no files"));
         }
         let (kind, body) = form(name, mime, bytes);
-        let r = self.http.post(format!("{}/{tag}", self.files)).header("x-session-token", &self.token.0).header("content-type", kind).timeout(Duration::from_secs(900)).body(body).send().await.map_err(|e| Fail::new(short(&e)))?;
+        up.start(body.len() as u64);
+        let r = self.http.post(format!("{}/{tag}", self.files)).header("x-session-token", &self.token.0).header("content-type", kind).timeout(Duration::from_secs(900)).body(reqwest::Body::wrap(up.body(body))).send().await.map_err(|e| Fail::new(short(&e)))?;
         let status = r.status().as_u16();
         let v: Value = serde_json::from_slice(&whole(r, 1 << 20).await?).unwrap_or_default();
         match text(&v, "id") {

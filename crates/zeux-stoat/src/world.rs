@@ -688,8 +688,9 @@ impl World {
     /// One of ours on its way: its id until the server gives it one.
     pub fn sending(&mut self, channel: &str, content: String, replies: Vec<String>, path: String) -> String {
         let id = ulid(time::now_ms());
+        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
         let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned());
-        let attachments = name.map(|filename| File { content_type: media::mime_of_name(&filename).into(), filename, ..Default::default() }).into_iter().collect();
+        let attachments = name.map(|filename| File { content_type: media::mime_of_name(&filename).into(), filename, size, ..Default::default() }).into_iter().collect();
         let m = Message { id: id.clone(), channel: channel.into(), author: self.me.clone(), content, replies, attachments, ours: Some(Ours { path, ..Default::default() }), ..Default::default() };
         self.timelines.entry(channel.into()).or_insert_with(|| Timeline { stale: true, ..Default::default() }).msgs.push(m);
         self.timeline |= self.viewed(channel);
@@ -702,6 +703,13 @@ impl World {
                 o.failed = Some(why.into());
             }
         });
+    }
+
+    /// How far its file has gone up is told there.
+    pub fn going_up(&mut self, channel: &str, id: &str) -> upload::Progress {
+        let up = upload::Progress::default();
+        self.change(channel, id, |m| m.ours.iter_mut().for_each(|o| o.up = up.clone()));
+        up
     }
 
     pub fn recorded(&mut self, channel: &str, id: &str, sound: std::sync::Arc<Vec<u8>>) {
@@ -1008,6 +1016,8 @@ impl World {
     pub fn tick(&mut self) {
         let late: Vec<(String, String)> = self.typing.iter().filter(|t| t.2.elapsed() > TYPES).map(|t| (t.0.clone(), t.1.clone())).collect();
         late.iter().for_each(|(c, u)| self.stopped_typing(c, u));
+        let open = self.viewing.as_ref().and_then(|v| self.timelines.get(v));
+        self.timeline |= open.is_some_and(|t| t.msgs.iter().filter_map(|m| m.ours.as_ref()).any(|o| o.failed.is_none() && o.up.done() > 0.0));
     }
 
     // -------------------------------------------------------------- a message
@@ -1080,6 +1090,7 @@ impl World {
         }
         if let Some(o) = &m.ours {
             i.pending = o.failed.is_none();
+            i.uploaded = o.up.done();
             i.failed = o.failed.is_some();
             i.send_error = o.failed.clone().unwrap_or_default();
         }

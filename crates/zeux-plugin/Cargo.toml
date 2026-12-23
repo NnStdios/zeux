@@ -8,6 +8,9 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 zeux-core = { path = "../zeux-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-std", "io-util"] }
+# a request's body that counts what went (both are reqwest's own)
+bytes = "1"
+http-body = "1"
 
 [dev-dependencies]
 # a call with tests/voice.rs

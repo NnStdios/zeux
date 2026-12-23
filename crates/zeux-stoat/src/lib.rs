@@ -611,17 +611,18 @@ impl Account {
         let id = self.w.sending(&room, String::new(), replies.clone(), path.clone());
         let Some(api) = &self.api else { return self.w.not_sent(&room, &id, "not connected") };
         let largest = api.largest;
+        let up = self.w.going_up(&room, &id);
         self.ask(|a| async move {
-            let up = async {
+            let sent = async {
                 let size = tokio::fs::metadata(&path).await.ok().filter(|m| m.is_file()).ok_or_else(|| Fail::new("the file can't be read"))?.len();
                 if largest > 0 && size > largest {
                     return Err(Fail::new(format!("the file is too large (the limit is {})", media::size_text(largest))));
                 }
                 let bytes = tokio::fs::read(&path).await.map_err(|e| Fail::new(format!("the file can't be read: {e}")))?;
                 let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-                a.upload("attachments", &name, media::mime_of_name(&name), &bytes).await
+                a.upload("attachments", &name, media::mime_of_name(&name), &bytes, &up).await
             };
-            Done::Uploaded { result: up.await, channel: room, id, replies }
+            Done::Uploaded { result: sent.await, channel: room, id, replies }
         });
     }
 
@@ -633,7 +634,8 @@ impl Account {
         if self.api.is_none() {
             return self.w.not_sent(&room, &id, "not connected");
         }
-        self.ask(|a| async move { Done::Uploaded { result: a.upload("attachments", NAME, "audio/ogg", &sound).await, channel: room, id, replies } });
+        let up = self.w.going_up(&room, &id);
+        self.ask(|a| async move { Done::Uploaded { result: a.upload("attachments", NAME, "audio/ogg", &sound, &up).await, channel: room, id, replies } });
     }
 
     fn command(&mut self, cmd: AccountCommand) {
@@ -831,7 +833,7 @@ impl Account {
                     let small = tokio::task::spawn_blocking(move || std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| media::profile_picture(&b, 512)));
                     let (bytes, mime) = small.await.map_err(|_| Fail::new("the picture can't be read"))?.map_err(Fail::new)?;
                     let name = format!("avatar.{}", mime.rsplit('/').next().unwrap_or("png"));
-                    let id = a.upload("avatars", &name, mime, &bytes).await?;
+                    let id = a.upload("avatars", &name, mime, &bytes, &upload::Progress::default()).await?;
                     a.call(Method::PATCH, &me(), Some(json!({"avatar": id}))).await
                 };
                 Done::Wrote { what: "change your picture", result: put.await }

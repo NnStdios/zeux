@@ -546,9 +546,10 @@ impl Account {
         if self.api.is_none() {
             return self.w.not_sent(room, id, "not connected");
         }
+        let up = self.w.going_up(room, id);
         let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
         let body = Self::body(id, "", reply);
-        self.ask(|a| async move { Done::Sent { result: a.post_file(&room.to_string(), body, &name, media::mime_of_name(&name), Bytes::Path(path), json!({})).await, channel: room, id } });
+        self.ask(|a| async move { Done::Sent { result: a.post_file(&room.to_string(), body, &name, media::mime_of_name(&name), Bytes::Path(path), json!({}), &up).await, channel: room, id } });
     }
 
     /// `sound`: the recording, how long it is and its shape.
@@ -561,10 +562,11 @@ impl Account {
         if self.api.is_none() {
             return self.w.not_sent(room, id, "not connected");
         }
+        let up = self.w.going_up(room, id);
         let mut body = Self::body(id, "", reply);
         body["flags"] = json!(VOICE_MESSAGE);
         let about = json!({"duration": duration_ms.div_ceil(1000).max(1), "waveform": pack_wave(waveform)});
-        self.ask(|a| async move { Done::Sent { result: a.post_file(&room.to_string(), body, NAME, "audio/ogg", Bytes::Memory(file), about).await, channel: room, id } });
+        self.ask(|a| async move { Done::Sent { result: a.post_file(&room.to_string(), body, NAME, "audio/ogg", Bytes::Memory(file), about, &up).await, channel: room, id } });
     }
 
     fn command(&mut self, cmd: AccountCommand) {
