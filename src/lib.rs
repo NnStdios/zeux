@@ -560,7 +560,16 @@ fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
         s.set_restore_id(s.get_chat_top_id());
         s.set_restore_off(s.get_chat_top_off());
     }
-    let id = s.get_restore_id();
+    let mut id = s.get_restore_id();
+    // the message it's held at is gone (deleted): the next one that is still there
+    if s.get_restore_from_bottom() > 0.0 && !id.is_empty() && !v.iter().any(|m| m.id == id) {
+        let next = app.messages.iter().skip_while(|m| m.id != id).find(|m| v.iter().any(|n| n.id == m.id));
+        if let Some(m) = next {
+            id = m.id;
+            s.set_restore_id(id.clone());
+            s.set_restore_off(0.0);
+        }
+    }
     s.set_restore_msg(v.iter().position(|m| !id.is_empty() && m.id == id).map_or(-1, |i| i as i32));
     app.fill_images(&mut v);
     backend::fill_pictures(&mut v);
@@ -1026,7 +1035,8 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     PLACES.with(|p| {
         let mut p = p.borrow_mut();
         if let Some(old) = app.chat_key.as_ref() {
-            if left.from_bottom >= KEEP_PLACE {
+            // (older messages a jump went to: the chat opens at its latest ones, where they aren't)
+            if left.from_bottom >= KEEP_PLACE && !s.get_viewing_old() {
                 p.insert(old.clone(), left);
             } else {
                 p.remove(old);
