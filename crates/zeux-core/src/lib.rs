@@ -756,6 +756,8 @@ pub struct VoiceStatus {
     pub ping_ms: u32,
     /// Why voice couldn't start or stopped ("" when fine).
     pub error: String,
+    /// The connection dropped: voice comes back with it, in the channel you were in.
+    pub waiting: bool,
 }
 
 /// How voice behaves; the same for every account.

@@ -5554,6 +5554,7 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     }
     let s = st(ui);
     s.set_in_voice(true);
+    s.set_voice_waiting(false);
     s.set_voice_channel(channel_name.into());
     s.set_voice_server(server_name);
     s.set_voice_protocol("mumble".into());
@@ -5680,6 +5681,7 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
         s.set_in_voice(false);
         return;
     }
+    s.set_voice_waiting(status.waiting);
     s.set_ping(status.ping_ms as i32);
 }
 

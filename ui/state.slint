@@ -862,6 +862,8 @@ export global AppState {
 
     // ---- voice ----
     in-out property <bool> in-voice;
+    // the call's server dropped, and voice comes back with it
+    in-out property <bool> voice-waiting;
     in-out property <string> voice-channel;
     in-out property <string> voice-server;
     // to the call: its channel (Mumble) or its server (the voice card's title in the sidebar)

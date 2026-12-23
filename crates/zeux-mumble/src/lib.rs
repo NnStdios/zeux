@@ -756,7 +756,13 @@ struct Want {
     mute: bool,
     deaf: bool,
     config: VoiceConfig,
+    /// The connection dropped with voice on: the channel to go back to, and since when.
+    back: Option<(u32, Instant)>,
 }
+
+/// How long a dropped connection's voice waits for it: after that you've left, and the others
+/// don't hear you out of nowhere.
+const VOICE_WAITS: Duration = Duration::from_secs(180);
 
 /// One connection's voice side.
 struct Rt {
@@ -819,7 +825,7 @@ impl Rt {
 
     /// Tells the UI when something it shows changed.
     fn report(&mut self, ctx: &Ctx, error: String) {
-        let s = VoiceStatus { on: self.engine.is_some(), udp: self.udp_good(), ping_ms: self.ping_ms, error };
+        let s = VoiceStatus { on: self.engine.is_some(), udp: self.udp_good(), ping_ms: self.ping_ms, error, waiting: false };
         if s != self.sent || !s.error.is_empty() {
             ctx.send(Event::Voice { account: ctx.id.clone(), status: s.clone() });
             self.sent = VoiceStatus { error: String::new(), ..s };
@@ -1274,7 +1280,7 @@ fn show_offline(ctx: &Ctx, acc: &AccRef, key: u32, offline: Option<(&str, bool)>
 fn start_server(ctx: &Ctx, acc: &AccRef, sessions: &mut HashMap<u32, mpsc::UnboundedSender<AccountCommand>>, key: u32, want: &Want) {
     let (tx, rx) = mpsc::unbounded_channel();
     sessions.insert(key, tx);
-    let want = Want { on: false, ..want.clone() };
+    let want = Want { on: false, back: None, ..want.clone() };
     tokio::spawn(server_loop(ctx.clone(), acc.clone(), key, rx, want));
 }
 
@@ -1306,9 +1312,17 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
         show_offline(&ctx, &acc, key, Some(("Connecting…", true)));
         let end = session(&ctx, &acc, &mut conn, &world, &mut rx, &mut ever_connected, &mut want).await;
         if want.on {
-            // voice ended with the connection: the UI leaves it
-            ctx.send(Event::Voice { account: ctx.id.clone(), status: VoiceStatus { error: "left the server".into(), ..Default::default() } });
-            want.on = false;
+            let (ch, since) = want.back.unwrap_or_else(|| (world.lock().unwrap().my_channel(), Instant::now()));
+            if matches!(end, End::Retry(_)) && ever_connected && since.elapsed() < VOICE_WAITS {
+                // it dropped: voice comes back with it
+                want.back = Some((ch, since));
+                ctx.send(Event::Voice { account: ctx.id.clone(), status: VoiceStatus { waiting: true, ..Default::default() } });
+            } else {
+                // voice ended with the connection: the UI leaves it
+                ctx.send(Event::Voice { account: ctx.id.clone(), status: VoiceStatus { error: "left the server".into(), ..Default::default() } });
+                want.on = false;
+                want.back = None;
+            }
         }
         match end {
             End::Stop => {
@@ -1352,6 +1366,8 @@ async fn server_loop(ctx: Ctx, acc: AccRef, key: u32, mut rx: mpsc::UnboundedRec
                             }
                             Some(AccountCommand::SelfState { mute, deaf }) => { want.mute = mute; want.deaf = deaf; }
                             Some(AccountCommand::VoiceConfig(c)) => want.config = c,
+                            // left while it was away
+                            Some(AccountCommand::Voice { on: false }) => { want.on = false; want.back = None; }
                             Some(AccountCommand::KeepChat { on, .. }) => keep_chat(&ctx, &world, key, on),
                             Some(AccountCommand::Send { .. } | AccountCommand::SendFile { .. }) => ctx.notice("Not sent: the server isn't connected"),
                             Some(_) => {}
@@ -1773,13 +1789,24 @@ async fn session(
                         }
                         synced = true;
                         *ever_connected = true;
+                        // back after a drop, to the channel you were talking in, unless it's
+                        // gone, or you've been away too long
+                        let from = w.my_channel();
+                        if let Some((ch, since)) = want.back.take().filter(|_| want.on) {
+                            if !w.channels.contains_key(&ch) || since.elapsed() >= VOICE_WAITS {
+                                want.on = false;
+                                rt.report(ctx, "you've left the channel while the server was away".into());
+                            } else if ch != from {
+                                out.extend(proto::frame(kind::USER_STATE, &proto::UserState { session: s.session, channel_id: Some(ch), ..Default::default() }));
+                                joining = true;
+                            }
+                        }
                         // text only until the user joins voice: tell the others we can't hear them
                         out.extend(self_state(s.session, want, false));
                         start_voice = want.on;
                         // a server puts you back in the channel you were last in: without voice
                         // that's a channel you never joined, so the connection waits in the
                         // root, as it does after leaving a call
-                        let from = w.my_channel();
                         if !want.on && from != 0 {
                             out.extend(proto::frame(kind::USER_STATE, &proto::UserState { session: s.session, channel_id: Some(0), ..Default::default() }));
                         }

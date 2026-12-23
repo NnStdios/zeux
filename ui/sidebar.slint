@@ -340,13 +340,13 @@ export component VoiceCard inherits Rectangle {
                     width: 15px;
                     height: 15px;
                     y: (parent.height - self.height) / 2;
-                    colorize: Theme.success;
+                    colorize: AppState.voice-waiting ? Theme.warning : Theme.success;
                 }
                 VerticalLayout {
                     spacing: 1px;
                     Text {
-                        text: AppState.streaming ? "Live · Voice connected" : "Voice connected";
-                        color: Theme.success;
+                        text: AppState.voice-waiting ? "Reconnecting…" : AppState.streaming ? "Live · Voice connected" : "Voice connected";
+                        color: AppState.voice-waiting ? Theme.warning : Theme.success;
                         font-size: Theme.fs-sm;
                         font-weight: 700;
                     }
