@@ -128,7 +128,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ptt: false, sensitivity: 0.42, noise_suppression: true, noise: Noise::Normal, auto_gain: false, bitrate: 48_000, input: None, output: None }
+        Settings { ptt: false, sensitivity: 0.42, noise_suppression: true, noise: Noise::Normal, auto_gain: true, bitrate: 48_000, input: None, output: None }
     }
 }
 

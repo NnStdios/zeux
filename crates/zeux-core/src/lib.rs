@@ -889,7 +889,7 @@ pub struct VoiceConfig {
 
 impl Default for VoiceConfig {
     fn default() -> Self {
-        VoiceConfig { ptt: false, sensitivity: 0.42, noise_suppression: true, noise: 0, auto_gain: false, input: String::new(), output: String::new() }
+        VoiceConfig { ptt: false, sensitivity: 0.42, noise_suppression: true, noise: 0, auto_gain: true, input: String::new(), output: String::new() }
     }
 }
 

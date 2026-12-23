@@ -380,7 +380,7 @@ impl Default for Prefs {
             voice_sensitivity: 0.42,
             voice_noise: true,
             voice_noise_kind: 0,
-            voice_gain: false,
+            voice_gain: true,
             voice_msg_kbps: zeux_voice::CLIP_BITRATE / 1000,
             overlay: false,
             overlay_corner: "top-left".into(),
@@ -565,7 +565,7 @@ impl Prefs {
                 put("voice_sensitivity", self.voice_sensitivity.to_string());
                 put("voice_noise", self.voice_noise.to_string());
                 put("voice_noise_kind", self.voice_noise_kind.to_string());
-                put("voice_gain", self.voice_gain.to_string());
+                put("voice_auto_gain", self.voice_gain.to_string());
                 put("voice_msg_kbps", self.voice_msg_kbps.to_string());
                 put("overlay", self.overlay.to_string());
                 put("overlay_corner", self.overlay_corner.clone());
@@ -887,7 +887,7 @@ impl Prefs {
                 // (before Dec 24, 2026 there were two)
                 "voice_noise_strong" => self.voice_noise_kind = b as i32,
                 "voice_noise_kind" => self.voice_noise_kind = v.parse().unwrap_or(0).clamp(0, 2),
-                "voice_gain" => self.voice_gain = b,
+                "voice_auto_gain" => self.voice_gain = b,
                 "voice_msg_kbps" => self.voice_msg_kbps = v.parse().unwrap_or(zeux_voice::CLIP_BITRATE / 1000).clamp(zeux_voice::LOWEST / 1000, zeux_voice::HIGHEST / 1000),
                 "overlay" => self.overlay = b,
                 "overlay_corner" if matches!(v.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") => self.overlay_corner = v.clone(),
