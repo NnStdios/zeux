@@ -1212,6 +1212,17 @@ pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
     u
 }
 
+/// The addresses the open profile's person has on Matrix, their linked accounts' too.
+pub(crate) fn matrix_ids(app: &App, ui: &AppWindow) -> Vec<String> {
+    let own = account_of(&st(ui).get_user());
+    let mut all = vec![own.clone()];
+    all.extend(crate::people::linked_with(&app.x.linked, &own).iter().cloned());
+    let mut ids: Vec<String> = all.into_iter().filter(|a| a.kind == "matrix").map(|a| a.id).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 fn account_of(u: &UserProfile) -> crate::people::Account {
     crate::people::Account { kind: u.protocol.to_string(), id: u.handle.to_string(), name: u.name.to_string() }
 }
@@ -1350,6 +1361,8 @@ pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu
     let s = st(ui);
     app.x.user = name.to_string();
     s.set_user(profile_for(app, ui, name));
+    s.set_user_common(model(vec![]));
+    s.set_user_common_ready(false);
     if menu {
         s.set_show_user(false);
         // the menu keeps itself off the pointer

@@ -1938,6 +1938,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     crate::features::refresh_home(app, ui);
                 }
             }
+            Event::Common { account, user, rooms } => common_came(app, ui, &account, &user, &rooms),
             Event::Threads { account, room, messages, loading } => {
                 if room_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
                     let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
@@ -3429,6 +3430,58 @@ pub fn poll_vote(app: &mut App, ui: &AppWindow, mi: usize, ai: usize) {
         let answers = p.answers.iter().filter(|a| a.mine).map(|a| a.id.clone()).collect();
         account_cmd(&account, AccountCommand::Vote { room, event, answers });
     }
+}
+
+/// The open profile's "In common": every Matrix account of this profile says which of its rooms
+/// they're in.
+pub fn load_common(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    s.set_user_common(model(vec![]));
+    s.set_user_common_ready(false);
+    if !is_real(app) {
+        return;
+    }
+    let accounts = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    for user in crate::features::matrix_ids(app, ui) {
+        for a in &accounts {
+            account_cmd(a, AccountCommand::Common { user: user.clone() });
+        }
+    }
+}
+
+fn common_came(app: &App, ui: &AppWindow, account: &str, user: &str, rooms: &[String]) {
+    let s = st(ui);
+    if !s.get_show_user() || !crate::features::matrix_ids(app, ui).iter().any(|u| u == user) {
+        return;
+    }
+    s.set_user_common_ready(true);
+    let mut all: Vec<crate::CommonChat> = s.get_user_common().iter().collect();
+    for room in rooms {
+        // (a room a profile leaves out isn't in its lists)
+        let Some((name, place)) = target_of(app, account, room).and_then(|t| chat_and_place(app, &t)) else { continue };
+        if !all.iter().any(|c| c.account == account && c.room == room.as_str()) {
+            all.push(crate::CommonChat { account: account.into(), room: room.as_str().into(), name, place });
+        }
+    }
+    all.sort_by_key(|c| (c.place != "Direct message", c.place.to_lowercase(), c.name.to_lowercase()));
+    s.set_user_common(model(all));
+}
+
+fn chat_and_place(app: &App, t: &Target) -> Option<(SharedString, SharedString)> {
+    match *t {
+        Target::Dm(i) => Some((app.prof().dms.get(i)?.item.name.clone(), "Direct message".into())),
+        Target::Channel { ws, server, channel } => {
+            let s = app.prof().workspaces.get(ws)?.servers.get(server)?;
+            Some((s.channels.get(channel)?.name.as_str().into(), s.server.name.clone()))
+        }
+    }
+}
+
+pub fn open_common(app: &mut App, ui: &AppWindow, i: usize) {
+    let s = st(ui);
+    let Some(c) = s.get_user_common().row_data(i) else { return };
+    s.set_show_user(false);
+    crate::open_chat_of(app, ui, &c.account, &c.room);
 }
 
 /// The open chat can have polls (a Matrix room).

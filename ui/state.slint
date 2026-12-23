@@ -693,6 +693,15 @@ export struct UserConnection {
     by-hand: bool,       // you linked it (it can be taken off again)
 }
 
+// A chat you share with someone (their profile's In common).
+export struct CommonChat {
+    account: string,
+    room: string,
+    name: string,
+    // its server, or "Direct message"
+    place: string,
+}
+
 export struct UserProfile {
     name: string,
     avatar: string,       // see AppState.avatar-of
@@ -1484,6 +1493,11 @@ export global AppState {
     callback user-copy-name();
     callback set-user-volume(float);
     callback toggle-user-mute();
+    // the open profile's In common: the chats you share, looked up when the tab opens
+    in-out property <[CommonChat]> user-common;
+    in-out property <bool> user-common-ready;
+    callback load-common();
+    callback open-common(int);
     // the open profile's person has this account too (a name, or @name:server) / it isn't theirs
     callback link-account(string) -> bool;
     callback unlink-account(kind: string, name: string);

@@ -686,6 +686,8 @@ pub enum Event {
     /// A room's pinned messages, the latest first (`AccountCommand::Pins`); sent again as more
     /// of them load (`loading`: some are still on the way).
     Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
+    /// The rooms you share with someone (`AccountCommand::Common`).
+    Common { account: String, user: String, rooms: Vec<String> },
     /// A room's threads, each as its first message, the latest active first
     /// (`AccountCommand::Threads`); `loading`: more are on the way.
     Threads { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
@@ -923,6 +925,9 @@ pub enum AccountCommand {
     /// what they are and their reactions, again as those change, and `React` finds them
     /// without the room open. Replaces what was followed in the room; none: stop.
     Watch { room: String, events: Vec<String> },
+    /// Matrix: the joined rooms someone is in too, as far as this device knows them
+    /// (`Event::Common`).
+    Common { user: String },
     /// The room's threads (answered with `Event::Threads`). A thread itself opens as a room:
     /// `Open` with its key (see [`THREAD`]), and what is sent there goes into the thread.
     Threads { room: String },

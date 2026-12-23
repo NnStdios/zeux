@@ -941,6 +941,23 @@ impl Account {
                 });
                 self.watched.insert(room, Watching { timeline: cell, events: tx, task });
             }
+            AccountCommand::Common { user } => {
+                let Ok(who) = matrix_sdk::ruma::UserId::parse(&user) else { return };
+                let (client, ev, account) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let mut rooms = Vec::new();
+                    for r in client.joined_rooms().into_iter().filter(|r| !r.is_space()) {
+                        // (what the syncs brought: asking the server for every room's members
+                        // would be a request each)
+                        if let Ok(Some(m)) = r.get_member_no_sync(&who).await {
+                            if *m.membership() == matrix_sdk::ruma::events::room::member::MembershipState::Join {
+                                rooms.push(r.room_id().to_string());
+                            }
+                        }
+                    }
+                    ev.send(Event::Common { account, user, rooms });
+                });
+            }
             AccountCommand::Threads { room } => {
                 let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else {
                     self.ctx.send(Event::Threads { account: self.ctx.id.clone(), room, messages: vec![], loading: false });

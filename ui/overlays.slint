@@ -581,6 +581,7 @@ export component UserProfileCard inherits Glass {
     property <color> tone: AppState.avatar-tone(root.u.avatar, AppState.avatar-rev, root.u.color);
     // 0 About, 1 Connections, 2 In common
     property <int> tab: 0;
+    changed tab => { if (self.tab == 2) { AppState.load-common(); } }
     property <string> name: root.u.name;
     changed name => { root.tab = 0; }
     // its contents are clipped inside it, not the panel itself: the panel's shadow lies outside
@@ -822,7 +823,51 @@ export component UserProfileCard inherits Glass {
                             wrap: word-wrap;
                         }
                     }
-                    if root.tab == 2: Rectangle {
+                    if root.tab == 2 && AppState.user-common.length > 0: Rectangle {
+                        height: chats.preferred-height;
+                        border-radius: Theme.r-lg;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        background: Theme.glass;
+                        clip: true;
+                        chats := VerticalLayout {
+                            padding: 5px;
+                            for c[i] in AppState.user-common: Rectangle {
+                                height: 40px;
+                                border-radius: Theme.r-md;
+                                background: cca.has-hover ? Theme.hover : transparent;
+                                HorizontalLayout {
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+                                    spacing: 10px;
+                                    Text {
+                                        text: c.name;
+                                        color: Theme.text;
+                                        font-size: Theme.fs-md;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: c.place;
+                                        color: Theme.text-faint;
+                                        font-size: Theme.fs-sm;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        max-width: 240px;
+                                    }
+                                }
+                                cca := TouchArea {
+                                    mouse-cursor: pointer;
+                                    accessible-role: button;
+                                    accessible-label: c.name;
+                                    accessible-action-default => { self.clicked(); }
+                                    clicked => { AppState.open-common(i); }
+                                }
+                            }
+                        }
+                    }
+                    if root.tab == 2 && AppState.user-common.length == 0: Rectangle {
                         height: common.preferred-height;
                         border-radius: Theme.r-md;
                         background: Theme.hover;
@@ -831,7 +876,9 @@ export component UserProfileCard inherits Glass {
                             spacing: 4px;
                             SectionLabel { text: "IN COMMON"; }
                             Text {
-                                text: root.u.mutual != "" ? root.u.mutual : "Nothing to show yet.";
+                                text: root.u.mutual != "" ? root.u.mutual : AppState.user-common.length > 0 ? "" : AppState.user-common-ready || root.u.protocol != "matrix" ? "No chats of yours that Zeux has seen them in." : "Looking…";
+                                visible: self.text != "";
+                                height: self.visible ? self.preferred-height : 0px;
                                 color: root.u.mutual != "" ? Theme.text-muted : Theme.text-faint;
                                 font-size: Theme.fs-md;
                             }

@@ -2663,6 +2663,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_search_all(|x, y, more| with_app(|app, ui| backend::search_all(app, ui, x, y, more)));
     s.on_found_closed(|| with_app(|app, _| backend::found_closed(app)));
     s.on_back_to_latest(|| with_app(backend::back_to_latest));
+    s.on_load_common(|| with_app(|app, ui| backend::load_common(app, ui)));
+    s.on_open_common(|i| with_app(|app, ui| backend::open_common(app, ui, i.max(0) as usize)));
     s.on_poll_vote(|mi, ai| with_app(|app, ui| backend::poll_vote(app, ui, mi.max(0) as usize, ai.max(0) as usize)));
     s.on_open_new_poll(|| with_app(|app, ui| backend::open_new_poll(app, ui, "")));
     s.on_poll_answer(|i, text| backend::poll_answer(&ui(), i.max(0) as usize, text));
