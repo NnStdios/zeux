@@ -4707,6 +4707,9 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
         // the chat follows them only if it's near the bottom (ChatPanel decides)
         if added {
             let s = st(ui);
+            // (counted first: a chat that follows them has none below)
+            let others = msgs[k + old.len()..].iter().filter(|m| !m.own && !m.system).count() as i32;
+            s.set_new_below(s.get_new_below() + others);
             s.set_follow_tick(s.get_follow_tick() + 1);
         }
         return;

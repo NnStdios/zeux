@@ -2334,8 +2334,13 @@ export component ChatPanel inherits Rectangle {
         if (!AppState.viewing-old && (root.anchored ? root.from-bottom : list.content-height - list.visible-height + list.content-y) <= 240px) {
             list.content-y = min(0px, list.visible-height - list.content-height);
             root.pinned = true;
+            AppState.new-below = 0;
         }
     }
+    // far enough from the newest message for a button that goes there
+    property <length> below: list.content-height - list.visible-height + list.content-y;
+    property <bool> far: !AppState.viewing-old && !AppState.loading && !root.pinned
+        && (root.below > list.visible-height * 0.8 || (AppState.new-below > 0 && root.below > 240px));
     property <length> caret-x;
     property <length> caret-y;
     // the `:name` popup: shown while the composer is typed in (vim: in insert mode)
@@ -2377,6 +2382,9 @@ export component ChatPanel inherits Rectangle {
             root.from-bottom = list.content-height - list.visible-height + list.content-y;
         }
         AppState.chat-from-bottom = (list.content-height - list.visible-height + list.content-y) / 1px;
+        if (AppState.new-below > 0 && AppState.chat-from-bottom <= 24) {
+            AppState.new-below = 0;
+        }
         root.want-older();
     }
     // a scroll by hand (wheel, drag, the scroll bar) always says whether the list stays at the
@@ -3243,6 +3251,52 @@ export component ChatPanel inherits Rectangle {
                 SkeletonRow { w1: 90px; w2: 300px; image: true; }
                 SkeletonRow { w1: 140px; w2: 520px; }
                 SkeletonRow { w1: 80px; w2: 260px; }
+            }
+            // scrolled up: the way back to the newest message, and how many came in since
+            Rectangle {
+                x: parent.width - self.width - 20px;
+                y: parent.height - self.height - (root.far ? 12px : 4px);
+                width: self.few ? 36px : ptl.preferred-width;
+                height: 36px;
+                property <bool> few: AppState.new-below == 0;
+                border-radius: 18px;
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: self.few ? Theme.glass-border : Theme.accent.with-alpha(0.55);
+                opacity: root.far ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity, y { duration: Theme.anim; easing: Motion.ease; }
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    background: pta.has-hover ? Theme.hover-strong : transparent;
+                }
+                ptl := HorizontalLayout {
+                    padding-left: parent.few ? 10px : 12px;
+                    padding-right: parent.few ? 10px : 14px;
+                    spacing: 7px;
+                    Image {
+                        source: Icons.chevron-down;
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: AppState.new-below > 0 ? Theme.accent : Theme.text-muted;
+                    }
+                    if AppState.new-below > 0: Text {
+                        text: AppState.new-below == 1 ? "1 new message" : AppState.new-below + " new messages";
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                pta := TouchArea {
+                    enabled: root.far;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: "Go to the newest message";
+                    accessible-action-default => { root.to-present(); }
+                    clicked => { root.to-present(); }
+                }
             }
             // older messages on screen: said so, with the way back
             if AppState.viewing-old: Rectangle {

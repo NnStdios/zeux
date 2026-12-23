@@ -460,6 +460,7 @@ fn set_messages(app: &mut App, ui: &AppWindow, mut v: Vec<Message>) {
     backend::fill_pictures(&mut v);
     app.messages.set_vec(v);
     s.set_messages(ModelRc::from(app.messages.clone()));
+    s.set_new_below(0);
     features::messages_changed(app, ui);
     bump_scroll();
 }

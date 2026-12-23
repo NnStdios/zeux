@@ -1595,6 +1595,8 @@ export global AppState {
     // how far the chat on screen is scrolled up from its bottom (px, kept up to date by the
     // chat), and where a chat being opened should be put back to (0: its bottom)
     in-out property <float> chat-from-bottom;
+    // messages that came in under a chat scrolled up (the button that goes to its end says it)
+    in-out property <int> new-below;
     in-out property <float> restore-from-bottom;
     // an embed's picture or play button: its link plays in the player (in the embed's picture,
     // if videos play in the chat); a link clicked opens in the system's app for it
