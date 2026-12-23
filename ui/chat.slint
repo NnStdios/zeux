@@ -2120,6 +2120,25 @@ export component MembersPanel inherits Glass {
                     color: Theme.text;
                     font-weight: 700;
                     font-size: Theme.fs-sm;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                // (as / does; again, it closes)
+                IconButton {
+                    icon: Icons.search;
+                    size: 24px;
+                    icon-size: 14px;
+                    active: AppState.member-filter-open;
+                    clicked => {
+                        if (AppState.member-filter-open) {
+                            AppState.member-filter = "";
+                            AppState.member-filter-changed("");
+                            AppState.member-filter-open = false;
+                        } else {
+                            AppState.member-filter-open = true;
+                            root.filter-tick += 1;
+                        }
+                    }
                 }
             }
             if AppState.member-filter-open: HorizontalLayout {
