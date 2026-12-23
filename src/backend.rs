@@ -40,6 +40,8 @@ struct Net {
     invite_keys: Vec<(String, String)>,
     /// Invites answered, waiting for the server: (account, room).
     invites_busy: HashSet<(String, String)>,
+    /// Accounts whose first list of rooms is still coming in (`Event::FirstRooms`).
+    first_rooms: HashSet<String>,
     msgs: HashMap<(String, String), Vec<Message>>,
     /// When the latest message kept in `msgs` was sent: the room list's own time may be
     /// later (a message since, in a chat not open), and then what's kept is not its latest.
@@ -1219,6 +1221,7 @@ pub fn start(app: &mut App) {
             friends: HashMap::new(),
             invite_keys: Vec::new(),
             invites_busy: HashSet::new(),
+            first_rooms: HashSet::new(),
             dm_keys: vec![],
             msgs: HashMap::new(),
             msgs_ts: HashMap::new(),
@@ -1801,7 +1804,8 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     if !on(protocol) {
                         return vec![];
                     }
-                    let old = n.servers.get(&account).zip(n.dms.get(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
+                    // (a first list isn't news, however many pieces it comes in)
+                    let old = n.servers.get(&account).zip(n.dms.get(&account)).filter(|_| !n.first_rooms.contains(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
                     let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() };
                     let mut notes = crate::notify::changes(old, &servers, &dms, o);
                     notes.retain(|x| shown_somewhere(&n.profiles, &account, &servers, &x.room));
@@ -1843,6 +1847,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     n.invites.insert(account, invites);
                 });
                 show_invites(app, ui);
+            }
+            Event::FirstRooms { account, coming } => {
+                with_net(|n| if coming { n.first_rooms.insert(account) } else { n.first_rooms.remove(&account) });
             }
             Event::ServerOrder { account, items } => {
                 if rebuild_needed {

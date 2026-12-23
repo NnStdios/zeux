@@ -11,6 +11,7 @@
 #![recursion_limit = "256"]
 
 mod e2ee;
+mod first;
 mod index;
 mod order;
 mod media;
@@ -471,6 +472,13 @@ impl Account {
         // the search index takes what the syncs bring
         let fill = |a: &Account| index::Filling::start(&a.client, &a.me, &a.ctx.dir, a.ctx.events.clone(), &a.ctx.id, &a.index);
         let mut filling = (!self.off).then(|| fill(&self));
+        // a first sync brings every room at once, maybe minutes from now: they come in pieces
+        // beside it until then
+        let mut first_rooms = None;
+        if first::is_first(&client).await {
+            self.ctx.send(Event::FirstRooms { account: self.ctx.id.clone(), coming: true });
+            first_rooms = (!self.off).then(|| first::First::start(&client));
+        }
         let mut sync = (!self.off).then(|| Syncing::start(&client, &pres));
         let mut first = true;
         // a room's latest message, unread count or read state changed after the sync that
@@ -559,6 +567,8 @@ impl Account {
                             }
                             if first {
                                 first = false;
+                                first_rooms = None;
+                                self.ctx.send(Event::FirstRooms { account: self.ctx.id.clone(), coming: false });
                                 let (c, tx, onboarding) = (self.client.clone(), fetched_tx.clone(), self.onboarding);
                                 tokio::spawn(async move {
                                     c.encryption().wait_for_e2ee_initialization_tasks().await;
@@ -585,6 +595,9 @@ impl Account {
                         }
                         None => break,
                     }
+                }
+                Some(()) = async { first_rooms.as_mut().expect("rooms").rx.recv().await }, if first_rooms.is_some() => {
+                    self.publish_rooms().await;
                 }
                 Ok(change) = sessions.recv() => {
                     match change {
@@ -2621,6 +2634,21 @@ impl Syncing {
         let task = tokio::spawn(async move {
             let mut failures = 0u32;
             loop {
+                // an account's first sync ever: a server can take minutes to put it together
+                // (matrix-sdk gives a request its timeout and 30 seconds, and with no sync
+                // before it the server answers when it's ready, not after the timeout)
+                if first::is_first(&client).await {
+                    let r = client.sync_once(settings.clone().timeout(Duration::from_secs(300))).await;
+                    let (failed, out) = (r.is_err(), r.as_ref().is_err_and(signed_out));
+                    if tx.send(r).await.is_err() || out {
+                        return;
+                    }
+                    if failed {
+                        failures += 1;
+                        tokio::time::sleep(Duration::from_secs((2u64 << failures.min(5)).min(60))).await;
+                        continue;
+                    }
+                }
                 // (its first request is answered at once, news or not)
                 let mut sync = std::pin::pin!(client.sync_stream(settings.clone()).await);
                 while let Some(r) = sync.next().await {
