@@ -1779,7 +1779,7 @@ export global AppState {
     in-out property <int> read-hidden;
     callback set-only-unread(bool);
     // the rail's order goes to Element and Cinny too
-    in-out property <bool> tell-order;
+    in-out property <bool> tell-order: true;
     callback tell-order-changed();
     in property <bool> has-matrix;
     // what attachments become before they're sent (the defaults; each file can change it)

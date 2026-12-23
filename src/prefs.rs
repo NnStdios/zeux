@@ -363,7 +363,7 @@ impl Default for Prefs {
             chat_previews: true,
             only_unread: false,
             keep_rooms: false,
-            tell_order: false,
+            tell_order: true,
             platforms_off: Vec::new(),
             presence: "online".into(),
             status_msg: String::new(),
@@ -550,8 +550,8 @@ impl Prefs {
             put("chat_previews", self.chat_previews.to_string());
             if local {
                 put("keep_rooms", self.keep_rooms.to_string());
-            put("only_unread", self.only_unread.to_string());
-                put("tell_order", self.tell_order.to_string());
+                put("only_unread", self.only_unread.to_string());
+                put("share_order", self.tell_order.to_string());
                 put("platforms_off", self.platforms_off.join(","));
                 put("presence", self.presence.clone());
                 put("status_msg", self.status_msg.clone());
@@ -860,7 +860,9 @@ impl Prefs {
                 "chat_previews" => self.chat_previews = b,
                 "keep_rooms" => self.keep_rooms = b,
                 "only_unread" => self.only_unread = b,
-                "tell_order" => self.tell_order = b,
+                // ("tell_order" and "voice_gain" are left behind: every file has them, off as they
+                // were unless picked, and they are on by default now)
+                "share_order" => self.tell_order = b,
                 "platforms_off" => self.platforms_off = list(&v),
                 "presence" if matches!(v.as_str(), "online" | "idle" | "dnd" | "invisible") => self.presence = v.clone(),
                 "status_msg" => self.status_msg = v.clone(),
