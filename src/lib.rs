@@ -3008,7 +3008,17 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_player_key(|t, c, a, sh| player::key(&t, c, a, sh));
     s.on_player_mouse(|x, y, w| player::mouse(x, y, &w));
     s.on_player_resized(|w, h| player::set_area(w, h));
-    s.on_player_in_view(player::in_view);
+    s.on_player_in_view(|| player::in_view(&ui()));
+    s.on_player_reveal(|| {
+        with_app(|app, ui| {
+            let s = st(ui);
+            let id = s.get_player_msg_id();
+            if let Some(i) = app.messages.iter().position(|m| m.id == id) {
+                s.set_jump_msg(i as i32);
+                s.set_jump_tick(s.get_jump_tick() + 1);
+            }
+        })
+    });
     s.on_pick_mpv_config(|| player::pick_config_dir(&ui()));
     s.on_edit_mpv_file(|name| player::edit_config(&ui(), &name));
     s.on_import_mpv_config(|| player::import_config(&ui()));

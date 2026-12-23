@@ -2745,6 +2745,8 @@ export component InlinePlayer inherits Rectangle {
     /// the picture it plays in (the link's or the file's), kept until the first frame: a web
     /// page takes yt-dlp a few seconds to turn into a stream
     in property <image> poster;
+    /// the small window over the chat, while its message is out of view
+    in property <bool> floating;
     background: #000000;
     // as in the big player: DEL cycles auto, always, never
     property <bool> show-ui: AppState.player-ui-mode == 1 ? true
@@ -2769,12 +2771,14 @@ export component InlinePlayer inherits Rectangle {
     }
     init => {
         AppState.player-resized(self.width / 1phx, self.height / 1phx);
-        AppState.player-in-view();
-        keys.focus();
+        if (!root.floating) {
+            AppState.player-in-view();
+            keys.focus();
+        }
     }
     // (scrolled away, this is gone, and nothing answers a new frame)
     property <image> frame: AppState.player-frame;
-    changed frame => { AppState.player-in-view(); }
+    changed frame => { if (!root.floating) { AppState.player-in-view(); } }
     changed width => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
     changed height => { AppState.player-resized(self.width / 1phx, self.height / 1phx); }
     // a click on it takes the keyboard (the chat's island, pressed in, leaves it here); Esc

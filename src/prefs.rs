@@ -265,6 +265,8 @@ pub struct Prefs {
     pub mpv_tachytome: bool,
     /// Videos play in the chat, in the attachment's place.
     pub player_in_chat: bool,
+    /// Scrolled out of view, it goes on in a small window over the chat (else it pauses).
+    pub player_float: bool,
     /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
     pub scroll_speed: f32,
     /// the chat's smooth scroll: a glide's length (0: none) and its curve (src/easing.rs)
@@ -359,6 +361,7 @@ impl Default for Prefs {
             mpv_config_dir: String::new(),
             mpv_tachytome: true,
             player_in_chat: true,
+            player_float: false,
             scroll_speed: 1.0,
             scroll_ms: 400,
             scroll_curve: "out-expo".into(),
@@ -530,6 +533,7 @@ impl Prefs {
             put("mpv_config_dir", self.mpv_config_dir.clone());
             put("mpv_tachytome", self.mpv_tachytome.to_string());
             put("player_in_chat", self.player_in_chat.to_string());
+            put("player_float", self.player_float.to_string());
             put("wheel_speed", self.scroll_speed.to_string());
             put("scroll_ms", self.scroll_ms.to_string());
             put("scroll_curve", self.scroll_curve.clone());
@@ -832,6 +836,7 @@ impl Prefs {
                 "mpv_config_dir" => self.mpv_config_dir = v.clone(),
                 "mpv_tachytome" => self.mpv_tachytome = b,
                 "player_in_chat" => self.player_in_chat = b,
+                "player_float" => self.player_float = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_discord" => self.notify_discord = b,

@@ -378,7 +378,7 @@ fn post(shared: &Arc<Shared>) {
             st.set_player_canvas(canvas);
             st.set_player_has_frame(!canvas);
             if !canvas && st.get_player_inline() && !st.get_player_fullscreen() && !st.get_player_paused() {
-                unseen_frame();
+                unseen_frame(&st);
             }
         }
         let (status, dirty) = {
@@ -925,10 +925,15 @@ thread_local! {
 }
 
 /// A frame came for a video playing in the chat. Nobody took the last ones: its message was
-/// scrolled away, so it pauses.
-fn unseen_frame() {
+/// scrolled away, so it pauses, or goes on in the small window (Settings → Media).
+fn unseen_frame(st: &AppState) {
     match UNSEEN.get() {
         Some(n) if n < 20 => UNSEEN.set(Some(n + 1)),
+        Some(_) if st.get_player_float_on() && !st.get_player_audio_only() => {
+            if !st.get_player_float() {
+                st.set_player_float(true);
+            }
+        }
         Some(_) => {
             with_player(|a, h, _| {
                 h.set(a, "pause", "yes");
@@ -940,7 +945,11 @@ fn unseen_frame() {
 }
 
 /// The video in the chat is on screen: it goes on if it was paused for being scrolled away.
-pub fn in_view() {
+pub fn in_view(ui: &AppWindow) {
+    let st = ui.global::<AppState>();
+    if st.get_player_float() {
+        st.set_player_float(false);
+    }
     if UNSEEN.replace(Some(0)).is_none() {
         with_player(|a, h, _| {
             h.set(a, "pause", "no");
@@ -1353,6 +1362,8 @@ pub fn close(ui: &AppWindow) {
     let Some(p) = PLAYER.with(|p| p.borrow_mut().take()) else { return };
     let st = ui.global::<AppState>();
     st.set_show_player(false);
+    st.set_player_float(false);
+    UNSEEN.set(Some(0));
     st.set_player_frame(Image::default());
     st.set_player_has_frame(false);
     if st.get_player_fullscreen() {

@@ -1622,6 +1622,12 @@ export global AppState {
     }
     // videos play in the chat, in the attachment's own place (else in a box over the app)
     in-out property <bool> player-in-chat: true;
+    // a video in the chat scrolled out of view: goes on in a small window over it, else pauses
+    in-out property <bool> player-float-on: false;
+    // it's there now
+    in-out property <bool> player-float;
+    // to the message it plays in
+    callback player-reveal();
     // how far the chat on screen is scrolled up from its bottom (px, kept up to date by the
     // chat), and where a chat being opened should be put back to (0: its bottom)
     in-out property <float> chat-from-bottom;

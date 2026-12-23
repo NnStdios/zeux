@@ -850,6 +850,21 @@ component MediaPage inherits VerticalLayout {
                     }
                 }
             }
+            if AppState.player-in-chat: Divider { }
+            if AppState.player-in-chat: SettingRow {
+                title: "Small window when scrolled away";
+                desc: AppState.player-float-on ? "A video whose message is out of view goes on in a small window over the chat." : "A video whose message is out of view pauses, and goes on once it's back.";
+                off-default: AppState.player-float-on;
+                reset => { AppState.player-float-on = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.player-float-on;
+                    toggled(on) => {
+                        AppState.player-float-on = on;
+                        AppState.caret-changed();
+                    }
+                }
+            }
             Divider { }
             SettingRow {
                 title: "Use my mpv config";

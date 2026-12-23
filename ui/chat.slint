@@ -3298,6 +3298,50 @@ export component ChatPanel inherits Rectangle {
                     clicked => { root.to-present(); }
                 }
             }
+            // the video that was scrolled out of view, still playing
+            if AppState.show-player && AppState.player-float && AppState.player-inline && !AppState.player-fullscreen: Rectangle {
+                property <float> tall: AppState.player-frame.height / max(1, AppState.player-frame.width);
+                width: min(self.tall > 1 ? 180px : 340px, parent.width * 0.5);
+                height: min(self.width * (self.tall > 0 ? self.tall : 0.5625), parent.height * 0.5);
+                x: parent.width - self.width - 20px;
+                y: 12px;
+                InlinePlayer {
+                    width: parent.width;
+                    height: parent.height;
+                    floating: true;
+                }
+                Rectangle {
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+                }
+                HorizontalLayout {
+                    x: parent.width - self.preferred-width - 6px;
+                    y: 6px;
+                    width: self.preferred-width;
+                    height: 28px;
+                    spacing: 4px;
+                    for b in [{ icon: Icons.message, close: false }, { icon: Icons.x, close: true }]: Rectangle {
+                        width: 28px;
+                        border-radius: 14px;
+                        background: fta.has-hover ? #000000d0 : #00000090;
+                        Image {
+                            source: b.icon;
+                            width: 14px;
+                            height: 14px;
+                            colorize: #ffffffe0;
+                        }
+                        fta := TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: b.close ? "Close the video" : "Go to its message";
+                            accessible-action-default => { self.clicked(); }
+                            clicked => {
+                                if (b.close) { AppState.player-cmd("close", 0); } else { AppState.player-reveal(); }
+                            }
+                        }
+                    }
+                }
+            }
             // older messages on screen: said so, with the way back
             if AppState.viewing-old: Rectangle {
                 x: 12px;

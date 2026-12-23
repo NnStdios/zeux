@@ -2135,6 +2135,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.mpv_config_dir = s.get_mpv_config_dir().to_string();
     p.mpv_tachytome = s.get_mpv_tachytome();
     p.player_in_chat = s.get_player_in_chat();
+    p.player_float = s.get_player_float_on();
     p.scroll_speed = s.get_scroll_speed();
     p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
@@ -2362,6 +2363,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_mpv_config_dir(p.mpv_config_dir.clone().into());
         s.set_mpv_tachytome(p.mpv_tachytome);
         s.set_player_in_chat(p.player_in_chat);
+        s.set_player_float_on(p.player_float);
         s.set_scroll_speed(p.scroll_speed);
         s.set_scroll_time(p.scroll_ms as f32);
         s.set_scroll_curve(p.scroll_curve.clone().into());
