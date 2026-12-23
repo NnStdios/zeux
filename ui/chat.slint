@@ -3097,6 +3097,12 @@ export component ChatPanel inherits Rectangle {
     function open-threads() {
         AppState.open-threads(thb.absolute-position.x + thb.width, thb.absolute-position.y + thb.height + 6px);
     }
+    // the keyboard along the header's buttons, past those this platform has nothing for
+    function head-go(d: int) {
+        let to = clamp(AppState.head-cursor + d, 0, 4);
+        let on = to == 1 && !AppState.server-caps.pins ? to + d : to;
+        AppState.head-cursor = max(on, AppState.server-caps.threads ? 0 : AppState.server-caps.pins ? 1 : 2);
+    }
     // a key in the vim command line (no text field in the way): same as in the box
     // (no clip here: the timeline clips its own list)
     VerticalLayout {
@@ -3115,6 +3121,7 @@ export component ChatPanel inherits Rectangle {
             }
             focus-changed-event => {
                 if (self.has-focus) {
+                    root.head-go(0);
                     AppState.pane = "header";
                 }
             }
@@ -3127,9 +3134,9 @@ export component ChatPanel inherits Rectangle {
                     return reject;
                 }
                 if (e.text == "h" || e.text == Key.LeftArrow) {
-                    AppState.head-cursor = max(0, AppState.head-cursor - 1);
+                    root.head-go(-1);
                 } else if (e.text == "l" || e.text == Key.RightArrow) {
-                    AppState.head-cursor = min(4, AppState.head-cursor + 1);
+                    root.head-go(1);
                 } else if (e.text == Key.Return || e.text == "o" || e.text == " ") {
                     if (AppState.head-cursor == 0) {
                         root.open-threads();
@@ -3230,8 +3237,11 @@ export component ChatPanel inherits Rectangle {
                         has-icon: true;
                         y: (parent.height - self.height) / 2;
                     }
+                    // (not there on a platform without them; its place stays known, for the panel)
                     thb := IconButton {
                         icon: Icons.thread;
+                        visible: AppState.server-caps.threads;
+                        size: self.visible ? 32px : 0px;
                         active: AppState.show-threads || AppState.thread-root != "";
                         kb: head.has-focus && AppState.head-cursor == 0;
                         y: (parent.height - self.height) / 2;
@@ -3239,6 +3249,8 @@ export component ChatPanel inherits Rectangle {
                     }
                     pinb := IconButton {
                         icon: Icons.pin;
+                        visible: AppState.server-caps.pins;
+                        size: self.visible ? 32px : 0px;
                         active: AppState.show-pins && !AppState.pins-found && !AppState.pins-edits && !AppState.pins-saved;
                         kb: head.has-focus && AppState.head-cursor == 1;
                         y: (parent.height - self.height) / 2;

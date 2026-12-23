@@ -670,6 +670,7 @@ fn set_chat_protocol(s: &AppState, protocol: SharedString) {
         replies: c.replies,
         edits: c.edits,
         resend: c.resend,
+        pins: c.pins,
         threads: c.threads,
         new_threads: c.new_threads,
         e2ee: c.e2ee,
