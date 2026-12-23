@@ -89,7 +89,14 @@ component SettingRow inherits HorizontalLayout {
             wrap: word-wrap;
         }
     }
-    @children
+    // the control in the middle of a row its text makes taller, as the reset button is
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            spacing: 16px;
+            @children
+        }
+    }
     // right after the control, in a slot every row keeps so the controls stay lined up
     Rectangle {
         width: 30px;

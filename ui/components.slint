@@ -712,6 +712,7 @@ export component Button inherits Rectangle {
     }
 }
 
+// (in a row taller than it, a layout gives it the row's height: the switch is in the middle)
 export component Toggle inherits Rectangle {
     in-out property <bool> checked;
     in property <bool> enabled: true;
@@ -720,30 +721,36 @@ export component Toggle inherits Rectangle {
     in property <bool> controlled: false;
     callback toggled(bool);
     width: 40px;
-    height: 22px;
-    border-radius: 11px;
-    opacity: enabled ? 1 : 0.4;
-    background: checked ? Theme.accent : Theme.hover-strong;
-    border-width: 1px;
-    border-color: checked ? Theme.accent : Theme.glass-border;
-    animate background { duration: Theme.anim; easing: Motion.ease; }
+    min-height: 22px;
+    preferred-height: 22px;
+    vertical-stretch: 0;
     Rectangle {
-        x: root.checked ? root.width - self.width - 3px : 3px;
-        width: 16px;
-        height: 16px;
-        border-radius: 8px;
-        background: root.checked ? Theme.accent-fg : Theme.text-muted;
-        animate x { duration: Theme.anim; easing: Motion.ease; }
-    }
-    TouchArea {
-        mouse-cursor: pointer;
-        enabled: root.enabled;
-        clicked => {
-            let on = !root.checked;
-            if (!root.controlled) {
-                root.checked = on;
+        y: (parent.height - self.height) / 2;
+        height: 22px;
+        border-radius: 11px;
+        opacity: root.enabled ? 1 : 0.4;
+        background: root.checked ? Theme.accent : Theme.hover-strong;
+        border-width: 1px;
+        border-color: root.checked ? Theme.accent : Theme.glass-border;
+        animate background { duration: Theme.anim; easing: Motion.ease; }
+        Rectangle {
+            x: root.checked ? parent.width - self.width - 3px : 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.checked ? Theme.accent-fg : Theme.text-muted;
+            animate x { duration: Theme.anim; easing: Motion.ease; }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            enabled: root.enabled;
+            clicked => {
+                let on = !root.checked;
+                if (!root.controlled) {
+                    root.checked = on;
+                }
+                root.toggled(on);
             }
-            root.toggled(on);
         }
     }
 }
