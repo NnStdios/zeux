@@ -1336,7 +1336,7 @@ export global AppState {
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room;
+        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
     in-out property <bool> show-room;
@@ -1347,6 +1347,13 @@ export global AppState {
     callback room-set(what: string, value: string);
     callback room-permission(what: string, level: int);
     callback room-role(who: string, level: int);
+    // a new poll (Matrix): its answers as typed (one empty line always waits at the end)
+    in-out property <bool> show-new-poll;
+    in-out property <string> poll-question;
+    in-out property <[string]> poll-answers;
+    callback open-new-poll();
+    callback poll-answer(index: int, text: string);
+    callback send-poll(question: string, several: bool, hidden: bool);
     // a new room or space (Matrix): in new-room-parent ("": on its own)
     in-out property <bool> show-new-room;
     in-out property <bool> new-room-space;

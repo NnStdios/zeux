@@ -634,6 +634,13 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 return;
             }
         }
+        // the message box's +
+        "plus" => {
+            items.push(icon(item("plus:file", "Send files…"), "paperclip"));
+            if backend::takes_polls(app) {
+                items.push(MenuItem { hint: "/poll".into(), ..icon(item("plus:poll", "New poll…"), "poll") });
+            }
+        }
         "mic" => {
             items.push(MenuItem { checked: s.get_mic_muted(), ..icon(item("mute", "Mute microphone"), "mic-off") });
             items.push(divider());
@@ -835,6 +842,8 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
     let (what, chats, title) = OPEN.with(|o| o.borrow().clone());
     match id {
         "mute" if what == "mic" => toggle_mute(app, ui),
+        "plus:file" => backend::attach(app, ui),
+        "plus:poll" => backend::open_new_poll(app, ui, ""),
         "deafen" => {
             if !s.get_deafened() {
                 toggle_deafen(app, ui);

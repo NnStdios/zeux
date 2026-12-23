@@ -469,3 +469,112 @@ export component NewRoomDialog inherits Glass {
         }
     }
 }
+
+// A new poll for the open chat: a question, its answers (a new line appears as the last one is
+// filled), how many each may pick, and when the votes show.
+export component NewPollDialog inherits Glass {
+    transform-scale: root.pop;
+    popup: true;
+    hole-key: "new-poll";
+    covers-app: true;
+    in property <length> max-h;
+    width: 480px;
+    height: min(root.max-h, pl.preferred-height);
+    property <bool> several;
+    property <bool> hidden-votes;
+    // (one line is always the empty one waiting)
+    property <bool> ready: question.text != "" && AppState.poll-answers.length > 2;
+    // the answer to type in next (Enter goes a line down)
+    property <int> at: -1;
+    function make() {
+        if (root.ready) {
+            AppState.send-poll(question.text, root.several, root.hidden-votes);
+        }
+    }
+    init => {
+        question.text = AppState.poll-question;
+        question.focus();
+    }
+    pl := VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        HorizontalLayout {
+            Text {
+                text: "New poll";
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 750;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.show-new-poll = false; }
+            }
+        }
+        VerticalLayout {
+            spacing: 5px;
+            Label { text: "Question"; }
+            question := SecretField {
+                secret: false;
+                placeholder: "What do you want to ask?";
+                accepted => { root.at = -1; root.at = 0; }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            vertical-stretch: 1;
+            Label { text: "Answers"; }
+            SoftScroll {
+                vertical-stretch: 1;
+                preferred-height: al.preferred-height;
+                content-height: al.preferred-height;
+                al := VerticalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    for a[i] in AppState.poll-answers: af := SecretField {
+                        property <int> want: root.at;
+                        changed want => { if (self.want == i) { self.focus(); } }
+                        secret: false;
+                        placeholder: "Answer " + (i + 1);
+                        init => { self.text = a; }
+                        changed text => { AppState.poll-answer(i, self.text); }
+                        accepted => {
+                            // Enter in the empty last line: done with the answers
+                            if (self.text == "") { root.make(); } else { root.at = -1; root.at = i + 1; }
+                        }
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Label { text: "Each person can pick"; }
+            Pick {
+                values: ["one", "several"];
+                labels: ["One answer", "Several"];
+                value: root.several ? "several" : "one";
+                picked(v) => { root.several = v == "several"; }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Label { text: "The votes show"; }
+            Pick {
+                values: ["now", "end"];
+                labels: ["Right away", "When it ends"];
+                value: root.hidden-votes ? "end" : "now";
+                picked(v) => { root.hidden-votes = v == "end"; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            Button { text: "Cancel"; kind: "ghost"; clicked => { AppState.show-new-poll = false; } }
+            Button {
+                text: "Send poll";
+                enabled: root.ready;
+                clicked => { root.make(); }
+            }
+        }
+    }
+}

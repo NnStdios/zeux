@@ -905,6 +905,8 @@ pub enum AccountCommand {
     React { room: String, event: String, key: String },
     /// Your vote in a poll: every answer you pick, in place of those before (none: no vote).
     Vote { room: String, event: String, answers: Vec<String> },
+    /// Matrix: a new poll; `max` answers each may pick, `hidden`: the votes show when it ends.
+    NewPoll { room: String, question: String, answers: Vec<String>, max: u32, hidden: bool },
     /// Ends a poll of yours.
     EndPoll { room: String, event: String },
     /// Delete a message (yours, or anyone's where you moderate).

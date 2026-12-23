@@ -2528,6 +2528,14 @@ fn wire_callbacks(win: &AppWindow) {
         if text.is_empty() && !with_app(|app, _| backend::has_pending(app)) {
             return;
         }
+        // "/poll Where? | Home | Kafana": the poll dialog, filled in with that
+        if let Some(rest) = backend::poll_command(&text).filter(|_| with_app(|app, _| backend::takes_polls(app))) {
+            with_app(|app, ui| {
+                st(ui).set_draft("".into());
+                backend::open_new_poll(app, ui, rest);
+            });
+            return;
+        }
         with_app(|app, ui| {
             let s = st(ui);
             typefx::quiet();
@@ -2655,6 +2663,9 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_found_closed(|| with_app(|app, _| backend::found_closed(app)));
     s.on_back_to_latest(|| with_app(backend::back_to_latest));
     s.on_poll_vote(|mi, ai| with_app(|app, ui| backend::poll_vote(app, ui, mi.max(0) as usize, ai.max(0) as usize)));
+    s.on_open_new_poll(|| with_app(|app, ui| backend::open_new_poll(app, ui, "")));
+    s.on_poll_answer(|i, text| backend::poll_answer(&ui(), i.max(0) as usize, text));
+    s.on_send_poll(|question, several, hidden| with_app(|app, ui| backend::send_poll(app, ui, &question, several, hidden)));
     s.on_poll_end(|mi| with_app(|app, ui| backend::poll_end(app, ui, mi.max(0) as usize)));
     s.on_load_newer(|| with_app(|app, _| backend::load_newer(app)));
     s.on_pin_jump(|i| with_app(|app, ui| backend::pin_jump(app, ui, i.max(0) as usize)));

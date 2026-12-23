@@ -819,6 +819,12 @@ impl Account {
                 let Ok(poll) = EventId::parse(&event) else { return };
                 self.answer_poll(&room, UnstablePollResponseEventContent::new(answers, poll).into(), "Your vote wasn't sent").await;
             }
+            AccountCommand::NewPoll { room, question, answers, max, hidden } => {
+                use matrix_sdk::ruma::events::poll::unstable_start::{NewUnstablePollStartEventContent, UnstablePollStartEventContent};
+                let Some((text, poll)) = poll_start(&question, &answers, max, hidden) else { return };
+                let content = UnstablePollStartEventContent::New(NewUnstablePollStartEventContent::plain_text(text, poll));
+                self.answer_poll(&room, content.into(), "Your poll wasn't sent").await;
+            }
             AccountCommand::EndPoll { room, event } => {
                 use matrix_sdk::ruma::events::poll::unstable_end::UnstablePollEndEventContent;
                 let Ok(poll) = EventId::parse(&event) else { return };
@@ -1691,7 +1697,7 @@ impl Account {
         }
     }
 
-    /// A vote in a poll, or its end (`failed`: what to say when it can't go out).
+    /// A poll, a vote in one, or its end (`failed`: what to say when it can't go out).
     async fn answer_poll(&mut self, room: &str, content: matrix_sdk::ruma::events::AnyMessageLikeEventContent, failed: &'static str) {
         let Some(t) = self.timeline_for(room).await else { return };
         let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
@@ -3118,8 +3124,37 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
     (servers, dms)
 }
 
+/// A poll to send, and its text for clients without polls. None: fewer than two answers.
+fn poll_start(question: &str, answers: &[String], max: u32, hidden: bool) -> Option<(String, matrix_sdk::ruma::events::poll::unstable_start::UnstablePollStartContentBlock)> {
+    use matrix_sdk::ruma::events::poll::{start::PollKind, unstable_start::{UnstablePollAnswer, UnstablePollAnswers, UnstablePollStartContentBlock}};
+    let answers: Vec<&str> = answers.iter().map(|a| a.trim()).filter(|a| !a.is_empty()).take(20).collect();
+    if answers.len() < 2 || question.trim().is_empty() {
+        return None;
+    }
+    let text = std::iter::once(question.trim().to_string()).chain(answers.iter().enumerate().map(|(i, a)| format!("{}. {a}", i + 1))).collect::<Vec<_>>().join("\n");
+    let list: Vec<UnstablePollAnswer> = answers.iter().enumerate().map(|(i, a)| UnstablePollAnswer::new(format!("{}", i + 1), *a)).collect();
+    let n = list.len() as u32;
+    let mut poll = UnstablePollStartContentBlock::new(question.trim(), UnstablePollAnswers::try_from(list).ok()?);
+    poll.max_selections = max.clamp(1, n).into();
+    poll.kind = if hidden { PollKind::Undisclosed } else { PollKind::Disclosed };
+    Some((text, poll))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_poll_to_send() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (text, p) = super::poll_start(" Where? ", &a(&["Home", " ", "Kafana "]), 9, true).unwrap();
+        assert_eq!(text, "Where?\n1. Home\n2. Kafana");
+        let j = serde_json::to_value(&p).unwrap();
+        assert_eq!(j["kind"], "org.matrix.msc3381.poll.undisclosed");
+        assert_eq!(j["max_selections"], 2);
+        assert_eq!(j["answers"][1]["org.matrix.msc1767.text"], "Kafana");
+        assert!(super::poll_start("Where?", &a(&["Home", ""]), 1, false).is_none());
+        assert!(super::poll_start(" ", &a(&["Home", "Kafana"]), 1, false).is_none());
+    }
+
     #[test]
     fn who_put_you_out() {
         let e = |who: &str, by: &str, now: &str, was: &str| {

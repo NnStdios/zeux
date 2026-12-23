@@ -3431,6 +3431,68 @@ pub fn poll_vote(app: &mut App, ui: &AppWindow, mi: usize, ai: usize) {
     }
 }
 
+/// The open chat can have polls (a Matrix room).
+pub fn takes_polls(app: &App) -> bool {
+    chat_protocol(app) == "matrix"
+}
+
+/// What follows "/poll" in a message (None: it isn't one).
+pub fn poll_command(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("/poll")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+}
+
+/// "Question | answer | answer" as the poll dialog's fields: the answers with an empty line last.
+fn poll_fields(text: &str) -> (String, Vec<SharedString>) {
+    let mut parts = text.split('|').map(str::trim);
+    let question = parts.next().unwrap_or_default().to_string();
+    let mut answers: Vec<SharedString> = parts.filter(|a| !a.is_empty()).take(POLL_ANSWERS).map(Into::into).collect();
+    // two lines to start with, and one free after the last
+    let want = (answers.len() + 1).clamp(2, POLL_ANSWERS);
+    answers.resize(want.max(answers.len()), SharedString::new());
+    (question, answers)
+}
+
+/// Matrix takes at most this many.
+const POLL_ANSWERS: usize = 20;
+
+pub fn open_new_poll(app: &App, ui: &AppWindow, text: &str) {
+    if !takes_polls(app) || !takes_messages(app, ui) {
+        return;
+    }
+    let s = st(ui);
+    let (question, answers) = poll_fields(text);
+    s.set_poll_question(question.into());
+    s.set_poll_answers(model(answers));
+    s.set_show_new_poll(true);
+}
+
+/// An answer typed in the poll dialog; filling the last line adds an empty one.
+pub fn poll_answer(ui: &AppWindow, i: usize, text: SharedString) {
+    let m = st(ui).get_poll_answers();
+    if m.row_data(i).is_none_or(|t| t == text) {
+        return;
+    }
+    let last = i + 1 == m.row_count() && !text.is_empty();
+    m.set_row_data(i, text);
+    if let Some(v) = m.as_any().downcast_ref::<VecModel<SharedString>>().filter(|v| last && v.row_count() < POLL_ANSWERS) {
+        v.push(SharedString::new());
+    }
+}
+
+pub fn send_poll(app: &mut App, ui: &AppWindow, question: &str, several: bool, hidden: bool) {
+    let s = st(ui);
+    let Some((account, room)) = open_key(app).filter(|_| takes_messages(app, ui)) else { return };
+    let answers: Vec<String> = s.get_poll_answers().iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
+    if question.trim().is_empty() || answers.len() < 2 {
+        return toast(ui, "A poll needs a question and at least two answers");
+    }
+    s.set_show_new_poll(false);
+    back_to_latest(app, ui);
+    let max = if several { answers.len() as u32 } else { 1 };
+    account_cmd(&account, AccountCommand::NewPoll { room, question: question.trim().into(), answers, max, hidden });
+}
+
 /// "End poll" on a poll of yours: asked first, it can't be opened again.
 pub fn poll_end(app: &mut App, ui: &AppWindow, mi: usize) {
     let (Some((account, room)), Some(m)) = (open_key(app), app.messages.row_data(mi)) else { return };
@@ -6479,6 +6541,18 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
 
 #[cfg(test)]
 mod polls {
+    #[test]
+    fn a_poll_typed_as_a_command() {
+        assert_eq!(super::poll_command("/poll Where? | Home"), Some("Where? | Home"));
+        assert_eq!(super::poll_command("/poll"), Some(""));
+        assert_eq!(super::poll_command("/polls are fun"), None);
+        assert_eq!(super::poll_command("a /poll"), None);
+        let f = |t: &str| { let (q, a) = super::poll_fields(t); (q, a.iter().map(|s| s.to_string()).collect::<Vec<_>>()) };
+        assert_eq!(f(""), (String::new(), vec![String::new(), String::new()]));
+        assert_eq!(f("Where? | Home || Kafana"), ("Where?".into(), vec!["Home".into(), "Kafana".into(), String::new()]));
+        assert_eq!(f(&format!("q{}", "|a".repeat(30))).1.len(), 20);
+    }
+
     use super::*;
 
     fn poll(max: u32, mine: &[bool]) -> core::PollInfo {
