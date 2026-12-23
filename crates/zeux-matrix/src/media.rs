@@ -425,11 +425,12 @@ pub async fn picture<F: FnMut(Option<Picture>, Option<zm::Animation>, bool) + Se
     if last.is_empty() { Ok(false) } else { Err(last) }
 }
 
-/// A profile picture or room icon, small: the server's square thumbnail, else the file.
-/// A small picture, and its frames when it moves. Servers that know animated thumbnails send
-/// a GIF or WebP for an animated one; others (matrix.org did) send a still one, and none
-/// scales a JPEG XL: so a still thumbnail is checked against the file, and the frames come
-/// from there when it moves.
+/// A profile picture or room icon, small, and its frames when it moves. The picture is the
+/// server's square thumbnail; the frames always come from the file itself: some servers send a
+/// still thumbnail of a moving picture (matrix.org did), and some a moving one whose frames
+/// are drawn wrong (a GIF's frames often hold only what changed, and a server that scales each
+/// by itself leaves them on top of each other). The thumbnail's own frames play only where the
+/// file can't be had.
 pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::Animation>) {
     let uri = matrix_sdk::ruma::OwnedMxcUri::from(url);
     if !uri.is_valid() {
@@ -438,11 +439,12 @@ pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::
     let src = MediaSource::Plain(uri);
     let mut thumb = MediaThumbnailSettings::with_method(matrix_sdk::ruma::media::Method::Crop, UInt::from(96u32), UInt::from(96u32));
     thumb.animated = true;
-    let mut still = None;
+    let mut small = (None, None);
     for format in [MediaFormat::Thumbnail(thumb), MediaFormat::File] {
+        let whole = matches!(format, MediaFormat::File);
         let Ok(bytes) = client.media().get_media_content(&MediaRequestParameters { source: src.clone(), format }, true).await else { continue };
-        // after a still thumbnail, the file is only decoded when it moves (GIF, WebP, JPEG XL)
-        let need_pic = still.is_none();
+        // the file's still picture is only needed where there is no thumbnail
+        let need_pic = small.0.is_none();
         let r = tokio::task::spawn_blocking(move || {
             let anim = zm::decode_animation(&bytes, 128).filter(|a| a.frames.len() > 1);
             let pic = if need_pic { zm::decode(&bytes, 128).ok() } else { None };
@@ -450,13 +452,14 @@ pub async fn avatar(client: &Client, url: &str) -> (Option<Picture>, Option<zm::
         })
         .await;
         let Ok((pic, anim)) = r else { continue };
-        still = still.or(pic);
-        if anim.is_some() {
-            // the thumbnail, when there is one, is the square picture
-            return (still, anim);
+        if whole {
+            // it stands still on its first frame, not on the thumbnail's
+            let first = anim.as_ref().and_then(|a| a.frames.first().cloned());
+            return (first.or(small.0).or(pic), anim);
         }
+        small = (pic, anim);
     }
-    (still, None)
+    small
 }
 
 /// Downloads a profile picture or room icon, the original file, to `path`.
