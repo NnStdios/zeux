@@ -4541,6 +4541,11 @@ pub fn open_members(app: &App) -> Option<Vec<Member>> {
     with_net(|n| n.members.get(&key).cloned()).flatten()
 }
 
+/// Everyone in the chats opened so far.
+pub fn all_members() -> Vec<Member> {
+    with_net(|n| n.members.values().flatten().cloned().collect()).unwrap_or_default()
+}
+
 /// The chat `key` is on screen now: the account of the one before, if another, hears that
 /// its room isn't (its new messages stay unread). Same account: its `Open` replaces the room.
 fn set_open(key: &(String, String)) {

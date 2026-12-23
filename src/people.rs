@@ -1,5 +1,5 @@
-//! What you set for one person: how loud voice plays them, whether it's muted, and a note
-//! (the profile card). Kept in `people.toml` next to the settings, by the name voice and the
+//! What you set for one person: how loud voice plays them, whether it's muted, a note, and which
+//! other accounts are them too (the profile card). Kept in `people.toml` next to the settings, by the name voice and the
 //! profile card know them by; only people with something set are written.
 
 use serde::{Deserialize, Serialize};
@@ -22,55 +22,116 @@ impl Default for Person {
 }
 
 impl Person {
-    fn is_default(&self) -> bool {
+    pub fn is_default(&self) -> bool {
         (self.volume - 1.0).abs() < 0.001 && !self.muted && self.note.is_empty()
     }
+}
+
+/// One account of someone's: where, its address there (`@name:server`; on Mumble the name), and
+/// the name it was shown by.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+impl Account {
+    fn same(&self, o: &Account) -> bool {
+        self.kind == o.kind && self.id == o.id
+    }
+}
+
+/// Accounts you said are one person.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Linked {
+    pub accounts: Vec<Account>,
+}
+
+/// The accounts linked with `a`, itself among them (none: it isn't linked).
+pub fn linked_with<'a>(all: &'a [Linked], a: &Account) -> &'a [Account] {
+    all.iter().find(|l| l.accounts.iter().any(|x| x.same(a))).map_or(&[], |l| &l.accounts)
+}
+
+/// `a` and `b` are one person: whatever each was linked with comes along.
+pub fn link(all: &mut Vec<Linked>, a: Account, b: Account) {
+    let mut one: Vec<Account> = Vec::new();
+    for x in [a, b] {
+        let of_x = match linked_with(all, &x) {
+            [] => vec![x],
+            l => l.to_vec(),
+        };
+        for y in of_x {
+            if !one.iter().any(|o| o.same(&y)) {
+                one.push(y);
+            }
+        }
+    }
+    all.retain(|l| !l.accounts.iter().any(|x| one.iter().any(|o| o.same(x))));
+    if one.len() > 1 {
+        all.push(Linked { accounts: one });
+    }
+}
+
+/// `a` isn't the others any more.
+pub fn unlink(all: &mut Vec<Linked>, a: &Account) {
+    for l in all.iter_mut() {
+        l.accounts.retain(|x| !x.same(a));
+    }
+    all.retain(|l| l.accounts.len() > 1);
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct File {
     #[serde(default)]
     people: BTreeMap<String, Person>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    linked: Vec<Linked>,
 }
+
+/// What people.toml holds: people by name, and the accounts linked.
+pub type People = (HashMap<String, Person>, Vec<Linked>);
 
 fn path() -> Option<PathBuf> {
     Some(crate::prefs::config_dir()?.join("people.toml"))
 }
 
 /// The file's text for these people (only those with something set, by name).
-pub fn to_text(people: &HashMap<String, Person>) -> String {
-    let f = File { people: people.iter().filter(|(_, p)| !p.is_default()).map(|(n, p)| (n.clone(), p.clone())).collect() };
+pub fn to_text(people: &HashMap<String, Person>, linked: &[Linked]) -> String {
+    let f = File { people: people.iter().filter(|(_, p)| !p.is_default()).map(|(n, p)| (n.clone(), p.clone())).collect(), linked: linked.to_vec() };
     toml::to_string(&f).unwrap_or_default()
 }
 
 /// The people in a file's text; volumes kept to 0..2 as the slider has them.
-pub fn from_text(text: &str) -> Result<HashMap<String, Person>, toml::de::Error> {
+pub fn from_text(text: &str) -> Result<People, toml::de::Error> {
     let f: File = toml::from_str(text)?;
-    Ok(f.people
+    let people = f
+        .people
         .into_iter()
         .map(|(n, mut p)| {
             p.volume = if p.volume.is_finite() { p.volume.clamp(0.0, 2.0) } else { 1.0 };
             (n, p)
         })
-        .collect())
+        .collect();
+    Ok((people, f.linked))
 }
 
-pub fn load() -> HashMap<String, Person> {
-    let Some(p) = path() else { return HashMap::new() };
-    let Ok(text) = std::fs::read_to_string(&p) else { return HashMap::new() };
+pub fn load() -> People {
+    let Some(p) = path() else { return People::default() };
+    let Ok(text) = std::fs::read_to_string(&p) else { return People::default() };
     match from_text(&text) {
         Ok(m) => m,
         Err(e) => {
             eprintln!("zeux: people.toml is not valid ({}); kept as people.toml.broken", e.message());
             let _ = std::fs::rename(&p, p.with_extension("toml.broken"));
-            HashMap::new()
+            People::default()
         }
     }
 }
 
-pub fn save(people: &HashMap<String, Person>) {
+pub fn save(people: &HashMap<String, Person>, linked: &[Linked]) {
     let Some(p) = path() else { return };
-    let text = to_text(people);
+    let text = to_text(people, linked);
     if text.trim().is_empty() && !p.exists() {
         return;
     }
@@ -93,16 +154,37 @@ mod tests {
         m.insert("ana".to_string(), Person { volume: 1.5, muted: false, note: "plays bass".into() });
         m.insert("luka \"the\" one".to_string(), Person { volume: 1.0, muted: true, note: String::new() });
         m.insert("nobody".to_string(), Person::default());
-        let text = to_text(&m);
+        let text = to_text(&m, &[]);
         assert!(!text.contains("nobody"));
-        let back = from_text(&text).unwrap();
+        let back = from_text(&text).unwrap().0;
         assert_eq!(back.len(), 2);
         assert_eq!(back["ana"], m["ana"]);
         assert_eq!(back["luka \"the\" one"], m["luka \"the\" one"]);
         // out of range, and missing fields
-        let back = from_text("[people.x]\nvolume = 9\n[people.y]\nnote = \"hi\"\n").unwrap();
+        let back = from_text("[people.x]\nvolume = 9\n[people.y]\nnote = \"hi\"\n").unwrap().0;
         assert_eq!(back["x"].volume, 2.0);
         assert_eq!(back["y"], Person { volume: 1.0, muted: false, note: "hi".into() });
-        assert!(from_text("").unwrap().is_empty());
+        assert_eq!(from_text("").unwrap(), People::default());
+    }
+
+    #[test]
+    fn accounts_of_one_person() {
+        let a = |kind: &str, id: &str| Account { kind: kind.into(), id: id.into(), name: id.trim_start_matches('@').into() };
+        let ids = |l: &[Account]| l.iter().map(|x| x.id.clone()).collect::<Vec<_>>();
+        let (mx, mu, dc, other) = (a("matrix", "@ana:x.org"), a("mumble", "ana"), a("discord", "ana"), a("matrix", "@luka:x.org"));
+        let mut all = vec![];
+        link(&mut all, mx.clone(), mx.clone());
+        assert!(all.is_empty());
+        link(&mut all, mx.clone(), mu.clone());
+        link(&mut all, mu.clone(), dc.clone());
+        assert_eq!(ids(linked_with(&all, &dc)), ["@ana:x.org", "ana", "ana"]);
+        assert!(linked_with(&all, &other).is_empty());
+        // kept over a restart, next to what's set
+        let m = HashMap::from([("ana".to_string(), Person { volume: 0.5, ..Default::default() })]);
+        assert_eq!(from_text(&to_text(&m, &all)).unwrap(), (m, all.clone()));
+        unlink(&mut all, &mx);
+        assert_eq!((linked_with(&all, &mx).len(), linked_with(&all, &mu).len()), (0, 2));
+        unlink(&mut all, &mu);
+        assert!(all.is_empty());
     }
 }

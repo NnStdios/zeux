@@ -690,6 +690,7 @@ export struct UserConnection {
     name: string,
     label: string,
     verified: bool,
+    by-hand: bool,       // you linked it (it can be taken off again)
 }
 
 export struct UserProfile {
@@ -1483,6 +1484,9 @@ export global AppState {
     callback user-copy-name();
     callback set-user-volume(float);
     callback toggle-user-mute();
+    // the open profile's person has this account too (a name, or @name:server) / it isn't theirs
+    callback link-account(string) -> bool;
+    callback unlink-account(kind: string, name: string);
     callback set-user-note(string);
     in-out property <bool> show-image;
     in-out property <image> viewer-image;

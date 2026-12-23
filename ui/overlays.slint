@@ -504,6 +504,10 @@ component ConnectionRow inherits Rectangle {
     height: 46px;
     border-radius: Theme.r-md;
     background: cta.has-hover ? Theme.hover-strong : Theme.hover;
+    cta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.copy-text(root.c.name); }
+    }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -532,6 +536,14 @@ component ConnectionRow inherits Rectangle {
                 font-size: Theme.fs-xs;
             }
         }
+        // (over the row's own click)
+        if root.c.by-hand: IconButton {
+            icon: Icons.x;
+            size: 26px;
+            icon-size: 14px;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.unlink-account(root.c.kind, root.c.name); }
+        }
         if root.c.verified: Image {
             source: Icons.check;
             width: 15px;
@@ -546,10 +558,6 @@ component ConnectionRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             colorize: cta.has-hover ? Theme.text-muted : Theme.text-faint;
         }
-    }
-    cta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { AppState.copy-text(root.c.name); }
     }
 }
 
@@ -788,6 +796,30 @@ export component UserProfileCard inherits Glass {
                             text: "No linked accounts to show.";
                             color: Theme.text-faint;
                             font-size: Theme.fs-md;
+                        }
+                        if !root.u.is-me: Rectangle { height: 6px; }
+                        if !root.u.is-me: SectionLabel { text: "ALSO THEM"; }
+                        if !root.u.is-me: HorizontalLayout {
+                            spacing: 8px;
+                            other := SecretField {
+                                secret: false;
+                                horizontal-stretch: 1;
+                                placeholder: "A name here, or @name:server";
+                                accepted => { if (AppState.link-account(self.text)) { self.text = ""; } }
+                            }
+                            Button {
+                                text: "Link";
+                                kind: "secondary";
+                                height: 34px;
+                                enabled: other.text != "";
+                                clicked => { if (AppState.link-account(other.text)) { other.text = ""; } }
+                            }
+                        }
+                        if !root.u.is-me: Text {
+                            text: "Another account of theirs, on any platform. Only you see it. They share one volume and one note.";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-sm;
+                            wrap: word-wrap;
                         }
                     }
                     if root.tab == 2: Rectangle {

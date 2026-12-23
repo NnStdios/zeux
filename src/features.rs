@@ -25,6 +25,8 @@ pub struct State {
     pub rail_shown: Vec<(String, usize, usize)>,
     pub prefs: Prefs,
     people: HashMap<String, PersonPrefs>,
+    /// Accounts you said are one person.
+    linked: Vec<crate::people::Linked>,
     /// Messages that match the chat search, and which one is current.
     hits: Vec<usize>,
     hit_pos: usize,
@@ -49,6 +51,7 @@ pub struct State {
 
 impl State {
     pub fn new(p: &Prefs) -> Self {
+        let (people, linked) = load_people();
         State {
             // the real profile's, which opens first
             filters: p.shown.get("Me").map(|v| v.filters.clone()).unwrap_or_default(),
@@ -56,7 +59,8 @@ impl State {
             prefs: p.clone(),
             startup_theme: p.theme.preset.clone(),
             order: crate::rail::load(),
-            people: load_people(),
+            people,
+            linked,
             font_chain: fontchain::parse(p.theme.font.as_deref(), theme::default_font(), theme::LEGACY_FONT),
             ..Default::default()
         }
@@ -1199,7 +1203,62 @@ pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
             (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
         }
     }
+    if !u.is_me {
+        let own = account_of(&u);
+        let more = crate::people::linked_with(&app.x.linked, &own).iter().filter(|a| (&a.kind, &a.id) != (&own.kind, &own.id));
+        let more = more.map(|a| UserConnection { kind: a.kind.as_str().into(), name: a.id.as_str().into(), label: format!("{} · linked by you", proto_label(&a.kind)).into(), verified: false, by_hand: true });
+        u.connections = model(u.connections.iter().chain(more).collect());
+    }
     u
+}
+
+fn account_of(u: &UserProfile) -> crate::people::Account {
+    crate::people::Account { kind: u.protocol.to_string(), id: u.handle.to_string(), name: u.name.to_string() }
+}
+
+/// Whose account `typed` is: a name or address someone has here (another platform's before one
+/// of `than`'s own), else any Matrix address.
+fn find_account(app: &App, typed: &str, than: &crate::people::Account) -> Option<crate::people::Account> {
+    let typed = typed.trim();
+    let folded = typed.to_lowercase();
+    let of = |name: &str, id: &str, kind: &str| crate::people::Account { kind: kind.into(), id: id.into(), name: name.into() };
+    let mut all: Vec<_> = app.prof().workspaces.iter().flat_map(|w| &w.servers).flat_map(|s| s.members.iter()).map(|m| of(&m.name, &address(m), &m.protocol)).collect();
+    // (Mumble's people are listed in their channels; a name is all they have)
+    let mumble = app.prof().workspaces.iter().flat_map(|w| &w.servers).filter(|s| s.server.protocol == "mumble");
+    all.extend(mumble.flat_map(|s| &s.channels).flat_map(|c| &c.users).filter(|u| !u.is_me).map(|u| of(&u.name, &u.name, "mumble")));
+    all.extend(crate::backend::all_members().iter().map(|m| of(&m.name, &address(m), &m.protocol)));
+    all.extend(app.prof().dms.iter().map(|d| of(&d.item.name, if d.item.protocol == "mumble" { &d.item.name } else { &d.user }, &d.item.protocol)));
+    let hit = |a: &&crate::people::Account| !a.kind.is_empty() && !a.id.is_empty() && (&a.kind, &a.id) != (&than.kind, &than.id) && (a.name.to_lowercase() == folded || a.id.to_lowercase() == folded);
+    let found = all.iter().filter(hit).find(|a| a.kind != than.kind).or_else(|| all.iter().find(hit)).cloned();
+    found.or_else(|| {
+        let (name, server) = typed.strip_prefix('@')?.split_once(':')?;
+        (!name.is_empty() && !server.is_empty() && !typed.contains(char::is_whitespace) && typed != than.id).then(|| of(name, typed, "matrix"))
+    })
+}
+
+/// The open profile's person has the account `typed` too: one volume and one note from now on.
+fn link_account(app: &mut App, ui: &AppWindow, typed: &str) -> bool {
+    let own = account_of(&st(ui).get_user());
+    let Some(other) = find_account(app, typed, &own) else {
+        toast(ui, "Nobody here goes by that name. A Matrix address (@name:server) works for anyone.");
+        return false;
+    };
+    let other_name = other.name.clone();
+    crate::people::link(&mut app.x.linked, own, other);
+    // what one of them has set, both have (the open one's first)
+    let names = [app.x.user.clone(), other_name];
+    let set = names.iter().filter_map(|n| app.x.people.get(n)).find(|p| !p.is_default()).cloned().unwrap_or_default();
+    set_person(app, ui, |p| *p = set);
+    let name = app.x.user.clone();
+    st(ui).set_user(profile_for(app, ui, &name));
+    true
+}
+
+fn unlink_account(app: &mut App, ui: &AppWindow, kind: &str, id: &str) {
+    crate::people::unlink(&mut app.x.linked, &crate::people::Account { kind: kind.into(), id: id.into(), name: String::new() });
+    crate::people::save(&app.x.people, &app.x.linked);
+    let name = app.x.user.clone();
+    st(ui).set_user(profile_for(app, ui, &name));
 }
 
 fn proto_label(p: &str) -> &'static str {
@@ -1217,7 +1276,7 @@ fn u_handle_for(name: &str) -> String {
 
 /// The demo's linked accounts for someone (a real account shows what its server says).
 fn demo_connections(app: &App, name: &str, is_me: bool, nick: &str) -> Vec<UserConnection> {
-    let conn = |kind: &str, name: String, label: &str, verified: bool| UserConnection { kind: kind.into(), name: name.into(), label: label.into(), verified };
+    let conn = |kind: &str, name: String, label: &str, verified: bool| UserConnection { kind: kind.into(), name: name.into(), label: label.into(), verified, by_hand: false };
     if is_me {
         return app.prof().accounts.iter().map(|a| conn(&a.protocol, a.handle.to_string(), proto_label(&a.protocol), true)).collect();
     }
@@ -1275,7 +1334,7 @@ fn real_profile(app: &App, ui: &AppWindow, u: &mut UserProfile) {
     }
     // linked accounts: for now just the one you see them on (Discord's connected accounts and
     // the other platforms' links come with their profile APIs)
-    let one = UserConnection { kind: u.protocol.clone(), name: u.handle.clone(), label: proto_label(&u.protocol).into(), verified: true };
+    let one = UserConnection { kind: u.protocol.clone(), name: u.handle.clone(), label: proto_label(&u.protocol).into(), verified: true, by_hand: false };
     u.connections = model(if u.handle.is_empty() { vec![] } else { vec![one] });
 }
 
@@ -1303,9 +1362,9 @@ pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu
 }
 
 /// people.toml, and voice told at once (a call can start before any profile card opens).
-fn load_people() -> HashMap<String, PersonPrefs> {
+fn load_people() -> crate::people::People {
     let m = crate::people::load();
-    tell_voice(&m);
+    tell_voice(&m.0);
     m
 }
 
@@ -1314,12 +1373,22 @@ fn tell_voice(people: &HashMap<String, PersonPrefs>) {
     zeux_core::set_person_volumes(people.iter().map(|(n, p)| (n.clone(), if p.muted { 0.0 } else { p.volume })).collect());
 }
 
-fn update_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)) {
+/// Changes what's set for the open profile's person, on all of their linked accounts, and keeps it.
+fn set_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)) -> PersonPrefs {
     let name = app.x.user.clone();
-    f(app.x.people.entry(name.clone()).or_default());
-    let pp = app.x.people[&name].clone();
+    let pp = app.x.people.entry(name).or_default();
+    f(pp);
+    let pp = pp.clone();
+    for a in crate::people::linked_with(&app.x.linked, &account_of(&st(ui).get_user())) {
+        app.x.people.insert(a.name.clone(), pp.clone());
+    }
     tell_voice(&app.x.people);
-    crate::people::save(&app.x.people);
+    crate::people::save(&app.x.people, &app.x.linked);
+    pp
+}
+
+fn update_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)) {
+    let pp = set_person(app, ui, f);
     let s = st(ui);
     let mut u = s.get_user();
     u.volume = pp.volume;
@@ -2616,12 +2685,13 @@ pub fn wire(win: &AppWindow) {
     s.on_set_user_volume(|v| with_app(|app, ui| update_person(app, ui, |p| p.volume = v.clamp(0.0, 2.0))));
     s.on_toggle_user_mute(|| with_app(|app, ui| update_person(app, ui, |p| p.muted = !p.muted)));
     s.on_set_user_note(|n| {
-        with_app(|app, _| {
-            let name = app.x.user.clone();
-            app.x.people.entry(name).or_default().note = n.into();
-            crate::people::save(&app.x.people);
-        })
+        // (the field has the text already)
+        with_app(|app, ui| {
+            set_person(app, ui, |p| p.note = n.into());
+        });
     });
+    s.on_link_account(|typed| with_app(|app, ui| link_account(app, ui, &typed)));
+    s.on_unlink_account(|kind, id| with_app(|app, ui| unlink_account(app, ui, &kind, &id)));
 
     // images
     s.on_open_image(|i| {
