@@ -738,7 +738,7 @@ impl Account {
                 });
             }
             C::SaveAvatar { url, path, then } => {
-                let whole = if url.contains("/proxy?") { url } else { format!("{url}/original") };
+                let whole = if url.contains("/proxy?") || url.ends_with("/original") { url } else { format!("{url}/original") };
                 self.save(whole, path, then);
             }
             C::SaveMedia { room, event, path, then } => match self.attachment(&room, &event) {

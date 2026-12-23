@@ -727,7 +727,9 @@ impl World {
     }
 
     fn picture(&self, tag: &str, f: Option<&File>) -> String {
-        f.filter(|f| is_id(&f.id) || !f.id.contains('/')).map(|f| format!("{}/{tag}/{}", self.files, f.id)).unwrap_or_default()
+        // (the server's small copy of one that moves stands still: those come as they are)
+        let moves = |f: &File| matches!(f.content_type.as_str(), "image/gif" | "image/webp");
+        f.filter(|f| is_id(&f.id) || !f.id.contains('/')).map(|f| format!("{}/{tag}/{}{}", self.files, f.id, if moves(f) { "/original" } else { "" })).unwrap_or_default()
     }
 
     /// Another site's picture, through the server's proxy: that site doesn't see us.
