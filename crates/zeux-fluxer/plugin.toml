@@ -1,0 +1,45 @@
+# Fluxer for Zeux. It comes with Zeux: this file is part of it, and the program (zeux-fluxer,
+# zeux-fluxer.exe) is built with it and found beside it. One in plugins/fluxer/ in Zeux's folder
+# (this file, icon.svg and the program) is used instead of it.
+protocol = "fluxer"
+name = "Fluxer"
+version = "0.1.0"
+wire = 1
+program = "zeux-fluxer"
+color = "#8580ff"
+icon = "icon.svg"
+chat_hint = "name#1234, or an invite link"
+
+[capabilities]
+reactions = true
+replies = true
+edits = true
+redactions = true
+resend = true
+pins = true
+pinning = true
+forward = true
+search = true
+uploads = "Any"
+voice_messages = true
+mentions_only = true
+start_chat = true
+channel_order = true
+profile = true
+
+[[login]]
+id = "browser"
+name = "In a browser"
+note = "Zeux isn't made or checked by Fluxer. It shows a code, and opens the page where you enter it once you're signed in: your password never touches Zeux. You can end its session in Fluxer's settings."
+fields = [
+    { id = "server", label = "Server", value = "fluxer.app" },
+]
+
+[[login]]
+id = "token"
+name = "Session token"
+note = "From a browser you're signed in with (the Authorization its requests carry). It is that browser's session: signing out there signs out Zeux too."
+fields = [
+    { id = "server", label = "Server", value = "fluxer.app" },
+    { id = "token", label = "Session token", secret = true },
+]
