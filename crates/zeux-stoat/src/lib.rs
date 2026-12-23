@@ -625,6 +625,17 @@ impl Account {
         });
     }
 
+    /// Stoat has no voice messages of its own: to others it's a sound file.
+    fn send_voice(&mut self, room: String, sound: Arc<Vec<u8>>, replies: Vec<String>) {
+        const NAME: &str = "voice-message.ogg";
+        let id = self.w.sending(&room, String::new(), replies.clone(), NAME.into());
+        self.w.recorded(&room, &id, sound.clone());
+        if self.api.is_none() {
+            return self.w.not_sent(&room, &id, "not connected");
+        }
+        self.ask(|a| async move { Done::Uploaded { result: a.upload("attachments", NAME, "audio/ogg", &sound).await, channel: room, id, replies } });
+    }
+
     fn command(&mut self, cmd: AccountCommand) {
         use AccountCommand as C;
         match cmd {
@@ -657,11 +668,14 @@ impl Account {
                 }
             }
             C::SendFile { room, path, reply_to } => self.send_file(room, path, reply_to.into_iter().filter(|r| is_id(r)).collect()),
+            C::SendVoice { room, file, reply_to, .. } => self.send_voice(room, Arc::new(file), reply_to.into_iter().filter(|r| is_id(r)).collect()),
             C::Resend { room, event } => {
                 let Some(m) = self.w.take_failed(&room, &event) else { return };
-                match m.ours.map(|o| o.path).filter(|p| !p.is_empty()) {
-                    Some(path) => self.send_file(room, path, m.replies),
-                    None => self.say(room, m.content, m.replies),
+                let ours = m.ours.unwrap_or_default();
+                match (ours.recorded, ours.path) {
+                    (Some(sound), _) => self.send_voice(room, sound, m.replies),
+                    (_, path) if !path.is_empty() => self.send_file(room, path, m.replies),
+                    _ => self.say(room, m.content, m.replies),
                 }
             }
             C::Redact { room, event } => {
@@ -1281,6 +1295,6 @@ mod tests {
     fn the_manifest_is_right() {
         let m = manifest::Manifest::parse(include_str!("../plugin.toml"), Path::new("/p")).unwrap();
         assert_eq!((m.protocol.as_str(), m.login.len()), ("stoat", 2));
-        assert!(m.capabilities.start_chat && m.capabilities.search && m.capabilities.uploads == Uploads::Any && !m.capabilities.voice);
+        assert!(m.capabilities.start_chat && m.capabilities.search && m.capabilities.uploads == Uploads::Any && m.capabilities.voice_messages && !m.capabilities.voice);
     }
 }

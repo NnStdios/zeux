@@ -245,6 +245,12 @@ fn on_a_server() {
     assert!(form.contains("\r\n\r\nmeow\r\n--") && form.contains("filename=\"cat %221%22.txt\""), "{form}");
     assert_eq!(asked(&seen, &format!("POST /channels/{DEN}/messages")).json()["attachments"], json!(["f1"]));
 
+    // a voice message is a sound file there
+    send(&z, AccountCommand::SendVoice { room: DEN.into(), file: b"OggS".to_vec(), duration_ms: 1500, waveform: vec![0.5], reply_to: None });
+    let form = String::from_utf8_lossy(&asked(&seen, "POST /files/attachments").body).to_string();
+    assert!(form.contains("\r\n\r\nOggS\r\n--") && form.contains("filename=\"voice-message.ogg\"") && form.contains("audio/ogg"), "{form}");
+    assert_eq!(asked(&seen, &format!("POST /channels/{DEN}/messages")).json()["attachments"], json!(["f1"]));
+
     let query = search::Search::parse("welcome from:ana").unwrap();
     send(&z, AccountCommand::Search { room: DEN.into(), query, id: 7, from: String::new() });
     wait(&mut z, |e| matches!(e, Event::Found { id: 7, messages, done: true, .. } if messages.len() == 1).then_some(()));

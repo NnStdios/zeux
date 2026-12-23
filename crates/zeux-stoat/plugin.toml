@@ -20,6 +20,7 @@ pins = true
 pinning = true
 search = true
 uploads = "Any"
+voice_messages = true
 mentions_only = true
 start_chat = true
 channel_order = true

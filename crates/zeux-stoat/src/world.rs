@@ -690,7 +690,7 @@ impl World {
         let id = ulid(time::now_ms());
         let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned());
         let attachments = name.map(|filename| File { content_type: media::mime_of_name(&filename).into(), filename, ..Default::default() }).into_iter().collect();
-        let m = Message { id: id.clone(), channel: channel.into(), author: self.me.clone(), content, replies, attachments, ours: Some(Ours { failed: None, path }), ..Default::default() };
+        let m = Message { id: id.clone(), channel: channel.into(), author: self.me.clone(), content, replies, attachments, ours: Some(Ours { path, ..Default::default() }), ..Default::default() };
         self.timelines.entry(channel.into()).or_insert_with(|| Timeline { stale: true, ..Default::default() }).msgs.push(m);
         self.timeline |= self.viewed(channel);
         id
@@ -702,6 +702,10 @@ impl World {
                 o.failed = Some(why.into());
             }
         });
+    }
+
+    pub fn recorded(&mut self, channel: &str, id: &str, sound: std::sync::Arc<Vec<u8>>) {
+        self.change(channel, id, |m| m.ours.iter_mut().for_each(|o| o.recorded = Some(sound.clone())));
     }
 
     /// Takes back one that didn't go.

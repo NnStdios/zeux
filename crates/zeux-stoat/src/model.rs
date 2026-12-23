@@ -274,6 +274,8 @@ pub struct Ours {
     pub failed: Option<String>,
     /// The file it's sent with.
     pub path: String,
+    /// A recording, kept until the server has it.
+    pub recorded: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
