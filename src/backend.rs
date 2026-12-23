@@ -7401,6 +7401,11 @@ fn discord_login_step(s: &AppState, account: String, protocol: &str, step: Login
             s.set_discord_step("qr".into());
             s.set_discord_text("".into());
         }
+        LoginStep::Code { code, about } => {
+            s.set_login_code(code.into());
+            s.set_discord_step("code".into());
+            s.set_discord_text(about.into());
+        }
         LoginStep::Scanned { name, .. } => {
             s.set_discord_step("scanned".into());
             s.set_discord_text(format!("Scanned as {name}. Confirm the sign-in in the {} app on your phone.", caps(protocol).name).into());
@@ -8062,6 +8067,13 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
         "addaccount" => {
             s.set_add_account_protocol(if v.is_empty() { "matrix".into() } else { v.into() });
             s.set_show_add_account(true);
+        }
+        // a plugin's sign-in that shows a code, offline: `fake-code:stoat`
+        "fake-code" => {
+            s.set_add_account_protocol(v.into());
+            s.set_show_add_account(true);
+            pick_login_method(v, 0);
+            discord_login_step(&s, String::new(), v, LoginStep::Code { code: "ABCDEF123456".into(), about: "Sign in at https://example.org/login and enter this code there.".into() });
         }
         // Discord's sign-in dialog at a step, offline: `fake-discord:qr` or `fake-discord:scanned`
         "fake-discord" => {

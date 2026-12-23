@@ -506,6 +506,28 @@ export component AddAccountModal inherits Glass {
                     }
                 }
             }
+            if AppState.discord-step == "code": HorizontalLayout {
+                spacing: 12px;
+                alignment: center;
+                Text {
+                    text: AppState.login-code;
+                    color: Theme.text;
+                    font-family: Theme.mono-family;
+                    font-size: 26px;
+                    font-weight: 700;
+                    letter-spacing: 2px;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Copy";
+                        kind: "ghost";
+                        height: 30px;
+                        clicked => { AppState.copy-text(AppState.login-code); }
+                    }
+                }
+            }
             if AppState.discord-text != "": Text {
                 min-width: 0px;
                 text: AppState.discord-text;
@@ -539,7 +561,7 @@ export component AddAccountModal inherits Glass {
                 }
             }
             Button {
-                text: (root.p == "discord" || root.from-plugin) && (AppState.discord-step == "qr" || AppState.discord-step == "scanned") ? "Waiting for your phone…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
+                text: (root.p == "discord" || root.from-plugin) && (AppState.discord-step == "qr" || AppState.discord-step == "scanned") ? "Waiting for your phone…" : root.from-plugin && AppState.discord-step == "code" ? "Waiting for the code…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
                 enabled: !AppState.login-busy;
                 clicked => {
                     if (root.server-step) {

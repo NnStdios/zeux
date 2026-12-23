@@ -2064,11 +2064,12 @@ export global AppState {
     callback connect-platform(string);
     in-out property <bool> login-busy;
     in-out property <string> login-error;
-    // Discord's QR sign-in, or a plugin's that takes steps: "" (not started) | "waiting" | "qr" (show discord-qr) | "scanned";
+    // Discord's QR sign-in, or a plugin's that takes steps: "" (not started) | "waiting" | "qr" (show discord-qr) | "code" (show login-code) | "scanned";
     // the line to show with it; the account of the sign-in in progress (to cancel it)
     in-out property <string> discord-step;
     in-out property <string> discord-text;
     in-out property <image> discord-qr;
+    in-out property <string> login-code;
     in-out property <string> discord-login-account;
     // the add-account dialog closed: a Discord sign-in in progress stops
     callback cancel-login();

@@ -1001,13 +1001,16 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// A step of a login that takes several (Discord's QR code), for its dialog.
+/// A step of a login that takes several (Discord's QR code, a code to enter in a browser), for
+/// its dialog.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LoginStep {
     /// Waiting on the server (connecting, or a fresh code after the last one ran out).
     Waiting(String),
     /// Show this address as a QR code for the phone to scan.
     Qr(String),
+    /// Show this code, to be entered where `about` says.
+    Code { code: String, about: String },
     /// Scanned on a phone signed in as this user; waiting for them to confirm there.
     /// `avatar`: their picture's address ("" for none).
     Scanned { name: String, avatar: String },
