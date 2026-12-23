@@ -5410,7 +5410,9 @@ fn index_note(all: &[core::IndexState]) -> String {
     let grouped: Vec<&str> = digits.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or_default()).collect();
     let mut note = format!("{} message{}, {:.1} MB", grouped.join(","), if messages == 1 { "" } else { "s" }, bytes as f64 / (1 << 20) as f64);
     let waiting: u32 = all.iter().map(|i| i.waiting).sum();
-    if waiting > 0 {
+    if waiting > 0 && all.iter().any(|i| i.held) {
+        note.push_str(&format!(" · {waiting} chat{} left to read, waiting for a network that isn't metered", if waiting == 1 { "" } else { "s" }));
+    } else if waiting > 0 {
         note.push_str(&format!(" · still reading {waiting} chat{}", if waiting == 1 { "" } else { "s" }));
         if let Some(at) = all.iter().map(|i| i.back_to_ms).max().filter(|t| *t > 0) {
             note.push_str(&format!(", at {}", core::time::day_label(at)));

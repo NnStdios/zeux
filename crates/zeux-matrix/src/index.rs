@@ -22,6 +22,8 @@ use zeux_core::*;
 const PAUSE: Duration = Duration::from_secs(3);
 /// After an error; the server may be busy or away.
 const AFTER_ERROR: Duration = Duration::from_secs(60);
+/// On a metered network: how often to look whether it still is.
+const HELD: Duration = Duration::from_secs(60);
 /// A message that couldn't be decrypted is asked for again after this long each time (its key
 /// often comes a moment later, or from the backup), then left alone.
 const AGAIN: [u64; 4] = [60, 15 * 60, 4 * 3600, 48 * 3600];
@@ -353,6 +355,7 @@ impl Index {
             bytes: one("PRAGMA page_count")? * one("PRAGMA page_size")?,
             waiting: one("SELECT COUNT(DISTINCT room) FROM gap")? as u32,
             back_to_ms: one("SELECT MAX(at) FROM gap")?,
+            held: false,
         })
     }
 }
@@ -434,7 +437,7 @@ impl Filling {
     /// Starts before the first sync, so none of what that brings is missed.
     pub fn start(client: &Client, me: &OwnedUserId, dir: &Path, events: Events, account: &str, shared: &Shared) -> Filling {
         let updates = client.subscribe_to_all_room_updates();
-        let f = Filler { client: client.clone(), me: me.clone(), dir: dir.to_path_buf(), events, account: account.to_string(), shared: shared.clone() };
+        let f = Filler { client: client.clone(), me: me.clone(), dir: dir.to_path_buf(), events, account: account.to_string(), shared: shared.clone(), held: Default::default() };
         Filling(tokio::spawn(f.run(updates)))
     }
 }
@@ -452,6 +455,8 @@ struct Filler {
     events: Events,
     account: String,
     shared: Shared,
+    /// Waiting for a network that isn't metered.
+    held: std::sync::atomic::AtomicBool,
 }
 
 type Updates = tokio::sync::broadcast::Receiver<matrix_sdk::sync::RoomUpdates>;
@@ -463,8 +468,18 @@ impl Filler {
     }
 
     fn tell(&self) {
-        let state = self.with(|i| i.stats()).unwrap_or_default();
+        let mut state = self.with(|i| i.stats()).unwrap_or_default();
+        state.held = self.held.load(std::sync::atomic::Ordering::Relaxed);
         self.events.send(Event::SearchIndex { account: self.account.clone(), state });
+    }
+
+    /// Whether reading back waits (a metered network); Settings hears when that changes.
+    async fn waits(&self) -> bool {
+        let now = tokio::task::spawn_blocking(zeux_core::metered).await.unwrap_or(false);
+        if self.held.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
+            self.tell();
+        }
+        now
     }
 
     async fn run(self, mut updates: Updates) {
@@ -595,6 +610,10 @@ impl Filler {
             }
             return if self.with(|i| i.next_gap()).flatten().is_some() { PAUSE } else { 10 * PAUSE };
         };
+        // (new messages still come in: they're here anyway)
+        if self.waits().await {
+            return HELD;
+        }
         let Some(room) = OwnedRoomId::try_from(gap.room.as_str()).ok().and_then(|id| self.client.get_room(&id)).filter(|r| r.state() == matrix_sdk::RoomState::Joined) else {
             self.with(|i| i.forget(&gap.room));
             return Duration::ZERO;

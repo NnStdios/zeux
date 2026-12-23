@@ -1151,6 +1151,21 @@ pub struct IndexState {
     /// Chats not read to their start yet, and about where the reading is (0: nowhere).
     pub waiting: u32,
     pub back_to_ms: u64,
+    /// It waits: the network is metered (`metered`).
+    pub held: bool,
+}
+
+static METERED: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// The app's way to ask the system whether what's downloaded now is counted or paid for (it may
+/// take a moment: not on the UI's thread).
+pub fn set_metered_check(f: fn() -> bool) {
+    let _ = METERED.set(f);
+}
+
+/// The network is metered (a phone's hotspot, a mobile plan): what can wait, waits.
+pub fn metered() -> bool {
+    METERED.get().is_some_and(|f| f())
 }
 
 static INDEXING: std::sync::OnceLock<tokio::sync::watch::Sender<Indexing>> = std::sync::OnceLock::new();

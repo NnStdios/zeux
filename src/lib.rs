@@ -19,6 +19,7 @@ mod lastroom;
 pub mod launch;
 mod material;
 mod menus;
+mod metered;
 mod overlay;
 mod convert;
 mod mock;

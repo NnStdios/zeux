@@ -2257,6 +2257,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_send_typing(p.send_typing);
         zeux_core::set_presence(presence_of(p));
         s.set_search_index(p.search_index);
+        zeux_core::set_metered_check(crate::metered::now);
         zeux_core::set_indexing(indexing_of(p));
         s.set_discord_writing(p.discord_writing);
         zeux_discord::set_writing(p.discord_writing);
