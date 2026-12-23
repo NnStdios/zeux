@@ -1487,6 +1487,12 @@ export global AppState {
     callback open-member-menu(int, length, length);
     // out of the open room, for good with ban
     callback user-remove(ban: bool);
+    // the person menu's Block line: 0 none, 1 block, 2 unblock (they are blocked)
+    in-out property <int> user-block;
+    callback user-block-ask();
+    // the addresses you blocked, on any Matrix account of this profile
+    in-out property <[string]> blocked;
+    callback unblock(string);
     callback user-profile();
     callback user-message();
     // the profile card's picture: "view" (whole, in the viewer), "copy", "save"

@@ -368,6 +368,8 @@ struct Account {
     /// Rooms already checked by `repair_dms`.
     dm_checked: HashSet<OwnedRoomId>,
     last_invites: Option<Vec<InviteInfo>>,
+    /// Who you blocked: the server sends nothing of theirs, what came before is left out here.
+    blocked: HashSet<OwnedUserId>,
     /// just signed in: walk the user through encryption after the first sync
     onboarding: bool,
     verify: Option<mpsc::UnboundedSender<e2ee::VerifyCmd>>,
@@ -419,7 +421,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), search: None, index: index::Shared::default() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -504,6 +506,12 @@ impl Account {
         let mut recovery_st = Box::pin(enc.recovery().state_stream());
         let mut backup_st = Box::pin(enc.backups().state_stream());
         let (fetched_tx, mut fetched_rx) = mpsc::unbounded_channel::<String>();
+        let mut blocked = self.client.subscribe_to_ignore_user_list_changes();
+        if let Ok(Some(c)) = self.client.account().account_data::<matrix_sdk::ruma::events::ignored_user_list::IgnoredUserListEventContent>().await {
+            if let Ok(c) = c.deserialize() {
+                self.now_blocked(c.ignored_users.into_keys().collect());
+            }
+        }
         {
             // the display name and key recovery don't hold up the first sync
             let (c, tx) = (self.client.clone(), fetched_tx.clone());
@@ -619,6 +627,14 @@ impl Account {
                         self.announce();
                         self.ctx.notice("Matrix: encryption keys recovered");
                         self.retry_all();
+                    } else if msg == "reopen" {
+                        if let Some(key) = self.open.as_ref().filter(|o| !o.at).map(|o| o.key.clone()) {
+                            let seen = self.open.take().is_some_and(|o| o.seen);
+                            self.open_room(&key, None).await;
+                            if let Some(o) = self.open.as_mut() {
+                                o.seen = seen;
+                            }
+                        }
                     } else if let Some(n) = msg.strip_prefix("notice:") {
                         self.ctx.notice(n);
                     } else if let Some(w) = msg.strip_prefix("e2ee:") {
@@ -630,6 +646,16 @@ impl Account {
                         self.note_e2ee().await;
                         e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, step).await;
                     }
+                }
+                Some(users) = blocked.next() => {
+                    self.now_blocked(users);
+                    // matrix-sdk drops what it kept of every room then: the open one is read again,
+                    // once that is done
+                    let tx = fetched_tx.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                        let _ = tx.send("reopen".to_string());
+                    });
                 }
                 Some(_) = verified_st.next() => self.keys_changed().await,
                 Some(_) = recovery_st.next() => self.keys_changed().await,
@@ -951,6 +977,17 @@ impl Account {
                     watch_messages(t, key, rx, ev, id, me).await;
                 });
                 self.watched.insert(room, Watching { timeline: cell, events: tx, task });
+            }
+            AccountCommand::Block { user, on } => {
+                let Ok(who) = UserId::parse(&user) else { return };
+                let (client, ev, account) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    // (the list comes back with the next sync, from another client's change too)
+                    let r = if on { client.account().ignore_user(&who).await } else { client.account().unignore_user(&who).await };
+                    if let Err(e) = r {
+                        ev.send(Event::Notice { account, text: format!("Couldn't {} {who}: {}", if on { "block" } else { "unblock" }, short_err(&e.to_string())) });
+                    }
+                });
             }
             AccountCommand::Common { user } => {
                 let Ok(who) = matrix_sdk::ruma::UserId::parse(&user) else { return };
@@ -1576,7 +1613,7 @@ impl Account {
             name: &self.name,
             own: o.items.iter().filter_map(|i| i.as_event()).filter(|e| e.is_own()).filter_map(|e| e.event_id()).collect(),
         };
-        let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter_map(|e| message(e, &me)).collect();
+        let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter(|e| !self.blocked.contains(e.sender())).filter_map(|e| message(e, &me)).collect();
         if let Some(pins) = self.client.get_room(&o.room).and_then(|r| r.pinned_event_ids()).filter(|p| !p.is_empty()) {
             for m in &mut messages {
                 m.pinned = pins.iter().any(|p| p.as_str() == m.id);
@@ -1734,6 +1771,13 @@ impl Account {
                 ev.send(Event::Notice { account: id, text: format!("{failed}: {e}") });
             }
         });
+    }
+
+    fn now_blocked(&mut self, users: Vec<OwnedUserId>) {
+        self.blocked = users.into_iter().collect();
+        let mut users: Vec<String> = self.blocked.iter().map(|u| u.to_string()).collect();
+        users.sort();
+        self.ctx.send(Event::Blocked { account: self.ctx.id.clone(), users });
     }
 
     async fn publish_invites(&mut self) {

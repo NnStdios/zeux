@@ -28,6 +28,8 @@ const PEOPLE_COLORS: [u32; 12] = [0xf472b6, 0x60a5fa, 0x34d399, 0xf59e0b, 0xa78b
 
 struct Net {
     hub: core::Hub,
+    /// Who each account has blocked.
+    blocked: HashMap<String, Vec<String>>,
     accounts: Vec<AccountInfo>,
     servers: HashMap<String, Vec<core::ServerInfo>>,
     dms: HashMap<String, Vec<core::DmInfo>>,
@@ -1218,6 +1220,7 @@ pub fn start(app: &mut App) {
             servers: HashMap::new(),
             dms: HashMap::new(),
             invites: HashMap::new(),
+            blocked: HashMap::new(),
             friends: HashMap::new(),
             invite_keys: Vec::new(),
             invites_busy: HashSet::new(),
@@ -1943,6 +1946,10 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
                     jump_to(app, ui, &event);
                 }
+            }
+            Event::Blocked { account, users } => {
+                with_net(|n| n.blocked.insert(account, users));
+                show_blocked(app, ui);
             }
             Event::Common { account, user, rooms } => common_came(app, ui, &account, &user, &rooms),
             Event::Threads { account, room, messages, loading } => {
@@ -2776,6 +2783,64 @@ fn change_room(ui: &AppWindow, c: RoomChange) {
     account_cmd(&account, AccountCommand::ChangeRoom { room, change: c });
 }
 
+/// This profile's Matrix accounts.
+fn matrix_accounts() -> Vec<String> {
+    with_net(|n| n.accounts.iter().filter(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone()).collect()).unwrap_or_default()
+}
+
+/// The people blocked on any of this profile's accounts, for Settings.
+fn show_blocked(app: &App, ui: &AppWindow) {
+    let here = matrix_accounts();
+    let mut all: Vec<String> = with_net(|n| here.iter().filter_map(|a| n.blocked.get(a)).flatten().cloned().collect()).unwrap_or_default();
+    all.sort();
+    all.dedup();
+    st(ui).set_blocked(model(all.into_iter().map(Into::into).collect()));
+    block_state(app, ui);
+}
+
+/// What the open person menu's Block line does.
+pub fn block_state(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    let u = s.get_user();
+    let can = is_real(app) && !u.is_me && u.protocol == "matrix" && u.handle.starts_with('@') && u.handle.contains(':');
+    s.set_user_block(match can {
+        false => 0,
+        true if s.get_blocked().iter().any(|b| b == u.handle) => 2,
+        true => 1,
+    });
+}
+
+/// Block (after asking) or unblock whoever the open menu is about.
+pub fn ask_block(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    let u = s.get_user();
+    let who = u.handle.to_string();
+    match s.get_user_block() {
+        0 => {}
+        2 => block(app, &who, false),
+        _ => {
+            let title = format!("Block {}?", u.name);
+            let body = format!("Nothing {who} writes or sends reaches you any more, in rooms you share too, and what they wrote before is hidden. They aren't told. You can unblock them here or in Settings → Accounts & profiles.");
+            let a = crate::features::Ask { title: &title, body: &body, action: "Block", confirm: true, danger: true, ..Default::default() };
+            crate::features::ask(ui, a, move |app, _, _| block(app, &who, true));
+        }
+    }
+}
+
+/// On every Matrix account of this profile: its chats are one list, so someone blocked on one
+/// account would still be there through another.
+pub fn block(app: &App, who: &str, on: bool) {
+    if !is_real(app) {
+        return;
+    }
+    for a in matrix_accounts() {
+        // (an account can't block itself)
+        if !with_net(|n| n.accounts.iter().any(|x| x.id == a && x.handle == who)).unwrap_or(false) {
+            account_cmd(&a, AccountCommand::Block { user: who.to_string(), on });
+        }
+    }
+}
+
 /// Asks before the person in the open menu is removed from the open room, or banned.
 pub fn ask_remove(app: &App, ui: &AppWindow, ban: bool) {
     let u = st(ui).get_user();
@@ -3447,7 +3512,7 @@ pub fn load_common(app: &App, ui: &AppWindow) {
     if !is_real(app) {
         return;
     }
-    let accounts = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+    let accounts = matrix_accounts();
     for user in crate::features::matrix_ids(app, ui) {
         for a in &accounts {
             account_cmd(a, AccountCommand::Common { user: user.clone() });

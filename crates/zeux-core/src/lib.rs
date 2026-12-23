@@ -688,6 +688,8 @@ pub enum Event {
     Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
     /// The first message of a room from a time on (`AccountCommand::AtDate`).
     Dated { account: String, room: String, event: String },
+    /// Everyone the account has blocked.
+    Blocked { account: String, users: Vec<String> },
     /// The rooms you share with someone (`AccountCommand::Common`).
     Common { account: String, user: String, rooms: Vec<String> },
     /// A room's threads, each as its first message, the latest active first
@@ -927,6 +929,8 @@ pub enum AccountCommand {
     /// what they are and their reactions, again as those change, and `React` finds them
     /// without the room open. Replaces what was followed in the room; none: stop.
     Watch { room: String, events: Vec<String> },
+    /// Matrix: block someone (nothing they write or send comes in any more), or stop that.
+    Block { user: String, on: bool },
     /// Matrix: the joined rooms someone is in too, as far as this device knows them
     /// (`Event::Common`).
     Common { user: String },

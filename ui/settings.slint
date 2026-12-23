@@ -808,6 +808,19 @@ component AccountsPage inherits VerticalLayout {
                     }
                 }
             }
+            for u in AppState.blocked: VerticalLayout {
+                Divider { }
+                SettingRow {
+                    title: u;
+                    desc: "Blocked: nothing they write or send reaches you (Matrix).";
+                    Button {
+                        text: "Unblock";
+                        kind: "ghost";
+                        height: 30px;
+                        clicked => { AppState.unblock(u); }
+                    }
+                }
+            }
             Divider { }
             SettingRow {
                 title: "Write to Discord";

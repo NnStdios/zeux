@@ -936,6 +936,8 @@ component PersonVolume inherits VerticalLayout {
 // Someone out of the open room (it asks first).
 component RemoveLine inherits Rectangle {
     in property <bool> ban;
+    in property <bool> block;
+    property <bool> lift: root.block && AppState.user-block == 2;
     height: 30px;
     border-radius: Theme.r-sm;
     background: ta.has-hover ? Theme.danger.with-alpha(0.16) : transparent;
@@ -944,15 +946,15 @@ component RemoveLine inherits Rectangle {
         padding-right: 12px;
         spacing: 10px;
         Image {
-            source: root.ban ? Icons.x : Icons.logout;
+            source: root.block || root.ban ? Icons.x : Icons.logout;
             width: 15px;
             height: 15px;
             y: (parent.height - self.height) / 2;
-            colorize: Theme.danger;
+            colorize: root.lift ? Theme.text-muted : Theme.danger;
         }
         Text {
-            text: root.ban ? "Ban from the room…" : "Remove from the room…";
-            color: Theme.danger;
+            text: root.block ? (root.lift ? "Unblock" : "Block…") : root.ban ? "Ban from the room…" : "Remove from the room…";
+            color: root.lift ? Theme.text : Theme.danger;
             font-size: Theme.fs-sm;
             vertical-alignment: center;
         }
@@ -961,7 +963,11 @@ component RemoveLine inherits Rectangle {
         mouse-cursor: pointer;
         clicked => {
             AppState.show-user-menu = false;
-            AppState.user-remove(root.ban);
+            if (root.block) {
+                AppState.user-block-ask();
+            } else {
+                AppState.user-remove(root.ban);
+            }
         }
     }
 }
@@ -1027,6 +1033,8 @@ export component UserMenu inherits Glass {
         if AppState.user.may-remove || AppState.user.may-ban: Divider { }
         if AppState.user.may-remove: RemoveLine { }
         if AppState.user.may-ban: RemoveLine { ban: true; }
+        if AppState.user-block != 0: Divider { }
+        if AppState.user-block != 0: RemoveLine { block: true; }
         // their voice volume, for you only (0–200 %)
         if !AppState.user.is-me: Divider { }
         if !AppState.user.is-me: PersonVolume { }

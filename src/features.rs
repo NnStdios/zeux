@@ -1363,6 +1363,7 @@ pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu
     s.set_user(profile_for(app, ui, name));
     s.set_user_common(model(vec![]));
     s.set_user_common_ready(false);
+    crate::backend::block_state(app, ui);
     if menu {
         s.set_show_user(false);
         // the menu keeps itself off the pointer
@@ -2661,8 +2662,11 @@ pub fn wire(win: &AppWindow) {
                 (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
                 st(ui).set_user(u);
             }
+            crate::backend::block_state(app, ui);
         })
     });
+    s.on_user_block_ask(|| with_app(|app, ui| crate::backend::ask_block(app, ui)));
+    s.on_unblock(|user| with_app(|app, _| crate::backend::block(app, &user, false)));
     s.on_user_remove(|ban| with_app(|app, ui| crate::backend::ask_remove(app, ui, ban)));
     s.on_user_profile(|| {
         let ui = ui();
