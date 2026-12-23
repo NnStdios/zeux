@@ -3325,7 +3325,12 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
         if !m.emoji_pics.is_empty() && m.media.is_none() {
             x.emoji_pics = model(m.emoji_pics.iter().map(|u| avatar_key(account, u)).collect());
         } else if m.kind != MsgKind::System && m.media.is_none() {
-            let mut blocks = crate::rich::blocks(&x.text);
+            if let Some(p) = &m.poll {
+                fill_poll(&mut x, p);
+            }
+            // (a poll's answers are rows of their own, under its question)
+            let said = m.poll.as_ref().map_or(x.text.to_string(), |p| format!("📊 **{}**", p.question));
+            let mut blocks = crate::rich::blocks(&said);
             // a few emoji alone are drawn large (Discord draws up to 27 so)
             x.jumbo = blocks.is_empty() && core::emoji::emoji_only(&x.text).is_some_and(|n| n <= 27);
             // plain text too is drawn as StyledText, which can be selected
@@ -3341,6 +3346,97 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
         out.push(x);
     }
     mock::group(out)
+}
+
+fn fill_poll(x: &mut Message, p: &core::PollInfo) {
+    let most = p.answers.iter().map(|a| a.votes).max().unwrap_or(0);
+    let row = |a: &core::PollAnswer| crate::PollAnswer {
+        id: a.id.clone().into(),
+        text: a.text.clone().into(),
+        votes: a.votes as i32,
+        share: a.votes as f32 / p.voters.max(1) as f32,
+        mine: a.mine,
+        lead: a.votes == most,
+    };
+    x.poll = model(p.answers.iter().map(row).collect());
+    x.poll_state = if p.ended { "ended" } else if p.shown { "open" } else { "hidden" }.into();
+    x.poll_max = p.max as i32;
+    x.poll_voters = p.voters as i32;
+    x.poll_note = poll_note(p).into();
+}
+
+/// "3 votes · pick one", "1 vote · the result shows when it ends", "The poll has ended · 5 votes".
+fn poll_note(p: &core::PollInfo) -> String {
+    let votes = match p.voters {
+        0 => "No votes yet".to_string(),
+        1 => "1 vote".into(),
+        n => format!("{n} votes"),
+    };
+    if p.ended {
+        return format!("The poll has ended · {}", if p.voters == 0 { "no votes" } else { &votes });
+    }
+    let pick = match p.max {
+        0 | 1 => "pick one".to_string(),
+        n if n as usize >= p.answers.len() => "pick any".into(),
+        n => format!("pick up to {n}"),
+    };
+    let kept = if p.shown { "" } else { " · the result shows when it ends" };
+    format!("{votes} · {pick}{kept}")
+}
+
+/// What you have picked once answer `i` is clicked: with one answer it takes the other's
+/// place (or is let go), with several it's added or let go. None: that would be too many.
+fn picked(p: &core::PollInfo, i: usize) -> Option<Vec<bool>> {
+    let mut v: Vec<bool> = p.answers.iter().map(|a| a.mine).collect();
+    let on = !*v.get(i)?;
+    if p.max <= 1 {
+        v.fill(false);
+    }
+    v[i] = on;
+    (v.iter().filter(|x| **x).count() <= p.max.max(1) as usize).then_some(v)
+}
+
+/// The poll as its row shows it.
+fn poll_of(m: &Message) -> core::PollInfo {
+    core::PollInfo {
+        question: String::new(),
+        answers: m.poll.iter().map(|a| core::PollAnswer { id: a.id.to_string(), text: a.text.to_string(), votes: a.votes.max(0) as u32, mine: a.mine }).collect(),
+        max: m.poll_max.max(1) as u32,
+        voters: m.poll_voters.max(0) as u32,
+        shown: m.poll_state != "hidden",
+        ended: m.poll_state == "ended",
+    }
+}
+
+/// An answer of the poll in message `mi` clicked. It shows at once; the server's count follows.
+pub fn poll_vote(app: &mut App, ui: &AppWindow, mi: usize, ai: usize) {
+    let Some(mut m) = app.messages.row_data(mi) else { return };
+    let mut p = poll_of(&m);
+    if p.ended || m.pending {
+        return;
+    }
+    let Some(now) = picked(&p, ai) else { return toast(ui, &format!("Pick up to {}: let one go first", p.max)) };
+    let before = p.answers.iter().any(|a| a.mine);
+    for (a, on) in p.answers.iter_mut().zip(&now) {
+        a.votes = (a.votes + *on as u32).saturating_sub(a.mine as u32);
+        a.mine = *on;
+    }
+    p.voters = (p.voters + now.contains(&true) as u32).saturating_sub(before as u32);
+    fill_poll(&mut m, &p);
+    let event = m.id.to_string();
+    app.messages.set_row_data(mi, m);
+    if let Some((account, room)) = open_key(app) {
+        let answers = p.answers.iter().filter(|a| a.mine).map(|a| a.id.clone()).collect();
+        account_cmd(&account, AccountCommand::Vote { room, event, answers });
+    }
+}
+
+/// "End poll" on a poll of yours: asked first, it can't be opened again.
+pub fn poll_end(app: &mut App, ui: &AppWindow, mi: usize) {
+    let (Some((account, room)), Some(m)) = (open_key(app), app.messages.row_data(mi)) else { return };
+    let event = m.id.to_string();
+    let a = crate::features::Ask { title: "End this poll?", body: "Everyone sees the result, and nobody can vote any more. It can't be opened again.", action: "End poll", confirm: true, ..Default::default() };
+    crate::features::ask(ui, a, move |_, _, _| account_cmd(&account, AccountCommand::EndPoll { room, event }));
 }
 
 /// Lays out a message's attachment: a picture (or its placeholder) for images, stickers and
@@ -4674,6 +4770,8 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.grouped == b.grouped
         && a.reply_author == b.reply_author
         && a.reply_text == b.reply_text
+        && (&a.poll_state, &a.poll_note) == (&b.poll_state, &b.poll_note)
+        && a.poll.iter().eq(b.poll.iter())
         && a.image_ready == b.image_ready
         && a.embed_title == b.embed_title
         && a.has_embed_image == b.has_embed_image
@@ -6371,6 +6469,39 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             crate::select_profile(app, ui, i);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod polls {
+    use super::*;
+
+    fn poll(max: u32, mine: &[bool]) -> core::PollInfo {
+        let answers = mine.iter().enumerate().map(|(i, m)| core::PollAnswer { id: i.to_string(), votes: *m as u32, mine: *m, ..Default::default() }).collect();
+        core::PollInfo { answers, max, voters: 1, shown: true, ..Default::default() }
+    }
+
+    #[test]
+    fn one_answer_takes_the_others_place() {
+        assert_eq!(picked(&poll(1, &[true, false, false]), 1), Some(vec![false, true, false]));
+        assert_eq!(picked(&poll(1, &[true, false, false]), 0), Some(vec![false; 3]));
+        assert_eq!(picked(&poll(1, &[false]), 4), None);
+    }
+
+    #[test]
+    fn several_answers_up_to_their_number() {
+        assert_eq!(picked(&poll(2, &[true, false, false]), 2), Some(vec![true, false, true]));
+        assert_eq!(picked(&poll(2, &[true, false, true]), 1), None);
+        assert_eq!(picked(&poll(2, &[true, false, true]), 0), Some(vec![false, false, true]));
+    }
+
+    #[test]
+    fn a_poll_says_how_to_vote() {
+        assert_eq!(poll_note(&poll(1, &[true, false, false])), "1 vote · pick one");
+        assert_eq!(poll_note(&poll(3, &[true, false, false])), "1 vote · pick any");
+        let hidden = core::PollInfo { shown: false, voters: 5, ..poll(2, &[true, false, false]) };
+        assert_eq!(poll_note(&hidden), "5 votes · pick up to 2 · the result shows when it ends");
+        assert_eq!(poll_note(&core::PollInfo { ended: true, voters: 0, ..hidden }), "The poll has ended · no votes");
     }
 }
 

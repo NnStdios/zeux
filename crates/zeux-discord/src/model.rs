@@ -1146,6 +1146,7 @@ impl State {
                 last => ts_of(last),
             },
             emoji_pics: emoji_only(content),
+            poll: None,
             id,
         };
         self.note_embeds(m, &info.link);

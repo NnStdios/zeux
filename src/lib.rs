@@ -178,11 +178,17 @@ pub(crate) fn reply_to(app: &mut App, ui: &AppWindow, mi: usize) {
     features::pane_move(app, ui, "composer");
 }
 
+/// One of yours with text to change (not a file, not a poll: an edit would put plain text in
+/// its place).
+pub(crate) fn editable(m: &Message) -> bool {
+    m.own && !m.pending && !m.system && m.media_kind.is_empty() && m.poll_state.is_empty()
+}
+
 /// Edit message `mi` (one of yours) in the message box: its text goes in, and what was typed
 /// there waits until the edit is saved or dropped.
 pub(crate) fn start_edit(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    if !m.own || m.pending || m.system || !m.media_kind.is_empty() || !backend::real_chat(app) {
+    if !editable(&m) || !backend::real_chat(app) {
         return;
     }
     let s = st(ui);
@@ -214,7 +220,7 @@ pub(crate) fn end_edit(app: &mut App, ui: &AppWindow) {
 /// there was nothing to do.
 fn edit_step(app: &mut App, ui: &AppWindow, dir: i32) -> bool {
     let n = app.messages.row_count();
-    let mine = |i: usize| app.messages.row_data(i).is_some_and(|m| m.own && !m.pending && !m.system && m.media_kind.is_empty());
+    let mine = |i: usize| app.messages.row_data(i).is_some_and(|m| editable(&m));
     let at = app.editing.as_ref().and_then(|(id, _)| app.messages.iter().position(|m| m.id == id.as_str()));
     let next = match (at, dir < 0) {
         (None, true) => (n.saturating_sub(50)..n).rev().find(|&i| mine(i)),
@@ -2647,6 +2653,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_search_all(|x, y, more| with_app(|app, ui| backend::search_all(app, ui, x, y, more)));
     s.on_found_closed(|| with_app(|app, _| backend::found_closed(app)));
     s.on_back_to_latest(|| with_app(backend::back_to_latest));
+    s.on_poll_vote(|mi, ai| with_app(|app, ui| backend::poll_vote(app, ui, mi.max(0) as usize, ai.max(0) as usize)));
+    s.on_poll_end(|mi| with_app(|app, ui| backend::poll_end(app, ui, mi.max(0) as usize)));
     s.on_load_newer(|| with_app(|app, _| backend::load_newer(app)));
     s.on_pin_jump(|i| with_app(|app, ui| backend::pin_jump(app, ui, i.max(0) as usize)));
     s.on_pin_remove(|i| with_app(|app, ui| backend::pin_remove(app, ui, i.max(0) as usize)));

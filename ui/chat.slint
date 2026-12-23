@@ -199,6 +199,102 @@ component MessageText inherits StyledText {
     }
 }
 
+// A poll under its question: an answer per row, filled as far as its share of the voters.
+component PollCard inherits HorizontalLayout {
+    in property <Message> m;
+    in property <int> index;
+    property <bool> open: m.poll-state != "ended";
+    property <bool> counts: m.poll-state != "hidden";
+    padding-top: 2px;
+    padding-bottom: 6px;
+    VerticalLayout {
+        max-width: 460px;
+        horizontal-stretch: 1000;
+        spacing: 6px;
+        for a[ai] in m.poll: Rectangle {
+            height: max(36px, al.preferred-height);
+            border-radius: Theme.r-sm + 2px;
+            background: ata.has-hover && root.open ? Theme.hover-strong : Theme.hover;
+            border-width: 1px;
+            border-color: a.mine ? Theme.accent.with-alpha(0.55) : Theme.glass-border;
+            clip: true;
+            if root.counts && a.votes > 0: Rectangle {
+                x: 0;
+                width: parent.width * a.share;
+                background: a.mine || (!root.open && a.lead) ? Theme.accent.with-alpha(0.22) : Theme.text.with-alpha(0.07);
+                animate width { duration: Theme.anim; easing: Motion.ease; }
+            }
+            al := HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 12px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                spacing: 10px;
+                Rectangle {
+                    width: 18px;
+                    // (round for one answer, square for several, as forms have them)
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: m.poll-max > 1 ? 5px : 9px;
+                        border-width: a.mine ? 0px : 1.5px;
+                        border-color: Theme.text-faint;
+                        background: a.mine ? Theme.accent : transparent;
+                        if a.mine: Image {
+                            source: Icons.check;
+                            width: 12px;
+                            height: 12px;
+                            colorize: Theme.accent-fg;
+                        }
+                    }
+                }
+                Text {
+                    text: a.text;
+                    color: Theme.text;
+                    font-size: Theme.fs-md;
+                    font-weight: !root.open && a.lead && a.votes > 0 ? 650 : 400;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if root.counts && m.poll-voters > 0: Text {
+                    text: a.votes + " · " + round(a.share * 100) + "%";
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+            }
+            ata := TouchArea {
+                enabled: root.open;
+                mouse-cursor: root.open ? pointer : default;
+                accessible-role: checkbox;
+                accessible-label: a.text;
+                accessible-checked: a.mine;
+                accessible-action-default => { AppState.poll-vote(root.index, ai); }
+                clicked => { AppState.poll-vote(root.index, ai); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: m.poll-note;
+                color: Theme.text-faint;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
+            if m.own && root.open && !m.pending: Button {
+                text: "End poll";
+                kind: "ghost";
+                height: 28px;
+                clicked => { AppState.poll-end(root.index); }
+            }
+        }
+    }
+    Rectangle { horizontal-stretch: 1; }
+}
+
 component MessageRow inherits Rectangle {
     in property <Message> m;
     in property <int> index;
@@ -1205,6 +1301,10 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
+                    if m.poll-state != "": PollCard {
+                        m: m;
+                        index: root.index;
+                    }
                     if m.reactions.length > 0: HorizontalLayout {
                         alignment: start;
                         spacing: 6px;
@@ -1364,7 +1464,7 @@ component MessageRow inherits Rectangle {
                         icon-size: 16px;
                         clicked => { AppState.open-thread(root.index); }
                     }
-                    if root.social && m.own && !m.pending && m.media-kind == "": IconButton {
+                    if root.social && m.own && !m.pending && m.media-kind == "" && m.poll-state == "": IconButton {
                         icon: Icons.edit;
                         size: 30px;
                         icon-size: 15px;

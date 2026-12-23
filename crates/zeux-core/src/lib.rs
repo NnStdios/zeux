@@ -445,6 +445,30 @@ pub struct MessageInfo {
     /// The text is only custom emoji (Discord): their pictures in order, fetched as avatars
     /// are, drawn large in the text's place.
     pub emoji_pics: Vec<String>,
+    /// A poll to vote in (`text` says it too, for a preview, a copy and the search).
+    pub poll: Option<PollInfo>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PollInfo {
+    pub question: String,
+    pub answers: Vec<PollAnswer>,
+    /// How many answers one may pick.
+    pub max: u32,
+    /// How many people voted.
+    pub voters: u32,
+    /// The votes may be shown (else whoever started it keeps them to its end).
+    pub shown: bool,
+    pub ended: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PollAnswer {
+    pub id: String,
+    pub text: String,
+    pub votes: u32,
+    /// You picked it.
+    pub mine: bool,
 }
 
 /// What a web page says about itself (Open Graph), for the card under a message with a link.
@@ -877,6 +901,10 @@ pub enum AccountCommand {
     /// You're typing in a room (true, again every few seconds while you are) or stopped.
     Typing { room: String, typing: bool },
     React { room: String, event: String, key: String },
+    /// Your vote in a poll: every answer you pick, in place of those before (none: no vote).
+    Vote { room: String, event: String, answers: Vec<String> },
+    /// Ends a poll of yours.
+    EndPoll { room: String, event: String },
     /// Delete a message (yours, or anyone's where you moderate).
     Redact { room: String, event: String },
     /// Try a message that `failed` again (`Redact` takes one that wasn't sent back).

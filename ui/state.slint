@@ -195,6 +195,15 @@ export struct CloudItem {
     kind: string,
 }
 
+export struct PollAnswer {
+    id: string,
+    text: string,
+    votes: int,
+    share: float,         // of those who voted, 0 to 1
+    mine: bool,           // you picked it
+    lead: bool,           // no other has more votes
+}
+
 export struct Message {
     id: string,
     author: string,
@@ -269,6 +278,13 @@ export struct Message {
     file-size: string,
     zeux-cloud: bool,
     reactions: [Reaction],
+    // a poll's answers (its question is the text); poll-state: "" | open | hidden (open, its
+    // votes kept to the end) | ended; how many answers one may pick; "5 votes · pick one"
+    poll: [PollAnswer],
+    poll-state: string,
+    poll-max: int,
+    poll-voters: int,
+    poll-note: string,
     // you sent it (Delete in its menu)
     own: bool,
     // pinned in its room (its menu says Unpin)
@@ -1389,6 +1405,9 @@ export global AppState {
     // the chat shows older messages (around a pinned or found one), not its latest
     in-out property <bool> viewing-old;
     callback back-to-latest();
+    // a poll's `answer`-th answer picked, or let go; the poll ended
+    callback poll-vote(int, int);
+    callback poll-end(int);
     callback load-newer();
     // go to pinned message `i` in the chat; unpin it
     callback pin-jump(int);

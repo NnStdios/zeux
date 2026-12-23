@@ -814,6 +814,16 @@ impl Account {
                     let _ = t.toggle_reaction(&item, &key).await;
                 });
             }
+            AccountCommand::Vote { room, event, answers } => {
+                use matrix_sdk::ruma::events::poll::unstable_response::UnstablePollResponseEventContent;
+                let Ok(poll) = EventId::parse(&event) else { return };
+                self.answer_poll(&room, UnstablePollResponseEventContent::new(answers, poll).into(), "Your vote wasn't sent").await;
+            }
+            AccountCommand::EndPoll { room, event } => {
+                use matrix_sdk::ruma::events::poll::unstable_end::UnstablePollEndEventContent;
+                let Ok(poll) = EventId::parse(&event) else { return };
+                self.answer_poll(&room, UnstablePollEndEventContent::new("The poll has ended.", poll).into(), "Couldn't end the poll").await;
+            }
             AccountCommand::Redact { room, event } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let Some(item) = item_id(&event) else { return };
@@ -1681,6 +1691,17 @@ impl Account {
         }
     }
 
+    /// A vote in a poll, or its end (`failed`: what to say when it can't go out).
+    async fn answer_poll(&mut self, room: &str, content: matrix_sdk::ruma::events::AnyMessageLikeEventContent, failed: &'static str) {
+        let Some(t) = self.timeline_for(room).await else { return };
+        let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+        tokio::spawn(async move {
+            if let Err(e) = t.send(content).await {
+                ev.send(Event::Notice { account: id, text: format!("{failed}: {e}") });
+            }
+        });
+    }
+
     async fn publish_invites(&mut self) {
         let mut v = Vec::new();
         for room in self.client.invited_rooms() {
@@ -2191,6 +2212,22 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                     let show = ended || p.kind == matrix_sdk::ruma::events::poll::start::PollKind::Disclosed;
                     let answers: Vec<_> = p.answers.iter().map(|a| (a.text.as_str(), p.votes.get(&a.id).map_or(0, |v| v.len()))).collect();
                     m.text = poll_text(&p.question, &answers, show, ended);
+                    let voters: HashSet<_> = p.votes.values().flatten().collect();
+                    m.poll = Some(zeux_core::PollInfo {
+                        question: p.question.clone(),
+                        max: (p.max_selections as u32).max(1),
+                        voters: voters.len() as u32,
+                        shown: show,
+                        ended,
+                        answers: p
+                            .answers
+                            .iter()
+                            .map(|a| {
+                                let by = p.votes.get(&a.id).map(Vec::as_slice).unwrap_or_default();
+                                zeux_core::PollAnswer { id: a.id.clone(), text: a.text.clone(), votes: by.len() as u32, mine: by.iter().any(|u| u == me) }
+                            })
+                            .collect(),
+                    });
                 }
                 MsgLikeKind::Redacted => {
                     m.kind = MsgKind::System;

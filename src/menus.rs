@@ -382,7 +382,7 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     }
     if social && !m.pending {
         v.push(icon(item("msg:react", "Add reaction…"), "smile"));
-        if m.own && backend::real_chat(app) && !m.system && m.media_kind.is_empty() {
+        if crate::editable(&m) && backend::real_chat(app) {
             v.push(icon(item("msg:edit", "Edit message"), "edit"));
         }
         v.push(icon(item("msg:reply", "Reply"), "reply"));
