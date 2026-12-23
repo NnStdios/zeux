@@ -5347,6 +5347,14 @@ pub fn reply_taken(app: &mut App, ui: &AppWindow) -> Option<String> {
 /// it stays unread and in the inbox. Before, the room stayed "open" to its account, and every
 /// new message was marked read as it came in.
 pub fn screen_changed(app: &App, ui: &AppWindow) {
+    thread_local! {
+        /// Home's page when your bar was last filled in.
+        static PAGE: RefCell<SharedString> = RefCell::default();
+    }
+    let page = if app.ws == 0 { st(ui).get_home_page() } else { SharedString::new() };
+    if PAGE.with(|p| p.replace(page.clone()) != page) {
+        show_me(app, ui);
+    }
     let now = on_screen(app, ui);
     let gone = with_net(|n| if n.open.is_some() && n.open != now { n.open.take() } else { None }).flatten();
     if let Some((account, _)) = gone {
@@ -5935,22 +5943,29 @@ fn follow_voice(ui: &AppWindow) {
 }
 
 /// Your bar at the foot of the sidebar: the account of the chat or server you're in (on Home
-/// without one open: the account picked, if just one, else your first account with a profile;
-/// a Mumble identity is only a name).
+/// without one open: the account picked, if just one, else your first account with a profile,
+/// by the platforms' order in the rail: not by which one connected first, which made it a
+/// plugin's account more often than not; a Mumble identity is only a name).
 pub fn show_me(app: &App, ui: &AppWindow) {
     if !is_real(app) {
         return;
     }
     let here = if app.ws == 0 {
-        app.dm.and_then(|d| with_net(|n| n.dm_keys.get(d).map(|k| k.0.clone())).flatten())
+        // (Home's own pages keep the last DM in mind: it's not on screen)
+        app.dm.filter(|_| st(ui).get_home_page() == "dm").and_then(|d| with_net(|n| n.dm_keys.get(d).map(|k| k.0.clone())).flatten())
     } else {
         app.profiles[0].workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|s| s.server.id.split(SEP).next().map(str::to_string))
     };
     let picked: Vec<String> = app.x.accounts_shown.clone();
+    let platforms: Vec<&str> = app.profiles[0].workspaces.iter().map(|w| w.kind).collect();
     let Some(a) = with_net(|n| {
         let by_id = here.as_ref().and_then(|id| n.accounts.iter().find(|a| a.id == *id));
         let one_picked = (picked.len() == 1).then(|| n.accounts.iter().find(|a| a.handle == picked[0])).flatten();
-        by_id.or(one_picked).or_else(|| n.accounts.iter().find(|a| caps(a.protocol).profile && n.profiles.here(&a.id))).or_else(|| n.accounts.iter().find(|a| n.profiles.here(&a.id))).cloned()
+        let first = || {
+            let at = |a: &core::AccountInfo| platforms.iter().position(|p| *p == a.protocol).unwrap_or(usize::MAX);
+            n.accounts.iter().filter(|a| n.profiles.here(&a.id)).min_by_key(|a| (!caps(a.protocol).profile, at(a), a.id.as_str()))
+        };
+        by_id.or(one_picked).or_else(first).cloned()
     })
     .flatten() else {
         return;
