@@ -929,6 +929,11 @@ export global AppState {
     // Settings' page whose blocks have come in (-1: it was just opened)
     in-out property <int> settings-settled: -1;
     in-out property <int> settings-page: 1;
+    // Settings → Voice & video → Hear yourself: 0 nothing, 1 listening (`left` seconds), 2 playing
+    in-out property <int> mic-test;
+    in-out property <int> mic-test-left;
+    in-out property <float> mic-test-level;
+    callback mic-test-pressed();
     // the search in Settings: what it finds, and the row that was picked (its page's groups open
     // at the first tick, the row says where it is at the second)
     in-out property <string> settings-query;

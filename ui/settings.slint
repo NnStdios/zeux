@@ -2451,6 +2451,32 @@ component VoicePage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
+                title: "Hear yourself";
+                desc: AppState.mic-test == 1 ? "Say something: it plays back in a moment." : AppState.mic-test == 2 ? "This is how others hear you." : "Records five seconds with the settings above and plays them back. Nobody else hears it, and it isn't kept.";
+                HorizontalLayout {
+                    spacing: 10px;
+                    if AppState.mic-test == 1: Rectangle {
+                        width: 90px;
+                        height: 8px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: Theme.track;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * min(1, AppState.mic-test-level);
+                            border-radius: 4px;
+                            background: Theme.success;
+                        }
+                    }
+                    Button {
+                        kind: "secondary";
+                        text: AppState.mic-test == 1 ? "Listening… " + AppState.mic-test-left : AppState.mic-test == 2 ? "Playing…" : "Test the microphone";
+                        clicked => { AppState.mic-test-pressed(); }
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Push to talk";
                 desc: AppState.ptt-binding ? "Press the key or mouse button to use (Esc cancels)." : "Works while Zeux is in the background too. Click the key to change it.";
                 HorizontalLayout {

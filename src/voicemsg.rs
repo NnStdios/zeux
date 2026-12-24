@@ -70,8 +70,18 @@ fn open(ui: &AppWindow, chat: Chat) {
     });
     REC.with(|r| *r.borrow_mut() = Some(Rec { chat, id, what: What::Opening, timer: Timer::default() }));
     show(ui);
+    let settings = settings(ui);
+    // a device can take a while to open: not on the UI's thread
+    std::thread::spawn(move || {
+        let got = Recorder::start(&settings);
+        let _ = slint::invoke_from_event_loop(move || opened(id, got));
+    });
+}
+
+/// How the microphone is recorded: the device and what is done to its sound, as in a call.
+pub fn settings(ui: &AppWindow) -> zeux_voice::Settings {
     let cfg = backend::voice_config(ui);
-    let settings = zeux_voice::Settings {
+    zeux_voice::Settings {
         noise_suppression: cfg.noise_suppression,
         noise: match cfg.noise {
             1 => zeux_voice::Noise::Strong,
@@ -81,12 +91,7 @@ fn open(ui: &AppWindow, chat: Chat) {
         auto_gain: cfg.auto_gain,
         input: (!cfg.input.is_empty()).then_some(cfg.input),
         ..Default::default()
-    };
-    // a device can take a while to open: not on the UI's thread
-    std::thread::spawn(move || {
-        let got = Recorder::start(&settings);
-        let _ = slint::invoke_from_event_loop(move || opened(id, got));
-    });
+    }
 }
 
 fn opened(id: u64, got: Result<Recorder, String>) {

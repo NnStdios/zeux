@@ -24,6 +24,7 @@ mod menus;
 mod metered;
 mod overlay;
 mod convert;
+mod mictest;
 mod mock;
 mod notify;
 mod player;
@@ -1688,6 +1689,7 @@ pub fn run(launch: Launch) {
 
     ui.run().expect("event loop");
     voicemsg::quit();
+    mictest::quit();
     // the network thread ends before the process does
     backend::shutdown();
 }
@@ -3104,6 +3106,7 @@ fn wire_callbacks(win: &AppWindow) {
         st(&ui()).set_settings_hits(model(hits.collect()));
     });
     s.on_settings_go(|i| settings_go(&ui(), i.max(0) as usize));
+    s.on_mic_test_pressed(|| with_app(|app, ui| mictest::press(app, ui)));
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();
