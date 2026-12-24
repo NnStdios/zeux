@@ -7403,6 +7403,8 @@ fn discord_login_step(s: &AppState, account: String, protocol: &str, step: Login
             s.set_discord_text("".into());
         }
         LoginStep::Code { code, about } => {
+            // (ready to paste on the page that asks for it)
+            crate::features::copy_as(&crate::ui(), &code, "The code is copied: paste it in the browser");
             s.set_login_code(code.into());
             s.set_discord_step("code".into());
             s.set_discord_text(about.into());

@@ -1487,8 +1487,13 @@ pub fn yank(app: &App, ui: &AppWindow, text: &str, linewise: bool, block: bool) 
 }
 
 pub fn copy_text(ui: &AppWindow, text: &str) {
+    copy_as(ui, text, "Copied");
+}
+
+/// Copies `text`, and says so with `done`.
+pub fn copy_as(ui: &AppWindow, text: &str, done: &str) {
     match clipboard(|c| c.set_text(text.to_string())) {
-        Ok(()) => toast(ui, "Copied"),
+        Ok(()) => toast(ui, done),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
     }
 }
