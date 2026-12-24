@@ -5699,6 +5699,56 @@ pub fn has_days(app: &App) -> bool {
     chat_protocol(app) == "matrix" && open_key(app).is_some_and(|k| core::split_thread(&k.1).1.is_none())
 }
 
+/// Messages as a text file: each day, then a line a message (its next lines set in under it).
+fn as_text(title: &str, rows: &[Message]) -> String {
+    let mut out = format!("{title}\n");
+    for m in rows {
+        if !m.day_divider.is_empty() {
+            out.push_str(&format!("\n--- {} ---\n", m.day_divider));
+        }
+        let mut said: Vec<String> = Vec::new();
+        if !m.reply_author.is_empty() {
+            said.push(format!("(to {}: {})", m.reply_author, one_line(&m.reply_text)));
+        }
+        if !m.text.is_empty() {
+            said.push(m.text.to_string());
+        }
+        if !m.file_name.is_empty() {
+            said.push(format!("[{}]", m.file_name));
+        } else if !m.media_kind.is_empty() {
+            said.push(format!("[{}]", m.media_kind));
+        }
+        let said = said.join(" ").replace('\n', "\n      ");
+        let edited = if m.edited { " (edited)" } else { "" };
+        match m.system {
+            true => out.push_str(&format!("{}  * {said}\n", m.time)),
+            false => out.push_str(&format!("{}  {}: {said}{edited}\n", m.time, m.author)),
+        }
+    }
+    out
+}
+
+/// The open chat is this one, with something in it to save.
+pub fn can_save_chat(app: &App, account_rooms: &[(String, String, Option<usize>)]) -> bool {
+    let Some((account, room)) = open_key(app) else { return false };
+    app.messages.row_count() > 0 && rooms_by_account(account_rooms).get(&account).is_some_and(|r| r.len() == 1 && r[0] == room)
+}
+
+/// The open chat's loaded messages, as a text file picked where.
+pub fn save_chat(app: &App, ui: &AppWindow, title: &str) {
+    let rows: Vec<Message> = app.messages.iter().collect();
+    // (what a file name can't have)
+    let name: String = title.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let path = pick_file(true, &format!("{}.txt", name.trim().trim_end_matches('.')));
+    if path.is_empty() {
+        return;
+    }
+    match std::fs::write(&path, as_text(title, &rows)) {
+        Ok(()) => toast(ui, &format!("Saved {} messages", rows.len())),
+        Err(e) => toast(ui, &format!("Couldn't save the chat: {e}")),
+    }
+}
+
 /// Settings → Clock was changed: the lists and the open chat are written again.
 pub fn clock_changed(app: &mut App, ui: &AppWindow) {
     if !core::time::set_twelve(st(ui).get_clock_12()) || !is_real(app) {
@@ -6865,6 +6915,19 @@ mod tests {
         assert!(near(fit(MediaKind::Image, 100, 50), (200.0, 100.0)));
         assert!(near(fit(MediaKind::Image, 16, 8), (48.0, 24.0)));
     }
+    #[test]
+    fn a_chat_as_text() {
+        let m = |author: &str, time: &str, text: &str| Message { author: author.into(), time: time.into(), text: text.into(), ..Default::default() };
+        let rows = [
+            Message { day_divider: "Today".into(), ..m("Ana", "14:05", "one\ntwo") },
+            Message { reply_author: "Ana".into(), reply_text: "one\ntwo".into(), edited: true, ..m("Luka", "14:06", "yes") },
+            Message { file_name: "a.pdf".into(), ..m("Ana", "14:07", "") },
+            Message { system: true, ..m("", "14:08", "Ana left") },
+        ];
+        let want = "Kino\n\n--- Today ---\n14:05  Ana: one\n      two\n14:06  Luka: (to Ana: one two) yes (edited)\n14:07  Ana: [a.pdf]\n14:08  * Ana left\n";
+        assert_eq!(super::as_text("Kino", &rows), want);
+    }
+
     #[test]
     fn hidden_everywhere_is_quiet() {
         let room = |id: &str| core::ChannelInfo { id: id.into(), ..Default::default() };

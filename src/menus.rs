@@ -745,6 +745,11 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     items.push(divider());
                     items.extend(link);
                 }
+                // the open chat's messages as a file
+                if matches!(what, "dm" | "channel" | "room") && backend::can_save_chat(app, &keys_of(app, &c)) {
+                    items.push(divider());
+                    items.push(icon(item("save-chat", "Save as text…"), "download"));
+                }
                 // a Matrix room's or space's settings
                 if let Some(to) = settings_at(what, &c, at).filter(|&to| backend::has_settings(app, to)) {
                     let label = if matches!(to, backend::SettingsAt::Space(..)) { "Space settings…" } else { "Room settings…" };
@@ -916,6 +921,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         "read" => mark_read(app, ui, &chats),
+        "save-chat" => backend::save_chat(app, ui, &title),
         "unread" => mark_unread(app, ui, &chats),
         "mute" | "unmute" => set_muted(app, ui, &chats, id == "mute"),
         "notify:mute" => set_muted(app, ui, &chats, true),
