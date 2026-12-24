@@ -425,6 +425,13 @@ fn stays_unread(ch: &mock::ChannelData, open: bool) -> bool {
     open || (ch.unread && !ch.muted) || ch.mentions > 0 || !ch.users.is_empty()
 }
 
+/// Only the unread rooms in the sidebar, or all of them again.
+fn set_only_unread(app: &mut App, ui: &AppWindow, on: bool) {
+    st(ui).set_only_unread(on);
+    refresh_channels(app, ui);
+    features::save_soon(ui);
+}
+
 fn refresh_channels(app: &mut App, ui: &AppWindow) {
     let sd = &app.profiles[app.p].workspaces[app.ws].servers[app.server];
     let mut visible = Vec::new();
@@ -3218,13 +3225,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_settings_go(|i| settings_go(&ui(), i.max(0) as usize));
     s.on_mic_test_pressed(|| with_app(|app, ui| mictest::press(app, ui)));
-    s.on_set_only_unread(|on| {
-        with_app(|app, ui| {
-            st(ui).set_only_unread(on);
-            refresh_channels(app, ui);
-            features::save_soon(ui);
-        });
-    });
+    s.on_set_only_unread(|on| with_app(|app, ui| set_only_unread(app, ui, on)));
     s.on_find_chats(|q| with_app(|app, ui| backend::find_chats(app, ui, &q)));
     s.on_join_found(|id| with_app(|app, ui| backend::join_found(app, ui, &id)));
     s.on_strip_photos_changed(|| zeux_core::details::keep(!st(&ui()).get_strip_photos()));

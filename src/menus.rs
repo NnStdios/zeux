@@ -954,7 +954,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
                 backend::open_new_room(app, ui, Some((ws, sv)), false);
             }
         }
-        "only-unread" => s.invoke_set_only_unread(!s.get_only_unread()),
+        "only-unread" => crate::set_only_unread(app, ui, !s.get_only_unread()),
         _ if id.starts_with("rooms:") => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::set_order(app, ui, ws, sv, &id[6..]);
