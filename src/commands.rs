@@ -107,11 +107,9 @@ fn starting(typed: &str, own: &[TypedCommand], works: impl Fn(At) -> bool) -> Ve
             all.push((c.name.into(), c.about.into()));
         }
     }
-    // (typed whole: Enter sends it, there's nothing left to pick)
-    if all.iter().any(|(name, _)| *name == typed) {
-        return vec![];
-    }
     all.retain(|(name, _)| name.starts_with(&typed));
+    // (typed whole, it stays, the first: Enter sends it then)
+    all.sort_by_key(|(name, _)| *name != typed);
     all.truncate(LISTED);
     all
 }
@@ -283,8 +281,8 @@ mod tests {
         assert_eq!(completing("/home/luka", 5), None);
         let names = |t: &str| starting(t, &[], |_| true).into_iter().map(|c| c.0).collect::<Vec<_>>();
         assert_eq!(names("/un"), ["/unban", "/unflip"]);
-        // typed whole: nothing to pick, Enter sends it
-        assert!(names("/me").is_empty());
+        // typed whole, it's still there
+        assert_eq!(names("/me"), ["/me"]);
         assert!(starting("/to", &[], |a| a != At::Matrix).is_empty());
     }
 
@@ -295,7 +293,7 @@ mod tests {
         assert_eq!(list("/")[..2], [("/me".to_string(), "Its own".to_string()), ("/join".into(), "".into())]);
         assert_eq!(list("/").iter().filter(|c| c.0 == "/me").count(), 1);
         assert_eq!(list("/j").len(), 1);
-        assert!(list("/join").is_empty());
+        assert_eq!(list("/join").len(), 1);
     }
 
     #[test]

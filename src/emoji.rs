@@ -139,11 +139,13 @@ pub fn search(q: &str) -> Vec<SharedString> {
 
 /// The `:name` being typed before the caret (a letter or more after the colon, the colon at
 /// the start or after a space or bracket), outside code: where its colon is (a byte offset) and
-/// the name. `cursor` is a byte offset into `text`.
+/// the name, with the colon after it when that's typed too. `cursor` is a byte offset into
+/// `text`.
 pub fn completing(text: &str, cursor: usize) -> Option<(usize, String)> {
     let before = text.get(..cursor)?;
-    let colon = before.rfind(':')?;
-    let name = &before[colon + 1..];
+    let open = before.strip_suffix(':').unwrap_or(before);
+    let colon = open.rfind(':')?;
+    let name = &open[colon + 1..];
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '+' | '-')) {
         return None;
     }
@@ -158,7 +160,7 @@ pub fn completing(text: &str, cursor: usize) -> Option<(usize, String)> {
     if line.replace("```", "").matches('`').count() % 2 == 1 {
         return None;
     }
-    Some((colon, name.to_string()))
+    Some((colon, before[colon + 1..].to_string()))
 }
 
 /// An `@name` being typed before the caret (a byte offset), outside code: where its `@` is,
@@ -210,8 +212,12 @@ pub fn one(text: &str) -> Option<String> {
     emojis::get(text).map(|_| text.to_string())
 }
 
-/// What the `:name` popup lists: the emoji and the shortcode each is typed as.
+/// What the `:name` popup lists: the emoji and the shortcode each is typed as. Typed to the
+/// end (`name:`), only the one it is.
 pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
+    if let Some(whole) = name.strip_suffix(':') {
+        return emojis::get_by_shortcode(whole).map(|e| (toned(e), format!(":{whole}:").into())).into_iter().collect();
+    }
     completions_by(name, crate::recent::uses)
 }
 
@@ -263,6 +269,9 @@ mod tests {
         assert_eq!(at("```\ncode\n```\n:skull"), Some("skull".into()));
         assert_eq!(at("`a` :skull"), Some("skull".into()));
         assert_eq!(at(":skull "), None);
+        // the colon after it typed too
+        assert_eq!(at("hi :skull:"), Some("skull:".into()));
+        assert_eq!((at("::"), at("12:30:"), at(":skull: :"), at("`:skull:")), (None, None, None, None));
         assert_eq!(completing("hi :sk tail", 6).map(|x| x.0), Some(3));
     }
 
@@ -304,6 +313,8 @@ mod tests {
         assert_eq!(first("facep").as_deref(), Some(":facepalm:"));
         assert_eq!(first("facepalm").as_deref(), Some(":facepalm:"));
         assert_eq!(first("joy").as_deref(), Some(":joy:"));
+        assert_eq!(completions("sob:"), [("😭".into(), ":sob:".into())]);
+        assert!(completions("so:").is_empty());
         assert_eq!(first("thumbsup").as_deref(), Some(":thumbsup:"));
     }
 }

@@ -4309,7 +4309,9 @@ export component ChatPanel inherits Rectangle {
                                             AppState.emoji-hit = Math.mod(AppState.emoji-hit + 1, n);
                                             return accept;
                                         }
-                                        if (e.text == Key.Return && !e.modifiers.shift && !e.modifiers.control) {
+                                        // (a command typed whole has nothing to fill in: it's sent)
+                                        if (e.text == Key.Return && !e.modifiers.shift && !e.modifiers.control
+                                            && !(AppState.emoji-hits[AppState.emoji-hit].emoji == "/" && AppState.emoji-hits[AppState.emoji-hit].code == self.text)) {
                                             root.apply-emoji(AppState.emoji-hit);
                                             return accept;
                                         }
