@@ -877,6 +877,27 @@ component AccountsPage inherits VerticalLayout {
 component MediaPage inherits VerticalLayout {
     spacing: 18px;
     PageTitle { title: "Media"; subtitle: "The player, what attachments become, and link and cloud previews."; }
+    SectionLabel { text: "SENDING"; }
+    Card {
+        height: snl.preferred-height;
+        snl := VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            SettingRow {
+                title: "Remove photo details";
+                desc: "Where and when a photo was taken, and with what, is taken out of the file before it's sent. The picture stays as it is.";
+                off-default: !AppState.strip-photos;
+                reset => { AppState.strip-photos = true; AppState.strip-photos-changed(); AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.strip-photos;
+                    toggled(on) => { AppState.strip-photos = on; AppState.strip-photos-changed(); AppState.caret-changed(); }
+                }
+            }
+        }
+    }
     SectionLabel { text: "PLAYER"; }
     Card {
         height: mpl.preferred-height;

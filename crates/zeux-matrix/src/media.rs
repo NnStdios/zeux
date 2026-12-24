@@ -541,6 +541,8 @@ pub async fn send_file(t: &Timeline, path: &str, reply_to: Option<OwnedEventId>)
     let bytes = tokio::fs::read(path).await.map_err(|e| format!("can't read {path}: {e}"))?;
     let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
     let (bytes, up) = tokio::task::spawn_blocking(move || {
+        // (where and when a photo was taken stays here)
+        let bytes = zeux_core::details::to_send(bytes);
         let up = prepare(&bytes, &name);
         (bytes, (up, name))
     })

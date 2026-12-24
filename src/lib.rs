@@ -3182,6 +3182,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_find_chats(|q| with_app(|app, ui| backend::find_chats(app, ui, &q)));
     s.on_join_found(|id| with_app(|app, ui| backend::join_found(app, ui, &id)));
+    s.on_strip_photos_changed(|| zeux_core::details::keep(!st(&ui()).get_strip_photos()));
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();

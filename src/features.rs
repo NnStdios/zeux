@@ -2109,6 +2109,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
         p.shown.insert(name, here);
     }
     p.link_previews = s.get_link_previews();
+    p.strip_photos = s.get_strip_photos();
     p.cloud_links = s.get_cloud_links();
     p.cloud_hosts = s.get_cloud_hosts().to_string();
     p.chat_previews = s.get_chat_previews();
@@ -2344,6 +2345,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         material::set_custom_frame(ui.window(), !p.system_titlebar);
         s.set_titlebar_drag(p.titlebar_drag);
         s.set_link_previews(p.link_previews);
+        s.set_strip_photos(p.strip_photos);
+        zeux_core::details::keep(!p.strip_photos);
         s.set_cloud_links(p.cloud_links);
         s.set_cloud_hosts(p.cloud_hosts.clone().into());
         s.set_chat_previews(p.chat_previews);

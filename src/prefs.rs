@@ -199,6 +199,8 @@ pub struct Prefs {
     pub shown: std::collections::BTreeMap<String, Shown>,
     /// A preview card under messages with a link (the homeserver fetches the page).
     pub link_previews: bool,
+    /// photos are sent without where and when they were taken
+    pub strip_photos: bool,
     /// Cloud share links: 0 plain, 1 looked up when clicked, 2 at once.
     pub cloud_links: i32,
     /// Clouds whose links load at once even when links load when clicked (space separated).
@@ -339,6 +341,7 @@ impl Default for Prefs {
             system_titlebar: false,
             titlebar_drag: true,
             shown: Default::default(),
+            strip_photos: true,
             link_previews: true,
             cloud_links: 1,
             cloud_hosts: String::new(),
@@ -519,6 +522,7 @@ impl Prefs {
                 put(&format!("shown.{name}.accounts"), v.accounts.join(","));
             }
             put("link_previews", self.link_previews.to_string());
+            put("strip_photos", self.strip_photos.to_string());
             put("cloud_links", self.cloud_links.to_string());
             put("cloud_hosts", self.cloud_hosts.clone());
             put("chat_previews", self.chat_previews.to_string());
@@ -821,6 +825,7 @@ impl Prefs {
                     }
                 }
                 "link_previews" => self.link_previews = b,
+                "strip_photos" => self.strip_photos = b,
                 "cloud_links" => self.cloud_links = v.parse::<i32>().unwrap_or(1).clamp(0, 2),
                 "cloud_hosts" => self.cloud_hosts = v.clone(),
                 "chat_previews" => self.chat_previews = b,
