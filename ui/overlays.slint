@@ -2267,7 +2267,6 @@ component UploadOption inherits HorizontalLayout {
         Text { text: root.desc; color: Theme.text-faint; font-size: Theme.fs-xs; wrap: word-wrap; }
     }
     Toggle {
-        y: (parent.height - self.height) / 2;
         controlled: true;
         checked: root.checked;
         toggled(on) => { root.toggled(on); }

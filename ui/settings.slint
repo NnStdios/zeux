@@ -655,7 +655,6 @@ component AccountsPage inherits VerticalLayout {
                         clicked => { AppState.account-here(ai, !a.in-profile); }
                     }
                     Toggle {
-                        y: (parent.height - self.height) / 2;
                         controlled: true;
                         checked: !a.off;
                         toggled(on) => { AppState.account-power(ai, on); }
@@ -3558,7 +3557,6 @@ component CursorPage inherits VerticalLayout {
                             changed(v) => { Caret.short-time = v * 1ms; AppState.caret-changed(); }
                         }
                         Toggle {
-                            y: (parent.height - self.height) / 2;
                             controlled: true;
                             checked: Caret.short-override;
                             toggled(on) => { Caret.short-override = on; AppState.caret-changed(); }
@@ -4082,6 +4080,7 @@ component PluginCard inherits Rectangle {
         }
         if !store: Toggle {
             y: 4px;
+            height: 22px;
             controlled: true;
             checked: p.enabled;
             toggled => { root.toggled(); }
@@ -4175,7 +4174,6 @@ component PlatformRow inherits Rectangle {
                 clicked => { AppState.platform-restart(p.id); }
             }
             if !p.broken: Toggle {
-                y: (parent.height - self.height) / 2;
                 controlled: true;
                 checked: p.on;
                 toggled(on) => { AppState.platform-power(p.id, on); }
@@ -4553,7 +4551,6 @@ component CursorTestBar inherits Rectangle {
                 vertical-alignment: center;
             }
             Toggle {
-                y: (parent.height - self.height) / 2;
                 controlled: true;
                 checked: root.demo;
                 toggled(on) => {

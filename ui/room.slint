@@ -238,7 +238,6 @@ export component RoomDialog inherits Glass {
                         }
                     }
                     Toggle {
-                        y: (parent.height - self.height) / 2;
                         controlled: true;
                         checked: r.indexed;
                         toggled(on) => { AppState.room-set("index", on ? "yes" : "no"); }
