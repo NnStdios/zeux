@@ -663,6 +663,19 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             if backend::takes_polls(app) {
                 items.push(MenuItem { hint: "/poll".into(), ..icon(item("plus:poll", "New poll…"), "poll") });
             }
+            if let Some((account, room)) = backend::open_key(app) {
+                items.push(icon(item("plus:later", "Send this later…"), "send"));
+                let waiting = crate::later::waiting(&account, &room);
+                if !waiting.is_empty() {
+                    items.push(divider());
+                }
+                for (at, text, when) in waiting {
+                    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let short: String = line.chars().take(28).collect();
+                    let dots = if short.len() < line.len() { "…" } else { "" };
+                    items.push(MenuItem { hint: when.into(), ..icon(item(&format!("plus:back:{at}"), &format!("Take back: {short}{dots}")), "x") });
+                }
+            }
         }
         "mic" => {
             items.push(MenuItem { checked: s.get_mic_muted(), ..icon(item("mute", "Mute microphone"), "mic-off") });
@@ -886,6 +899,8 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
     match id {
         "mute" if what == "mic" => toggle_mute(app, ui),
         "plus:file" => backend::attach(app, ui),
+        "plus:later" => crate::later::ask_send(app, ui),
+        _ if id.starts_with("plus:back:") => crate::later::take_back(ui, id[10..].parse().unwrap_or(0)),
         "plus:poll" => backend::open_new_poll(app, ui, ""),
         "deafen" => {
             if !s.get_deafened() {

@@ -20,6 +20,8 @@ enum What {
     Remind,
     /// Do not disturb ends: the status it was before is in `text`.
     Status,
+    /// A message of yours goes out.
+    Send,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -90,6 +92,39 @@ pub fn unmute_in(account: &str, room: &str, hours: u64) {
 pub fn muted_until(account: &str, room: &str) -> String {
     let at = with(|l| l.iter().find(|x| x.what == What::Unmute && x.account == account && x.room == room).map(|x| x.at_ms));
     at.map(|t| format!("until {}", time::clock(t))).unwrap_or_default()
+}
+
+/// Asks when to send what's in the message box of the open chat.
+pub fn ask_send(app: &App, ui: &AppWindow) {
+    let Some((account, room)) = backend::open_key(app) else { return };
+    let text = st(ui).get_draft().trim().to_string();
+    if text.is_empty() {
+        return toast(ui, "Write the message first, then pick when it goes");
+    }
+    let body = "When: 20m, 2h, 18:30, tomorrow or tomorrow 9:00. Zeux has to be running then; if it isn't, it goes out at the next start.";
+    let ask = features::Ask { title: "Send this later?", body, placeholder: "18:30", text: "1h", action: "Send then", ..Default::default() };
+    features::ask(ui, ask, move |_, ui, typed| {
+        let Some(min) = minutes_to(typed, time::minute_of_day()) else {
+            return toast(ui, "That isn't a time: write it like 20m, 2h, 18:30 or tomorrow 9:00");
+        };
+        let at_ms = time::now_ms() + min * 60_000;
+        change(|l| l.push(Later { what: What::Send, at_ms, account, room, event: String::new(), who: String::new(), text }));
+        crate::put_draft(ui, "");
+        toast(ui, &format!("It goes out: {}", when(at_ms)));
+    });
+}
+
+/// What waits to be sent in a chat: when in ms (for `take_back`), its text, when.
+pub fn waiting(account: &str, room: &str) -> Vec<(u64, String, String)> {
+    with(|l| l.iter().filter(|x| x.what == What::Send && x.account == account && x.room == room).map(|x| (x.at_ms, x.text.clone(), when(x.at_ms))).collect())
+}
+
+/// It isn't sent: its text goes back into the message box (after what is there).
+pub fn take_back(ui: &AppWindow, at_ms: u64) {
+    let Some(text) = with(|l| l.iter().find(|x| x.what == What::Send && x.at_ms == at_ms).map(|x| x.text.clone())) else { return };
+    change(|l| l.retain(|x| x.what != What::Send || x.at_ms != at_ms));
+    let now = st(ui).get_draft().trim_end().to_string();
+    crate::put_draft(ui, &if now.is_empty() { text } else { format!("{now}\n{text}") });
 }
 
 /// Do not disturb for `minutes`, or until tomorrow at eight; then the status it was before.
@@ -209,7 +244,7 @@ pub fn tick(ui: &AppWindow) {
     let done: Vec<Later> = due
         .into_iter()
         .filter(|x| match x.what {
-            What::Unmute => backend::connected(&x.account),
+            What::Unmute | What::Send => backend::connected(&x.account),
             What::Remind => !hush,
             What::Status => true,
         })
@@ -217,6 +252,7 @@ pub fn tick(ui: &AppWindow) {
     for x in &done {
         match x.what {
             What::Unmute => backend::account_cmd(&x.account, AccountCommand::Mute { rooms: vec![x.room.clone()], muted: false }),
+            What::Send => backend::account_cmd(&x.account, AccountCommand::Send { room: x.room.clone(), text: x.text.clone(), reply_to: None }),
             What::Status => {
                 st(ui).set_presence_state(x.text.as_str().into());
                 features::privacy_changed(ui);
