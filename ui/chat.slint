@@ -3076,7 +3076,7 @@ export component ChatPanel inherits Rectangle {
                     }
                     pinb := IconButton {
                         icon: Icons.pin;
-                        active: AppState.show-pins && !AppState.pins-found;
+                        active: AppState.show-pins && !AppState.pins-found && !AppState.pins-edits && !AppState.pins-saved;
                         kb: head.has-focus && AppState.head-cursor == 1;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.open-pins(); }
