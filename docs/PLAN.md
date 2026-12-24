@@ -624,7 +624,7 @@ Built and tested (`cargo test`), and seen working on made-up Matrix and Mumble s
 - **Settings**: a search over all of them (`src/setfind.rs`), Hear yourself (`src/mictest.rs`), a 12-hour clock, moving pictures always / under the pointer / never.
 - **Matrix**: New chat finds people and public rooms by name, a list of the account's sessions with signing out.
 - **Calls**: the call card says how long you've been in.
-- **Discord's QR sign-in answers 403**: Discord's bot protection refuses the connection before a code comes. The dialog says so now. Zeux won't pass itself off as the official app or a browser to get past it.
+- **Discord's QR sign-in answered 403** (fixed Dec 24): the QR connection still used wreq's own WebSocket handshake (lowercase header names, `Connection: upgrade`), which Cloudflare turns away, as it did the gateway on Dec 13. It now opens through the gateway's handshake (`gateway::open`, Chromium's headers in its order and spelling). Checked without an account: the old way got 403, the new one hello, nonce_proof and a QR fingerprint that matches our key. Not yet tried with a scan.
 
 ### Vim and the cursor
 - ~~**Smooth caret in vim's command line**~~: done in round 12 (the line and its cursor share one box, so the cursor's target moves with the line: glide, effects and the blink restart now work; seen in the demo, the glide itself not judged by eye). It was (seen in round 9): the : / ? line's cursor has no smoothing or effects and blinks all the time; give it the box caret's glide, effects and blink settings.

@@ -23,7 +23,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, frame::coding::CloseCode};
 pub use tokio_tungstenite::tungstenite::Message;
 
-type WebSocket = WebSocketStream<wreq::Upgraded>;
+pub type WebSocket = WebSocketStream<wreq::Upgraded>;
 
 /// The handshake's headers in the order and spelling Chromium sends them for a page's
 /// WebSocket (HTTP/1.1, where both show).
@@ -200,57 +200,7 @@ impl Gateway {
             (Some(u), true) => format!("{}/?v=9&encoding=json&compress=zlib-stream", u.trim_end_matches('/')),
             _ => GATEWAY_URL.to_string(),
         };
-        // only Discord's gateways
-        if !url.starts_with("wss://") || !host_of(&url).is_some_and(|h| h == "discord.gg" || h.ends_with(".discord.gg")) {
-            return Err(ConnectError::Failed("an unexpected gateway address".into()));
-        }
-        // the upgrade by hand: wreq's own WebSocket builder writes `Connection: upgrade` and
-        // header names in lowercase, which Chromium doesn't
-        let key = {
-            use base64::Engine;
-            base64::engine::general_purpose::STANDARD.encode(uuid::Uuid::new_v4().as_bytes())
-        };
-        let mut order = wreq::header::OrigHeaderMap::new();
-        for h in HANDSHAKE_ORDER {
-            order.insert(h);
-        }
-        let resp = client
-            .get(url.replacen("wss://", "https://", 1))
-            .version(wreq::Version::HTTP_11)
-            .orig_headers(order)
-            .header("connection", "Upgrade")
-            .header("pragma", "no-cache")
-            .header("cache-control", "no-cache")
-            .header("user-agent", p.user_agent())
-            .header("upgrade", "websocket")
-            .header("origin", ORIGIN)
-            .header("sec-websocket-version", "13")
-            .header("accept-encoding", "gzip, deflate, br, zstd")
-            .header("accept-language", p.host.locale.clone())
-            .header("sec-websocket-key", key.clone())
-            .header("sec-websocket-extensions", "permessage-deflate; client_max_window_bits")
-            .send()
-            .await
-            .map_err(|e| ConnectError::Failed(crate::rest::short_error(&e)))?;
-        let status = resp.status().as_u16();
-        if (400..500).contains(&status) {
-            return Err(ConnectError::Refused(status));
-        }
-        if status != 101 {
-            return Err(ConnectError::Failed(format!("HTTP {status} instead of a WebSocket")));
-        }
-        let h = resp.headers();
-        let has = |name: &str, want: &str| h.get(name).and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().contains(want));
-        let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
-        if !has("upgrade", "websocket") || !has("connection", "upgrade") || h.get("sec-websocket-accept").and_then(|v| v.to_str().ok()) != Some(accept.as_str()) {
-            return Err(ConnectError::Failed("a broken WebSocket handshake".into()));
-        }
-        // compressed frames are something Zeux can't read yet: better no connection than a wrong one
-        if h.contains_key("sec-websocket-extensions") {
-            return Err(ConnectError::Failed("the gateway turned on permessage-deflate, which Zeux can't read yet".into()));
-        }
-        let upgraded = resp.upgrade().await.map_err(|e| ConnectError::Failed(crate::rest::short_error(&e)))?;
-        let ws = WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await;
+        let ws = open(client, p, &url).await?;
         self.ws = Some(ws);
         self.inflate = Inflater::default();
         self.acked = true;
@@ -393,6 +343,63 @@ pub fn subscribe(guild: &str, channel: &str) -> Value {
         "op": 37,
         "d": {"subscriptions": {guild: {"typing": true, "threads": true, "activities": true, "channels": {channel: [[0, 99]]}}}}
     })
+}
+
+/// Opens a WebSocket to one of Discord's gateways (the main one or the QR sign-in's) the way
+/// Chromium does for a page: the upgrade by hand on wreq's HTTP/1.1, with Chromium's headers in
+/// its order and spelling.
+pub async fn open(client: &wreq::Client, p: &Profile, url: &str) -> Result<WebSocket, ConnectError> {
+    // only Discord's gateways
+    if !url.starts_with("wss://") || !host_of(url).is_some_and(|h| h == "discord.gg" || h.ends_with(".discord.gg")) {
+        return Err(ConnectError::Failed("an unexpected gateway address".into()));
+    }
+    // the upgrade by hand: wreq's own WebSocket builder writes `Connection: upgrade` and
+    // header names in lowercase, which Chromium doesn't
+    let key = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(uuid::Uuid::new_v4().as_bytes())
+    };
+    let mut order = wreq::header::OrigHeaderMap::new();
+    for h in HANDSHAKE_ORDER {
+        order.insert(h);
+    }
+    let resp = client
+        .get(url.replacen("wss://", "https://", 1))
+        .version(wreq::Version::HTTP_11)
+        .orig_headers(order)
+        .header("connection", "Upgrade")
+        .header("pragma", "no-cache")
+        .header("cache-control", "no-cache")
+        .header("user-agent", p.user_agent())
+        .header("upgrade", "websocket")
+        .header("origin", ORIGIN)
+        .header("sec-websocket-version", "13")
+        .header("accept-encoding", "gzip, deflate, br, zstd")
+        .header("accept-language", p.host.locale.clone())
+        .header("sec-websocket-key", key.clone())
+        .header("sec-websocket-extensions", "permessage-deflate; client_max_window_bits")
+        .send()
+        .await
+        .map_err(|e| ConnectError::Failed(crate::rest::short_error(&e)))?;
+    let status = resp.status().as_u16();
+    if (400..500).contains(&status) {
+        return Err(ConnectError::Refused(status));
+    }
+    if status != 101 {
+        return Err(ConnectError::Failed(format!("HTTP {status} instead of a WebSocket")));
+    }
+    let h = resp.headers();
+    let has = |name: &str, want: &str| h.get(name).and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().contains(want));
+    let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
+    if !has("upgrade", "websocket") || !has("connection", "upgrade") || h.get("sec-websocket-accept").and_then(|v| v.to_str().ok()) != Some(accept.as_str()) {
+        return Err(ConnectError::Failed("a broken WebSocket handshake".into()));
+    }
+    // compressed frames are something Zeux can't read yet: better no connection than a wrong one
+    if h.contains_key("sec-websocket-extensions") {
+        return Err(ConnectError::Failed("the gateway turned on permessage-deflate, which Zeux can't read yet".into()));
+    }
+    let upgraded = resp.upgrade().await.map_err(|e| ConnectError::Failed(crate::rest::short_error(&e)))?;
+    Ok(WebSocketStream::from_raw_socket(upgraded, Role::Client, None).await)
 }
 
 fn host_of(url: &str) -> Option<&str> {

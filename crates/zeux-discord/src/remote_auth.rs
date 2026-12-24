@@ -19,7 +19,9 @@ use serde_json::json;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
-use wreq::ws::message::Message;
+use crate::gateway::{self, ConnectError, Message};
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
 use zeux_core::{AccountCommand, Ctx, Event, LoginStep, Secret};
 
 pub enum Outcome {
@@ -79,44 +81,30 @@ fn progress(ctx: &Ctx, step: LoginStep) {
     ctx.send(Event::LoginProgress { account: ctx.id.clone(), protocol: "discord", step });
 }
 
-/// What a refused connection means, for the dialog. A 403 comes from the protection in front
-/// of Discord's servers, before any account is in play: a setting or a password can't fix it.
-fn refused(why: &str) -> String {
-    if why.contains("403") {
-        return "Discord turned Zeux away before showing a code (403): it blocks apps that aren't its own. Zeux doesn't try to get round that. If discord.com/login shows no QR code in your browser either, it's the network you're on (a VPN, for example).".into();
+/// What a refused connection means, for the dialog. A 403 is the protection in front of
+/// Discord's servers turning the connection away before any account is in play.
+fn refused(status: u16) -> String {
+    if status == 403 {
+        return "Discord turned the connection away before showing a code (403). Try again later; if discord.com/login shows no QR code in your browser either, it's the network you're on (a VPN, for example).".into();
     }
-    format!("Discord's sign-in service refused the connection ({why}).")
+    format!("Discord's sign-in service refused the connection (HTTP {status}).")
 }
 
 /// Runs one QR sign-in to its end.
 pub async fn sign_in(ctx: &Ctx, rest: &Rest, log: &SafetyLog, rx: &mut mpsc::UnboundedReceiver<AccountCommand>) -> Outcome {
     let Some(keys) = Keys::new() else { return Outcome::Failed("couldn't make a key for the QR code".into()) };
     progress(ctx, LoginStep::Waiting("Connecting to Discord…".into()));
-    let p = rest.profile();
-    // what Chromium sends for a page's WebSocket (to confirm against a capture: no
-    // permessage-deflate offer here, the WebSocket library doesn't do it)
-    let req = rest
-        .client()
-        .websocket(REMOTE_AUTH_URL)
-        .header("pragma", "no-cache")
-        .header("cache-control", "no-cache")
-        .header("user-agent", p.user_agent())
-        .header("origin", ORIGIN)
-        .header("accept-encoding", "gzip, deflate, br, zstd")
-        .header("accept-language", p.host.locale.clone());
+    // opened as the gateway is, with Chromium's handshake
     log.gateway("remote-auth connect");
-    let mut ws = match req.send().await {
-        Ok(r) => match r.into_websocket().await {
-            Ok(ws) => ws,
-            Err(e) => {
-                let why = crate::rest::short_error(&e);
-                log.gateway(&format!("remote-auth refused: {why}"));
-                return Outcome::Failed(refused(&why));
-            }
-        },
-        Err(e) => {
-            log.gateway("remote-auth no answer");
-            return Outcome::Failed(format!("Couldn't reach Discord's sign-in service ({}).", crate::rest::short_error(&e)));
+    let mut ws = match gateway::open(rest.client(), rest.profile(), REMOTE_AUTH_URL).await {
+        Ok(ws) => ws,
+        Err(ConnectError::Refused(status)) => {
+            log.gateway(&format!("remote-auth refused: HTTP {status}"));
+            return Outcome::Failed(refused(status));
+        }
+        Err(ConnectError::Failed(why)) => {
+            log.gateway(&format!("remote-auth no connection: {why}"));
+            return Outcome::Failed(format!("Couldn't reach Discord's sign-in service ({why})."));
         }
     };
 
@@ -128,11 +116,11 @@ pub async fn sign_in(ctx: &Ctx, rest: &Rest, log: &SafetyLog, rx: &mut mpsc::Unb
     let mut deadline = Instant::now() + Duration::from_secs(60);
     let outcome = loop {
         tokio::select! {
-            msg = ws.recv() => {
+            msg = ws.next() => {
                 let text = match msg {
                     Some(Ok(Message::Text(t))) => t.as_str().to_string(),
                     Some(Ok(Message::Close(frame))) => {
-                        let code = frame.as_ref().map(|f| u16::from(f.code.clone())).unwrap_or(1005);
+                        let code = frame.as_ref().map(|f| u16::from(f.code)).unwrap_or(1005);
                         log.gateway(&format!("remote-auth closed {code}"));
                         break Outcome::Failed(match code {
                             4003 => "The QR code ran out. Press Connect for a new one.".into(),
@@ -142,7 +130,7 @@ pub async fn sign_in(ctx: &Ctx, rest: &Rest, log: &SafetyLog, rx: &mut mpsc::Unb
                     Some(Ok(_)) => continue,
                     Some(Err(e)) => {
                         log.gateway("remote-auth lost");
-                        break Outcome::Failed(format!("The connection to Discord dropped ({}).", crate::rest::short_error(&e)));
+                        break Outcome::Failed(format!("The connection to Discord dropped ({e})."));
                     }
                     None => {
                         log.gateway("remote-auth lost");
@@ -227,7 +215,8 @@ pub async fn sign_in(ctx: &Ctx, rest: &Rest, log: &SafetyLog, rx: &mut mpsc::Unb
         }
     };
     // leaving the sign-in page, as the browser does
-    let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(1001u16, "")).await;
+    let frame = CloseFrame { code: CloseCode::Away, reason: "".into() };
+    let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(Some(frame))).await;
     log.gateway("remote-auth done");
     outcome
 }
@@ -260,7 +249,7 @@ mod tests {
 
     #[test]
     fn a_block_is_explained() {
-        assert!(refused("error upgrading connection: unexpected status code: 403 Forbidden").contains("blocks apps"));
-        assert!(refused("error upgrading connection: unexpected status code: 500").contains("500"));
+        assert!(refused(403).contains("(403)"));
+        assert!(refused(429).contains("429"));
     }
 }
