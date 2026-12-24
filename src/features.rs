@@ -2151,6 +2151,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.player_in_chat = s.get_player_in_chat();
     p.player_float = s.get_player_float_on();
     p.show_seen = s.get_show_seen();
+    p.clock_12 = s.get_clock_12();
     p.scroll_speed = s.get_scroll_speed();
     p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
@@ -2383,6 +2384,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_player_in_chat(p.player_in_chat);
         s.set_player_float_on(p.player_float);
         s.set_show_seen(p.show_seen);
+        s.set_clock_12(p.clock_12);
+        zeux_core::time::set_twelve(p.clock_12);
         s.set_scroll_speed(p.scroll_speed);
         s.set_scroll_time(p.scroll_ms as f32);
         s.set_scroll_curve(p.scroll_curve.clone().into());

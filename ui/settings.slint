@@ -2088,6 +2088,19 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Clock";
+                    desc: "How times are written.";
+                    off-default: AppState.clock-12;
+                    reset => { AppState.clock-12 = false; AppState.clock-changed(); AppState.caret-changed(); }
+                    Segmented {
+                        width: 180px;
+                        options: ["14:05", "2:05 PM"];
+                        selected: AppState.clock-12 ? 1 : 0;
+                        picked(i) => { AppState.clock-12 = i == 1; AppState.clock-changed(); AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Remember open rooms";
                     desc: AppState.keep-rooms ? "A server opens at the room you left there, after a restart too." : "A server opens at the room you left there until Zeux closes; after a restart, at its own page.";
                     off-default: AppState.keep-rooms;

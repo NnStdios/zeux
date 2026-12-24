@@ -3092,6 +3092,7 @@ fn wire_callbacks(win: &AppWindow) {
             remember_emoji(app, ui, e);
         })
     });
+    s.on_clock_changed(|| with_app(backend::clock_changed));
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();

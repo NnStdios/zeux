@@ -5699,6 +5699,18 @@ pub fn has_days(app: &App) -> bool {
     chat_protocol(app) == "matrix" && open_key(app).is_some_and(|k| core::split_thread(&k.1).1.is_none())
 }
 
+/// Settings → Clock was changed: the lists and the open chat are written again.
+pub fn clock_changed(app: &mut App, ui: &AppWindow) {
+    if !core::time::set_twelve(st(ui).get_clock_12()) || !is_real(app) {
+        return;
+    }
+    rebuild(app, ui);
+    // (asked for again, its messages come as they are; older ones looked at stay as they were)
+    if let Some((account, room)) = open_key(app).filter(|_| !with_net(|n| n.at_old).unwrap_or(false)) {
+        account_cmd(&account, AccountCommand::Open { room });
+    }
+}
+
 /// A day's line in the chat clicked: which day to go to.
 pub fn ask_day(app: &App, ui: &AppWindow) {
     if !has_days(app) {

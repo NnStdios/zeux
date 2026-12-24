@@ -1,14 +1,28 @@
 //! Timestamps as the UI shows them, in local time.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
 
 fn local(ts_ms: u64) -> Option<DateTime<Local>> {
     Local.timestamp_millis_opt(ts_ms as i64).single()
 }
 
-/// "14:05"
+/// Times are written "2:05 PM", not "14:05".
+static TWELVE: AtomicBool = AtomicBool::new(false);
+
+/// Sets how times are written; `true`: that's a change.
+pub fn set_twelve(on: bool) -> bool {
+    TWELVE.swap(on, Ordering::Relaxed) != on
+}
+
+fn hours() -> &'static str {
+    if TWELVE.load(Ordering::Relaxed) { "%-I:%M %p" } else { "%H:%M" }
+}
+
+/// "14:05", or "2:05 PM"
 pub fn clock(ts_ms: u64) -> String {
-    local(ts_ms).map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
+    local(ts_ms).map(|t| t.format(hours()).to_string()).unwrap_or_default()
 }
 
 /// The day a message was sent, for grouping.
@@ -34,7 +48,7 @@ pub fn short(ts_ms: u64) -> String {
     let Some(t) = local(ts_ms) else { return String::new() };
     let d = Local::now().num_days_from_ce() - t.num_days_from_ce();
     match d {
-        0 => t.format("%H:%M").to_string(),
+        0 => t.format(hours()).to_string(),
         1..=6 => t.format("%a").to_string(),
         _ => t.format("%-d %b").to_string(),
     }
@@ -45,13 +59,13 @@ pub fn brief(ts_ms: u64) -> String {
     let Some(t) = local(ts_ms) else { return String::new() };
     let now = Local::now();
     let how = if day(ts_ms) == now.num_days_from_ce() {
-        "%H:%M"
+        hours().to_string()
     } else if t.year() == now.year() {
-        "%-d %b, %H:%M"
+        format!("%-d %b, {}", hours())
     } else {
-        "%-d %b %Y"
+        "%-d %b %Y".to_string()
     };
-    t.format(how).to_string()
+    t.format(&how).to_string()
 }
 
 /// Minutes since midnight, now.
