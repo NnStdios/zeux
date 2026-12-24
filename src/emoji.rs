@@ -3,9 +3,35 @@
 
 use crate::{EmojiCategory, model};
 use slint::SharedString;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Newer emoji than this draw as boxes with the system's emoji font (Segoe UI Emoji on Windows 11).
 const NEWEST: (u32, u32) = (15, 0);
+
+/// The skin tone picked (0: none, 1 light to 5 dark).
+static TONE: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_tone(tone: &str) {
+    TONE.store(tone.parse().ok().filter(|t| *t <= 5).unwrap_or(0), Ordering::Relaxed);
+}
+
+/// `e` as the picker gives it: in the tone picked, when it comes in tones.
+fn toned(e: &'static emojis::Emoji) -> SharedString {
+    in_tone(e, TONE.load(Ordering::Relaxed)).into()
+}
+
+fn in_tone(e: &'static emojis::Emoji, tone: u8) -> &'static str {
+    use emojis::SkinTone::*;
+    let tone = match tone {
+        1 => Light,
+        2 => MediumLight,
+        3 => Medium,
+        4 => MediumDark,
+        5 => Dark,
+        _ => return e.as_str(),
+    };
+    e.with_skin_tone(tone).unwrap_or(e).as_str()
+}
 
 fn shown(e: &emojis::Emoji) -> bool {
     let v = e.emoji_version();
@@ -33,7 +59,7 @@ pub fn categories(cols: usize) -> Vec<EmojiCategory> {
     let (mut start, mut rows) = (0, 0);
     emojis::Group::iter()
         .filter_map(|g| {
-            let list: Vec<SharedString> = g.emojis().filter(|e| shown(e)).map(|e| e.as_str().into()).collect();
+            let list: Vec<SharedString> = g.emojis().filter(|e| shown(e)).map(toned).collect();
             if list.is_empty() {
                 return None;
             }
@@ -104,7 +130,7 @@ fn ranked(q: &str) -> Vec<(&'static emojis::Emoji, &'static str)> {
 
 /// Emoji matching `q`, best first (the picker's search).
 pub fn search(q: &str) -> Vec<SharedString> {
-    ranked(q).into_iter().map(|(e, _)| e.as_str().into()).collect()
+    ranked(q).into_iter().map(|(e, _)| toned(e)).collect()
 }
 
 /// The `:name` being typed before the caret (a letter or more after the colon, the colon at
@@ -176,7 +202,7 @@ pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
     ranked(name)
         .into_iter()
         .take(8)
-        .map(|(e, code)| (e.as_str().into(), if code.is_empty() { SharedString::new() } else { format!(":{code}:").into() }))
+        .map(|(e, code)| (toned(e), if code.is_empty() { SharedString::new() } else { format!(":{code}:").into() }))
         .collect()
 }
 
@@ -209,6 +235,15 @@ mod tests {
         assert_eq!(at("`a` :skull"), Some("skull".into()));
         assert_eq!(at(":skull "), None);
         assert_eq!(completing("hi :sk tail", 6).map(|x| x.0), Some(3));
+    }
+
+    #[test]
+    fn hands_come_in_tones() {
+        let get = |e: &str, tone| in_tone(emojis::get(e).unwrap(), tone);
+        assert_eq!((get("👍", 0), get("👍", 1), get("👍", 5)), ("👍", "👍🏻", "👍🏿"));
+        assert_eq!(get("🧑‍🚀", 3), "🧑🏽‍🚀");
+        // (no tones: as it is)
+        assert_eq!((get("🔥", 4), get("😀", 2)), ("🔥", "😀"));
     }
 
     #[test]

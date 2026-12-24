@@ -979,11 +979,11 @@ export global AppState {
     in-out property <length> react-x;
     in-out property <length> react-y;
     // the emoji picker's search: matching emoji (names and :shortcodes:)
-    pure callback emoji-search(string) -> [string];
+    pure callback emoji-search(string, tone: string) -> [string];
     // the rail's `n`-th server (from 0, folders skipped): its select-server index, -1 if none
     pure callback rail-server(n: int) -> int;
     // the picker's groups: `recent` first (named for reactions when `reacting`), then every one
-    pure callback emoji-groups(recent: [string], reacting: bool) -> [EmojiCategory];
+    pure callback emoji-groups(recent: [string], reacting: bool, tone: string) -> [EmojiCategory];
     // the `:name` popup over the composer: what a `:name` before the caret (byte offset) finds,
     // outside code; which row Enter picks
     in-out property <[EmojiHit]> emoji-hits;
@@ -1656,6 +1656,8 @@ export global AppState {
     in-out property <bool> titlebar-drag: true;
     // a preview card under messages with a link (the homeserver fetches it)
     in-out property <bool> link-previews: true;
+    // the skin tone of hands and people among the emoji: 1 (light) to 5 (dark), "" for none
+    in-out property <string> emoji-tone: "";
     callback strip-photos-changed();
     // photos are sent without where and when they were taken
     in-out property <bool> strip-photos: true;

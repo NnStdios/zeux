@@ -199,6 +199,8 @@ pub struct Prefs {
     pub shown: std::collections::BTreeMap<String, Shown>,
     /// A preview card under messages with a link (the homeserver fetches the page).
     pub link_previews: bool,
+    /// the skin tone of hands and people among the emoji: 1 (light) to 5 (dark), "" for none
+    pub emoji_tone: String,
     /// photos are sent without where and when they were taken
     pub strip_photos: bool,
     /// Cloud share links: 0 plain, 1 looked up when clicked, 2 at once.
@@ -342,6 +344,7 @@ impl Default for Prefs {
             titlebar_drag: true,
             shown: Default::default(),
             strip_photos: true,
+            emoji_tone: String::new(),
             link_previews: true,
             cloud_links: 1,
             cloud_hosts: String::new(),
@@ -522,6 +525,7 @@ impl Prefs {
                 put(&format!("shown.{name}.accounts"), v.accounts.join(","));
             }
             put("link_previews", self.link_previews.to_string());
+            put("emoji_tone", self.emoji_tone.clone());
             put("strip_photos", self.strip_photos.to_string());
             put("cloud_links", self.cloud_links.to_string());
             put("cloud_hosts", self.cloud_hosts.clone());
@@ -825,6 +829,7 @@ impl Prefs {
                     }
                 }
                 "link_previews" => self.link_previews = b,
+                "emoji_tone" => self.emoji_tone = v.clone(),
                 "strip_photos" => self.strip_photos = b,
                 "cloud_links" => self.cloud_links = v.parse::<i32>().unwrap_or(1).clamp(0, 2),
                 "cloud_hosts" => self.cloud_hosts = v.clone(),

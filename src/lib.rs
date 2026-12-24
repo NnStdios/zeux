@@ -1365,9 +1365,21 @@ pub fn run(launch: Launch) {
     let s = st(&ui);
     s.set_presets(model(themes.iter().map(theme::preview).collect()));
     let cols = s.get_emoji_cols().max(1) as usize;
-    let cats = emoji::categories(cols);
-    s.on_emoji_groups(move |recent, reacting| model(emoji::with_recent(&cats, recent.iter().collect(), if reacting { "YOUR REACTIONS" } else { "RECENT" }, cols)));
-    s.on_emoji_search(|q| model(emoji::search(&q)));
+    // (made again when another skin tone is picked)
+    let cats = std::cell::RefCell::new((String::new(), emoji::categories(cols)));
+    s.on_emoji_groups(move |recent, reacting, tone| {
+        let mut kept = cats.borrow_mut();
+        if kept.0 != tone.as_str() {
+            emoji::set_tone(&tone);
+            *kept = (tone.to_string(), emoji::categories(cols));
+        }
+        let cats = &kept.1;
+        model(emoji::with_recent(cats, recent.iter().collect(), if reacting { "YOUR REACTIONS" } else { "RECENT" }, cols))
+    });
+    s.on_emoji_search(|q, tone| {
+        emoji::set_tone(&tone);
+        model(emoji::search(&q))
+    });
     s.set_recent_emoji(model(["👍", "😂", "🔥", "❤", "🎉", "🦀", "👀", "🫡"].iter().map(|e| mock::emoji(e)).collect()));
     let gifs = if DEMO { mock::gifs() } else { vec![] };
     s.set_gifs(model(gifs.clone()));

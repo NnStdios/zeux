@@ -1628,10 +1628,10 @@ export component EmojiPicker inherits Glass {
     // a reaction to message `react-to`, else an emoji for the message being typed
     in property <int> react-to: -1;
     property <string> query;
-    property <[string]> found: root.query == "" ? [] : AppState.emoji-search(root.query);
+    property <[string]> found: root.query == "" ? [] : AppState.emoji-search(root.query, AppState.emoji-tone);
     property <[string]> recent: root.react-to >= 0 ? AppState.recent-reactions : AppState.recent-emoji;
     // the recent ones are the first group: the keyboard's first stop from the search
-    property <[EmojiCategory]> cats: AppState.emoji-groups(root.recent, root.react-to >= 0);
+    property <[EmojiCategory]> cats: AppState.emoji-groups(root.recent, root.react-to >= 0, AppState.emoji-tone);
     property <int> cols: AppState.emoji-cols;
     property <length> cell: 40px;
     property <length> head: 28px;
@@ -1769,28 +1769,54 @@ export component EmojiPicker inherits Glass {
     VerticalLayout {
         padding: 12px;
         spacing: 10px;
-        search := SearchField {
-            placeholder: root.react-to >= 0 ? "React with…" : "Find the perfect emoji";
-            text <=> root.query;
-            arrows-out: true;
-            accepted(t) => {
-                if (root.query != "" || grid.has-focus || root.cur > 0) {
-                    root.pick(root.current());
+        HorizontalLayout {
+            spacing: 8px;
+            search := SearchField {
+                horizontal-stretch: 1;
+                placeholder: root.react-to >= 0 ? "React with…" : "Find the perfect emoji";
+                text <=> root.query;
+                arrows-out: true;
+                accepted(t) => {
+                    if (root.query != "" || grid.has-focus || root.cur > 0) {
+                        root.pick(root.current());
+                    }
+                }
+                escape => { root.close(); }
+                // Down goes into the grid, Tab / Shift+Tab to the next / previous group
+                arrow(k) => {
+                    if (k == "down") {
+                        grid.focus();
+                    } else if (k == "tab") {
+                        if (root.all) {
+                            root.jump(root.ci + 1);
+                        } else {
+                            grid.focus();
+                        }
+                    } else if (k == "backtab") {
+                        root.jump(root.ci - 1);
+                    }
                 }
             }
-            escape => { root.close(); }
-            // Down goes into the grid, Tab / Shift+Tab to the next / previous group
-            arrow(k) => {
-                if (k == "down") {
-                    grid.focus();
-                } else if (k == "tab") {
-                    if (root.all) {
-                        root.jump(root.ci + 1);
-                    } else {
-                        grid.focus();
+            // the skin tone of hands and people: a click goes on to the next (right click: back)
+            Rectangle {
+                property <int> tone: AppState.emoji-tone == "" ? 0 : AppState.emoji-tone.to-float();
+                width: 36px;
+                border-radius: Theme.r-sm;
+                background: tta.has-hover ? Theme.hover-strong : Theme.hover;
+                Text {
+                    text: ["\u{270b}", "\u{270b}\u{1f3fb}", "\u{270b}\u{1f3fc}", "\u{270b}\u{1f3fd}", "\u{270b}\u{1f3fe}", "\u{270b}\u{1f3ff}"][tone];
+                    font-family: Theme.emoji-family;
+                    font-size: 19px;
+                }
+                tta := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && (e.button == PointerEventButton.left || e.button == PointerEventButton.right)) {
+                            let to = mod(tone + (e.button == PointerEventButton.left ? 1 : 5), 6);
+                            AppState.emoji-tone = to == 0 ? "" : to;
+                            AppState.caret-changed();
+                        }
                     }
-                } else if (k == "backtab") {
-                    root.jump(root.ci - 1);
                 }
             }
         }
