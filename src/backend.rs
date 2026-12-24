@@ -1878,7 +1878,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 members_in(app, ui, &account, &room, members)
             }
             Event::Pins { account, room, messages, loading } => {
-                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
+                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) && !st(ui).get_pins_edits() {
                     let s = st(ui);
                     let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
                     for (r, m) in rows.iter_mut().zip(&messages) {
@@ -1888,6 +1888,19 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     fill_pictures(&mut rows);
                     s.set_pins(model(rows));
                     s.set_pins_loading(loading);
+                }
+            }
+            Event::Edits { account, room, messages } => {
+                let s = st(ui);
+                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) && s.get_show_pins() && s.get_pins_edits() {
+                    let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
+                    for (r, m) in rows.iter_mut().zip(&messages) {
+                        r.time = format!("{} at {}", core::time::day_label(m.ts_ms), core::time::clock(m.ts_ms)).into();
+                    }
+                    app.fill_images(&mut rows);
+                    fill_pictures(&mut rows);
+                    s.set_pins(model(rows));
+                    s.set_pins_loading(false);
                 }
             }
             Event::Found { account, room, id, messages, rooms, note, more, done } => {
@@ -5344,6 +5357,19 @@ pub fn ask_redact(app: &mut App, ui: &AppWindow, mi: usize) {
     features::ask(ui, ask, move |_, _, _| account_cmd(&account, AccountCommand::Redact { room, event }));
 }
 
+/// Every version of the edited message `mi`, in the pinned messages' panel.
+pub fn open_edits(app: &App, ui: &AppWindow, mi: usize) {
+    let Some((account, room)) = open_key(app) else { return };
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let s = st(ui);
+    s.set_pins_found(false);
+    s.set_pins_edits(true);
+    s.set_pins(model(Vec::new()));
+    s.set_pins_loading(true);
+    s.set_show_pins(true);
+    account_cmd(&account, AccountCommand::Edits { room, event: m.id.to_string() });
+}
+
 /// Asks why, then tells the server's admins about message `mi`.
 pub fn ask_report(app: &App, ui: &AppWindow, mi: usize) {
     let Some((account, room)) = open_key(app) else { return };
@@ -5454,6 +5480,7 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     s.set_pins_x(x);
     s.set_pins_y(y);
     s.set_pins_found(false);
+    s.set_pins_edits(false);
     let Some((account, room)) = open_key(app) else {
         // the demo: the chat's own pinned rows, the latest first
         let rows: Vec<Message> = app.messages.iter().filter(|m| m.pinned).collect();
@@ -5503,6 +5530,7 @@ pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     s.set_pins_x(x);
     s.set_pins_y(y);
     s.set_pins_found(true);
+    s.set_pins_edits(false);
     s.set_found_more(false);
     s.set_found_note("".into());
     s.set_pins(model(Vec::new()));

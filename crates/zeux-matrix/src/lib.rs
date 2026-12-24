@@ -928,6 +928,18 @@ impl Account {
                     }
                 });
             }
+            AccountCommand::Edits { room, event } => {
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let Ok(event) = OwnedEventId::try_from(event) else { return };
+                let (ev, account) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let messages = versions(&r, event).await.unwrap_or_else(|e| {
+                        ev.send(Event::Notice { account: account.clone(), text: format!("Couldn't load the earlier versions: {}", refusal(&e)) });
+                        vec![]
+                    });
+                    ev.send(Event::Edits { account, room, messages });
+                });
+            }
             AccountCommand::Pin { room, event, pin } => {
                 let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
                 let Ok(ev_id) = OwnedEventId::try_from(event) else { return };
@@ -2487,6 +2499,48 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
     Some(m)
 }
 
+/// What a message says in one of its versions (the event's JSON): an edit's new text, or the
+/// first one's own.
+fn version_text(v: &serde_json::Value) -> Option<String> {
+    let c = &v["content"];
+    let c = c.get("m.new_content").unwrap_or(c);
+    Some(spoiler::from_html(c["body"].as_str()?, c["formatted_body"].as_str()))
+}
+
+/// Every version of a message, the latest first: itself, and each edit its author made.
+async fn versions(r: &Room, event: OwnedEventId) -> Result<Vec<MessageInfo>, String> {
+    use matrix_sdk::room::{IncludeRelations, RelationsOptions};
+    use matrix_sdk::ruma::events::relation::RelationType;
+    let first = r.event(&event, None).await.map_err(|e| e.to_string())?;
+    let mut o = RelationsOptions { include_relations: IncludeRelations::RelationsOfType(RelationType::Replacement), ..Default::default() };
+    o.limit = Some(100u32.into());
+    let edits = r.relations(event, o).await.map_err(|e| e.to_string())?.chunk;
+    let all: Vec<serde_json::Value> = std::iter::once(&first).chain(&edits).filter_map(|e| serde_json::from_str(e.raw().json().get()).ok()).collect();
+    let Some(sender) = all.first().and_then(|v| v["sender"].as_str()).map(str::to_string) else { return Ok(vec![]) };
+    let member = match OwnedUserId::try_from(sender.as_str()) {
+        Ok(u) => r.get_member_no_sync(&u).await.ok().flatten(),
+        Err(_) => None,
+    };
+    let mut out: Vec<MessageInfo> = all
+        .iter()
+        // (nobody else's "edit" counts)
+        .filter(|v| v["sender"].as_str() == Some(sender.as_str()))
+        .filter_map(|v| {
+            Some(MessageInfo {
+                id: v["event_id"].as_str()?.to_string(),
+                sender_id: sender.clone(),
+                sender: member.as_ref().map_or_else(|| sender.clone(), |m| m.name().to_string()),
+                sender_avatar: member.as_ref().and_then(|m| m.avatar_url()).map(|u| u.to_string()).unwrap_or_default(),
+                ts_ms: v["origin_server_ts"].as_u64()?,
+                text: version_text(v)?,
+                ..Default::default()
+            })
+        })
+        .collect();
+    out.sort_by_key(|m| std::cmp::Reverse(m.ts_ms));
+    Ok(out)
+}
+
 /// Sends a room's pinned messages, the latest first, as they load: those not in the store are
 /// fetched one by one, and the list stops waiting for the rest after a few quiet seconds.
 async fn pinned(r: Room, room: String, ev: Events, account: String, me: OwnedUserId) {
@@ -3298,6 +3352,15 @@ fn poll_start(question: &str, answers: &[String], max: u32, hidden: bool) -> Opt
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_version_says_its_own_text() {
+        let v = |j: &str| super::version_text(&serde_json::from_str(j).unwrap());
+        assert_eq!(v(r#"{"content":{"msgtype":"m.text","body":"first"}}"#).as_deref(), Some("first"));
+        assert_eq!(v(r#"{"content":{"body":"* second","m.new_content":{"msgtype":"m.text","body":"second"}}}"#).as_deref(), Some("second"));
+        // (deleted: it says nothing)
+        assert_eq!(v(r#"{"content":{}}"#), None);
+    }
+
     #[test]
     fn a_poll_to_send() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();

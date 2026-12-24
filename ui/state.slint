@@ -1413,6 +1413,8 @@ export global AppState {
     callback open-pins(length, length);
     // the same panel with what a search of the whole chat found (chat-search; its right edge at
     // x), how far it looked, and whether there's more history to look through
+    // the panel lists an edited message's versions instead
+    in-out property <bool> pins-edits;
     in-out property <bool> pins-found;
     in-out property <string> found-note;
     in-out property <bool> found-more;

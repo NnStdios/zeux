@@ -696,6 +696,8 @@ pub enum Event {
     Dated { account: String, room: String, event: String },
     /// Everyone the account has blocked.
     Blocked { account: String, users: Vec<String> },
+    /// Every version of an edited message, the latest first (`AccountCommand::Edits`).
+    Edits { account: String, room: String, messages: Vec<MessageInfo> },
     /// The rooms you share with someone (`AccountCommand::Common`).
     Common { account: String, user: String, rooms: Vec<String> },
     /// A room's threads, each as its first message, the latest active first
@@ -930,6 +932,8 @@ pub enum AccountCommand {
     Resend { room: String, event: String },
     /// Change the text of one of your messages.
     Edit { room: String, event: String, text: String },
+    /// Matrix: every version of an edited message (answered with `Event::Edits`).
+    Edits { room: String, event: String },
     /// Pin a message in its room, or unpin it (Matrix: the room's pinned events).
     Pin { room: String, event: String, pin: bool },
     /// The room's pinned messages (answered with `Event::Pins`).

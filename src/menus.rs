@@ -401,6 +401,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if social && (backend::chat_protocol(app) == "matrix" || !backend::real_chat(app)) && !m.pending && !m.system {
         v.push(icon(if m.pinned { item("msg:unpin", "Unpin message") } else { item("msg:pin", "Pin message") }, "pin"));
     }
+    if m.edited && !m.pending && backend::chat_protocol(app) == "matrix" {
+        v.push(icon(item("msg:edits", "Earlier versions"), "edit"));
+    }
     if backend::covered(&m) {
         v.push(icon(item("msg:uncover", "Show hidden text"), "eye"));
     }
@@ -1044,6 +1047,12 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             backend::save_media(app, ui, mi, zeux_core::AfterSave::Toast);
         }
         "delete" => backend::ask_redact(app, ui, mi),
+        "edits" => {
+            // (where the menu was, its right edge as the panel's)
+            s.set_pins_x(s.get_ctx_menu_x() + 440.0);
+            s.set_pins_y(s.get_ctx_menu_y().min(ui.global::<Theme>().get_win_h() - 320.0).max(60.0));
+            backend::open_edits(app, ui, mi);
+        }
         "report" => backend::ask_report(app, ui, mi),
         "resend" | "unsend" => backend::unsent(app, mi, what == "resend"),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
