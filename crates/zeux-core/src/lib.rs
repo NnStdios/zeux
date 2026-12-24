@@ -1496,6 +1496,8 @@ pub struct Capabilities {
     pub voice_messages: bool,
     /// Who has read a message is known (`MessageInfo::seen`).
     pub receipts: bool,
+    /// Polls can be asked and voted in (`NewPoll`, `Vote`, `EndPoll`).
+    pub polls: bool,
     /// Notifications can be only for mentions (else all or nothing).
     pub mentions_only: bool,
     /// A chat with someone, or a room, can be started from its address (`StartChat`).

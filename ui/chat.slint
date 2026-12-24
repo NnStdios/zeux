@@ -4437,6 +4437,14 @@ export component ChatPanel inherits Rectangle {
                                 font-size: Theme.fs-md;
                             }
                         }
+                        // a poll, where there are such (as the microphone, until you type)
+                        if AppState.server-caps.polls && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: IconButton {
+                            icon: Icons.poll;
+                            size: 36px;
+                            icon-size: 19px;
+                            y: parent.height - self.height - 7px;
+                            clicked => { AppState.open-new-poll(); }
+                        }
                         if AppState.gifs.length > 0: Rectangle {
                             width: 40px;
                             height: 36px;

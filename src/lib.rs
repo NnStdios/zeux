@@ -677,6 +677,7 @@ fn set_chat_protocol(s: &AppState, protocol: SharedString) {
         channel_order: c.channel_order,
         voice_messages: c.voice_messages,
         receipts: c.receipts,
+        polls: c.polls,
     });
     s.set_server_protocol(protocol);
 }

@@ -4149,9 +4149,9 @@ pub fn open_common(app: &mut App, ui: &AppWindow, i: usize) {
     crate::open_chat_of(app, ui, &c.account, &c.room);
 }
 
-/// The open chat can have polls (a Matrix room).
+/// The open chat can have polls.
 pub fn takes_polls(app: &App) -> bool {
-    chat_protocol(app) == "matrix"
+    caps(chat_protocol(app)).polls
 }
 
 /// What follows "/poll" in a message (None: it isn't one).
