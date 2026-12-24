@@ -11107,9 +11107,9 @@ dependencies = [
  "libloading",
  "nnnoiseless",
  "realfft",
+ "tokio",
  "tract-onnx",
  "tract-pulse",
- "tokio",
  "unsafe-libopus",
  "zeux-core",
 ]
