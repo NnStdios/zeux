@@ -782,6 +782,15 @@ struct Rt {
     sent: VoiceStatus,
 }
 
+/// The setting's number as the voice engine's kind.
+fn noise(n: u8) -> zeux_voice::Noise {
+    match n {
+        1 => zeux_voice::Noise::Strong,
+        2 => zeux_voice::Noise::Deep,
+        _ => zeux_voice::Noise::Normal,
+    }
+}
+
 impl Rt {
     fn new() -> Rt {
         Rt { format: voice::Format::Legacy, crypt: None, udp: None, last_udp: None, engine: None, seq: 0, talking: (Vec::new(), false), ping_ms: 0, max_bandwidth: None, image_limit: 131_072, sent: VoiceStatus::default() }
@@ -802,7 +811,7 @@ impl Rt {
             ptt: c.ptt,
             sensitivity: c.sensitivity,
             noise_suppression: c.noise_suppression,
-            strong_noise: c.strong_noise,
+            noise: noise(c.noise),
             auto_gain: c.auto_gain,
             bitrate: self.bitrate(),
             input: (!c.input.is_empty()).then(|| c.input.clone()),

@@ -19,11 +19,13 @@ use std::time::{Duration, Instant};
 
 mod agc;
 mod clip;
+mod deep;
 mod denoise;
 mod ogg;
 mod opus;
 use agc::Agc;
 use denoise::Denoiser;
+pub use denoise::Noise;
 pub use clip::{Clip, Playing, Recorder, bars};
 pub use opus::{Decoder, Encoder};
 
@@ -108,8 +110,8 @@ pub struct Settings {
     /// 0 (only loud speech opens the mic) – 1 (almost anything does).
     pub sensitivity: f32,
     pub noise_suppression: bool,
-    /// The stronger kind of it (`Denoiser`): 30 ms later, and almost nothing between words.
-    pub strong_noise: bool,
+    /// Which kind of it (`Denoiser`); the two stronger ones make the voice 30 ms later.
+    pub noise: Noise,
     /// Brings your voice to about the same loudness, however far the microphone is (`Agc`).
     pub auto_gain: bool,
     /// Opus bitrate in bit/s (the server's limit is applied by the caller).
@@ -121,7 +123,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { ptt: false, sensitivity: 0.42, noise_suppression: true, strong_noise: false, auto_gain: false, bitrate: 48_000, input: None, output: None }
+        Settings { ptt: false, sensitivity: 0.42, noise_suppression: true, noise: Noise::Normal, auto_gain: false, bitrate: 48_000, input: None, output: None }
     }
 }
 
@@ -427,7 +429,7 @@ fn capture(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Vec<f32>>, in_rate
             // 10 ms at a time: RNNoise's frame
             let mut ten: Vec<f32> = pending.drain(..480).collect();
             if settings.noise_suppression {
-                voice_prob = denoise.run(&mut ten, settings.strong_noise);
+                voice_prob = denoise.run(&mut ten, settings.noise);
             }
             frame.extend_from_slice(&ten);
             if frame.len() < FRAME {

@@ -2124,7 +2124,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.voice_ptt_key = s.get_ptt_key().clamp(1, 254) as u32;
     p.voice_sensitivity = s.get_input_sensitivity();
     p.voice_noise = s.get_noise_suppression();
-    p.voice_noise_strong = s.get_strong_noise();
+    p.voice_noise_kind = s.get_noise_kind();
     p.type_in = s.get_type_in();
     p.type_out = s.get_type_out();
     p.type_ms = s.get_type_ms();
@@ -2351,7 +2351,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_ptt_key_name(crate::ptt::name(p.voice_ptt_key).into());
         s.set_input_sensitivity(p.voice_sensitivity);
         s.set_noise_suppression(p.voice_noise);
-        s.set_strong_noise(p.voice_noise_strong);
+        s.set_noise_kind(p.voice_noise_kind.clamp(0, 2));
         s.set_type_in(p.type_in.clamp(0, 2));
         s.set_type_out(p.type_out.clamp(0, 3));
         s.set_type_ms(p.type_ms.clamp(50, 2000));

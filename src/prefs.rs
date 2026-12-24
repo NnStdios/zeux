@@ -231,7 +231,8 @@ pub struct Prefs {
     pub voice_ptt_key: u32,
     pub voice_sensitivity: f32,
     pub voice_noise: bool,
-    pub voice_noise_strong: bool,
+    /// Its kind (`VoiceConfig::noise`): 0 normal, 1 stronger, 2 the network.
+    pub voice_noise_kind: i32,
     /// Automatic microphone gain.
     pub voice_gain: bool,
     /// The call overlay (src/overlay.rs): on, its corner, its size in %, how dark its rows
@@ -341,7 +342,7 @@ impl Default for Prefs {
             voice_ptt_key: 5,
             voice_sensitivity: 0.42,
             voice_noise: true,
-            voice_noise_strong: false,
+            voice_noise_kind: 0,
             voice_gain: false,
             overlay: false,
             overlay_corner: "top-left".into(),
@@ -510,7 +511,7 @@ impl Prefs {
                 put("voice_ptt_key", self.voice_ptt_key.to_string());
                 put("voice_sensitivity", self.voice_sensitivity.to_string());
                 put("voice_noise", self.voice_noise.to_string());
-                put("voice_noise_strong", self.voice_noise_strong.to_string());
+                put("voice_noise_kind", self.voice_noise_kind.to_string());
                 put("voice_gain", self.voice_gain.to_string());
                 put("overlay", self.overlay.to_string());
                 put("overlay_corner", self.overlay_corner.clone());
@@ -814,7 +815,9 @@ impl Prefs {
                     }
                 }
                 "voice_noise" => self.voice_noise = b,
-                "voice_noise_strong" => self.voice_noise_strong = b,
+                // (before Dec 24, 2026 there were two)
+                "voice_noise_strong" => self.voice_noise_kind = b as i32,
+                "voice_noise_kind" => self.voice_noise_kind = v.parse().unwrap_or(0).clamp(0, 2),
                 "voice_gain" => self.voice_gain = b,
                 "overlay" => self.overlay = b,
                 "overlay_corner" if matches!(v.as_str(), "top-left" | "top-right" | "bottom-left" | "bottom-right") => self.overlay_corner = v.clone(),

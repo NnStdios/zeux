@@ -10,6 +10,11 @@ license = "MIT OR Apache-2.0"
 unsafe-libopus = "0.2"
 # RNNoise in Rust
 nnnoiseless = { version = "0.5", default-features = false }
+# DeepFilterNet3 (src/deep.rs): runs its network, in Rust too
+# (0.22 at least: with 0.21.10 the network ran and cleaned next to nothing; the test keys_go_away)
+tract-onnx = "0.22"
+tract-pulse = "0.22"
+realfft = "3"
 
 # Audio devices. WASAPI on Windows. On Linux cpal would link ALSA, which the
 # cross-compiled build can't: there libpulse-simple is loaded at run time instead

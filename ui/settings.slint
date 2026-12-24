@@ -2402,14 +2402,21 @@ component VoicePage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Noise suppression";
-                desc: "RNNoise, on this computer. Also keeps keyboards and fans from opening the mic.";
+                desc: "On this computer, nothing is sent anywhere for it. Also keeps keyboards and fans from opening the mic.";
                 Toggle { checked <=> AppState.noise-suppression; toggled => { AppState.voice-settings-changed(); } }
             }
             if AppState.noise-suppression: Divider { }
             if AppState.noise-suppression: SettingRow {
-                title: "Stronger";
-                desc: "For a loud keyboard: hardly anything is heard between your words. Your voice goes out 30 ms later.";
-                Toggle { checked <=> AppState.strong-noise; toggled => { AppState.voice-settings-changed(); } }
+                title: "How strong";
+                desc: AppState.noise-kind == 0 ? "Takes off steady noise; a keyboard still comes through a little." : AppState.noise-kind == 1 ? "For a loud keyboard: hardly anything is heard between your words. Your voice goes out 30 ms later." : "Also takes out what is under your words, like keys pressed while you speak (DeepFilterNet3). Your voice goes out 30 ms later, and it takes a few percent of one processor core.";
+                off-default: AppState.noise-kind != 0;
+                reset => { AppState.noise-kind = 0; AppState.voice-settings-changed(); }
+                Options {
+                    options: ["0", "1", "2"];
+                    labels: ["Normal", "Stronger", "Strongest"];
+                    value: AppState.noise-kind;
+                    picked(v) => { AppState.noise-kind = v.to-float(); AppState.voice-settings-changed(); }
+                }
             }
             Divider { }
             SettingRow {

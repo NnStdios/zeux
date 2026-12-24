@@ -3,7 +3,10 @@
 //! closes the sound between words: a word opens it only when three frames in a row are surely
 //! a voice (a key press rarely looks like one that long), and since the sound waits those
 //! 30 ms, the word's start isn't cut.
+//!
+//! The third kind is a bigger network (`deep`), which also takes out what is under the words.
 
+use crate::deep::Deep;
 use nnnoiseless::DenoiseState;
 use std::collections::VecDeque;
 
@@ -18,7 +21,18 @@ const HOLD: u32 = 12;
 /// How loud the sound is between words.
 const CLOSED: f32 = 0.03;
 
+/// How much of it (the settings' three choices).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Noise {
+    #[default]
+    Normal,
+    Strong,
+    Deep,
+}
+
 pub struct Denoiser {
+    /// the third kind, once it has loaded
+    deep: Option<Deep>,
     first: Box<DenoiseState<'static>>,
     /// the stronger setting's second pass
     second: Option<Box<DenoiseState<'static>>>,
@@ -29,13 +43,21 @@ pub struct Denoiser {
 
 impl Default for Denoiser {
     fn default() -> Self {
-        Denoiser { first: DenoiseState::new(), second: None, waiting: VecDeque::new(), open: 0, gain: CLOSED }
+        Denoiser { deep: None, first: DenoiseState::new(), second: None, waiting: VecDeque::new(), open: 0, gain: CLOSED }
     }
 }
 
 impl Denoiser {
     /// Cleans one frame of [`TEN`] samples in place; how likely it's a voice (0 – 1).
-    pub fn run(&mut self, ten: &mut [f32], strong: bool) -> f32 {
+    pub fn run(&mut self, ten: &mut [f32], how: Noise) -> f32 {
+        if how != Noise::Deep {
+            self.deep = None;
+        } else if self.deep.is_none() {
+            self.deep = Deep::new();
+        }
+        // (while it loads, or if it can't: the stronger one, which is as late)
+        let deep = self.deep.as_mut().is_some_and(|d| d.run(ten).is_some());
+        let strong = how != Noise::Normal && !deep;
         ten.iter_mut().for_each(|x| *x *= 32767.0);
         let mut out = [0f32; TEN];
         let mut voice = self.first.process_frame(&mut out, ten);
@@ -45,7 +67,9 @@ impl Denoiser {
             (self.second, self.open, self.gain) = (None, 0, CLOSED);
             self.waiting.clear();
         }
-        ten.iter_mut().zip(out).for_each(|(x, o)| *x = o / 32767.0);
+        // what the network cleaned stays as it is: here RNNoise only says whether it's a voice
+        let clean = if deep { ten.to_vec() } else { out.to_vec() };
+        ten.iter_mut().zip(clean).for_each(|(x, o)| *x = o / 32767.0);
         voice
     }
 
@@ -100,18 +124,20 @@ mod tests {
     #[test]
     fn keys_go_away() {
         let keys = keyboard(6);
-        let run = |strong: bool| {
+        crate::deep::wait();
+        let run = |how: Noise| {
             let mut d = Denoiser::default();
             let mut out = keys.clone();
             out.chunks_exact_mut(TEN).for_each(|c| {
-                d.run(c, strong);
+                d.run(c, how);
             });
             // (the first second: it's still getting used to the room)
             loud(&out[48_000..])
         };
-        let (before, normal, strong) = (loud(&keys[48_000..]), run(false), run(true));
+        let (before, normal, strong, deep) = (loud(&keys[48_000..]), run(Noise::Normal), run(Noise::Strong), run(Noise::Deep));
         assert!(strong < before - 20.0, "{before} → {strong}");
         assert!(strong < normal - 8.0, "{normal} → {strong}");
+        assert!(deep < before - 30.0, "{before} → {deep}");
     }
 
     #[test]
@@ -119,7 +145,7 @@ mod tests {
         let mut d = Denoiser::default();
         let mut ten = vec![0.1f32; TEN];
         for strong in [true, true, true, true, true, false, false, true] {
-            d.run(&mut ten, strong);
+            d.run(&mut ten, if strong { Noise::Strong } else { Noise::Normal });
             assert_eq!(ten.len(), TEN);
             assert!(ten.iter().all(|x| x.is_finite()));
             assert_eq!(d.second.is_some(), strong);
