@@ -1816,6 +1816,9 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     let old = n.servers.get(&account).zip(n.dms.get(&account)).filter(|_| !n.first_rooms.contains(&account)).map(|(s, d)| (s.as_slice(), d.as_slice()));
                     let o = crate::notify::Opts { text: st(ui).get_notify_text(), first_only: st(ui).get_notify_first() };
                     let mut notes = crate::notify::changes(old, &servers, &dms, o);
+                    let words = crate::notify::words_of(&st(ui).get_notify_words());
+                    let more = crate::notify::with_words(old.map(|o| o.0), &servers, &words, o.text, &notes);
+                    notes.extend(more);
                     notes.retain(|x| shown_somewhere(&n.profiles, &account, &servers, &x.room));
                     notes
                 })

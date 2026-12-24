@@ -161,6 +161,53 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
     v
 }
 
+/// The typed words, apart and in lower case.
+pub fn words_of(typed: &str) -> Vec<String> {
+    typed.split(',').map(|w| w.trim().to_lowercase()).filter(|w| !w.is_empty()).collect()
+}
+
+/// `text` has the word on its own ("ana" is in "Ana, come" and not in "banana").
+fn has_word(text: &str, word: &str) -> bool {
+    let text = text.to_lowercase();
+    text.match_indices(word).any(|(i, w)| {
+        let part = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        !part(text[..i].chars().next_back()) && !part(text[i + w.len()..].chars().next())
+    })
+}
+
+/// New messages in rooms with one of `words` in them, where nothing else (`already`) says so.
+/// A room's last line is "who: text": the words are looked for in the text.
+pub fn with_words(old: Option<&[ServerInfo]>, servers: &[ServerInfo], words: &[String], text: bool, already: &[Note]) -> Vec<Note> {
+    let Some(old) = old.filter(|_| !words.is_empty()) else { return vec![] };
+    let mut v = Vec::new();
+    for s in servers {
+        for ch in s.channels.iter().filter(|c| c.unread && !c.muted) {
+            let Some(was) = old.iter().flat_map(|o| o.channels.iter()).find(|o| o.id == ch.id) else { continue };
+            let line = ch.preview.trim();
+            let said = line.split_once(": ").map_or(line, |x| x.1);
+            if !moved_on(line, was.preview.trim(), &ch.last_event, &was.last_event) || already.iter().any(|n| n.room == ch.id) {
+                continue;
+            }
+            let Some(word) = words.iter().find(|w| has_word(said, w)) else { continue };
+            v.push(Note {
+                title: format!("{} · {}", ch.name, s.name),
+                body: if text { short(line, 300) } else { format!("Someone wrote \u{201c}{word}\u{201d}") },
+                room: ch.id.clone(),
+                event: ch.last_event.clone(),
+                avatar: s.avatar.clone(),
+                account: String::new(),
+                picture: None,
+                name: s.name.clone(),
+                mention: true,
+                popup: true,
+                fresh: true,
+                late: None,
+            });
+        }
+    }
+    v
+}
+
 /// A typed pair of times ("22:00-8:00", "22 - 8.30") in minutes since midnight.
 pub fn quiet_hours(text: &str) -> Option<(u32, u32)> {
     let time = |t: &str| {
@@ -837,6 +884,27 @@ mod tests {
 
     const ALL: Opts = Opts { text: true, first_only: false };
     const FIRST: Opts = Opts { text: true, first_only: true };
+
+    #[test]
+    fn a_word_notifies_where_only_mentions_do() {
+        let room = |said: &str, event: &str, muted: bool| {
+            let mut s = server(0);
+            let c = &mut s.channels[0];
+            (c.preview, c.last_event, c.unread, c.mentions_only, c.muted) = (said.into(), event.into(), true, true, muted);
+            vec![s]
+        };
+        let words = words_of(" Zeux, ana ,");
+        assert_eq!(words, ["zeux", "ana"]);
+        let n = |now: &[ServerInfo]| with_words(Some(&room("Luka: hi", "$1", false)), now, &words, true, &[]);
+        assert_eq!(n(&room("Luka: is ZEUX out?", "$2", false)).len(), 1);
+        // part of another word, who wrote it, a muted room, and a message seen before
+        assert!(n(&room("Luka: a banana", "$2", false)).is_empty());
+        assert!(n(&room("Ana: hello", "$2", false)).is_empty());
+        assert!(n(&room("Luka: zeux", "$2", true)).is_empty());
+        assert!(n(&room("Luka: zeux", "$1", false)).is_empty());
+        // no list before: nothing is news
+        assert!(with_words(None, &room("Luka: zeux", "$2", false), &words, true, &[]).is_empty());
+    }
 
     #[test]
     fn quiet_hours_go_over_midnight() {

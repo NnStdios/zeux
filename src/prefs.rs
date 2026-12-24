@@ -301,6 +301,8 @@ pub struct Prefs {
     pub notify_first: bool,
     /// no notifications between two times of the day
     pub notify_quiet: bool,
+    /// words that notify like a mention, with commas between
+    pub notify_words: String,
     /// the two times ("22:00-8:00")
     pub notify_quiet_hours: String,
     /// with Zeux in front, the title bar's search island shows a notification (as islands)
@@ -388,6 +390,7 @@ impl Default for Prefs {
             notify_popups: true,
             notify_sound: true,
             notify_quiet_hours: "22:00-8:00".into(),
+            notify_words: String::new(),
             notify_quiet: false,
             notify_first: true,
             notify_island: true,
@@ -564,6 +567,7 @@ impl Prefs {
             put("notify_sound", self.notify_sound.to_string());
             put("notify_first", self.notify_first.to_string());
             put("notify_quiet", self.notify_quiet.to_string());
+            put("notify_words", self.notify_words.clone());
             put("notify_quiet_hours", self.notify_quiet_hours.clone());
             put("notify_island", self.notify_island.to_string());
             put("notify_island_focused", self.notify_island_focused.to_string());
@@ -862,6 +866,7 @@ impl Prefs {
                 "notify_sound" => self.notify_sound = b,
                 "notify_first" => self.notify_first = b,
                 "notify_quiet" => self.notify_quiet = b,
+                "notify_words" => self.notify_words = v.clone(),
                 "notify_quiet_hours" => self.notify_quiet_hours = v.clone(),
                 "notify_island" => self.notify_island = b,
                 "notify_island_focused" => self.notify_island_focused = b,

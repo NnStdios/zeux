@@ -2696,6 +2696,20 @@ component NotificationsPage inherits VerticalLayout {
             SettingRow { title: "Message text"; desc: AppState.notify-text ? "A direct message's or a mention's notification shows what it says." : "A direct message's or a mention's notification shows only who it's from, not what it says."; Toggle { checked <=> AppState.notify-text; toggled => { AppState.caret-changed(); } } }
             Divider { }
             SettingRow {
+                title: "Words";
+                desc: "A new message with one of these notifies like a mention, also in rooms where only mentions do (not in muted ones). With commas between them.";
+                off-default: AppState.notify-words != "";
+                reset => { AppState.notify-words = ""; AppState.caret-changed(); }
+                SearchField {
+                    width: 260px;
+                    show-icon: false;
+                    placeholder: "zeux, release";
+                    text <=> AppState.notify-words;
+                    edited(t) => { AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Quiet hours";
                 desc: "Every day between two times nothing pops up and nothing sounds, as with Do not disturb. The inbox and the badges still say what came.";
                 off-default: AppState.notify-quiet;

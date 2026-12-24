@@ -1050,6 +1050,8 @@ export global AppState {
     in-out property <bool> notify-first: true;
     // no notifications between two times of the day
     in-out property <bool> notify-quiet: false;
+    // words that notify like a mention, with commas between
+    in-out property <string> notify-words: "";
     // what a typed pair of times means ("": it isn't one)
     pure callback quiet-means(string) -> string;
     // the two times ("22:00-8:00")
