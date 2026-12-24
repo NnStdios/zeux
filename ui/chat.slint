@@ -3297,12 +3297,16 @@ export component ChatPanel inherits Rectangle {
                     }
                     search := SearchField {
                         island: "header";
-                        // (room for a filter or two: from:ana has:file)
-                        min-width: AppState.chat-search != "" ? 170px : 110px;
-                        preferred-width: search.focused || AppState.chat-search != "" ? 220px : 170px;
+                        // small until it's used, then with room for a filter or two (from:ana
+                        // has:file); a wide chat doesn't widen it
+                        property <bool> used: search.focused || AppState.chat-search != "";
+                        horizontal-stretch: 0;
+                        min-width: AppState.chat-search != "" ? 170px : 96px;
+                        preferred-width: self.used ? 220px : 110px;
+                        max-width: self.preferred-width;
                         height: 30px;
                         y: (parent.height - self.height) / 2;
-                        placeholder: "Search this chat";
+                        placeholder: self.used ? "Search this chat" : "Search";
                         text <=> AppState.chat-search;
                         animate preferred-width { duration: Theme.anim; easing: Motion.ease; }
                         edited(t) => { AppState.chat-search-changed(t); }
