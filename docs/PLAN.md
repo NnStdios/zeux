@@ -580,6 +580,14 @@ Seen in the running app with a made-up platform, except where it says so.
 - ~~**Commands of platforms**~~: Matrix's are the friend's (`src/commands.rs`); a plugin lists its own in its manifest (`[[command]]`), and IRC does. `/kick` and `/ban` on Stoat and Fluxer aren't tried on a real server. Left: the slash commands of bots on Discord, which are asked of Discord and sent another way than messages.
 - ~~**The 12-hour clock and "Remove photo details" stayed in Zeux's own process**~~: done, platforms are told (`ToPlugin::Habits`), and photos lose their details on every platform, not only on Matrix.
 
+### Round 30 (nn, Dec 24)
+- ~~**New poll wasn't in the middle of the window**~~: done, and the other dialogs that weren't.
+- ~~**After a start the inbox had only each chat's last message**~~: done. It only knew the messages of chats that had been opened; a platform is asked for the others' now (`AccountCommand::News`, the 40 latest chats), up to three each, none of yours. Discord isn't asked for messages by it (§7.3): what came while Zeux runs is shown, after a start only that there is something.
+- ~~**The completion list went away with a name's last character**~~ (`/me`, `:sob:`): done.
+- ~~**A message's time was a pixel too high**~~: done, it stands on the line of the name (of the text, beside a grouped message).
+- ~~**A gap on Home where a platform without an account would be**~~: done.
+- **Reactions in dunst**: Zeux sends them as actions; dunst has no buttons, only a menu of them (`context`), which needs a dmenu-like program (`dmenu` in dunstrc).
+
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
 - ~~**Turning an account off in Settings doesn't stick**~~: done in round 11, tried with a Mumble account (off, reopened Settings, restarted: still off; on again connects), not with Matrix. The switch now moves at once (`account_power` sets `off` and rebuilds; the account confirms or puts it back). Matrix probably went unheard: after a failed sync the account slept inside its loop for up to a minute, so the switch and every other command waited; that wait is now a timer beside the other branches. A Matrix account whose saved session can't be opened can now be switched off (kept) and on (tries again). A Mumble account with no servers can't be off, and says so. It was: switching a matrix.org account off showed the toast but the switch flipped back on, also after reopening Settings. To try: a matrix.org account off, restart, still off.
