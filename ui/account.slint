@@ -13,6 +13,9 @@ export component SecretField inherits Rectangle {
     in property <bool> mono: false;
     callback accepted(string);
     forward-focus: input;
+    public function select-all() {
+        input.select-all();
+    }
     height: 34px;
     border-radius: Theme.r-sm + 2px;
     background: Theme.hover;
@@ -700,7 +703,10 @@ export component PromptDialog inherits Glass {
             overflow: elide;
         }
         if !AppState.prompt-confirm: f := SecretField {
-            init => { self.focus(); }
+            init => {
+                self.focus();
+                self.select-all();
+            }
             secret: AppState.prompt-secret;
             placeholder: AppState.prompt-placeholder;
             text <=> AppState.prompt-text;

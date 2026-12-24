@@ -4172,6 +4172,7 @@ export component ChatPanel inherits Rectangle {
                             icon-size: 18px;
                             y: parent.height - self.height - 7px;
                             filled: AppState.draft != "" || AppState.pending-files.length > 0;
+                            right-clicked(x, y) => { AppState.open-ctx-menu("plus", 0, x, y); }
                             clicked => {
                                 if (AppState.draft != "" || AppState.pending-files.length > 0) {
                                     AppState.send-message(AppState.draft);
