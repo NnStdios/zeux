@@ -571,6 +571,15 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
 - ~~**Automatic gain and the shared order of servers on by default**~~: done. Files written before have them on too, once: both were saved as off in every file, picked or not. The gain only changes what Zeux sends, not the system's microphone volume.
 - **Who is in Mumble's calls without being connected** (nn will look into it): a server tells only how many are on it (its UDP ping). Who is where needs a connection, which the others see; ideas to weigh: a page or a query port of the server's own (Ice, gRPC), or a connection that says it only looks.
 
+### Round 29 (nn, Dec 24)
+Seen in the running app with a made-up platform, except where it says so.
+- ~~**The last message went up when someone read it**~~: done. Who has read a message is beside its last line now, in room every message leaves for it.
+- ~~**The search box in a chat's bar was wide while not used**~~: done.
+- ~~**Fluxer's sign-in code is copied by itself**~~: done.
+- ~~**Polls were hard to find**~~: done, a button in the message box where a platform has them (Matrix). `/poll` and the + button's right-click menu stay.
+- ~~**Commands of platforms**~~: Matrix's are the friend's (`src/commands.rs`); a plugin lists its own in its manifest (`[[command]]`), and IRC does. `/kick` and `/ban` on Stoat and Fluxer aren't tried on a real server. Left: the slash commands of bots on Discord, which are asked of Discord and sent another way than messages.
+- ~~**The 12-hour clock and "Remove photo details" stayed in Zeux's own process**~~: done, platforms are told (`ToPlugin::Habits`), and photos lose their details on every platform, not only on Matrix.
+
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
 - ~~**Turning an account off in Settings doesn't stick**~~: done in round 11, tried with a Mumble account (off, reopened Settings, restarted: still off; on again connects), not with Matrix. The switch now moves at once (`account_power` sets `off` and rebuilds; the account confirms or puts it back). Matrix probably went unheard: after a failed sync the account slept inside its loop for up to a minute, so the switch and every other command waited; that wait is now a timer beside the other branches. A Matrix account whose saved session can't be opened can now be switched off (kept) and on (tries again). A Mumble account with no servers can't be off, and says so. It was: switching a matrix.org account off showed the toast but the switch flipped back on, also after reopening Settings. To try: a matrix.org account off, restart, still off.
