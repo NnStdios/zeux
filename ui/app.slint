@@ -715,7 +715,7 @@ export component AppWindow inherits Window {
         }
         if AppState.show-new-chat: NewChatDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 3;
+            y: (parent.height - self.height) / 2;
         }
         // (under the small dialog: what can't be undone asks there)
         if AppState.show-room: Scrim {
@@ -731,7 +731,7 @@ export component AppWindow inherits Window {
         }
         if AppState.show-new-room: NewRoomDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 3;
+            y: (parent.height - self.height) / 2;
         }
         if AppState.show-new-poll: Scrim {
             dismiss => { AppState.show-new-poll = false; }
@@ -739,7 +739,7 @@ export component AppWindow inherits Window {
         if AppState.show-new-poll: NewPollDialog {
             max-h: parent.height - 80px;
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 3;
+            y: (parent.height - self.height) / 2;
         }
         if AppState.show-text-edit: Scrim {
             dismiss => { AppState.leave-text-edit(); }
@@ -755,7 +755,7 @@ export component AppWindow inherits Window {
         }
         if AppState.show-prompt: PromptDialog {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 3;
+            y: (parent.height - self.height) / 2;
         }
         if AppState.show-keys: Scrim {
             dismiss => { AppState.show-keys = false; }
