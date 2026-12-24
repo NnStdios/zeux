@@ -305,6 +305,8 @@ pub struct Prefs {
     pub notify_text: bool,
     /// A notification pops up; the app plays its sound; only a chat's first new message does
     pub notify_popups: bool,
+    /// a notification lights up the taskbar button
+    pub notify_taskbar: bool,
     pub notify_sound: bool,
     pub notify_first: bool,
     /// no notifications between two times of the day
@@ -399,6 +401,7 @@ impl Default for Prefs {
             notify_discord: false,
             notify_sounds: true,
             notify_text: true,
+            notify_taskbar: true,
             notify_popups: true,
             notify_sound: true,
             notify_quiet_hours: "22:00-8:00".into(),
@@ -580,6 +583,7 @@ impl Prefs {
             put("notify_sounds", self.notify_sounds.to_string());
             put("notify_text", self.notify_text.to_string());
             put("notify_popups", self.notify_popups.to_string());
+            put("notify_taskbar", self.notify_taskbar.to_string());
             put("notify_sound", self.notify_sound.to_string());
             put("notify_first", self.notify_first.to_string());
             put("notify_quiet", self.notify_quiet.to_string());
@@ -883,6 +887,7 @@ impl Prefs {
                 "notify_sounds" => self.notify_sounds = b,
                 "notify_text" => self.notify_text = b,
                 "notify_popups" => self.notify_popups = b,
+                "notify_taskbar" => self.notify_taskbar = b,
                 "notify_sound" => self.notify_sound = b,
                 "notify_first" => self.notify_first = b,
                 "notify_quiet" => self.notify_quiet = b,

@@ -2691,6 +2691,8 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one, while Zeux hasn't the focus"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
             Divider { }
+            SettingRow { title: "Light up the taskbar"; desc: "Zeux's button in the taskbar or dock asks for a look, until you come back"; Toggle { checked <=> AppState.notify-taskbar; toggled => { AppState.caret-changed(); } } }
+            Divider { }
             SettingRow {
                 title: "In the title bar";
                 desc: !AppState.notify-island ? "While Zeux has the focus, nothing shows (the desktop's pop-ups are only for when it hasn't)."

@@ -2171,6 +2171,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.notify_sounds = s.get_notify_sounds();
     p.notify_text = s.get_notify_text();
     p.notify_popups = s.get_notify_popups();
+    p.notify_taskbar = s.get_notify_taskbar();
     p.notify_sound = s.get_notify_sound();
     p.notify_first = s.get_notify_first();
     p.notify_quiet = s.get_notify_quiet();
@@ -2414,6 +2415,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_sounds(p.notify_sounds);
         s.set_notify_text(p.notify_text);
         s.set_notify_popups(p.notify_popups);
+        s.set_notify_taskbar(p.notify_taskbar);
         s.set_notify_sound(p.notify_sound);
         s.set_notify_first(p.notify_first);
         s.set_notify_quiet(p.notify_quiet);

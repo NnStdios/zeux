@@ -918,6 +918,10 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
         let out = s.get_output_device().to_string();
         zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
     }
+    if !pops.is_empty() && s.get_notify_taskbar() {
+        use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
+        ui.window().with_winit_window(|w| w.request_user_attention(Some(UserAttentionType::Informational)));
+    }
     if s.get_notify_popups() {
         for n in pops.iter_mut() {
             n.picture = note_picture(&n.account, &n.avatar);
