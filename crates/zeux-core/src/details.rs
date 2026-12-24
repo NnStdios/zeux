@@ -2,18 +2,21 @@
 //! Taken out before a photo is sent (JPEG, PNG, WebP). The picture itself isn't touched, nor
 //! what it needs to look right: its colour profile, and which way up it is.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// Settings → Media → Photo details: sent as they are.
-static KEPT: AtomicBool = AtomicBool::new(false);
-
+/// Settings → Media → Remove photo details, off: sent as they are.
 pub fn keep(on: bool) {
-    KEPT.store(on, Ordering::Relaxed);
+    crate::change_habits(|h| h.photo_details = on);
+}
+
+/// The file at `path` as it's sent: a photo without its details. Every platform reads what it
+/// uploads with this.
+pub async fn read(path: impl Into<std::path::PathBuf>) -> std::io::Result<Vec<u8>> {
+    let path = path.into();
+    tokio::task::spawn_blocking(move || std::fs::read(path).map(to_send)).await.map_err(std::io::Error::other)?
 }
 
 /// The file to send for `bytes`.
 pub fn to_send(bytes: Vec<u8>) -> Vec<u8> {
-    if KEPT.load(Ordering::Relaxed) {
+    if crate::habits().photo_details {
         return bytes;
     }
     without(&bytes).unwrap_or(bytes)

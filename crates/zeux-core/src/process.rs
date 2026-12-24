@@ -342,6 +342,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
     let mut presence = crate::watch_presence();
     let mut indexing = crate::watch_indexing();
     let mut writing = crate::watch_discord_writing();
+    let mut habits = crate::watch_habits();
     let mut wait = Duration::from_secs(1);
     let mut first: Vec<(String, Start)> = Vec::new();
     // sent while it was down
@@ -410,6 +411,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
         p.send(&ToPlugin::Presence(presence.borrow_and_update().clone()));
         p.send(&ToPlugin::Indexing(*indexing.borrow_and_update()));
         p.send(&ToPlugin::DiscordWriting(*writing.borrow_and_update()));
+        p.send(&ToPlugin::Habits(*habits.borrow_and_update()));
         // those asked for since the last start as they were asked, the others restored
         let mut told: Vec<String> = Vec::new();
         for (account, start) in first.drain(..) {
@@ -481,6 +483,11 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 changed = writing.changed() => {
                     if changed.is_ok() {
                         p.send(&ToPlugin::DiscordWriting(*writing.borrow_and_update()));
+                    }
+                }
+                changed = habits.changed() => {
+                    if changed.is_ok() {
+                        p.send(&ToPlugin::Habits(*habits.borrow_and_update()));
                     }
                 }
                 m = p.out.recv() => match m {
@@ -698,15 +705,15 @@ done
         tx.send(AccountCommand::Open { room: "crash".into(), read: true }).unwrap();
         until(&ev, &mut seen, "stopped").await;
         // while it's down: what was to be done waits, what was only looked at doesn't (after a
-        // start, the script counts presence, indexing, writing, start)
+        // start, the script counts presence, indexing, writing, habits, start)
         tx.send(AccountCommand::Open { room: "r".into(), read: true }).unwrap();
         tx.send(AccountCommand::Send { room: "r".into(), text: "kept".into(), reply_to: None }).unwrap();
         until(&ev, &mut seen, "again: restarted").await;
         until(&ev, &mut seen, "restore").await;
-        until(&ev, &mut seen, "cmd 5").await;
+        until(&ev, &mut seen, "cmd 6").await;
         assert!(!seen.iter().any(|s| s == "login"), "{seen:?}");
         tx.send(AccountCommand::Close).unwrap();
-        until(&ev, &mut seen, "cmd 6").await;
+        until(&ev, &mut seen, "cmd 7").await;
         assert!(log.with_extension("old.log").exists());
         assert!(seen.iter().any(|s| s.starts_with("program: Stopped") && s.contains("exit status: 3")), "{seen:?}");
 

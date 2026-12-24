@@ -1353,6 +1353,40 @@ pub fn watch_indexing() -> tokio::sync::watch::Receiver<Indexing> {
     indexing_tx().subscribe()
 }
 
+/// Settings that every platform goes by, in Zeux or in a process of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Habits {
+    /// Times are written "2:05 PM", not "14:05" (`time::set_twelve`).
+    pub twelve: bool,
+    /// Photos are sent with where and when they were taken (`details::keep`).
+    pub photo_details: bool,
+}
+
+static HABITS: std::sync::OnceLock<tokio::sync::watch::Sender<Habits>> = std::sync::OnceLock::new();
+
+fn habits_tx() -> &'static tokio::sync::watch::Sender<Habits> {
+    HABITS.get_or_init(|| tokio::sync::watch::channel(Habits::default()).0)
+}
+
+pub fn habits() -> Habits {
+    *habits_tx().borrow()
+}
+
+/// Changes them; `true`: that's a change.
+pub fn change_habits(f: impl FnOnce(&mut Habits)) -> bool {
+    habits_tx().send_if_modified(|h| {
+        let before = *h;
+        f(h);
+        *h != before
+    })
+}
+
+/// Wakes when they change.
+pub fn watch_habits() -> tokio::sync::watch::Receiver<Habits> {
+    habits_tx().subscribe()
+}
+
 static WRITING: std::sync::OnceLock<tokio::sync::watch::Sender<bool>> = std::sync::OnceLock::new();
 
 fn writing_tx() -> &'static tokio::sync::watch::Sender<bool> {

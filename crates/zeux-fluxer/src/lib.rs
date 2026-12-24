@@ -549,7 +549,7 @@ impl Account {
         let up = self.w.going_up(room, id);
         let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
         let body = Self::body(id, "", reply);
-        self.ask(|a| async move { Done::Sent { result: a.post_file(&room.to_string(), body, &name, media::mime_of_name(&name), Bytes::Path(path), json!({}), &up).await, channel: room, id } });
+        self.ask(|a| async move { Done::Sent { result: a.post_file(&room.to_string(), body, &name, media::mime_of_name(&name), Bytes::file(path).await, json!({}), &up).await, channel: room, id } });
     }
 
     /// `sound`: the recording, how long it is and its shape.

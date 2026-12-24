@@ -402,6 +402,16 @@ pub enum Bytes {
 }
 
 impl Bytes {
+    /// The file at `path`: a photo without where and when it was taken (`details::read`), the
+    /// rest as it is.
+    pub async fn file(path: String) -> Bytes {
+        match media::mime_of_name(&path).starts_with("image/") {
+            // (one that can't be read says so when it goes up)
+            true => details::read(&path).await.map_or(Bytes::Path(path), Bytes::Memory),
+            false => Bytes::Path(path),
+        }
+    }
+
     async fn len(&self) -> Result<u64, Fail> {
         match self {
             Bytes::Path(p) => Ok(tokio::fs::metadata(p).await.ok().filter(|m| m.is_file()).ok_or_else(|| Fail::new("the file can't be read"))?.len()),

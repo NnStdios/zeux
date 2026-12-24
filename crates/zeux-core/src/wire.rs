@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::voice::{Hear, Say};
-use crate::{AccountCommand, Event, Indexing, Presence, Start};
+use crate::{AccountCommand, Event, Habits, Indexing, Presence, Start};
 
 /// The version of the wire. A change that an older side would misread raises it.
 pub const VERSION: u32 = 1;
@@ -37,6 +37,8 @@ pub enum ToPlugin {
     Indexing(Indexing),
     /// Whether Zeux may write to Discord, told as `Presence` is.
     DiscordWriting(bool),
+    /// Settings every platform goes by, told as `Presence` is.
+    Habits(Habits),
     /// About a call it started (`FromPlugin::Voice`), by the number it gave it.
     Voice { account: String, call: u32, hear: Hear },
     /// Are you there? Answered with `FromPlugin::Alive` and its number before the next line is

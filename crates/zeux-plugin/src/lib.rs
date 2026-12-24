@@ -190,6 +190,9 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
                     Ok(ToPlugin::Presence(p)) => set_presence(p),
                     Ok(ToPlugin::Indexing(i)) => set_indexing(i),
                     Ok(ToPlugin::DiscordWriting(on)) => set_discord_writing(on),
+                    Ok(ToPlugin::Habits(h)) => {
+                        change_habits(|now| *now = h);
+                    }
                     Ok(ToPlugin::Start { account, dir, start }) => {
                         let (tx, rx) = mpsc::unbounded_channel();
                         let run = connector.run(Ctx { id: account.clone(), dir, events: events.clone() }, start, rx);

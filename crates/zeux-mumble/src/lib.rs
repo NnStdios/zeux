@@ -2118,7 +2118,7 @@ async fn session(
                         let ptx = ptx.clone();
                         tokio::task::spawn_blocking(move || {
                             let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            let r = match std::fs::read(&path) {
+                            let r = match std::fs::read(&path).map(zeux_core::details::to_send) {
                                 Ok(b) if media::sniff(&b).is_some_and(media::can_decode) => media::shrink_to(&b, max).map_err(|e| format!("{name}: {e}")),
                                 Ok(_) => Err(format!("{name}: Mumble only takes pictures")),
                                 Err(e) => Err(format!("{name}: {e}")),

@@ -618,7 +618,7 @@ impl Account {
                 if largest > 0 && size > largest {
                     return Err(Fail::new(format!("the file is too large (the limit is {})", media::size_text(largest))));
                 }
-                let bytes = tokio::fs::read(&path).await.map_err(|e| Fail::new(format!("the file can't be read: {e}")))?;
+                let bytes = details::read(&path).await.map_err(|e| Fail::new(format!("the file can't be read: {e}")))?;
                 let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
                 a.upload("attachments", &name, media::mime_of_name(&name), &bytes, &up).await
             };

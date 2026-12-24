@@ -1141,7 +1141,7 @@ impl Online {
         if let Some(r) = &reply {
             body["message_reference"] = self.reference(room, r);
         }
-        let up = Upload { path: path.to_string(), name: name.clone(), size };
+        let up = Upload { path: path.to_string(), name: name.clone() };
         self.post_message(room, nonce, "", &name, reply.as_deref(), body, Some(up));
     }
 
@@ -1257,12 +1257,12 @@ impl Online {
 struct Upload {
     path: String,
     name: String,
-    size: u64,
 }
 
 /// The client's attachments flow: ask Discord where to put the file, put it there (Google
 /// Cloud Storage), and return the name to send the message with.
 async fn upload_file(rest: &Rest, log: &SafetyLog, channel: &str, referer: &str, up: &Upload) -> Result<String, RestError> {
+    let bytes = zeux_core::details::read(&up.path).await.map_err(|e| RestError::Network(format!("couldn't read the file: {e}")))?;
     // the client's file id is lodash's uniqueId (a page-wide count from 1), its type the
     // browser's (empty when it doesn't know it)
     let id = UPLOAD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string();
@@ -1270,16 +1270,12 @@ async fn upload_file(rest: &Rest, log: &SafetyLog, channel: &str, referer: &str,
         "application/octet-stream" => "",
         m => m,
     };
-    let body = json!({"files": [{"filename": up.name, "file_size": up.size, "id": id, "is_clip": false, "original_content_type": kind}]});
+    let body = json!({"files": [{"filename": up.name, "file_size": bytes.len(), "id": id, "is_clip": false, "original_content_type": kind}]});
     let v = rest.post(&format!("/channels/{channel}/attachments"), &body, referer).await?;
     let a = v.pointer("/attachments/0").ok_or_else(|| RestError::Network("Discord gave no upload address".into()))?;
     let (url, uploaded) = (a.get("upload_url").and_then(Value::as_str).unwrap_or(""), a.get("upload_filename").and_then(Value::as_str).unwrap_or(""));
     if !upload_allowed(url) || uploaded.is_empty() {
         return Err(RestError::Network("Discord's upload address isn't one Zeux expects".into()));
-    }
-    let bytes = tokio::fs::read(&up.path).await.map_err(|e| RestError::Network(format!("couldn't read the file: {e}")))?;
-    if bytes.len() as u64 != up.size {
-        return Err(RestError::Network("the file changed while sending".into()));
     }
     let p = rest.profile();
     let resp = rest

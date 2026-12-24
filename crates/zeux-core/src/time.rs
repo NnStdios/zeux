@@ -1,23 +1,18 @@
 //! Timestamps as the UI shows them, in local time.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
 
 fn local(ts_ms: u64) -> Option<DateTime<Local>> {
     Local.timestamp_millis_opt(ts_ms as i64).single()
 }
 
-/// Times are written "2:05 PM", not "14:05".
-static TWELVE: AtomicBool = AtomicBool::new(false);
-
 /// Sets how times are written; `true`: that's a change.
 pub fn set_twelve(on: bool) -> bool {
-    TWELVE.swap(on, Ordering::Relaxed) != on
+    crate::change_habits(|h| h.twelve = on)
 }
 
 fn hours() -> &'static str {
-    if TWELVE.load(Ordering::Relaxed) { "%-I:%M %p" } else { "%H:%M" }
+    if crate::habits().twelve { "%-I:%M %p" } else { "%H:%M" }
 }
 
 /// "14:05", or "2:05 PM"
