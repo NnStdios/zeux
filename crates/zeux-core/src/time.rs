@@ -1,6 +1,6 @@
 //! Timestamps as the UI shows them, in local time.
 
-use chrono::{DateTime, Datelike, Local, TimeZone};
+use chrono::{DateTime, Datelike, Local, TimeZone, Timelike};
 
 fn local(ts_ms: u64) -> Option<DateTime<Local>> {
     Local.timestamp_millis_opt(ts_ms as i64).single()
@@ -52,6 +52,12 @@ pub fn brief(ts_ms: u64) -> String {
         "%-d %b %Y"
     };
     t.format(how).to_string()
+}
+
+/// Minutes since midnight, now.
+pub fn minute_of_day() -> u32 {
+    let t = Local::now();
+    t.hour() * 60 + t.minute()
 }
 
 pub fn now_ms() -> u64 {

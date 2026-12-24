@@ -299,6 +299,10 @@ pub struct Prefs {
     pub notify_popups: bool,
     pub notify_sound: bool,
     pub notify_first: bool,
+    /// no notifications between two times of the day
+    pub notify_quiet: bool,
+    /// the two times ("22:00-8:00")
+    pub notify_quiet_hours: String,
     /// with Zeux in front, the title bar's search island shows a notification (as islands)
     pub notify_island: bool,
     /// only while Zeux has the focus (the grow is drawn for every message, a cost when it's
@@ -383,6 +387,8 @@ impl Default for Prefs {
             notify_text: true,
             notify_popups: true,
             notify_sound: true,
+            notify_quiet_hours: "22:00-8:00".into(),
+            notify_quiet: false,
             notify_first: true,
             notify_island: true,
             notify_island_focused: false,
@@ -557,6 +563,8 @@ impl Prefs {
             put("notify_popups", self.notify_popups.to_string());
             put("notify_sound", self.notify_sound.to_string());
             put("notify_first", self.notify_first.to_string());
+            put("notify_quiet", self.notify_quiet.to_string());
+            put("notify_quiet_hours", self.notify_quiet_hours.clone());
             put("notify_island", self.notify_island.to_string());
             put("notify_island_focused", self.notify_island_focused.to_string());
             put("notify_rows", self.notify_rows.to_string());
@@ -853,6 +861,8 @@ impl Prefs {
                 "notify_popups" => self.notify_popups = b,
                 "notify_sound" => self.notify_sound = b,
                 "notify_first" => self.notify_first = b,
+                "notify_quiet" => self.notify_quiet = b,
+                "notify_quiet_hours" => self.notify_quiet_hours = v.clone(),
                 "notify_island" => self.notify_island = b,
                 "notify_island_focused" => self.notify_island_focused = b,
                 "notify_rows" => self.notify_rows = u.unwrap_or(self.notify_rows).clamp(1, 8),

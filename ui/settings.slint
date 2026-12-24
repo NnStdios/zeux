@@ -2695,6 +2695,29 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Message text"; desc: AppState.notify-text ? "A direct message's or a mention's notification shows what it says." : "A direct message's or a mention's notification shows only who it's from, not what it says."; Toggle { checked <=> AppState.notify-text; toggled => { AppState.caret-changed(); } } }
             Divider { }
+            SettingRow {
+                title: "Quiet hours";
+                desc: "Every day between two times nothing pops up and nothing sounds, as with Do not disturb. The inbox and the badges still say what came.";
+                off-default: AppState.notify-quiet;
+                reset => { AppState.notify-quiet = false; AppState.caret-changed(); }
+                Toggle { checked <=> AppState.notify-quiet; toggled => { AppState.caret-changed(); } }
+            }
+            if AppState.notify-quiet: Divider { }
+            if AppState.notify-quiet: SettingRow {
+                property <string> means: AppState.quiet-means(AppState.notify-quiet-hours);
+                title: "From and to";
+                desc: self.means != "" ? self.means + "." : "Not two times: write them like 22:00-8:00. Until then there are no quiet hours.";
+                off-default: AppState.notify-quiet-hours != "22:00-8:00";
+                reset => { AppState.notify-quiet-hours = "22:00-8:00"; AppState.caret-changed(); }
+                SearchField {
+                    width: 160px;
+                    show-icon: false;
+                    placeholder: "22:00-8:00";
+                    text <=> AppState.notify-quiet-hours;
+                    edited(t) => { AppState.caret-changed(); }
+                }
+            }
+            Divider { }
             SettingRow { title: "Voice sounds"; desc: "A short sound when you mute, unmute, deafen or undeafen"; Toggle { checked <=> AppState.notify-sounds; toggled => { AppState.caret-changed(); } } }
         }
     }

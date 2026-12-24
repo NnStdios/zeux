@@ -2169,6 +2169,8 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.notify_popups = s.get_notify_popups();
     p.notify_sound = s.get_notify_sound();
     p.notify_first = s.get_notify_first();
+    p.notify_quiet = s.get_notify_quiet();
+    p.notify_quiet_hours = s.get_notify_quiet_hours().to_string();
     p.notify_island = s.get_notify_island();
     p.notify_island_focused = s.get_notify_island_focused();
     p.notify_rows = s.get_notify_rows().clamp(1, 8) as u32;
@@ -2399,6 +2401,8 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_notify_popups(p.notify_popups);
         s.set_notify_sound(p.notify_sound);
         s.set_notify_first(p.notify_first);
+        s.set_notify_quiet(p.notify_quiet);
+        s.set_notify_quiet_hours(p.notify_quiet_hours.clone().into());
         s.set_notify_island(p.notify_island);
         s.set_notify_island_focused(p.notify_island_focused);
         s.set_notify_rows(p.notify_rows as i32);

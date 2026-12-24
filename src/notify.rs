@@ -161,6 +161,29 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
     v
 }
 
+/// A typed pair of times ("22:00-8:00", "22 - 8.30") in minutes since midnight.
+pub fn quiet_hours(text: &str) -> Option<(u32, u32)> {
+    let time = |t: &str| {
+        let (h, m) = t.trim().split_once([':', '.']).unwrap_or((t.trim(), "0"));
+        let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?);
+        (h < 24 && m < 60).then_some(h * 60 + m)
+    };
+    let (from, to) = text.split_once(['-', '–', '—'])?;
+    Some((time(from)?, time(to)?)).filter(|(a, b)| a != b)
+}
+
+/// `now` (minutes since midnight) is between the two, over midnight too.
+pub fn is_quiet((from, to): (u32, u32), now: u32) -> bool {
+    if from < to { (from..to).contains(&now) } else { now >= from || now < to }
+}
+
+/// The two times as Settings says them back: "From 22:00 to 08:00 the next day".
+pub fn quiet_means(text: &str) -> String {
+    let Some((a, b)) = quiet_hours(text) else { return String::new() };
+    let t = |m: u32| format!("{:02}:{:02}", m / 60, m % 60);
+    format!("From {} to {}{}", t(a), t(b), if a > b { " the next day" } else { "" })
+}
+
 /// The chat's last line is another message: by its ID where there is one (the same text twice
 /// is two messages), else by its text.
 fn moved_on(said: &str, was: &str, event: &str, was_event: &str) -> bool {
@@ -814,6 +837,20 @@ mod tests {
 
     const ALL: Opts = Opts { text: true, first_only: false };
     const FIRST: Opts = Opts { text: true, first_only: true };
+
+    #[test]
+    fn quiet_hours_go_over_midnight() {
+        assert_eq!(quiet_hours("22:00-8:00"), Some((1320, 480)));
+        assert_eq!(quiet_hours(" 22 – 8.30 "), Some((1320, 510)));
+        assert_eq!(quiet_hours("25-8"), None);
+        assert_eq!(quiet_hours("8-8"), None);
+        assert_eq!(quiet_hours("night"), None);
+        let q = |t: &str, now: u32| is_quiet(quiet_hours(t).unwrap(), now);
+        assert!(q("22-8", 23 * 60) && q("22-8", 0) && q("22-8", 479) && !q("22-8", 480));
+        assert!(q("13-14", 13 * 60) && !q("13-14", 14 * 60));
+        assert_eq!(quiet_means("22-8"), "From 22:00 to 08:00 the next day");
+        assert_eq!(quiet_means("x"), "");
+    }
 
     #[test]
     fn first_list_is_quiet() {

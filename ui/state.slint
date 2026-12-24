@@ -1048,6 +1048,12 @@ export global AppState {
     in-out property <bool> notify-popups: true;
     in-out property <bool> notify-sound: true;
     in-out property <bool> notify-first: true;
+    // no notifications between two times of the day
+    in-out property <bool> notify-quiet: false;
+    // what a typed pair of times means ("": it isn't one)
+    pure callback quiet-means(string) -> string;
+    // the two times ("22:00-8:00")
+    in-out property <string> notify-quiet-hours: "22:00-8:00";
     // with Zeux in front and the title bar as islands: the search island grows into a
     // notification for a moment (a click opens its chat)
     in-out property <bool> notify-island: true;

@@ -900,6 +900,11 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
     if notes.is_empty() || s.get_presence_state() == "dnd" {
         return;
     }
+    // so in the quiet hours
+    let quiet = s.get_notify_quiet().then(|| crate::notify::quiet_hours(&s.get_notify_quiet_hours())).flatten();
+    if quiet.is_some_and(|q| crate::notify::is_quiet(q, core::time::minute_of_day())) {
+        return;
+    }
     let focused = ui.global::<crate::Theme>().get_focused();
     if s.get_top_island() && s.get_notify_island() && (focused || !s.get_notify_island_focused()) && !ui.window().is_minimized() {
         let open = with_net(|n| n.open.clone()).flatten();
