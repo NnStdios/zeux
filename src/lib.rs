@@ -35,6 +35,7 @@ mod ptt;
 mod rail;
 mod recent;
 mod rich;
+mod saved;
 mod setfind;
 mod splash;
 mod sysfont;

@@ -1915,7 +1915,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 members_in(app, ui, &account, &room, members)
             }
             Event::Pins { account, room, messages, loading } => {
-                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) && !st(ui).get_pins_edits() {
+                if open_key(app).is_some_and(|k| k.0 == account && k.1 == room) && !st(ui).get_pins_edits() && !st(ui).get_pins_saved() {
                     let s = st(ui);
                     let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
                     for (r, m) in rows.iter_mut().zip(&messages) {
@@ -3480,6 +3480,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             color: colour_of(&m.sender_id, &m.sender),
             role_color: Color::from_argb_u8(0, 0, 0, 0),
             time: core::time::clock(m.ts_ms).into(),
+            sent_min: (m.ts_ms / 60_000) as i32,
             failed: m.failed,
             send_error: m.send_error.clone().into(),
             waiting: m.waiting,
@@ -5480,6 +5481,7 @@ pub fn open_edits(app: &App, ui: &AppWindow, mi: usize) {
     let s = st(ui);
     s.set_pins_found(false);
     s.set_pins_edits(true);
+    s.set_pins_saved(false);
     s.set_pins(model(Vec::new()));
     s.set_pins_loading(true);
     s.set_show_pins(true);
@@ -5597,6 +5599,7 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
     s.set_pins_y(y);
     s.set_pins_found(false);
     s.set_pins_edits(false);
+    s.set_pins_saved(false);
     let Some((account, room)) = open_key(app) else {
         // the demo: the chat's own pinned rows, the latest first
         let rows: Vec<Message> = app.messages.iter().filter(|m| m.pinned).collect();
@@ -5647,6 +5650,7 @@ pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     s.set_pins_y(y);
     s.set_pins_found(true);
     s.set_pins_edits(false);
+    s.set_pins_saved(false);
     s.set_found_more(false);
     s.set_found_note("".into());
     s.set_pins(model(Vec::new()));
@@ -5763,6 +5767,18 @@ pub fn ask_threads(app: &App) -> bool {
 /// is there.
 pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
     let s = st(ui);
+    if s.get_pins_saved() {
+        let Some((account, room, event)) = crate::saved::place(i) else { return };
+        s.set_show_pins(false);
+        if open_key(app).is_some_and(|(a, r)| a == account && r == room) {
+            jump_to(app, ui, &event);
+        } else if crate::open_chat_of(app, ui, &account, &room) {
+            jump_far(app, ui, &event);
+        } else {
+            toast(ui, "That chat isn't in the list any more");
+        }
+        return;
+    }
     let Some(p) = s.get_pins().row_data(i) else { return };
     let elsewhere = with_net(|n| n.found_in.get(i).cloned()).flatten().filter(|_| s.get_pins_found() && s.get_found_all());
     s.set_show_pins(false);
@@ -5917,6 +5933,9 @@ fn jump_far(app: &mut App, ui: &AppWindow, id: &str) {
 /// The x on a pinned message in the panel: unpin it (it leaves the list at once).
 pub fn pin_remove(app: &mut App, ui: &AppWindow, i: usize) {
     let s = st(ui);
+    if s.get_pins_saved() {
+        return crate::saved::remove(ui, i);
+    }
     let pins = s.get_pins();
     let Some(p) = pins.row_data(i) else { return };
     match open_key(app) {

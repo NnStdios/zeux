@@ -303,6 +303,7 @@ fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
     if !app.prof().accounts.is_empty() {
         items.push(divider());
     }
+    items.push(item("saved", "Saved messages"));
     items.push(item("manage-accounts", "Accounts"));
     items.push(item("settings", "Settings"));
     items
@@ -432,6 +433,7 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         v.push(icon(item("msg:copy-id", "Copy message ID"), "hash"));
     }
     if social && backend::real_chat(app) && !m.pending && !m.system {
+        v.push(icon(item("msg:save-it", if crate::saved::has(&m.id) { "Remove from saved" } else { "Save message" }), "star"));
         v.push(match crate::later::reminder_at(&m.id) {
             Some(at) => MenuItem { hint: at.into(), ..icon(item("msg:unremind", "Forget the reminder"), "bell-off") },
             None => icon(item("msg:remind", "Remind me…"), "bell"),
@@ -963,6 +965,12 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             let name = s.get_me_name().to_string();
             features::show_user(app, ui, &name, 0.0, 0.0, false);
         }
+        "saved" => {
+            // (by the menu; the panel keeps itself in the window)
+            s.set_pins_x(s.get_ctx_menu_x() + 440.0);
+            s.set_pins_y(80.0);
+            crate::saved::open(ui);
+        }
         "manage-accounts" => open_settings(ui, 0),
         _ if id.starts_with("pres:") => {
             crate::later::forget_status();
@@ -1099,6 +1107,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             s.set_pins_y(s.get_ctx_menu_y().min(ui.global::<Theme>().get_win_h() - 320.0).max(60.0));
             backend::open_edits(app, ui, mi);
         }
+        "save-it" => crate::saved::toggle(app, ui, mi),
         "remind" => crate::later::ask_reminder(app, ui, mi),
         "unremind" => crate::later::forget_reminder(ui, &m.id),
         "report" => backend::ask_report(app, ui, mi),

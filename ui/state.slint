@@ -228,6 +228,7 @@ export struct Message {
     color: color,
     role-color: color,
     time: string,
+    sent-min: int,        // when it was sent, in minutes since 1970
     text: string,
     // nothing but a few emoji: drawn large, as in other chat apps
     jumbo: bool,
@@ -1467,6 +1468,8 @@ export global AppState {
     // x), how far it looked, and whether there's more history to look through
     // the panel lists an edited message's versions instead
     in-out property <bool> pins-edits;
+    // or the messages you saved, of all chats (src/saved.rs)
+    in-out property <bool> pins-saved;
     in-out property <bool> pins-found;
     in-out property <string> found-note;
     in-out property <bool> found-more;

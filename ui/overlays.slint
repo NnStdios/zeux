@@ -1089,6 +1089,7 @@ export component ContextMenu inherits Glass {
             : n == "logout" ? Icons.logout
             : n == "shield" ? Icons.shield
             : n == "message" ? Icons.message
+            : n == "star" ? Icons.star
             : root.no-icon
     }
     TouchArea { }
@@ -1469,14 +1470,14 @@ export component PinsPanel inherits Glass {
             spacing: 8px;
             height: 34px;
             Image {
-                source: AppState.pins-edits ? Icons.edit : AppState.pins-found ? Icons.search : Icons.pin;
+                source: AppState.pins-saved ? Icons.star : AppState.pins-edits ? Icons.edit : AppState.pins-found ? Icons.search : Icons.pin;
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
                 colorize: Theme.text-muted;
             }
             Text {
-                text: AppState.pins-edits ? "Every version" : !AppState.pins-found ? "Pinned messages" : AppState.found-all-can ? "Found" : "Found in this chat";
+                text: AppState.pins-saved ? "Saved messages" : AppState.pins-edits ? "Every version" : !AppState.pins-found ? "Pinned messages" : AppState.found-all-can ? "Found" : "Found in this chat";
                 color: Theme.text;
                 font-weight: 700;
                 font-size: Theme.fs-md;
@@ -1518,14 +1519,15 @@ export component PinsPanel inherits Glass {
             HorizontalLayout {
                 alignment: center;
                 Image {
-                    source: AppState.pins-edits ? Icons.edit : AppState.pins-found ? Icons.search : Icons.pin;
+                    source: AppState.pins-saved ? Icons.star : AppState.pins-edits ? Icons.edit : AppState.pins-found ? Icons.search : Icons.pin;
                     width: 30px;
                     height: 30px;
                     colorize: Theme.text-faint;
                 }
             }
             Text {
-                text: AppState.pins-edits ? (AppState.pins-loading ? "Loading its versions…" : "No versions to show")
+                text: AppState.pins-saved ? "Nothing saved yet"
+                    : AppState.pins-edits ? (AppState.pins-loading ? "Loading its versions…" : "No versions to show")
                     : AppState.pins-found ? (AppState.pins-loading ? "Searching…" : "Nothing found")
                     : AppState.pins-loading ? "Loading the pinned messages…" : "Nothing is pinned here yet";
                 color: Theme.text;
@@ -1534,6 +1536,7 @@ export component PinsPanel inherits Glass {
             }
             if !AppState.pins-loading && !AppState.pins-edits: Text {
                 text: AppState.pins-found ? "Words can be mixed with from:name, in:chat, has:file (link, image, video, audio), mentions:me, before:5.2.2024, after:, on:yesterday."
+                    : AppState.pins-saved ? "Right-click a message and pick Save message to keep it here. Only you see this list, on this computer."
                     : "Right-click a message and pick Pin message to keep it here, for everyone in the chat.";
                 color: Theme.text-faint;
                 font-size: Theme.fs-sm;
