@@ -75,6 +75,8 @@ struct Net {
     /// A login is under way: switch to the real profile when it works.
     switch_on_login: bool,
     /// A chat the user started: open it once it shows up in the sidebar.
+    /// The public rooms New chat found last, and by which account.
+    found: Option<(String, Vec<core::JoinableRoom>)>,
     pending_open: Option<(String, String)>,
     /// The rooms of each space that aren't joined: by (account, space), with when to ask again.
     joinable: HashMap<(String, String), (Vec<core::JoinableRoom>, std::time::Instant)>,
@@ -1273,6 +1275,7 @@ pub fn start(app: &mut App) {
             dialog: None,
             real: false,
             switch_on_login: false,
+            found: None,
             pending_open: None,
             joinable: HashMap::new(),
             joining: HashSet::new(),
@@ -2033,6 +2036,22 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 });
                 rebuild_needed = true;
             }
+            Event::Directory { account, query, people, rooms, error } => {
+                let s = st(ui);
+                // (typed on since: a later answer comes)
+                if query == s.get_found_for().as_str() && s.get_show_new_chat() {
+                    s.set_finding(false);
+                    s.set_found_people(model(
+                        people
+                            .iter()
+                            .map(|p| crate::FoundPerson { id: p.id.clone().into(), name: p.name.clone().into(), avatar: avatar_key(&account, &p.avatar), initials: initials(&p.name), color: person_color(&p.id) })
+                            .collect(),
+                    ));
+                    s.set_found_rooms(model(rooms.iter().map(|r| join_row(&account, r, false)).collect()));
+                    s.set_new_chat_error(error.into());
+                    with_net(|n| n.found = Some((account, rooms)));
+                }
+            }
             Event::Joinable { account, server, rooms } => {
                 with_net(|n| {
                     if let Some(e) = n.joinable.get_mut(&(account, server)) {
@@ -2061,6 +2080,7 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             Event::RoomChanged { account, room, change, error, person } => room_changed(ui, account, room, change, error, person),
             Event::JoinAnswer { account, room, text } => {
                 with_net(|n| n.joining.remove(&(account, room)));
+                st(ui).set_new_chat_busy(false);
                 toast(ui, &text);
                 show_joinable(app, ui);
             }
@@ -2399,22 +2419,66 @@ pub fn start_chat(app: &mut App, ui: &AppWindow, target: &str) {
     if target.is_empty() {
         return;
     }
-    // the account of the open server, else the first Matrix account
-    let here = (is_real(app) && app.ws > 0)
-        .then(|| app.profiles[0].workspaces[app.ws].servers.get(app.server).and_then(|sd| sd.server.id.split(SEP).next().map(str::to_string)))
-        .flatten();
-    let account = with_net(|n| {
-        here.filter(|h| n.accounts.iter().any(|a| a.id == *h && a.protocol == "matrix"))
-            .or_else(|| n.accounts.iter().find(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone()))
-    })
-    .flatten();
-    let Some(account) = account else {
+    let Some(account) = matrix_account(app) else {
         s.set_new_chat_error("Add a Matrix account to this profile first (Settings → Accounts).".into());
         return;
     };
     s.set_new_chat_error("".into());
     s.set_new_chat_busy(true);
     account_cmd(&account, AccountCommand::StartChat { target: target.to_string() });
+}
+
+/// A name typed in New chat: a moment later (it's typed on) people and rooms are looked for. An
+/// address (@name:server, #room:server) isn't searched.
+pub fn find_chats(app: &App, ui: &AppWindow, typed: &str) {
+    thread_local! {
+        static SOON: slint::Timer = slint::Timer::default();
+    }
+    let s = st(ui);
+    let query = typed.trim().to_string();
+    let named = query.chars().count() >= 2 && !((query.starts_with('@') || query.starts_with('#') || query.starts_with('!')) && query.contains(':')) && !query.contains("matrix.to/");
+    s.set_new_chat_error("".into());
+    s.set_found_people(model(vec![]));
+    s.set_found_rooms(model(vec![]));
+    SOON.with(|t| t.stop());
+    let account = matrix_account(app).filter(|_| named);
+    s.set_finding(account.is_some());
+    let Some(account) = account else {
+        s.set_found_for("".into());
+        return;
+    };
+    // ("@ana" finds Ana)
+    let query = query.trim_start_matches(['@', '#']).to_string();
+    s.set_found_for(query.as_str().into());
+    let server = if s.get_find_wide() { "matrix.org".to_string() } else { String::new() };
+    SOON.with(|t| {
+        t.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(350), move || {
+            account_cmd(&account, AccountCommand::Directory { query: query.clone(), server: server.clone() });
+        });
+    });
+}
+
+/// One of the public rooms New chat found: joined, and opened once it's here.
+pub fn join_found(_app: &App, ui: &AppWindow, id: &str) {
+    let s = st(ui);
+    let Some((account, room)) = with_net(|n| n.found.as_ref().and_then(|(a, rooms)| Some((a.clone(), rooms.iter().find(|r| r.id == id)?.clone())))).flatten() else { return };
+    if room.how == core::JoinHow::Invite {
+        return toast(ui, &format!("{} is invite only: someone in it has to invite you", room.name));
+    }
+    s.set_new_chat_busy(true);
+    account_cmd(&account, AccountCommand::JoinRoom { room: room.id, via: room.via, ask: room.how == core::JoinHow::Ask });
+}
+
+/// The Matrix account a new chat is for: the open server's, else the profile's first.
+fn matrix_account(app: &App) -> Option<String> {
+    let here = (is_real(app) && app.ws > 0)
+        .then(|| app.profiles[0].workspaces[app.ws].servers.get(app.server).and_then(|sd| sd.server.id.split(SEP).next().map(str::to_string)))
+        .flatten();
+    with_net(|n| {
+        here.filter(|h| n.accounts.iter().any(|a| a.id == *h && a.protocol == "matrix"))
+            .or_else(|| n.accounts.iter().find(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone()))
+    })
+    .flatten()
 }
 
 pub fn toast(ui: &AppWindow, text: &str) {

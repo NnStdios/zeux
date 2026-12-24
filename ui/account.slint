@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Account } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, Button, SearchField, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, Button, SearchField, Segmented, SoftScroll } from "components.slint";
 
 // A one-line text field; `secret` hides what is typed.
 export component SecretField inherits Rectangle {
@@ -448,6 +448,49 @@ export component AccountDialog inherits Glass {
     }
 }
 
+// Someone or a room that New chat found.
+component FoundRow inherits Rectangle {
+    in property <string> name;
+    in property <string> under;
+    in property <string> avatar;
+    in property <string> initials;
+    in property <color> tone;
+    in property <bool> square;
+    in property <string> does: "Message";
+    callback clicked <=> fta.clicked;
+    height: 50px;
+    border-radius: Theme.r-sm;
+    background: fta.has-hover ? Theme.hover : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 10px;
+        Avatar {
+            y: (parent.height - self.height) / 2;
+            size: 34px;
+            initials: root.initials;
+            url: root.avatar;
+            tone: root.tone;
+            square: root.square;
+            ring: Theme.popup;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.name; color: Theme.text; font-size: Theme.fs-sm; font-weight: 650; overflow: elide; min-width: 0px; }
+            Text { text: root.under; color: Theme.text-faint; font-size: Theme.fs-xs; overflow: elide; min-width: 0px; }
+        }
+        Text {
+            text: root.does;
+            color: fta.has-hover ? Theme.accent : Theme.text-faint;
+            font-size: Theme.fs-xs;
+            font-weight: 650;
+            vertical-alignment: center;
+        }
+    }
+    fta := TouchArea { mouse-cursor: pointer; enabled: !AppState.new-chat-busy; }
+}
+
 // "+" by Direct messages: a DM with someone, or a room to join, on Matrix.
 export component NewChatDialog inherits Glass {
     transform-scale: root.pop;
@@ -459,8 +502,10 @@ export component NewChatDialog inherits Glass {
     property <string> target;
     init => {
         AppState.new-chat-error = "";
+        AppState.find-chats("");
         f.focus();
     }
+    changed target => { AppState.find-chats(root.target); }
     nl := VerticalLayout {
         padding: 20px;
         spacing: 12px;
@@ -477,16 +522,66 @@ export component NewChatDialog inherits Glass {
                 clicked => { AppState.show-new-chat = false; }
             }
         }
-        Line { text: "A person (@name:server) to message directly, or a room (#room:server) to join."; }
+        Line { text: "Someone to message or a public room to join: a name, or a full address (@name:server, #room:server)."; }
         f := SecretField {
             secret: false;
-            placeholder: "@someone:matrix.org or #room:matrix.org";
+            placeholder: "A name, @someone:matrix.org or #room:matrix.org";
             text <=> root.target;
             accepted => { AppState.start-chat(root.target); }
         }
         if AppState.new-chat-error != "": Line {
             text: AppState.new-chat-error;
             color: Theme.danger;
+        }
+        if AppState.found-for != "": Segmented {
+            width: 300px;
+            options: ["Rooms on my server", "On matrix.org"];
+            selected: AppState.find-wide ? 1 : 0;
+            picked(i) => {
+                AppState.find-wide = i == 1;
+                AppState.find-chats(root.target);
+            }
+        }
+        if AppState.found-for != "": Rectangle {
+            height: min(360px, max(48px, found.preferred-height));
+            sc := SoftScroll {
+                content-height: found.preferred-height;
+                found := VerticalLayout {
+                    width: sc.width;
+                    alignment: start;
+                    spacing: 2px;
+                    if AppState.found-people.length > 0: Label { text: "PEOPLE"; }
+                    for p in AppState.found-people: FoundRow {
+                        name: p.name;
+                        under: p.id;
+                        avatar: p.avatar;
+                        initials: p.initials;
+                        tone: p.color;
+                        clicked => { AppState.start-chat(p.id); }
+                    }
+                    if AppState.found-rooms.length > 0: Label { text: "PUBLIC ROOMS"; }
+                    for r in AppState.found-rooms: FoundRow {
+                        name: r.name;
+                        under: r.members + (r.members == 1 ? " member" : " members") + (r.topic != "" ? " · " + r.topic : "");
+                        avatar: r.avatar;
+                        initials: "#";
+                        square: true;
+                        tone: Theme.text-faint;
+                        does: r.how == "ask" ? "Ask to join" : r.how == "invite" ? "Invite only" : "Join";
+                        clicked => { AppState.join-found(r.id); }
+                    }
+                    if AppState.found-people.length == 0 && AppState.found-rooms.length == 0: Rectangle {
+                        height: 40px;
+                        Text {
+                            text: AppState.finding ? "Looking…" : "Nobody and no public room by that name";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-sm;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
         }
         HorizontalLayout {
             spacing: 8px;

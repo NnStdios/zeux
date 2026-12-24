@@ -166,6 +166,14 @@ export struct JoinRoom {
     busy: bool,           // joining: waiting for the server
 }
 
+export struct FoundPerson {
+    id: string,
+    name: string,
+    avatar: string,
+    initials: string,
+    color: color,
+}
+
 export struct RoomCard {
     index: int,           // the channel (in the server's list)
     name: string,
@@ -1966,6 +1974,16 @@ export global AppState {
     // "+" by Direct messages: start a DM (@user:server) or join a room (#alias:server)
     in-out property <bool> show-new-chat;
     in-out property <string> new-chat-error;
+    // people and public rooms found by the name typed there
+    in-out property <[FoundPerson]> found-people;
+    in-out property <[JoinRoom]> found-rooms;
+    in-out property <bool> finding;
+    // the search for this name is over ("": none yet)
+    in-out property <string> found-for;
+    // on matrix.org's list, not the account's own server's
+    in-out property <bool> find-wide;
+    callback find-chats(string);
+    callback join-found(string);
     in-out property <bool> new-chat-busy;
     callback start-chat(string);
     // a file to open (false) or save (true), with a suggested name: the path, "" if cancelled

@@ -342,6 +342,14 @@ pub struct JoinableRoom {
     pub via: Vec<String>,
 }
 
+/// Someone found by name in the server's list of people.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FoundPerson {
+    pub id: String,
+    pub name: String,
+    pub avatar: String,
+}
+
 /// An invitation to a room or a DM the account hasn't answered yet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InviteInfo {
@@ -700,6 +708,9 @@ pub enum Event {
     Blocked { account: String, users: Vec<String> },
     /// Every version of an edited message, the latest first (`AccountCommand::Edits`).
     Edits { account: String, room: String, messages: Vec<MessageInfo> },
+    /// The people and public rooms found by a name (`AccountCommand::Directory`); `error`: what
+    /// went wrong with the rooms, to show.
+    Directory { account: String, query: String, people: Vec<FoundPerson>, rooms: Vec<JoinableRoom>, error: String },
     /// The rooms you share with someone (`AccountCommand::Common`).
     Common { account: String, user: String, rooms: Vec<String> },
     /// A room's threads, each as its first message, the latest active first
@@ -936,6 +947,9 @@ pub enum AccountCommand {
     Edit { room: String, event: String, text: String },
     /// Matrix: every version of an edited message (answered with `Event::Edits`).
     Edits { room: String, event: String },
+    /// Matrix: people the server knows by `query`, and public rooms with it, of `server`'s
+    /// directory ("": the account's own). Answered with `Event::Directory`.
+    Directory { query: String, server: String },
     /// Pin a message in its room, or unpin it (Matrix: the room's pinned events).
     Pin { room: String, event: String, pin: bool },
     /// The room's pinned messages (answered with `Event::Pins`).

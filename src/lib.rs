@@ -3179,6 +3179,8 @@ fn wire_callbacks(win: &AppWindow) {
             features::save_soon(ui);
         });
     });
+    s.on_find_chats(|q| with_app(|app, ui| backend::find_chats(app, ui, &q)));
+    s.on_join_found(|id| with_app(|app, ui| backend::join_found(app, ui, &id)));
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();

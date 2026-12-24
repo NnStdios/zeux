@@ -1158,6 +1158,23 @@ impl Account {
                     });
                 });
             }
+            AccountCommand::Directory { query, server } => {
+                let (c, ev, account) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let (people, rooms) = tokio::join!(c.search_users(&query, 8), public_rooms(&c, &query, &server));
+                    let people = people.map(|r| r.results).unwrap_or_default();
+                    let people = people
+                        .into_iter()
+                        .filter(|u| c.user_id() != Some(&u.user_id))
+                        .map(|u| core_person(u.user_id.to_string(), u.display_name, u.avatar_url.map(|a| a.to_string())))
+                        .collect();
+                    let (rooms, error) = match rooms {
+                        Ok(r) => (r, String::new()),
+                        Err(e) => (vec![], format!("The public rooms couldn't be searched: {}", refusal(&e))),
+                    };
+                    ev.send(Event::Directory { account, query, people, rooms, error });
+                });
+            }
             AccountCommand::Browse { server } => {
                 let Ok(space) = OwnedRoomId::try_from(server.as_str()) else { return };
                 let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
@@ -2809,6 +2826,43 @@ async fn joinable(client: &Client, space: &OwnedRoomId) -> Option<Vec<JoinableRo
     }
     let joined: HashSet<OwnedRoomId> = client.joined_rooms().iter().map(|r| r.room_id().to_owned()).collect();
     Some(joinable_of(chunks, &joined))
+}
+
+fn core_person(id: String, name: Option<String>, avatar: Option<String>) -> FoundPerson {
+    FoundPerson { name: name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.clone()), avatar: avatar.unwrap_or_default(), id }
+}
+
+/// The public rooms with `query` in their name, topic or address that the account isn't in, the
+/// largest first (as servers list them).
+async fn public_rooms(client: &Client, query: &str, server: &str) -> Result<Vec<JoinableRoom>, String> {
+    use matrix_sdk::ruma::api::client::directory::get_public_rooms_filtered::v3::Request;
+    use matrix_sdk::ruma::room::{JoinRuleKind, RoomType};
+    let mut r = Request::new();
+    r.filter.generic_search_term = Some(query.to_string());
+    r.limit = Some(30u32.into());
+    r.server = matrix_sdk::ruma::OwnedServerName::try_from(server).ok();
+    let page = client.public_rooms_filtered(r).await.map_err(|e| e.to_string())?;
+    let joined: HashSet<OwnedRoomId> = client.joined_rooms().iter().map(|r| r.room_id().to_owned()).collect();
+    // joined through the server that listed it
+    let via = if server.is_empty() { client.user_id().map(|u| u.server_name().to_string()).unwrap_or_default() } else { server.to_string() };
+    Ok(page
+        .chunk
+        .into_iter()
+        .filter(|r| r.room_type != Some(RoomType::Space) && !joined.contains(&r.room_id))
+        .map(|r| JoinableRoom {
+            name: r.name.filter(|n| !n.trim().is_empty()).or(r.canonical_alias.map(|a| a.to_string())).unwrap_or_else(|| r.room_id.to_string()),
+            topic: r.topic.unwrap_or_default(),
+            avatar: r.avatar_url.map(|u| u.to_string()).unwrap_or_default(),
+            members: u64::from(r.num_joined_members) as u32,
+            how: match r.join_rule {
+                JoinRuleKind::Knock | JoinRuleKind::KnockRestricted => JoinHow::Ask,
+                JoinRuleKind::Invite | JoinRuleKind::Private => JoinHow::Invite,
+                _ => JoinHow::Open,
+            },
+            via: vec![via.clone()],
+            id: r.room_id.to_string(),
+        })
+        .collect())
 }
 
 /// A hierarchy's rooms not in `joined`, in the server's order (each space's own).
