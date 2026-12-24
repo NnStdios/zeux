@@ -100,60 +100,61 @@ export component ReactionChip inherits Rectangle {
     }
 }
 
-// Who has read up to a message: small pictures at the right, under it; their names on hover.
-component SeenBy inherits HorizontalLayout {
+// Who has read up to a message: small pictures beside its last line, at the right, in the room
+// every message leaves for them (`MessageRow.marks`), so nothing moves when someone reads on;
+// their names on hover.
+component SeenBy inherits Rectangle {
     in property <string> ids;
+    // the names are shown
+    out property <bool> named: sta.has-hover;
     property <[Reactor]> who: AppState.reactors(root.ids, AppState.members-rev);
-    property <int> shown: min(8, who.length);
+    // (three, or two and how many more)
+    property <int> shown: who.length > 3 ? 2 : who.length;
     property <string> names: who.length == 0 ? ""
         : who.length == 1 ? who[0].name
         : who.length == 2 ? who[0].name + " and " + who[1].name
         : who.length == 3 ? who[0].name + ", " + who[1].name + " and " + who[2].name
         : who[0].name + ", " + who[1].name + ", " + who[2].name + " and \{who.length - 3} more";
-    alignment: end;
-    padding-top: 2px;
-    Rectangle {
-        width: 16px + max(0, root.shown - 1) * 11px + (root.who.length > root.shown ? more.preferred-width + 5px : 0px);
-        height: 16px;
-        for p[i] in root.who: Avatar {
-            visible: i < root.shown;
-            x: i * 11px;
-            size: 16px;
-            initials: p.initials;
-            tone: p.color;
-            url: p.avatar;
-        }
-        more := Text {
-            visible: root.who.length > root.shown;
-            x: parent.width - self.width;
-            text: "+\{root.who.length - root.shown}";
-            color: Theme.text-faint;
-            font-size: Theme.fs-xs;
-            height: parent.height;
-            vertical-alignment: center;
-        }
-        sta := TouchArea {
-            accessible-role: text;
-            accessible-label: "Read by " + root.names;
-        }
-        if sta.has-hover: Glass {
-            x: parent.width - self.width;
-            y: -self.height - 6px;
-            width: min(nl.preferred-width, 340px);
-            height: nl.preferred-height;
-            popup: true;
-            radius: Theme.r-md;
-            nl := HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                Text {
-                    text: "Read by " + root.names;
-                    color: Theme.text;
-                    font-size: Theme.fs-sm;
-                    overflow: elide;
-                }
+    width: 16px + max(0, root.shown - 1) * 11px + (root.who.length > root.shown ? more.preferred-width + 3px : 0px);
+    height: 16px;
+    for p[i] in root.who: Avatar {
+        visible: i < root.shown;
+        x: i * 11px;
+        size: 16px;
+        initials: p.initials;
+        tone: p.color;
+        url: p.avatar;
+    }
+    more := Text {
+        visible: root.who.length > root.shown;
+        x: parent.width - self.width;
+        text: "+\{root.who.length - root.shown}";
+        color: Theme.text-faint;
+        font-size: Theme.fs-xs;
+        height: parent.height;
+        vertical-alignment: center;
+    }
+    sta := TouchArea {
+        accessible-role: text;
+        accessible-label: "Read by " + root.names;
+    }
+    if sta.has-hover: Glass {
+        x: parent.width - self.width;
+        y: -self.height - 6px;
+        width: min(nl.preferred-width, 460px);
+        height: nl.preferred-height;
+        popup: true;
+        radius: Theme.r-md;
+        nl := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            Text {
+                text: "Read by " + root.names;
+                color: Theme.text;
+                font-size: Theme.fs-sm;
+                overflow: elide;
             }
         }
     }
@@ -433,8 +434,14 @@ component MessageRow inherits Rectangle {
     property <bool> volume-up;
     // the pointer is on the hover toolbar
     property <bool> bar-hover;
+    // the names of who has read it are shown, in the toolbar's place
+    property <bool> names-shown;
     // reactions and replies (Mumble has neither)
     property <Caps> caps: AppState.server-caps;
+    // the room at the right of every message for who has read it (`SeenBy`), where that's shown
+    property <length> marks: root.caps.receipts && AppState.show-seen ? 44px : 0px;
+    // a picture's or card's room beside the avatar
+    property <length> card-room: root.width - 110px - root.marks;
     // the day's divider stands above the message, outside its hover and highlight
     property <length> div-h: round(Theme.fs-xs * 1.5 / 1px) * 1px;
     property <length> top: m.day-divider != "" ? 14px + root.div-h + 4px : 0px;
@@ -587,7 +594,7 @@ component MessageRow inherits Rectangle {
         }
         lay := VerticalLayout {
             padding-left: 18px;
-            padding-right: 18px;
+            padding-right: 18px + root.marks;
             padding-top: m.day-divider != "" ? 6px : (m.grouped ? 1px : (Theme.compact ? 6px : 12px));
             padding-bottom: 2px;
             spacing: 0px;
@@ -951,7 +958,7 @@ component MessageRow inherits Rectangle {
                         padding-top: 4px;
                         Rectangle {
                             // as large as it comes, narrower (and as much lower) in a narrow window
-                            width: min(m.image-w, max(120px, root.width - 110px));
+                            width: min(m.image-w, max(120px, root.card-room));
                             height: m.image-h * self.width / max(1px, m.image-w);
                             border-radius: Theme.r-md;
                             clip: true;
@@ -1095,7 +1102,7 @@ component MessageRow inherits Rectangle {
                             return floor(t / 60) + ":" + (sec < 10 ? "0" : "") + sec;
                         }
                         Rectangle {
-                            width: min(fc.audio && !m.voice ? 560px : 400px, max(280px, root.width - 110px));
+                            width: min(fc.audio && !m.voice ? 560px : 400px, max(280px, root.card-room));
                             height: 64px;
                             border-radius: Theme.r-md;
                             background: Theme.glass-strong;
@@ -1253,7 +1260,7 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         padding-top: 4px;
                         Rectangle {
-                            width: min(560px, root.width - 110px);
+                            width: min(560px, root.card-room);
                             height: cl.preferred-height;
                             border-radius: Theme.r-sm + 2px;
                             background: Theme.glass-strong;
@@ -1404,7 +1411,7 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         padding-top: 4px;
                         Rectangle {
-                            width: min(m.embed-wide ? 560px : 420px, root.width - 110px);
+                            width: min(m.embed-wide ? 560px : 420px, root.card-room);
                             height: el.preferred-height;
                             border-radius: Theme.r-sm + 2px;
                             background: eta2.has-hover && m.embed-url != "" ? Theme.hover-strong : Theme.glass-strong;
@@ -1551,7 +1558,6 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
-                    if m.seen != "" && AppState.show-seen: SeenBy { ids: m.seen; }
                     // the start of a thread: how many replies, the latest, a click away
                     if m.thread-count > 0 && AppState.thread-root == "": HorizontalLayout {
                         alignment: start;
@@ -1614,12 +1620,19 @@ component MessageRow inherits Rectangle {
                 }
             }
         }
+        if m.seen != "" && root.marks > 0px: SeenBy {
+            init => { root.names-shown = false; }
+            changed named => { root.names-shown = self.named; }
+            ids: m.seen;
+            x: parent.width - self.width - 14px;
+            y: parent.height - self.height - 4px;
+        }
         // hover toolbar: at the message's top, inside it when it is tall enough, else it
         // stands up over the one before (so the last message's, by the message box, isn't cut)
-        if (ta.has-hover || root.bar-hover) && !m.system && !m.failed && !m.waiting && !root.volume-up: Rectangle {
+        if (ta.has-hover || root.bar-hover) && !m.system && !m.failed && !m.waiting && !root.volume-up && !(root.names-shown && m.seen != ""): Rectangle {
             // (it can stand outside the message: while the pointer is on it, it stays)
             init => { root.bar-hover = false; }
-            x: parent.width - self.width - 20px;
+            x: parent.width - self.width - 20px - root.marks;
             y: min(2px, ta.height - self.height - 2px);
             width: tl.preferred-width;
             height: 34px;

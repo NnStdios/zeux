@@ -80,6 +80,7 @@ impl Connector for MatrixConnector {
             search: true,
             uploads: Uploads::Any,
             voice_messages: true,
+            receipts: true,
             mentions_only: true,
             profile: true,
             start_chat: true,
