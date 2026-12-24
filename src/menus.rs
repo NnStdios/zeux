@@ -426,6 +426,12 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     if !m.pending && !m.system {
         v.push(icon(item("msg:copy-id", "Copy message ID"), "hash"));
     }
+    if social && backend::real_chat(app) && !m.pending && !m.system {
+        v.push(match crate::later::reminder_at(&m.id) {
+            Some(at) => MenuItem { hint: at.into(), ..icon(item("msg:unremind", "Forget the reminder"), "bell-off") },
+            None => icon(item("msg:remind", "Remind me…"), "bell"),
+        });
+    }
     if !m.media_kind.is_empty() {
         v.push(divider());
         let picture = m.media_kind == "image" || m.media_kind == "sticker";
@@ -726,7 +732,13 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                         (_, false) => "Mute chat",
                         (_, true) => "Unmute chat",
                     };
-                    items.push(icon(item(if muted { "unmute" } else { "mute" }, label), if muted { "bell" } else { "bell-off" }));
+                    let one = backend::one_chat(&keys_of(app, &c)).filter(|_| backend::is_real(app));
+                    let until = one.as_ref().filter(|_| muted).map(|(a, r)| crate::later::muted_until(a, r)).unwrap_or_default();
+                    items.push(MenuItem { hint: until.into(), ..icon(item(if muted { "unmute" } else { "mute" }, label), if muted { "bell" } else { "bell-off" }) });
+                    if one.is_some() && !muted {
+                        items.push(item("mute-for:1", "Mute for an hour"));
+                        items.push(item("mute-for:8", "Mute for 8 hours"));
+                    }
                 }
                 if what == "dm" {
                     // their volume, as in their own menu: the menu draws this line as its slider,
@@ -922,6 +934,12 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         }
         "read" => mark_read(app, ui, &chats),
         "save-chat" => backend::save_chat(app, ui, &title),
+        _ if id.starts_with("mute-for:") => {
+            set_muted(app, ui, &chats, true);
+            if let (Some((account, room)), Ok(hours)) = (backend::one_chat(&keys_of(app, &chats)), id[9..].parse()) {
+                crate::later::unmute_in(&account, &room, hours);
+            }
+        }
         "unread" => mark_unread(app, ui, &chats),
         "mute" | "unmute" => set_muted(app, ui, &chats, id == "mute"),
         "notify:mute" => set_muted(app, ui, &chats, true),
@@ -1064,6 +1082,8 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             s.set_pins_y(s.get_ctx_menu_y().min(ui.global::<Theme>().get_win_h() - 320.0).max(60.0));
             backend::open_edits(app, ui, mi);
         }
+        "remind" => crate::later::ask_reminder(app, ui, mi),
+        "unremind" => crate::later::forget_reminder(ui, &m.id),
         "report" => backend::ask_report(app, ui, mi),
         "resend" | "unsend" => backend::unsent(app, mi, what == "resend"),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),

@@ -17,6 +17,7 @@ mod forward;
 mod fonts;
 mod images;
 mod lastroom;
+mod later;
 pub mod launch;
 mod material;
 mod menus;
@@ -1453,6 +1454,9 @@ pub fn run(launch: Launch) {
     voice_timer.start(TimerMode::Repeated, Duration::from_millis(380), || {
         with_app(|app, _| tick_voice(app));
     });
+    // timed mutes and reminders (src/later.rs)
+    let later_timer = Timer::default();
+    later_timer.start(TimerMode::Repeated, Duration::from_secs(10), || later::tick(&self::ui()));
     let stats_timer = Timer::default();
     stats_timer.start(TimerMode::Repeated, Duration::from_millis(700), || {
         with_app(|app, ui| {

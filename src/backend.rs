@@ -897,12 +897,7 @@ fn notes_in(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
 fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
     let s = st(ui);
     // do not disturb: nothing pops up and nothing sounds (the inbox and the badges still say)
-    if notes.is_empty() || s.get_presence_state() == "dnd" {
-        return;
-    }
-    // so in the quiet hours
-    let quiet = s.get_notify_quiet().then(|| crate::notify::quiet_hours(&s.get_notify_quiet_hours())).flatten();
-    if quiet.is_some_and(|q| crate::notify::is_quiet(q, core::time::minute_of_day())) {
+    if notes.is_empty() || hushed(&s) {
         return;
     }
     let focused = ui.global::<crate::Theme>().get_focused();
@@ -930,6 +925,37 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
         let keys: Vec<String> = s.get_recent_reactions().iter().take(n).map(|k| k.to_string()).collect();
         crate::notify::show(pops, keys);
     }
+}
+
+/// Do not disturb is on, or it's the quiet hours: no notifications.
+pub fn hushed(s: &AppState) -> bool {
+    let quiet = s.get_notify_quiet().then(|| crate::notify::quiet_hours(&s.get_notify_quiet_hours())).flatten();
+    s.get_presence_state() == "dnd" || quiet.is_some_and(|q| crate::notify::is_quiet(q, core::time::minute_of_day()))
+}
+
+/// A reminder's notification (src/later.rs).
+pub fn remind(ui: &AppWindow, note: crate::notify::Note) {
+    notes_out(ui, vec![note]);
+}
+
+pub fn connected(account: &str) -> bool {
+    with_net(|n| n.accounts.iter().any(|a| a.id == account && a.status == core::Status::Connected)).unwrap_or(false)
+}
+
+/// A chat stands out in the list until it's opened (where its platform keeps that: Matrix).
+pub fn keep_unread(account: &str, room: &str) {
+    if with_net(|n| n.accounts.iter().any(|a| a.id == account && a.protocol == "matrix")).unwrap_or(false) {
+        account_cmd(account, AccountCommand::MarkUnread { rooms: vec![core::split_thread(room).0.to_string()] });
+    }
+}
+
+/// The account and room these name, if that's one chat.
+pub fn one_chat(rooms: &[(String, String, Option<usize>)]) -> Option<(String, String)> {
+    if rooms.len() != 1 {
+        return None;
+    }
+    let (account, rooms) = rooms_by_account(rooms).into_iter().next()?;
+    Some((account, rooms.into_iter().next()?))
 }
 
 /// A notification's picture as a file, if it's here (a moving one: its still frame).
@@ -6021,6 +6047,7 @@ pub fn set_muted(app: &App, rooms: &[(String, String, Option<usize>)], muted: bo
         return;
     }
     for (acc, rooms) in rooms_by_account(rooms) {
+        crate::later::forget_mutes(&acc, &rooms);
         account_cmd(&acc, AccountCommand::Mute { rooms, muted });
     }
 }
