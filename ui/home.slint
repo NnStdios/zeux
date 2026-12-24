@@ -471,9 +471,11 @@ export component HomeDashboard inherits Glass {
                 }
                 // per platform, with two or more: what's new on each (click: only that one)
                 if !root.few-stats: HorizontalLayout {
-                    spacing: 8px;
+                    // (the space is each one's own: a platform without an account leaves none)
                     for ws in AppState.workspaces: HorizontalLayout {
-                        if ws.kind != "home" && ws.accounts > 0 && AppState.rail-ws.length > 2: Stat {
+                        property <bool> shown: ws.kind != "home" && ws.accounts > 0 && AppState.rail-ws.length > 2;
+                        padding-right: self.shown ? 8px : 0px;
+                        if self.shown: Stat {
                             value: ws.name;
                             label: ws.unread-chats == 0 && ws.mentions == 0 ? "all read" : (ws.unread-chats > 0 ? "\{ws.unread-chats} unread" : "") + (ws.unread-chats > 0 && ws.mentions > 0 ? " · " : "") + (ws.mentions > 0 ? "\{ws.mentions} @" : "");
                             tone: Theme.proto(ws.kind);
