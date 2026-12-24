@@ -25,6 +25,14 @@ pub const HIDDEN: &str = "zeux:hidden";
 /// A message's blocks, with what is between `||` blacked out until it's `shown`.
 pub fn blocks_of(text: &str, shown: bool) -> Vec<TextBlock> {
     use zeux_core::spoiler;
+    // the shrug's arms aren't formatting
+    let armed;
+    let text = if text.contains(crate::commands::SHRUG) {
+        armed = text.replace(crate::commands::SHRUG, &crate::commands::escaped_shrug());
+        armed.as_str()
+    } else {
+        text
+    };
     if spoiler::find(text).is_empty() {
         return blocks(text);
     }

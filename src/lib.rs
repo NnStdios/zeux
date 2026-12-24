@@ -6,6 +6,7 @@ mod backdrop;
 mod backend;
 mod browser;
 mod caret;
+mod commands;
 mod drafts;
 mod easing;
 mod emoji;
@@ -201,7 +202,7 @@ pub(crate) fn start_edit(app: &mut App, ui: &AppWindow, mi: usize) {
     app.reply = None;
     s.set_reply_to("".into());
     s.set_editing(true);
-    put_draft(ui, &m.text);
+    put_draft(ui, &commands::typed(&m.author, &m.text));
     features::pane_move(app, ui, "composer");
 }
 
@@ -2529,6 +2530,12 @@ fn wire_callbacks(win: &AppWindow) {
         if text.is_empty() && !with_app(|app, _| backend::has_pending(app)) {
             return;
         }
+        let text = match with_app(|app, ui| commands::run(app, ui, &text)) {
+            commands::Ran::No => text,
+            commands::Ran::Say(t) => t,
+            commands::Ran::Kept => return,
+            commands::Ran::Done => return with_app(|_, ui| st(ui).set_draft("".into())),
+        };
         // "/date 5.2.2024": the chat goes to that day
         if let Some(day) = backend::command_rest(&text, "/date").filter(|_| with_app(|app, _| backend::has_days(app))) {
             with_app(|app, ui| {
@@ -2559,10 +2566,6 @@ fn wire_callbacks(win: &AppWindow) {
             // the banner's × clears only reply-to
             if let Some((a, t)) = app.reply.take().filter(|_| !s.get_reply_to().is_empty()) {
                 m = mock::with_reply(m, &a, &t);
-            }
-            if text.starts_with("/shrug") {
-                m.text = "¯\\_(ツ)_/¯".into();
-                m.blocks = model(mock::text_blocks(&m.text));
             }
             push_message(app, ui, m);
             s.set_draft("".into());
@@ -3111,6 +3114,11 @@ fn wire_callbacks(win: &AppWindow) {
                 hits = emoji::mention_completions(&q, &names, &groups).into_iter().map(|(n, about)| EmojiHit { emoji: "@".into(), code: n.into(), about: about.into() }).collect();
             }
         }
+        // `/name` at the start: the commands that work in this chat
+        if let Some(typed) = commands::completing(&text, cursor) {
+            let list = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| commands::completions(a, typed)))).unwrap_or_default();
+            hits = list.into_iter().map(|(name, about)| EmojiHit { emoji: "/".into(), code: name.into(), about: about.into() }).collect();
+        }
         let old = s.get_emoji_hits();
         // (a mention's emoji is always "@": its name tells it apart)
         if old.row_count() != hits.len() || old.iter().zip(&hits).any(|(a, b)| a != *b) {
@@ -3141,6 +3149,10 @@ fn wire_callbacks(win: &AppWindow) {
             let hit = s.get_emoji_hits().row_data(i.max(0) as usize);
             s.set_emoji_hits(model(vec![]));
             let cursor = cursor.max(0) as usize;
+            if let Some(h) = hit.as_ref().filter(|h| h.emoji == "/") {
+                let (text, cursor) = commands::complete(&text, cursor, &h.code);
+                return EmojiApplied { text: text.into(), cursor: cursor as i32 };
+            }
             let mention = hit.as_ref().is_some_and(|h| h.emoji == "@");
             if mention {
                 if let (Some((at, _)), Some(h)) = (emoji::mention_completing(&text, cursor), hit.as_ref()) {

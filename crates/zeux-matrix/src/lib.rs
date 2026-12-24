@@ -2164,6 +2164,13 @@ fn html_of(t: &MessageType) -> Option<&str> {
 
 /// A text to send: its Markdown as HTML, and what is between `||` hidden there.
 fn text_content(text: &str) -> RoomMessageEventContentWithoutRelation {
+    // `/me waves`, and `/plain` for what isn't Markdown (src/commands.rs)
+    if let Some(what) = text.strip_prefix("/me ") {
+        return RoomMessageEventContentWithoutRelation::emote_markdown(what.trim());
+    }
+    if let Some(what) = text.strip_prefix("/plain ") {
+        return RoomMessageEventContentWithoutRelation::text_plain(what.trim());
+    }
     if spoiler::find(text).is_empty() {
         return RoomMessageEventContentWithoutRelation::text_markdown(text);
     }

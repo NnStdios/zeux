@@ -4762,7 +4762,7 @@ pub fn focus_changed(focused: bool) {
 
 /// The chat on screen: (account, room); a thread open in it is a room of its own (its key
 /// names the room and the thread, see `zeux_core::THREAD`).
-fn open_key(app: &App) -> Option<(String, String)> {
+pub fn open_key(app: &App) -> Option<(String, String)> {
     let (account, room) = room_key(app)?;
     Some(match crate::threads::current(app) {
         Some(root) => (account, format!("{room}{}{root}", core::THREAD)),
@@ -5383,7 +5383,7 @@ pub fn ask_report(app: &App, ui: &AppWindow, mi: usize) {
 /// Saves an edit of message `id` (yours) in the open chat, if its text changed.
 pub fn edit(app: &mut App, id: &str, text: &str) {
     let Some((account, room)) = open_key(app) else { return };
-    let same = (0..app.messages.row_count()).filter_map(|i| app.messages.row_data(i)).any(|m| m.id.as_str() == id && m.text.trim() == text);
+    let same = (0..app.messages.row_count()).filter_map(|i| app.messages.row_data(i)).any(|m| m.id.as_str() == id && crate::commands::typed(&m.author, &m.text).trim() == text);
     if !same {
         account_cmd(&account, AccountCommand::Edit { room, event: id.to_string(), text: text.to_string() });
     }

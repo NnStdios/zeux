@@ -1,0 +1,257 @@
+//! Commands typed in the message box: `/me waves`, `/topic …`. A `/` at the start of a message
+//! lists them (the popup `:name` and `@name` use). What isn't one of them is a message like
+//! any other: "/home/luka" is sent as it is.
+
+use crate::backend::{self, toast};
+use crate::features;
+use crate::{App, AppWindow, st};
+use slint::Model;
+use zeux_core::{AccountCommand, ProfileChange, RoomChange, split_thread};
+
+/// Where a command works.
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    Everywhere,
+    Matrix,
+    /// Where a chat can go to a day.
+    Days,
+    /// Where polls can be made.
+    Polls,
+}
+
+struct Command {
+    name: &'static str,
+    /// Something is typed after it.
+    more: bool,
+    about: &'static str,
+    at: At,
+}
+
+const fn c(name: &'static str, more: bool, about: &'static str, at: At) -> Command {
+    Command { name, more, about, at }
+}
+
+/// In the order they're listed.
+const ALL: &[Command] = &[
+    c("/me", true, "Says what you're doing", At::Everywhere),
+    c("/poll", true, "Question | answer | answer", At::Polls),
+    c("/date", true, "Goes to a day in the chat", At::Days),
+    c("/spoiler", true, "Hidden until it's clicked", At::Everywhere),
+    c("/topic", true, "Changes what the room is about", At::Matrix),
+    c("/invite", true, "Asks someone in: @name:server", At::Matrix),
+    c("/nick", true, "Changes your name, everywhere on this account", At::Matrix),
+    c("/kick", true, "Name, and why if you like", At::Matrix),
+    c("/ban", true, "Name, and why if you like", At::Matrix),
+    c("/unban", true, "Lets @name:server come back", At::Matrix),
+    c("/leave", false, "Leaves the room", At::Matrix),
+    c("/shrug", false, SHRUG, At::Everywhere),
+    c("/tableflip", false, FLIP, At::Everywhere),
+    c("/unflip", false, UNFLIP, At::Everywhere),
+];
+
+pub const SHRUG: &str = r"¯\_(ツ)_/¯";
+const FLIP: &str = "(╯°□°)╯︵ ┻━┻";
+const UNFLIP: &str = "┬─┬ ノ( ゜-゜ノ)";
+
+/// How many the popup lists.
+const LISTED: usize = 10;
+
+/// What came of a message that may be a command.
+pub enum Ran {
+    /// It isn't one: it's sent.
+    No,
+    /// Done, nothing to send.
+    Done,
+    /// It needs something more: what was typed stays.
+    Kept,
+    /// This is sent in its place.
+    Say(String),
+}
+
+fn works(app: &App, at: At) -> bool {
+    match at {
+        At::Everywhere => true,
+        At::Matrix => backend::chat_protocol(app) == "matrix",
+        At::Days => backend::has_days(app),
+        At::Polls => backend::takes_polls(app),
+    }
+}
+
+/// The command being typed at the start of `text`, before the caret (a byte offset).
+pub fn completing(text: &str, cursor: usize) -> Option<&str> {
+    let typed = text.get(..cursor)?;
+    let name = typed.strip_prefix('/')?;
+    (name.chars().all(|c| c.is_ascii_alphabetic()) && !text[cursor..].starts_with(|c: char| c.is_alphanumeric() || c == '/')).then_some(typed)
+}
+
+fn starting<'a>(typed: &'a str, works: impl Fn(At) -> bool + 'a) -> impl Iterator<Item = &'static Command> + 'a {
+    let typed = typed.to_ascii_lowercase();
+    // (typed whole: Enter sends it, there's nothing left to pick)
+    let whole = ALL.iter().any(|c| c.name == typed);
+    ALL.iter().filter(move |c| !whole && c.name.starts_with(&typed) && works(c.at)).take(LISTED)
+}
+
+/// What the popup lists for it: the commands that work in the open chat, with what each does.
+pub fn completions(app: &App, typed: &str) -> Vec<(&'static str, &'static str)> {
+    starting(typed, |at| works(app, at)).map(|c| (c.name, c.about)).collect()
+}
+
+/// The message with `name` picked from the popup, and where the caret goes.
+pub fn complete(text: &str, cursor: usize, name: &str) -> (String, usize) {
+    let space = if ALL.iter().any(|c| c.name == name && c.more) { " " } else { "" };
+    let rest = &text[cursor..];
+    let rest = if space.is_empty() { rest } else { rest.strip_prefix(' ').unwrap_or(rest) };
+    (format!("{name}{space}{rest}"), name.len() + space.len())
+}
+
+/// Who the start of `rest` names, by their id or the name they go by in the room (`members`:
+/// name and id), and what follows.
+fn person<'a>(rest: &'a str, members: &[(String, String)]) -> Option<(String, &'a str)> {
+    let word = rest.split_whitespace().next()?;
+    if word.starts_with('@') && word.contains(':') {
+        return Some((word.to_string(), rest[word.len()..].trim()));
+    }
+    let named = rest.strip_prefix('@').unwrap_or(rest);
+    // the longest name it starts with ("Ana Marija" before "Ana")
+    members
+        .iter()
+        .filter_map(|(name, id)| {
+            let head = named.get(..name.len())?;
+            let after = &named[name.len()..];
+            (!name.is_empty() && head.to_lowercase() == name.to_lowercase() && (after.is_empty() || after.starts_with(char::is_whitespace))).then_some((name.len(), id, after))
+        })
+        .max_by_key(|x| x.0)
+        .map(|(_, id, after)| (id.clone(), after.trim()))
+}
+
+/// Does what a message says, if it's a command that works in the open chat.
+pub fn run(app: &mut App, ui: &AppWindow, text: &str) -> Ran {
+    let name = text.split_whitespace().next().unwrap_or_default();
+    let Some(cmd) = ALL.iter().find(|c| c.name == name).filter(|c| works(app, c.at)) else { return Ran::No };
+    let rest = text[name.len()..].trim();
+    let need = |what: &str| {
+        toast(ui, &format!("{} needs {what} after it", cmd.name));
+        Ran::Kept
+    };
+    let matrix = backend::chat_protocol(app) == "matrix";
+    let with = |art: &str| if rest.is_empty() { art.to_string() } else { format!("{rest} {art}") };
+    match name {
+        "/me" if rest.is_empty() => return need("what you're doing"),
+        // (the Matrix side knows it: such messages have a kind of their own there)
+        "/me" if matrix => return Ran::Say(format!("/me {rest}")),
+        "/me" if !backend::is_real(app) => return Ran::Say(format!("✱ {} {rest}", crate::mock::ME)),
+        "/me" => return Ran::Say(format!("*{rest}*")),
+        "/spoiler" if rest.is_empty() => return need("what to hide"),
+        "/spoiler" => return Ran::Say(format!("||{rest}||")),
+        // its own backslash and underscores aren't formatting
+        "/shrug" if matrix => return Ran::Say(format!("/plain {}", with(SHRUG))),
+        "/shrug" if backend::chat_protocol(app) == "discord" => return Ran::Say(with(&escaped_shrug())),
+        "/shrug" => return Ran::Say(with(SHRUG)),
+        "/tableflip" => return Ran::Say(with(FLIP)),
+        "/unflip" => return Ran::Say(with(UNFLIP)),
+        // (the message box has these two itself)
+        "/poll" | "/date" => return Ran::No,
+        _ => {}
+    }
+    let Some((account, room)) = backend::open_key(app) else { return Ran::No };
+    let room = split_thread(&room).0.to_string();
+    let change = |c: RoomChange| {
+        backend::account_cmd(&account, AccountCommand::ChangeRoom { room: room.clone(), change: c });
+        Ran::Done
+    };
+    let members = || st(ui).get_members().iter().map(|m| (m.name.to_string(), m.id.to_string())).filter(|m| !m.1.is_empty()).collect::<Vec<_>>();
+    match name {
+        "/topic" if rest.is_empty() => need("the new topic"),
+        "/topic" => {
+            toast(ui, "Changing the topic…");
+            change(RoomChange::Topic(rest.to_string()))
+        }
+        "/invite" | "/unban" if !(rest.starts_with('@') && rest.contains(':')) => need("a Matrix ID (@name:server)"),
+        "/invite" => change(RoomChange::Invite(rest.to_string())),
+        "/unban" => change(RoomChange::Unban(rest.to_string())),
+        "/nick" if rest.is_empty() => need("your new name"),
+        "/nick" => {
+            toast(ui, &format!("You're {rest} now"));
+            backend::account_cmd(&account, AccountCommand::Profile(ProfileChange::Name(rest.to_string())));
+            Ran::Done
+        }
+        "/kick" | "/ban" => match person(rest, &members()) {
+            Some((who, reason)) => change(RoomChange::Remove { who, ban: name == "/ban", reason: reason.to_string() }),
+            None if rest.is_empty() => need("a name"),
+            None => {
+                toast(ui, "Nobody by that name is in this room");
+                Ran::Kept
+            }
+        },
+        "/leave" => {
+            let ask = features::Ask { title: "Leave this room?", body: "To come back you may need an invite.", action: "Leave", confirm: true, danger: true, ..Default::default() };
+            features::ask(ui, ask, move |_, _, _| backend::account_cmd(&account, AccountCommand::ChangeRoom { room, change: RoomChange::Leave }));
+            Ran::Done
+        }
+        _ => Ran::No,
+    }
+}
+
+/// A message of yours as you'd type it: one shown as "✱ Ana waves" was "/me waves".
+pub fn typed(author: &str, text: &str) -> String {
+    match text.strip_prefix("✱ ").and_then(|t| t.strip_prefix(author)).and_then(|t| t.strip_prefix(' ')) {
+        Some(what) => format!("/me {what}"),
+        None => text.to_string(),
+    }
+}
+
+/// The shrug as Markdown: shown as it is.
+pub fn escaped_shrug() -> String {
+    SHRUG.replace('\\', r"\\").replace('_', r"\_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_commands_at_the_start_only() {
+        let at = |t: &str| completing(t, t.len()).map(str::to_string);
+        assert_eq!(at("/"), Some("/".into()));
+        assert_eq!(at("/sh"), Some("/sh".into()));
+        assert_eq!(at("a /sh"), None);
+        assert_eq!(at("/home/luka"), None);
+        assert_eq!(at("/me waves"), None);
+        assert_eq!(completing("/home/luka", 5), None);
+        let names = |t: &str| starting(t, |_| true).map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!(names("/un"), ["/unban", "/unflip"]);
+        // typed whole: nothing to pick, Enter sends it
+        assert!(names("/me").is_empty());
+        assert!(starting("/to", |a| a != At::Matrix).next().is_none());
+    }
+
+    #[test]
+    fn a_pick_leaves_the_caret_after_it() {
+        assert_eq!(complete("/to", 3, "/topic"), ("/topic ".into(), 7));
+        assert_eq!(complete("/to new", 3, "/topic"), ("/topic new".into(), 7));
+        assert_eq!(complete("/sh", 3, "/shrug"), ("/shrug".into(), 6));
+    }
+
+    #[test]
+    fn finds_who_is_meant() {
+        let m = [("Ana".to_string(), "@ana:x".to_string()), ("Ana Marija".into(), "@am:x".into()), ("Đorđe".into(), "@dj:x".into())];
+        let p = |t: &'static str| person(t, &m).map(|(a, b)| (a, b.to_string()));
+        assert_eq!(p("ana spam"), Some(("@ana:x".into(), "spam".into())));
+        assert_eq!(p("@Ana Marija"), Some(("@am:x".into(), "".into())));
+        assert_eq!(p("đorđe too loud"), Some(("@dj:x".into(), "too loud".into())));
+        assert_eq!(p("@luka:y why"), Some(("@luka:y".into(), "why".into())));
+        assert_eq!(p("anab"), None);
+        assert_eq!(p(""), None);
+    }
+
+    #[test]
+    fn an_edit_shows_what_was_typed() {
+        assert_eq!(typed("Ana", "✱ Ana waves"), "/me waves");
+        assert_eq!(typed("Ana", "hello"), "hello");
+    }
+
+    #[test]
+    fn the_shrug_keeps_its_arm() {
+        assert_eq!(escaped_shrug(), r"¯\\\_(ツ)\_/¯");
+    }
+}
