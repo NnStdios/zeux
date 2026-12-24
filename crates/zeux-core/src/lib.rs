@@ -418,6 +418,8 @@ pub struct MessageInfo {
     pub text: String,
     pub kind: MsgKind,
     pub own: bool,
+    /// Someone else's, and your role lets you delete it (Matrix).
+    pub may_delete: bool,
     /// Who has read up to here and no further (user ids), without you and its sender (Matrix).
     pub seen: Vec<String>,
     pub edited: bool,

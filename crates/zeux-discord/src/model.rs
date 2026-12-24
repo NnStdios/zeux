@@ -1149,6 +1149,7 @@ impl State {
             emoji_pics: emoji_only(content),
             poll: None,
             id,
+            ..Default::default()
         };
         self.note_embeds(m, &info.link);
         // the thread it started: known from here on, so it opens like the others

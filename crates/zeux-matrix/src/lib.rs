@@ -273,6 +273,8 @@ struct Open {
     asked_replies: HashSet<OwnedEventId>,
     /// Shown around an older message (`AccountCommand::OpenAt`), not at its latest ones.
     at: bool,
+    /// Your role lets you delete what others write.
+    may_delete: bool,
 }
 
 /// Who "you" are to a message: what a mention of you looks like.
@@ -572,6 +574,13 @@ impl Account {
                             if people || !resp.presence.is_empty() {
                                 if let Some(r) = self.open.as_ref().and_then(|o| self.client.get_room(&o.room)) {
                                     self.publish_members(&r).await;
+                                    // (your own role may have changed with it)
+                                    let may = r.power_levels_or_default().await.user_can_redact_event_of_other(&self.me);
+                                    if let Some(mut o) = self.open.take_if(|o| o.may_delete != may) {
+                                        o.may_delete = may;
+                                        self.publish_timeline(&mut o);
+                                        self.open = Some(o);
+                                    }
                                 }
                             }
                             if first {
@@ -1582,7 +1591,8 @@ impl Account {
         };
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
-        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: if at.is_some() { usize::MAX } else { SHOWN }, retried: HashSet::new(), _typing: typing, seen: at.is_none(), asked_replies: HashSet::new(), at: at.is_some() };
+        let may_delete = r.power_levels_or_default().await.user_can_redact_event_of_other(&self.me);
+        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: if at.is_some() { usize::MAX } else { SHOWN }, retried: HashSet::new(), _typing: typing, seen: at.is_none(), asked_replies: HashSet::new(), at: at.is_some(), may_delete };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -1627,6 +1637,9 @@ impl Account {
             own: o.items.iter().filter_map(|i| i.as_event()).filter(|e| e.is_own()).filter_map(|e| e.event_id()).collect(),
         };
         let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter(|e| !self.blocked.contains(e.sender())).filter_map(|e| message(e, &me)).collect();
+        for m in &mut messages {
+            m.may_delete = o.may_delete && !m.own && m.kind != MsgKind::System;
+        }
         if let Some(pins) = self.client.get_room(&o.room).and_then(|r| r.pinned_event_ids()).filter(|p| !p.is_empty()) {
             for m in &mut messages {
                 m.pinned = pins.iter().any(|p| p.as_str() == m.id);

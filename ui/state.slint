@@ -287,6 +287,8 @@ export struct Message {
     poll-note: string,
     // you sent it (Delete in its menu)
     own: bool,
+    // someone else's, and your role lets you delete it
+    may-delete: bool,
     // pinned in its room (its menu says Unpin)
     pinned: bool,
     // who has read up to here (user ids, one a line; AppState.reactors), under it

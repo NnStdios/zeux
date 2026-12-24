@@ -432,7 +432,7 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         }
         v.push(icon(item("msg:save", "Save as…"), "download"));
     }
-    if m.own && social && backend::real_chat(app) && !m.pending {
+    if (m.own || m.may_delete) && social && backend::real_chat(app) && !m.pending {
         v.push(divider());
         v.push(MenuItem { danger: true, ..icon(item("msg:delete", "Delete message"), "x") });
     }

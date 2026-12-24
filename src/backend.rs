@@ -3367,6 +3367,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             bot: m.kind == MsgKind::Notice,
             edited: m.edited,
             own: m.own,
+            may_delete: m.may_delete,
             pinned: m.pinned,
             seen: m.seen.join("\n").into(),
             thread_count: m.thread_count as i32,
@@ -4963,6 +4964,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && (a.failed, a.waiting, &a.send_error) == (b.failed, b.waiting, &b.send_error)
         && a.time == b.time
         && a.edited == b.edited
+        && a.may_delete == b.may_delete
         && a.pinned == b.pinned
         && a.seen == b.seen
         && a.thread_count == b.thread_count
