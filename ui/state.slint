@@ -33,6 +33,8 @@ export struct Workspace {
     mentions: int,
     accounts: int,
     unread-chats: int,   // chats with something unread (Home: every chat and room)
+    // Home: unread direct messages and mentions, for the window's title
+    waiting: int,
 }
 
 // a server's small picture in a closed folder's tile

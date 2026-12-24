@@ -379,9 +379,10 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
                 let dms = || p.dms.iter().filter(|d| features::shown(app, &d.item.protocol, &d.account));
                 let in_rooms: i32 = servers().flat_map(|s| &s.channels).map(|c| c.mentions).sum();
                 let m = in_rooms + dms().map(|d| d.mentions).sum::<i32>();
+                let waiting = in_rooms + dms().map(|d| if d.item.muted { d.mentions } else { d.mentions.max(d.item.unread) }).sum::<i32>();
                 let rooms = servers().flat_map(|s| &s.channels).filter(|c| c.unread).count();
                 let unread_chats = (dms().filter(|d| d.item.unread > 0).count() + rooms) as i32;
-                Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32, unread_chats }
+                Workspace { kind: w.kind.into(), name: w.name.into(), filtered: false, unread: m > 0, mentions: m, accounts: p.accounts.len() as i32, unread_chats, waiting }
             } else {
                 // an account the account filter hides counts for nothing
                 let servers = || w.servers.iter().filter(|s| features::shown(app, &s.server.protocol, &s.server.account));
@@ -390,7 +391,7 @@ fn workspaces_ui(app: &App) -> Vec<Workspace> {
                 let unread = unread_chats > 0;
                 let accounts = p.accounts.iter().filter(|a| a.protocol == w.kind).count() as i32;
                 let filtered = app.x.filters.iter().any(|f| f == w.kind);
-                Workspace { kind: w.kind.into(), name: w.name.into(), filtered, unread, mentions, accounts, unread_chats }
+                Workspace { kind: w.kind.into(), name: w.name.into(), filtered, unread, mentions, accounts, unread_chats, waiting: 0 }
             }
         })
         .collect()

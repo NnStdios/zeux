@@ -30,7 +30,7 @@ component ResizeEdge inherits TouchArea {
 
 export component AppWindow inherits Window {
     // how many direct messages and mentions wait (Home's count)
-    property <int> waiting: AppState.workspaces.length > 0 && AppState.workspaces[0].kind == "home" ? AppState.workspaces[0].mentions : 0;
+    property <int> waiting: AppState.workspaces.length > 0 && AppState.workspaces[0].kind == "home" ? AppState.workspaces[0].waiting : 0;
     title: root.waiting > 0 ? "(" + root.waiting + ") Zeux" : "Zeux";
     icon: @image-url("icons/logo.svg");
     // Zeux's own title bar, or the system's (Settings → Appearance → Window)
