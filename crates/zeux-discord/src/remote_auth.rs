@@ -79,6 +79,15 @@ fn progress(ctx: &Ctx, step: LoginStep) {
     ctx.send(Event::LoginProgress { account: ctx.id.clone(), protocol: "discord", step });
 }
 
+/// What a refused connection means, for the dialog. A 403 comes from the protection in front
+/// of Discord's servers, before any account is in play: a setting or a password can't fix it.
+fn refused(why: &str) -> String {
+    if why.contains("403") {
+        return "Discord turned Zeux away before showing a code (403): it blocks apps that aren't its own. Zeux doesn't try to get round that. If discord.com/login shows no QR code in your browser either, it's the network you're on (a VPN, for example).".into();
+    }
+    format!("Discord's sign-in service refused the connection ({why}).")
+}
+
 /// Runs one QR sign-in to its end.
 pub async fn sign_in(ctx: &Ctx, rest: &Rest, log: &SafetyLog, rx: &mut mpsc::UnboundedReceiver<AccountCommand>) -> Outcome {
     let Some(keys) = Keys::new() else { return Outcome::Failed("couldn't make a key for the QR code".into()) };
@@ -100,8 +109,9 @@ pub async fn sign_in(ctx: &Ctx, rest: &Rest, log: &SafetyLog, rx: &mut mpsc::Unb
         Ok(r) => match r.into_websocket().await {
             Ok(ws) => ws,
             Err(e) => {
-                log.gateway(&format!("remote-auth refused: {}", crate::rest::short_error(&e)));
-                return Outcome::Failed(format!("Discord's sign-in service refused the connection ({}).", crate::rest::short_error(&e)));
+                let why = crate::rest::short_error(&e);
+                log.gateway(&format!("remote-auth refused: {why}"));
+                return Outcome::Failed(refused(&why));
             }
         },
         Err(e) => {
@@ -246,5 +256,11 @@ mod tests {
         assert_eq!(parse_user_payload("80351110224678912:0:8342729096ea:nelly"), Some(("nelly".into(), "https://cdn.discordapp.com/avatars/80351110224678912/8342729096ea.png?size=128".into())));
         assert_eq!(parse_user_payload("1:0:0:a:b"), Some(("a:b".into(), String::new())));
         assert_eq!(parse_user_payload("garbage"), None);
+    }
+
+    #[test]
+    fn a_block_is_explained() {
+        assert!(refused("error upgrading connection: unexpected status code: 403 Forbidden").contains("blocks apps"));
+        assert!(refused("error upgrading connection: unexpected status code: 500").contains("500"));
     }
 }
