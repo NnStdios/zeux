@@ -18,6 +18,8 @@ use slint::{ComponentHandle, Model};
 enum What {
     Unmute,
     Remind,
+    /// Do not disturb ends: the status it was before is in `text`.
+    Status,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -88,6 +90,31 @@ pub fn unmute_in(account: &str, room: &str, hours: u64) {
 pub fn muted_until(account: &str, room: &str) -> String {
     let at = with(|l| l.iter().find(|x| x.what == What::Unmute && x.account == account && x.room == room).map(|x| x.at_ms));
     at.map(|t| format!("until {}", time::clock(t))).unwrap_or_default()
+}
+
+/// Do not disturb for `minutes`, or until tomorrow at eight; then the status it was before.
+pub fn dnd_for(ui: &AppWindow, minutes: Option<u64>) {
+    let s = st(ui);
+    let minutes = minutes.unwrap_or_else(|| u64::from(24 * 60 - time::minute_of_day() + 8 * 60));
+    let now = s.get_presence_state().to_string();
+    let before = with(|l| l.iter().find(|x| x.what == What::Status).map(|x| x.text.clone())).unwrap_or(if now == "dnd" { "online".into() } else { now });
+    let at_ms = time::now_ms() + minutes * 60_000;
+    change(|l| {
+        l.retain(|x| x.what != What::Status);
+        l.push(Later { what: What::Status, at_ms, account: String::new(), room: String::new(), event: String::new(), who: String::new(), text: before });
+    });
+    s.set_presence_state("dnd".into());
+    features::privacy_changed(ui);
+}
+
+/// A status picked by hand stays.
+pub fn forget_status() {
+    change(|l| l.retain(|x| x.what != What::Status));
+}
+
+/// When Do not disturb ends by itself, as the menu says it.
+pub fn dnd_until() -> Option<String> {
+    with(|l| l.iter().find(|x| x.what == What::Status).map(|x| x.at_ms)).map(|t| format!("until {}", when(t)))
 }
 
 /// When a message's reminder is, as the menu says it.
@@ -184,11 +211,16 @@ pub fn tick(ui: &AppWindow) {
         .filter(|x| match x.what {
             What::Unmute => backend::connected(&x.account),
             What::Remind => !hush,
+            What::Status => true,
         })
         .collect();
     for x in &done {
         match x.what {
             What::Unmute => backend::account_cmd(&x.account, AccountCommand::Mute { rooms: vec![x.room.clone()], muted: false }),
+            What::Status => {
+                st(ui).set_presence_state(x.text.as_str().into());
+                features::privacy_changed(ui);
+            }
             What::Remind => {
                 // (so it isn't lost if nobody is there to see it)
                 backend::keep_unread(&x.account, &x.room);

@@ -289,7 +289,12 @@ fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
     let now = st(ui).get_presence_state();
     let mut items = vec![item("profile-me", "View profile"), divider()];
     for (id, label, hint) in [("online", "Online", ""), ("idle", "Away", ""), ("dnd", "Do not disturb", "no notifications"), ("invisible", "Invisible", "look offline")] {
-        items.push(MenuItem { checked: now.as_str() == id, keep: true, hint: hint.into(), ..item(&format!("pres:{id}"), label) });
+        let until = if id == "dnd" && now == "dnd" { crate::later::dnd_until() } else { None };
+        items.push(MenuItem { checked: now.as_str() == id, keep: true, hint: until.unwrap_or(hint.to_string()).into(), ..item(&format!("pres:{id}"), label) });
+        if id == "dnd" {
+            items.push(MenuItem { keep: true, ..item("dnd-for:60", "· for an hour") });
+            items.push(MenuItem { keep: true, ..item("dnd-for:", "· until tomorrow, 8:00") });
+        }
     }
     items.push(divider());
     for (i, a) in app.prof().accounts.iter().enumerate() {
@@ -954,10 +959,16 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         }
         "manage-accounts" => open_settings(ui, 0),
         _ if id.starts_with("pres:") => {
+            crate::later::forget_status();
             s.set_presence_state(id[5..].into());
             features::privacy_changed(ui);
             show_items(&s, me_items(app, ui));
             // the menu stays: the app behind it (a snapshot in xray style) shows the change now
+            crate::backdrop::request(ui);
+        }
+        _ if id.starts_with("dnd-for:") => {
+            crate::later::dnd_for(ui, id[8..].parse().ok());
+            show_items(&s, me_items(app, ui));
             crate::backdrop::request(ui);
         }
         "settings" => open_settings(ui, 1),
