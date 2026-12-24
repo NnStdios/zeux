@@ -2387,6 +2387,19 @@ fn fill_from(m: &mut MessageInfo, kind: &MessageType) {
     }
 }
 
+/// Who deleted a deleted message, when the server says.
+fn deleted_by(e: &EventTimelineItem) -> Option<matrix_sdk::ruma::OwnedUserId> {
+    #[derive(serde::Deserialize)]
+    struct Because {
+        sender: matrix_sdk::ruma::OwnedUserId,
+    }
+    #[derive(serde::Deserialize)]
+    struct Unsigned {
+        redacted_because: Option<Because>,
+    }
+    Some(e.original_json()?.get_field::<Unsigned>("unsigned").ok()??.redacted_because?.sender)
+}
+
 /// What the UI shows for one timeline event (`None`: nothing, e.g. most state events).
 fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
     let me = who.id;
@@ -2476,7 +2489,10 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                 }
                 MsgLikeKind::Redacted => {
                     m.kind = MsgKind::System;
-                    m.text = format!("{sender} deleted a message");
+                    m.text = match deleted_by(e) {
+                        Some(who) if who == e.sender() => format!("{sender} deleted a message"),
+                        _ => format!("A message by {sender} was deleted"),
+                    };
                 }
                 MsgLikeKind::UnableToDecrypt(_) => {
                     m.kind = MsgKind::Undecryptable;
