@@ -1348,6 +1348,16 @@ impl Account {
                     }
                 });
             }
+            AccountCommand::MarkUnread { rooms } => {
+                let (ev, id, c) = (self.ctx.events.clone(), self.ctx.id.clone(), self.client.clone());
+                tokio::spawn(async move {
+                    for r in rooms.iter().filter_map(|r| OwnedRoomId::try_from(r.as_str()).ok()).filter_map(|id| c.get_room(&id)) {
+                        if let Err(e) = r.set_unread_flag(true).await {
+                            ev.send(Event::Notice { account: id.clone(), text: format!("Couldn't mark it as unread: {}", refusal(&e.to_string())) });
+                        }
+                    }
+                });
+            }
             AccountCommand::Mute { rooms, muted } => {
                 let s = self.notifications().await;
                 let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());

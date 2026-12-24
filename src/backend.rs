@@ -5918,6 +5918,18 @@ pub fn mark_read(app: &App, rooms: &[(String, String, Option<usize>)]) {
     }
 }
 
+/// Whether these chats can be marked as unread (Matrix keeps that; the others can't).
+pub fn takes_unread(app: &App, rooms: &[(String, String, Option<usize>)]) -> bool {
+    let by = if is_real(app) { rooms_by_account(rooms) } else { return false };
+    !by.is_empty() && by.iter().all(|(acc, _)| with_net(|n| n.accounts.iter().any(|a| a.id == *acc && a.protocol == "matrix")).unwrap_or(false))
+}
+
+pub fn mark_unread(rooms: &[(String, String, Option<usize>)]) {
+    for (acc, rooms) in rooms_by_account(rooms) {
+        account_cmd(&acc, AccountCommand::MarkUnread { rooms });
+    }
+}
+
 /// Rooms notify for everything, or only for mentions (Mumble: unmuted, it has no mentions).
 pub fn set_notify(app: &App, rooms: &[(String, String, Option<usize>)], mentions_only: bool) {
     if !is_real(app) {

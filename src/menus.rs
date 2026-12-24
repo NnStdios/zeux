@@ -711,7 +711,11 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     items.push(divider());
                 }
                 let unread = c.iter().any(|&c| is_unread(app, c));
-                items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), icon: "check".into(), ..Default::default() });
+                if !unread && matches!(what, "dm" | "channel" | "room") && backend::takes_unread(app, &keys_of(app, &c)) {
+                    items.push(icon(item("unread", "Mark as unread"), "message"));
+                } else {
+                    items.push(MenuItem { label: "Mark as read".into(), id: if unread { "read" } else { "" }.into(), icon: "check".into(), ..Default::default() });
+                }
                 // a whole platform or everything: muting all of it is never what you want. What is
                 // muted is the chat's notifications (the person's voice: the volume line's button)
                 if what != "workspace" {
@@ -912,6 +916,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         "read" => mark_read(app, ui, &chats),
+        "unread" => mark_unread(app, ui, &chats),
         "mute" | "unmute" => set_muted(app, ui, &chats, id == "mute"),
         "notify:mute" => set_muted(app, ui, &chats, true),
         "notify:all" | "notify:mentions" => set_notify(app, ui, &chats, id == "notify:mentions"),
@@ -1078,6 +1083,34 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
 pub fn inbox_read(app: &mut App, ui: &AppWindow, rows: &[usize]) {
     let chats: Vec<Chat> = rows.iter().flat_map(|&i| chats_of(app, "inbox", i).0).collect();
     mark_read(app, ui, &chats);
+}
+
+/// These chats, as the backend's calls name them: server and channel, or a DM.
+fn keys_of(app: &App, chats: &[Chat]) -> Vec<(String, String, Option<usize>)> {
+    let p = app.prof();
+    chats
+        .iter()
+        .filter_map(|&c| match c {
+            Chat::Channel { ws, server, channel } => {
+                let sd = p.workspaces.get(ws)?.servers.get(server)?;
+                Some((sd.server.id.to_string(), sd.channels.get(channel)?.id.clone(), None))
+            }
+            Chat::Dm(i) => Some((String::new(), String::new(), Some(i))),
+        })
+        .collect()
+}
+
+/// To come back to: unread again until opened. (The server says so to the sidebar too.)
+fn mark_unread(app: &mut App, ui: &AppWindow, chats: &[Chat]) {
+    backend::mark_unread(&keys_of(app, chats));
+    let p = app.prof_mut();
+    for &c in chats {
+        match c {
+            Chat::Channel { ws, server, channel } => p.workspaces[ws].servers[server].channels[channel].unread = true,
+            Chat::Dm(i) => p.dms[i].item.unread = p.dms[i].item.unread.max(1),
+        }
+    }
+    refresh_after(app, ui);
 }
 
 fn mark_read(app: &mut App, ui: &AppWindow, chats: &[Chat]) {

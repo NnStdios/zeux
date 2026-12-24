@@ -1037,6 +1037,8 @@ pub enum AccountCommand {
     VoiceConfig(VoiceConfig),
     /// Everything in these rooms (channels) has been seen.
     MarkRead { rooms: Vec<String> },
+    /// Matrix: rooms to come back to: unread until they're opened again.
+    MarkUnread { rooms: Vec<String> },
     /// Mute or unmute rooms (Matrix: a push rule, so every client sees it).
     Mute { rooms: Vec<String>, muted: bool },
     /// Notify for every message in these rooms, or only for mentions (Matrix: the room's push
