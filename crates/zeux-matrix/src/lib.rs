@@ -275,6 +275,11 @@ struct Open {
     at: bool,
     /// Your role lets you delete what others write.
     may_delete: bool,
+    /// The last message read when it was opened (until it's found among the loaded ones), and
+    /// when that was: what came later you're there for.
+    read_to: Option<(OwnedEventId, u64)>,
+    /// The first message after it.
+    first_new: Option<OwnedEventId>,
 }
 
 /// Who "you" are to a message: what a mention of you looks like.
@@ -818,6 +823,11 @@ impl Account {
             }
             AccountCommand::Close => {
                 if let Some(o) = self.open.as_mut() {
+                    // (left: what comes from now on is new when you're back)
+                    if o.seen {
+                        let last = o.items.iter().rev().filter_map(|i| i.as_event()).find_map(|e| e.event_id());
+                        (o.read_to, o.first_new) = (last.map(|e| (e.to_owned(), u64::MAX)), None);
+                    }
                     o.seen = false;
                 }
             }
@@ -1577,8 +1587,13 @@ impl Account {
     async fn open_room(&mut self, room: &str, at: Option<&str>) {
         if at.is_none() && self.open.as_ref().is_some_and(|o| o.key == room && !o.at) {
             // shown again: send what we have (the UI may have dropped it)
-            if let Some(o) = self.open.as_mut() {
+            if let Some(mut o) = self.open.take() {
                 o.seen = true;
+                // (with where what came meanwhile starts)
+                if o.read_to.is_some() {
+                    self.publish_timeline(&mut o);
+                }
+                self.open = Some(o);
             }
             if let Some(o) = &self.open {
                 let at_start = o.items.iter().any(|i| matches!(i.as_virtual(), Some(VirtualTimelineItem::TimelineStart)));
@@ -1614,7 +1629,7 @@ impl Account {
         let (items, stream) = timeline.subscribe().await;
         let typing = Some(watch_typing(&self.ctx, &r));
         let may_delete = r.power_levels_or_default().await.user_can_redact_event_of_other(&self.me);
-        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: if at.is_some() { usize::MAX } else { SHOWN }, retried: HashSet::new(), _typing: typing, seen: at.is_none(), asked_replies: HashSet::new(), at: at.is_some(), may_delete };
+        let mut o = Open { key: room.to_string(), room: room_id, timeline: timeline.clone(), items, stream: std::sync::Mutex::new(Box::pin(stream)), shown: vec![], limit: if at.is_some() { usize::MAX } else { SHOWN }, retried: HashSet::new(), _typing: typing, seen: at.is_none(), asked_replies: HashSet::new(), at: at.is_some(), may_delete, read_to: read_to(&r, thread).await.filter(|_| at.is_none()).map(|e| (e, zeux_core::time::now_ms())), first_new: None };
         self.publish_timeline(&mut o);
         let n = o.items.iter().filter(|i| i.as_event().is_some()).count();
         self.open = Some(o);
@@ -1658,9 +1673,19 @@ impl Account {
             name: &self.name,
             own: o.items.iter().filter_map(|i| i.as_event()).filter(|e| e.is_own()).filter_map(|e| e.event_id()).collect(),
         };
+        // (not while you're away from it: then it's still being added to)
+        if let Some((read, before)) = o.read_to.as_ref().filter(|_| o.seen) {
+            let mut after = o.items.iter().filter_map(|i| i.as_event()).skip_while(|e| e.event_id() != Some(read)).peekable();
+            if after.peek().is_some() {
+                let new = after.skip(1).filter(|e| !e.is_own() && u64::from(e.timestamp().0) <= *before && !self.blocked.contains(e.sender()));
+                o.first_new = new.filter(|e| message(e, &me).is_some_and(|m| m.kind != MsgKind::System)).find_map(|e| e.event_id().map(|e| e.to_owned()));
+                o.read_to = None;
+            }
+        }
         let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter(|e| !self.blocked.contains(e.sender())).filter_map(|e| message(e, &me)).collect();
         for m in &mut messages {
             m.seen.retain(|u| !self.blocked.iter().any(|b| b.as_str() == u));
+            m.first_new = o.first_new.as_ref().is_some_and(|e| e.as_str() == m.id);
             m.may_delete = o.may_delete && !m.own && m.kind != MsgKind::System;
         }
         if let Some(pins) = self.client.get_room(&o.room).and_then(|r| r.pinned_event_ids()).filter(|p| !p.is_empty()) {
@@ -2978,6 +3003,16 @@ const ROOM_LIST_REASONS: u16 = 0b1000_1110;
 /// An opened room is read: the timeline's receipt (it skips events already read), then the
 /// read marker and receipt on the room's latest event, whatever kind it is, and the "marked
 /// unread" flag another client may have set goes.
+/// The room's last message you have read, on any device (a thread keeps none).
+async fn read_to(r: &Room, thread: Option<&str>) -> Option<OwnedEventId> {
+    use matrix_sdk::ruma::events::fully_read::FullyReadEventContent;
+    if thread.is_some() {
+        return None;
+    }
+    let raw = r.account_data_static::<FullyReadEventContent>().await.ok()??;
+    Some(raw.deserialize().ok()?.content.event_id)
+}
+
 async fn read_up(t: &Timeline, r: &Room) {
     let _ = t.mark_as_read(receipt_type()).await;
     mark_read(r).await;

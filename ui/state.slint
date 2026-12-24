@@ -219,6 +219,8 @@ export struct Message {
     emoji-pics: [string],
     grouped: bool,        // continuation of the previous author's message
     day-divider: string,
+    // the first one not read when the chat was opened: its divider says "New"
+    first-new: bool,
     system: bool,
     bot: bool,
     edited: bool,

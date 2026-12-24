@@ -450,7 +450,7 @@ component MessageRow inherits Rectangle {
             Rectangle {
                 y: (parent.height - self.height) / 2;
                 height: 1px;
-                background: Theme.divider;
+                background: m.first-new ? Theme.accent.with-alpha(0.6) : Theme.divider;
             }
         }
         dta := TouchArea {
@@ -464,7 +464,7 @@ component MessageRow inherits Rectangle {
             HorizontalLayout {
                 Text {
                     text: m.day-divider;
-                    color: dta.has-hover && dta.enabled ? Theme.text : Theme.text-faint;
+                    color: dta.has-hover && dta.enabled ? Theme.text : m.first-new ? Theme.accent : Theme.text-faint;
                     font-size: Theme.fs-xs;
                     font-weight: 650;
                     vertical-alignment: center;
@@ -476,7 +476,7 @@ component MessageRow inherits Rectangle {
             Rectangle {
                 y: (parent.height - self.height) / 2;
                 height: 1px;
-                background: Theme.divider;
+                background: m.first-new ? Theme.accent.with-alpha(0.6) : Theme.divider;
             }
         }
     }

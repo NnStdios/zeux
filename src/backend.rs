@@ -3438,6 +3438,10 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             x.day_divider = core::time::day_label(m.ts_ms).into();
             last_day = Some(day);
         }
+        if m.first_new {
+            x.first_new = true;
+            x.day_divider = if x.day_divider.is_empty() { "New".into() } else { format!("{} · New", x.day_divider).into() };
+        }
         out.push(x);
     }
     mock::group(out)
@@ -4979,6 +4983,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.author == b.author
         && a.avatar == b.avatar
         && a.day_divider == b.day_divider
+        && a.first_new == b.first_new
         && a.pending == b.pending
         && a.uploaded == b.uploaded
         && a.mentions_me == b.mentions_me
