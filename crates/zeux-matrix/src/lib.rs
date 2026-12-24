@@ -1660,6 +1660,7 @@ impl Account {
         };
         let mut messages: Vec<MessageInfo> = o.items.iter().skip(skip).filter_map(|i| i.as_event()).filter(|e| !self.blocked.contains(e.sender())).filter_map(|e| message(e, &me)).collect();
         for m in &mut messages {
+            m.seen.retain(|u| !self.blocked.iter().any(|b| b.as_str() == u));
             m.may_delete = o.may_delete && !m.own && m.kind != MsgKind::System;
         }
         if let Some(pins) = self.client.get_room(&o.room).and_then(|r| r.pinned_event_ids()).filter(|p| !p.is_empty()) {
