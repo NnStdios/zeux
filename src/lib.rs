@@ -3632,7 +3632,7 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_emoji_hits(model(vec![]));
             let cursor = cursor.max(0) as usize;
             if let Some(h) = hit.as_ref().filter(|h| h.emoji == "/") {
-                let (text, cursor) = commands::complete(&text, cursor, &h.code);
+                let (text, cursor) = commands::complete(app, &text, cursor, &h.code);
                 return EmojiApplied { text: text.into(), cursor: cursor as i32 };
             }
             let mention = hit.as_ref().is_some_and(|h| h.emoji == "@");

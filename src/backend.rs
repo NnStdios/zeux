@@ -2018,7 +2018,7 @@ pub fn platform_power(app: &mut App, ui: &AppWindow, protocol: &str, on: bool) {
     }
 }
 
-fn plugin(protocol: &str) -> Option<&'static Manifest> {
+pub fn plugin(protocol: &str) -> Option<&'static Manifest> {
     plugins().iter().find(|m| m.protocol == protocol)
 }
 

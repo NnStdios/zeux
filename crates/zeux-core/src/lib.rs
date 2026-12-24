@@ -1498,6 +1498,12 @@ pub struct Capabilities {
     pub receipts: bool,
     /// Polls can be asked and voted in (`NewPoll`, `Vote`, `EndPoll`).
     pub polls: bool,
+    /// What is typed is Markdown there too: `*waves*`, and `\_` for a plain `_`.
+    pub markdown: bool,
+    /// `||this||` is hidden until it's clicked.
+    pub spoilers: bool,
+    /// People can be removed and banned (`RoomChange::Remove`).
+    pub moderation: bool,
     /// Notifications can be only for mentions (else all or nothing).
     pub mentions_only: bool,
     /// A chat with someone, or a room, can be started from its address (`StartChat`).

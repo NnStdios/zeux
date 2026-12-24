@@ -58,6 +58,8 @@ impl Connector for DiscordConnector {
             pins: true,
             threads: true,
             forward: true,
+            markdown: true,
+            spoilers: true,
             mentions_only: true,
             profile: true,
             ..Default::default()

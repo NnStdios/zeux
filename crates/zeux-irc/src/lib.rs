@@ -554,5 +554,9 @@ mod tests {
         let m = manifest::Manifest::parse(include_str!("../plugin.toml"), Path::new("/p")).unwrap();
         assert_eq!((m.protocol.as_str(), m.login.len()), ("irc", 2));
         assert!(m.capabilities.start_chat && !m.capabilities.reactions);
+        // every command it lists is one it does
+        for c in &m.command {
+            assert!(world::HELP.contains(&format!("/{}", c.name)) || c.name == "help", "{}", c.name);
+        }
     }
 }

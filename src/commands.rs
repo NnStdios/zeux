@@ -6,6 +6,7 @@ use crate::backend::{self, toast};
 use crate::features;
 use crate::{App, AppWindow, st};
 use slint::Model;
+use zeux_core::manifest::TypedCommand;
 use zeux_core::{AccountCommand, ProfileChange, RoomChange, split_thread};
 
 /// Where a command works.
@@ -17,6 +18,10 @@ enum At {
     Days,
     /// Where polls can be made.
     Polls,
+    /// Where text can be hidden.
+    Spoilers,
+    /// Where people can be removed.
+    Moderation,
 }
 
 struct Command {
@@ -36,13 +41,13 @@ const ALL: &[Command] = &[
     c("/me", true, "Says what you're doing", At::Everywhere),
     c("/poll", true, "Question | answer | answer", At::Polls),
     c("/date", true, "Goes to a day in the chat", At::Days),
-    c("/spoiler", true, "Hidden until it's clicked", At::Everywhere),
+    c("/spoiler", true, "Hidden until it's clicked", At::Spoilers),
     c("/topic", true, "Changes what the room is about", At::Matrix),
     c("/join", true, "Joins a room: #room:server", At::Matrix),
     c("/invite", true, "Asks someone in: @name:server", At::Matrix),
     c("/nick", true, "Changes your name, everywhere on this account", At::Matrix),
-    c("/kick", true, "Name, and why if you like", At::Matrix),
-    c("/ban", true, "Name, and why if you like", At::Matrix),
+    c("/kick", true, "Name, and why if you like", At::Moderation),
+    c("/ban", true, "Name, and why if you like", At::Moderation),
     c("/unban", true, "Lets @name:server come back", At::Matrix),
     c("/leave", false, "Leaves the room", At::Matrix),
     c("/shrug", false, SHRUG, At::Everywhere),
@@ -55,7 +60,7 @@ const FLIP: &str = "(╯°□°)╯︵ ┻━┻";
 const UNFLIP: &str = "┬─┬ ノ( ゜-゜ノ)";
 
 /// How many the popup lists.
-const LISTED: usize = 10;
+const LISTED: usize = 14;
 
 /// What came of a message that may be a command.
 pub enum Ran {
@@ -75,6 +80,8 @@ fn works(app: &App, at: At) -> bool {
         At::Matrix => backend::chat_protocol(app) == "matrix",
         At::Days => backend::has_days(app),
         At::Polls => backend::takes_polls(app),
+        At::Spoilers => backend::caps(backend::chat_protocol(app)).spoilers,
+        At::Moderation => backend::caps(backend::chat_protocol(app)).moderation,
     }
 }
 
@@ -85,21 +92,46 @@ pub fn completing(text: &str, cursor: usize) -> Option<&str> {
     (name.chars().all(|c| c.is_ascii_alphabetic()) && !text[cursor..].starts_with(|c: char| c.is_alphanumeric() || c == '/')).then_some(typed)
 }
 
-fn starting<'a>(typed: &'a str, works: impl Fn(At) -> bool + 'a) -> impl Iterator<Item = &'static Command> + 'a {
+/// The commands the open chat's platform does itself (a plugin's, from its manifest).
+fn own(app: &App) -> &'static [TypedCommand] {
+    backend::plugin(backend::chat_protocol(app)).map_or(&[], |m| &m.command)
+}
+
+/// The commands `typed` starts, with what each does: the platform's `own`, then Zeux's that
+/// work there.
+fn starting(typed: &str, own: &[TypedCommand], works: impl Fn(At) -> bool) -> Vec<(String, String)> {
     let typed = typed.to_ascii_lowercase();
+    let mut all: Vec<(String, String)> = own.iter().map(|c| (format!("/{}", c.name), c.about.clone())).collect();
+    for c in ALL.iter().filter(|c| works(c.at)) {
+        if !all.iter().any(|(name, _)| name == c.name) {
+            all.push((c.name.into(), c.about.into()));
+        }
+    }
     // (typed whole: Enter sends it, there's nothing left to pick)
-    let whole = ALL.iter().any(|c| c.name == typed);
-    ALL.iter().filter(move |c| !whole && c.name.starts_with(&typed) && works(c.at)).take(LISTED)
+    if all.iter().any(|(name, _)| *name == typed) {
+        return vec![];
+    }
+    all.retain(|(name, _)| name.starts_with(&typed));
+    all.truncate(LISTED);
+    all
 }
 
 /// What the popup lists for it: the commands that work in the open chat, with what each does.
-pub fn completions(app: &App, typed: &str) -> Vec<(&'static str, &'static str)> {
-    starting(typed, |at| works(app, at)).map(|c| (c.name, c.about)).collect()
+pub fn completions(app: &App, typed: &str) -> Vec<(String, String)> {
+    starting(typed, own(app), |at| works(app, at))
 }
 
 /// The message with `name` picked from the popup, and where the caret goes.
-pub fn complete(text: &str, cursor: usize, name: &str) -> (String, usize) {
-    let space = if ALL.iter().any(|c| c.name == name && c.more) { " " } else { "" };
+pub fn complete(app: &App, text: &str, cursor: usize, name: &str) -> (String, usize) {
+    let more = match own(app).iter().find(|c| name.strip_prefix('/') == Some(&c.name)) {
+        Some(c) => c.more,
+        None => ALL.iter().any(|c| c.name == name && c.more),
+    };
+    put(text, cursor, name, more)
+}
+
+fn put(text: &str, cursor: usize, name: &str, more: bool) -> (String, usize) {
+    let space = if more { " " } else { "" };
     let rest = &text[cursor..];
     let rest = if space.is_empty() { rest } else { rest.strip_prefix(' ').unwrap_or(rest) };
     (format!("{name}{space}{rest}"), name.len() + space.len())
@@ -128,6 +160,10 @@ fn person<'a>(rest: &'a str, members: &[(String, String)]) -> Option<(String, &'
 /// Does what a message says, if it's a command that works in the open chat.
 pub fn run(app: &mut App, ui: &AppWindow, text: &str) -> Ran {
     let name = text.split_whitespace().next().unwrap_or_default();
+    // the platform's own go to it as they are
+    if own(app).iter().any(|c| name.strip_prefix('/') == Some(&c.name)) {
+        return Ran::No;
+    }
     let Some(cmd) = ALL.iter().find(|c| c.name == name).filter(|c| works(app, c.at)) else { return Ran::No };
     let rest = text[name.len()..].trim();
     let need = |what: &str| {
@@ -146,7 +182,7 @@ pub fn run(app: &mut App, ui: &AppWindow, text: &str) -> Ran {
         "/spoiler" => return Ran::Say(format!("||{rest}||")),
         // its own backslash and underscores aren't formatting
         "/shrug" if matrix => return Ran::Say(format!("/plain {}", with(SHRUG))),
-        "/shrug" if backend::chat_protocol(app) == "discord" => return Ran::Say(with(&escaped_shrug())),
+        "/shrug" if backend::caps(backend::chat_protocol(app)).markdown => return Ran::Say(with(&escaped_shrug())),
         "/shrug" => return Ran::Say(with(SHRUG)),
         "/tableflip" => return Ran::Say(with(FLIP)),
         "/unflip" => return Ran::Say(with(UNFLIP)),
@@ -245,11 +281,21 @@ mod tests {
         assert_eq!(at("/home/luka"), None);
         assert_eq!(at("/me waves"), None);
         assert_eq!(completing("/home/luka", 5), None);
-        let names = |t: &str| starting(t, |_| true).map(|c| c.name).collect::<Vec<_>>();
+        let names = |t: &str| starting(t, &[], |_| true).into_iter().map(|c| c.0).collect::<Vec<_>>();
         assert_eq!(names("/un"), ["/unban", "/unflip"]);
         // typed whole: nothing to pick, Enter sends it
         assert!(names("/me").is_empty());
-        assert!(starting("/to", |a| a != At::Matrix).next().is_none());
+        assert!(starting("/to", &[], |a| a != At::Matrix).is_empty());
+    }
+
+    #[test]
+    fn a_platforms_own_come_first() {
+        let own = [TypedCommand { name: "me".into(), about: "Its own".into(), more: true }, TypedCommand { name: "join".into(), ..Default::default() }];
+        let list = |t: &str| starting(t, &own, |a| a == At::Everywhere);
+        assert_eq!(list("/")[..2], [("/me".to_string(), "Its own".to_string()), ("/join".into(), "".into())]);
+        assert_eq!(list("/").iter().filter(|c| c.0 == "/me").count(), 1);
+        assert_eq!(list("/j").len(), 1);
+        assert!(list("/join").is_empty());
     }
 
     #[test]
@@ -290,9 +336,9 @@ mod tests {
 
     #[test]
     fn a_pick_leaves_the_caret_after_it() {
-        assert_eq!(complete("/to", 3, "/topic"), ("/topic ".into(), 7));
-        assert_eq!(complete("/to new", 3, "/topic"), ("/topic new".into(), 7));
-        assert_eq!(complete("/sh", 3, "/shrug"), ("/shrug".into(), 6));
+        assert_eq!(put("/to", 3, "/topic", true), ("/topic ".into(), 7));
+        assert_eq!(put("/to new", 3, "/topic", true), ("/topic new".into(), 7));
+        assert_eq!(put("/sh", 3, "/shrug", false), ("/shrug".into(), 6));
     }
 
     #[test]

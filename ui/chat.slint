@@ -4647,7 +4647,8 @@ export component ChatPanel inherits Rectangle {
     if root.completing: Glass {
         x: composer.absolute-position.x - root.absolute-position.x;
         y: composer.absolute-position.y - root.absolute-position.y - self.height - 6px;
-        width: min(composer.width, 340px);
+        // (what a command does takes more room than a name)
+        width: min(composer.width, AppState.emoji-hits.length > 0 && AppState.emoji-hits[0].emoji == "/" ? 460px : 340px);
         height: hl.preferred-height;
         popup: true;
         hl := VerticalLayout {

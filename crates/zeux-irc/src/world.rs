@@ -1327,7 +1327,7 @@ impl World {
 
 const NO_SASL: &str = "this server has no sign-in with a password (SASL): leave the account password empty";
 
-const HELP: &str = "/join #channel [password], /part [reason], /msg someone text, /me text, /nick name, /topic text, /kick someone [reason], /invite someone, /whois someone, /away [why], /back, /raw line";
+pub const HELP: &str = "/join #channel [password], /part [reason], /msg someone text, /me text, /nick name, /topic text, /kick someone [reason], /invite someone, /whois someone, /away [why], /back, /raw line";
 
 /// Without its formatting: for a topic, a reason, what the server says.
 fn plain(s: &str) -> String {

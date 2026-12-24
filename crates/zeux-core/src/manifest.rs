@@ -17,6 +17,11 @@
 //! [capabilities]              # zeux_core::Capabilities; what's left out it can't do
 //! replies = true
 //!
+//! [[command]]                 # one for each the platform does itself when it's sent: `/join #zeux`
+//! name = "join"               # typing / lists it, with what it does
+//! about = "Opens a channel"
+//! more = true                 # something is typed after it
+//!
 //! [[login]]                   # one for each way to sign in
 //! id = "password"
 //! name = "Password"
@@ -59,6 +64,10 @@ pub struct Manifest {
     pub chat_hint: String,
     #[serde(default)]
     pub capabilities: Capabilities,
+    /// What the message box lists when a message starts with `/`. They're sent as any message
+    /// is (`AccountCommand::Send`), for the plugin to do.
+    #[serde(default)]
+    pub command: Vec<TypedCommand>,
     /// The ways to sign in. None: there is nothing to fill in.
     #[serde(default)]
     pub login: Vec<LoginMethod>,
@@ -68,6 +77,18 @@ pub struct Manifest {
     /// The icon itself, for one that comes with Zeux.
     #[serde(skip)]
     pub icon_svg: &'static str,
+}
+
+/// A command that is typed as a message, `/name`.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct TypedCommand {
+    /// Lowercase letters, without the `/`.
+    pub name: String,
+    #[serde(default)]
+    pub about: String,
+    /// Something is typed after it.
+    #[serde(default)]
+    pub more: bool,
 }
 
 /// A way to sign in, as the add-account dialog shows it. What was filled in comes back as
@@ -131,6 +152,14 @@ impl Manifest {
         }
         if !m.icon.is_empty() && !inside(&m.icon) {
             return Err(format!("icon {:?} isn't in its folder", m.icon));
+        }
+        for (i, c) in m.command.iter().enumerate() {
+            if c.name.is_empty() || !c.name.bytes().all(|b| b.is_ascii_lowercase()) {
+                return Err(format!("command {:?}: only lowercase letters", c.name));
+            }
+            if m.command[..i].iter().any(|o| o.name == c.name) {
+                return Err(format!("two commands are called {:?}", c.name));
+            }
         }
         for (i, l) in m.login.iter().enumerate() {
             if m.login[..i].iter().any(|o| o.id == l.id) {

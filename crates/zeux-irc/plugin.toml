@@ -17,6 +17,66 @@ mentions_only = true
 start_chat = true
 channel_order = true
 
+[[command]]
+name = "me"
+about = "Says what you're doing"
+more = true
+
+[[command]]
+name = "join"
+about = "#channel, and its password if it has one"
+more = true
+
+[[command]]
+name = "part"
+about = "Leaves the channel, with a reason if you like"
+
+[[command]]
+name = "msg"
+about = "Someone, and what to tell them"
+more = true
+
+[[command]]
+name = "topic"
+about = "Changes the topic; alone, it says what it is"
+
+[[command]]
+name = "nick"
+about = "Changes your nickname on this network"
+more = true
+
+[[command]]
+name = "whois"
+about = "Who someone is"
+more = true
+
+[[command]]
+name = "invite"
+about = "Asks someone into the channel"
+more = true
+
+[[command]]
+name = "kick"
+about = "Someone, and why if you like"
+more = true
+
+[[command]]
+name = "away"
+about = "Says you're away, and why if you like"
+
+[[command]]
+name = "back"
+about = "You're here again"
+
+[[command]]
+name = "raw"
+about = "A line sent to the server as it is"
+more = true
+
+[[command]]
+name = "help"
+about = "Lists them all"
+
 [[login]]
 id = "network"
 name = "Network"
