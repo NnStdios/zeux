@@ -317,6 +317,14 @@ export struct Message {
     hit: bool,            // matches the chat search
 }
 
+// a row found by the search in Settings
+export struct SettingHit {
+    page: int,
+    place: string,        // its page's name
+    section: string,
+    title: string,
+}
+
 export struct Member {
     name: string,
     avatar: string,
@@ -921,6 +929,19 @@ export global AppState {
     // Settings' page whose blocks have come in (-1: it was just opened)
     in-out property <int> settings-settled: -1;
     in-out property <int> settings-page: 1;
+    // the search in Settings: what it finds, and the row that was picked (its page's groups open
+    // at the first tick, the row says where it is at the second)
+    in-out property <string> settings-query;
+    in-out property <[SettingHit]> settings-hits;
+    in-out property <string> settings-find;
+    in-out property <string> settings-find-section;
+    in-out property <int> settings-open-tick;
+    in-out property <int> settings-find-tick;
+    // where the picked row is in the window (a new one: the page scrolls to it)
+    in-out property <length> settings-find-y;
+    in-out property <int> settings-found-tick;
+    callback settings-search(string);
+    callback settings-go(int);
     in-out property <bool> show-emoji;
     // the emoji pickers' cells to a row
     in-out property <int> emoji-cols: 9;

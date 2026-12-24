@@ -52,6 +52,15 @@ component SettingRow inherits HorizontalLayout {
     in property <string> theme-key;
     in property <bool> off-default;
     callback reset();
+    // the search in Settings went to it
+    property <bool> found: AppState.settings-find != "" && AppState.settings-find == root.title;
+    property <int> find: AppState.settings-find-tick;
+    changed find => {
+        if (root.found) {
+            AppState.settings-find-y = self.absolute-position.y;
+            AppState.settings-found-tick += 1;
+        }
+    }
     property <bool> modified: (root.caret-key != "" && AppState.caret-differs(root.caret-key, AppState.settings-rev))
         || (root.theme-key != "" && AppState.theme-overridden(root.theme-key, AppState.settings-rev))
         || root.off-default;
@@ -67,7 +76,7 @@ component SettingRow inherits HorizontalLayout {
             spacing: 6px;
             Text {
                 text: root.title;
-                color: Theme.text;
+                color: root.found ? Theme.accent : Theme.text;
                 font-size: Theme.fs-sm;
                 font-weight: 600;
                 vertical-alignment: center;
@@ -191,6 +200,9 @@ component GradientRamp inherits Rectangle {
 component Section inherits VerticalLayout {
     in property <string> title;
     in-out property <bool> open;
+    // the search in Settings went to one of its rows
+    property <int> find: AppState.settings-open-tick;
+    changed find => { if (AppState.settings-find-section == root.title) { root.open = true; } }
     Rectangle {
         height: 26px;
         HorizontalLayout {
@@ -4315,6 +4327,9 @@ export component SettingsView inherits Glass {
     covers-app: true;
     // a text field let go of the keyboard (Esc): the window's keys take it back
     callback leave-field();
+    // the row the search went to: near the top of the page
+    property <int> found: AppState.settings-found-tick;
+    changed found => { sfl.glide(sfl.absolute-position.y + 140px - AppState.settings-find-y); }
     // the page is in: what appears on it from here on is just there
     Timer {
         interval: 700ms;
@@ -4355,6 +4370,49 @@ export component SettingsView inherits Glass {
                             Text { text: "Edit profile"; color: Theme.text-faint; font-size: Theme.fs-xs; }
                         }
                     }
+                    SearchField {
+                        placeholder: "Search settings";
+                        text <=> AppState.settings-query;
+                        edited(t) => { AppState.settings-search(t); }
+                        accepted => { AppState.settings-go(0); }
+                        escape => {
+                            if (AppState.settings-query == "") {
+                                root.leave-field();
+                            } else {
+                                AppState.settings-query = "";
+                                AppState.settings-search("");
+                                AppState.settings-find = "";
+                            }
+                        }
+                    }
+                    Rectangle { height: 10px; }
+                    if AppState.settings-query != "": VerticalLayout {
+                        spacing: 2px;
+                        for h[i] in AppState.settings-hits: Rectangle {
+                            height: 44px;
+                            border-radius: Theme.r-sm;
+                            background: hta.has-hover || AppState.settings-find == h.title ? Theme.hover-strong : transparent;
+                            VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: center;
+                                Text { text: h.title; color: AppState.settings-find == h.title ? Theme.accent : Theme.text; font-size: Theme.fs-sm; font-weight: 600; overflow: elide; }
+                                Text { text: h.place; color: Theme.text-faint; font-size: Theme.fs-xs; overflow: elide; }
+                            }
+                            hta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppState.settings-go(i); }
+                            }
+                        }
+                        if AppState.settings-hits.length == 0: Text {
+                            text: "No setting by that name";
+                            color: Theme.text-faint;
+                            font-size: Theme.fs-sm;
+                            horizontal-alignment: center;
+                        }
+                    }
+                    if AppState.settings-query == "": VerticalLayout {
+                    spacing: 2px;
                     SectionLabel { text: "USER"; }
                     NavItem { text: "Accounts & profiles"; icon: Icons.users; selected: AppState.settings-page == 0; clicked => { AppState.settings-page = 0; } }
                     Rectangle { height: 10px; }
@@ -4372,6 +4430,7 @@ export component SettingsView inherits Glass {
                     Rectangle { height: 10px; }
                     SectionLabel { text: "ZEUX"; }
                     NavItem { text: "About"; icon: Icons.info; selected: AppState.settings-page == 6; clicked => { AppState.settings-page = 6; } }
+                    }
                 }
             }
             Rectangle {

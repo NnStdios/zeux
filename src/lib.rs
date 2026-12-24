@@ -33,6 +33,7 @@ mod ptt;
 mod rail;
 mod recent;
 mod rich;
+mod setfind;
 mod splash;
 mod sysfont;
 mod palette;
@@ -3097,6 +3098,12 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_clock_changed(|| with_app(backend::clock_changed));
+    s.on_settings_search(|q| {
+        let hits = setfind::find(&q, 12);
+        let hits = hits.into_iter().map(|r| SettingHit { page: r.page, place: setfind::page_name(r.page).into(), section: r.section.into(), title: r.title.into() });
+        st(&ui()).set_settings_hits(model(hits.collect()));
+    });
+    s.on_settings_go(|i| settings_go(&ui(), i.max(0) as usize));
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();
@@ -3233,9 +3240,32 @@ fn wire_callbacks(win: &AppWindow) {
     });
 }
 
+/// The search in Settings found this one: its page opens and shows it.
+fn settings_go(ui: &AppWindow, i: usize) {
+    let s = st(ui);
+    let Some(hit) = s.get_settings_hits().row_data(i) else { return };
+    s.set_settings_find(hit.title);
+    s.set_settings_find_section(hit.section);
+    s.set_settings_page(hit.page);
+    let later = |ms: u64, f: fn(&AppState)| {
+        let w = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(ms), move || {
+            if let Some(ui) = w.upgrade() {
+                f(&st(&ui));
+            }
+        });
+    };
+    // the page is there a frame later, and its group takes a moment to open
+    later(60, |s| s.set_settings_open_tick(s.get_settings_open_tick() + 1));
+    later(300, |s| s.set_settings_find_tick(s.get_settings_find_tick() + 1));
+}
+
 fn open_settings(ui: &AppWindow, page: i32) {
     let s = st(ui);
     s.set_settings_page(page);
+    // (a search from the last time is over)
+    s.set_settings_query("".into());
+    s.set_settings_find("".into());
     s.set_show_settings(true);
     s.set_show_profile_menu(false);
 }
