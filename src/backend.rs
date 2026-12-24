@@ -5342,6 +5342,16 @@ pub fn ask_redact(app: &mut App, ui: &AppWindow, mi: usize) {
     features::ask(ui, ask, move |_, _, _| account_cmd(&account, AccountCommand::Redact { room, event }));
 }
 
+/// Asks why, then tells the server's admins about message `mi`.
+pub fn ask_report(app: &App, ui: &AppWindow, mi: usize) {
+    let Some((account, room)) = open_key(app) else { return };
+    let Some(m) = app.messages.row_data(mi) else { return };
+    let event = m.id.to_string();
+    let body = format!("Your server's admins get to see this message by {}, and what you write here. {0} isn't told.", m.author);
+    let ask = features::Ask { title: "Report this message?", body: &body, placeholder: "What's wrong with it (optional)", action: "Report", danger: true, ..Default::default() };
+    features::ask(ui, ask, move |_, _, reason| account_cmd(&account, AccountCommand::Report { room, event, reason: reason.trim().to_string() }));
+}
+
 /// Saves an edit of message `id` (yours) in the open chat, if its text changed.
 pub fn edit(app: &mut App, id: &str, text: &str) {
     let Some((account, room)) = open_key(app) else { return };

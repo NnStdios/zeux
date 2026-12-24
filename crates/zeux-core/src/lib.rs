@@ -922,6 +922,8 @@ pub enum AccountCommand {
     EndPoll { room: String, event: String },
     /// Delete a message (yours, or anyone's where you moderate).
     Redact { room: String, event: String },
+    /// Matrix: tell the server's admins about a message, and why ("": no reason given).
+    Report { room: String, event: String, reason: String },
     /// Try a message that `failed` again (`Redact` takes one that wasn't sent back).
     Resend { room: String, event: String },
     /// Change the text of one of your messages.

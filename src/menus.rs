@@ -436,6 +436,10 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         v.push(divider());
         v.push(MenuItem { danger: true, ..icon(item("msg:delete", "Delete message"), "x") });
     }
+    if !m.own && !m.system && !m.pending && backend::chat_protocol(app) == "matrix" {
+        v.push(divider());
+        v.push(MenuItem { danger: true, ..icon(item("msg:report", "Report message…"), "shield") });
+    }
     // each action's key, from the one table the keyboard uses
     for it in v.iter_mut() {
         if let Some(k) = it.id.strip_prefix("msg:").and_then(message_key_for) {
@@ -1040,6 +1044,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
             backend::save_media(app, ui, mi, zeux_core::AfterSave::Toast);
         }
         "delete" => backend::ask_redact(app, ui, mi),
+        "report" => backend::ask_report(app, ui, mi),
         "resend" | "unsend" => backend::unsent(app, mi, what == "resend"),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
         "forward" => crate::forward::open(app, ui, mi),

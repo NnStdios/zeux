@@ -883,6 +883,18 @@ impl Account {
                     }
                 });
             }
+            AccountCommand::Report { room, event, reason } => {
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let Ok(event) = OwnedEventId::try_from(event) else { return };
+                let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let text = match r.report_content(event, Some(reason).filter(|r| !r.is_empty())).await {
+                        Ok(_) => "Reported to your server's admins".to_string(),
+                        Err(e) => format!("Couldn't report the message: {}", refusal(&e.to_string())),
+                    };
+                    ev.send(Event::Notice { account: id, text });
+                });
+            }
             AccountCommand::Resend { room, event } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let Some(item) = item_id(&event) else { return };
