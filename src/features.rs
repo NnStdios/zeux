@@ -2113,6 +2113,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.cloud_hosts = s.get_cloud_hosts().to_string();
     p.chat_previews = s.get_chat_previews();
     p.keep_rooms = s.get_keep_rooms();
+    p.only_unread = s.get_only_unread();
     p.tell_order = s.get_tell_order();
     p.presence = s.get_presence_state().to_string();
     p.status_msg = s.get_status_msg().to_string();
@@ -2346,6 +2347,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_cloud_hosts(p.cloud_hosts.clone().into());
         s.set_chat_previews(p.chat_previews);
         s.set_keep_rooms(p.keep_rooms);
+        s.set_only_unread(p.only_unread);
         s.set_tell_order(p.tell_order);
         s.set_presence_state(p.presence.clone().into());
         s.set_status_msg(p.status_msg.clone().into());

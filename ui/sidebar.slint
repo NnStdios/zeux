@@ -664,6 +664,25 @@ export component ChannelSidebar inherits Glass {
                     selected: i == AppState.active-channel;
                     cursor: i == AppState.side-cursor && AppState.pane == "sidebar";
                 }
+                // the read rooms are left out (the server's menu): how many, and a way back
+                if AppState.only-unread: Rectangle {
+                    height: 34px;
+                    border-radius: Theme.r-sm;
+                    background: uta.has-hover ? Theme.hover : transparent;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: AppState.read-hidden == 0 ? "Only unread rooms · show all" : AppState.read-hidden == 1 ? "1 read room hidden · show it" : AppState.read-hidden + " read rooms hidden · show all";
+                        color: uta.has-hover ? Theme.text : Theme.text-faint;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    uta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.set-only-unread(false); }
+                    }
+                }
                 if AppState.joinable.length > 0: Rectangle {
                     height: 30px;
                     HorizontalLayout {

@@ -1645,6 +1645,11 @@ export global AppState {
     in-out property <bool> chat-previews: true;
     // a server opens at the room you left there after a restart too
     in-out property <bool> keep-rooms;
+    // a server lists only its rooms with something new
+    in-out property <bool> only-unread: false;
+    // how many of the open server's rooms that hides
+    in-out property <int> read-hidden;
+    callback set-only-unread(bool);
     // the rail's order goes to Element and Cinny too
     in-out property <bool> tell-order;
     callback tell-order-changed();

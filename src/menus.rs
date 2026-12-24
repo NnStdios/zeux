@@ -778,6 +778,11 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                         items.push(icon(item("new-room", "New room…"), "hash"));
                     }
                 }
+                // (a server's own menu)
+                if what != "channel" && what != "room" && at.is_some() {
+                    items.push(divider());
+                    items.push(MenuItem { checked: s.get_only_unread(), ..item("only-unread", "Only unread rooms") });
+                }
                 // the order of its rooms (a Matrix space's)
                 if let Some(now) = at.and_then(|(ws, sv)| backend::order_of(app, ws, sv)) {
                     items.push(divider());
@@ -932,6 +937,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
                 backend::open_new_room(app, ui, Some((ws, sv)), false);
             }
         }
+        "only-unread" => s.invoke_set_only_unread(!s.get_only_unread()),
         _ if id.starts_with("rooms:") => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::set_order(app, ui, ws, sv, &id[6..]);

@@ -412,18 +412,39 @@ fn refresh_servers(app: &mut App, ui: &AppWindow) {
     features::refresh_rail(app, ui);
 }
 
+/// Whether a room is listed with only the unread ones shown: something new in it, open, or
+/// people talking there.
+fn stays_unread(ch: &mock::ChannelData, open: bool) -> bool {
+    open || (ch.unread && !ch.muted) || ch.mentions > 0 || !ch.users.is_empty()
+}
+
 fn refresh_channels(app: &mut App, ui: &AppWindow) {
     let sd = &app.profiles[app.p].workspaces[app.ws].servers[app.server];
     let mut visible = Vec::new();
     let mut hidden = false;
+    let only = st(ui).get_only_unread();
+    let open = (!st(ui).get_server_home()).then_some(app.channel);
+    let mut left_out = 0;
     for (i, ch) in sd.channels.iter().enumerate() {
         if ch.kind == "category" {
-            hidden = ch.collapsed;
+            // (one with nothing left in it goes too)
+            if only && visible.last().is_some_and(|&l: &usize| sd.channels[l].kind == "category") {
+                visible.pop();
+            }
+            hidden = ch.collapsed && !only;
             visible.push(i);
         } else if !hidden {
-            visible.push(i);
+            if only && !stays_unread(ch, open == Some(i)) {
+                left_out += 1;
+            } else {
+                visible.push(i);
+            }
         }
     }
+    if only && visible.last().is_some_and(|&l: &usize| sd.channels[l].kind == "category") {
+        visible.pop();
+    }
+    st(ui).set_read_hidden(left_out);
     let v: Vec<Channel> = visible.iter().map(|&i| sd.channels[i].to_ui()).collect();
     let s = st(ui);
     let home = s.get_server_home();
@@ -3151,6 +3172,13 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_settings_go(|i| settings_go(&ui(), i.max(0) as usize));
     s.on_mic_test_pressed(|| with_app(|app, ui| mictest::press(app, ui)));
+    s.on_set_only_unread(|on| {
+        with_app(|app, ui| {
+            st(ui).set_only_unread(on);
+            refresh_channels(app, ui);
+            features::save_soon(ui);
+        });
+    });
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();
