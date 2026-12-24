@@ -1537,6 +1537,18 @@ pub fn run(launch: Launch) {
             {
                 right_press_after(weak.clone());
             }
+            // files dragged here from another program, and dropped (one event each)
+            let over = match ev {
+                WindowEvent::HoveredFile(_) => Some(true),
+                WindowEvent::HoveredFileCancelled | WindowEvent::DroppedFile(_) => Some(false),
+                _ => None,
+            };
+            if let (Some(over), Some(ui)) = (over, weak.upgrade()) {
+                st(&ui).set_files_over(over);
+            }
+            if let WindowEvent::DroppedFile(path) = ev {
+                dropped(path.to_string_lossy().into_owned());
+            }
             // Shift, for a click that means another thing with it (a link)
             if let WindowEvent::ModifiersChanged(m) = ev {
                 SHIFT_HELD.set(m.state().shift_key());
@@ -1928,6 +1940,30 @@ fn keyboard_back(ui: &AppWindow) {
     }
     // the panes take the keyboard in `changed` handlers: run them now, not after this key
     i_slint_core::properties::ChangeTracker::run_change_handlers();
+}
+
+/// A file dropped on the window. Several come one by one: attached together a moment after the
+/// last, in the chat that's open.
+fn dropped(path: String) {
+    thread_local! {
+        static FILES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        static SOON: Timer = Timer::default();
+    }
+    FILES.with(|f| f.borrow_mut().push(path));
+    SOON.with(|t| {
+        t.start(TimerMode::SingleShot, Duration::from_millis(60), || {
+            let all = FILES.with(|f| std::mem::take(&mut *f.borrow_mut()));
+            with_app(|app, ui| {
+                let (files, folders): (Vec<_>, Vec<_>) = all.into_iter().partition(|p| std::path::Path::new(p).is_file());
+                if !folders.is_empty() {
+                    backend::toast(ui, "A folder can't be attached: drop the files in it");
+                }
+                if !files.is_empty() {
+                    backend::attach_files(app, ui, files);
+                }
+            });
+        });
+    });
 }
 
 /// A left press about to reach Slint: where it is (logical px) and whether a search field has

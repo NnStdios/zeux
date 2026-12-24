@@ -1901,6 +1901,8 @@ export global AppState {
     // ---- privacy (Settings → Accounts → Privacy; your picture's menu): what others are told
     // online | idle | invisible (others see you offline)
     in-out property <string> presence-state: "online";
+    // files from another program are held over the window
+    in-out property <bool> files-over;
     in-out property <string> status-msg;
     in-out property <bool> private-receipts;
     in-out property <bool> send-typing: true;

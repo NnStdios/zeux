@@ -4326,4 +4326,26 @@ export component ChatPanel inherits Rectangle {
         x: parent.width - self.width - 20px;
         y: parent.height - self.height - 92px;
     }
+    // files held over the window: where they would go
+    if AppState.files-over: Rectangle {
+        border-radius: Theme.r-island;
+        background: Theme.bg.with-alpha(0.72);
+        border-width: 2px;
+        border-color: Theme.accent;
+        VerticalLayout {
+            alignment: center;
+            spacing: 10px;
+            HorizontalLayout {
+                alignment: center;
+                Image { source: Icons.plus; width: 28px; height: 28px; colorize: Theme.accent; }
+            }
+            Text {
+                text: "Drop to attach";
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+        }
+    }
 }
