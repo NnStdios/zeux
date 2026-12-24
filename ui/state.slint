@@ -166,6 +166,14 @@ export struct JoinRoom {
     busy: bool,           // joining: waiting for the server
 }
 
+export struct SessionRow {
+    id: string,
+    name: string,
+    under: string,        // when and from where it was last used
+    verified: bool,
+    this: bool,
+}
+
 export struct FoundPerson {
     id: string,
     name: string,
@@ -1973,6 +1981,10 @@ export global AppState {
     callback verify-session();
     // "+" by Direct messages: start a DM (@user:server) or join a room (#alias:server)
     in-out property <bool> show-new-chat;
+    // where the account of the account's dialog is signed in (Matrix)
+    in-out property <[SessionRow]> sessions;
+    in-out property <bool> sessions-loading;
+    in-out property <string> sessions-error;
     in-out property <string> new-chat-error;
     // people and public rooms found by the name typed there
     in-out property <[FoundPerson]> found-people;

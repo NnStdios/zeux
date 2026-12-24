@@ -2052,6 +2052,19 @@ fn apply_all(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     with_net(|n| n.found = Some((account, rooms)));
                 }
             }
+            Event::Sessions { account, sessions, error } => {
+                if with_net(|n| n.dialog.as_deref() == Some(account.as_str())).unwrap_or(false) {
+                    let s = st(ui);
+                    let row = |x: &core::SessionInfo| {
+                        let when = if x.seen_ms > 0 { format!("Last used {}", core::time::brief(x.seen_ms)) } else { "Not used yet".into() };
+                        let under = if x.this { "This one, in use now".into() } else if x.ip.is_empty() { when } else { format!("{when} from {}", x.ip) };
+                        crate::SessionRow { id: x.id.clone().into(), name: x.name.clone().into(), under: under.into(), verified: x.verified, this: x.this }
+                    };
+                    s.set_sessions(model(sessions.iter().map(row).collect()));
+                    s.set_sessions_loading(false);
+                    s.set_sessions_error(error.into());
+                }
+            }
             Event::Joinable { account, server, rooms } => {
                 with_net(|n| {
                     if let Some(e) = n.joinable.get_mut(&(account, server)) {
@@ -6721,6 +6734,27 @@ pub fn account_action(action: &str, text: &str) {
         "idle" => {
             s.set_e2ee_step("idle".into());
             e2ee(E2eeAction::Status);
+        }
+        "sessions" => {
+            s.set_sessions(model(vec![]));
+            s.set_sessions_error("".into());
+            s.set_sessions_loading(true);
+            account_cmd(&id, AccountCommand::Sessions);
+        }
+        "end-session" => {
+            let Some(x) = s.get_sessions().iter().find(|x| x.id == text) else { return };
+            let title = format!("Sign out {}?", x.name);
+            let body = "The server asks for this account's password. Zeux sends it there and keeps it nowhere.";
+            let ask = crate::features::Ask { title: &title, body, placeholder: "Password", action: "Sign it out", secret: true, danger: true, ..Default::default() };
+            crate::features::ask(&ui, ask, move |_, ui, password| {
+                if password.is_empty() {
+                    return;
+                }
+                let s = st(ui);
+                s.set_sessions_error("".into());
+                s.set_sessions_loading(true);
+                account_cmd(&id, AccountCommand::EndSession { id: x.id.to_string(), password: password.to_string() });
+            });
         }
         "show-verify" => s.set_e2ee_step("verify".into()),
         "setup-recovery" => e2ee(E2eeAction::SetupRecovery),

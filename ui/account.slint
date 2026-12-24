@@ -140,6 +140,8 @@ export component AccountDialog inherits Glass {
     property <string> passphrase;
     property <string> cert-password;
     property <bool> confirm-out;
+    // the list of where it's signed in is open
+    property <bool> sessions;
     dl := VerticalLayout {
         padding: 22px;
         spacing: 16px;
@@ -366,6 +368,55 @@ export component AccountDialog inherits Glass {
                     if !AppState.e2ee-verified: Button { text: "Verify this session…"; clicked => { AppState.account-action("show-verify", ""); } }
                     if AppState.e2ee-verified && !AppState.e2ee-recovery: Button { text: "Make a recovery key"; clicked => { AppState.account-action("setup-recovery", ""); } }
                     if AppState.e2ee-recovery: Button { text: "New recovery key"; kind: "secondary"; clicked => { AppState.account-action("new-recovery", ""); } }
+                }
+                HorizontalLayout {
+                    Label { text: "WHERE YOU'RE SIGNED IN"; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button {
+                        text: AppState.sessions-loading ? "Loading…" : root.sessions ? "Hide" : "Show";
+                        kind: "ghost";
+                        height: 28px;
+                        clicked => {
+                            root.sessions = !root.sessions;
+                            if (root.sessions) {
+                                AppState.account-action("sessions", "");
+                            }
+                        }
+                    }
+                }
+                if root.sessions && AppState.sessions-error != "": Line { text: AppState.sessions-error; color: Theme.danger; }
+                if root.sessions && AppState.sessions.length > 0: Rectangle {
+                    height: min(230px, sl.preferred-height);
+                    ss := SoftScroll {
+                        content-height: sl.preferred-height;
+                        sl := VerticalLayout {
+                            width: ss.width;
+                            alignment: start;
+                            spacing: 2px;
+                            for x in AppState.sessions: HorizontalLayout {
+                                height: 46px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: x.name; color: Theme.text; font-size: Theme.fs-sm; font-weight: 650; overflow: elide; min-width: 0px; }
+                                    Text { text: x.under; color: Theme.text-faint; font-size: Theme.fs-xs; overflow: elide; min-width: 0px; }
+                                }
+                                Chip {
+                                    y: (parent.height - self.height) / 2;
+                                    text: x.verified ? "Verified" : "Not verified";
+                                    tone: x.verified ? Theme.success : Theme.warning;
+                                }
+                                if !x.this: Button {
+                                    y: (parent.height - self.height) / 2;
+                                    height: 28px;
+                                    text: "Sign out…";
+                                    kind: "ghost";
+                                    enabled: !AppState.sessions-loading;
+                                    clicked => { AppState.account-action("end-session", x.id); }
+                                }
+                            }
+                        }
+                    }
                 }
                 Label { text: "ROOM KEYS (FILE)"; }
                 Line {

@@ -1175,6 +1175,17 @@ impl Account {
                     ev.send(Event::Directory { account, query, people, rooms, error });
                 });
             }
+            AccountCommand::Sessions => {
+                let (c, ev, account) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move { ev.send(sessions(&c, account, String::new()).await) });
+            }
+            AccountCommand::EndSession { id, password } => {
+                let (c, ev, account) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let error = end_session(&c, &id, password).await.err().unwrap_or_default();
+                    ev.send(sessions(&c, account, error).await);
+                });
+            }
             AccountCommand::Browse { server } => {
                 let Ok(space) = OwnedRoomId::try_from(server.as_str()) else { return };
                 let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
@@ -2826,6 +2837,52 @@ async fn joinable(client: &Client, space: &OwnedRoomId) -> Option<Vec<JoinableRo
     }
     let joined: HashSet<OwnedRoomId> = client.joined_rooms().iter().map(|r| r.room_id().to_owned()).collect();
     Some(joinable_of(chunks, &joined))
+}
+
+/// The account's sessions, with what went wrong before (`error`) or here.
+async fn sessions(c: &Client, account: String, error: String) -> Event {
+    let list = match c.devices().await {
+        Ok(r) => r.devices,
+        Err(e) => return Event::Sessions { account, sessions: vec![], error: format!("The sessions couldn't be loaded: {}", refusal(&e.to_string())) },
+    };
+    let keys = match c.user_id() {
+        Some(me) => c.encryption().get_user_devices(me).await.ok(),
+        None => None,
+    };
+    let mut sessions: Vec<SessionInfo> = list
+        .into_iter()
+        .map(|d| SessionInfo {
+            verified: keys.as_ref().and_then(|k| k.get(&d.device_id)).is_some_and(|k| k.is_verified_with_cross_signing()),
+            this: c.device_id() == Some(&*d.device_id),
+            name: d.display_name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| d.device_id.to_string()),
+            ip: d.last_seen_ip.unwrap_or_default(),
+            seen_ms: d.last_seen_ts.map_or(0, |t| t.get().into()),
+            id: d.device_id.to_string(),
+        })
+        .collect();
+    sessions.sort_by_key(|s| (!s.this, std::cmp::Reverse(s.seen_ms)));
+    Event::Sessions { account, sessions, error }
+}
+
+/// Signs a session out. The server asks who's asking (user-interactive authentication): the
+/// first try gets its question, the second answers with the password.
+async fn end_session(c: &Client, id: &str, password: String) -> Result<(), String> {
+    use matrix_sdk::ruma::api::client::uiaa;
+    let ids = [matrix_sdk::ruma::OwnedDeviceId::from(id)];
+    let Err(e) = c.delete_devices(&ids, None).await else { return Ok(()) };
+    let Some(info) = e.as_uiaa_response() else { return Err(format!("It couldn't be signed out: {}", refusal(&e.to_string()))) };
+    let me = c.user_id().ok_or("this account isn't signed in")?;
+    let mut auth = uiaa::Password::new(uiaa::UserIdentifier::Matrix(uiaa::MatrixUserIdentifier::new(me.to_string())), password);
+    auth.session = info.session.clone();
+    match c.delete_devices(&ids, Some(uiaa::AuthData::Password(auth))).await {
+        Ok(_) => Ok(()),
+        Err(e) => Err(match e.as_uiaa_response() {
+            // (asked again: the password wasn't it, or it isn't a password the server wants)
+            Some(i) if i.auth_error.is_some() => "That password isn't right: the session is still signed in".into(),
+            Some(_) => "The server wants more than the password for this: use its own account page".into(),
+            None => format!("It couldn't be signed out: {}", refusal(&e.to_string())),
+        }),
+    }
 }
 
 fn core_person(id: String, name: Option<String>, avatar: Option<String>) -> FoundPerson {

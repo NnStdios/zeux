@@ -342,6 +342,19 @@ pub struct JoinableRoom {
     pub via: Vec<String>,
 }
 
+/// A place an account is signed in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionInfo {
+    pub id: String,
+    pub name: String,
+    /// From where it was last used, and when (0: the server doesn't say).
+    pub ip: String,
+    pub seen_ms: u64,
+    pub verified: bool,
+    /// Zeux's own, this one.
+    pub this: bool,
+}
+
 /// Someone found by name in the server's list of people.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FoundPerson {
@@ -711,6 +724,8 @@ pub enum Event {
     /// The people and public rooms found by a name (`AccountCommand::Directory`); `error`: what
     /// went wrong with the rooms, to show.
     Directory { account: String, query: String, people: Vec<FoundPerson>, rooms: Vec<JoinableRoom>, error: String },
+    /// Where the account is signed in, the latest used first (`AccountCommand::Sessions`).
+    Sessions { account: String, sessions: Vec<SessionInfo>, error: String },
     /// The rooms you share with someone (`AccountCommand::Common`).
     Common { account: String, user: String, rooms: Vec<String> },
     /// A room's threads, each as its first message, the latest active first
@@ -950,6 +965,11 @@ pub enum AccountCommand {
     /// Matrix: people the server knows by `query`, and public rooms with it, of `server`'s
     /// directory ("": the account's own). Answered with `Event::Directory`.
     Directory { query: String, server: String },
+    /// Matrix: where the account is signed in (answered with `Event::Sessions`).
+    Sessions,
+    /// Matrix: signs one of those out; the server wants the password for it. The list comes
+    /// again after it.
+    EndSession { id: String, password: String },
     /// Pin a message in its room, or unpin it (Matrix: the room's pinned events).
     Pin { room: String, event: String, pin: bool },
     /// The room's pinned messages (answered with `Event::Pins`).
