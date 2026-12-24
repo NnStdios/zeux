@@ -4967,6 +4967,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     }
     st(ui).set_loading(false);
     show_messages(app, ui, msgs);
+    new_above(app, ui);
     ask_pictures(ui, account, room, infos);
     ask_previews(account, infos);
     // at once: every link, or (when clicked) those from the clouds the user trusts
@@ -5083,6 +5084,36 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
         return;
     }
     set_messages(app, ui, msgs);
+}
+
+thread_local! {
+    /// The first new message whose bar was answered.
+    static NEW_DONE: std::cell::RefCell<SharedString> = std::cell::RefCell::default();
+}
+
+/// The open chat's row with "New" over it.
+fn first_new(app: &App) -> Option<(usize, SharedString)> {
+    app.messages.iter().enumerate().find(|(_, m)| m.first_new).map(|(i, m)| (i, m.id))
+}
+
+/// How many new messages the bar over the chat offers to go up to: none while the first of them
+/// is likely on screen.
+fn new_above(app: &App, ui: &AppWindow) {
+    const ON_SCREEN: usize = 15;
+    let n = first_new(app)
+        .filter(|(i, id)| app.messages.row_count() - i > ON_SCREEN && NEW_DONE.with_borrow(|d| d != id))
+        .map_or(0, |(i, _)| app.messages.iter().skip(i).filter(|m| !m.own && !m.system).count());
+    st(ui).set_new_above(n as i32);
+}
+
+/// The bar was answered: to the first new message, or only put away.
+pub fn new_above_done(app: &mut App, ui: &AppWindow, go: bool) {
+    st(ui).set_new_above(0);
+    let Some((_, id)) = first_new(app) else { return };
+    NEW_DONE.set(id.clone());
+    if go {
+        jump_to(app, ui, &id);
+    }
 }
 
 fn same_message(a: &Message, b: &Message) -> bool {
@@ -5217,6 +5248,7 @@ pub fn open_channel(app: &mut App, ui: &AppWindow) -> bool {
     })
     .flatten();
     let _ = ch;
+    s.set_new_above(0);
     match cached {
         Some(m) => {
             s.set_loading(false);

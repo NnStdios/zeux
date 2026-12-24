@@ -1502,6 +1502,10 @@ export global AppState {
     // Rust found a message to go to (a pinned one): ChatPanel selects row jump-msg and scrolls
     // to it when jump-tick changes
     in-out property <int> jump-msg: -1;
+    // new messages in the open chat, when the first of them is well above (0: none to offer),
+    // and going there (or only putting the bar away)
+    in-out property <int> new-above;
+    callback new-above-done(go: bool);
     in-out property <int> jump-tick;
     // an edit picked from the keys (edit-step): the timeline shows row jump-msg, the keyboard
     // stays in the message box

@@ -3470,6 +3470,44 @@ export component ChatPanel inherits Rectangle {
                     }
                 }
             }
+            // more new messages than fit: to the first of them
+            if AppState.new-above > 0 && AppState.chat-stopped == "" && !AppState.chat-unverified && !AppState.viewing-old: Rectangle {
+                x: 12px;
+                y: 10px;
+                width: parent.width - 24px;
+                height: 40px;
+                border-radius: Theme.r-md;
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.55);
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: AppState.new-above + (AppState.new-above == 1 ? " new message" : " new messages");
+                        color: Theme.text;
+                        font-size: Theme.fs-sm;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Button {
+                        text: "Go to the first";
+                        kind: "secondary";
+                        height: 28px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.new-above-done(true); }
+                    }
+                    IconButton {
+                        icon: Icons.x;
+                        size: 28px;
+                        icon-size: 14px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.new-above-done(false); }
+                    }
+                }
+            }
             if AppState.chat-stopped != "": Rectangle {
                 x: 12px;
                 y: 10px;
