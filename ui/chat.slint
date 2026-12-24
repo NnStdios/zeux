@@ -432,6 +432,11 @@ component MessageRow inherits Rectangle {
     callback wheel(length) -> bool;
     // the audio card's volume slider stands above its button: the hover toolbar keeps out of it
     property <bool> volume-up;
+    // how much lower than centred a text of this size stands on the same line as the
+    // message's own (a capital is about 0.72 of the size high)
+    pure function lower(size: length) -> length {
+        return (Theme.fs-md - size) * 0.36;
+    }
     // the pointer is on the hover toolbar
     property <bool> bar-hover;
     // the names of who has read it are shown, in the toolbar's place
@@ -649,11 +654,19 @@ component MessageRow inherits Rectangle {
                     }
                     if m.grouped && ta.has-hover: gtr := Rectangle {
                         x: 0;
-                        y: 3px;
+                        y: 0;
                         width: 40px;
-                        height: gtm.preferred-height;
+                        // (as high as the message's first line, for its time to stand on it)
+                        height: first.preferred-height;
+                        first := Text {
+                            visible: false;
+                            text: "0";
+                            font-size: Theme.fs-md;
+                        }
                         gtm := Text {
-                            width: 100%;
+                            y: (parent.height - self.height) / 2 + root.lower(self.font-size);
+                            width: 40px;
+                            height: self.preferred-height;
                             text: m.time;
                             font-size: 10px;
                             color: Theme.text-faint;
@@ -761,9 +774,13 @@ component MessageRow inherits Rectangle {
                             height: 16px;
                         }
                         htr := Rectangle {
-                            width: htm.preferred-width;
-                            htm := StyledText {
-                                height: parent.height;
+                            width: when.preferred-width;
+                            // (the row is as high as this: the name beside it has no height of its own)
+                            height: when.preferred-height;
+                            when := StyledText {
+                                // on the name's line: centred, smaller letters end above it
+                                y: root.lower(Theme.fs-xs);
+                                height: self.preferred-height;
                                 text: @markdown("\{m.time}");
                                 default-color: Theme.text-faint;
                                 default-font-size: Theme.fs-xs;
