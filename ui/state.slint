@@ -835,6 +835,8 @@ export global AppState {
     // connect | disconnect | remove (the open server)
     callback server-link(string);
     in-out property <string> channel-name;
+    // how long you've been in the call
+    in-out property <string> voice-for;
     in-out property <string> channel-kind: "text";
     in-out property <string> channel-topic;
     in-out property <string> typing;

@@ -345,7 +345,7 @@ export component VoiceCard inherits Rectangle {
                 VerticalLayout {
                     spacing: 1px;
                     Text {
-                        text: AppState.voice-waiting ? "Reconnecting…" : AppState.streaming ? "Live · Voice connected" : "Voice connected";
+                        text: AppState.voice-waiting ? "Reconnecting…" : (AppState.streaming ? "Live · Voice connected" : "Voice connected") + (AppState.voice-for != "" ? " · " + AppState.voice-for : "");
                         color: AppState.voice-waiting ? Theme.warning : Theme.success;
                         font-size: Theme.fs-sm;
                         font-weight: 700;

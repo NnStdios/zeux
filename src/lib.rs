@@ -299,6 +299,12 @@ mod step_tests {
     use super::step_to;
 
     #[test]
+    fn minutes() {
+        let m = super::minutes_text;
+        assert_eq!([m(0), m(12), m(60), m(125)], ["", "12 min", "1 h", "2 h 5 min"]);
+    }
+
+    #[test]
     fn steps_round_the_list() {
         let all = [1, 2, 5, 7];
         let id = |i| Some(i);
@@ -1077,6 +1083,30 @@ fn voice_spot(app: &App, ui: &AppWindow) -> Option<(usize, usize, usize, usize)>
 }
 
 /// Opens your call: its channel on Mumble, its server elsewhere.
+/// How long the call has been going on for you ("" in its first minute), as its card says it.
+fn call_length(ui: &AppWindow) {
+    thread_local! {
+        static SINCE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    }
+    let s = st(ui);
+    let since = s.get_in_voice().then(|| SINCE.get().unwrap_or_else(Instant::now));
+    SINCE.set(since);
+    let long = since.map(|t| minutes_text(t.elapsed().as_secs() / 60)).unwrap_or_default();
+    if s.get_voice_for() != long.as_str() {
+        s.set_voice_for(long.into());
+    }
+}
+
+/// "12 min", "1 h 5 min"; "" for none.
+fn minutes_text(min: u64) -> String {
+    match (min / 60, min % 60) {
+        (0, 0) => String::new(),
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 fn go_to_voice(app: &mut App, ui: &AppWindow) {
     let Some((p, ws, server, channel)) = voice_spot(app, ui) else { return };
     if p != app.p {
@@ -1477,7 +1507,10 @@ pub fn run(launch: Launch) {
     let voice_timer = Timer::default();
     // (with_app also brings the call window up to date: who joined, who talks)
     voice_timer.start(TimerMode::Repeated, Duration::from_millis(380), || {
-        with_app(|app, _| tick_voice(app));
+        with_app(|app, ui| {
+            tick_voice(app);
+            call_length(ui);
+        });
     });
     // timed mutes and reminders (src/later.rs)
     let later_timer = Timer::default();
