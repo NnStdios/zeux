@@ -826,6 +826,20 @@ impl World {
         }
     }
 
+    /// What's new in a chat (`AccountCommand::News`), if its latest messages are here.
+    pub fn news(&self, channel: &str, most: u32) -> Option<Vec<MessageInfo>> {
+        let last = &self.channels.get(channel)?.last_message_id;
+        let t = self.timelines.get(channel).filter(|t| !t.stale && !t.gap)?;
+        t.msgs.iter().any(|m| m.id == *last).then(|| self.news_of(channel, &t.msgs, most))
+    }
+
+    /// Those of a chat's messages (the oldest first) that are new.
+    pub fn news_of(&self, channel: &str, msgs: &[Message], most: u32) -> Vec<MessageInfo> {
+        let read = self.unreads.get(channel).map_or("", |u| &u.last);
+        let shown: Vec<MessageInfo> = msgs.iter().map(|m| self.show(m)).collect();
+        zeux_plugin::news(&shown, most as usize, |m| m.id.as_str() <= read)
+    }
+
     /// (muted, only for mentions)
     fn notifies(&self, c: &Channel) -> (bool, bool) {
         let own = self.saved.notify.get(&c.id).map(String::as_str);
@@ -1450,6 +1464,9 @@ mod tests {
         said(&mut w, "01M0000000000000000000000F", DEN, ANA, json!({"flags": 2}));
         let c = lists(&w).0[0].channels[0].clone();
         assert_eq!((c.unread, c.mentions, c.preview.as_str()), (true, 2, "Ana Maria: hi"));
+        // what's new in it, after the one that was read
+        let new = |most| w.news(DEN, most).unwrap().into_iter().map(|m| m.id.chars().last().unwrap()).collect::<String>();
+        assert_eq!((new(9), new(2)), ("DEF".to_string(), "EF".to_string()));
         // read on another device
         w.event(&json!({"type": "ChannelAck", "id": DEN, "user": ME, "message_id": "01M0000000000000000000000D"}));
         assert_eq!(lists(&w).0[0].channels[0].mentions, 1);

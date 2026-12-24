@@ -708,6 +708,15 @@ impl Online {
                 return false;
             }
             AccountCommand::Open { room, read } => self.open_key(&room, read).await,
+            // (only what Discord sent by itself: asking for chats nobody opened isn't what its
+            // own client does)
+            AccountCommand::News { room, most } => {
+                let Some(st) = &self.st else { return true };
+                let messages = st.news(&Self::channel_of(&room), most as usize);
+                if !messages.is_empty() {
+                    self.ctx.send(Event::News { account: self.ctx.id.clone(), room, messages });
+                }
+            }
             AccountCommand::Close => {
                 self.focused = false;
                 self.ack_at = None;

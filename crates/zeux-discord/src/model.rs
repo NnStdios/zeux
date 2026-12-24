@@ -578,6 +578,8 @@ pub struct State {
     pub presence: HashMap<String, (String, String)>,
     pub order: Vec<OrderItem>,
     pub timelines: HashMap<String, Timeline>,
+    /// The last few messages that came in channels not opened yet.
+    pub heard: HashMap<String, Vec<MessageInfo>>,
     /// The member list of the guild on screen.
     pub member_list: (String, Vec<ListItem>),
     /// A custom emoji as reactions show it (":name:") → as the API names it ("name:id").
@@ -991,6 +993,16 @@ impl State {
         }
     }
 
+    /// What's new in a channel (`AccountCommand::News`), of what is here already.
+    pub fn news(&self, channel: &str, most: usize) -> Vec<MessageInfo> {
+        let read = self.read.get(channel).map_or(0, |r| r.last_read);
+        let seen = |m: &MessageInfo| sf_str(&m.id) <= read;
+        match self.timelines.get(channel) {
+            Some(t) => zeux_core::news(&t.msgs.iter().map(|m| m.info.clone()).collect::<Vec<_>>(), most, seen),
+            None => zeux_core::news(self.heard.get(channel).map_or(&[], |h| h), most, seen),
+        }
+    }
+
     /// How many seconds our timeout in the channel's server still lasts.
     pub fn timeout_left(&self, channel: &str) -> Option<u64> {
         let (g, c) = self.chan(channel)?;
@@ -1375,6 +1387,12 @@ impl State {
                         tl.msgs.push(msg);
                     }
                     ch.timeline = Some(channel.clone());
+                } else {
+                    let h = self.heard.entry(channel.clone()).or_default();
+                    h.push(msg.info);
+                    if h.len() > 10 {
+                        h.remove(0);
+                    }
                 }
                 // a thread's message: its count, and the line under the message that started it
                 let ts = msg_ts;
@@ -1441,6 +1459,9 @@ impl State {
             "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => {
                 let channel = id_of(d, "channel_id");
                 let ids: Vec<String> = if t == "MESSAGE_DELETE" { vec![id_of(d, "id")] } else { arr(d, "ids").iter().filter_map(|i| i.as_str().map(str::to_string)).collect() };
+                if let Some(h) = self.heard.get_mut(&channel) {
+                    h.retain(|m| !ids.contains(&m.id));
+                }
                 if let Some(tl) = self.timelines.get_mut(&channel) {
                     let before = tl.msgs.len();
                     tl.msgs.retain(|m| !ids.contains(&m.info.id));

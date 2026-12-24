@@ -971,6 +971,12 @@ impl World {
                 }
             }
             AccountCommand::Close => self.reading = false,
+            AccountCommand::News { room, most } => {
+                let Some(i) = self.by_id(&room) else { return };
+                let r = &self.rooms[i];
+                let messages = zeux_plugin::news(&r.messages, most.min(r.unread) as usize, |_| false);
+                self.events.push(Event::News { account: self.id.clone(), room, messages });
+            }
             AccountCommand::LoadOlder { room } => {
                 let Some(i) = self.by_id(&room) else { return };
                 let ask = self.has_history() && self.ready;

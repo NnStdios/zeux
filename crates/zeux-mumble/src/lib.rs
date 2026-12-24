@@ -489,6 +489,8 @@ struct World {
     me: Option<u32>,
     history: HashMap<u32, Vec<MessageInfo>>,
     unread: HashMap<u32, (bool, u32)>,
+    /// How many came in each of those since it was read.
+    fresh: HashMap<u32, u32>,
     /// Who you have a private chat with, by its number (`private_id`): its messages are in
     /// `history` like a channel's.
     people: BTreeMap<u32, String>,
@@ -1126,6 +1128,11 @@ async fn run(ctx: Ctx, start: Start, mut rx: mpsc::UnboundedReceiver<AccountComm
                     forward(&sessions, k, AccountCommand::Open { room: ch, read });
                 }
             }
+            AccountCommand::News { room, most } => {
+                if let Some((k, ch)) = split_id(&room) {
+                    forward(&sessions, k, AccountCommand::News { room: ch, most });
+                }
+            }
             // a private chat with someone on a server: "<server>\u{1f}<name>"
             AccountCommand::StartChat { target } => {
                 let to = target.split_once('\u{1f}').and_then(|(s, name)| Some((key_of(&acc, s)?, name.to_string())));
@@ -1610,8 +1617,8 @@ async fn session(
         let mut w = world.lock().unwrap();
         let (history, open, seq, muted) = (std::mem::take(&mut w.history), w.open, w.seq, std::mem::take(&mut w.muted));
         let (prefix, images, log) = (std::mem::take(&mut w.prefix), std::mem::take(&mut w.images), w.log.take());
-        let (unread, people) = (std::mem::take(&mut w.unread), std::mem::take(&mut w.people));
-        *w = World { history, open, seq, muted, prefix, images, log, unread, people, ..Default::default() };
+        let (unread, fresh, people) = (std::mem::take(&mut w.unread), std::mem::take(&mut w.fresh), std::mem::take(&mut w.people));
+        *w = World { history, open, seq, muted, prefix, images, log, unread, fresh, people, ..Default::default() };
     }
     let mut ping = tokio::time::interval(Duration::from_secs(15));
     ping.tick().await;
@@ -1891,11 +1898,14 @@ async fn session(
                                 x
                             })
                             .collect();
+                        let came = 1 + more.len() as u32;
                         w.push(ch, m);
                         for x in more {
                             w.push(ch, x);
                         }
                         if w.open != Some(ch) {
+                            let before = if w.unread.contains_key(&ch) { w.fresh.get(&ch).copied().unwrap_or(0) } else { 0 };
+                            w.fresh.insert(ch, before + came);
                             let e = w.unread.entry(ch).or_insert((false, 0));
                             e.0 = true;
                             if mention { e.1 += 1; }
@@ -2052,6 +2062,13 @@ async fn session(
                         }
                         send_members(ctx, key, &w);
                         send_timeline(ctx, key, &w, ch);
+                    }
+                    AccountCommand::News { room, most } => {
+                        let Ok(ch) = room.parse::<u32>() else { continue };
+                        let w = world.lock().unwrap();
+                        let new = w.fresh.get(&ch).copied().unwrap_or(1).min(most);
+                        let messages = zeux_core::news(w.history.get(&ch).map_or(&[], |h| h), new as usize, |_| false);
+                        ctx.send(Event::News { account: ctx.id.clone(), room: format!("{key}/{ch}"), messages });
                     }
                     AccountCommand::KeepChat { on, .. } => {
                         keep_chat(ctx, world, key, on);

@@ -52,6 +52,12 @@ struct Net {
     msgs_ts: HashMap<(String, String), u64>,
     /// The last message of each chat you had on screen, by its id: read.
     read_to: HashMap<(String, String), String>,
+    /// What's new in chats that aren't open, as their platforms say (`AccountCommand::News`),
+    /// with the time of the chat's latest message when it was asked; what was asked; and what
+    /// is to be.
+    news: HashMap<(String, String), (u64, Vec<Message>)>,
+    news_asked: HashMap<(String, String), u64>,
+    news_wanted: Vec<(String, String)>,
     members: HashMap<(String, String), Vec<Member>>,
     /// Who else `@` reaches in each room (`core::GroupMention`), from its members' event.
     groups: HashMap<(String, String), Vec<core::GroupMention>>,
@@ -137,12 +143,19 @@ impl Net {
         v
     }
 
-    /// Those of a chat's newest kept messages that are new to you, at most the inbox's lines:
-    /// not your own or what's before them, nor what you had on screen. `count` is how many the
-    /// platform says are unread (0: it doesn't say).
-    fn news(&self, key: &(String, String), ts_ms: u64, count: usize) -> Vec<Message> {
+    /// Those of a chat's newest messages that are new to you, at most the inbox's lines: not
+    /// your own or what's before them, nor what you had on screen. `count` is how many the
+    /// platform says are unread (0: it doesn't say). And whether there are later ones, which
+    /// aren't here yet.
+    fn news(&self, key: &(String, String), ts_ms: u64, count: usize) -> (Vec<Message>, bool) {
         let mut v = self.newest_kept(key, ts_ms, if count > 0 { count.min(INBOX_LINES) } else { INBOX_LINES });
         let read = self.read_to.get(key);
+        if v.is_empty() {
+            // the chat wasn't open: what its platform said
+            let Some((at, told)) = self.news.get(key) else { return (v, true) };
+            let after = told.iter().rposition(|m| read.is_some_and(|r| m.id == r.as_str())).map_or(0, |i| i + 1);
+            return (told[after..].to_vec(), *at < ts_ms);
+        }
         let seen = v.iter().rposition(|m| m.own || read.is_some_and(|r| m.id == r.as_str()));
         match seen {
             Some(i) if i + 1 < v.len() => drop(v.drain(..=i)),
@@ -152,7 +165,22 @@ impl Net {
             None if count == 0 && read.is_none() => drop(v.drain(..v.len().saturating_sub(1))),
             None => {}
         }
-        v
+        (v, false)
+    }
+
+    /// The platforms are to say what's new in the chats Home's inbox shows first, as they come
+    /// on it or get something more. `unread`: every chat in it, the time of its latest message
+    /// and whether that isn't here.
+    fn want_news(&mut self, mut unread: Vec<(u64, (String, String), bool)>) {
+        let there: HashSet<&(String, String)> = unread.iter().map(|u| &u.1).collect();
+        self.news.retain(|k, _| there.contains(k));
+        self.news_asked.retain(|k, _| there.contains(k));
+        unread.sort_by(|a, b| b.0.cmp(&a.0));
+        for (ts_ms, key, _) in unread.into_iter().take(NEWS_OF).filter(|u| u.2) {
+            if self.news_asked.insert(key.clone(), ts_ms) != Some(ts_ms) {
+                self.news_wanted.push(key);
+            }
+        }
     }
 
     /// The chat is on screen, up to its latest message: what's kept of it is read.
@@ -1483,6 +1511,9 @@ pub fn start(app: &mut App) {
             msgs: HashMap::new(),
             msgs_ts: HashMap::new(),
             read_to: HashMap::new(),
+            news: HashMap::new(),
+            news_asked: HashMap::new(),
+            news_wanted: vec![],
             members: HashMap::new(),
             groups: HashMap::new(),
             e2ee: HashMap::new(),
@@ -2120,6 +2151,8 @@ fn drop_account(ui: &AppWindow, id: &str) {
         n.msgs.retain(|k, _| k.0 != id);
         n.msgs_ts.retain(|k, _| k.0 != id);
         n.read_to.retain(|k, _| k.0 != id);
+        n.news.retain(|k, _| k.0 != id);
+        n.news_asked.retain(|k, _| k.0 != id);
         if n.dialog.as_deref() == Some(id) {
             n.dialog = None;
         }
@@ -2392,6 +2425,17 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 if with_net(|n| n.at_old).unwrap_or(false) && open_key(app).is_some_and(|k| k.0 == account && k.1 == room) {
                     back_to_latest(app, ui);
                 }
+            }
+            Event::News { account, room, messages } => {
+                rebuild_needed |= with_net(|n| {
+                    let msgs = light(&to_messages(&account, &messages, &mut n.pics));
+                    let key = (account, room);
+                    // (none: the chat has been read since)
+                    let Some(at) = n.news_asked.get(&key).copied() else { return false };
+                    n.news.insert(key, (at, msgs));
+                    true
+                })
+                .unwrap_or(false);
             }
             Event::Watched { account, messages, .. } => {
                 let mut rows = with_net(|n| to_messages(&account, &messages, &mut n.pics)).unwrap_or_default();
@@ -3072,13 +3116,17 @@ fn dm_preview(fresh: Option<&Message>, d: &core::DmInfo, kept: Option<&Message>)
 /// unless Settings says otherwise there).
 const INBOX_LINES: usize = 3;
 
+/// How many chats of the inbox show more than their last line without having been opened.
+const NEWS_OF: usize = 40;
+
 /// A chat's newest messages as Home's inbox shows them, the latest last (`who`: with their
-/// author's name, not in a DM); none kept: the preview, as its latest.
-fn inbox_lines(msgs: &[Message], who: bool, social: bool, preview: &str, event: &str) -> Vec<crate::NoticeLine> {
-    if msgs.is_empty() {
-        return vec![crate::NoticeLine { text: preview.into(), event: event.into(), social: social && !event.is_empty(), ..Default::default() }];
-    }
-    msgs.iter()
+/// author's name, not in a DM); none kept, or not the latest (`behind`): the preview, as its
+/// latest.
+fn inbox_lines(msgs: &[Message], behind: bool, who: bool, social: bool, preview: &str, event: &str) -> Vec<crate::NoticeLine> {
+    let last = (behind || msgs.is_empty()).then(|| crate::NoticeLine { text: preview.into(), event: event.into(), social: social && !event.is_empty(), ..Default::default() });
+    let room = INBOX_LINES - usize::from(last.is_some());
+    msgs[msgs.len().saturating_sub(room)..]
+        .iter()
         .map(|m| {
             let body = if !m.text.is_empty() {
                 one_line(&m.text)
@@ -3094,6 +3142,7 @@ fn inbox_lines(msgs: &[Message], who: bool, social: bool, preview: &str, event: 
                 event: m.id.clone(),
             }
         })
+        .chain(last)
         .collect()
 }
 
@@ -3587,6 +3636,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
     let mut dm_keys = Vec::new();
     // Home's inbox: every chat with something new that isn't muted, the latest first
     let mut inbox: Vec<(u64, InboxItem, Target)> = Vec::new();
+    let mut unread = Vec::new();
     let mut live: Vec<(LiveItem, Target)> = Vec::new();
     for (i, acc) in n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)) {
         p.accounts.push(ui_account(i, acc));
@@ -3605,8 +3655,10 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
             let sd = server_data(n, i, acc, si, old_server(&id));
             let server = p.workspaces[ws].servers.len();
             for (ci, ch) in si.channels.iter().enumerate().filter(|(_, ch)| (ch.unread || ch.mentions > 0) && !ch.muted) {
-                let newest = n.news(&(acc.id.clone(), ch.id.clone()), ch.ts_ms, ch.count as usize);
-                let last = newest.last().cloned();
+                let key = (acc.id.clone(), ch.id.clone());
+                let (newest, behind) = n.news(&key, ch.ts_ms, ch.count as usize);
+                unread.push((ch.ts_ms, key, behind));
+                let last = newest.last().filter(|_| !behind).cloned();
                 inbox.push((
                     ch.ts_ms,
                     InboxItem {
@@ -3631,7 +3683,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
                         account_color: c(ACCOUNT_COLORS[i % ACCOUNT_COLORS.len()]),
                         hidden: false,
                         event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| ch.last_event.clone()).into(),
-                        lines: model(inbox_lines(&newest, true, caps(acc.protocol).reactions, &match &last {
+                        lines: model(inbox_lines(&newest, behind, true, caps(acc.protocol).reactions, &match &last {
                             Some(m) => format!("{}: {}", m.author, one_line(&m.text)),
                             None if !ch.preview.trim().is_empty() => one_line(&ch.preview),
                             None => unread_text(ch.mentions),
@@ -3694,8 +3746,9 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
         });
         if (d.unread > 0 || d.mentions > 0) && !d.muted {
             let it = &p.dms.last().unwrap().item;
-            let newest = n.news(&key, d.ts_ms, (d.unread as usize).max(1));
-            let last = newest.last().cloned();
+            let (newest, behind) = n.news(&key, d.ts_ms, (d.unread as usize).max(1));
+            unread.push((d.ts_ms, key.clone(), behind));
+            let last = newest.last().filter(|_| !behind).cloned();
             let preview = if it.preview.is_empty() { unread_text(d.mentions) } else { it.preview.to_string() };
             inbox.push((
                 d.ts_ms,
@@ -3714,7 +3767,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
                     account_color: ac,
                     hidden: false,
                     event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| d.last_event.clone()).into(),
-                    lines: model(inbox_lines(&newest, false, caps(acc.protocol).reactions, &preview, &d.last_event)),
+                    lines: model(inbox_lines(&newest, behind, false, caps(acc.protocol).reactions, &preview, &d.last_event)),
                     social: caps(acc.protocol).reactions,
                 },
                 Target::Dm(p.dms.len() - 1),
@@ -3723,6 +3776,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
         dm_keys.push(key);
     }
     n.dm_keys = dm_keys;
+    n.want_news(unread);
     inbox.sort_by(|a, b| b.0.cmp(&a.0));
     p.inbox = inbox.into_iter().map(|(_, i, t)| (i, t)).collect();
     // the busiest first
@@ -3799,6 +3853,9 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
 
     open_order(app);
     let new = with_net(|n| build(n, if real { Some(&app.profiles[0]) } else { None }, &app.x.order)).expect("net");
+    for (account, room) in with_net(|n| std::mem::take(&mut n.news_wanted)).unwrap_or_default() {
+        account_cmd(&account, AccountCommand::News { room, most: INBOX_LINES as u32 });
+    }
     let start = new.start;
     if !real {
         app.profiles.insert(0, new);
@@ -5443,6 +5500,7 @@ fn restarted(app: &App, ui: &AppWindow, account: &str) {
         n.invites_busy.retain(|k| k.0 != account);
         n.joining.retain(|k| k.0 != account);
         n.talking.remove(account);
+        n.news_asked.retain(|k, _| k.0 != account);
         let mine = n.open.clone().filter(|o| o.0 == account);
         if mine.is_some() {
             n.older_asked = None;

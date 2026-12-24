@@ -192,6 +192,7 @@ enum Done {
     Person(Value),
     Crowd { server: String, result: Result<Value, Fail> },
     Last(Value),
+    News { channel: String, most: u32, result: Result<Value, Fail> },
     Pins { channel: String, result: Result<Value, Fail> },
     Found { channel: String, id: u32, query: search::Search, result: Result<Value, Fail>, more: String, over: bool, back_to: u64 },
     Unreads(Value),
@@ -232,6 +233,8 @@ struct Account {
     out: Vec<Value>,
     sends: Option<mpsc::UnboundedSender<ToSend>>,
     done: mpsc::UnboundedSender<Done>,
+    /// What's new in the chats that aren't open is asked for one chat at a time.
+    one_by_one: Arc<tokio::sync::Semaphore>,
     /// The search whose results are wanted.
     search: Arc<AtomicU32>,
     subscribed: HashMap<String, Instant>,
@@ -475,6 +478,16 @@ impl Account {
                     self.w.last_said(m);
                 }
             }
+            // (it didn't come: the chat's last line is shown)
+            Done::News { result: Err(_), .. } => {}
+            Done::News { channel, most, result: Ok(v) } => {
+                self.w.came_with(&v);
+                let mut msgs = messages(&v);
+                msgs.sort_by(|a, b| a.id.cmp(&b.id));
+                self.w.keep(&msgs);
+                let new = self.w.news_of(&channel, &msgs, most);
+                self.ctx.send(Event::News { account: id, room: channel, messages: new });
+            }
             Done::Pins { channel, result } => {
                 let v = result.unwrap_or_else(|e| {
                     self.ctx.notice(format!("Couldn't load the pinned messages: {}", e.text));
@@ -642,6 +655,17 @@ impl Account {
         use AccountCommand as C;
         match cmd {
             C::Open { room, read } => self.open(room, read),
+            C::News { room, most } => {
+                let channel = room;
+                if let Some(messages) = self.w.news(&channel, most) {
+                    return self.ctx.send(Event::News { account: self.ctx.id.clone(), room: channel, messages });
+                }
+                let turn = self.one_by_one.clone();
+                self.ask(|a| async move {
+                    let _turn = turn.acquire_owned().await;
+                    Done::News { result: a.get(&format!("/channels/{channel}/messages?include_users=true&limit=10&sort=Latest")).await, channel, most }
+                });
+            }
             C::Close => {
                 self.acknowledge_soon(true);
                 self.w.reading = false;
@@ -1050,7 +1074,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: Commands) {
     };
     let (done, mut finished) = mpsc::unbounded_channel();
     let w = World::new(ctx.id.clone(), saved);
-    let mut a = Account { ctx: ctx.clone(), w, status: Status::Connecting, shown: Instant::now(), api: None, out: Vec::new(), sends: None, done, search: Arc::default(), subscribed: HashMap::new() };
+    let mut a = Account { ctx: ctx.clone(), w, status: Status::Connecting, shown: Instant::now(), api: None, out: Vec::new(), sends: None, done, one_by_one: Arc::new(tokio::sync::Semaphore::new(1)), search: Arc::default(), subscribed: HashMap::new() };
     let mut wait = Duration::from_secs(2);
     // why it isn't trying: turned off, or the session is over
     let mut stopped = a.w.saved.off.then(|| "turned off".to_string());

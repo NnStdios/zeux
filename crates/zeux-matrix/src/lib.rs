@@ -436,6 +436,8 @@ struct Account {
     /// Rooms with messages a notification shows (`AccountCommand::Watch`): their timeline,
     /// which messages, and the task that tells what they are as they change.
     watched: HashMap<String, Watching>,
+    /// What's new in rooms that aren't open is looked up for a few at a time.
+    newsing: Arc<tokio::sync::Semaphore>,
     /// The search going on (one at a time).
     search: Option<tokio::task::JoinHandle<()>>,
     /// The encrypted rooms' search index, while it's on.
@@ -465,7 +467,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), search: None, index: index::Shared::default() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -1040,6 +1042,16 @@ impl Account {
                 };
                 let (ev, id, me) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone());
                 tokio::spawn(pinned(r, room, ev, id, me));
+            }
+            AccountCommand::News { room, most } => {
+                let Some(r) = OwnedRoomId::try_from(split_thread(&room).0).ok().and_then(|id| self.client.get_room(&id)) else { return };
+                let (ev, account, me, turns) = (self.ctx.events.clone(), self.ctx.id.clone(), self.me.clone(), self.newsing.clone());
+                tokio::spawn(async move {
+                    let _turn = turns.acquire_owned().await;
+                    if let Some(messages) = news(&r, &me, most as usize).await {
+                        ev.send(Event::News { account, room, messages });
+                    }
+                });
             }
             AccountCommand::Watch { room, events } => {
                 if events.is_empty() {
@@ -2756,6 +2768,33 @@ async fn pinned(r: Room, room: String, ev: Events, account: String, me: OwnedUse
         }
     }
     send(&items, false);
+}
+
+/// What's new to you in a room that isn't open (`AccountCommand::News`): from what is kept of
+/// it, older ones asked for only while that doesn't reach what you've read. Sends no receipt.
+async fn news(r: &Room, me: &OwnedUserId, most: usize) -> Option<Vec<MessageInfo>> {
+    let t = build_timeline(r, None).await.ok()?;
+    let marker = read_to(r, None).await.map(|e| e.to_string());
+    let (mut asked, mut end) = (0, false);
+    loop {
+        let items = t.items().await;
+        let who = Me { id: me, name: "", own: items.iter().filter_map(|i| i.as_event()).filter(|e| e.is_own()).filter_map(|e| e.event_id()).collect() };
+        let msgs: Vec<MessageInfo> = items.iter().filter_map(|i| i.as_event()).filter_map(|e| message(e, &who)).collect();
+        // (the receipt can be on something that isn't shown: this is the message it reaches)
+        let receipt = t.latest_user_read_receipt_timeline_event_id(me).await.map(|e| e.to_string());
+        let read = |m: &MessageInfo| Some(&m.id) == marker.as_ref() || Some(&m.id) == receipt.as_ref();
+        let new = zeux_core::news(&msgs, most, read);
+        if new.len() >= most || msgs.iter().any(|m| m.own || read(m)) {
+            return Some(new);
+        }
+        if end {
+            // where you were isn't known: as many as the room counts
+            let count = (r.num_unread_messages() as usize).max(1);
+            return Some(zeux_core::news(&msgs, most.min(count), read));
+        }
+        asked += 1;
+        end = t.paginate_backwards(20).await.unwrap_or(true) || asked == 2;
+    }
 }
 
 /// A notification's messages (`AccountCommand::Watch`): what they are, with their reactions,

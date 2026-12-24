@@ -771,6 +771,8 @@ pub enum Event {
     /// A room's pinned messages, the latest first (`AccountCommand::Pins`); sent again as more
     /// of them load (`loading`: some are still on the way).
     Pins { account: String, room: String, messages: Vec<MessageInfo>, loading: bool },
+    /// The answer to `AccountCommand::News`, the oldest first.
+    News { account: String, room: String, messages: Vec<MessageInfo> },
     /// The first message of a room from a time on (`AccountCommand::AtDate`).
     Dated { account: String, room: String, event: String },
     /// Everyone the account has blocked.
@@ -1078,6 +1080,10 @@ pub enum AccountCommand {
     OpenAt { room: String, event: String },
     /// Matrix: which message the room has first at or after this time (`Event::Dated`).
     AtDate { room: String, ts_ms: u64 },
+    /// What's new to you in a chat that isn't open (`Event::News`), for Home's inbox: its latest
+    /// messages after what you've read, none of them yours, at most `most`. Nothing is read by
+    /// it. Not answered: the chat's `preview` is shown.
+    News { room: String, most: u32 },
     /// The room shown that way: a few newer messages.
     LoadNewer { room: String },
     /// Search a room's whole history (`Event::Found` with this `id`; it replaces the
@@ -1191,6 +1197,14 @@ pub enum PlatformChange {
     Off,
     /// Its program ends and starts again, also one that couldn't be started before.
     Restart,
+}
+
+/// The end of a chat that is new to you (`AccountCommand::News`), of its messages with the
+/// oldest first: at most `most`, none of yours or before one, nor what's `read` or before that.
+pub fn news(msgs: &[MessageInfo], most: usize, read: impl Fn(&MessageInfo) -> bool) -> Vec<MessageInfo> {
+    let mut v: Vec<MessageInfo> = msgs.iter().rev().filter(|m| m.kind != MsgKind::System).take_while(|m| !m.own && !read(m)).take(most).cloned().collect();
+    v.reverse();
+    v
 }
 
 // ------------------------------------------------------------------ bus
@@ -1759,6 +1773,19 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn news_is_what_others_said_since() {
+        let m = |id: &str, own: bool, kind: MsgKind| MessageInfo { id: id.into(), own, kind, ..Default::default() };
+        let t = |id: &str| m(id, false, MsgKind::Text);
+        let ids = |v: Vec<MessageInfo>| v.into_iter().map(|m| m.id).collect::<String>();
+        let all = [t("a"), t("b"), m("s", false, MsgKind::System), t("c"), t("d"), t("e")];
+        assert_eq!(ids(news(&all, 3, |_| false)), "cde");
+        assert_eq!(ids(news(&all, 9, |m| m.id == "b")), "cde");
+        assert_eq!(ids(news(&all, 9, |m| m.id == "e")), "");
+        assert_eq!(ids(news(&[t("a"), m("b", true, MsgKind::Text), t("c")], 3, |_| false)), "c");
+        assert_eq!(ids(news(&[t("a"), m("b", true, MsgKind::Text)], 3, |_| false)), "");
+    }
 
     #[test]
     fn mentions_found_as_written() {
