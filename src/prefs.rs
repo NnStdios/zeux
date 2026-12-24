@@ -214,6 +214,8 @@ pub struct Prefs {
     pub presence: String,
     pub status_msg: String,
     pub private_receipts: bool,
+    /// shown as away after ten minutes with nobody here (src/away.rs)
+    pub auto_away: bool,
     pub send_typing: bool,
     /// Encrypted chats are kept in a search index on this computer (zeux_core::Indexing).
     pub search_index: bool,
@@ -341,6 +343,7 @@ impl Default for Prefs {
             tell_order: false,
             presence: "online".into(),
             status_msg: String::new(),
+            auto_away: false,
             private_receipts: false,
             send_typing: true,
             search_index: false,
@@ -519,6 +522,7 @@ impl Prefs {
                 put("presence", self.presence.clone());
                 put("status_msg", self.status_msg.clone());
                 put("private_receipts", self.private_receipts.to_string());
+            put("auto_away", self.auto_away.to_string());
                 put("send_typing", self.send_typing.to_string());
                 put("search_index", self.search_index.to_string());
                 put("discord_writing", self.discord_writing.to_string());
@@ -817,6 +821,7 @@ impl Prefs {
                 "presence" if matches!(v.as_str(), "online" | "idle" | "dnd" | "invisible") => self.presence = v.clone(),
                 "status_msg" => self.status_msg = v.clone(),
                 "private_receipts" => self.private_receipts = b,
+                "auto_away" => self.auto_away = b,
                 "send_typing" => self.send_typing = b,
                 "search_index" => self.search_index = b,
                 "type_in" => self.type_in = v.parse().unwrap_or(0),

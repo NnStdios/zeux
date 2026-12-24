@@ -2117,6 +2117,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.presence = s.get_presence_state().to_string();
     p.status_msg = s.get_status_msg().to_string();
     p.private_receipts = s.get_private_receipts();
+    p.auto_away = s.get_auto_away();
     p.send_typing = s.get_send_typing();
     p.search_index = s.get_search_index();
     p.discord_writing = s.get_discord_writing();
@@ -2276,15 +2277,20 @@ fn index_delete(ui: &AppWindow) {
 
 /// A privacy setting changed: every account follows it, and it's saved.
 pub fn privacy_changed(ui: &AppWindow) {
+    presence_changed(ui);
+    zeux_discord::set_writing(st(ui).get_discord_writing());
+    save_soon(ui);
+}
+
+/// The accounts are told how you are.
+pub fn presence_changed(ui: &AppWindow) {
     let s = st(ui);
     zeux_core::set_presence(zeux_core::Presence {
-        state: s.get_presence_state().to_string(),
+        state: crate::away::shown(&s.get_presence_state()),
         status: s.get_status_msg().to_string(),
         private_receipts: s.get_private_receipts(),
         typing: s.get_send_typing(),
     });
-    zeux_discord::set_writing(s.get_discord_writing());
-    save_soon(ui);
 }
 
 pub fn save_soon(ui: &AppWindow) {
@@ -2344,6 +2350,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_presence_state(p.presence.clone().into());
         s.set_status_msg(p.status_msg.clone().into());
         s.set_private_receipts(p.private_receipts);
+        s.set_auto_away(p.auto_away);
         s.set_send_typing(p.send_typing);
         zeux_core::set_presence(presence_of(p));
         s.set_search_index(p.search_index);

@@ -2,6 +2,7 @@
 //! The real accounts come from the backend (src/backend.rs). The made-up profiles, chats and
 //! people of the UI prototype (src/mock.rs) are only in builds with `--features demo`.
 
+mod away;
 mod backdrop;
 mod backend;
 mod browser;
@@ -1458,7 +1459,10 @@ pub fn run(launch: Launch) {
     });
     // timed mutes and reminders (src/later.rs)
     let later_timer = Timer::default();
-    later_timer.start(TimerMode::Repeated, Duration::from_secs(10), || later::tick(&self::ui()));
+    later_timer.start(TimerMode::Repeated, Duration::from_secs(10), || {
+        later::tick(&self::ui());
+        away::tick(&self::ui());
+    });
     let stats_timer = Timer::default();
     stats_timer.start(TimerMode::Repeated, Duration::from_millis(700), || {
         with_app(|app, ui| {
@@ -1556,6 +1560,7 @@ pub fn run(launch: Launch) {
             // where the pointer is, for the island a left press selects (AppState.island-press)
             if let WindowEvent::CursorMoved { position, .. } = ev {
                 pointer.set((position.x as f32, position.y as f32));
+                away::seen();
             }
             if let WindowEvent::MouseInput {
                 state: slint::winit_030::winit::event::ElementState::Pressed,
@@ -1578,6 +1583,9 @@ pub fn run(launch: Launch) {
             } = ev
             {
                 left_release_after(weak.clone(), pointer.get().1);
+            }
+            if matches!(ev, WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }) {
+                away::seen();
             }
             if matches!(ev, WindowEvent::Focused(true))
                 || matches!(ev, WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed())

@@ -777,6 +777,18 @@ component AccountsPage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
+                title: "Away by itself";
+                desc: "Nobody at the computer for ten minutes shows you as away, until you're back (Matrix, where the server shares it).";
+                off-default: AppState.auto-away;
+                reset => { AppState.auto-away = false; AppState.caret-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.auto-away;
+                    toggled(on) => { AppState.auto-away = on; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Private read receipts";
                 desc: "Others don't see how far you've read; your own sessions still do (Matrix's private receipts).";
                 off-default: AppState.private-receipts;
