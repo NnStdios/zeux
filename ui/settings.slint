@@ -2113,6 +2113,19 @@ component AppearancePage inherits VerticalLayout {
                 }
                 Divider { }
                 SettingRow {
+                    title: "Moving pictures";
+                    desc: AppState.moving == "always" ? "GIFs, moving profile pictures and custom emoji play while Zeux is in front." : AppState.moving == "hover" ? "A GIF plays while the pointer is on it; profile pictures and emoji hold still." : "Everything holds still. A picture opened on its own still plays.";
+                    off-default: AppState.moving != "always";
+                    reset => { AppState.moving = "always"; AppState.caret-changed(); }
+                    Options {
+                        options: ["always", "hover", "never"];
+                        labels: ["Always", "Under the pointer", "Never"];
+                        value: AppState.moving;
+                        picked(v) => { AppState.moving = v; AppState.caret-changed(); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Remember open rooms";
                     desc: AppState.keep-rooms ? "A server opens at the room you left there, after a restart too." : "A server opens at the room you left there until Zeux closes; after a restart, at its own page.";
                     off-default: AppState.keep-rooms;

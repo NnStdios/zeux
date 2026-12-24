@@ -270,6 +270,8 @@ pub struct Prefs {
     pub player_float: bool,
     /// Who has read up to a message, under it.
     pub show_seen: bool,
+    /// when moving pictures play: "always", "hover" (under the pointer), "never"
+    pub moving: String,
     /// times as 2:05 PM, not 14:05
     pub clock_12: bool,
     /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
@@ -374,6 +376,7 @@ impl Default for Prefs {
             player_in_chat: true,
             player_float: false,
             clock_12: false,
+            moving: "always".into(),
             show_seen: true,
             scroll_speed: 1.0,
             scroll_ms: 400,
@@ -551,6 +554,7 @@ impl Prefs {
             put("player_in_chat", self.player_in_chat.to_string());
             put("player_float", self.player_float.to_string());
             put("show_seen", self.show_seen.to_string());
+            put("moving", self.moving.clone());
             put("clock_12", self.clock_12.to_string());
             put("wheel_speed", self.scroll_speed.to_string());
             put("scroll_ms", self.scroll_ms.to_string());
@@ -861,6 +865,7 @@ impl Prefs {
                 "player_in_chat" => self.player_in_chat = b,
                 "player_float" => self.player_float = b,
                 "show_seen" => self.show_seen = b,
+                "moving" => self.moving = v.clone(),
                 "clock_12" => self.clock_12 = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,

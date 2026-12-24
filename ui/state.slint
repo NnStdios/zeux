@@ -1691,6 +1691,8 @@ export global AppState {
     in-out property <bool> player-float-on: false;
     // small pictures of who has read up to a message, under it
     in-out property <bool> show-seen: true;
+    // when moving pictures play: "always", "hover" (under the pointer), "never"
+    in-out property <string> moving: "always";
     callback clock-changed();
     // times as 2:05 PM, not 14:05
     in-out property <bool> clock-12: false;
