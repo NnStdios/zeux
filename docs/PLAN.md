@@ -597,6 +597,16 @@ Seen in the running app with a made-up homeserver, not with real accounts.
 - ~~**A room that moved closed**~~: done, an open room that's put in a space, taken out or turns into a DM stays open, in its new place.
 - ~~**A space you made couldn't be deleted**~~: done, at the end of its settings (a room's too): everyone is taken out, then you leave, as Matrix has no other way. Not offered where someone else is as high as you.
 
+### Round 32 (nn, Dec 25)
+Seen in the running app with a made-up homeserver, not with real accounts.
+- ~~**A reply showed every line of what it answers**~~: done, its first line (`first_line` in `src/backend.rs`), a thread's latest answer too.
+- ~~**Mentions went out as text on Matrix**~~: done (`crates/zeux-matrix/src/pill.rs`): a link to the person as Element sends it, beside `m.mentions`. A name two people share named nobody: of two the other is meant, not you, and the list after an `@` has them by address. Names in messages are links to the person's menu, on Discord, Stoat and Fluxer too (`MessageInfo.mentions`; IRC and Mumble have no ids for it).
+- ~~**Only the first link had a preview**~~: done, a card under each link's line (`preview_links`, `place_cards`), under the message when there's one link.
+- ~~**"Click to show only" with other platforms picked**~~: done, "Click to show Matrix too".
+- ~~**PgUp / PgDn scrolled the chat under a text being written**~~: done, only while the box is empty; else they move in the text.
+- ~~**A chat's line was empty after a picture**~~: done, it says Picture, GIF, Video, Sticker, Voice message or the file's name.
+- ~~**A space's menu only on its icon**~~: done, also with a right click on the empty part of its room list.
+
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
 - ~~**Turning an account off in Settings doesn't stick**~~: done in round 11, tried with a Mumble account (off, reopened Settings, restarted: still off; on again connects), not with Matrix. The switch now moves at once (`account_power` sets `off` and rebuilds; the account confirms or puts it back). Matrix probably went unheard: after a failed sync the account slept inside its loop for up to a minute, so the switch and every other command waited; that wait is now a timer beside the other branches. A Matrix account whose saved session can't be opened can now be switched off (kept) and on (tries again). A Mumble account with no servers can't be off, and says so. It was: switching a matrix.org account off showed the toast but the switch flipped back on, also after reopening Settings. To try: a matrix.org account off, restart, still off.
