@@ -2039,8 +2039,16 @@ export component SearchField inherits Rectangle {
     out property <bool> focused: input.has-focus;
     // the island it's in (AppState.pane): selected while it has the keyboard, however it got it
     in property <string> island;
+    // vim's keys in it while vim mode is on (Settings' search): Esc to normal mode, a second
+    // Esc as without vim
+    in property <bool> vim: false;
+    property <string> vim-mode: "insert";
     // counted, so a press that lands in a search field leaves it there (AppState.island-press)
     changed focused => {
+        if (self.focused && root.vim) {
+            AppState.vim-field-reset();
+            root.vim-mode = "insert";
+        }
         if (self.focused) {
             AppState.field-tick += 1;
             if (self.island != "") {
@@ -2092,6 +2100,19 @@ export component SearchField inherits Rectangle {
                     caret.wake();
                 }
                 key-pressed(e) => {
+                    if (root.vim && AppState.vim-enabled && e.text != Key.Return) {
+                        let r = AppState.vim-key-field(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                        root.vim-mode = r.mode;
+                        if (r.handled) {
+                            if (r.text != self.text) {
+                                self.text = r.text;
+                                root.edited(self.text);
+                            }
+                            self.set-selection-offsets(r.anchor, r.cursor);
+                            caret.wake();
+                            return accept;
+                        }
+                    }
                     if (e.text == Key.Escape) {
                         root.escape();
                         return accept;
@@ -2117,7 +2138,10 @@ export component SearchField inherits Rectangle {
                 line-height: input.font-metrics.ascent - input.font-metrics.descent;
                 char-width: input.font-size * 0.58;
                 focused: input.has-focus;
-                shown: !input.has-selection;
+                shown: !input.has-selection || root.vim-mode == "visual";
+                mode: root.vim && AppState.vim-enabled ? root.vim-mode : "insert";
+                glyph: AppState.char-at(input.text, input.cursor-position-byte-offset);
+                glyph-size: input.font-size;
             }
             if root.text == "": Text {
                 x: 0;

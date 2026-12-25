@@ -1275,6 +1275,10 @@ export global AppState {
     callback vim-key(string, string, int, int, bool, bool, bool) -> VimResult;
     // the same for the cursor test box in Settings (its own vim, nothing is sent or run)
     callback vim-key-test(string, string, int, int, bool, bool, bool) -> VimResult;
+    // the same for Settings' one-line fields (its search, a code to import), and back to insert
+    // mode when one gets the keyboard
+    callback vim-key-field(string, string, int, int, bool, bool, bool) -> VimResult;
+    callback vim-field-reset();
     // step n of the cursor demo, with vim on or off
     pure callback cursor-demo(int, bool) -> DemoStep;
     // text with s put in at byte offset at

@@ -3055,6 +3055,8 @@ component KeybindsPage inherits VerticalLayout {
 
 // ---------------- Cursor ----------------
 component CursorPage inherits VerticalLayout {
+    // vim's mode in the code field
+    property <string> code-mode: "insert";
     spacing: 18px;
     property <string> import-result;
     PageTitle {
@@ -3709,6 +3711,28 @@ component CursorPage inherits VerticalLayout {
                             vertical-alignment: center;
                             single-line: true;
                             accepted => { root.import-result = AppState.import-cursor(self.text); }
+                        key-pressed(e) => {
+                            if (!AppState.vim-enabled || e.text == Key.Return) {
+                                return reject;
+                            }
+                            let r = AppState.vim-key-field(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                            root.code-mode = r.mode;
+                            if (!r.handled) {
+                                return reject;
+                            }
+                            if (r.text != self.text) {
+                                self.text = r.text;
+                            }
+                            self.set-selection-offsets(r.anchor, r.cursor);
+                            return accept;
+                        }
+                        changed has-focus => {
+                            if (self.has-focus) {
+                                AppState.vim-field-reset();
+                                root.code-mode = "insert";
+                            }
+                        }
+                        text-cursor-width: AppState.vim-enabled && root.code-mode != "insert" ? self.font-size * 0.6 : 2px;
                         }
                         if code.text == "" && !code.has-focus: Text {
                             x: 10px;
@@ -3761,6 +3785,8 @@ component CursorPage inherits VerticalLayout {
 
 // ---------------- Share & sync ----------------
 component SharePage inherits VerticalLayout {
+    // vim's mode in the code field
+    property <string> code-mode: "insert";
     spacing: 18px;
     property <string> result;
     PageTitle {
@@ -3867,6 +3893,28 @@ component SharePage inherits VerticalLayout {
                     color: Theme.text;
                     font-family: Theme.mono-family;
                     font-size: Theme.fs-xs;
+                    key-pressed(e) => {
+                        if (!AppState.vim-enabled || e.text == Key.Return) {
+                            return reject;
+                        }
+                        let r = AppState.vim-key-field(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
+                        root.code-mode = r.mode;
+                        if (!r.handled) {
+                            return reject;
+                        }
+                        if (r.text != self.text) {
+                            self.text = r.text;
+                        }
+                        self.set-selection-offsets(r.anchor, r.cursor);
+                        return accept;
+                    }
+                    changed has-focus => {
+                        if (self.has-focus) {
+                            AppState.vim-field-reset();
+                            root.code-mode = "insert";
+                        }
+                    }
+                    text-cursor-width: AppState.vim-enabled && root.code-mode != "insert" ? self.font-size * 0.6 : 2px;
                 }
                 if code.text == "" && !code.has-focus: Text {
                     x: 10px;
@@ -4462,6 +4510,7 @@ export component SettingsView inherits Glass {
                     }
                     SearchField {
                         placeholder: "Search settings";
+                        vim: true;
                         text <=> AppState.settings-query;
                         edited(t) => { AppState.settings-search(t); }
                         accepted => { AppState.settings-go(0); }

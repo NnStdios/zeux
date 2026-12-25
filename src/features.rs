@@ -2637,6 +2637,33 @@ fn save_cmd_history(h: &[(char, String)]) {
     let _ = std::fs::write(p, text);
 }
 
+/// A key for a field's own vim engine (the cursor test box, Settings' one-line fields): only the
+/// clipboard reaches outside it.
+#[allow(clippy::too_many_arguments)]
+fn plain_vim(e: &RefCell<vim::Vim>, text: &str, key: &str, cursor: i32, anchor: i32, ctrl: bool, shift: bool, alt: bool) -> VimResult {
+let o = e.borrow_mut().key(text, key, cursor.max(0) as usize, anchor.max(0) as usize, ctrl, shift, alt);
+    for e in &o.effects {
+        if let vim::Effect::Copy(t) = e {
+            let _ = clipboard(|c| c.set_text(t.clone()));
+        }
+    }
+    VimResult {
+        handled: o.handled,
+        text: o.text.into(),
+        anchor: o.anchor as i32,
+        cursor: o.cursor as i32,
+        mode: o.mode.name().into(),
+        action: "".into(),
+        pending: o.pending.into(),
+        cmdline_pre: o.cmdline.chars().take(o.cmdline_cursor).collect::<String>().into(),
+        cmdline: o.cmdline.into(),
+        message: o.message.into(),
+        recording: o.recording.map(|c| c.to_string()).unwrap_or_default().into(),
+        wait: false,
+        marks: vim_marks(&o.marks),
+    }
+}
+
 pub fn wire(win: &AppWindow) {
     let s = st(win);
 
@@ -2852,28 +2879,23 @@ pub fn wire(win: &AppWindow) {
     // reach outside it, the clipboard
     let test = Rc::new(RefCell::new(v.borrow().twin()));
     test.borrow_mut().clipboard = Some(Box::new(|| clipboard(|c| c.get_text()).ok()));
-    s.on_vim_key_test(move |text, key, cursor, anchor, ctrl, shift, alt| {
-        let o = test.borrow_mut().key(&text, &key, cursor.max(0) as usize, anchor.max(0) as usize, ctrl, shift, alt);
-        for e in &o.effects {
-            if let vim::Effect::Copy(t) = e {
-                let _ = clipboard(|c| c.set_text(t.clone()));
-            }
+    s.on_vim_key_test(move |text, key, cursor, anchor, ctrl, shift, alt| plain_vim(&test, &text, &key, cursor, anchor, ctrl, shift, alt));
+    // Settings' one-line fields (its search, a code to import): an engine of their own, back in
+    // insert mode whenever one of them gets the keyboard. A line break (o, O) is left out.
+    let field = Rc::new(RefCell::new(v.borrow().twin()));
+    field.borrow_mut().clipboard = Some(Box::new(|| clipboard(|c| c.get_text()).ok()));
+    {
+        let field = field.clone();
+        s.on_vim_field_reset(move || field.borrow_mut().reset());
+    }
+    s.on_vim_key_field(move |text, key, cursor, anchor, ctrl, shift, alt| {
+        let mut r = plain_vim(&field, &text, &key, cursor, anchor, ctrl, shift, alt);
+        if r.text.contains('\n') {
+            r.text = text;
+            r.cursor = cursor;
+            r.anchor = anchor;
         }
-        VimResult {
-            handled: o.handled,
-            text: o.text.into(),
-            anchor: o.anchor as i32,
-            cursor: o.cursor as i32,
-            mode: o.mode.name().into(),
-            action: "".into(),
-            pending: o.pending.into(),
-            cmdline_pre: o.cmdline.chars().take(o.cmdline_cursor).collect::<String>().into(),
-            cmdline: o.cmdline.into(),
-            message: o.message.into(),
-            recording: o.recording.map(|c| c.to_string()).unwrap_or_default().into(),
-            wait: false,
-            marks: vim_marks(&o.marks),
-        }
+        r
     });
     // with the opacity as two more digits when it isn't solid
     s.on_color_hex(|c| match c.alpha() {
