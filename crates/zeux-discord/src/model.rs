@@ -794,6 +794,7 @@ impl State {
                     connecting: false,
                     bridged: false,
                     kept: false,
+                    takes_rooms: false,
                 }
             })
             .collect()

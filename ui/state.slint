@@ -893,6 +893,10 @@ export global AppState {
     // Mumble: the open server isn't connected ("" while it is): what to show in its place
     in-out property <string> server-offline;
     in-out property <bool> server-connecting;
+    // the open space takes rooms of yours: a new one, or ones you're in already
+    in-out property <bool> server-takes-rooms;
+    callback space-new-room();
+    callback space-add-rooms();
     // connect | disconnect | remove (the open server)
     callback server-link(string);
     in-out property <string> channel-name;
@@ -1527,6 +1531,8 @@ export global AppState {
     // shows; forward-picked counts all picked), with an optional message
     in-out property <bool> show-forward;
     in-out property <Message> forward-msg;
+    // the same dialog, picking rooms to put in this space ("": it forwards)
+    in-out property <string> forward-space;
     in-out property <[ForwardTarget]> forward-targets;
     in-out property <int> forward-picked;
     in-out property <int> forward-index;

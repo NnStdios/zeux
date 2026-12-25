@@ -1,5 +1,5 @@
 //! Forward a message to other chats of the same account: the dialog's list (with its search),
-//! what is picked, and the sending.
+//! what is picked, and the sending. The same dialog picks the rooms to put in a space.
 
 use super::*;
 
@@ -17,6 +17,8 @@ struct Pick {
 struct Fwd {
     mi: usize,
     id: SharedString,
+    /// Not a message: rooms (`all`, their ids) for this space (its account and id).
+    into: Option<(String, String, Vec<String>)>,
     all: Vec<Pick>,
     shown: Vec<usize>,
 }
@@ -86,9 +88,36 @@ pub(crate) fn open(app: &mut App, ui: &AppWindow, mi: usize) {
     }
     // DMs first (the latest on top, as the sidebar has them), then the rooms
     all.sort_by_key(|p| !matches!(p.target, Target::Dm(_)));
-    FWD.with(|f| *f.borrow_mut() = Some(Fwd { mi, id: m.id.clone(), all, shown: vec![] }));
+    FWD.with(|f| *f.borrow_mut() = Some(Fwd { mi, id: m.id.clone(), into: None, all, shown: vec![] }));
     let s = st(ui);
+    s.set_forward_space("".into());
     s.set_forward_msg(m);
+    s.set_forward_picked(0);
+    search(ui, "");
+    s.set_show_forward(true);
+}
+
+/// "Add rooms…" of a space: the dialog, with your rooms that aren't in it.
+pub(crate) fn open_rooms(app: &mut App, ui: &AppWindow, ws: usize, server: usize) {
+    let s = st(ui);
+    let Some(r) = backend::rooms_for(app, ws, server) else {
+        return features::toast(ui, "The demo's rooms only look changed");
+    };
+    let servers = &app.prof().workspaces[ws].servers;
+    let mut rows: Vec<(String, Pick)> = r
+        .rooms
+        .into_iter()
+        .map(|(id, ws, si, ci)| {
+            let sd = &servers[si];
+            let ch = &sd.channels[ci];
+            let item = ForwardTarget { name: ch.name.clone().into(), context: sd.server.name.clone(), kind: ch.kind.into(), protocol: sd.server.protocol.clone(), initials: sd.server.initials.clone(), color: sd.server.color, ..Default::default() };
+            (id, Pick { target: Target::Channel { ws, server: si, channel: ci }, item, hay: format!("{} {}", ch.name, sd.server.name).to_lowercase(), picked: false })
+        })
+        .collect();
+    rows.sort_by_key(|(_, p)| p.item.name.to_lowercase());
+    s.set_forward_space(servers[server].server.name.clone());
+    let (ids, all) = rows.into_iter().unzip();
+    FWD.with(|f| *f.borrow_mut() = Some(Fwd { mi: 0, id: SharedString::new(), into: Some((r.account, r.space, ids)), all, shown: vec![] }));
     s.set_forward_picked(0);
     search(ui, "");
     s.set_show_forward(true);
@@ -141,6 +170,9 @@ pub(crate) fn send(app: &mut App, ui: &AppWindow, note: &str) {
     let Some(f) = FWD.with(|f| f.borrow_mut().take()) else { return };
     let s = st(ui);
     s.set_show_forward(false);
+    if let Some((account, space, ids)) = f.into {
+        return backend::add_rooms(&account, &space, ids.into_iter().zip(&f.all).filter(|(_, p)| p.picked).map(|x| x.0).collect());
+    }
     // the chat may have changed under the dialog: the message is found by its id
     let mi = if app.messages.row_data(f.mi).is_some_and(|m| m.id == f.id) {
         f.mi

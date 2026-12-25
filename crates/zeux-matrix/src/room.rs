@@ -14,7 +14,8 @@ use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::OwnedServerName;
 use matrix_sdk::ruma::api::client::room::Visibility;
 use matrix_sdk::ruma::{Int, OwnedRoomAliasId, OwnedRoomId, OwnedUserId, UserId};
-use matrix_sdk::{Client, Room, RoomMemberships};
+use matrix_sdk::{Client, Room, RoomMemberships, RoomState};
+use std::collections::HashSet;
 use std::time::Duration;
 use zeux_core::*;
 
@@ -277,9 +278,70 @@ pub async fn change(room: &Room, change: RoomChange) -> Result<Option<RoomPerson
         }
         // (not the room's own: the account sees to it)
         RoomChange::Indexed(_) => {}
+        RoomChange::AddRoom(id) => add_room(room, &id).await?,
+        RoomChange::DropRoom(id) => drop_room(room, &id).await?,
         RoomChange::Leave => room.leave().await.map_err(err)?,
     }
     Ok(None)
+}
+
+/// You may put rooms in this space, and take them out.
+pub async fn takes_rooms(space: &Room) -> bool {
+    space.power_levels_or_default().await.user_can_send_state(space.own_user_id(), StateEventType::SpaceChild)
+}
+
+/// A room of yours goes in a space.
+async fn add_room(space: &Room, room: &str) -> Result<(), String> {
+    let id = OwnedRoomId::try_from(room).map_err(|e| e.to_string())?;
+    if !takes_rooms(space).await {
+        return Err("you may not add rooms to that space".into());
+    }
+    // (the servers others can join it through)
+    let mut via = match space.client().get_room(&id) {
+        Some(r) => r.route().await.unwrap_or_default(),
+        None => vec![],
+    };
+    if via.is_empty() {
+        via.push(space.own_user_id().server_name().to_owned());
+    }
+    space.send_state_event_for_key(&id, SpaceChildEventContent::new(via)).await.map(drop).map_err(|e| short_err(&e.to_string()))
+}
+
+/// A room goes out of a space, and of the spaces in it. The room itself stays.
+async fn drop_room(space: &Room, room: &str) -> Result<(), String> {
+    let id = OwnedRoomId::try_from(room).map_err(|e| e.to_string())?;
+    let client = space.client();
+    let err = |e: matrix_sdk::Error| short_err(&e.to_string());
+    let (mut todo, mut seen, mut holds) = (vec![space.clone()], HashSet::new(), vec![]);
+    while let Some(s) = todo.pop() {
+        if !seen.insert(s.room_id().to_owned()) {
+            continue;
+        }
+        let (rooms, _) = crate::space_children(&s).await;
+        todo.extend(rooms.iter().filter_map(|r| client.get_room(&r.0)).filter(|r| r.is_space() && r.state() == RoomState::Joined));
+        if rooms.iter().any(|r| r.0 == id) {
+            holds.push(s);
+        }
+    }
+    for s in &holds {
+        if !takes_rooms(s).await {
+            return Err("you may not take rooms out of that space".into());
+        }
+    }
+    let none = || serde_json::json!({});
+    // the room's own word that it's in there goes first: a room that only says so is shown nowhere
+    if let Some(r) = client.get_room(&id) {
+        let may = r.power_levels_or_default().await.user_can_send_state(r.own_user_id(), StateEventType::SpaceParent);
+        for (parent, _) in crate::space_parents(&r).await {
+            if may && seen.contains(&parent) {
+                r.send_state_event_raw("m.space.parent", parent.as_str(), none()).await.map_err(err)?;
+            }
+        }
+    }
+    for s in holds {
+        s.send_state_event_raw("m.space.child", id.as_str(), none()).await.map_err(err)?;
+    }
+    Ok(())
 }
 
 /// An address as typed (`#name:server`, `#name` or `name`), whole; None for an empty one.
@@ -304,7 +366,7 @@ pub async fn create(client: &Client, new: NewRoom) -> Result<String, String> {
             let id = OwnedRoomId::try_from(id).map_err(|e| e.to_string())?;
             let space = client.get_room(&id).ok_or("you aren't in that space")?;
             // asked before there's a room that then has no place
-            if !space.power_levels_or_default().await.user_can_send_state(me, StateEventType::SpaceChild) {
+            if !takes_rooms(&space).await {
                 return Err("you may not add rooms to that space".into());
             }
             Some(space)

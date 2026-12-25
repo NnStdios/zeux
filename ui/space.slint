@@ -292,7 +292,19 @@ export component ServerHome inherits Glass {
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
-                    Button {
+                    if AppState.server-takes-rooms: Button {
+                        text: "New room…";
+                        kind: "ghost";
+                        height: 30px;
+                        clicked => { AppState.space-new-room(); }
+                    }
+                    if AppState.server-takes-rooms: Button {
+                        text: "Add rooms…";
+                        kind: "ghost";
+                        height: 30px;
+                        clicked => { AppState.space-add-rooms(); }
+                    }
+                    if AppState.server-rooms.length > 0: Button {
                         text: "Mark all as read";
                         kind: "ghost";
                         height: 30px;

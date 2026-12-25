@@ -284,6 +284,25 @@ fn settings_at(what: &str, chats: &[Chat], server: Option<(usize, usize)>) -> Op
     }
 }
 
+/// What a Matrix space's or room's menu has of its own: its settings, and rooms to put in it.
+fn space_items(app: &App, what: &str, chats: &[Chat], at: Option<(usize, usize)>) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if !matches!(what, "channel" | "room") && at.is_some_and(|(ws, sv)| backend::takes_rooms(app, ws, sv)) {
+        items.push(icon(item("new-room", "New room…"), "hash"));
+        items.push(icon(item("add-rooms", "Add rooms you're in…"), "link"));
+    }
+    if let Some(to) = settings_at(what, chats, at).filter(|&to| backend::has_settings(app, to)) {
+        let label = if matches!(to, backend::SettingsAt::Space(..)) { "Space settings…" } else { "Room settings…" };
+        items.push(icon(item("room-settings", label), "settings"));
+    }
+    if let (true, &[Chat::Channel { ws, server, .. }]) = (matches!(what, "channel" | "room"), chats) {
+        if backend::takes_rooms(app, ws, server) {
+            items.push(icon(item("drop-room", "Take out of the space…"), "x"));
+        }
+    }
+    items
+}
+
 /// Your picture's menu: your profile, your addresses to copy, accounts, settings.
 fn me_items(app: &App, ui: &AppWindow) -> Vec<MenuItem> {
     let now = st(ui).get_presence_state();
@@ -701,9 +720,10 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             let link = link_items(app, at);
             let pics = picture_items(app, at);
             let order = if what == "server" { order_items(app, i.max(0) as usize) } else { vec![] };
-            // a server that isn't connected has no rooms, only Connect / Remove
+            // a server that isn't connected has no rooms, only Connect / Remove; a new space none yet
             if c.is_empty() {
-                if link.is_empty() && pics.is_empty() && order.is_empty() {
+                let own = space_items(app, what, &c, at);
+                if link.is_empty() && pics.is_empty() && order.is_empty() && own.is_empty() {
                     return;
                 }
                 title = match at {
@@ -711,6 +731,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     None => t,
                 };
                 items = link;
+                items.extend(own);
                 items.extend(pics);
                 if items.first().is_some_and(|m| m.id.is_empty() && m.label.is_empty()) {
                     items.remove(0);
@@ -787,15 +808,10 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     items.push(icon(item("save-chat", "Save as text…"), "download"));
                 }
                 // a Matrix room's or space's settings
-                if let Some(to) = settings_at(what, &c, at).filter(|&to| backend::has_settings(app, to)) {
-                    let label = if matches!(to, backend::SettingsAt::Space(..)) { "Space settings…" } else { "Room settings…" };
+                let own = space_items(app, what, &c, at);
+                if !own.is_empty() {
                     items.push(divider());
-                    items.push(icon(item("room-settings", label), "settings"));
-                }
-                if what != "channel" && what != "room" {
-                    if at.is_some_and(|(ws, sv)| backend::takes_rooms(app, ws, sv)) {
-                        items.push(icon(item("new-room", "New room…"), "hash"));
-                    }
+                    items.extend(own);
                 }
                 // (a server's own menu)
                 if what != "channel" && what != "room" && at.is_some() {
@@ -956,6 +972,16 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         "new-room" => {
             if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
                 backend::open_new_room(app, ui, Some((ws, sv)), false);
+            }
+        }
+        "add-rooms" => {
+            if let Some((ws, sv)) = OPEN_SERVER.with(|o| o.get()) {
+                crate::forward::open_rooms(app, ui, ws, sv);
+            }
+        }
+        "drop-room" => {
+            if let &[Chat::Channel { ws, server, channel }] = &chats[..] {
+                backend::ask_drop_room(app, ui, ws, server, channel);
             }
         }
         "only-unread" => crate::set_only_unread(app, ui, !s.get_only_unread()),

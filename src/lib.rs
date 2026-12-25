@@ -533,6 +533,7 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
     s.set_server_offline(sd.offline.clone().into());
     s.set_server_connecting(sd.connecting);
     s.set_rooms_move(backend::rooms_move(app));
+    s.set_server_takes_rooms(app.ws > 0 && backend::takes_rooms(app, app.ws, app.server));
     backend::show_joinable(app, ui);
 }
 
@@ -3073,6 +3074,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
     s.on_room_set(|what, v| with_app(|_, ui| backend::room_set(ui, &what, &v)));
     s.on_room_permission(|what, level| with_app(|_, ui| backend::room_permission(ui, &what, level)));
+    s.on_space_new_room(|| with_app(|app, ui| backend::open_new_room(app, ui, Some((app.ws, app.server)), false)));
+    s.on_space_add_rooms(|| with_app(|app, ui| forward::open_rooms(app, ui, app.ws, app.server)));
     s.on_open_new_room(|space| with_app(|app, ui| backend::open_new_room(app, ui, None, space)));
     s.on_create_room(|name, topic, join, encrypted| with_app(|app, ui| backend::create_room(app, ui, &name, &topic, &join, encrypted)));
     s.on_room_role(|who, level| with_app(|_, ui| backend::room_role(ui, &who, level)));

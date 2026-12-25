@@ -3505,10 +3505,17 @@ pub fn ask_remove(app: &App, ui: &AppWindow, ban: bool) {
     });
 }
 
-/// A server rooms can be made in (a Matrix space; what you may do there, its server says).
+/// A Matrix space (not the group of rooms outside one) at this place: its account and id.
+fn space_at(app: &App, ws: usize, server: usize) -> Option<(String, String)> {
+    let id = matrix_server(app, ws, server)?;
+    let (account, space) = id.split_once(SEP)?;
+    space.starts_with('!').then(|| (account.to_string(), space.to_string()))
+}
+
+/// A Matrix space you may put rooms in.
 pub fn takes_rooms(app: &App, ws: usize, server: usize) -> bool {
     match is_real(app) {
-        true => matrix_server(app, ws, server).and_then(|id| Some(id.split_once(SEP)?.1.starts_with('!'))).unwrap_or(false),
+        true => space_at(app, ws, server).is_some_and(|(a, space)| with_net(|n| n.servers.get(&a).is_some_and(|v| v.iter().any(|s| s.id == space && s.takes_rooms))).unwrap_or(false)),
         false => DEMO && app.prof().workspaces.get(ws).and_then(|w| w.servers.get(server)).is_some_and(|sd| sd.server.protocol == "matrix"),
     }
 }
@@ -3533,7 +3540,7 @@ pub fn open_new_room(app: &App, ui: &AppWindow, at: Option<(usize, usize)>, spac
         }
     };
     let accounts: Vec<(String, String)> = with_net(|n| {
-        let there = |a: &str| space_id.is_empty() || n.servers.get(a).is_some_and(|v| v.iter().any(|x| x.id == space_id));
+        let there = |a: &str| space_id.is_empty() || n.servers.get(a).is_some_and(|v| v.iter().any(|x| x.id == space_id && x.takes_rooms));
         n.accounts.iter().filter(|a| !a.off && a.protocol == "matrix" && n.profiles.here(&a.id) && there(&a.id)).map(|a| (a.id.clone(), a.handle.clone())).collect()
     })
     .filter(|_| is_real(app))
@@ -3582,6 +3589,8 @@ fn room_changed(ui: &AppWindow, account: String, room: String, change: RoomChang
                 s.set_show_room(false);
             }
         }
+        RoomChange::AddRoom(_) => toast(ui, "It's in the space now"),
+        RoomChange::DropRoom(_) => toast(ui, "It's out of the space"),
         RoomChange::Invite(who) => toast(ui, &format!("Invited {who}")),
         RoomChange::Remove { who, ban, .. } => toast(ui, &format!("{} {who}", if ban { "Banned" } else { "Removed" })),
         RoomChange::Unban(who) => toast(ui, &format!("{who} can come back")),
@@ -3613,7 +3622,50 @@ pub fn set_order(app: &mut App, ui: &AppWindow, ws: usize, server: usize, how: &
 
 /// The open server's rooms can be dragged into an order of your own.
 pub fn rooms_move(app: &App) -> bool {
-    app.ws > 0 && takes_rooms(app, app.ws, app.server)
+    app.ws > 0 && (space_at(app, app.ws, app.server).is_some() || (!is_real(app) && takes_rooms(app, app.ws, app.server)))
+}
+
+/// The rooms of yours a space can take in: those of its account that aren't in it.
+pub fn rooms_for(app: &App, ws: usize, server: usize) -> Option<RoomsFor> {
+    let (account, space) = space_at(app, ws, server)?;
+    let mut rooms: Vec<(String, usize, usize, usize)> = Vec::new();
+    let servers = &app.profiles[0].workspaces[ws].servers;
+    let mut seen: HashSet<&str> = servers[server].channels.iter().map(|c| c.id.as_str()).collect();
+    for (si, sd) in servers.iter().enumerate().filter(|(_, sd)| sd.server.id.split(SEP).next() == Some(account.as_str())) {
+        for (ci, c) in sd.channels.iter().enumerate().filter(|(_, c)| c.id.starts_with('!')) {
+            if seen.insert(&c.id) {
+                rooms.push((c.id.clone(), ws, si, ci));
+            }
+        }
+    }
+    Some(RoomsFor { account, space, rooms })
+}
+
+/// What `rooms_for` found: the space, and each room's id with its place (workspace, server, room).
+pub struct RoomsFor {
+    pub account: String,
+    pub space: String,
+    pub rooms: Vec<(String, usize, usize, usize)>,
+}
+
+/// The picked rooms go in the space.
+pub fn add_rooms(account: &str, space: &str, rooms: Vec<String>) {
+    for r in rooms {
+        account_cmd(account, AccountCommand::ChangeRoom { room: space.to_string(), change: RoomChange::AddRoom(r) });
+    }
+}
+
+/// Asks before a room is taken out of its space.
+pub fn ask_drop_room(app: &App, ui: &AppWindow, ws: usize, server: usize, channel: usize) {
+    let Some(sd) = app.prof().workspaces.get(ws).and_then(|w| w.servers.get(server)) else { return };
+    let Some(ch) = sd.channels.get(channel) else { return };
+    let (to, room) = (space_at(app, ws, server), ch.id.clone());
+    let title = format!("Take {} out of {}?", ch.name, sd.server.name);
+    let a = crate::features::Ask { title: &title, body: "The room stays, with everyone in it: you'll find it in Other rooms. It only isn't in the space any more, for anyone.", action: "Take out", confirm: true, ..Default::default() };
+    crate::features::ask(ui, a, move |_, ui, _| match to {
+        Some((account, space)) => account_cmd(&account, AccountCommand::ChangeRoom { room: space, change: RoomChange::DropRoom(room) }),
+        None => toast(ui, "The demo's rooms only look changed"),
+    });
 }
 
 /// The room `from` dragged to `to`'s place (before it, or `after` it), both by their place in

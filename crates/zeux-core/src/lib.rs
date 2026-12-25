@@ -160,6 +160,8 @@ pub struct ServerInfo {
     pub bridged: bool,
     /// Mumble: its chat is kept on this computer (`AccountCommand::KeepChat`).
     pub kept: bool,
+    /// Matrix: you may put rooms in it, and take them out.
+    pub takes_rooms: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -296,6 +298,9 @@ pub enum RoomChange {
     Listed(bool),
     /// In the search index on this computer, or left out of it (nobody else sees that).
     Indexed(bool),
+    /// A space: a room of yours (its id) goes in it, or out of it.
+    AddRoom(String),
+    DropRoom(String),
     Leave,
 }
 
@@ -346,7 +351,7 @@ impl RoomSettings {
             RoomChange::Listed(on) => self.listed = Some(*on),
             RoomChange::Indexed(on) => self.indexed = *on,
             // (what it becomes is the server's to say)
-            RoomChange::Address(_) | RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::Leave => {}
+            RoomChange::Address(_) | RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::AddRoom(_) | RoomChange::DropRoom(_) | RoomChange::Leave => {}
         }
     }
 }

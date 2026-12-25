@@ -599,6 +599,7 @@ impl World {
             connecting: false,
             bridged: false,
             kept: self.log.is_some(),
+            takes_rooms: false,
         }
     }
 
@@ -1260,6 +1261,7 @@ fn placeholder(s: &SavedServer, offline: &str, connecting: bool) -> ServerInfo {
         connecting,
         bridged: false,
         kept: s.keep,
+        takes_rooms: false,
     }
 }
 

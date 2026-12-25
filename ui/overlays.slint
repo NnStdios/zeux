@@ -1327,13 +1327,15 @@ export component ForwardDialog inherits Glass {
                 horizontal-stretch: 1;
                 spacing: 4px;
                 Text {
-                    text: "Forward to";
+                    text: AppState.forward-space == "" ? "Forward to" : "Add rooms to " + AppState.forward-space;
+                    overflow: elide;
                     color: Theme.text;
                     font-size: Theme.fs-lg;
                     font-weight: 700;
                 }
                 Text {
-                    text: "Pick one or more chats to send this message to.";
+                    text: AppState.forward-space == "" ? "Pick one or more chats to send this message to." : "Pick from the rooms you're in. Nothing else changes in them.";
+                    wrap: word-wrap;
                     color: Theme.text-faint;
                     font-size: Theme.fs-sm;
                 }
@@ -1347,7 +1349,7 @@ export component ForwardDialog inherits Glass {
         }
         field := SearchField {
             height: 38px;
-            placeholder: "Search chats";
+            placeholder: AppState.forward-space == "" ? "Search chats" : "Search rooms";
             text <=> root.query;
             arrows-out: true;
             edited(t) => { AppState.forward-search(t); }
@@ -1367,7 +1369,8 @@ export component ForwardDialog inherits Glass {
         }
         if AppState.forward-targets.length == 0: Text {
             height: 60px;
-            text: root.query == "" ? "No chats to forward to" : "No chats match";
+            text: AppState.forward-space != "" ? (root.query == "" ? "Every room you're in is in it already" : "No rooms match")
+                : root.query == "" ? "No chats to forward to" : "No chats match";
             color: Theme.text-faint;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -1448,7 +1451,7 @@ export component ForwardDialog inherits Glass {
             }
         }
         // what goes
-        Rectangle {
+        if AppState.forward-space == "": Rectangle {
             border-radius: Theme.r-sm + 2px;
             background: Theme.hover;
             height: pv.preferred-height;
@@ -1509,7 +1512,7 @@ export component ForwardDialog inherits Glass {
                 }
             }
         }
-        note-field := SearchField {
+        if AppState.forward-space == "": SearchField {
             height: 38px;
             show-icon: false;
             placeholder: "Add a message (optional)";
@@ -1520,7 +1523,8 @@ export component ForwardDialog inherits Glass {
         HorizontalLayout {
             spacing: 10px;
             Text {
-                text: AppState.forward-picked == 0 ? "" : AppState.forward-picked == 1 ? "1 chat picked" : AppState.forward-picked + " chats picked";
+                property <string> what: AppState.forward-space == "" ? "chat" : "room";
+                text: AppState.forward-picked == 0 ? "" : AppState.forward-picked == 1 ? "1 " + self.what + " picked" : AppState.forward-picked + " " + self.what + "s picked";
                 color: Theme.text-faint;
                 font-size: Theme.fs-sm;
                 vertical-alignment: center;
@@ -1532,9 +1536,9 @@ export component ForwardDialog inherits Glass {
                 clicked => { AppState.show-forward = false; }
             }
             Button {
-                text: "Send";
+                text: AppState.forward-space == "" ? "Send" : "Add";
                 has-icon: true;
-                icon: Icons.forward;
+                icon: AppState.forward-space == "" ? Icons.forward : Icons.plus;
                 enabled: AppState.forward-picked > 0;
                 clicked => { root.send(); }
             }

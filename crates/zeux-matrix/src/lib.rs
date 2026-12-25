@@ -3711,6 +3711,10 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
             connecting: false,
             bridged,
             kept: false,
+            takes_rooms: match client.get_room(&top.id) {
+                Some(r) => room::takes_rooms(&r).await,
+                None => false,
+            },
         });
     }
     let mut loose: Vec<&RoomRow> = rows.values().filter(|r| !r.is_space && !in_a_space.contains(&r.id)).collect();
@@ -3729,6 +3733,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
             connecting: false,
             bridged: false,
             kept: false,
+            takes_rooms: false,
         });
     }
     (servers, dms)
