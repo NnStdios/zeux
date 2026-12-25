@@ -50,11 +50,14 @@ pub fn link_over(text: &str, anchor: usize, cursor: usize, clip: &str) -> Option
         return None;
     }
     let sel = &text[s..e];
+    // (spaces at its edges, as a double-click takes after a word, stay outside the link)
+    let word = sel.trim();
     // (an address over an address is only a paste)
-    if sel.contains('\n') || sel.trim().starts_with("http://") || sel.trim().starts_with("https://") {
+    if word.is_empty() || sel.contains('\n') || word.starts_with("http://") || word.starts_with("https://") {
         return None;
     }
-    let label = sel.replace('[', "\\[").replace(']', "\\]");
+    let (s, e) = (s + (sel.len() - sel.trim_start().len()), e - (sel.len() - sel.trim_end().len()));
+    let label = word.replace('[', "\\[").replace(']', "\\]");
     let target = if url.contains(['(', ')', '<', '>']) { format!("<{}>", url.replace('<', "%3C").replace('>', "%3E")) } else { url.to_string() };
     let link = format!("[{label}]({target})");
     let caret = s + link.len();
@@ -67,7 +70,10 @@ mod link_tests {
 
     #[test]
     fn an_address_over_words_links_them() {
-        assert_eq!(link_over("see the docs here", 4, 13, " https://x.org/a "), Some(("see [the docs](https://x.org/a) here".into(), 31)));
+        assert_eq!(link_over("see the docs here", 4, 12, " https://x.org/a "), Some(("see [the docs](https://x.org/a) here".into(), 31)));
+        // the space a double-click takes after a word stays outside; only spaces: a paste
+        assert_eq!(link_over("see the docs here", 4, 13, "https://x.org/a"), Some(("see [the docs](https://x.org/a) here".into(), 31)));
+        assert_eq!(link_over("a  b", 1, 3, "https://x.org"), None);
         // selected from the right
         assert_eq!(link_over("ab", 2, 0, "https://x.org").map(|x| x.0), Some("[ab](https://x.org)".into()));
         // brackets in the words, brackets in the address
