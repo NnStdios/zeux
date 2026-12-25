@@ -2572,7 +2572,9 @@ export component ChatPanel inherits Rectangle {
     changed day-y => {
         if (!root.pinned) {
             root.day-up = true;
-            day-timer.restart();
+            // (restart() would leave one that never ran stopped)
+            day-timer.stop();
+            day-timer.start();
         }
     }
     day-timer := Timer {
