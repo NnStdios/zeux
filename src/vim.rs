@@ -1525,6 +1525,11 @@ impl Vim {
                 }
             }
             Cr => self.send(),
+            // (before the text field's own keys: its PgUp / PgDn never reach the chat)
+            PageUp | PageDown => {
+                self.page(t == PageDown);
+                self.ins_anchor = self.cur;
+            }
             _ if native => self.passthrough = true,
             Ch(c) => self.ins_text(&[c]),
             SCr => self.ins_text(&['\n']),
@@ -1568,10 +1573,6 @@ impl Vim {
                     self.cur = (s + col).min(le(&self.b, s));
                     self.ins_anchor = self.cur;
                 }
-            }
-            PageUp | PageDown => {
-                self.page(t == PageDown);
-                self.ins_anchor = self.cur;
             }
             _ => {}
         }
@@ -5028,6 +5029,13 @@ mod tests {
         assert_eq!(v.key("hi", "d", 1, 1, true, false, false).effects, vec![Effect::Ui("half-down")]);
         // PgUp / PgDn: the chat's with nothing written, else in the text
         let (up, down) = (String::from(char::from(slint::platform::Key::PageUp)), String::from(char::from(slint::platform::Key::PageDown)));
+        for (key, page) in [(&up, "page-up"), (&down, "page-down")] {
+            let mut typing = Vim::default();
+            let o = typing.key("", key, 0, 0, false, false, false);
+            assert_eq!((o.handled, o.mode, o.effects), (true, Mode::Insert, vec![Effect::Ui(page)]));
+        }
+        let o = Vim::default().key("one\ntwo\nsix", &down, 1, 1, false, false, false);
+        assert_eq!((o.mode, o.cursor, o.anchor, o.effects.is_empty()), (Mode::Insert, 9, 9, true));
         assert_eq!(v.key("", &up, 0, 0, false, false, false).effects, vec![Effect::Ui("page-up")]);
         let o = v.key("one\ntwo\nsix", &up, 5, 5, false, false, false);
         assert_eq!((o.cursor, o.effects.is_empty()), (1, true));
