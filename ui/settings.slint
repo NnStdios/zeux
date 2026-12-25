@@ -2111,7 +2111,7 @@ component AppearancePage inherits VerticalLayout {
                 padding-bottom: 6px;
                 SettingRow {
                     title: "Interface size";
-                    desc: "Everything in the window larger or smaller, on top of the screen's own scale. Ctrl + and Ctrl − change it from anywhere, Ctrl 0 puts it back.";
+                    desc: "Everything in the window larger or smaller (zoom), on top of the screen's own scale. Ctrl + and Ctrl − change it from anywhere, Ctrl 0 puts it back.";
                     off-default: AppState.zoom != 100;
                     reset => { AppState.zoom-pick(100); }
                     Dropdown {
