@@ -670,26 +670,7 @@ impl Online {
                         return None;
                     }
                 };
-                let st = self.st.as_mut()?;
-                let raw = list.as_array().cloned().unwrap_or_default();
-                let at_start = raw.len() < PAGE;
-                // newest first from the API
-                let mut page: Vec<model::Msg> = raw.iter().rev().map(|m| st.message(m)).collect();
-                let tl = st.timelines.entry(channel.clone()).or_default();
-                if older {
-                    page.retain(|m| !tl.msgs.iter().any(|x| x.info.id == m.info.id));
-                    page.append(&mut tl.msgs);
-                    tl.msgs = page;
-                    tl.at_start = at_start;
-                } else {
-                    *tl = Timeline { msgs: page, at_start };
-                }
-                if let Some(newest) = tl.msgs.last().map(|m| m.info.id.parse::<u64>().unwrap_or(0)) {
-                    let newest = newest;
-                    if let Some(c) = st.guilds.iter_mut().find_map(|g| g.channels.iter_mut().find(|c| c.id == channel)) {
-                        c.last = c.last.max(newest);
-                    }
-                }
+                self.st.as_mut()?.add_page(&channel, list.as_array().map_or(&[], Vec::as_slice), older, PAGE);
                 if self.open.as_deref() == Some(channel.as_str()) {
                     self.send_timeline(&channel);
                     self.want_ack();

@@ -940,6 +940,27 @@ impl State {
         true
     }
 
+    /// A page of a channel's messages as the API gives it, newest first: its latest ones, or
+    /// (`older`) those before the ones that are there. Less than `size`: that's all there are.
+    pub fn add_page(&mut self, channel: &str, raw: &[Value], older: bool, size: usize) {
+        let at_start = raw.len() < size;
+        let mut page: Vec<Msg> = raw.iter().rev().map(|m| self.message(m)).collect();
+        let tl = self.timelines.entry(channel.to_string()).or_default();
+        if older {
+            page.retain(|m| !tl.msgs.iter().any(|x| x.info.id == m.info.id));
+            page.append(&mut tl.msgs);
+            tl.msgs = page;
+            tl.at_start = at_start;
+        } else {
+            *tl = Timeline { msgs: page, at_start };
+        }
+        if let Some(newest) = tl.msgs.last().map(|m| m.info.id.parse::<u64>().unwrap_or(0)) {
+            if let Some(c) = self.guilds.iter_mut().find_map(|g| g.channels.iter_mut().find(|c| c.id == channel)) {
+                c.last = c.last.max(newest);
+            }
+        }
+    }
+
     /// A message of the channel's loaded timeline.
     pub fn msg(&self, channel: &str, id: &str) -> Option<&Msg> {
         self.timelines.get(channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == id))
