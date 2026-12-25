@@ -361,6 +361,33 @@ component PollCard inherits HorizontalLayout {
     Rectangle { horizontal-stretch: 1; }
 }
 
+// "(edited)" under or after a message: a click shows its earlier versions (as its menu's
+// Earlier versions, which only Matrix has)
+component EditedLabel inherits Rectangle {
+    in property <int> index;
+    in property <bool> pending;
+    in property <length> size: Theme.fs-xs;
+    property <bool> open: AppState.server-protocol == "matrix" && !root.pending;
+    width: et.preferred-width;
+    height: et.preferred-height;
+    et := Text {
+        text: "(edited)";
+        color: eta.has-hover && root.open ? Theme.text-muted : Theme.text-faint;
+        font-size: root.size;
+        vertical-alignment: bottom;
+    }
+    eta := TouchArea {
+        enabled: root.open;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => {
+            // (the panel's right edge goes 440 px right of this)
+            AppState.ctx-menu-x = self.absolute-position.x + self.mouse-x - 240px;
+            AppState.ctx-menu-y = self.absolute-position.y + self.mouse-y + 12px;
+            AppState.message-action(root.index, "edits");
+        }
+    }
+}
+
 component MessageRow inherits Rectangle {
     in property <Message> m;
     in property <int> index;
@@ -709,11 +736,10 @@ component MessageRow inherits Rectangle {
                             font-size: Theme.fs-md * 2.25;
                             opacity: m.pending ? 0.6 : 1;
                         }
-                        if m.edited: Text {
-                            text: "(edited)";
-                            color: Theme.text-faint;
-                            font-size: Theme.fs-md;
-                            vertical-alignment: bottom;
+                        if m.edited: EditedLabel {
+                            index: root.index;
+                            pending: m.pending;
+                            size: Theme.fs-md;
                         }
                     }
                     // only custom emoji: their pictures, large (as the client draws them)
@@ -722,11 +748,10 @@ component MessageRow inherits Rectangle {
                         alignment: start;
                         opacity: m.pending ? 0.6 : 1;
                         for e in m.emoji-pics: EmojiPic { url: e; size: 48px; }
-                        if m.edited: Text {
-                            text: "(edited)";
-                            color: Theme.text-faint;
-                            font-size: Theme.fs-md;
-                            vertical-alignment: bottom;
+                        if m.edited: EditedLabel {
+                            index: root.index;
+                            pending: m.pending;
+                            size: Theme.fs-md;
                         }
                     }
                     for b[bi] in m.blocks: VerticalLayout {
@@ -818,10 +843,12 @@ component MessageRow inherits Rectangle {
                             clicked => { AppState.message-action(root.index, "unsend"); }
                         }
                     }
-                    if m.edited && m.blocks.length > 0: Text {
-                        text: "(edited)";
-                        color: Theme.text-faint;
-                        font-size: Theme.fs-xs;
+                    if m.edited && m.blocks.length > 0: HorizontalLayout {
+                        alignment: start;
+                        EditedLabel {
+                            index: root.index;
+                            pending: m.pending;
+                        }
                     }
                     if m.has-image: HorizontalLayout {
                         alignment: start;
