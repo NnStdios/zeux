@@ -185,6 +185,16 @@ component ChannelRow inherits VerticalLayout {
                 font-weight: ch.unread || root.selected ? 650 : 500;
                 color: root.selected || ch.unread ? Theme.text : (ch.muted ? Theme.text-faint : Theme.text-muted);
             }
+            // left with text in its box (not the open one: its box is there)
+            if !root.selected && AppState.room-draft(ch.id, ch.name, AppState.drafts-tick) != "": Image {
+                source: Icons.edit;
+                width: 13px;
+                height: 13px;
+                y: (parent.height - self.height) / 2;
+                colorize: Theme.text-faint;
+                accessible-role: image;
+                accessible-label: "Draft";
+            }
             if ch.muted: Image {
                 source: Icons.bell-off;
                 width: 13px;
@@ -724,6 +734,8 @@ component DmRow inherits Rectangle {
     in property <DmItem> dm;
     in property <bool> selected;
     in property <bool> cursor;
+    // what's left unsent in it ("": nothing)
+    in property <string> draft;
     border-width: root.cursor ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.6);
     SelectFlash { on: root.cursor; border-radius: parent.border-radius; }
@@ -767,17 +779,43 @@ component DmRow inherits Rectangle {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                if root.draft != "" && !AppState.chat-previews: Image {
+                    source: Icons.edit;
+                    width: 12px;
+                    height: 12px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: Theme.text-faint;
+                    accessible-role: image;
+                    accessible-label: "Draft";
+                }
                 Text {
                     text: dm.time;
                     color: Theme.text-faint;
                     font-size: 10px;
                 }
             }
-            if AppState.chat-previews: Text {
+            // (a draft in place of the last message, as Telegram has it)
+            if AppState.chat-previews && root.draft == "": Text {
                 text: dm.preview;
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
                 overflow: elide;
+            }
+            if AppState.chat-previews && root.draft != "": HorizontalLayout {
+                spacing: 4px;
+                Text {
+                    text: "Draft:";
+                    color: Theme.accent;
+                    font-size: Theme.fs-xs;
+                    font-weight: 650;
+                }
+                Text {
+                    text: root.draft;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
             }
         }
         if dm.unread > 0: Badge {
@@ -954,6 +992,7 @@ export component HomeSidebar inherits Glass {
                 alignment: start;
                 for d[i] in AppState.dms: DmRow {
                     dm: d;
+                    draft: AppState.dm-draft(i, AppState.drafts-tick);
                     selected: AppState.home-page == "dm" && i == AppState.active-dm;
                     cursor: i + 2 == AppState.side-cursor && AppState.pane == "sidebar";
                     clicked => { AppState.side-cursor = i + 2; AppState.open-dm(i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }

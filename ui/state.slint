@@ -904,6 +904,11 @@ export global AppState {
     in-out property <[StreamSource]> stream-sources;
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
+    // the sidebar's rows: what's left unsent in a room (its id, its name) or a DM (its index),
+    // "" for none and for the open chat; asked again when drafts-tick goes up
+    in-out property <int> drafts-tick;
+    pure callback room-draft(string, string, int) -> string;
+    pure callback dm-draft(int, int) -> string;
     // goes up when another chat's draft is put in: the composer sets its selection to
     // draft-anchor..draft-cursor and draws draft-marks (a visual block)
     in-out property <int> draft-epoch;

@@ -20,6 +20,26 @@ impl Draft {
     pub fn is_empty(&self) -> bool {
         self.text.is_empty() && self.reply.is_none()
     }
+
+    /// What the sidebar shows of it: its first line with words, else the reply it is.
+    pub fn line(&self) -> String {
+        match self.text.lines().map(str::trim).find(|l| !l.is_empty()) {
+            Some(l) => l.to_string(),
+            None => self.reply.as_ref().map(|r| format!("a reply to {}", r.0)).unwrap_or_default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::Draft;
+
+    #[test]
+    fn its_first_line_with_words() {
+        assert_eq!(Draft { text: "\n  hi there \nmore".into(), reply: None }.line(), "hi there");
+        assert_eq!(Draft { text: " ".into(), reply: Some(("Ana".into(), "x".into())) }.line(), "a reply to Ana");
+        assert_eq!(Draft::default().line(), "");
+    }
 }
 
 #[derive(Serialize, Deserialize)]

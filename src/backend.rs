@@ -3292,6 +3292,14 @@ pub fn dm_room(app: &App, i: usize) -> Option<String> {
     is_real(app).then(|| with_net(|n| n.dm_keys.get(i).map(|k| k.1.clone())).flatten()).flatten()
 }
 
+/// As `dm_room`, from a binding: None (as if no room) while the connection's state is busy.
+pub fn dm_room_now(app: &App, i: usize) -> Option<String> {
+    if !is_real(app) {
+        return None;
+    }
+    NET.with(|n| n.try_borrow().ok().and_then(|n| n.as_ref().and_then(|n| n.dm_keys.get(i).map(|k| k.1.clone()))))
+}
+
 thread_local! {
     /// The channel on screen when its Mumble server went offline, or when it was gone from its
     /// server (server, channel): it's opened again when it's back, if the server's page is

@@ -892,6 +892,20 @@ const KEEP_PLACE: f32 = 600.0;
 
 /// Keeps what was typed in the chat being left and puts back what was typed in `key` before,
 /// and keeps where the chat was scrolled to.
+/// The sidebar's line for the draft of the chat `key_of` names ("": none, or it's the open one).
+fn draft_line(key_of: impl FnOnce(&App) -> Option<String>) -> slint::SharedString {
+    APP.with(|a| {
+        let Ok(a) = a.try_borrow() else { return String::new() };
+        let Some(app) = a.as_ref() else { return String::new() };
+        let Some(key) = key_of(app) else { return String::new() };
+        if app.chat_key.as_deref() == Some(key.as_str()) {
+            return String::new();
+        }
+        app.drafts.get(&key).map(|d| d.line()).unwrap_or_default()
+    })
+    .into()
+}
+
 fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     if app.chat_key.as_deref() == Some(key.as_str()) {
         return;
@@ -972,6 +986,8 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     // the caret where it was
     s.set_draft_epoch(s.get_draft_epoch() + 1);
     app.chat_key = Some(key);
+    // (the sidebar's rows look again: the chat left may have a draft now)
+    s.set_drafts_tick(s.get_drafts_tick().wrapping_add(1));
     hop::seen(app);
     // the box is what's selected in it: it flashes
     s.set_chat_tick(s.get_chat_tick() + 1);
@@ -3149,6 +3165,18 @@ fn wire_callbacks(win: &AppWindow) {
             backend::open_link(&url);
         }
     });
+    // the sidebar: a chat's draft, but the open one's (from a binding: nothing while the app's
+    // state is busy, the rows ask again at the next AppState.drafts-tick)
+    s.on_room_draft(|id, name, _| draft_line(|app| {
+        let sd = app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server))?;
+        let rid = if id.is_empty() { name.as_str() } else { id.as_str() };
+        Some(drafts::key(&format!("{}/{}", app.prof().profile.name, sd.server.id), rid))
+    }));
+    s.on_dm_draft(|i, _| draft_line(|app| {
+        let d = app.prof().dms.get(usize::try_from(i).ok()?)?;
+        let id = backend::dm_room_now(app, i as usize).unwrap_or_else(|| d.item.name.to_string());
+        Some(drafts::key(&format!("{}/dm/{}", app.prof().profile.name, d.account), &id))
+    }));
     // a link in a message: one that shows another site than it opens asks first
     s.on_open_message_link(|url, raw| {
         let private = SHIFT_HELD.get();
