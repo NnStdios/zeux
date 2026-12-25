@@ -284,6 +284,8 @@ pub struct Prefs {
     pub clock_12: bool,
     /// the message box (without vim): Ctrl+Enter sends, Enter is a new line
     pub ctrl_enter_sends: bool,
+    /// "Ana joined" / "Ana left" lines in the chat
+    pub show_joins: bool,
     /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
     pub scroll_speed: f32,
     /// the chat's smooth scroll: a glide's length (0: none) and its curve (src/easing.rs)
@@ -395,6 +397,7 @@ impl Default for Prefs {
             player_float: false,
             clock_12: false,
             ctrl_enter_sends: false,
+            show_joins: true,
             moving: "always".into(),
             show_seen: true,
             scroll_speed: 1.0,
@@ -582,6 +585,7 @@ impl Prefs {
             put("moving", self.moving.clone());
             put("clock_12", self.clock_12.to_string());
             put("ctrl_enter_sends", self.ctrl_enter_sends.to_string());
+            put("show_joins", self.show_joins.to_string());
             put("wheel_speed", self.scroll_speed.to_string());
             put("scroll_ms", self.scroll_ms.to_string());
             put("scroll_curve", self.scroll_curve.clone());
@@ -900,6 +904,7 @@ impl Prefs {
                 "moving" => self.moving = v.clone(),
                 "clock_12" => self.clock_12 = b,
                 "ctrl_enter_sends" => self.ctrl_enter_sends = b,
+                "show_joins" => self.show_joins = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_discord" => self.notify_discord = b,

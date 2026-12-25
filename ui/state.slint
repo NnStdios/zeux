@@ -1773,6 +1773,9 @@ export global AppState {
     in-out property <bool> player-float-on: false;
     // small pictures of who has read up to a message, under it
     in-out property <bool> show-seen: true;
+    // "Ana joined" / "Ana left" lines in the chat; changed: the open chat comes again
+    in-out property <bool> show-joins: true;
+    callback joins-changed();
     // when moving pictures play: "always", "hover" (under the pointer), "never"
     in-out property <string> moving: "always";
     callback clock-changed();

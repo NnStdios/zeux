@@ -813,6 +813,18 @@ component AccountsPage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
+                title: "Joins and leaves";
+                desc: "\"Ana joined\" and \"Ana left\" in the chat (Matrix). Invites, removals, bans and new names always show.";
+                off-default: !AppState.show-joins;
+                reset => { AppState.show-joins = true; AppState.caret-changed(); AppState.joins-changed(); }
+                Toggle {
+                    controlled: true;
+                    checked: AppState.show-joins;
+                    toggled(on) => { AppState.show-joins = on; AppState.caret-changed(); AppState.joins-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Typing notifications";
                 desc: "Others see when you're typing to them (Matrix).";
                 off-default: !AppState.send-typing;

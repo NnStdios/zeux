@@ -3374,6 +3374,7 @@ fn wire_callbacks(win: &AppWindow) {
         })
     });
     s.on_clock_changed(|| with_app(backend::clock_changed));
+    s.on_joins_changed(|| with_app(backend::joins_changed));
     s.on_full_time(|min| if min > 0 { zeux_core::time::full(min as u64 * 60_000).into() } else { SharedString::new() });
     s.on_day_label(|min| if min > 0 { zeux_core::time::day_label(min as u64 * 60_000).into() } else { SharedString::new() });
     s.on_settings_search(|q| {

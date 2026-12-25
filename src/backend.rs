@@ -4919,13 +4919,37 @@ pub fn room_key(app: &App) -> Option<(String, String)> {
     (ch.kind != "category").then(|| (account, ch.id.clone()))
 }
 
+/// `infos` without who joined and left (the setting off); the "New" line goes to the next one.
+fn without_joins(infos: &[core::MessageInfo]) -> Vec<core::MessageInfo> {
+    let mut out = Vec::with_capacity(infos.len());
+    let mut first_new = false;
+    for m in infos {
+        if m.join_leave {
+            first_new |= m.first_new;
+            continue;
+        }
+        let mut m = m.clone();
+        m.first_new |= std::mem::take(&mut first_new);
+        out.push(m);
+    }
+    out
+}
+
+/// The joins-and-leaves setting changed: the open chat comes again, with them or without.
+pub fn joins_changed(app: &mut App, _ui: &AppWindow) {
+    if let Some((account, room)) = open_key(app).filter(|_| is_real(app) && !with_net(|n| n.at_old).unwrap_or(false)) {
+        account_cmd(&account, AccountCommand::Open { room });
+    }
+}
+
 fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[core::MessageInfo]) {
     let on = st(ui).get_link_previews();
     let cloud = st(ui).get_cloud_links();
+    let shown = (!st(ui).get_show_joins()).then(|| without_joins(infos));
     let msgs = with_net(|n| {
         n.pics.links_on = on;
         n.pics.cloud_mode = cloud;
-        to_messages(account, infos, &mut n.pics)
+        to_messages(account, shown.as_deref().unwrap_or(infos), &mut n.pics)
     })
     .unwrap_or_default();
     let key = (account.to_string(), room.to_string());
@@ -7136,6 +7160,15 @@ mod polls {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn joins_left_out_keep_the_new_line() {
+        use zeux_core::MessageInfo;
+        let m = |id: &str, join: bool, new: bool| MessageInfo { id: id.into(), join_leave: join, first_new: new, ..Default::default() };
+        let got = super::without_joins(&[m("a", false, false), m("j", true, true), m("l", true, false), m("b", false, false), m("c", false, false)]);
+        let ids: Vec<(&str, bool)> = got.iter().map(|m| (m.id.as_str(), m.first_new)).collect();
+        assert_eq!(ids, [("a", false), ("b", true), ("c", false)]);
+    }
+
     #[test]
     fn pictures_keep_their_shape() {
         use super::{fit, MediaKind};

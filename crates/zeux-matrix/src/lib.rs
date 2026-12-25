@@ -2588,7 +2588,9 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
         TimelineItemContent::MembershipChange(c) => {
             let who = c.display_name().unwrap_or_else(|| c.user_id().localpart().to_string());
             m.kind = MsgKind::System;
-            m.text = match c.change()? {
+            let change = c.change()?;
+            m.join_leave = matches!(change, MembershipChange::Joined | MembershipChange::InvitationAccepted | MembershipChange::Left);
+            m.text = match change {
                 MembershipChange::Joined | MembershipChange::InvitationAccepted => format!("{who} joined"),
                 MembershipChange::Left => format!("{who} left"),
                 MembershipChange::Banned | MembershipChange::KickedAndBanned => format!("{sender} banned {who}"),

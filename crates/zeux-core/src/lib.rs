@@ -439,6 +439,8 @@ pub struct MessageInfo {
     pub ts_ms: u64,
     pub text: String,
     pub kind: MsgKind,
+    /// Someone joined or left (a `System` line): left out with the setting that hides them.
+    pub join_leave: bool,
     pub own: bool,
     /// The first one you hadn't read when the chat was opened (Matrix).
     pub first_new: bool,
