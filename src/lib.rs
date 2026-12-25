@@ -2329,6 +2329,13 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                 "down" => Key::DownArrow,
                 "left" => Key::LeftArrow,
                 "right" => Key::RightArrow,
+                "f1" => Key::F1,
+                "ctrl-enter" => {
+                    w.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+                    key(Key::Return.into());
+                    w.dispatch_event(WindowEvent::KeyReleased { text: Key::Control.into() });
+                    return;
+                }
                 "shift-enter" => {
                     w.dispatch_event(WindowEvent::KeyPressed { text: Key::Shift.into() });
                     key(Key::Return.into());
