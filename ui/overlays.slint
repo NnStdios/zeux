@@ -1841,6 +1841,29 @@ export component ThreadsPanel inherits Glass {
 
 // Full-size image: wheel or +/- to zoom (around the pointer), drag to pan, double-click for 1:1
 // and back, 0 to fit. Save puts it in Pictures/Zeux, Copy on the clipboard.
+// a round button at a side of the picture viewer: the chat's picture before or after (as its
+// bar looks)
+component ViewerStep inherits Rectangle {
+    in property <image> icon;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: sta.has-hover ? #262a35.with-alpha(0.95) : #16181f.with-alpha(0.92);
+    border-width: 1px;
+    border-color: #ffffff22;
+    Image {
+        source: root.icon;
+        width: 18px;
+        height: 18px;
+        colorize: #ffffffcc;
+    }
+    sta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component ImageViewer inherits Rectangle {
     background: #000000.with-alpha(0.82);
     forward-focus: keys;
@@ -1891,6 +1914,14 @@ export component ImageViewer inherits Rectangle {
         root.ox = 0;
         root.oy = 0;
     }
+    // the chat's picture before (-1) or after (1): shown fitted, upright
+    function step(dir: int) {
+        root.turns = 0;
+        AppState.image-step(dir);
+        root.reset();
+    }
+    // the picture fits the window (not zoomed in): ← / → go to another picture
+    property <bool> fitted: root.zoom <= root.fit + 0.001;
     // from its right-click menu
     property <int> cmd-tick: AppState.viewer-cmd-tick;
     changed cmd-tick => {
@@ -1924,6 +1955,10 @@ export component ImageViewer inherits Rectangle {
                 AppState.copy-image();
             } else if (e.modifiers.control && e.text == "s") {
                 AppState.save-image();
+            } else if ((e.text == "h" || e.text == Key.LeftArrow) && root.fitted && AppState.viewer-prev) {
+                root.step(-1);
+            } else if ((e.text == "l" || e.text == Key.RightArrow) && root.fitted && AppState.viewer-next) {
+                root.step(1);
             } else if (e.text == "h" || e.text == Key.LeftArrow) {
                 root.ox += 60px;
             } else if (e.text == "l" || e.text == Key.RightArrow) {
@@ -2069,6 +2104,19 @@ export component ImageViewer inherits Rectangle {
             if AppState.viewer-has-link: IconButton { icon: Icons.link; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-viewer-link(); } }
             IconButton { icon: Icons.copy; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { AppState.copy-image(); } }
         }
+    }
+    // the chat's picture before and after
+    if AppState.viewer-prev: ViewerStep {
+        x: 20px;
+        y: (parent.height - self.height) / 2;
+        icon: Icons.chevron-left;
+        clicked => { root.step(-1); }
+    }
+    if AppState.viewer-next: ViewerStep {
+        x: parent.width - self.width - 20px;
+        y: (parent.height - self.height) / 2;
+        icon: Icons.chevron-right;
+        clicked => { root.step(1); }
     }
 }
 
@@ -3240,7 +3288,8 @@ export component KeysDialog inherits Glass {
             { keys: ["0"], what: "Fit to the window" },
             { keys: ["1"], what: "Actual size" },
             { keys: ["R", "Shift R"], what: "Turn right or left" },
-            { keys: ["h j k l", "Arrows"], what: "Move the picture" },
+            { keys: ["←", "→"], what: "The chat's picture before or after (fitted to the window)" },
+            { keys: ["h j k l", "Arrows"], what: "Move the picture (zoomed in)" },
             { keys: ["Ctrl C"], what: "Copy the picture" },
             { keys: ["Ctrl S"], what: "Save the picture" },
             { keys: ["Esc", "q"], what: "Close" }

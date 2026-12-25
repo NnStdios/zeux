@@ -1375,6 +1375,46 @@ pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu
     }
 }
 
+thread_local! {
+    /// The message whose picture the viewer shows.
+    static VIEWING: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The chat's picture before (`dir` < 0) or after message `at`: one the viewer shows (not a
+/// video's).
+fn picture_near(app: &App, at: usize, dir: i32) -> Option<usize> {
+    let pic = |j: &usize| app.messages.row_data(*j).is_some_and(|m| m.has_image && m.image_ready && m.media_kind.as_str() != "video");
+    if dir < 0 { (0..at).rev().find(pic) } else { (at + 1..app.messages.row_count()).find(pic) }
+}
+
+/// Message `i`'s picture in the viewer, with the way to the ones before and after it.
+fn show_picture(app: &mut App, ui: &AppWindow, i: usize) {
+    let Some(m) = app.messages.row_data(i) else { return };
+    if !m.image_ready {
+        return;
+    }
+    let s = st(ui);
+    VIEWING.with(|v| *v.borrow_mut() = m.id.to_string());
+    s.set_viewer_prev(picture_near(app, i, -1).is_some());
+    s.set_viewer_next(picture_near(app, i, 1).is_some());
+    s.set_viewer_image(m.image.clone());
+    // a moving one plays there with the timeline's frames until its own sharp still
+    // comes (its own frames after it)
+    s.set_viewer_frames(m.frames.clone());
+    s.set_viewer_frame_ms(m.frame_ms);
+    // the whole picture's size (it's fetched at most 4096 px on its longer side)
+    let (fw, fh) = (m.full_w.max(0) as f32, m.full_h.max(0) as f32);
+    let k = if fw > 0.0 && fh > 0.0 { (4096.0 / fw.max(fh)).min(1.0) } else { 0.0 };
+    s.set_viewer_w((fw * k).round() as i32);
+    s.set_viewer_h((fh * k).round() as i32);
+    let what = if m.is_gif { "GIF" } else { "Image" };
+    s.set_viewer_title(format!("{what} from {} · {}", m.author, m.time).into());
+    s.set_viewer_has_link(!m.media_kind.is_empty());
+    s.set_show_image(true);
+    // a real one: the whole picture replaces the timeline's when it comes
+    crate::backend::open_image(app, ui, i);
+}
+
 /// people.toml, and voice told at once (a call can start before any profile card opens).
 fn load_people() -> crate::people::People {
     let m = crate::people::load();
@@ -2781,29 +2821,13 @@ pub fn wire(win: &AppWindow) {
     s.on_unlink_account(|kind, id| with_app(|app, ui| unlink_account(app, ui, &kind, &id)));
 
     // images
-    s.on_open_image(|i| {
+    s.on_open_image(|i| with_app(|app, ui| show_picture(app, ui, i.max(0) as usize)));
+    s.on_image_step(|dir| {
         with_app(|app, ui| {
-            let Some(m) = app.messages.row_data(i.max(0) as usize) else { return };
-            if !m.image_ready {
-                return;
+            let Some(at) = VIEWING.with(|v| app.messages.iter().position(|m| m.id.as_str() == v.borrow().as_str())) else { return };
+            if let Some(j) = picture_near(app, at, dir) {
+                show_picture(app, ui, j);
             }
-            let s = st(ui);
-            s.set_viewer_image(m.image.clone());
-            // a moving one plays there with the timeline's frames until its own sharp still
-            // comes (its own frames after it)
-            s.set_viewer_frames(m.frames.clone());
-            s.set_viewer_frame_ms(m.frame_ms);
-            // the whole picture's size (it's fetched at most 4096 px on its longer side)
-            let (fw, fh) = (m.full_w.max(0) as f32, m.full_h.max(0) as f32);
-            let k = if fw > 0.0 && fh > 0.0 { (4096.0 / fw.max(fh)).min(1.0) } else { 0.0 };
-            s.set_viewer_w((fw * k).round() as i32);
-            s.set_viewer_h((fh * k).round() as i32);
-            let what = if m.is_gif { "GIF" } else { "Image" };
-            s.set_viewer_title(format!("{what} from {} · {}", m.author, m.time).into());
-            s.set_viewer_has_link(!m.media_kind.is_empty());
-            s.set_show_image(true);
-            // a real one: the whole picture replaces the timeline's when it comes
-            crate::backend::open_image(app, ui, i.max(0) as usize);
         })
     });
     s.on_save_image(|| {

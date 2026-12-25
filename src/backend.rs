@@ -4356,6 +4356,9 @@ pub fn avatar_action(ui: &AppWindow, key: &str, name: &str, what: &'static str) 
         s.set_viewer_h(0);
         s.set_viewer_has_link(false);
         s.set_viewer_loading(true);
+        // (no other pictures to go to)
+        s.set_viewer_prev(false);
+        s.set_viewer_next(false);
         s.set_show_image(true);
         with_net(|n| {
             n.pics.viewer = None;

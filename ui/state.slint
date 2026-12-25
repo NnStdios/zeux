@@ -1677,6 +1677,10 @@ export global AppState {
     callback copy-image();
     // the viewer's picture: a link to its message (an attachment has one, a profile picture not)
     in-out property <bool> viewer-has-link;
+    // the chat has a picture before / after the one the viewer shows; image-step(-1 / 1) goes there
+    in-out property <bool> viewer-prev;
+    in-out property <bool> viewer-next;
+    callback image-step(int);
     callback copy-viewer-link();
     // the viewer's right-click menu asks it to "fit" or show "actual" size (bump the tick)
     in-out property <string> viewer-cmd;
