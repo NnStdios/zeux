@@ -4211,6 +4211,10 @@ export component ChatPanel inherits Rectangle {
                                             timeline.focus();
                                             return accept;
                                         }
+                                        if (e.modifiers.control && !e.modifiers.shift && !e.modifiers.alt && (e.text == "f" || e.text == "F")) {
+                                            root.open-search();
+                                            return accept;
+                                        }
                                         return reject;
                                     }
                                     let r = AppState.vim-key(self.text, e.text, self.cursor-position-byte-offset, self.anchor-position-byte-offset, e.modifiers.control, e.modifiers.shift, e.modifiers.alt);
