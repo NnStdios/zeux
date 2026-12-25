@@ -1082,6 +1082,8 @@ export component ContextMenu inherits Glass {
             : n == "x" ? Icons.x
             : n == "fit" ? Icons.fit
             : n == "zoom-in" ? Icons.zoom-in
+            : n == "rotate-cw" ? Icons.rotate-cw
+            : n == "rotate-ccw" ? Icons.rotate-ccw
             : n == "mic-off" ? Icons.mic-off
             : n == "headphones-off" ? Icons.headphones-off
             : n == "settings" ? Icons.settings
@@ -1844,8 +1846,20 @@ export component ImageViewer inherits Rectangle {
     forward-focus: keys;
     property <length> iw: (AppState.viewer-w > 0 && AppState.viewer-h > 0 ? AppState.viewer-w : AppState.viewer-image.width) * 1px;
     property <length> ih: (AppState.viewer-w > 0 && AppState.viewer-h > 0 ? AppState.viewer-h : AppState.viewer-image.height) * 1px;
+    // quarter turns to the right (R; Shift+R to the left), counted on so each turn goes on
+    // the way it went; on its side the picture's width is its height
+    property <int> turns;
+    property <bool> side: mod(root.turns, 2) != 0;
+    property <length> sw: root.side ? root.ih : root.iw;
+    property <length> sh: root.side ? root.iw : root.ih;
+    function turn(by: int) {
+        root.turns += by;
+        root.zoom = root.fit;
+        root.ox = 0;
+        root.oy = 0;
+    }
     // fits the window (never enlarges)
-    property <float> fit: min(1, min((self.width - 120px) / max(1px, root.iw), (self.height - 140px) / max(1px, root.ih)));
+    property <float> fit: min(1, min((self.width - 120px) / max(1px, root.sw), (self.height - 140px) / max(1px, root.sh)));
     in-out property <float> zoom: root.fit;
     // image center relative to the view center
     in-out property <length> ox;
@@ -1870,7 +1884,7 @@ export component ImageViewer inherits Rectangle {
     }
     // whether (x, y) (in this element) is on the picture
     pure function on-picture(x: length, y: length) -> bool {
-        abs(x - root.width / 2 - root.ox) <= root.iw * root.zoom / 2 && abs(y - root.height / 2 - root.oy) <= root.ih * root.zoom / 2
+        abs(x - root.width / 2 - root.ox) <= root.sw * root.zoom / 2 && abs(y - root.height / 2 - root.oy) <= root.sh * root.zoom / 2
     }
     function reset() {
         root.zoom = root.fit;
@@ -1884,6 +1898,10 @@ export component ImageViewer inherits Rectangle {
             root.reset();
         } else if (AppState.viewer-cmd == "actual") {
             root.zoom-at(1, root.width / 2, root.height / 2);
+        } else if (AppState.viewer-cmd == "turn-right") {
+            root.turn(1);
+        } else if (AppState.viewer-cmd == "turn-left") {
+            root.turn(-1);
         }
     }
     keys := FocusScope {
@@ -1898,6 +1916,10 @@ export component ImageViewer inherits Rectangle {
                 root.reset();
             } else if (e.text == "1") {
                 root.zoom-at(1, root.width / 2, root.height / 2);
+            } else if (e.text == "r" && !e.modifiers.control) {
+                root.turn(1);
+            } else if (e.text == "R" && !e.modifiers.control) {
+                root.turn(-1);
             } else if (e.modifiers.control && e.text == "c") {
                 AppState.copy-image();
             } else if (e.modifiers.control && e.text == "s") {
@@ -1969,6 +1991,8 @@ export component ImageViewer inherits Rectangle {
         x: (root.width - self.width) / 2 + root.ox;
         y: (root.height - self.height) / 2 + root.oy;
         image-rendering: root.zoom > 2.5 ? pixelated : smooth;
+        transform-rotation: root.turns * 90deg;
+        animate transform-rotation { duration: Theme.anim; easing: Motion.ease; }
     }
     // title
     Text {
@@ -2021,6 +2045,7 @@ export component ImageViewer inherits Rectangle {
             }
             IconButton { icon: Icons.zoom-in; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { root.zoom-at(root.zoom * 1.25, root.width / 2, root.height / 2); } }
             IconButton { icon: Icons.fit; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { root.reset(); } }
+            IconButton { icon: Icons.rotate-cw; tint: #ffffffcc; y: (parent.height - self.height) / 2; clicked => { root.turn(1); } }
             Rectangle {
                 width: 34px;
                 height: 28px;

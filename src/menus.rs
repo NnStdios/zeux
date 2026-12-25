@@ -643,6 +643,8 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             items.push(divider());
             items.push(icon(item("vw:fit", "Fit to window"), "fit"));
             items.push(icon(item("vw:actual", "Actual size"), "zoom-in"));
+            items.push(MenuItem { hint: "R".into(), ..icon(item("vw:turn-right", "Turn right"), "rotate-cw") });
+            items.push(MenuItem { hint: "Shift+R".into(), ..icon(item("vw:turn-left", "Turn left"), "rotate-ccw") });
             items.push(divider());
             items.push(icon(item("vw:close", "Close"), "x"));
         }
@@ -1007,7 +1009,7 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         "vw:copy" => s.invoke_copy_image(),
         "vw:save" => s.invoke_save_image(),
         "vw:link" => s.invoke_copy_viewer_link(),
-        "vw:fit" | "vw:actual" => {
+        "vw:fit" | "vw:actual" | "vw:turn-right" | "vw:turn-left" => {
             s.set_viewer_cmd(id[3..].into());
             s.set_viewer_cmd_tick(s.get_viewer_cmd_tick() + 1);
         }
