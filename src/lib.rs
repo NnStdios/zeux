@@ -258,6 +258,30 @@ fn edit_step(app: &mut App, ui: &AppWindow, dir: i32) -> bool {
     true
 }
 
+/// "s/old/new" sent (every "old" with "/g"): your last message (of the newest 50) with that
+/// changed, as Discord and Slack do. False when it isn't one, or that message has no "old":
+/// then it's sent as typed.
+fn substitute(app: &mut App, ui: &AppWindow, text: &str) -> bool {
+    let Some((old, new, all)) = commands::substitution(text) else { return false };
+    if !backend::real_chat(app) || backend::chat_protocol(app) == "mumble" {
+        return false;
+    }
+    let n = app.messages.row_count();
+    let Some(m) = (n.saturating_sub(50)..n).rev().filter_map(|i| app.messages.row_data(i)).find(editable) else { return false };
+    let was = commands::typed(&m.author, &m.text);
+    if !was.contains(old) {
+        return false;
+    }
+    let now = if all { was.replace(old, new) } else { was.replacen(old, new, 1) };
+    if now.trim().is_empty() {
+        backend::toast(ui, "That would leave the message empty");
+        return true;
+    }
+    backend::edit(app, &m.id, now.trim());
+    st(ui).set_draft("".into());
+    true
+}
+
 /// Alt+↑ / ↓: the chat before or after the open one in the sidebar, round its ends; `unread`:
 /// the next one with something new (muted ones left out). In Home the DMs, else the open
 /// server's rooms; for `unread` those in closed categories too.
@@ -2720,6 +2744,9 @@ fn wire_callbacks(win: &AppWindow) {
             return;
         }
         if text.is_empty() && !with_app(|app, _| backend::has_pending(app)) {
+            return;
+        }
+        if with_app(|app, ui| substitute(app, ui, &text)) {
             return;
         }
         let text = match with_app(|app, ui| commands::run(app, ui, &text)) {

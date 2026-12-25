@@ -200,6 +200,16 @@ pub fn typed(author: &str, text: &str) -> String {
     }
 }
 
+/// "s/old/new", "s/old/new/" or "s/old/new/g" (every one): what to change in your last
+/// message. One line, with an "old".
+pub fn substitution(text: &str) -> Option<(&str, &str, bool)> {
+    let rest = text.strip_prefix("s/").filter(|r| !r.contains('\n'))?;
+    let mut parts = rest.split('/');
+    let (old, new) = (parts.next()?, parts.next()?);
+    let flags = parts.next().unwrap_or("");
+    (!old.is_empty() && parts.next().is_none() && matches!(flags, "" | "g")).then_some((old, new, flags == "g"))
+}
+
 /// The shrug as Markdown: shown as it is.
 pub fn escaped_shrug() -> String {
     SHRUG.replace('\\', r"\\").replace('_', r"\_")
@@ -223,6 +233,21 @@ mod tests {
         // typed whole: nothing to pick, Enter sends it
         assert!(names("/me").is_empty());
         assert!(starting("/to", |a| a != At::Matrix).next().is_none());
+    }
+
+    #[test]
+    fn reads_a_substitution() {
+        assert_eq!(substitution("s/teh/the"), Some(("teh", "the", false)));
+        assert_eq!(substitution("s/teh/the/"), Some(("teh", "the", false)));
+        assert_eq!(substitution("s/a/b/g"), Some(("a", "b", true)));
+        assert_eq!(substitution("s/ very//"), Some((" very", "", false)));
+        assert_eq!(substitution("s//b"), None);
+        assert_eq!(substitution("s/a"), None);
+        assert_eq!(substitution("s/a/b/c"), None);
+        assert_eq!(substitution("s/a/b/g/d"), None);
+        assert_eq!(substitution("/s/a/b"), None);
+        assert_eq!(substitution("s/a/b\nmore"), None);
+        assert_eq!(substitution("so/a/b"), None);
     }
 
     #[test]
