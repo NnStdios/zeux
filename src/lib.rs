@@ -2540,6 +2540,8 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                 "down" => Key::DownArrow,
                 "left" => Key::LeftArrow,
                 "right" => Key::RightArrow,
+                "pgup" => Key::PageUp,
+                "pgdn" => Key::PageDown,
                 "f1" => Key::F1,
                 "ctrl-enter" => {
                     w.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });

@@ -4223,6 +4223,8 @@ export component ChatPanel inherits Rectangle {
                                 // all of its lines, always: the box scrolls it (a shorter field cut
                                 // the lines below off and lost the caret)
                                 height: self.preferred-height;
+                                // (PgUp / PgDn in a text: to its first or last line)
+                                page-height: 10000px;
                                 text <=> AppState.draft;
                                 edited => {
                                     AppState.draft-edited();
@@ -4339,9 +4341,9 @@ export component ChatPanel inherits Rectangle {
                                         && AppState.edit-step(-1)) {
                                         return accept;
                                     }
-                                    // PgUp / PgDn scroll the chat, as in other chat apps (with Vim
-                                    // on, its keymap sends them there)
-                                    if (!AppState.vim-enabled && (e.text == Key.PageUp || e.text == Key.PageDown)) {
+                                    // PgUp / PgDn scroll the chat while the box is empty; in a
+                                    // text they move in it (with Vim on, its keymap does both)
+                                    if (!AppState.vim-enabled && self.text == "" && (e.text == Key.PageUp || e.text == Key.PageDown)) {
                                         root.timeline-action(e.text == Key.PageUp ? "page-up" : "page-down");
                                         return accept;
                                     }

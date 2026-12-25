@@ -1323,6 +1323,17 @@ impl Vim {
         live && self.processed == 1 && self.effects.is_empty()
     }
 
+    /// PgUp / PgDn: a page of the chat while nothing is written, else to the text's first or last
+    /// line (the box shows it whole), in the same column.
+    fn page(&mut self, down: bool) {
+        if self.b.is_empty() {
+            return self.ui(if down { "page-down" } else { "page-up" });
+        }
+        let col = self.cur - ls(&self.b, self.cur);
+        let s = line_start_n(&self.b, if down { last_line(&self.b) } else { 0 });
+        self.cur = (s + col).min(le(&self.b, s));
+    }
+
     fn ui(&mut self, a: &'static str) {
         self.effects.push(Effect::Ui(a));
     }
@@ -1558,8 +1569,10 @@ impl Vim {
                     self.ins_anchor = self.cur;
                 }
             }
-            PageUp => self.ui("page-up"),
-            PageDown => self.ui("page-down"),
+            PageUp | PageDown => {
+                self.page(t == PageDown);
+                self.ins_anchor = self.cur;
+            }
             _ => {}
         }
     }
@@ -2259,8 +2272,9 @@ impl Vim {
         match c {
             Ctrl('d') => self.ui("half-down"),
             Ctrl('u') => self.ui("half-up"),
-            Ctrl('f') | PageDown => self.ui("page-down"),
-            Ctrl('b') | PageUp => self.ui("page-up"),
+            Ctrl('f') => self.ui("page-down"),
+            Ctrl('b') => self.ui("page-up"),
+            PageUp | PageDown => self.page(c == PageDown),
             Ctrl('e') => self.ui("down"),
             Ctrl('y') => self.ui("up"),
             Ctrl('r') => {
@@ -5012,6 +5026,13 @@ mod tests {
         let o = v.key("hi", "\u{1b}", 2, 2, false, false, false);
         assert_eq!((o.mode, o.cursor), (Mode::Normal, 1));
         assert_eq!(v.key("hi", "d", 1, 1, true, false, false).effects, vec![Effect::Ui("half-down")]);
+        // PgUp / PgDn: the chat's with nothing written, else in the text
+        let (up, down) = (String::from(char::from(slint::platform::Key::PageUp)), String::from(char::from(slint::platform::Key::PageDown)));
+        assert_eq!(v.key("", &up, 0, 0, false, false, false).effects, vec![Effect::Ui("page-up")]);
+        let o = v.key("one\ntwo\nsix", &up, 5, 5, false, false, false);
+        assert_eq!((o.cursor, o.effects.is_empty()), (1, true));
+        assert_eq!(v.key("one\ntwo\nsix", &down, 1, 1, false, false, false).cursor, 9);
+        v.key("hi", "\u{1b}", 1, 1, false, false, false);
         assert!(!v.key("hi", "p", 1, 1, true, false, false).handled); // Ctrl+P: not vim's
         assert!(!v.key("hi", "\u{1b}", 1, 1, false, false, false).handled); // Esc: close popups
         v.key("hi", "w", 1, 1, true, false, false);
