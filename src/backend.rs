@@ -3333,6 +3333,7 @@ fn show_room(ui: &AppWindow, loading: bool) {
         can_unban: can("unban"),
         can_address: can("address"),
         can_list: can("list"),
+        can_delete: can("delete"),
         address: r.address.clone().into(),
         listed: match r.listed {
             Some(true) => "yes",
@@ -3395,6 +3396,13 @@ pub fn room_set(ui: &AppWindow, what: &str, value: &str) {
                 _ => "To come back you may need an invite.".into(),
             };
             sure(format!("Leave {}?", r.shown), &body, "Leave", RoomChange::Leave);
+        }
+        "delete" => {
+            let body = match r.space {
+                true => "Everyone is taken out of it, and nobody can come back. The rooms in it stay: yours are in Other rooms after this. It can't be undone.",
+                false => "Everyone is taken out of it, and nobody can come back to it or to what was written there. It can't be undone.",
+            };
+            sure(format!("Delete {}?", r.shown), body, "Delete", RoomChange::Delete);
         }
         _ => {}
     }
@@ -3583,8 +3591,8 @@ fn room_changed(ui: &AppWindow, account: String, room: String, change: RoomChang
         return;
     }
     match change {
-        RoomChange::Leave => {
-            toast(ui, "You left it");
+        RoomChange::Leave | RoomChange::Delete => {
+            toast(ui, if change == RoomChange::Delete { "It's deleted" } else { "You left it" });
             if open {
                 s.set_show_room(false);
             }

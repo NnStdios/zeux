@@ -241,7 +241,7 @@ pub struct RoomSettings {
     /// Your level.
     pub level: i64,
     /// What you may change: "name", "topic", "picture", "join", "history", "encrypt", "levels",
-    /// "invite", "unban", "address", "list".
+    /// "invite", "unban", "address", "list", "delete".
     pub can: Vec<String>,
     /// Those who may not come back.
     pub banned: Vec<RoomPerson>,
@@ -302,6 +302,8 @@ pub enum RoomChange {
     AddRoom(String),
     DropRoom(String),
     Leave,
+    /// Everyone is taken out of it, you last: nothing is left of it for anyone.
+    Delete,
 }
 
 /// A room or space to make (`AccountCommand::CreateRoom`).
@@ -351,7 +353,7 @@ impl RoomSettings {
             RoomChange::Listed(on) => self.listed = Some(*on),
             RoomChange::Indexed(on) => self.indexed = *on,
             // (what it becomes is the server's to say)
-            RoomChange::Address(_) | RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::AddRoom(_) | RoomChange::DropRoom(_) | RoomChange::Leave => {}
+            RoomChange::Address(_) | RoomChange::Picture(Some(_)) | RoomChange::Invite(_) | RoomChange::AddRoom(_) | RoomChange::DropRoom(_) | RoomChange::Leave | RoomChange::Delete => {}
         }
     }
 }

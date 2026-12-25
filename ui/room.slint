@@ -365,11 +365,18 @@ export component RoomDialog inherits Glass {
                 Divider { }
                 HorizontalLayout {
                     alignment: start;
+                    spacing: 8px;
                     Button {
                         height: 32px;
                         kind: "danger";
                         text: "Leave the " + root.thing + "…";
                         clicked => { AppState.room-set("leave", ""); }
+                    }
+                    if r.can-delete: Button {
+                        height: 32px;
+                        kind: "danger";
+                        text: "Delete the " + root.thing + "…";
+                        clicked => { AppState.room-set("delete", ""); }
                     }
                 }
             }

@@ -6,6 +6,7 @@ use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
 use matrix_sdk::ruma::api::client::room::create_room;
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::room::join_rules::{AllowRule, JoinRule, Restricted, RoomJoinRulesEventContent};
+use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::room::power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent, UserPowerLevel};
 use matrix_sdk::ruma::events::space::{child::SpaceChildEventContent, parent::SpaceParentEventContent};
 use matrix_sdk::ruma::events::{InitialStateEvent, MessageLikeEventType, StateEventType, TimelineEventType};
@@ -107,6 +108,9 @@ pub async fn settings(room: &Room, me: &UserId) -> RoomSettings {
     }
     if pl.user_can_unban(me) {
         can.push("unban".into());
+    }
+    if deletable(room, me).await {
+        can.push("delete".into());
     }
     let person = |m: &matrix_sdk::room::RoomMember| RoomPerson {
         id: m.user_id().to_string(),
@@ -281,6 +285,7 @@ pub async fn change(room: &Room, change: RoomChange) -> Result<Option<RoomPerson
         RoomChange::AddRoom(id) => add_room(room, &id).await?,
         RoomChange::DropRoom(id) => drop_room(room, &id).await?,
         RoomChange::Leave => room.leave().await.map_err(err)?,
+        RoomChange::Delete => delete(room).await?,
     }
     Ok(None)
 }
@@ -342,6 +347,55 @@ async fn drop_room(space: &Room, room: &str) -> Result<(), String> {
         s.send_state_event_raw("m.space.child", id.as_str(), none()).await.map_err(err)?;
     }
     Ok(())
+}
+
+/// You can take everyone else out of it: Matrix has no other way to delete a room.
+async fn deletable(room: &Room, me: &UserId) -> bool {
+    let pl = room.power_levels_or_default().await;
+    let mine = number(pl.for_user(me));
+    if mine < 100 || !pl.user_can_kick(me) {
+        return false;
+    }
+    // (only those with a level of their own can be as high; some of them may be gone)
+    let high: HashSet<OwnedUserId> = pl.users.keys().cloned().chain(room.creators().unwrap_or_default()).filter(|u| u != me && number(pl.for_user(u)) >= mine).collect();
+    for u in high {
+        if room.get_member_no_sync(&u).await.ok().flatten().is_some_and(|m| matches!(m.membership(), MembershipState::Join | MembershipState::Invite)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Nobody can come in any more, everyone is taken out, the spaces it's in let go of it, and you
+/// leave. What a space held stays.
+async fn delete(room: &Room) -> Result<(), String> {
+    let me = room.own_user_id().to_owned();
+    let client = room.client();
+    let err = |e: matrix_sdk::Error| short_err(&e.to_string());
+    if !deletable(room, &me).await {
+        return Err("someone in it is as high as you are: you can only leave it".into());
+    }
+    let others: Vec<OwnedUserId> = room.members(RoomMemberships::ACTIVE).await.map_err(err)?.iter().map(|m| m.user_id().to_owned()).filter(|u| *u != me).collect();
+    let private = room.privacy_settings();
+    if room.join_rule() != Some(JoinRule::Invite) {
+        private.update_join_rule(JoinRule::Invite).await.map_err(err)?;
+    }
+    let n = others.len();
+    for (i, u) in others.iter().enumerate() {
+        room.kick_user(u, None).await.map_err(|e| format!("{u} couldn't be taken out ({i} of {n} are out): {}", short_err(&e.to_string())))?;
+    }
+    // what leads to it (it's empty either way: not a reason to stop)
+    let _ = private.update_room_visibility(Visibility::Private).await;
+    for a in room.canonical_alias().into_iter().chain(room.alt_aliases()).filter(|a| a.server_name() == me.server_name()) {
+        let _ = client.remove_room_alias(&a).await;
+    }
+    for s in client.joined_space_rooms() {
+        let holds = crate::space_children(&s).await.0.iter().any(|c| c.0 == room.room_id());
+        if holds && takes_rooms(&s).await {
+            let _ = s.send_state_event_raw("m.space.child", room.room_id().as_str(), serde_json::json!({})).await;
+        }
+    }
+    room.leave().await.map_err(err)
 }
 
 /// An address as typed (`#name:server`, `#name` or `name`), whole; None for an empty one.
