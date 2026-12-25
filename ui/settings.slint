@@ -826,7 +826,7 @@ component AccountsPage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Joins and leaves";
-                desc: "\"Ana joined\" and \"Ana left\" in the chat (Matrix). Invites, removals, bans and new names always show.";
+                desc: "\"Ana joined\" and \"Ana left\" in the chat (not Discord's). Invites, removals, bans and new names always show.";
                 off-default: !AppState.show-joins;
                 reset => { AppState.show-joins = true; AppState.caret-changed(); AppState.joins-changed(); }
                 Toggle {

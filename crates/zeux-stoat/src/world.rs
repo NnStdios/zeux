@@ -1056,6 +1056,7 @@ impl World {
         };
         if let Some(s) = &m.system {
             i.kind = MsgKind::System;
+            i.join_leave = matches!(text(s, "type"), "user_joined" | "user_left");
             i.text = self.told(s, server);
             return i;
         }

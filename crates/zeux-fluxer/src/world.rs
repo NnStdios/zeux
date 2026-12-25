@@ -1216,6 +1216,7 @@ impl World {
         };
         if m.told() {
             i.kind = MsgKind::System;
+            i.join_leave = m.kind == 7 || (m.kind == 2 && m.mentions.first().is_none_or(|u| u.id == m.author.id));
             i.text = self.told(m, guild);
             return i;
         }
@@ -1912,8 +1913,10 @@ mod tests {
         let i = show(json!({"content": "", "flags": VOICE_MESSAGE, "attachments": [{"id": "1", "filename": "v.ogg", "content_type": "audio/ogg", "url": "u", "duration": 3, "waveform": pack_wave(&[0.0, 1.0])}]}));
         let m = i.media.unwrap();
         assert_eq!((m.voice, m.duration_ms, m.waveform), (true, 3000, vec![0.0, 1.0]));
-        assert_eq!(show(json!({"type": 7})).text, "Ana Maria joined.");
-        assert_eq!(show(json!({"type": 2, "mentions": [user(BOB, "bob", Value::Null)]})).text, "Ana Maria removed Bobby.");
+        let said = |i: MessageInfo| (i.text, i.join_leave);
+        assert_eq!(said(show(json!({"type": 7}))), ("Ana Maria joined.".into(), true));
+        assert_eq!(said(show(json!({"type": 2}))), ("Ana Maria left.".into(), true));
+        assert_eq!(said(show(json!({"type": 2, "mentions": [user(BOB, "bob", Value::Null)]}))), ("Ana Maria removed Bobby.".into(), false));
         assert_eq!(show(json!({"content": "", "message_reference": {"type": 1, "message_id": "5"}, "message_snapshots": [{"content": "one\ntwo", "type": 0}]})).text, "*Forwarded*\n> one\n> two");
         let poll = json!({"question": {"text": "Eat?"}, "answers": [{"answer_id": 1, "poll_media": {"text": "Pizza"}}], "results": {"answer_counts": [{"id": 1, "count": 3}]}});
         assert_eq!(show(json!({"content": "", "poll": poll})).text, "**Poll: Eat?**\n- Pizza (3)");

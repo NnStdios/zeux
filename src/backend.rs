@@ -73,6 +73,8 @@ struct Net {
     behind: Option<Behind>,
     /// Rows of the open chat its account hasn't loaded again yet (`with_older`).
     refill: Option<Refill>,
+    /// The joins-and-leaves setting changed: the open chat comes whole, no row of before kept.
+    anew: bool,
     /// The open chat shows older messages (`AccountCommand::OpenAt`), not its latest ones.
     at_old: bool,
     /// The search through what's loaded of the open chat, and further back (`look_here`).
@@ -1521,6 +1523,7 @@ pub fn start(app: &mut App) {
             older_asked: None,
             behind: None,
             refill: None,
+            anew: false,
             jump: None,
             at_old: false,
             here: None,
@@ -5582,6 +5585,7 @@ fn without_joins(infos: &[core::MessageInfo]) -> Vec<core::MessageInfo> {
 /// The joins-and-leaves setting changed: the open chat comes again, with them or without.
 pub fn joins_changed(app: &mut App, ui: &AppWindow) {
     if let Some((account, room)) = open_key(app).filter(|_| is_real(app) && !with_net(|n| n.at_old).unwrap_or(false)) {
+        with_net(|n| n.anew = true);
         account_cmd(&account, AccountCommand::Open { room, read: ui.global::<crate::Theme>().get_focused() });
     }
 }
@@ -5800,7 +5804,8 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
         return;
     }
     if open_key(app).as_ref() == Some(&key) {
-        with_older(app, ui, &mut msgs, at_start);
+        let anew = with_net(|n| std::mem::take(&mut n.anew)).unwrap_or(false);
+        with_older(app, ui, &mut msgs, at_start || anew);
     }
     let kept = light(&msgs);
     let focused = ui.global::<crate::Theme>().get_focused();

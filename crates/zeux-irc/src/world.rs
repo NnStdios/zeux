@@ -299,7 +299,12 @@ impl World {
 
     /// A line of Zeux's own in a room: who left, what a command answered.
     fn tell(&mut self, i: usize, text: impl Into<String>) {
-        let m = MessageInfo { id: self.event_id(), text: text.into(), kind: MsgKind::System, ts_ms: time::now_ms(), ..Default::default() };
+        self.tell_as(i, text.into(), false);
+    }
+
+    /// `join_leave`: the setting that hides who joined and left hides it.
+    fn tell_as(&mut self, i: usize, text: String, join_leave: bool) {
+        let m = MessageInfo { id: self.event_id(), text, kind: MsgKind::System, join_leave, ts_ms: time::now_ms(), ..Default::default() };
         self.put(i, m, false);
     }
 
@@ -800,7 +805,7 @@ impl World {
         // everyone who only came by would bury what is said
         if self.lately(i, nick) {
             let why = plain(why);
-            self.tell(i, if why.is_empty() { format!("{nick} {how}.") } else { format!("{nick} {how} ({why}).") });
+            self.tell_as(i, if why.is_empty() { format!("{nick} {how}.") } else { format!("{nick} {how} ({why}).") }, true);
         }
     }
 
