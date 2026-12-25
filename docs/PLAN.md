@@ -642,6 +642,11 @@ Built and tested (`cargo test`, 312 tests), and seen on made-up Matrix servers u
 - **A web address pasted over selected text** in the message box makes it a link (`[text](address)`); spaces at the selection's edges stay outside. In tests only: trying it on screen would have meant overwriting the PC's clipboard.
 - **A long code block folds**: more than 15 lines (a pasted log) shows its first ones and a bar, "Show all N lines", then "Show less", as Slack and GitHub do; copying gives all of it. Seen with a 32-line log.
 - **Ctrl+Enter sends** (Settings → Keybinds, off by default, `ctrl_enter_sends`): Enter makes a new line, as Element and Slack offer; without vim (vim keeps its own keys). The shortcuts list follows it. Seen: two lines sent as one message.
+- **The day over the chat**: while the chat moves, the day of the topmost message shows in a small label at its top ("Today", "Monday, 8 December", a date), and fades a second after it stops, as Telegram and Element do. Not while it only follows new messages at the bottom. Seen (every message there is from today).
+- **A message's time in full**: the pointer on a time (by the name, or beside a message that follows another) shows "Friday, 25 December 2026 at 05:43" over it. The time stays selectable. Seen for both.
+- **Ctrl+F in the message box** opens the chat's search, as with the keyboard on the messages (not with vim: its Ctrl+F is a page down). Seen.
+- **`s/old/new`** sent changes your last message instead (the first match; every one with `/g`), as Discord and Slack do; with no match it's sent as typed. Not Mumble. Seen: "line two" became "line 2".
+- **`+👍` or `+:thumbsup:`** sent reacts to the chat's last message (or takes your reaction back); "+1" and anything else is sent as typed. Not Mumble.
 - **Drafts in the sidebar**: a room left with text in its box gets a pencil by its name; a DM shows "Draft: …" in place of its last message (a pencil with previews off), as Telegram has it. Not for the chat on screen. Seen for a room and a DM.
 - **A link that shows one site and opens another** (`[google.com](https://elsewhere)`) asks before it opens, naming both and the whole address (`src/linkcheck.rs`). Seen: the question, Open it, and a link with words opening at once. Words, the same site and its subdomains open at once; `google.com@elsewhere` counts as elsewhere.
 
