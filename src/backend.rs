@@ -4897,7 +4897,7 @@ pub fn mention_groups(app: &App) -> Vec<core::GroupMention> {
     room_key(app).and_then(|k| with_net(|n| n.groups.get(&k).cloned()).flatten()).unwrap_or_default()
 }
 
-fn room_key(app: &App) -> Option<(String, String)> {
+pub fn room_key(app: &App) -> Option<(String, String)> {
     if !is_real(app) {
         return None;
     }

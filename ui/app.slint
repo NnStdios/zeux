@@ -202,6 +202,12 @@ export component AppWindow inherits Window {
                 AppState.edit-step(e.text == Key.UpArrow || e.text == "k" || e.text == "K" ? -1 : 1);
                 return accept;
             }
+            // Ctrl+Tab: the chat you had open before (on through older ones while Ctrl is held),
+            // Ctrl+Shift+Tab the other way
+            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !root.modal && (e.text == Key.Tab || e.text == Key.Backtab)) {
+                AppState.chat-hop(!e.modifiers.shift && e.text != Key.Backtab);
+                return accept;
+            }
             // Alt+↑ / ↓: the chat before / after in the sidebar; with Shift, the next unread one
             if (e.modifiers.alt && !e.modifiers.control && !e.modifiers.meta && !root.modal && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
                 AppState.chat-step(e.text == Key.UpArrow ? -1 : 1, e.modifiers.shift);

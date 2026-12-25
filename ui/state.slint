@@ -1222,6 +1222,8 @@ export global AppState {
     // Alt+↑ / ↓: the chat before / after the open one in the sidebar; unread: the next one
     // with something new (Alt+Shift+↓)
     callback chat-step(int, bool);
+    // Ctrl+Tab (true) / Ctrl+Shift+Tab: the chat before, and on while Ctrl is held
+    callback chat-hop(bool);
     callback edit-step(int) -> bool;
     callback cancel-edit();
     callback join-voice(int);

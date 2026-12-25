@@ -16,6 +16,7 @@ use zeux_core::fold;
 mod fontchain;
 mod forward;
 mod fonts;
+mod hop;
 mod images;
 mod lastroom;
 mod later;
@@ -968,6 +969,7 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     // the caret where it was
     s.set_draft_epoch(s.get_draft_epoch() + 1);
     app.chat_key = Some(key);
+    hop::seen(app);
     // the box is what's selected in it: it flashes
     s.set_chat_tick(s.get_chat_tick() + 1);
     store_drafts(app, ui);
@@ -1649,6 +1651,10 @@ pub fn run(launch: Launch) {
             // Shift, for a click that means another thing with it (a link)
             if let WindowEvent::ModifiersChanged(m) = ev {
                 SHIFT_HELD.set(m.state().shift_key());
+                // Ctrl let go: the chat Ctrl+Tab stopped at is the newest
+                if !m.state().control_key() {
+                    slint::Timer::single_shot(std::time::Duration::ZERO, || with_app(|app, _| hop::ctrl_up(app)));
+                }
             }
             // where the pointer is, for the island a left press selects (AppState.island-press)
             if let WindowEvent::CursorMoved { position, .. } = ev {
@@ -2831,6 +2837,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_pin_remove(|i| with_app(|app, ui| backend::pin_remove(app, ui, i.max(0) as usize)));
     s.on_edit_step(|d| with_app(|app, ui| edit_step(app, ui, d)));
     s.on_chat_step(|d, unread| with_app(|app, ui| chat_step(app, ui, d, unread)));
+    s.on_chat_hop(|back| with_app(|app, ui| hop::step(app, ui, back)));
     s.on_cancel_edit(|| with_app(end_edit));
 
     s.on_join_voice(|vi| {
