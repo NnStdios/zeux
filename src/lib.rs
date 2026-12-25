@@ -17,6 +17,7 @@ mod fontchain;
 mod forward;
 mod fonts;
 mod highlight;
+mod linkcheck;
 mod hop;
 mod images;
 mod lastroom;
@@ -3146,6 +3147,21 @@ fn wire_callbacks(win: &AppWindow) {
             backend::open_link_private(&ui(), &url);
         } else {
             backend::open_link(&url);
+        }
+    });
+    // a link in a message: one that shows another site than it opens asks first
+    s.on_open_message_link(|url, raw| {
+        let private = SHIFT_HELD.get();
+        let open = move |ui: &AppWindow, url: &str| if private { backend::open_link_private(ui, url) } else { backend::open_link(url) };
+        let ui = ui();
+        match linkcheck::mismatch(&raw, &url) {
+            Some((shows, goes)) => {
+                let body = format!("It shows {shows}, but it opens {goes}:\n\n{url}");
+                let ask = features::Ask { title: "This link goes to another site", body: &body, action: "Open it", confirm: true, ..Default::default() };
+                let url = url.to_string();
+                features::ask(&ui, ask, move |_, ui, _| open(ui, &url));
+            }
+            None => open(&ui, &url),
         }
     });
     // an embed's picture or play button: in the player

@@ -239,7 +239,7 @@ component MessageText inherits StyledText {
         if (url == "zeux:hidden") {
             AppState.message-action(root.of, "uncover");
         } else {
-            AppState.open-link(url);
+            AppState.open-message-link(url, root.b.raw);
         }
     }
     // a block (Ctrl+V): copies of the text, unseen but for one selection each, over it
