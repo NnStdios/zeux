@@ -316,6 +316,44 @@ written in any language.
 - The built-in three run as plugins do, each in a process of its own (§11.1, "A crash never
   takes Zeux down").
 
+### 9.2 Platforms through their web client (`crates/zeux-web`, a prototype)
+
+Discord refuses Zeux's own connection (§11.1, Dec 25), and WhatsApp has no API for a
+client of one's own. Their web clients work in any browser. nn, Dec 25: a hidden browser
+as a plugin of its own, only for those who turn it on; what it gets is shown by Zeux itself, so
+it doesn't look like a browser; notifications always come; Linux too.
+
+- **The browser is Chromium through CEF** (`cef` 158), as it is: it says it's Chrome 158 because
+  it is, nothing about it is disguised, and if a site doesn't want it, that's that. Not
+  WebKitGTK (no WebRTC, WhatsApp turns it away), not Qt WebEngine (an older Chromium with Qt on
+  top), not a Chromium of our own (100 GB to build, a security release every two weeks).
+- **The user signs in themselves**, in a window of the site itself whose title says whose page it
+  is. Then the page goes on hidden, never painted, its pictures not loaded.
+- **Zeux listens to what the page receives** (its WebSocket's messages, the answers with a chat's
+  history) through DevTools inside the process: no port is open. What the page *sends* is dropped
+  by its name, unread: the token is in there. The sign-in stays in the browser's own profile,
+  `web/<protocol>-<account>/` in Zeux's data folder, deleted with the account.
+- **Zeux asks the site for nothing by itself.** A chat opened in Zeux is opened in the page, which
+  loads it as it would for a click; scrolling up in Zeux scrolls the page. A chat in front of you
+  is in front of you for the page too, so the site's client marks it read, as it does.
+- **Pictures** come through the browser too, without the page's cookies and only from the site's own
+  picture hosts, so the site has one program to deal with, a browser, and none of Zeux's own.
+- **It starts only for an account that needs it**, one browser for all of them. In Chromium's
+  sandbox on Windows too (that's why the program there is CEF's own `bootstrapc.exe`, which loads
+  `zeux_web.dll`).
+- **Discord is the first** (`discord.rs`, the platform `discord-web`; reading only): the gateway's
+  events go through the same code as Zeux's own Discord (`zeux_discord::model`).
+- **Building it**: `scripts/build-web.ps1` (Windows). It isn't in the workspace, as it needs CEF
+  (a 173 MB download) and CMake. The folder it makes, `target/web/dist/discord-web` (348 MB, most of
+  it `libcef.dll`), goes to `plugins/` in Zeux's folder.
+- **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.
+- **Left**: a sign-in with a real account, and how it does over days; a build on Linux (the code is
+  there, `main.rs`, but was never built or run there); the filters of an ad blocker for sites
+  that have ads (Brave's `adblock` crate, which reads uBlock Origin's lists: uBlock itself is an
+  extension, which a hidden page has no place for); one browser shared by several platforms'
+  plugins (today they'd be connectors in this one program); sending, only once reading has
+  gone well for a while; then WhatsApp and VK.
+
 ---
 
 ## 10. Architecture (for the backend developer)
@@ -775,6 +813,7 @@ Built and tested (`cargo test`), and seen working on made-up Matrix and Mumble s
 - **Matrix**: New chat finds people and public rooms by name, a list of the account's sessions with signing out.
 - **Calls**: the call card says how long you've been in.
 - **Discord blocks Zeux at its edge (Dec 25), and Zeux leaves it there**: the QR connection's 403 was wreq's own WebSocket handshake; it opens through the gateway's (`gateway::open`) now, and the code comes. After the scan, though, the first request (`POST /users/@me/remote-auth/login`) got 403 with code 40333, as the dialog said (a failed sign-in takes its folder, safety log included, away; the rest is from the checks below). Checked without an account: every HTTP/2 request to discord.com gets Discord's Cloudflare block ("Temporary Network Error"), the app page as much as the API, whatever the User-Agent; HTTP/1.1 and the gateways still pass. The trigger is the TLS handshake of wreq-util's Chrome 149 profile: with only its signature list changed, the same request gets 200. Chromium 150 and later (the Discord client's 152 too) put ML-DSA (0x0904–0x0906) after a GREASE value at the head of that list, which the published btls 0.5.6 (BoringSSL) refuses; btls on GitHub has them. Decided with nn (Dec 25): Zeux doesn't get round the block, so Discord stays in the official app. Not done for the same reason: btls from GitHub under `[patch.crates-io]`. Left as it is: the 40333 message still says to sort it out in the official app, which can't help here.
+- **Discord through its web client, a prototype** (nn, Dec 25; §9.2, `crates/zeux-web`): done in code. Without an account it was seen working in Zeux: the platform in the add-account dialog, Discord's own sign-in page in a window, cancelling from either side, the hidden page telling that nobody is signed in, and what a page saves still there after a restart. Not yet tried, as it takes a signed-in alt: the messages, opening a chat in the page, scrolling up in it (both go by how Discord's page is built today, so they're the first to break), and the memory it takes.
 
 ### Dec 25
 Built and tested (`cargo test`, 319 tests), and seen on made-up Matrix servers unless said otherwise. None tried on a real account.

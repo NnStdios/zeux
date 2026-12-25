@@ -1,0 +1,36 @@
+# Builds zeux-web, the hidden browser some platforms need, and puts it with everything it runs on
+# in target\web\dist\discord-web: the folder that goes to plugins\ in Zeux's folder. CEF comes
+# from CEF_PATH, or is downloaded by the build (~170 MB). -Test runs its tests instead.
+# On Windows its program is CEF's own bootstrapc.exe, which loads zeux_web.dll: only so do the
+# browser's processes run in Chromium's sandbox.
+param([switch]$Test)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$crate = Join-Path $root 'crates\zeux-web'
+# (put back at the end: they'd stay in the shell this was started from)
+$before = $env:CARGO_TARGET_DIR, $env:CEF_PATH
+$env:CARGO_TARGET_DIR = Join-Path $root 'target\web'
+if (-not $env:CEF_PATH) { $env:CEF_PATH = Join-Path $root 'target\cef' }
+$cef = $env:CEF_PATH
+
+Push-Location $crate
+try {
+    if ($Test) { cargo test --release --lib } else { cargo build --release --lib }
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+} finally {
+    Pop-Location
+    $env:CARGO_TARGET_DIR, $env:CEF_PATH = $before
+}
+if ($Test) { exit 0 }
+
+$out = Join-Path $root 'target\web\release'
+$dist = Join-Path $root 'target\web\dist\discord-web'
+New-Item -ItemType Directory -Force (Join-Path $dist 'locales') | Out-Null
+# what a page without 3D and Vulkan does without: dxcompiler, d3dcompiler, vulkan, swiftshader
+$files = 'chrome_elf.dll', 'libcef.dll', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'zeux_web.dll'
+foreach ($f in $files) { Copy-Item (Join-Path $out $f) $dist -Force }
+Copy-Item (Join-Path $out 'locales\en-US.pak') (Join-Path $dist 'locales') -Force
+Copy-Item (Join-Path $out 'bootstrapc.exe') (Join-Path $dist 'zeux_web.exe') -Force
+Copy-Item (Join-Path $crate 'plugin.toml'), (Join-Path $crate 'icon.svg'), (Join-Path $cef '158.0.7\cef_windows_x86_64\CREDITS.html') $dist -Force
+$mb = (Get-ChildItem $dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+'{0}: {1:N0} MB' -f $dist, $mb

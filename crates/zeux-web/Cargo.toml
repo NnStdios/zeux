@@ -1,0 +1,43 @@
+[package]
+name = "zeux-web"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: platforms without an API of their own, through their web client in a hidden browser (CEF)."
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "zeux_web"
+# (cdylib: what CEF's bootstrap program loads on Windows)
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "zeux-web"
+path = "src/main.rs"
+
+[dependencies]
+# Chromium. Its version and the browser's go together: `=`, and raised often (Chromium's security
+# fixes). Building downloads CEF itself (~170 MB) unless CEF_PATH has it.
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox", "resources"] }
+zeux-plugin = { path = "../zeux-plugin" }
+# what Discord's events mean, and pictures from its CDN
+zeux-discord = { path = "../zeux-discord" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "fs"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+# how Discord packs its gateway's messages
+zstd = { version = "0.13", default-features = false }
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+zeux-core = { path = "../zeux-core" }
+flate2 = "1"
+
+[profile.release]
+panic = "abort"
+strip = true
+
+# Not a member of Zeux's workspace: a plain build of Zeux, and its tests, do without the browser.
+[workspace]
