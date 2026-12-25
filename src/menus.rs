@@ -392,6 +392,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
             v.push(icon(item("msg:edit", "Edit message"), "edit"));
         }
         v.push(icon(item("msg:reply", "Reply"), "reply"));
+        if !m.text.is_empty() && !m.system {
+            v.push(icon(item("msg:quote", "Quote"), "reply"));
+        }
     }
     if !m.pending && !m.system {
         v.push(icon(item("msg:forward", "Forward"), "forward"));
@@ -1089,12 +1092,38 @@ pub fn message_action(app: &mut App, ui: &AppWindow, mi: usize, what: &str) {
     message_pick(app, ui, what);
 }
 
+/// The message box with `text` quoted at its top (each line behind "> "), a blank line after
+/// it, and where the caret goes: there, before what was in the box already.
+fn quoted(text: &str, draft: &str) -> (String, usize) {
+    let q: Vec<String> = text.trim_end().lines().map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect();
+    let head = format!("{}\n\n", q.join("\n"));
+    let caret = head.len();
+    (format!("{head}{draft}"), caret)
+}
+
+#[cfg(test)]
+mod quote_tests {
+    #[test]
+    fn a_quote_goes_on_top() {
+        assert_eq!(super::quoted("hi\n\nthere\n", ""), ("> hi\n>\n> there\n\n".to_string(), 16));
+        assert_eq!(super::quoted("hi", "mine").0, "> hi\n\nmine");
+    }
+}
+
 fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
     let s = st(ui);
     let mi = OPEN_MSG.with(|o| o.get());
     let Some(m) = app.messages.row_data(mi) else { return };
     match what {
         "reply" => crate::reply_to(app, ui, mi),
+        "quote" => {
+            let (text, caret) = quoted(&m.text, &s.get_draft());
+            s.set_draft(text.into());
+            s.set_draft_anchor(caret as i32);
+            s.set_draft_cursor(caret as i32);
+            s.set_draft_epoch(s.get_draft_epoch() + 1);
+            features::pane_move(app, ui, "composer");
+        }
         "edit" => crate::start_edit(app, ui, mi),
         "react" => {
             // the picker opens where the menu was
