@@ -607,6 +607,11 @@ Seen in the running app with a made-up homeserver, not with real accounts.
 - ~~**A chat's line was empty after a picture**~~: done, it says Picture, GIF, Video, Sticker, Voice message or the file's name.
 - ~~**A space's menu only on its icon**~~: done, also with a right click on the empty part of its room list.
 
+### Round 33 (nn, Dec 26)
+Seen in the running app with a made-up homeserver, not with real accounts.
+- ~~**PgUp / PgDn did nothing in insert mode**~~ (Vim keys on): done. The text field got them before the keymap. The walk that said it worked had Vim off (`view:vim` turns it on, not `vim:on`); tried now with real key presses.
+- ~~**A mention shows the person's picture**~~: done, in place of the `@`, in messages, the message box and the list after an `@`; their initials without one (`src/pfp.rs`, drawn by the vendored core's `textlayout/sharedparley/pictures.rs`). A name two people share shows none while it's typed bare: it doesn't say whom.
+
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
 - ~~**Turning an account off in Settings doesn't stick**~~: done in round 11, tried with a Mumble account (off, reopened Settings, restarted: still off; on again connects), not with Matrix. The switch now moves at once (`account_power` sets `off` and rebuilds; the account confirms or puts it back). Matrix probably went unheard: after a failed sync the account slept inside its loop for up to a minute, so the switch and every other command waited; that wait is now a timer beside the other branches. A Matrix account whose saved session can't be opened can now be switched off (kept) and on (tries again). A Mumble account with no servers can't be off, and says so. It was: switching a matrix.org account off showed the toast but the switch flipped back on, also after reopening Settings. To try: a matrix.org account off, restart, still off.
