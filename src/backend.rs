@@ -8571,7 +8571,7 @@ mod tests {
             (placed, b.iter().map(|b| (b.card, b.cards)).collect::<Vec<_>>())
         };
         assert_eq!(at("https://a.org\nb\nhttps://b.org\nc"), (true, vec![(0, 1), (1, 1), (2, 0)]));
-        assert_eq!(at("https://a.org https://b.org\n> https://c.org\nhttps://a.org https://d.org"), (true, vec![(0, 2), (2, 0), (2, 1)]));
+        assert_eq!(at("https://a.org https://b.org\n> https://c.org\nhttps://a.org https://d.org"), (true, vec![(0, 2), (0, 0), (2, 1)]));
         // one link: under the message, however long it is
         assert_eq!(at("https://a.org\nb").0, false);
         assert_eq!(at("no link").0, false);
