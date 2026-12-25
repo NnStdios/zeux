@@ -2565,6 +2565,24 @@ export component ChatPanel inherits Rectangle {
     // at the bottom: stays there when the last messages grow (a picture or a link preview
     // loading) or the view gets shorter
     property <bool> pinned: true;
+    // the day over the chat: the topmost message on screen, shown while the chat moves
+    property <int> top-msg: -1;
+    property <bool> day-up;
+    property <length> day-y: list.content-y;
+    changed day-y => {
+        if (!root.pinned) {
+            root.day-up = true;
+            day-timer.restart();
+        }
+    }
+    day-timer := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.day-up = false;
+        }
+    }
     property <length> list-y: list.content-y;
     // the content height the list was last fitted to: a move seen after the content grew (rows
     // measured as they come into view, a picture loading) is from before the refit, and would
@@ -3421,6 +3439,19 @@ export component ChatPanel inherits Rectangle {
                     // A short chat sits at the bottom, next to the box, like a long one does:
                     // the first row carries the empty space above it.
                     for m[i] in AppState.messages: row := VerticalLayout {
+                        // the topmost row on screen says so (for the day over the chat); with
+                        // its index, as a row the list reuses for another stays on top
+                        property <int> top-if: self.y <= -list.content-y && self.y + self.height > -list.content-y ? i : -1;
+                        changed top-if => {
+                            if (self.top-if >= 0) {
+                                root.top-msg = self.top-if;
+                            }
+                        }
+                        init => {
+                            if (self.top-if >= 0) {
+                                root.top-msg = self.top-if;
+                            }
+                        }
                         padding-top: i == 0 ? root.list-gap : 0px;
                         // the last message keeps a little room under it, off the box
                         padding-bottom: i == AppState.messages.length - 1 ? 8px : 0px;
@@ -3570,6 +3601,28 @@ export component ChatPanel inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         clicked => { AppState.back-to-latest(); }
                     }
+                }
+            }
+            // the day of the topmost message, while the chat moves (not while it only follows
+            // new messages at the bottom); under a bar at the top
+            if root.top-msg >= 0 && root.top-msg < AppState.messages.length && AppState.chat-stopped == "": Glass {
+                property <string> day: AppState.day-label(AppState.messages[root.top-msg].sent-min);
+                popup: true;
+                radius: Theme.r-md;
+                visible: self.day != "";
+                width: dt.preferred-width + 24px;
+                height: 28px;
+                x: (parent.width - self.width) / 2;
+                y: 10px + (AppState.back-reply != "" || (AppState.new-above > 0 && !AppState.viewing-old) ? 48px : 0px);
+                opacity: root.day-up ? 1 : 0;
+                animate opacity { duration: Theme.anim * 2; }
+                dt := Text {
+                    text: parent.day;
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    font-weight: 650;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
             // gone to the message a reply answers: back to the reply
