@@ -210,6 +210,11 @@ pub fn substitution(text: &str) -> Option<(&str, &str, bool)> {
     (!old.is_empty() && parts.next().is_none() && matches!(flags, "" | "g")).then_some((old, new, flags == "g"))
 }
 
+/// "+👍" or "+:thumbsup:": a reaction to the chat's last message, as Discord and Slack take it.
+pub fn reaction(text: &str) -> Option<String> {
+    crate::emoji::one(text.strip_prefix('+')?)
+}
+
 /// The shrug as Markdown: shown as it is.
 pub fn escaped_shrug() -> String {
     SHRUG.replace('\\', r"\\").replace('_', r"\_")
@@ -248,6 +253,16 @@ mod tests {
         assert_eq!(substitution("/s/a/b"), None);
         assert_eq!(substitution("s/a/b\nmore"), None);
         assert_eq!(substitution("so/a/b"), None);
+    }
+
+    #[test]
+    fn reads_a_reaction() {
+        assert_eq!(reaction("+:thumbsup:").as_deref(), Some("👍"));
+        assert_eq!(reaction("+😂").as_deref(), Some("😂"));
+        assert_eq!(reaction("+1"), None);
+        assert_eq!(reaction("+ 👍"), None);
+        assert_eq!(reaction("👍"), None);
+        assert_eq!(reaction("+:thumbsup: nice"), None);
     }
 
     #[test]

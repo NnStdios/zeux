@@ -197,6 +197,15 @@ pub fn mention_completions(query: &str, names: &[String], groups: &[(String, Str
     out
 }
 
+/// The one emoji `text` is: typed in ("👍", as it is) or by its shortcode (":thumbsup:", in the
+/// tone picked). None for anything else.
+pub fn one(text: &str) -> Option<String> {
+    if let Some(code) = text.strip_prefix(':').and_then(|t| t.strip_suffix(':')).filter(|c| !c.is_empty()) {
+        return emojis::get_by_shortcode(code).map(|e| toned(e).to_string());
+    }
+    emojis::get(text).map(|_| text.to_string())
+}
+
 /// What the `:name` popup lists: the emoji and the shortcode each is typed as.
 pub fn completions(name: &str) -> Vec<(SharedString, SharedString)> {
     ranked(name)
@@ -217,6 +226,18 @@ mod tests {
         let got: Vec<String> = mention_completions("ro", &names, &groups).into_iter().map(|x| x.0).collect();
         assert_eq!(got, ["Rob", "room", "Ana Rose"]);
         assert_eq!(mention_completions("roo", &names, &groups)[0].1, "Notifies everyone in the room");
+    }
+
+    #[test]
+    fn one_emoji_typed_or_by_name() {
+        assert_eq!(one(":thumbsup:").as_deref(), Some("👍"));
+        assert_eq!(one("👍").as_deref(), Some("👍"));
+        assert_eq!(one("👍🏽").as_deref(), Some("👍🏽"));
+        assert_eq!(one("1"), None);
+        assert_eq!(one("👍👍"), None);
+        assert_eq!(one("::"), None);
+        assert_eq!(one(":no_such_one:"), None);
+        assert_eq!(one("thumbsup"), None);
     }
 
     #[test]

@@ -282,6 +282,20 @@ fn substitute(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     true
 }
 
+/// "+👍" / "+:thumbsup:" sent: that reaction on the chat's last message (yours taken back, if
+/// it's there), as Discord and Slack do. False when it isn't one, or there's no message.
+fn react_last(app: &mut App, ui: &AppWindow, text: &str) -> bool {
+    let Some(key) = commands::reaction(text) else { return false };
+    if !backend::real_chat(app) || backend::chat_protocol(app) == "mumble" {
+        return false;
+    }
+    let n = app.messages.row_count();
+    let Some(mi) = (0..n).rev().find(|&i| app.messages.row_data(i).is_some_and(|m| !m.system && !m.pending)) else { return false };
+    backend::react(app, mi, &key);
+    st(ui).set_draft("".into());
+    true
+}
+
 /// Alt+↑ / ↓: the chat before or after the open one in the sidebar, round its ends; `unread`:
 /// the next one with something new (muted ones left out). In Home the DMs, else the open
 /// server's rooms; for `unread` those in closed categories too.
@@ -2746,7 +2760,7 @@ fn wire_callbacks(win: &AppWindow) {
         if text.is_empty() && !with_app(|app, _| backend::has_pending(app)) {
             return;
         }
-        if with_app(|app, ui| substitute(app, ui, &text)) {
+        if with_app(|app, ui| substitute(app, ui, &text) || react_last(app, ui, &text)) {
             return;
         }
         let text = match with_app(|app, ui| commands::run(app, ui, &text)) {
