@@ -5,6 +5,7 @@
 //! capsules, and the clip-based recoloring of selected glyphs.
 
 use super::layout::ElisionCut;
+use super::pictures::Pictures;
 use super::selection::{RunCoverage, SelectionSpan, run_coverage};
 use super::shaping::{Brush, TextParagraph};
 use super::*;
@@ -127,6 +128,28 @@ impl TextParagraph {
             .collect()
     }
 
+    /// [`Self::control_glyphs`], and those a picture is drawn in place of.
+    fn unseen_glyphs(
+        &self,
+        line: &parley::layout::Line<'_, Brush>,
+        pictures: &Pictures,
+    ) -> alloc::vec::Vec<bool> {
+        let start = self.range.start;
+        let text_range = line.text_range();
+        if !pictures.any_in(start + text_range.start..start + text_range.end) {
+            return self.control_glyphs(line);
+        }
+        line.runs()
+            .flat_map(|run| run.visual_clusters())
+            .flat_map(|cluster| {
+                let at = cluster.text_range().start;
+                let unseen =
+                    pictures.at(start + at) || self.control_characters.binary_search(&at).is_ok();
+                cluster.glyphs().map(move |_| unseen)
+            })
+            .collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw<R: GlyphRenderer>(
         &self,
@@ -141,6 +164,7 @@ impl TextParagraph {
         default_stroke_brush: &Option<<R as GlyphRenderer>::PlatformBrush>,
         default_text_color: Color,
         selection: Option<&SelectionRendering<'_, R>>,
+        pictures: &Pictures,
     ) {
         let para_y = layout.y_offset + self.y;
 
@@ -213,7 +237,7 @@ impl TextParagraph {
             // Padded for ink overhanging the advance, like the vertical filtering of lines.
             let padded_x_range = visible_x_range
                 .map(|x_range| (x_range.start - line_height)..(x_range.end + line_height));
-            let control_glyphs = self.control_glyphs(&line);
+            let control_glyphs = self.unseen_glyphs(&line, pictures);
             let elision = last_line
                 .then(|| layout.line_elision(&line, self.layout.is_rtl(), vertically_truncated))
                 .flatten();
@@ -710,6 +734,7 @@ impl Layout {
         default_stroke_brush: Option<<R as GlyphRenderer>::PlatformBrush>,
         default_text_color: Color,
         selection: Option<&SelectionRendering<'_, R>>,
+        pictures: &Pictures,
     ) {
         // Compute the cut once: explicit `\n` breaks produce one paragraph each, but they must
         // elide as a single block (drop lines below the box, ellipsis on the last visible one).
@@ -751,6 +776,7 @@ impl Layout {
                 &default_stroke_brush,
                 default_text_color,
                 selection,
+                pictures,
             );
         }
     }

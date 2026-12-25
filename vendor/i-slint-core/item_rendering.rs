@@ -551,6 +551,11 @@ pub trait RenderString: HasFont {
     fn line_height_factor(self: Pin<&Self>) -> Option<f32> {
         None
     }
+    /// A text field: what it holds may have pictures in place of characters (Zeux's addition,
+    /// textlayout/sharedparley/pictures.rs).
+    fn is_input(self: Pin<&Self>) -> bool {
+        false
+    }
     /// Whether the renderer only measures the width, so a layout shaped with any line height serves.
     fn measures_width_only(self: Pin<&Self>) -> bool {
         false

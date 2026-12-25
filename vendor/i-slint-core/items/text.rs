@@ -1725,6 +1725,9 @@ impl RenderString for TextInput {
         let text = self.text_with_preedit().0;
         PlainOrStyledText::Plain(if self.is_password() { mask_password(&text) } else { text })
     }
+    fn is_input(self: Pin<&Self>) -> bool {
+        true
+    }
     fn line_height_factor(self: Pin<&Self>) -> Option<f32> {
         resolve_line_height_factor(Self::FIELD_OFFSETS.line_height_factor().apply_pin(self).get())
     }

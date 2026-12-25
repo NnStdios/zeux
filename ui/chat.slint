@@ -4712,13 +4712,22 @@ export component ChatPanel inherits Rectangle {
                     padding-left: 8px;
                     padding-right: 10px;
                     spacing: 10px;
-                    Text {
+                    if !h.person: Text {
                         text: h.emoji;
                         font-family: Theme.emoji-family;
                         font-size: 18px;
                         vertical-alignment: center;
                         width: 24px;
                         horizontal-alignment: center;
+                    }
+                    if h.person: Rectangle {
+                        width: 24px;
+                        Avatar {
+                            initials: h.who.initials;
+                            tone: h.who.color;
+                            url: h.who.avatar;
+                            size: 22px;
+                        }
                     }
                     Text {
                         text: h.code;

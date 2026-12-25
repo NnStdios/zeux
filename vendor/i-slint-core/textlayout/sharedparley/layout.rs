@@ -147,7 +147,7 @@ pub(super) fn layout(
 
     // Returned None if failed to get the ellipsis glyph for some rare reason.
     let get_ellipsis_glyph = |font_context: &mut FontContext| {
-        let mut layout = layout_builder.build(font_context, "…", None, None);
+        let mut layout = layout_builder.build(font_context, "…", None, None, &[]);
         layout.break_all_lines(None);
         let line = layout.lines().next()?;
         let item = line.items().next()?;
@@ -445,7 +445,7 @@ impl Layout {
     /// Returns the last paragraph starting at or before the given byte offset. An offset in the
     /// gap between two paragraph ranges (between a '\r' and its '\n') thus maps to the preceding
     /// paragraph; callers have to clamp their local offset to the paragraph's range.
-    fn paragraph_by_byte_offset(&self, byte_offset: usize) -> Option<&TextParagraph> {
+    pub(super) fn paragraph_by_byte_offset(&self, byte_offset: usize) -> Option<&TextParagraph> {
         self.visible_paragraphs().iter().take_while(|p| p.range.start <= byte_offset).last()
     }
 

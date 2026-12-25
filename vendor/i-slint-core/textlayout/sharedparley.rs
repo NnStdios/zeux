@@ -140,6 +140,7 @@ pub use super::DEFAULT_FONT_SIZE;
 mod cache;
 mod draw;
 mod layout;
+mod pictures;
 mod selection;
 mod shaping;
 #[cfg(test)]
@@ -147,6 +148,7 @@ mod tests;
 
 pub use cache::TextLayoutCache;
 pub use draw::{GlyphRenderer, RectangleBorder};
+pub use pictures::{PictureSource, set_picture_source};
 
 use cache::cached_paragraphs;
 use layout::{Layout, LayoutOptions, layout};
@@ -261,6 +263,10 @@ pub fn draw_text(
     let text_overflow = text.overflow();
     let text_color = text.color().color();
     let text_selection = text.selection();
+    let pictures = match text.text() {
+        PlainOrStyledText::Styled(text) => pictures::Pictures::of_styled(&text).watch(),
+        PlainOrStyledText::Plain(_) => Default::default(),
+    };
 
     let _ = with_render_text_layout(
         scale_factor,
@@ -290,6 +296,7 @@ pub fn draw_text(
             };
 
             if render {
+                let pictures = pictures.shaped(layout);
                 let mut selection_spans = SelectionSpans::default();
                 let selection = text_selection.and_then(|selection| {
                     draw_selection_background(
@@ -307,7 +314,9 @@ pub fn draw_text(
                     platform_stroke_brush,
                     text_color,
                     selection.as_ref(),
+                    &pictures,
                 );
+                pictures.draw(layout, item_renderer);
             }
 
             if text_overflow == TextOverflow::Clip || clip_overflowing_first_line {
@@ -492,6 +501,7 @@ pub fn draw_text_input(
         shaping_builder(text_input, Some(item_rc), text_input.wrap(), scale_factor);
 
     let window_adapter = item_renderer.window().window_adapter();
+    let pictures = pictures::Pictures::of_input(&visual_representation.text).watch();
 
     // The visual text shapes through the shared cache entry like any other text: a selection
     // doesn't make the entry unshareable, because it is applied when drawing, by clipping the
@@ -516,6 +526,7 @@ pub fn draw_text_input(
             );
 
             if render {
+                let pictures = pictures.shaped(layout);
                 let mut selection_spans = SelectionSpans::default();
                 let selection = draw_selection_background(
                     item_renderer,
@@ -532,7 +543,9 @@ pub fn draw_text_input(
                     None,
                     text_color,
                     selection.as_ref(),
+                    &pictures,
                 );
+                pictures.draw(layout, item_renderer);
 
                 if let Some((cursor_pos, cursor_width)) = cursor {
                     let cursor_rect = layout.cursor_rect_for_byte_offset(

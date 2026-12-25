@@ -49,6 +49,7 @@ mod splash;
 mod sysfont;
 mod palette;
 mod people;
+mod pfp;
 mod theme;
 mod threads;
 mod zoom;
@@ -1665,6 +1666,7 @@ pub fn run(launch: Launch) {
     });
     wire_callbacks(&ui);
     features::wire(&ui);
+    pfp::wire(&ui);
     // drafts reach the disk while they're typed (`store_drafts_soon`), so a crash loses little;
     // this is for what else changes one (a reply picked)
     with_app(|app, _| {
@@ -3590,26 +3592,28 @@ fn wire_callbacks(win: &AppWindow) {
             .map(|(_, name)| emoji::completions(&name))
             .unwrap_or_default()
             .into_iter()
-            .map(|(emoji, code)| EmojiHit { emoji, code, about: "".into() })
+            .map(|(emoji, code)| EmojiHit { emoji, code, ..Default::default() })
             .collect();
         // `@name`: the chat's people, the latest authors first, then the member list; then who
         // else `@` reaches there, as its platform has it (`@room`, `@everyone`, `@here`, roles)
         if hits.is_empty() {
             if let Some((_, q)) = emoji::mention_completing(&text, cursor) {
-                let msgs = s.get_messages();
-                let mut names: Vec<String> = (0..msgs.row_count()).rev().filter_map(|i| msgs.row_data(i)).filter(|m| !m.system).map(|m| m.author.to_string()).collect();
-                let members: Vec<Member> = s.get_members().iter().collect();
-                names.extend(members.iter().map(|m| m.name.to_string()));
-                names.retain(|n| !n.trim().is_empty());
-                let names: Vec<(String, String)> = names.iter().flat_map(|n| features::mention_names(n, &members)).collect();
                 let groups: Vec<(String, String)> = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(backend::mention_groups))).unwrap_or_default().into_iter().map(|g| (g.name, g.about)).collect();
-                hits = emoji::mention_completions(&q, &names, &groups).into_iter().map(|(n, about)| EmojiHit { emoji: "@".into(), code: n.into(), about: about.into() }).collect();
+                let people = pfp::nameable(&s);
+                hits = emoji::mention_completions(&q, &pfp::offered(&s), &groups)
+                    .into_iter()
+                    .map(|(n, about)| {
+                        // (a group has no picture, also one called as somebody here)
+                        let who = pfp::who(&people, &n).filter(|_| !groups.contains(&(n.clone(), about.clone())));
+                        EmojiHit { emoji: "@".into(), person: who.is_some(), who: who.unwrap_or_default(), code: n.into(), about: about.into() }
+                    })
+                    .collect();
             }
         }
         // `/name` at the start: the commands that work in this chat
         if let Some(typed) = commands::completing(&text, cursor) {
             let list = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| commands::completions(a, typed)))).unwrap_or_default();
-            hits = list.into_iter().map(|(name, about)| EmojiHit { emoji: "/".into(), code: name.into(), about: about.into() }).collect();
+            hits = list.into_iter().map(|(name, about)| EmojiHit { emoji: "/".into(), code: name.into(), about: about.into(), ..Default::default() }).collect();
         }
         let old = s.get_emoji_hits();
         // (a mention's emoji is always "@": its name tells it apart)

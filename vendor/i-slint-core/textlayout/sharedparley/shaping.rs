@@ -172,8 +172,20 @@ impl LayoutWithoutLineBreaksBuilder {
         text: &str,
         formatting: impl IntoIterator<Item = i_slint_common::styled_text::FormattedSpan>,
         link_color: Option<Color>,
+        pictures: &[usize],
     ) -> parley::Layout<Brush> {
         use i_slint_common::styled_text::Style;
+
+        // room for the pictures: each is in place of a character, made as wide as they are
+        let more_room = (!pictures.is_empty()).then(|| {
+            let mut wide = 0f32;
+            LAYOUT_CONTEXT.with_borrow_mut(|layout_ctx| {
+                let one: parley::Layout<Brush> =
+                    self.ranged_builder(layout_ctx, font_context, "@").build("@");
+                wide = one.calculate_content_widths().max / self.scale_factor.get();
+            });
+            (self.pixel_size.get() * super::pictures::ROOM - wide).max(0.)
+        });
 
         LAYOUT_CONTEXT.with_borrow_mut(|layout_ctx| {
             let mut builder = self.ranged_builder(layout_ctx, font_context, text);
@@ -242,6 +254,14 @@ impl LayoutWithoutLineBreaksBuilder {
                 }
             }
 
+            for &at in pictures.iter().filter(|&&at| at < text.len()) {
+                let one = at..at + 1;
+                let room = more_room.unwrap_or_default();
+                builder.push(parley::StyleProperty::LetterSpacing(room), one.clone());
+                // (a link's line starts at the name)
+                builder.push(parley::StyleProperty::Underline(false), one);
+            }
+
             builder.build(text)
         })
     }
@@ -276,12 +296,25 @@ pub(super) fn create_text_paragraphs(
     text: PlainOrStyledText,
     link_color: Color,
 ) -> Vec<TextParagraph> {
+    create_paragraphs_with_pictures(layout_builder, font_context, text, link_color, &[])
+}
+
+/// `pictures`: the characters of a plain text that have a picture in their place, ascending (a
+/// styled text's are known by its links).
+fn create_paragraphs_with_pictures(
+    layout_builder: &LayoutWithoutLineBreaksBuilder,
+    font_context: &mut FontContext,
+    text: PlainOrStyledText,
+    link_color: Color,
+    pictures: &[usize],
+) -> Vec<TextParagraph> {
     let paragraph_from_text =
         |font_context: &mut FontContext,
          text: &str,
          range: std::ops::Range<usize>,
          formatting: Vec<i_slint_common::styled_text::FormattedSpan>,
-         links: Vec<(std::ops::Range<usize>, std::string::String)>| {
+         links: Vec<(std::ops::Range<usize>, std::string::String)>,
+         pictures: Vec<usize>| {
             let code_ranges: alloc::vec::Vec<Range<usize>> = formatting
                 .iter()
                 .filter(|s| matches!(s.style, i_slint_common::styled_text::Style::Code))
@@ -293,7 +326,7 @@ pub(super) fn create_text_paragraphs(
                 .filter_map(|(index, c)| c.is_control().then_some(index))
                 .collect();
 
-            let layout = layout_builder.build(font_context, text, formatting, Some(link_color));
+            let layout = layout_builder.build(font_context, text, formatting, Some(link_color), &pictures);
 
             TextParagraph {
                 range,
@@ -302,6 +335,7 @@ pub(super) fn create_text_paragraphs(
                 links,
                 code_ranges,
                 control_characters,
+                pictures,
             }
         };
 
@@ -310,12 +344,15 @@ pub(super) fn create_text_paragraphs(
     match text {
         PlainOrStyledText::Plain(ref text) => {
             for range in paragraph_ranges(text) {
+                let here = pictures.iter().filter(|at| range.contains(at));
+                let here = here.map(|at| at - range.start).collect();
                 paragraphs.push(paragraph_from_text(
                     font_context,
                     &text[range.clone()],
                     range,
                     Default::default(),
                     Default::default(),
+                    here,
                 ));
             }
         }
@@ -324,12 +361,14 @@ pub(super) fn create_text_paragraphs(
             // offsets index.
             let ranges: Vec<_> = crate::styled_text::raw_text_ranges(&rich_text).collect();
             for (paragraph, range) in rich_text.paragraphs.into_iter().zip(ranges) {
+                let here = super::pictures::in_links(&paragraph.links);
                 paragraphs.push(paragraph_from_text(
                     font_context,
                     &paragraph.text,
                     range,
                     paragraph.formatting,
                     paragraph.links,
+                    here,
                 ));
             }
         }
@@ -407,11 +446,18 @@ pub(super) fn shape_paragraphs(
     let builder = shaping_builder(text, item_rc, text_wrap, scale_factor);
     let plain_or_styled_text = text.text();
     let link_color = text.link_color();
-    create_text_paragraphs(
+    let pictures = match &plain_or_styled_text {
+        PlainOrStyledText::Plain(typed) if text.is_input() => {
+            super::pictures::Pictures::of_input(typed).places()
+        }
+        _ => Vec::new(),
+    };
+    create_paragraphs_with_pictures(
         &builder,
         &mut font_context.borrow_mut(),
         plain_or_styled_text,
         link_color,
+        &pictures,
     )
 }
 
@@ -426,4 +472,6 @@ pub(super) struct TextParagraph {
     pub(super) code_ranges: std::vec::Vec<Range<usize>>,
     /// Ascending byte offsets of the control characters in the paragraph's text.
     pub(super) control_characters: std::vec::Vec<usize>,
+    /// Ascending byte offsets of the characters shaped with room for a picture in their place.
+    pub(super) pictures: std::vec::Vec<usize>,
 }

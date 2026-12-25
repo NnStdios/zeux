@@ -622,6 +622,9 @@ export struct EmojiHit {
     code: string,
     // what it does, said after it (an `@everyone`: who it notifies); "" for none
     about: string,
+    // somebody an `@` names, and who: their picture is in the emoji's place
+    person: bool,
+    who: Reactor,
 }
 
 // the draft once a `:name` was turned into its emoji: the caret after it (a byte offset)

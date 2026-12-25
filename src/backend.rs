@@ -1094,7 +1094,7 @@ fn cut_corners(src: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, frac: f32, pow
 
 /// How much of the pixel at (x, y) is inside a side × side square with superellipse corners
 /// of radius r (about a pixel of soft edge).
-fn corner_coverage(x: f32, y: f32, side: f32, r: f32, power: f32) -> f32 {
+pub(crate) fn corner_coverage(x: f32, y: f32, side: f32, r: f32, power: f32) -> f32 {
     if r <= 0.0 {
         return 1.0;
     }
@@ -1506,6 +1506,22 @@ pub fn reactors(who: &str) -> Vec<crate::Reactor> {
                 }
             })
             .collect()
+    })
+}
+
+/// Somebody a message in the open chat names, as its member list has them (for their picture);
+/// one it doesn't know goes by the name.
+pub fn named(id: &str, name: &str) -> crate::Reactor {
+    NET.with(|n| {
+        // (as `reactors`: this runs as the UI draws)
+        let n = n.try_borrow().ok();
+        let net = n.as_ref().and_then(|n| n.as_ref());
+        let open = net.and_then(|n| n.open.as_ref()).map(|o| (o.0.clone(), core::split_thread(&o.1).0.to_string()));
+        let member = net.zip(open).and_then(|(n, o)| n.members.get(&o)?.iter().find(|m| m.id == id));
+        match member {
+            Some(m) => crate::Reactor { name: m.name.clone(), avatar: m.avatar.clone(), initials: m.initials.clone(), color: m.color },
+            None => crate::Reactor { name: name.into(), avatar: "".into(), initials: initials(name), color: person_color(id) },
+        }
     })
 }
 

@@ -119,8 +119,9 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # model.rs (`keep_rows_on_insert`): older messages put in at the top of a chat scrolled to its
 # top go above what is on screen instead of pushing it down. And in items/text.rs, a Shift+click
 # on a link with nothing selected is a click on it. And in styled_text.rs, plain text with colours
-# on ranges of it (`from_plain_text_colored`, a code block's highlighting). Same version as slint:
-# raise both together.
+# on ranges of it (`from_plain_text_colored`, a code block's highlighting). And in
+# textlayout/sharedparley/pictures.rs, a picture in place of a character (the `@` of somebody a
+# text names, src/pfp.rs). Same version as slint: raise both together.
 i-slint-core = { path = "vendor/i-slint-core" }
 
 [build-dependencies]
