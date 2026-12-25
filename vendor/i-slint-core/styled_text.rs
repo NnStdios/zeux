@@ -51,6 +51,19 @@ impl StyledText {
         }
     }
 
+    /// Plain text (no markdown parsed: shown exactly as given) with colours on byte ranges of
+    /// it. Zeux's addition, for a code block's highlighting.
+    pub fn from_plain_text_colored(text: &str, spans: &[(core::ops::Range<usize>, crate::Color)]) -> Self {
+        let mut p = i_slint_common::styled_text::paragraph_from_plain_text(text.into());
+        p.formatting.extend(spans.iter().filter(|(r, _)| r.start < r.end && r.end <= text.len()).map(|(r, c)| {
+            i_slint_common::styled_text::FormattedSpan {
+                range: r.clone(),
+                style: i_slint_common::styled_text::Style::Color(c.as_argb_encoded()),
+            }
+        }));
+        Self { paragraphs: [p].into() }
+    }
+
     /// Parses markdown into styled text.
     pub fn from_markdown(markdown: &str) -> Result<Self, StyledTextFromMarkdownError> {
         let (paragraphs, errors) = i_slint_common::styled_text::parse_interpolated::<

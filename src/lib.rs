@@ -16,6 +16,7 @@ use zeux_core::fold;
 mod fontchain;
 mod forward;
 mod fonts;
+mod highlight;
 mod hop;
 mod images;
 mod lastroom;

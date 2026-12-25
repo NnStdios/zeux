@@ -14,9 +14,10 @@ pub fn plain(text: &str) -> TextBlock {
     TextBlock { kind: "md".into(), styled: StyledText::from_plain_text(text), text: text.into(), lang: "".into(), raw: text.into() }
 }
 
-/// A code block, as typed.
+/// A code block, as typed (coloured when its language is one Zeux knows).
 fn code(text: &str, lang: &str) -> TextBlock {
-    TextBlock { kind: "code".into(), lang: lang.into(), ..plain(text) }
+    let styled = crate::highlight::colored(text, lang).unwrap_or_else(|| StyledText::from_plain_text(text));
+    TextBlock { kind: "code".into(), lang: lang.into(), styled, ..plain(text) }
 }
 
 /// Where a hidden stretch's blocks link to: a click shows what is under them.
