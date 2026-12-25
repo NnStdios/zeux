@@ -118,9 +118,60 @@ pub fn mismatch(raw: &str, url: &str) -> Option<(String, String)> {
     })
 }
 
+/// A matrix.to link to a room by its id (`!…:server`), or to a message in it: the room and the
+/// message. Percent-encoded ids are read too, as Element writes them. (Links by `#alias` aren't:
+/// Zeux doesn't keep rooms' aliases.)
+pub fn matrix_to(url: &str) -> Option<(String, Option<String>)> {
+    let rest = url.strip_prefix("https://matrix.to/#/").or_else(|| url.strip_prefix("http://matrix.to/#/"))?;
+    let path = rest.split('?').next()?;
+    let (room, event) = match path.split_once('/') {
+        Some((r, e)) => (decoded(r), Some(decoded(e)).filter(|e| !e.is_empty())),
+        None => (decoded(path), None),
+    };
+    if !room.starts_with('!') || !room.contains(':') || event.as_ref().is_some_and(|e| !e.starts_with('$')) {
+        return None;
+    }
+    Some((room, event))
+}
+
+/// `%21` and the like as what they stand for.
+fn decoded(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        match (b[i], b.get(i + 1).copied().and_then(hex), b.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (c, _, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_matrix_to_link() {
+        let at = |u: &str| matrix_to(u);
+        assert_eq!(at("https://matrix.to/#/!kino:example.org/$ev1?via=example.org"), Some(("!kino:example.org".into(), Some("$ev1".into()))));
+        assert_eq!(at("https://matrix.to/#/!kino:example.org?via=a&via=b"), Some(("!kino:example.org".into(), None)));
+        assert_eq!(at("https://matrix.to/#/%21kino%3Aexample.org/%24a%2Fb%2Bc"), Some(("!kino:example.org".into(), Some("$a/b+c".into()))));
+        // an event id with a slash, as written by hand
+        assert_eq!(at("https://matrix.to/#/!k:x/$a/b"), Some(("!k:x".into(), Some("$a/b".into()))));
+        assert_eq!(at("https://matrix.to/#/#kino:example.org"), None);
+        assert_eq!(at("https://matrix.to/#/@ana:example.org"), None);
+        assert_eq!(at("https://matrix.to/#/!k:x/notanevent"), None);
+        assert_eq!(at("https://example.org/#/!k:x"), None);
+    }
 
     #[test]
     fn a_link_that_names_another_site() {

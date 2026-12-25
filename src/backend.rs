@@ -5809,6 +5809,28 @@ pub fn ask_threads(app: &App) -> bool {
     true
 }
 
+/// The Matrix account that has room `id` (`!…:server`): a room of its or a DM.
+pub fn matrix_room(app: &App, id: &str) -> Option<String> {
+    let accounts: Vec<String> = with_net(|n| n.accounts.iter().filter(|a| a.protocol == "matrix").map(|a| a.id.clone()).collect()).unwrap_or_default();
+    accounts.into_iter().find(|a| target_of(app, a, id).is_some())
+}
+
+/// The account's chat `room` opens, at message `event` when there's one (loaded if it's
+/// further back). `false`: that chat isn't here.
+pub fn open_chat_at(app: &mut App, ui: &AppWindow, account: &str, room: &str, event: Option<&str>) -> bool {
+    let here = open_key(app).is_some_and(|(a, r)| a == account && r == room);
+    if !here && !crate::open_chat_of(app, ui, account, room) {
+        return false;
+    }
+    match event {
+        Some(e) if here => jump_to(app, ui, e),
+        // (just opened, it goes to its newest messages: only the way below holds against that)
+        Some(e) => jump_far(app, ui, e),
+        None => {}
+    }
+    true
+}
+
 /// A pinned message clicked in the panel: the chat goes to it, loading older history until it
 /// is there.
 pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
@@ -5816,11 +5838,7 @@ pub fn pin_jump(app: &mut App, ui: &AppWindow, i: usize) {
     if s.get_pins_saved() {
         let Some((account, room, event)) = crate::saved::place(i) else { return };
         s.set_show_pins(false);
-        if open_key(app).is_some_and(|(a, r)| a == account && r == room) {
-            jump_to(app, ui, &event);
-        } else if crate::open_chat_of(app, ui, &account, &room) {
-            jump_far(app, ui, &event);
-        } else {
+        if !open_chat_at(app, ui, &account, &room, Some(&event)) {
             toast(ui, "That chat isn't in the list any more");
         }
         return;
