@@ -3998,7 +3998,18 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     follow_voice(ui);
     chat_lock(ui);
     refresh_workspaces(app, ui);
-    if app.ws > 0 {
+    // the open room is elsewhere now (it was put in a space, or taken out, or turned out to be a
+    // DM): it's followed there
+    let moved = here_server.as_deref().zip(here_channel.as_deref()).filter(|_| !s.get_server_home()).and_then(|(server, room)| {
+        let still = app.profiles[0].workspaces.iter().flat_map(|w| &w.servers).any(|x| x.server.id == server && x.channels.iter().any(|c| c.id == room));
+        (!still).then(|| (server.split(SEP).next().unwrap_or_default().to_string(), room.to_string()))
+    });
+    if moved.is_some() {
+        refresh_servers(app, ui);
+    }
+    if moved.is_some_and(|key| open_place(app, ui, &key)) {
+        // (that showed all of it)
+    } else if app.ws > 0 {
         let ws = app.ws;
         let found = here_server.and_then(|id| app.profiles[0].workspaces[ws].servers.iter().position(|s| s.server.id.as_str() == id));
         match found {
