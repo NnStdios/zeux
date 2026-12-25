@@ -588,6 +588,15 @@ Seen in the running app with a made-up platform, except where it says so.
 - ~~**A gap on Home where a platform without an account would be**~~: done.
 - **Reactions in dunst**: Zeux sends them as actions; dunst has no buttons, only a menu of them (`context`), which needs a dmenu-like program (`dmenu` in dunstrc).
 
+### Round 31 (nn, Dec 25)
+Seen in the running app with a made-up homeserver, not with real accounts.
+- ~~**A chat with someone new opened among other rooms first**~~: done. A server can send the room before the account's list of DMs has it; until then it was a group in "Other rooms", opened there, and gone from there a moment later. `Starting` in `crates/zeux-matrix/src/lib.rs` knows it's a DM.
+- ~~**New chat's accounts ran out of the dialog**~~: done, a list to pick from (`AccountPick`).
+- ~~**A new room was always made from the first Matrix account**~~: done, New room and New space ask which one too. It starts at the space's account, or the one used last.
+- ~~**No way to put rooms in a space**~~: done: "New room" and "Add rooms" on the space's page and in its right-click menu, which a space without rooms didn't have; "Take out of the space" in a room's menu.
+- ~~**A room that moved closed**~~: done, an open room that's put in a space, taken out or turns into a DM stays open, in its new place.
+- ~~**A space you made couldn't be deleted**~~: done, at the end of its settings (a room's too): everyone is taken out, then you leave, as Matrix has no other way. Not offered where someone else is as high as you.
+
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
 - ~~**Turning an account off in Settings doesn't stick**~~: done in round 11, tried with a Mumble account (off, reopened Settings, restarted: still off; on again connects), not with Matrix. The switch now moves at once (`account_power` sets `off` and rebuilds; the account confirms or puts it back). Matrix probably went unheard: after a failed sync the account slept inside its loop for up to a minute, so the switch and every other command waited; that wait is now a timer beside the other branches. A Matrix account whose saved session can't be opened can now be switched off (kept) and on (tries again). A Mumble account with no servers can't be off, and says so. It was: switching a matrix.org account off showed the toast but the switch flipped back on, also after reopening Settings. To try: a matrix.org account off, restart, still off.
