@@ -131,6 +131,13 @@ impl Workers {
 
 /// Runs the plugin: call it from `main`. It ends the program when Zeux closes its stdin.
 pub fn serve(connector: impl Connector) -> ! {
+    let r = serve_to(connector, tokio::io::stdout());
+    std::process::exit(i32::from(r.is_err()));
+}
+
+/// The same, but it returns when Zeux closes stdin, for a program with something of its own to
+/// end; and it answers on `out`, for one whose stdout others may write to.
+pub fn serve_to(connector: impl Connector, out: impl AsyncWrite + Unpin) -> std::io::Result<()> {
     if std::io::stdin().is_terminal() {
         eprintln!("This is a plugin for Zeux ({}): Zeux starts it. Put its folder, with plugin.toml, in plugins/ in Zeux's folder.", connector.protocol());
         std::process::exit(2);
@@ -143,18 +150,14 @@ pub fn serve(connector: impl Connector) -> ! {
         hook(p);
         std::process::exit(101);
     }));
-    let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build() {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("can't start: {e}");
-            std::process::exit(1);
-        }
-    };
-    let r = rt.block_on(serve_on(&connector, BufReader::new(tokio::io::stdin()), tokio::io::stdout()));
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().inspect_err(|e| eprintln!("can't start: {e}"))?;
+    let r = rt.block_on(serve_on(&connector, BufReader::new(tokio::io::stdin()), out));
     if let Err(e) = &r {
         eprintln!("the pipe to Zeux: {e}");
     }
-    std::process::exit(i32::from(r.is_err()));
+    // (stdin's thread may still wait for a line)
+    rt.shutdown_background();
+    r
 }
 
 /// The same over any two pipes; returns once `input` ends.
