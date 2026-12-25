@@ -130,7 +130,7 @@ fn closing(html: &str, from: usize) -> usize {
 }
 
 /// HTML as text, what it hides between bars.
-fn text_of(html: &str) -> String {
+pub fn text_of(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
     while let Some(i) = html[at..].find('<').map(|i| at + i) {

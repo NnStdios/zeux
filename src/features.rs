@@ -1348,6 +1348,46 @@ pub(crate) fn open_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f3
     show_user(app, ui, name, x, y, true);
 }
 
+/// The menu of somebody of the member list at (x, y).
+fn show_member(app: &mut App, ui: &AppWindow, m: &Member, x: f32, y: f32) {
+    show_user(app, ui, &m.name, x, y, true);
+    // (another with the same name may have come up)
+    if !m.id.is_empty() {
+        let mut u = st(ui).get_user();
+        (u.handle, u.avatar, u.status) = (address(m), m.avatar.clone(), m.status.clone());
+        (u.color, u.initials) = (m.color, m.initials.clone());
+        (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
+        st(ui).set_user(u);
+    }
+    crate::backend::block_state(app, ui);
+}
+
+/// The menu of somebody a message names, where its name was clicked.
+pub fn open_mentioned(app: &mut App, ui: &AppWindow, id: &str, name: &str) {
+    let s = st(ui);
+    let (x, y) = (s.get_press_x(), s.get_press_y());
+    let here = s.get_members().iter().find(|m| m.id == id).or_else(|| crate::backend::all_members().into_iter().find(|m| m.id == id));
+    if let Some(m) = here {
+        return show_member(app, ui, &m, x, y);
+    }
+    // not in this chat (any more): what the message says of them
+    show_user(app, ui, name, x, y, true);
+    let mut u = s.get_user();
+    u.handle = id.into();
+    s.set_user(u);
+    crate::backend::block_state(app, ui);
+}
+
+/// How `@` names somebody in the chat with these members: by name; on Matrix each by address
+/// (with the name as a note) when two of them have it, since the name alone says neither.
+pub fn mention_names(name: &str, members: &[Member]) -> Vec<(String, String)> {
+    let same: Vec<&Member> = members.iter().filter(|m| m.protocol == "matrix" && !m.id.is_empty() && m.name.to_lowercase() == name.to_lowercase()).collect();
+    if same.len() < 2 {
+        return vec![(name.to_string(), String::new())];
+    }
+    same.iter().map(|m| (m.id.trim_start_matches('@').to_string(), m.name.to_string())).collect()
+}
+
 /// The menu at (x, y), or the full profile card.
 pub fn show_user(app: &mut App, ui: &AppWindow, name: &str, x: f32, y: f32, menu: bool) {
     if name.is_empty() {
@@ -2811,16 +2851,7 @@ pub fn wire(win: &AppWindow) {
     s.on_open_member_menu(|i, x, y| {
         with_app(|app, ui| {
             let Some(m) = st(ui).get_members().row_data(i.max(0) as usize) else { return };
-            show_user(app, ui, &m.name, x, y, true);
-            // (another with the same name may have come up)
-            if !m.id.is_empty() {
-                let mut u = st(ui).get_user();
-                (u.handle, u.avatar, u.status) = (address(&m), m.avatar.clone(), m.status.clone());
-                (u.color, u.initials) = (m.color, m.initials.clone());
-                (u.may_remove, u.may_ban) = (m.may_remove, m.may_ban);
-                st(ui).set_user(u);
-            }
-            crate::backend::block_state(app, ui);
+            show_member(app, ui, &m, x, y);
         })
     });
     s.on_user_block_ask(|| with_app(|app, ui| crate::backend::ask_block(app, ui)));
@@ -2854,7 +2885,12 @@ pub fn wire(win: &AppWindow) {
             s.set_show_user(false);
             let d = s.get_draft();
             let sep = if d.is_empty() || d.ends_with(' ') { "" } else { " " };
-            s.set_draft(format!("{d}{sep}@{} ", app.x.user).into());
+            // (by address, when others here have the name)
+            let members: Vec<Member> = s.get_members().iter().collect();
+            let handle = s.get_user().handle;
+            let ways = mention_names(&app.x.user, &members);
+            let name = ways.iter().find(|w| handle.trim_start_matches('@') == w.0).unwrap_or(&ways[0]).0.clone();
+            s.set_draft(format!("{d}{sep}@{name} ").into());
             s.set_focus_composer(s.get_focus_composer() + 1);
         })
     });

@@ -345,6 +345,8 @@ export struct Message {
     pinned: bool,
     // who has read up to here (user ids, one a line; AppState.reactors), under it
     seen: string,
+    // whom its text names: a line each, the user id and (after a tab) the name as written
+    named: string,
     // the start of a thread: its replies (shown under it), the latest ("name: text") and when
     thread-count: int,
     thread-latest: string,

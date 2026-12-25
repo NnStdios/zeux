@@ -4144,6 +4144,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             may_delete: m.may_delete,
             pinned: m.pinned,
             seen: m.seen.join("\n").into(),
+            named: m.mentions.iter().map(|x| format!("{}\t{}", x.id, x.name)).collect::<Vec<_>>().join("\n").into(),
             thread_count: m.thread_count as i32,
             thread_latest: first_line(&m.thread_latest).into(),
             thread_time: if m.thread_ts_ms > 0 { core::time::short(m.thread_ts_ms).into() } else { "".into() },
@@ -4179,7 +4180,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             }
             // (a poll's answers are rows of their own, under its question)
             let said = m.poll.as_ref().map_or(x.text.to_string(), |p| format!("📊 **{}**", p.question));
-            let mut blocks = crate::rich::blocks_of(&said, UNCOVERED.with(|u| u.borrow().contains(&m.id)));
+            let mut blocks = crate::rich::blocks_of(&said, UNCOVERED.with(|u| u.borrow().contains(&m.id)), &people(&x));
             // a few emoji alone are drawn large (Discord draws up to 27 so)
             x.jumbo = blocks.is_empty() && core::emoji::emoji_only(&x.text).is_some_and(|n| n <= 27);
             // plain text too is drawn as StyledText, which can be selected
@@ -6139,6 +6140,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.may_delete == b.may_delete
         && a.pinned == b.pinned
         && a.seen == b.seen
+        && a.named == b.named
         && a.thread_count == b.thread_count
         && a.thread_latest == b.thread_latest
         && a.thread_time == b.thread_time
@@ -6953,11 +6955,16 @@ thread_local! {
     static UNCOVERED: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
 }
 
+/// Whom a message names: id, and the name as its text has it (Message.named).
+fn people(m: &Message) -> Vec<(String, String)> {
+    m.named.lines().filter_map(|l| l.split_once('\t')).map(|(id, name)| (id.to_string(), name.to_string())).collect()
+}
+
 /// Show what a message hides (its blocks clicked, or its menu).
 pub fn uncover(app: &App, mi: usize) {
     let Some(mut m) = app.messages.row_data(mi) else { return };
     UNCOVERED.with(|u| u.borrow_mut().insert(m.id.to_string()));
-    m.blocks = model(crate::rich::blocks_of(&m.text, true));
+    m.blocks = model(crate::rich::blocks_of(&m.text, true, &people(&m)));
     app.messages.set_row_data(mi, m);
 }
 

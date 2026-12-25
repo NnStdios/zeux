@@ -1061,6 +1061,7 @@ impl World {
             return i;
         }
         i.text = self.render(&m.content, server);
+        i.mentions = self.named(&m.content, server);
         i.emoji_pics = self.only_emoji(&m.content);
         // what bots and web hooks say in boxes
         for e in m.embeds.iter().filter(|e| text(e, "type") == "Text") {
@@ -1215,6 +1216,12 @@ impl World {
             at = e;
         }
         out + &t[at..]
+    }
+
+    /// The people a text names, as [`Self::render`] writes them.
+    fn named(&self, t: &str, server: &str) -> Vec<Mention> {
+        let of = |(i, e, s): (usize, usize, String)| Some(Mention { id: t[i..e].strip_prefix("<@")?.strip_suffix('>')?.into(), name: s.strip_prefix('@')?.into() });
+        self.marks(t, server).into_iter().filter_map(of).collect()
     }
 
     /// A text of nothing but custom emoji: their pictures.

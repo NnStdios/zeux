@@ -135,7 +135,7 @@ pub fn matrix_to(url: &str) -> Option<(String, Option<String>)> {
 }
 
 /// `%21` and the like as what they stand for.
-fn decoded(s: &str) -> String {
+pub fn decoded(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

@@ -3421,6 +3421,11 @@ fn wire_callbacks(win: &AppWindow) {
     }));
     // a link in a message: one that shows another site than it opens asks first
     s.on_open_message_link(|url, raw| {
+        // somebody the message names: who it is
+        if let Some((id, name)) = rich::user_of(&url) {
+            with_app(|app, ui| features::open_mentioned(app, ui, &id, &name));
+            return;
+        }
         let private = SHIFT_HELD.get();
         // a matrix.to link to a room here (or a message in it) opens it here, as in Element
         let open = move |app: &mut App, ui: &AppWindow, url: &str| {
@@ -3595,8 +3600,10 @@ fn wire_callbacks(win: &AppWindow) {
             if let Some((_, q)) = emoji::mention_completing(&text, cursor) {
                 let msgs = s.get_messages();
                 let mut names: Vec<String> = (0..msgs.row_count()).rev().filter_map(|i| msgs.row_data(i)).filter(|m| !m.system).map(|m| m.author.to_string()).collect();
-                names.extend(s.get_members().iter().map(|m| m.name.to_string()));
+                let members: Vec<Member> = s.get_members().iter().collect();
+                names.extend(members.iter().map(|m| m.name.to_string()));
                 names.retain(|n| !n.trim().is_empty());
+                let names: Vec<(String, String)> = names.iter().flat_map(|n| features::mention_names(n, &members)).collect();
                 let groups: Vec<(String, String)> = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(backend::mention_groups))).unwrap_or_default().into_iter().map(|g| (g.name, g.about)).collect();
                 hits = emoji::mention_completions(&q, &names, &groups).into_iter().map(|(n, about)| EmojiHit { emoji: "@".into(), code: n.into(), about: about.into() }).collect();
             }

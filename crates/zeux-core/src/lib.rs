@@ -527,6 +527,17 @@ pub struct MessageInfo {
     pub emoji_pics: Vec<String>,
     /// A poll to vote in (`text` says it too, for a preview, a copy and the search).
     pub poll: Option<PollInfo>,
+    /// Who the text names, each as it's written there.
+    pub mentions: Vec<Mention>,
+}
+
+/// Someone a message names: a click on the name shows who it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mention {
+    pub id: String,
+    /// As the text has it, without the `@` before it.
+    pub name: String,
 }
 
 impl MessageInfo {
@@ -711,38 +722,42 @@ pub struct GroupMention {
     pub about: String,
 }
 
-/// Where `@name` is written in `text` for each of `names` (without their `@`), as a mention: at
+/// Where `@name` is written in `text` for one of `names` (without their `@`), as a mention: at
 /// the start or after a space or an opening bracket or quote, and ending where the word does,
 /// outside code. The longest name wins where two start alike ("@Ana Maria" over "@Ana").
-/// The indices of the names found, in `names`' order.
-pub fn mentioned(text: &str, names: &[&str]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..names.len()).filter(|&i| !names[i].is_empty()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(names[i].len()));
-    let mut found = Vec::new();
+/// Each as its place in the text (the `@` with it) and the name's index.
+pub fn mention_spots(text: &str, names: &[&str]) -> Vec<(std::ops::Range<usize>, usize)> {
+    let mut order: Vec<(usize, String, usize)> = names.iter().enumerate().filter(|(_, n)| !n.is_empty()).map(|(i, n)| (i, n.to_lowercase(), n.chars().count())).collect();
+    order.sort_by_key(|(_, _, long)| std::cmp::Reverse(*long));
+    let mut out = Vec::new();
     // code (between backticks) says nothing
-    for part in text.split('`').step_by(2) {
-        let lower = part.to_lowercase();
-        // what a longer name took
-        let mut taken: Vec<std::ops::Range<usize>> = Vec::new();
-        for &i in &order {
-            let want = format!("@{}", names[i].to_lowercase());
-            let mut from = 0;
-            while let Some(at) = lower[from..].find(&want).map(|x| x + from) {
-                let end = at + want.len();
-                from = at + 1;
-                let starts = lower[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '"' | '\''));
-                let ends = lower[end..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-                if starts && ends && !taken.iter().any(|r| r.start < end && at < r.end) {
-                    taken.push(at..end);
-                    if !found.contains(&i) {
-                        found.push(i);
-                    }
-                }
-            }
+    let (mut code, mut next, mut before) = (false, 0, None);
+    for (at, c) in text.char_indices() {
+        let starts = before.is_none_or(|c: char| c.is_whitespace() || matches!(c, '(' | '[' | '{' | '"' | '\''));
+        before = Some(c);
+        code ^= c == '`';
+        if c != '@' || code || !starts || at < next {
+            continue;
+        }
+        let rest = &text[at + 1..];
+        let found = order.iter().find_map(|(i, name, long)| {
+            // (as many characters: a lower case letter can take more or fewer bytes)
+            let end = rest.char_indices().nth(*long).map_or(rest.len(), |x| x.0);
+            let mut after = rest[end..].chars();
+            let ends = match after.next() {
+                None => true,
+                // (the server of somebody's address: "@ana:example.org" isn't the Ana here)
+                Some(':') => !after.next().is_some_and(char::is_alphanumeric),
+                Some(c) => !(c.is_alphanumeric() || c == '_'),
+            };
+            (ends && rest[..end].to_lowercase() == *name).then_some((at..at + 1 + end, *i))
+        });
+        if let Some(f) = found {
+            next = f.0.end;
+            out.push(f);
         }
     }
-    found.sort();
-    found
+    out
 }
 
 /// A place in an account's own order of its servers.
@@ -1822,12 +1837,14 @@ mod tests {
     #[test]
     fn mentions_found_as_written() {
         let names = ["room", "Ana", "Ana Maria", "bob"];
-        let at = |t: &str| mentioned(t, &names);
-        assert_eq!(at("@room look"), vec![0]);
-        assert_eq!(at("hi @Ana Maria and (@BOB)"), vec![2, 3]);
-        assert_eq!(at("@Ana, @Ana Maria"), vec![1, 2]);
-        // in a word, a longer word, or code: not a mention
-        assert_eq!(at("a@room @roomy `@bob` @Anabel"), Vec::<usize>::new());
+        let at = |t: &str| mention_spots(t, &names).into_iter().map(|(r, i)| (t[r].to_string(), i)).collect::<Vec<_>>();
+        let is = |t: &str, want: &[(&str, usize)]| assert_eq!(at(t), want.iter().map(|(s, i)| (s.to_string(), *i)).collect::<Vec<_>>(), "{t}");
+        is("@room look", &[("@room", 0)]);
+        is("hi @Ana Maria and (@BOB)", &[("@Ana Maria", 2), ("@BOB", 3)]);
+        is("@Ana, @Ana Maria: @ana", &[("@Ana", 1), ("@Ana Maria", 2), ("@ana", 1)]);
+        // in a word, a longer word, code or somebody else's address: not a mention
+        is("a@room @roomy `@bob` @Anabel @ana:x.org", &[]);
+        assert_eq!(mention_spots("Šta @ŠTA", &["Šta"]), [(5..10, 0)]);
     }
 
     #[test]

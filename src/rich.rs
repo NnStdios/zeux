@@ -23,8 +23,49 @@ fn code(text: &str, lang: &str) -> TextBlock {
 /// Where a hidden stretch's blocks link to: a click shows what is under them.
 pub const HIDDEN: &str = "zeux:hidden";
 
-/// A message's blocks, with what is between `||` blacked out until it's `shown`.
-pub fn blocks_of(text: &str, shown: bool) -> Vec<TextBlock> {
+/// Where the name of somebody a message names links to: their id and the name after it, each
+/// encoded (`user_link`), for a click that shows who it is.
+const USER: &str = "zeux:user:";
+
+fn user_link(id: &str, name: &str) -> String {
+    let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() { char::from(b).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+    format!("{USER}{}:{}", enc(id), enc(name))
+}
+
+/// Who such a link is to: (id, name).
+pub fn user_of(link: &str) -> Option<(String, String)> {
+    let (id, name) = link.strip_prefix(USER)?.split_once(':')?;
+    Some((crate::linkcheck::decoded(id), crate::linkcheck::decoded(name)))
+}
+
+/// The text with everybody it names (`people`: id and name) a link.
+fn with_people(text: &str, people: &[(String, String)]) -> String {
+    let names: Vec<&str> = people.iter().map(|p| p.1.as_str()).collect();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (r, i) in zeux_core::mention_spots(text, &names) {
+        if text[r.end..].starts_with("](") {
+            continue;
+        }
+        out.push_str(&text[at..r.start]);
+        out.push('[');
+        for c in text[r.clone()].chars() {
+            // (`<` is seen to with the rest of the line)
+            if c.is_ascii_punctuation() && c != '<' {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out.push_str(&format!("]({})", user_link(&people[i].0, &people[i].1)));
+        at = r.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// A message's blocks, with what is between `||` blacked out until it's `shown`, and whom it
+/// names (`people`) as links.
+pub fn blocks_of(text: &str, shown: bool, people: &[(String, String)]) -> Vec<TextBlock> {
     use zeux_core::spoiler;
     // the shrug's arms aren't formatting
     let armed;
@@ -35,10 +76,10 @@ pub fn blocks_of(text: &str, shown: bool) -> Vec<TextBlock> {
         text
     };
     if spoiler::find(text).is_empty() {
-        return blocks(text);
+        return blocks(&with_people(text, people));
     }
     let text = spoiler::replace(text, |l| if shown { l.to_string() } else { format!("[{}]({HIDDEN})", spoiler::blocks(l)) });
-    let b = blocks(&text);
+    let b = blocks(&with_people(&text, people));
     if b.is_empty() { vec![plain(&text)] } else { b }
 }
 
@@ -199,10 +240,24 @@ mod tests {
 
     #[test]
     fn hidden_until_shown() {
-        let raw = |t: &str, shown| blocks_of(t, shown).into_iter().map(|b| b.raw.to_string()).collect::<Vec<_>>();
+        let raw = |t: &str, shown| blocks_of(t, shown, &[]).into_iter().map(|b| b.raw.to_string()).collect::<Vec<_>>();
         assert_eq!(raw("so ||he dies|| ok", false), ["so ██ ████ ok"]);
         assert_eq!(raw("so ||he dies|| ok", true), ["so he dies ok"]);
-        assert!(blocks_of("nothing hidden", false).is_empty());
+        assert!(blocks_of("nothing hidden", false, &[]).is_empty());
+    }
+
+    #[test]
+    fn people_are_links() {
+        let people = [("@ana:x.org".to_string(), "Ana_[1]".to_string())];
+        let b = blocks_of("hi @Ana_[1], **ok** `@Ana_[1]`", false, &people);
+        assert_eq!(b.iter().map(|b| b.raw.to_string()).collect::<Vec<_>>(), ["hi @Ana_[1], ok @Ana_[1]"]);
+        let link = b[0].text.split("](").nth(1).unwrap().split(')').next().unwrap().to_string();
+        assert_eq!(user_of(&link), Some(people[0].clone()));
+        assert_eq!(user_of("https://x.org"), None);
+        // hidden with the rest, until it's shown
+        assert_eq!(blocks_of("||@Ana_[1]||", false, &people)[0].raw, "████████");
+        assert_eq!(blocks_of("||@Ana_[1]||", true, &people)[0].raw, "@Ana_[1]");
+        assert!(blocks_of("hi Ana_[1]", false, &[]).iter().all(|b| b.raw == "hi Ana_[1]"));
     }
 
     #[test]

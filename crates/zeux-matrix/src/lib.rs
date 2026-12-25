@@ -15,6 +15,7 @@ mod first;
 mod index;
 mod order;
 mod media;
+mod pill;
 mod room;
 mod search;
 mod seek;
@@ -886,7 +887,7 @@ impl Account {
             }
             AccountCommand::Send { room, text, reply_to } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
-                let mentions = self.mentions_of(&room, &text).await;
+                let named = self.mentions_of(&room, &text, &[]).await;
                 let ctx_events = self.ctx.events.clone();
                 let id = self.ctx.id.clone();
                 let (before, done) = self.send_turn();
@@ -897,7 +898,7 @@ impl Account {
                         let _ = b.await;
                     }
                     let _done = done;
-                    let content = with_mentions(text_content(&text), mentions);
+                    let content = content_with(&text, named);
                     let r = match reply_to.and_then(|e| OwnedEventId::try_from(e).ok()) {
                         Some(ev) => t.send_reply(content, ev).await.map(|_| ()),
                         None => t.send(content.with_relation(None).into()).await.map(|_| ()),
@@ -971,11 +972,12 @@ impl Account {
             AccountCommand::Edit { room, event, text } => {
                 let Some(t) = self.timeline_for(&room).await else { return };
                 let Some(item) = item_id(&event) else { return };
-                let mentions = self.mentions_of(&room, &text).await;
+                let before = self.open.as_ref().filter(|o| o.key == room).and_then(|o| o.shown.iter().find(|m| m.id == event)).map(|m| m.mentions.clone()).unwrap_or_default();
+                let named = self.mentions_of(&room, &text, &before).await;
                 let (ev, id) = (self.ctx.events.clone(), self.ctx.id.clone());
                 tokio::spawn(async move {
                     // (only those it newly names are notified: the SDK leaves out the old ones)
-                    let content = EditedContent::RoomMessage(with_mentions(text_content(&text), mentions));
+                    let content = EditedContent::RoomMessage(content_with(&text, named));
                     if let Err(e) = t.edit(&item, content).await {
                         ev.send(Event::Notice { account: id, text: format!("Couldn't edit the message: {}", short_err(&e.to_string())) });
                     }
@@ -1826,36 +1828,22 @@ impl Account {
         self.open = Some(o);
     }
 
-    /// Who a message names, for its `m.mentions`: the room's members it writes as `@name` (their
-    /// display name or their ID), and `@room`. With `m.mentions` set the servers notify only
-    /// those (a reply's already names who it answers), so it has to name them all. `None`:
-    /// nobody, the text alone then says who is notified (the legacy push rules).
-    async fn mentions_of(&self, room: &str, text: &str) -> Option<Mentions> {
+    /// Who a message names: the room's members it writes as `@name` (their display name or their
+    /// ID), and `@room`. With `m.mentions` set the servers notify only those (a reply's already
+    /// names who it answers), so it has to name them all. `before`: whom the message named, when
+    /// it's one being changed (two may have the name it has them by).
+    async fn mentions_of(&self, room: &str, text: &str, before: &[Mention]) -> Named {
         if !text.contains('@') {
-            return None;
+            return Named::default();
         }
-        let r = OwnedRoomId::try_from(split_thread(room).0).ok().and_then(|id| self.client.get_room(&id))?;
-        let members = r.members_no_sync(RoomMemberships::JOIN).await.unwrap_or_default();
-        // "room", then each member by name and by ID; a name two of them share names neither
-        let mut names: Vec<(String, Option<OwnedUserId>)> = vec![("room".into(), None)];
-        for m in &members {
-            let id = m.user_id().to_owned();
-            for n in [m.name().to_string(), id.as_str().trim_start_matches('@').to_string()] {
-                match names.iter_mut().find(|(x, _)| x.eq_ignore_ascii_case(&n)) {
-                    Some((_, who)) if who.as_ref() != Some(&id) => *who = None,
-                    Some(_) => {}
-                    None => names.push((n, Some(id.clone()))),
-                }
-            }
-        }
-        let refs: Vec<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
-        let found = zeux_core::mentioned(text, &refs);
-        if found.is_empty() {
-            return None;
-        }
-        let mut m = Mentions::with_user_ids(found.iter().filter_map(|&i| names[i].1.clone()));
-        m.room = found.contains(&0);
-        (m.room || !m.user_ids.is_empty()).then_some(m)
+        let Some(r) = OwnedRoomId::try_from(split_thread(room).0).ok().and_then(|id| self.client.get_room(&id)) else { return Named::default() };
+        // (asked for if they aren't all here yet: a name nobody here has is only text)
+        let members = match tokio::time::timeout(Duration::from_secs(5), r.members(RoomMemberships::JOIN)).await {
+            Ok(Ok(m)) => m,
+            _ => r.members_no_sync(RoomMemberships::JOIN).await.unwrap_or_default(),
+        };
+        let all: Vec<(String, String)> = members.iter().map(|m| (m.user_id().to_string(), m.name().to_string())).collect();
+        named(text, &all, self.me.as_str(), before)
     }
 
     async fn publish_members(&self, room: &Room) {
@@ -2316,9 +2304,55 @@ fn short_err(e: &str) -> String {
     if e.chars().count() > 120 { format!("{}…", e.chars().take(120).collect::<String>()) } else { e.to_string() }
 }
 
-/// A message's content with its `m.mentions`, if it names anyone (`Account::mentions_of`).
-fn with_mentions(c: RoomMessageEventContentWithoutRelation, m: Option<Mentions>) -> RoomMessageEventContentWithoutRelation {
-    match m {
+/// Who a message being sent names (`Account::mentions_of`).
+#[derive(Default)]
+struct Named {
+    /// for its `m.mentions`; `None`: nobody, the text alone then says who is notified (the
+    /// legacy push rules)
+    mentions: Option<Mentions>,
+    /// for the links in its HTML (`pill::write`)
+    people: Vec<(String, String, String)>,
+}
+
+/// Who of `members` (id, name) `text` names. A name two of them share names neither (their
+/// address does), but if you are one of the two it's the other's.
+fn named(text: &str, members: &[(String, String)], me: &str, before: &[Mention]) -> Named {
+    let shown = |id: &str| members.iter().find(|m| m.0 == id).map(|m| m.1.clone());
+    let mut people: Vec<(String, String, String)> = before.iter().map(|m| (m.name.clone(), m.id.clone(), shown(&m.id).unwrap_or_else(|| m.name.clone()))).collect();
+    let kept = people.len();
+    let mut shared: HashSet<String> = HashSet::new();
+    // (yours last: another's of the same name goes first)
+    for (id, name) in members.iter().filter(|m| m.0 != me).chain(members.iter().filter(|m| m.0 == me)) {
+        for typed in [name.as_str(), id.trim_start_matches('@')] {
+            match people.iter().position(|p| p.0.to_lowercase() == typed.to_lowercase()) {
+                None => people.push((typed.to_string(), id.clone(), name.clone())),
+                Some(i) if i >= kept && people[i].1 != *id && id != me => {
+                    shared.insert(typed.to_lowercase());
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    let mut i = 0;
+    people.retain(|p| {
+        i += 1;
+        i <= kept || !shared.contains(&p.0.to_lowercase())
+    });
+    let names: Vec<&str> = people.iter().map(|p| p.0.as_str()).chain(["room"]).collect();
+    let spots = zeux_core::mention_spots(text, &names);
+    let mut m = Mentions::with_user_ids(spots.iter().filter_map(|(_, i)| people.get(*i)).filter_map(|p| OwnedUserId::try_from(p.1.as_str()).ok()));
+    m.room = spots.iter().any(|(_, i)| *i == people.len());
+    let any = m.room || !m.user_ids.is_empty();
+    // only those in it: `people` may be a whole big room's
+    let used: HashSet<usize> = spots.iter().map(|s| s.1).collect();
+    let people = people.into_iter().enumerate().filter(|(i, _)| used.contains(i)).map(|(_, p)| p).collect();
+    Named { mentions: any.then_some(m), people }
+}
+
+/// A message to send, with whom it names.
+fn content_with(text: &str, named: Named) -> RoomMessageEventContentWithoutRelation {
+    let c = text_content(text, &named.people);
+    match named.mentions {
         Some(m) => c.add_mentions(m),
         None => c,
     }
@@ -2352,27 +2386,41 @@ fn html_of(t: &MessageType) -> Option<&str> {
     .map(|f| f.body.as_str())
 }
 
-/// A text to send: its Markdown as HTML, and what is between `||` hidden there.
-fn text_content(text: &str) -> RoomMessageEventContentWithoutRelation {
+/// A text to send: its Markdown as HTML, what is between `||` hidden there, and `people` as links.
+fn text_content(text: &str, people: &[(String, String, String)]) -> RoomMessageEventContentWithoutRelation {
+    use matrix_sdk::ruma::events::room::message::FormattedBody;
     // `/me waves`, and `/plain` for what isn't Markdown (src/commands.rs)
     if let Some(what) = text.strip_prefix("/me ") {
-        return RoomMessageEventContentWithoutRelation::emote_markdown(what.trim());
+        let what = what.trim();
+        return match FormattedBody::markdown(pill::write(what, people)) {
+            Some(f) => RoomMessageEventContentWithoutRelation::emote_html(what, f.body),
+            None => RoomMessageEventContentWithoutRelation::emote_plain(what),
+        };
     }
     if let Some(what) = text.strip_prefix("/plain ") {
         return RoomMessageEventContentWithoutRelation::text_plain(what.trim());
     }
+    let linked = pill::write(text, people);
     if spoiler::find(text).is_empty() {
-        return RoomMessageEventContentWithoutRelation::text_markdown(text);
+        return match FormattedBody::markdown(&linked) {
+            Some(f) => RoomMessageEventContentWithoutRelation::text_html(text, f.body),
+            None => RoomMessageEventContentWithoutRelation::text_plain(text),
+        };
     }
-    let marked = spoiler::replace(text, |l| format!("<span data-mx-spoiler>{}</span>", l.trim()));
-    let html = matrix_sdk::ruma::events::room::message::FormattedBody::markdown(&marked).map_or(marked, |f| f.body);
+    let marked = spoiler::replace(&linked, |l| format!("<span data-mx-spoiler>{}</span>", l.trim()));
+    let html = FormattedBody::markdown(&marked).map_or(marked, |f| f.body);
     RoomMessageEventContentWithoutRelation::text_html(text, html)
+}
+
+/// A text as Zeux shows it: what its HTML hides between bars, whom it names as `@name`.
+fn shown_text(body: &str, html: Option<&str>) -> String {
+    pill::read(spoiler::from_html(body, html), html, &[]).0
 }
 
 fn body_of(c: &TimelineItemContent) -> String {
     match c {
         TimelineItemContent::MsgLike(x) => match &x.kind {
-            MsgLikeKind::Message(msg) => spoiler::from_html(msg.body(), html_of(msg.msgtype())),
+            MsgLikeKind::Message(msg) => shown_text(msg.body(), html_of(msg.msgtype())),
             MsgLikeKind::Sticker(_) => "Sticker".into(),
             MsgLikeKind::Poll(p) => format!("📊 {}", p.results().question),
             MsgLikeKind::UnableToDecrypt(_) => "🔒 encrypted".into(),
@@ -2624,15 +2672,11 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                     // the message names you (its mentions, or your ID in the text): the SDK's own
                     // highlight is lost on a message decrypted after it came in, so it is
                     // worked out here too
-                    let formatted = match msg.msgtype() {
-                        MessageType::Text(t) => t.formatted.as_ref(),
-                        MessageType::Notice(t) => t.formatted.as_ref(),
-                        MessageType::Emote(t) => t.formatted.as_ref(),
-                        _ => None,
-                    };
-                    m.text = spoiler::from_html(&m.text, formatted.map(|f| f.body.as_str()));
+                    let html = html_of(msg.msgtype());
+                    let ids: Vec<String> = msg.mentions().map(|x| x.user_ids.iter().map(|u| u.to_string()).collect()).unwrap_or_default();
+                    (m.text, m.mentions) = pill::read(spoiler::from_html(&m.text, html), html, &ids);
                     m.link = if m.link.is_empty() { String::new() } else { preview_link(&m.text).unwrap_or_default() };
-                    if msg.mentions().is_some_and(|x| x.user_ids.contains(me)) || who.named_in(msg.body(), formatted.map(|f| f.body.as_str())) {
+                    if msg.mentions().is_some_and(|x| x.user_ids.contains(me)) || who.named_in(msg.body(), html) {
                         m.mentions_me = true;
                     }
                 }
@@ -2770,7 +2814,7 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
 fn version_text(v: &serde_json::Value) -> Option<String> {
     let c = &v["content"];
     let c = c.get("m.new_content").unwrap_or(c);
-    Some(spoiler::from_html(c["body"].as_str()?, c["formatted_body"].as_str()))
+    Some(shown_text(c["body"].as_str()?, c["formatted_body"].as_str()))
 }
 
 /// Every version of a message, the latest first: itself, and each edit its author made.
@@ -3457,7 +3501,7 @@ fn preview_of(t: &MessageType) -> String {
         MessageType::Video(f) => media(f.caption(), MediaKind::Video, false, false, &f.filename, &f.body),
         MessageType::Audio(f) => media(f.caption(), MediaKind::Audio, false, f.voice.is_some(), &f.filename, &f.body),
         MessageType::Location(_) => "📍 Location".into(),
-        other => spoiler::from_html(other.body(), html_of(other)),
+        other => shown_text(other.body(), html_of(other)),
     };
     strip_reply_fallback(&text).to_string()
 }
@@ -3813,7 +3857,7 @@ mod tests {
 
     #[test]
     fn hidden_text_goes_out_marked() {
-        let html = |t: &str| match text_content(t).msgtype {
+        let html = |t: &str| match text_content(t, &[]).msgtype {
             MessageType::Text(t) => (t.body, t.formatted.map(|f| f.body).unwrap_or_default()),
             _ => unreachable!(),
         };
@@ -3838,6 +3882,28 @@ mod tests {
         let mut told = plain;
         (told.filename, told.body) = (Some("IMG_1.jpg".into()), "the lake".into());
         assert_eq!(picture(told), "the lake");
+    }
+
+    #[test]
+    fn who_a_message_names() {
+        let m = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let all = [m("@me:x.org", "Nn"), m("@nn:y.org", "Nn"), m("@a:x.org", "Bo"), m("@b:x.org", "bo"), m("@ana:x.org", "Ana")];
+        let ids = |t: &str, before: &[Mention]| {
+            let n = named(t, &all, "@me:x.org", before);
+            (n.mentions.as_ref().is_some_and(|m| m.room), n.mentions.map(|m| m.user_ids.iter().map(|u| u.to_string()).collect::<Vec<_>>()).unwrap_or_default())
+        };
+        assert_eq!(ids("@Ana and @room", &[]), (true, vec!["@ana:x.org".to_string()]));
+        // of two with one name neither, but by address; yours is the other's
+        assert_eq!(ids("@bo", &[]), (false, vec![]));
+        assert_eq!(ids("@b:x.org", &[]), (false, vec!["@b:x.org".to_string()]));
+        assert_eq!(ids("@nn", &[]), (false, vec!["@nn:y.org".to_string()]));
+        assert_eq!(ids("@me:x.org", &[]), (false, vec!["@me:x.org".to_string()]));
+        // changing a message that named one of them keeps who it was
+        assert_eq!(ids("@Bo!", &[Mention { id: "@b:x.org".into(), name: "Bo".into() }]), (false, vec!["@b:x.org".to_string()]));
+        // it goes out as a link to them, the text as typed
+        let c = content_with("@b:x.org **hi**", named("@b:x.org **hi**", &all, "@me:x.org", &[]));
+        let MessageType::Text(t) = c.msgtype else { panic!() };
+        assert_eq!((t.body.as_str(), t.formatted.unwrap().body.as_str()), ("@b:x.org **hi**", "<a href=\"https://matrix.to/#/@b:x.org\">@bo</a> <strong>hi</strong>"));
     }
 
     #[test]

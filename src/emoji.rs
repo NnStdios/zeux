@@ -185,18 +185,21 @@ pub fn mention_completing(text: &str, cursor: usize) -> Option<(usize, String)> 
     Some((at, name.to_string()))
 }
 
-/// What the `@name` popup lists: the chat's people (`names`, the most likely first) and who
-/// else `@` reaches there (`groups`, with what each notifies: `@room`, `@everyone`, roles).
-/// Names starting with what was typed, then ones with a word starting with it, people before
-/// groups in each; at most eight, each with its note ("" for a person).
-pub fn mention_completions(query: &str, names: &[String], groups: &[(String, String)]) -> Vec<(String, String)> {
+/// What the `@name` popup lists: the chat's people (`names`, the most likely first; a note is
+/// the name of somebody who is written by address) and who else `@` reaches there (`groups`,
+/// with what each notifies: `@room`, `@everyone`, roles). Names starting with what was typed,
+/// then ones with a word starting with it, people before groups in each; at most eight, each
+/// with its note.
+pub fn mention_completions(query: &str, names: &[(String, String)], groups: &[(String, String)]) -> Vec<(String, String)> {
     let q = query.to_lowercase();
     let starts = |n: &str| n.to_lowercase().starts_with(&q);
     let word = |n: &str| n.to_lowercase().split([' ', '_', '.', '-']).any(|w| w.starts_with(&q));
-    let people = names.iter().map(|n| (n.clone(), String::new()));
-    let all: Vec<(String, String)> = people.chain(groups.iter().cloned()).collect();
-    let mut out: Vec<(String, String)> = all.iter().filter(|(n, _)| starts(n)).cloned().collect();
-    out.extend(all.iter().filter(|(n, _)| !starts(n) && word(n)).cloned());
+    // (typed, note, what else it goes by)
+    let people = names.iter().map(|(n, note)| (n, note, note.as_str()));
+    let all: Vec<(&String, &String, &str)> = people.chain(groups.iter().map(|(n, note)| (n, note, ""))).collect();
+    let first = |x: &(&String, &String, &str)| starts(x.0) || (!x.2.is_empty() && starts(x.2));
+    let mut out: Vec<(String, String)> = all.iter().filter(|x| first(x)).map(|x| (x.0.clone(), x.1.clone())).collect();
+    out.extend(all.iter().filter(|x| !first(x) && (word(x.0) || word(x.2) && !x.2.is_empty())).map(|x| (x.0.clone(), x.1.clone())));
     let mut seen = std::collections::HashSet::new();
     out.retain(|(n, _)| seen.insert(n.clone()));
     out.truncate(8);
@@ -235,11 +238,16 @@ mod tests {
 
     #[test]
     fn mentions_list_people_then_groups() {
-        let names = vec!["Rob".to_string(), "Ana Rose".to_string(), "Rob".to_string()];
+        let by_name = |n: &str| (n.to_string(), String::new());
+        let names = vec![by_name("Rob"), by_name("Ana Rose"), by_name("Rob")];
         let groups = vec![("room".to_string(), "Notifies everyone in the room".to_string())];
         let got: Vec<String> = mention_completions("ro", &names, &groups).into_iter().map(|x| x.0).collect();
         assert_eq!(got, ["Rob", "room", "Ana Rose"]);
         assert_eq!(mention_completions("roo", &names, &groups)[0].1, "Notifies everyone in the room");
+        // two of one name: by address, found by the name too
+        let two = [("a1:x.org".to_string(), "Rob".to_string()), ("a2:x.org".to_string(), "Rob".to_string())];
+        assert_eq!(mention_completions("rob", &two, &groups), two);
+        assert_eq!(mention_completions("a2", &two, &groups), two[1..]);
     }
 
     #[test]

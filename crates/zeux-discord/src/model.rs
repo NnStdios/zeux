@@ -1063,6 +1063,7 @@ impl State {
         let content = m.get("content").and_then(Value::as_str).unwrap_or("");
         let tags = ["<@", "<#", "<:", "<a:", "<t:"].iter().any(|t| content.contains(t));
         let mut text = self.render(content, g, &names);
+        let named = self.named(content, &names);
         if text.trim().is_empty() {
             let embeds: Vec<String> = arr(m, "embeds").iter().map(|e| [s(e, "title"), s(e, "description")].into_iter().flatten().collect::<Vec<_>>().join("\n")).filter(|t| !t.is_empty()).collect();
             text = embeds.join("\n\n");
@@ -1165,6 +1166,7 @@ impl State {
             },
             emoji_pics: emoji_only(content),
             poll: None,
+            mentions: named,
             id,
             ..Default::default()
         };
@@ -1229,6 +1231,12 @@ impl State {
         }
         out.push_str(rest);
         out
+    }
+
+    /// The people a message's text names, as [`Self::render`] writes them.
+    fn named(&self, content: &str, names: &HashMap<String, String>) -> Vec<zeux_core::Mention> {
+        let ids = content.split("<@").skip(1).filter_map(|p| p.split_once('>')).map(|(id, _)| id.trim_start_matches('!')).filter(|id| id.parse::<u64>().is_ok());
+        ids.map(|id| zeux_core::Mention { id: id.into(), name: names.get(id).cloned().unwrap_or_else(|| self.user_name(id)) }).collect()
     }
 
     /// The roles you may `@` in a channel, the top of the server's list first: the mentionable

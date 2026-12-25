@@ -1221,6 +1221,7 @@ impl World {
             return i;
         }
         i.text = self.render(&m.content, guild);
+        i.mentions = self.named(&m.content, guild);
         i.emoji_pics = self.only_emoji(&m.content);
         if m.content.is_empty() && !m.stickers.is_empty() && !self.media.is_empty() {
             i.text = m.stickers.iter().map(|s| format!(":{}:", s.name)).collect::<Vec<_>>().join(" ");
@@ -1411,6 +1412,16 @@ impl World {
             at = e;
         }
         out + &t[at..]
+    }
+
+    /// The people a text names, as [`Self::render`] writes them.
+    fn named(&self, t: &str, guild: Id) -> Vec<Mention> {
+        let of = |(i, e, s): (usize, usize, String)| {
+            let id = t[i..e].strip_prefix("<@")?.strip_suffix('>')?.trim_start_matches('!');
+            (!id.starts_with('&')).then_some(())?;
+            Some(Mention { id: id.into(), name: s.strip_prefix('@')?.into() })
+        };
+        self.marks(t, guild).into_iter().filter_map(of).collect()
     }
 
     /// A text of nothing but custom emoji: their pictures.
