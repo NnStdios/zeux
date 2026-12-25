@@ -633,7 +633,9 @@ component WorkspaceButton inherits Rectangle {
             if (self.has-hover) {
                 AppState.rail-tip = ws.kind == "home" ? "Home" : ws.name;
                 AppState.rail-tip-sub = ws.kind == "home" ? "Every platform and account"
-                    : root.selected ? "Shown · click to stop filtering" : "Click to show only " + ws.name;
+                    : root.selected ? "Shown · click to leave it out"
+                    // (several can be on at once)
+                    : AppState.filtering ? "Click to show " + ws.name + " too" : "Click to show only " + ws.name;
                 AppState.rail-tip-voice-count = 0;
                 AppState.rail-tip-y = self.absolute-position.y + self.height / 2;
             } else if (AppState.rail-tip == (ws.kind == "home" ? "Home" : ws.name)) {
