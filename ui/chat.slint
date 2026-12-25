@@ -779,12 +779,20 @@ component MessageRow inherits Rectangle {
                                 default-color: Theme.text-muted;
                             }
                         }
-                        if b.kind == "code": Rectangle {
+                        if b.kind == "code": cblk := Rectangle {
+                            // a long one (a pasted log) shows its first lines, and a bar under
+                            // them shows all of it; folded again for another message in the row
+                            property <bool> tall: b.lines > 15;
+                            property <bool> open;
+                            property <length> bar: self.tall ? 30px : 0px;
+                            property <string> src: b.text;
+                            changed src => { self.open = false; }
                             border-radius: Theme.r-sm;
                             background: Theme.dark ? #00000040 : #0000000d;
                             border-width: 1px;
                             border-color: Theme.glass-border;
-                            height: cbl.preferred-height + 4px;
+                            clip: true;
+                            height: (self.tall && !self.open ? min(cbl.preferred-height, 300px) : cbl.preferred-height) + 4px + self.bar;
                             if b.lang != "": Text {
                                 x: parent.width - self.width - 34px;
                                 y: 6px;
@@ -795,17 +803,23 @@ component MessageRow inherits Rectangle {
                             }
                             cta := TouchArea {
                                 // (in here, so the pointer over the text is over the block too)
-                                cbl := VerticalLayout {
-                                    y: 2px;
-                                    padding: 10px;
-                                    padding-right: 36px;
-                                    MessageText {
-                                        of: root.index;
-                                        nth: bi;
-                                        b: b;
-                                        default-font-family: Theme.mono-family;
-                                        default-font-size: Theme.fs-sm;
-                                        default-color: Theme.text.with-alpha(0.9);
+                                height: parent.height - cblk.bar;
+                                // (folded: what's below is cut off above the bar)
+                                Rectangle {
+                                    clip: true;
+                                    cbl := VerticalLayout {
+                                        y: 2px;
+                                        height: self.preferred-height;
+                                        padding: 10px;
+                                        padding-right: 36px;
+                                        MessageText {
+                                            of: root.index;
+                                            nth: bi;
+                                            b: b;
+                                            default-font-family: Theme.mono-family;
+                                            default-font-size: Theme.fs-sm;
+                                            default-color: Theme.text.with-alpha(0.9);
+                                        }
                                     }
                                 }
                                 if cta.has-hover: IconButton {
@@ -815,6 +829,27 @@ component MessageRow inherits Rectangle {
                                     size: 26px;
                                     icon-size: 14px;
                                     clicked => { AppState.copy-text(b.text); }
+                                }
+                            }
+                            if cblk.tall: Rectangle {
+                                y: parent.height - cblk.bar;
+                                height: cblk.bar;
+                                background: fta.has-hover ? Theme.hover : transparent;
+                                Rectangle {
+                                    y: 0;
+                                    height: 1px;
+                                    background: Theme.glass-border;
+                                }
+                                Text {
+                                    text: cblk.open ? "Show less" : "Show all " + b.lines + " lines";
+                                    color: fta.has-hover ? Theme.text : Theme.text-muted;
+                                    font-size: Theme.fs-xs;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                fta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { cblk.open = !cblk.open; }
                                 }
                             }
                         }

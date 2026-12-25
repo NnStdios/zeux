@@ -11,7 +11,7 @@ fn has_markup(text: &str) -> bool {
 
 /// A message without formatting, as one block all the same: StyledText, so it can be selected.
 pub fn plain(text: &str) -> TextBlock {
-    TextBlock { kind: "md".into(), styled: StyledText::from_plain_text(text), text: text.into(), lang: "".into(), raw: text.into() }
+    TextBlock { kind: "md".into(), styled: StyledText::from_plain_text(text), text: text.into(), lang: "".into(), raw: text.into(), lines: text.lines().count() as i32 }
 }
 
 /// A code block, as typed (coloured when its language is one Zeux knows).
@@ -62,7 +62,7 @@ pub fn blocks(text: &str) -> Vec<TextBlock> {
             let t = md.join("\n");
             let st = styled(&t);
             let raw = i_slint_core::styled_text::get_raw_text(&st).as_ref().into();
-            out.push(TextBlock { kind: kind.into(), styled: st, text: t.into(), lang: "".into(), raw });
+            out.push(TextBlock { kind: kind.into(), styled: st, text: t.clone().into(), lang: "".into(), raw, lines: t.lines().count() as i32 });
             md.clear();
         }
     };

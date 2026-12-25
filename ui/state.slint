@@ -154,6 +154,8 @@ export struct TextBlock {
     lang: string,
     // what `styled` shows, without its Markdown: a selection's offsets count in it
     raw: string,
+    // how many lines it has (a code block longer than 15 folds)
+    lines: int,
 }
 
 /// A room on a server's home page.
