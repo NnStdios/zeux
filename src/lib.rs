@@ -269,7 +269,7 @@ fn edit_step(app: &mut App, ui: &AppWindow, dir: i32) -> bool {
 /// then it's sent as typed.
 fn substitute(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     let Some((old, new, all)) = commands::substitution(text) else { return false };
-    if !backend::real_chat(app) || backend::chat_protocol(app) == "mumble" {
+    if !backend::real_chat(app) || !backend::chat_caps(ui).edits {
         return false;
     }
     let n = app.messages.row_count();
@@ -292,7 +292,7 @@ fn substitute(app: &mut App, ui: &AppWindow, text: &str) -> bool {
 /// it's there), as Discord and Slack do. False when it isn't one, or there's no message.
 fn react_last(app: &mut App, ui: &AppWindow, text: &str) -> bool {
     let Some(key) = commands::reaction(text) else { return false };
-    if !backend::real_chat(app) || backend::chat_protocol(app) == "mumble" {
+    if !backend::real_chat(app) || !backend::chat_caps(ui).reactions {
         return false;
     }
     let n = app.messages.row_count();
