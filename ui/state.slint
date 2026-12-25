@@ -975,6 +975,10 @@ export global AppState {
     in-out property <[string]> recent-reactions: ["💀", "👍", "☝️", "👀", "😭", "😂", "🔥", "👎"];
     // how many of the recent reactions the hover toolbar on a message offers (Settings)
     in-out property <int> quick-reactions: 8;
+    // the interface size, in percent of the screen's own scale (Ctrl + / Ctrl − / Ctrl 0)
+    in-out property <int> zoom: 100;
+    callback zoom-press(int);
+    callback zoom-pick(int);
     // the reaction picker: for message `react-for` (-1: closed; 1048576: a notification's,
     // NOTICE_REACT in src/lib.rs), its corner at (x, y) in the window
     in-out property <int> react-for: -1;

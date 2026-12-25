@@ -292,6 +292,8 @@ pub struct Prefs {
     pub island_gap: u32,
     /// how many recent reactions the hover toolbar offers
     pub quick_reactions: u32,
+    /// the interface size, in percent of the screen's own
+    pub zoom: u32,
     pub composer_island: bool,
     /// the title bar as an island like the others
     pub top_island: bool,
@@ -398,6 +400,7 @@ impl Default for Prefs {
             soft_ends: 20,
             island_gap: 10,
             quick_reactions: 8,
+            zoom: 100,
             composer_island: false,
             top_island: true,
             top_size: 40,
@@ -581,6 +584,7 @@ impl Prefs {
             put("soft_end_px", self.soft_ends.to_string());
             put("island_gap", self.island_gap.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
+            put("zoom", self.zoom.to_string());
             put("composer_island", self.composer_island.to_string());
             put("top_island", self.top_island.to_string());
             put("top_size", self.top_size.to_string());
@@ -924,6 +928,7 @@ impl Prefs {
                 "island_gap" => self.island_gap = u.unwrap_or(self.island_gap).min(40),
                 "soft_end_px" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
                 "quick_reactions" => self.quick_reactions = u.unwrap_or(self.quick_reactions).clamp(1, 16),
+                "zoom" => self.zoom = u.unwrap_or(self.zoom).clamp(67, 200),
                 "composer_island" => self.composer_island = b,
                 "top_island" => self.top_island = b,
                 "top_size" => self.top_size = u.unwrap_or(self.top_size).clamp(32, 64),

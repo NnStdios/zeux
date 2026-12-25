@@ -43,6 +43,7 @@ mod palette;
 mod people;
 mod theme;
 mod threads;
+mod zoom;
 mod typefx;
 mod vim;
 mod vimre;
@@ -1604,6 +1605,23 @@ pub fn run(launch: Launch) {
                     let t = ui.global::<Theme>();
                     material::apply(win, t.get_translucent(), t.get_dark());
                 }
+                // the interface size, once the window knows its screen
+                let weak = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        zoom::apply(&ui, st(&ui).get_zoom().max(0) as u32);
+                    }
+                });
+            }
+            // another monitor: Slint sets the window to its factor; the size goes on top again
+            if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = ev {
+                zoom::screen_changed(*scale_factor);
+                let weak = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        zoom::apply(&ui, st(&ui).get_zoom().max(0) as u32);
+                    }
+                });
             }
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
                 material::refresh_frame(win);

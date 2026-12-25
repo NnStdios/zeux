@@ -2163,6 +2163,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.island_gap = ui.global::<Theme>().get_island_gap().round().clamp(0.0, 40.0) as u32;
     p.soft_ends = s.get_soft_ends().round().clamp(0.0, 200.0) as u32;
     p.quick_reactions = s.get_quick_reactions().clamp(1, 16) as u32;
+    p.zoom = crate::zoom::clamp(s.get_zoom().max(0) as u32);
     p.composer_island = s.get_composer_island();
     p.top_island = s.get_top_island();
     p.top_size = s.get_top_size().round().clamp(32.0, 64.0) as u32;
@@ -2410,6 +2411,12 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_soft_ends(p.soft_ends as f32);
         ui.global::<Theme>().set_island_gap(p.island_gap as f32);
         s.set_quick_reactions(p.quick_reactions as i32);
+        if s.get_zoom() != p.zoom as i32 {
+            s.set_zoom(p.zoom as i32);
+            if !startup {
+                crate::zoom::apply_soon(ui, p.zoom);
+            }
+        }
         s.set_composer_island(p.composer_island);
         s.set_top_island(p.top_island);
         s.set_top_size(p.top_size as f32);
@@ -2957,6 +2964,13 @@ pub fn wire(win: &AppWindow) {
         save_soon(&ui());
     });
     s.on_draft_edited(|| with_app(|app, ui| crate::backend::typing(app, ui)));
+    s.on_zoom_press(|dir| crate::zoom::press(&ui(), dir));
+    s.on_zoom_pick(|p| {
+        let ui = ui();
+        st(&ui).set_zoom(p);
+        crate::zoom::apply_soon(&ui, p.max(0) as u32);
+        save_soon(&ui);
+    });
     s.on_caret_changed(|| {
         let ui = ui();
         bump_rev(&ui);

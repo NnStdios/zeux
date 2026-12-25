@@ -189,6 +189,12 @@ export component AppWindow inherits Window {
                 }
                 return accept;
             }
+            // Ctrl + / Ctrl − / Ctrl 0: the interface size (the picture viewer has its own + and −)
+            if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !AppState.show-image
+                && (e.text == "=" || e.text == "+" || e.text == "-" || e.text == "0")) {
+                AppState.zoom-press(e.text == "0" ? 0 : e.text == "-" ? -1 : 1);
+                return accept;
+            }
             // Ctrl+Shift+↑ / ↓ (K / J too): edit your message before / after, from anywhere in a
             // chat (before the switcher's Ctrl+K)
             if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta && !root.modal

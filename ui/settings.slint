@@ -2110,6 +2110,22 @@ component AppearancePage inherits VerticalLayout {
                 padding-top: 6px;
                 padding-bottom: 6px;
                 SettingRow {
+                    title: "Interface size";
+                    desc: "Everything in the window larger or smaller, on top of the screen's own scale. Ctrl + and Ctrl − change it from anywhere, Ctrl 0 puts it back.";
+                    off-default: AppState.zoom != 100;
+                    reset => { AppState.zoom-pick(100); }
+                    Dropdown {
+                        options: ["67", "75", "80", "90", "100", "110", "125", "150", "175", "200"];
+                        labels: ["67 %", "75 %", "80 %", "90 %", "100 %", "110 %", "125 %", "150 %", "175 %", "200 %"];
+                        value: AppState.zoom;
+                        text: AppState.zoom + " %";
+                        index: AppState.zoom == 67 ? 0 : AppState.zoom == 75 ? 1 : AppState.zoom == 80 ? 2 : AppState.zoom == 90 ? 3 : AppState.zoom == 100 ? 4
+                            : AppState.zoom == 110 ? 5 : AppState.zoom == 125 ? 6 : AppState.zoom == 150 ? 7 : AppState.zoom == 175 ? 8 : 9;
+                        picked(v) => { AppState.zoom-pick(v.to-float()); }
+                    }
+                }
+                Divider { }
+                SettingRow {
                     title: "Compact messages";
                     off-default: Theme.compact;
                     reset => { Theme.compact = false; AppState.theme-touched("compact"); }
