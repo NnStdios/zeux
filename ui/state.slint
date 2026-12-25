@@ -1667,7 +1667,7 @@ export global AppState {
     callback paste-image() -> bool;
     // a link: open it in the browser
     callback open-link(string);
-    // a link in a message's text (the block's markdown with it): asks first when its text
+    // a link in a message's text (the block's markdown, TextBlock.text, with it): asks first when its text
     // names another site than it opens
     callback open-message-link(string, string);
     callback save-image();
