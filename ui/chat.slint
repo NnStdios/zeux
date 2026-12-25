@@ -802,7 +802,9 @@ component MessageRow inherits Rectangle {
                                 visible: !cta.has-hover;
                             }
                             cta := TouchArea {
-                                // (in here, so the pointer over the text is over the block too)
+                                // (in here, so the pointer over the text is over the block too;
+                                // given a height, it'd be centred without a y)
+                                y: 0;
                                 height: parent.height - cblk.bar;
                                 // (folded: what's below is cut off above the bar)
                                 Rectangle {
