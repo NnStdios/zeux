@@ -380,8 +380,9 @@ component EditedLabel inherits Rectangle {
         enabled: root.open;
         mouse-cursor: self.enabled ? pointer : default;
         clicked => {
-            // (the panel's right edge goes 440 px right of this)
-            AppState.ctx-menu-x = self.absolute-position.x + self.mouse-x - 240px;
+            // (the panel's right edge goes 440 px right of this: it starts a little left of
+            // the label and reaches right, over the chat)
+            AppState.ctx-menu-x = self.absolute-position.x + self.mouse-x - 40px;
             AppState.ctx-menu-y = self.absolute-position.y + self.mouse-y + 12px;
             AppState.message-action(root.index, "edits");
         }
