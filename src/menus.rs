@@ -328,6 +328,8 @@ pub const MESSAGE_KEYS: &[(&str, &str)] = &[
     ("o", "open"),
     ("m", "menu"),
     ("Menu", "menu"),
+    // (Backspace comes as this too)
+    ("Delete", "delete"),
 ];
 
 /// The key shown for a message action (the first one in `MESSAGE_KEYS`).
@@ -355,6 +357,8 @@ pub fn message_key(app: &mut App, ui: &AppWindow, mi: usize, key: &str) -> bool 
         }
         "yank" => features::yank(app, ui, &m.text, false, false),
         "pin" => message_action(app, ui, mi, if m.pinned { "unpin" } else { "pin" }),
+        // only what its menu offers to delete
+        "delete" if !(m.own || m.may_delete) || m.pending || !backend::real_chat(app) || s.get_server_protocol().as_str() == "mumble" => return false,
         // a picture opens, else whoever sent it
         "open" if m.media_kind.is_empty() => features::open_user(app, ui, &m.author, x + 80.0, y + h.min(48.0)),
         _ => message_action(app, ui, mi, action),

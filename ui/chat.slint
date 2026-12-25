@@ -3368,7 +3368,7 @@ export component ChatPanel inherits Rectangle {
                     // the picked message's own keys (src/menus.rs MESSAGE_KEYS), the same the
                     // menu shows beside its actions
                     if (AppState.cursor-msg >= 0 && AppState.cursor-msg < AppState.messages.length && !e.modifiers.alt
-                        && AppState.message-key(AppState.cursor-msg, e.text == Key.Menu ? "Menu"
+                        && AppState.message-key(AppState.cursor-msg, e.text == Key.Menu ? "Menu" : e.text == Key.Delete || e.text == Key.Backspace ? "Delete"
                             : e.modifiers.control ? "Ctrl+" + (e.modifiers.shift ? "Shift+" : "") + e.text.to-uppercase() : e.text)) {
                         return accept;
                     }
