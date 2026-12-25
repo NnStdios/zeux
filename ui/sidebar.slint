@@ -992,7 +992,8 @@ export component HomeSidebar inherits Glass {
                 alignment: start;
                 for d[i] in AppState.dms: DmRow {
                     dm: d;
-                    draft: AppState.dm-draft(i, AppState.drafts-tick);
+                    // (not while it's on screen: its box is there)
+                    draft: AppState.home-page == "dm" && i == AppState.active-dm ? "" : AppState.dm-draft(i, AppState.drafts-tick);
                     selected: AppState.home-page == "dm" && i == AppState.active-dm;
                     cursor: i + 2 == AppState.side-cursor && AppState.pane == "sidebar";
                     clicked => { AppState.side-cursor = i + 2; AppState.open-dm(i); AppState.focus-pane("composer"); AppState.focus-composer += 1; }

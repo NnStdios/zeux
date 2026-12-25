@@ -892,14 +892,22 @@ const KEEP_PLACE: f32 = 600.0;
 
 /// Keeps what was typed in the chat being left and puts back what was typed in `key` before,
 /// and keeps where the chat was scrolled to.
-/// The sidebar's line for the draft of the chat `key_of` names ("": none, or it's the open one).
+/// The sidebar's line for the draft of the chat `key_of` names ("": none). The last chat
+/// opened keeps its in the message box (the rows hide it while that chat is on screen); read
+/// here, the row follows the typing.
 fn draft_line(key_of: impl FnOnce(&App) -> Option<String>) -> slint::SharedString {
     APP.with(|a| {
         let Ok(a) = a.try_borrow() else { return String::new() };
         let Some(app) = a.as_ref() else { return String::new() };
         let Some(key) = key_of(app) else { return String::new() };
         if app.chat_key.as_deref() == Some(key.as_str()) {
-            return String::new();
+            let Some(ui) = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())) else { return String::new() };
+            let s = st(&ui);
+            let d = match &app.editing {
+                Some((_, behind)) => behind.clone(),
+                None => drafts::Draft { text: s.get_draft().to_string(), reply: app.reply.clone().filter(|_| !s.get_reply_to().is_empty()) },
+            };
+            return d.line();
         }
         app.drafts.get(&key).map(|d| d.line()).unwrap_or_default()
     })

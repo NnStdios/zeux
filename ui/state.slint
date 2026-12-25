@@ -905,7 +905,8 @@ export global AppState {
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
     // the sidebar's rows: what's left unsent in a room (its id, its name) or a DM (its index),
-    // "" for none and for the open chat; asked again when drafts-tick goes up
+    // "" for none (the last chat opened: what its box has now); asked again when drafts-tick
+    // goes up
     in-out property <int> drafts-tick;
     pure callback room-draft(string, string, int) -> string;
     pure callback dm-draft(int, int) -> string;
