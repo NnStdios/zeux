@@ -4140,8 +4140,10 @@ export component ChatPanel inherits Rectangle {
                                         return accept;
                                     }
                                     if (!AppState.vim-enabled) {
-                                        // Enter sends, Shift+Enter is a new line
-                                        if (e.text == Key.Return && !e.modifiers.shift && !e.modifiers.control && !e.modifiers.alt) {
+                                        // Enter sends, Shift+Enter is a new line (with Ctrl+Enter
+                                        // sends: Ctrl+Enter sends, Enter is a new line)
+                                        if (e.text == Key.Return && !e.modifiers.shift && !e.modifiers.alt
+                                            && e.modifiers.control == AppState.ctrl-enter-sends) {
                                             if (self.text != "" || AppState.pending-files.length > 0) {
                                                 AppState.send-message(self.text);
                                             }

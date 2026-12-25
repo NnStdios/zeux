@@ -2929,6 +2929,16 @@ component KeybindsPage inherits VerticalLayout {
             }
             Divider { }
             SettingRow {
+                title: "Ctrl+Enter sends";
+                desc: "Enter makes a new line and Ctrl+Enter sends, for writing longer messages. In the message box without vim mode: vim keeps its own keys.";
+                Toggle {
+                    controlled: true;
+                    checked: AppState.ctrl-enter-sends;
+                    toggled(on) => { AppState.ctrl-enter-sends = on; AppState.caret-changed(); }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Vim mode";
                 desc: "Modal editing in the message box, like Neovim: modes, counts, operators + motions and text objects, registers, . repeat, macros, / search, : commands (:s :d :m :norm :sort :let :map …). Enter sends, Shift+Enter is a new line. :help lists the rest.";
                 Toggle {

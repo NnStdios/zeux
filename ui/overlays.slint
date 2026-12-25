@@ -3201,8 +3201,8 @@ export component KeysDialog inherits Glass {
             { keys: ["Esc"], what: "Close what is open" }
         ] },
         { title: "THE MESSAGE BOX", lines: [
-            { keys: ["Enter"], what: "Send" },
-            { keys: ["Shift Enter"], what: "A new line" },
+            { keys: [AppState.ctrl-enter-sends ? "Ctrl Enter" : "Enter"], what: "Send" },
+            { keys: [AppState.ctrl-enter-sends ? "Enter" : "Shift Enter"], what: "A new line" },
             { keys: ["↑"], what: "Edit your last message, in an empty box" },
             { keys: ["Esc"], what: "Stop editing or replying" },
             { keys: ["Ctrl B"], what: "Bold" },

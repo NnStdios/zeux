@@ -1778,6 +1778,8 @@ export global AppState {
     callback clock-changed();
     // times as 2:05 PM, not 14:05
     in-out property <bool> clock-12: false;
+    // the message box without vim: Ctrl+Enter sends, Enter is a new line
+    in-out property <bool> ctrl-enter-sends: false;
     // it's there now
     in-out property <bool> player-float;
     // to the message it plays in

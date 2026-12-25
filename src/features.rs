@@ -2157,6 +2157,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.show_seen = s.get_show_seen();
     p.moving = s.get_moving().to_string();
     p.clock_12 = s.get_clock_12();
+    p.ctrl_enter_sends = s.get_ctrl_enter_sends();
     p.scroll_speed = s.get_scroll_speed();
     p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
@@ -2404,6 +2405,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_show_seen(p.show_seen);
         s.set_moving(p.moving.clone().into());
         s.set_clock_12(p.clock_12);
+        s.set_ctrl_enter_sends(p.ctrl_enter_sends);
         zeux_core::time::set_twelve(p.clock_12);
         s.set_scroll_speed(p.scroll_speed);
         s.set_scroll_time(p.scroll_ms as f32);
