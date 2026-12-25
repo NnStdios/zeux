@@ -2383,7 +2383,47 @@ fn fill_from(m: &mut MessageInfo, kind: &MessageType) {
             m.text = f.caption().map(str::to_string).unwrap_or_default();
             m.media = media::info_of(&media::Content::Msg(kind.clone()));
         }
+        MessageType::Location(l) => m.text = location_text(&l.body, &l.geo_uri),
         other => m.text = other.body().to_string(),
+    }
+}
+
+/// A `geo:` URI's latitude and longitude, as written there (`geo:51.5,-0.12;u=35`).
+fn geo_point(geo: &str) -> Option<(&str, &str)> {
+    let rest = geo.trim().strip_prefix("geo:")?;
+    let point = rest.split(';').next()?;
+    let mut parts = point.split(',');
+    let (lat, lon) = (parts.next()?.trim(), parts.next()?.trim());
+    let ok = |s: &str, max: f64| s.parse::<f64>().is_ok_and(|v| v.is_finite() && v.abs() <= max);
+    (ok(lat, 90.0) && ok(lon, 180.0)).then_some((lat, lon))
+}
+
+/// A place someone sent: its description (clients that have none put the `geo:` URI in the
+/// body), and a link to the point on OpenStreetMap. Nothing is fetched for it: a click opens it.
+fn location_text(body: &str, geo: &str) -> String {
+    let Some((lat, lon)) = geo_point(geo) else { return body.to_string() };
+    let body = body.trim();
+    let label = if body.is_empty() || body.contains("geo:") { "Location" } else { body };
+    format!("📍 {label}\nhttps://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=16/{lat}/{lon}")
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn a_place_is_a_line_and_a_map_link() {
+        assert_eq!(geo_point("geo:51.5008,-0.1247;u=35"), Some(("51.5008", "-0.1247")));
+        assert_eq!(geo_point("geo:91,0"), None);
+        assert_eq!(geo_point("geo:a,b"), None);
+        assert_eq!(geo_point("https://example.org"), None);
+        assert_eq!(
+            location_text("Location geo:51.5008,-0.1247;u=35 at 2024-01-01", "geo:51.5008,-0.1247;u=35"),
+            "📍 Location\nhttps://www.openstreetmap.org/?mlat=51.5008&mlon=-0.1247#map=16/51.5008/-0.1247"
+        );
+        assert!(location_text("Big Ben", "geo:51.5008,-0.1247").starts_with("📍 Big Ben\n"));
+        // a URI that isn't a point: the body as it came
+        assert_eq!(location_text("somewhere", "geo:x"), "somewhere");
     }
 }
 
@@ -3246,6 +3286,7 @@ fn preview_of(t: &MessageType) -> String {
         MessageType::Video(f) => media(f.caption(), &f.filename, &f.body),
         MessageType::Audio(f) if f.voice.is_some() => "Voice message".into(),
         MessageType::Audio(f) => media(f.caption(), &f.filename, &f.body),
+        MessageType::Location(_) => "📍 Location".into(),
         other => spoiler::from_html(other.body(), html_of(other)),
     };
     strip_reply_fallback(&text).to_string()
