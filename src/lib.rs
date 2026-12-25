@@ -2309,6 +2309,14 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                     w.dispatch_event(WindowEvent::KeyReleased { text: Key::Shift.into() });
                     return;
                 }
+                // Ctrl+Tab / Ctrl+Shift+Tab: the key itself, not the word
+                "ctrl-tab" | "ctrl-shift-tab" => {
+                    let held: Vec<Key> = if v.contains("shift") { vec![Key::Control, Key::Shift] } else { vec![Key::Control] };
+                    held.iter().for_each(|&k| w.dispatch_event(WindowEvent::KeyPressed { text: k.into() }));
+                    key(Key::Tab.into());
+                    held.iter().rev().for_each(|&k| w.dispatch_event(WindowEvent::KeyReleased { text: k.into() }));
+                    return;
+                }
                 // ctrl-shift-p: with Shift held too
                 c if c.starts_with("ctrl-shift-") => {
                     let held = [Key::Control, Key::Shift];
