@@ -3162,3 +3162,190 @@ export component InlinePlayer inherits Rectangle {
         }
     }
 }
+
+struct KeyLine {
+    keys: [string],
+    what: string,
+}
+
+struct KeyGroup {
+    title: string,
+    lines: [KeyLine],
+}
+
+// F1 or Ctrl+? (and Settings -> Keybinds): every key, by where it works. Kept by hand next to
+// the keys themselves (app.slint's, the chat's, the viewer's and menus.rs' MESSAGE_KEYS).
+export component KeysDialog inherits Glass {
+    transform-scale: root.pop;
+    popup: true;
+    hole-key: "keys";
+    covers-app: true;
+    in property <length> max-h: 640px;
+    property <[KeyGroup]> groups: [
+        { title: "ANYWHERE", lines: [
+            { keys: ["Ctrl /", "Ctrl K"], what: "Jump to any room, channel or person (Ctrl K without vim)" },
+            { keys: ["Ctrl Tab", "Ctrl Shift Tab"], what: "The chat you had open before, and on while Ctrl is held" },
+            { keys: ["Alt ↑", "Alt ↓"], what: "The chat above or below in the sidebar" },
+            { keys: ["Alt Shift ↑", "Alt Shift ↓"], what: "The next unread chat" },
+            { keys: ["Ctrl 1"], what: "Home" },
+            { keys: ["Ctrl 2 … 9"], what: "The servers in the rail, in order" },
+            { keys: ["Ctrl H J K L"], what: "Move between the parts of the window" },
+            { keys: ["Ctrl Shift ↑", "Ctrl Shift ↓"], what: "Edit your message before or after" },
+            { keys: ["Ctrl E"], what: "Emoji" },
+            { keys: ["Ctrl ,"], what: "Settings" },
+            { keys: ["Ctrl +", "Ctrl −", "Ctrl 0"], what: "Interface size: larger, smaller, back to 100 %" },
+            { keys: ["Ctrl Shift M"], what: "Mute" },
+            { keys: ["Ctrl Shift D"], what: "Deafen" },
+            { keys: ["Ctrl Shift P"], what: "The next profile" },
+            { keys: ["F1", "Ctrl ?"], what: "This list" },
+            { keys: ["Esc"], what: "Close what is open" }
+        ] },
+        { title: "THE MESSAGE BOX", lines: [
+            { keys: ["Enter"], what: "Send" },
+            { keys: ["Shift Enter"], what: "A new line" },
+            { keys: ["↑"], what: "Edit your last message, in an empty box" },
+            { keys: ["Esc"], what: "Stop editing or replying" },
+            { keys: ["Ctrl B"], what: "Bold" },
+            { keys: ["Ctrl I"], what: "Italic" },
+            { keys: ["Ctrl Shift X"], what: "Strikethrough" },
+            { keys: ["Ctrl Shift S"], what: "Spoiler" },
+            { keys: ["Ctrl V"], what: "A picture: added to the message. A web address over selected text: links it" },
+            { keys: [":", "@", "/"], what: "Emoji by name, someone to mention, a command" }
+        ] },
+        { title: "THE CHAT (THE KEYBOARD ON ITS MESSAGES)", lines: [
+            { keys: ["j", "k", "↓", "↑"], what: "The next or the previous message" },
+            { keys: ["g g", "Home"], what: "The first message" },
+            { keys: ["G", "End"], what: "The newest message" },
+            { keys: ["Ctrl D", "Ctrl U"], what: "Five messages down or up" },
+            { keys: ["Page Down", "Page Up"], what: "A page down or up" },
+            { keys: ["/", "Ctrl F"], what: "Search this chat" },
+            { keys: ["n", "N"], what: "The next or the previous result" },
+            { keys: ["r"], what: "Reply" },
+            { keys: ["e"], what: "Edit" },
+            { keys: ["+"], what: "React" },
+            { keys: ["f"], what: "Forward" },
+            { keys: ["t"], what: "Its thread" },
+            { keys: ["p"], what: "Pin or unpin" },
+            { keys: ["o"], what: "Open its picture or file, or who sent it" },
+            { keys: ["m", "Menu"], what: "Its menu" },
+            { keys: ["Ctrl C"], what: "Copy its text" },
+            { keys: ["y"], what: "Copy its text into vim's register" },
+            { keys: ["v", "V"], what: "Select in its text" },
+            { keys: ["i", "Enter"], what: "Back to the message box" }
+        ] },
+        { title: "THE PICTURE VIEWER", lines: [
+            { keys: ["+", "−"], what: "Zoom in or out" },
+            { keys: ["0"], what: "Fit to the window" },
+            { keys: ["1"], what: "Actual size" },
+            { keys: ["R", "Shift R"], what: "Turn right or left" },
+            { keys: ["h j k l", "Arrows"], what: "Move the picture" },
+            { keys: ["Ctrl C"], what: "Copy the picture" },
+            { keys: ["Ctrl S"], what: "Save the picture" },
+            { keys: ["Esc", "q"], what: "Close" }
+        ] }
+    ];
+    height: min(root.max-h, kl.preferred-height + sc.content-height);
+    init => { keys.focus(); }
+    keys := FocusScope {
+        width: 0;
+        height: 0;
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.alt) {
+                return reject;
+            }
+            if (e.text == "j" || e.text == Key.DownArrow) {
+                sc.glide(-80px);
+                return accept;
+            }
+            if (e.text == "k" || e.text == Key.UpArrow) {
+                sc.glide(80px);
+                return accept;
+            }
+            if (e.text == Key.PageDown || e.text == " ") {
+                sc.glide(-(sc.height - 60px));
+                return accept;
+            }
+            if (e.text == Key.PageUp) {
+                sc.glide(sc.height - 60px);
+                return accept;
+            }
+            if (e.text == "q") {
+                AppState.show-keys = false;
+                return accept;
+            }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        kl := HorizontalLayout {
+            padding: 20px;
+            padding-bottom: 8px;
+            Text {
+                text: "Keyboard shortcuts";
+                color: Theme.text;
+                font-size: Theme.fs-lg;
+                font-weight: 750;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            IconButton {
+                icon: Icons.x;
+                clicked => { AppState.show-keys = false; }
+            }
+        }
+        sc := SoftScroll {
+            vertical-stretch: 1;
+            content-height: body.preferred-height;
+            body := VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-bottom: 20px;
+                spacing: 8px;
+                for g in root.groups: VerticalLayout {
+                    spacing: 8px;
+                    padding-top: 8px;
+                    SectionLabel {
+                        text: g.title;
+                    }
+                    // a block of rows: one card round them, the rows without a surface
+                    Rectangle {
+                        background: Theme.glass;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        border-radius: Theme.r-lg;
+                        VerticalLayout {
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            for l in g.lines: HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 10px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: 12px;
+                                min-height: 32px;
+                                Text {
+                                    text: l.what;
+                                    color: Theme.text;
+                                    font-size: Theme.fs-sm;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 0;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        for k in l.keys: Kbd {
+                                            text: k;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

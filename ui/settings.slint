@@ -2919,6 +2919,16 @@ component KeybindsPage inherits VerticalLayout {
             padding-top: 6px;
             padding-bottom: 6px;
             SettingRow {
+                title: "Keyboard shortcuts";
+                desc: "Every key Zeux has, by where it works: anywhere, the message box, the chat and the picture viewer. F1 or Ctrl+? opens the list from anywhere.";
+                Button {
+                    text: "Show";
+                    kind: "secondary";
+                    clicked => { AppState.show-keys = true; }
+                }
+            }
+            Divider { }
+            SettingRow {
                 title: "Vim mode";
                 desc: "Modal editing in the message box, like Neovim: modes, counts, operators + motions and text objects, registers, . repeat, macros, / search, : commands (:s :d :m :norm :sort :let :map …). Enter sends, Shift+Enter is a new line. :help lists the rest.";
                 Toggle {

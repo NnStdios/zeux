@@ -1431,11 +1431,13 @@ export global AppState {
 
     // ---- profiles and images ----
     in-out property <bool> show-user;
+    // the keyboard shortcuts (F1, Ctrl+?)
+    in-out property <bool> show-keys;
     in-out property <bool> show-user-menu;
     // a dialog, card, menu or picker is open over the app: a pane under it leaves Esc to it
     out property <bool> overlay: react-for >= 0 || show-image || show-upload || show-user-menu || show-ctx-menu || show-user
         || show-switcher || show-account || show-prompt || show-new-chat || show-add-account || show-stream-picker
-        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll || show-text-edit;
+        || show-settings || show-emoji || show-gif || show-pins || show-threads || show-forward || show-room || show-new-room || show-new-poll || show-text-edit || show-keys;
     // a room's settings: a change ("name", "join", "leave" …), who a permission needs, someone's
     // role (by their id, or a name typed)
     in-out property <bool> show-room;
