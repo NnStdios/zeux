@@ -3954,6 +3954,20 @@ export component ChatPanel inherits Rectangle {
                                     if (e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") && AppState.paste-image()) {
                                         return accept;
                                     }
+                                    // Ctrl+B bold, Ctrl+I italic, Ctrl+Shift+X struck through,
+                                    // Ctrl+Shift+S hidden: the marks round the selection (with
+                                    // vim, in insert mode)
+                                    if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (!AppState.vim-enabled || AppState.vim-mode == "insert")) {
+                                        let mark = e.modifiers.shift ? (e.text == "x" || e.text == "X" ? "~~" : e.text == "s" || e.text == "S" ? "||" : "")
+                                            : (e.text == "b" || e.text == "B" ? "**" : e.text == "i" || e.text == "I" ? "*" : "");
+                                        if (mark != "") {
+                                            let w = AppState.wrap-marks(self.text, self.anchor-position-byte-offset, self.cursor-position-byte-offset, mark);
+                                            self.text = w.text;
+                                            self.set-selection-offsets(w.anchor, w.cursor);
+                                            AppState.draft-edited();
+                                            return accept;
+                                        }
+                                    }
                                     // the `:name` popup: arrows (Tab, Ctrl+N/P) pick, Enter puts
                                     // the emoji in, Escape closes it
                                     if (root.completing && !e.modifiers.alt) {

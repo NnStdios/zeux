@@ -20,6 +20,7 @@ mod hop;
 mod images;
 mod lastroom;
 mod later;
+mod marks;
 pub mod launch;
 mod material;
 mod menus;
@@ -2838,6 +2839,10 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_edit_step(|d| with_app(|app, ui| edit_step(app, ui, d)));
     s.on_chat_step(|d, unread| with_app(|app, ui| chat_step(app, ui, d, unread)));
     s.on_chat_hop(|back| with_app(|app, ui| hop::step(app, ui, back)));
+    s.on_wrap_marks(|text, anchor, cursor, mark| {
+        let (text, anchor, cursor) = marks::wrap(&text, anchor.max(0) as usize, cursor.max(0) as usize, &mark);
+        Wrapped { text: text.into(), anchor: anchor as i32, cursor: cursor as i32 }
+    });
     s.on_cancel_edit(|| with_app(end_edit));
 
     s.on_join_voice(|vi| {

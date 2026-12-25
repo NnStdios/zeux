@@ -682,6 +682,13 @@ export struct DemoStep {
     text: string,
 }
 
+// the message box's text with Markdown marks put round (or taken from) the selection
+export struct Wrapped {
+    text: string,
+    anchor: int,
+    cursor: int,
+}
+
 export struct VimResult {
     handled: bool,
     text: string,
@@ -1224,6 +1231,8 @@ export global AppState {
     callback chat-step(int, bool);
     // Ctrl+Tab (true) / Ctrl+Shift+Tab: the chat before, and on while Ctrl is held
     callback chat-hop(bool);
+    // text, anchor, cursor (bytes), the mark ("**", "*", "~~", "||")
+    pure callback wrap-marks(string, int, int, string) -> Wrapped;
     callback edit-step(int) -> bool;
     callback cancel-edit();
     callback join-voice(int);
