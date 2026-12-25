@@ -2518,11 +2518,13 @@ export component Glide {
 // A scrolling area with the chat's smooth wheel and soft ends (Glide), in place of a
 // Flickable. Its content is laid out in one child: set content-height to that child's
 // preferred height. A click on its empty space (on none of the rows) comes out as
-// `empty-clicked`, since the wheel's area under the rows takes it.
+// `empty-clicked`, since the wheel's area under the rows takes it; the right button's as
+// `empty-menu`, with where it is in the window.
 export component SoftScroll inherits Rectangle {
     in property <length> content-height;
     in-out property <length> content-y: 0px;
     callback empty-clicked();
+    callback empty-menu(length, length);
     clip: true;
     // as a Flickable: as small as its place, the content scrolls
     min-height: 0px;
@@ -2564,6 +2566,11 @@ export component SoftScroll inherits Rectangle {
     }
     TouchArea {
         clicked => { root.empty-clicked(); }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                root.empty-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
         scroll-event(e) => {
             if (g.wheel(e.delta-y)) {
                 return accept;

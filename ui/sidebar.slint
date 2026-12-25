@@ -674,6 +674,8 @@ export component ChannelSidebar inherits Glass {
             dragging: AppState.room-drag >= 0;
             drag-at: AppState.room-drag-y - self.absolute-position.y;
             empty-clicked => { AppState.focus-pane("sidebar"); }
+            // (its own menu, as on its name above and in the rail: new rooms, its settings …)
+            empty-menu(x, y) => { AppState.open-ctx-menu("this-server", 0, x, y); }
             chcol := VerticalLayout {
                 padding: 8px;
                 padding-top: 6px;
