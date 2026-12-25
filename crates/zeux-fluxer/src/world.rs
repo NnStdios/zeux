@@ -1288,6 +1288,7 @@ impl World {
         if let Some(r) = m.answers() {
             (i.reply_author, i.reply_text) = match self.find(m.channel_id, r).or(m.referenced_message.as_deref()) {
                 Some(q) => {
+                    i.reply_id = r.to_string();
                     // (not what that one answers in turn)
                     let q = self.show(&Message { message_reference: None, referenced_message: None, ..q.clone() });
                     (q.sender, if q.text.is_empty() { q.file_name } else { q.text.chars().take(200).collect() })
@@ -1885,6 +1886,7 @@ mod tests {
         assert_eq!(m[0].text, "bye\n[b.zip](https://m/attachments/2)");
         let r = &m[0].reactions;
         assert_eq!((r.len(), r[0].key.as_str(), r[0].count, r[0].mine, r[0].image.as_str()), (1, ":cat:", 2, true, "https://m/emojis/900.webp?size=96&animated=true"));
+        assert_eq!(m[1].reply_id, a.to_string());
         assert_eq!(w.reacting(DEN, a, ":cat:"), Some(("cat:900".into(), true)));
         assert_eq!(w.reacting(DEN, b, ":cat:"), Some(("cat:900".into(), false)));
         assert_eq!((w.reacting(DEN, b, "👍"), w.reacting(DEN, b, ":dog:")), (Some(("👍".into(), false)), None));
@@ -1895,7 +1897,8 @@ mod tests {
         assert_eq!(w.cards_ready, ["https://x.org/p"]);
         assert_eq!(w.card("https://x.org/p").unwrap().1, "https://m/external/s/x?width=480&format=webp");
         event(&mut w, "MESSAGE_DELETE", json!({"id": a.to_string(), "channel_id": DEN.to_string()}));
-        assert_eq!(messages(&w)[0].reply_text, "Original message was deleted");
+        let m = messages(&w).remove(0);
+        assert_eq!((m.reply_text.as_str(), m.reply_id.as_str()), ("Original message was deleted", ""));
     }
 
     #[test]

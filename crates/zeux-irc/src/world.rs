@@ -637,8 +637,10 @@ impl World {
         let mine = !own && proto::mentions(&text, &self.nick);
         let answered = l.tag("+draft/reply").or(l.tag("+reply"));
         let (reply_author, reply_text) = self.quoted(i, answered);
+        // (only one that's here can be gone to)
+        let reply_id = answered.filter(|_| !reply_author.is_empty()).unwrap_or_default().to_string();
         let link = preview_link(&text).unwrap_or_default();
-        let m = MessageInfo { id, sender_id: from.clone(), sender: from.clone(), ts_ms, text, kind, own, mentions_me: mine && channel, reply_author, reply_text, link, ..Default::default() };
+        let m = MessageInfo { id, sender_id: from.clone(), sender: from.clone(), ts_ms, text, kind, own, mentions_me: mine && channel, reply_author, reply_text, reply_id, link, ..Default::default() };
         let read = self.reading && self.viewed(i);
         let r = &mut self.rooms[i];
         if !old {
@@ -1172,6 +1174,7 @@ impl World {
         // a tag for the clients that know it, and their name in front for everyone else
         let mut tag = String::new();
         let mut lead = String::new();
+        let mut answered = reply_to.clone().filter(|_| !author.is_empty()).unwrap_or_default();
         if !author.is_empty() {
             if self.caps.contains("message-tags") {
                 if let Some(id) = reply_to.filter(|r| !r.starts_with("local-")) {
@@ -1204,6 +1207,7 @@ impl World {
                     send_error: if self.ready { String::new() } else { "not connected".into() },
                     reply_author: std::mem::take(&mut author),
                     reply_text: std::mem::take(&mut quote),
+                    reply_id: std::mem::take(&mut answered),
                     ..Default::default()
                 };
                 self.put(i, m, false);
@@ -1480,7 +1484,7 @@ mod tests {
         w.lost();
         let Some(Event::Timeline { messages, .. }) = w.shown() else { panic!() };
         let m = messages.last().unwrap();
-        assert!(m.failed && !m.pending && m.reply_text == "nice");
+        assert!(m.failed && !m.pending && m.reply_text == "nice" && m.reply_id == "m2");
         say(&mut w, "#rust", "still there?");
         assert!(w.out.is_empty());
         feed(&mut w, &[":s 001 nn :hi"]);

@@ -1094,6 +1094,7 @@ impl World {
         if let Some(r) = m.replies.first() {
             (i.reply_author, i.reply_text) = match self.find(&m.channel, r).or_else(|| self.quotes.get(r).and_then(Option::as_ref)) {
                 Some(q) => {
+                    i.reply_id = r.clone();
                     // (not what that one answers in turn)
                     let q = self.show(&Message { replies: Vec::new(), ..q.clone() });
                     (q.sender, if q.text.is_empty() { q.file_name } else { q.text.chars().take(200).collect() })
@@ -1559,7 +1560,7 @@ mod tests {
         assert_eq!(w.reacting(DEN, a, ":cat:"), Some((CAT.into(), true)));
         assert_eq!(w.reacting(DEN, b, ":cat:"), Some((CAT.into(), false)));
         assert_eq!((w.reacting(DEN, b, "👍"), w.reacting(DEN, b, ":dog:")), (Some(("👍".into(), false)), None));
-        assert_eq!((m[1].reply_author.as_str(), m[1].link.as_str()), ("Ana Maria", "https://x.org/p"));
+        assert_eq!((m[1].reply_author.as_str(), m[1].reply_id.as_str(), m[1].link.as_str()), ("Ana Maria", a, "https://x.org/p"));
         // its card comes a moment later, its picture through the proxy
         assert!(w.card("https://x.org/p").is_none());
         w.event(&json!({"type": "MessageAppend", "id": b, "channel": DEN, "append": {"embeds": [{"type": "Website", "url": "https://x.org/p", "title": "X", "image": {"url": "https://x.org/i.png"}}]}}));
@@ -1569,7 +1570,8 @@ mod tests {
         assert_eq!(messages(&mut w)[0].reply_author, "");
         assert_eq!(w.quotes_wanted, [(DEN.to_string(), a.to_string())]);
         w.quoted(a.into(), None);
-        assert_eq!(messages(&mut w)[0].reply_text, "Original message was deleted");
+        let m = messages(&mut w).remove(0);
+        assert_eq!((m.reply_text.as_str(), m.reply_id.as_str()), ("Original message was deleted", ""));
     }
 
     #[test]
