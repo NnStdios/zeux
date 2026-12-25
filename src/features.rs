@@ -649,7 +649,7 @@ pub fn chat_search(app: &mut App, ui: &AppWindow, q: &str) {
             && !elsewhere
             && match &filters {
                 Some(f) => f.finds(crate::backend::looked(&m)),
-                None => [&m.text, &m.author, &m.file_name, &m.embed_title].iter().any(|t| crate::fold::contains(t, &q) > 0),
+                None => [&m.text, &m.author, &m.file_name].iter().any(|t| crate::fold::contains(t, &q) > 0) || m.embeds.iter().any(|e| crate::fold::contains(&e.title, &q) > 0),
             };
         if m.hit != hit {
             m.hit = hit;

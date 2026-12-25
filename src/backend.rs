@@ -289,9 +289,8 @@ fn light(v: &[Message]) -> Vec<Message> {
                 m.blur = Image::default();
                 m.has_blur = false;
             }
-            if m.has_embed_image {
-                m.embed_image = Image::default();
-                m.has_embed_image = false;
+            if m.embeds.iter().any(|e| e.has_image) {
+                m.embeds = model(m.embeds.iter().map(|e| Embed { image: Image::default(), has_image: false, ..e }).collect());
             }
             if m.has_cloud_image {
                 m.cloud_image = Image::default();
@@ -320,7 +319,7 @@ fn refill(v: &mut [Message], pics: &Pics) {
                 m.has_blur = true;
             }
         }
-        fill_preview(m, pics);
+        fill_previews(m, pics);
         fill_cloud(m, pics);
     }
 }
@@ -393,13 +392,18 @@ enum Cloud {
 
 /// Fills in a message's cloud share card: one to load, loading, what the link points at.
 fn fill_cloud(x: &mut Message, pics: &Pics) {
+    fill_cloud_card(x, pics);
+    cards_below(x);
+}
+
+fn fill_cloud_card(x: &mut Message, pics: &Pics) {
     x.cloud_state = "".into();
-    if pics.cloud_mode == 0 || x.embed_url.is_empty() || !zeux_cloud::is_link(&x.embed_url) {
+    if pics.cloud_mode == 0 || x.cloud_url.is_empty() {
         return;
     }
     x.cloud_items = ModelRc::default();
     x.cloud_inside = false;
-    match pics.clouds.get(x.embed_url.as_str()) {
+    match pics.clouds.get(x.cloud_url.as_str()) {
         None => x.cloud_state = "ask".into(),
         Some(Cloud::Loading) => x.cloud_state = "loading".into(),
         Some(Cloud::Failed(e)) => {
@@ -505,7 +509,7 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, zeux_cloud::Miss>, trail: Ve
         n.pics.link_seen(url);
         // the chats' caches: the card's text (its picture comes back with `refill`)
         let fill = |m: &mut Message| {
-            if m.embed_url.as_str() == url {
+            if m.cloud_url.as_str() == url {
                 fill_cloud(m, &n.pics);
                 m.cloud_image = Image::default();
                 m.has_cloud_image = false;
@@ -521,7 +525,7 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, zeux_cloud::Miss>, trail: Ve
         with_net(|n| {
             for i in 0..app.messages.row_count() {
                 let Some(mut m) = app.messages.row_data(i) else { continue };
-                if m.embed_url.as_str() == url {
+                if m.cloud_url.as_str() == url {
                     fill_cloud(&mut m, &n.pics);
                     app.messages.set_row_data(i, m);
                 }
@@ -535,12 +539,12 @@ fn cloud_in(url: &str, r: Result<zeux_cloud::Share, zeux_cloud::Miss>, trail: Ve
         for w in app.profiles[0].workspaces.iter_mut() {
             for sd in w.servers.iter_mut() {
                 for ch in sd.channels.iter_mut() {
-                    with_net(|n| ch.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill(m, n)));
+                    with_net(|n| ch.messages.iter_mut().filter(|m| m.cloud_url.as_str() == url).for_each(|m| fill(m, n)));
                 }
             }
         }
         for d in app.profiles[0].dms.iter_mut() {
-            with_net(|n| d.messages.iter_mut().filter(|m| m.embed_url.as_str() == url).for_each(|m| fill(m, n)));
+            with_net(|n| d.messages.iter_mut().filter(|m| m.cloud_url.as_str() == url).for_each(|m| fill(m, n)));
         }
     });
 }
@@ -550,8 +554,8 @@ pub fn cloud_load(app: &mut App, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
     // (a click is a yes, whatever the mode was when the chat was filled)
     with_net(|n| n.pics.cloud_mode = n.pics.cloud_mode.max(1));
-    cloud_start(&m.embed_url);
-    cloud_refill(app, &m.embed_url);
+    cloud_start(&m.cloud_url);
+    cloud_refill(app, &m.cloud_url);
 }
 
 /// The open chat's cards of that link, as things stand.
@@ -559,7 +563,7 @@ fn cloud_refill(app: &mut App, url: &str) {
     with_net(|n| {
         for i in 0..app.messages.row_count() {
             let Some(mut r) = app.messages.row_data(i) else { continue };
-            if r.embed_url == url {
+            if r.cloud_url == url {
                 fill_cloud(&mut r, &n.pics);
                 app.messages.set_row_data(i, r);
             }
@@ -570,9 +574,9 @@ fn cloud_refill(app: &mut App, url: &str) {
 /// The card's Play: streams the shared file in the player.
 pub fn cloud_play(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    let header = cloud_share(&m.embed_url, |s| s.header.clone()).unwrap_or_default();
+    let header = cloud_share(&m.cloud_url, |s| s.header.clone()).unwrap_or_default();
     if m.cloud_file.is_empty() || !crate::player::play_url(ui, &m.cloud_file, &header, &m.cloud_name, mi as i32) {
-        open_link(&m.embed_url);
+        open_link(&m.cloud_url);
     }
 }
 
@@ -588,7 +592,7 @@ fn cloud_share<T>(url: &str, f: impl FnOnce(&zeux_cloud::Share) -> T) -> Option<
 /// The card's "Enter password…": asks for it and looks again.
 pub fn cloud_password(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    let url = m.embed_url.to_string();
+    let url = m.cloud_url.to_string();
     let host = crate::player::site_of(&url);
     let mut body = format!("It goes only to {host}, and Zeux forgets it when it closes.");
     if url.starts_with("http://") {
@@ -608,14 +612,14 @@ pub fn cloud_password(app: &mut App, ui: &AppWindow, mi: usize) {
 /// other file is saved.
 pub fn cloud_open(app: &mut App, ui: &AppWindow, mi: usize, item: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    let Some(Some(i)) = cloud_share(&m.embed_url, |s| s.list.get(item).cloned()) else { return };
+    let Some(Some(i)) = cloud_share(&m.cloud_url, |s| s.list.get(item).cloned()) else { return };
     if i.folder {
-        let mut trail = cloud_trail(&m.embed_url);
+        let mut trail = cloud_trail(&m.cloud_url);
         trail.push(i.path);
-        cloud_look(&m.embed_url, trail);
+        cloud_look(&m.cloud_url, trail);
         return;
     }
-    let header = cloud_share(&m.embed_url, |s| s.header.clone()).unwrap_or_default();
+    let header = cloud_share(&m.cloud_url, |s| s.header.clone()).unwrap_or_default();
     if !matches!(cloud_kind(false, &i.mime), "video" | "audio") || !crate::player::play_url(ui, &i.url, &header, &i.name, -1) {
         cloud_save(app, ui, mi, item as i32);
     }
@@ -632,15 +636,15 @@ fn cloud_trail(url: &str) -> Vec<String> {
 /// Back to the folder this one was opened from.
 pub fn cloud_up(app: &mut App, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    let mut trail = cloud_trail(&m.embed_url);
+    let mut trail = cloud_trail(&m.cloud_url);
     trail.pop();
-    cloud_look(&m.embed_url, trail);
+    cloud_look(&m.cloud_url, trail);
 }
 
 /// Saves the shared file (`item` -1), or one of the folder's, where the user picks.
 pub fn cloud_save(app: &mut App, ui: &AppWindow, mi: usize, item: i32) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    let what = cloud_share(&m.embed_url, |s| match usize::try_from(item) {
+    let what = cloud_share(&m.cloud_url, |s| match usize::try_from(item) {
         Ok(i) => s.list.get(i).filter(|i| !i.folder).map(|i| (i.url.clone(), i.name.clone(), s.header.clone())),
         Err(_) => Some((s.file_url.clone(), s.name.clone(), s.header.clone())),
     });
@@ -671,37 +675,93 @@ struct Preview {
     image: Option<(Image, f32)>,
 }
 
-/// Fills in a message's link preview, if there is one by now.
-fn fill_preview(x: &mut Message, pics: &Pics) {
-    if !pics.links_on || x.embed_url.is_empty() {
-        return;
+/// Fills in the previews of a message's links, those there are by now.
+fn fill_previews(x: &mut Message, pics: &Pics) {
+    if pics.links_on && x.embeds.row_count() > 0 {
+        x.embeds = model(x.embeds.iter().map(|e| preview_of(&e.url, pics)).collect());
     }
-    let url = x.embed_url.to_string();
-    let media = crate::player::is_media_link(&url);
-    x.embed_wide = media;
-    x.embed_video = crate::player::is_video_link(&url);
-    let color = c(crate::player::site_color(&url).unwrap_or(0x56d8f5));
-    let preview = pics.previews.get(url.as_str()).and_then(|p| p.as_ref());
-    if let Some(p) = preview {
-        x.embed_site = p.site.clone();
-        x.embed_title = p.title.clone();
-        x.embed_desc = p.desc.clone();
-        x.embed_color = color;
+    cards_below(x);
+}
+
+/// Whether a message has cards to show under it: some of its links have a preview, and aren't
+/// each under their own line (nor the cloud's, once its card says more).
+fn cards_below(x: &mut Message) {
+    let shown = |e: &Embed| (!e.title.is_empty() || !e.desc.is_empty() || e.has_image) && !(x.cloud_state == "ready" && e.url == x.cloud_url);
+    x.embeds_below = !x.embeds_in_text && x.embeds.iter().any(|e| shown(&e));
+}
+
+/// A link's card, empty while there's nothing to say about it.
+fn preview_of(url: &str, pics: &Pics) -> Embed {
+    let media = crate::player::is_media_link(url);
+    let color = c(crate::player::site_color(url).unwrap_or(0x56d8f5));
+    let mut e = Embed { url: url.into(), color, wide: media, video: crate::player::is_video_link(url), ..Default::default() };
+    if let Some(p) = pics.previews.get(url).and_then(|p| p.as_ref()) {
+        (e.site, e.title, e.desc) = (p.site.clone(), p.title.clone(), p.desc.clone());
         if let Some((img, h)) = &p.image {
-            x.embed_image = img.clone();
-            x.has_embed_image = true;
-            x.embed_image_h = *h;
+            (e.image, e.has_image, e.image_h) = (img.clone(), true, *h);
         }
     }
     // no preview (not yet, none from the server, or a network without them) or an empty one:
     // a video or sound link still gets its card, with the site and the address, to play it
-    if media && x.embed_title.is_empty() && x.embed_desc.is_empty() {
-        if x.embed_site.is_empty() {
-            x.embed_site = crate::player::site_of(&url).into();
+    if media && e.title.is_empty() && e.desc.is_empty() {
+        if e.site.is_empty() {
+            e.site = crate::player::site_of(url).into();
         }
-        x.embed_title = url.split_once("://").map_or(url.as_str(), |x| x.1).trim_start_matches("www.").into();
-        x.embed_color = color;
+        e.title = url.split_once("://").map_or(url, |x| x.1).trim_start_matches("www.").into();
     }
+    e
+}
+
+/// The links a message has cards for (none when its platform says it has none).
+fn links_of(m: &core::MessageInfo) -> Vec<String> {
+    if m.link.is_empty() {
+        return vec![];
+    }
+    let mut v = core::preview_links(&m.text);
+    if !v.contains(&m.link) {
+        v.insert(0, m.link.clone());
+    }
+    v
+}
+
+/// The first of them that is a cloud's share.
+fn cloud_link(m: &core::MessageInfo) -> Option<String> {
+    links_of(m).into_iter().find(|l| zeux_cloud::is_link(l))
+}
+
+/// A message's text as blocks; each link's card is under the line it's in when there are
+/// several (`rich::blocks` ends a block there).
+fn set_blocks(x: &mut Message, said: &str, shown: bool) {
+    let mut blocks = crate::rich::blocks_of(said, shown, &people(x));
+    // a few emoji alone are drawn large (Discord draws up to 27 so)
+    x.jumbo = blocks.is_empty() && core::emoji::emoji_only(said).is_some_and(|n| n <= 27);
+    // plain text too is drawn as StyledText, which can be selected
+    if blocks.is_empty() && !x.jumbo && !said.is_empty() {
+        blocks.push(crate::rich::plain(said));
+    }
+    let urls: Vec<String> = x.embeds.iter().map(|e| e.url.to_string()).collect();
+    x.embeds_in_text = place_cards(&mut blocks, &urls);
+    x.blocks = model(blocks);
+    cards_below(x);
+}
+
+/// Puts the cards of `urls` after the blocks their links are in. `false`: there's one at most,
+/// or not all have such a place: they go under the message.
+fn place_cards(blocks: &mut [crate::TextBlock], urls: &[String]) -> bool {
+    if urls.len() < 2 {
+        return false;
+    }
+    let mut next = 0;
+    for b in blocks.iter_mut().filter(|b| b.kind == "md") {
+        let here = core::preview_links(&b.text);
+        let n = urls[next..].iter().take_while(|u| here.contains(u)).count();
+        (b.card, b.cards) = (next as i32, n as i32);
+        next += n;
+    }
+    if next < urls.len() {
+        blocks.iter_mut().for_each(|b| b.cards = 0);
+    }
+    next == urls.len()
 }
 
 impl Pics {
@@ -4168,8 +4228,9 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             attach_media(&mut x, m, md, pics);
         }
         if !m.link.is_empty() {
-            x.embed_url = m.link.clone().into();
-            fill_preview(&mut x, pics);
+            x.embeds = model(links_of(m).iter().map(|l| Embed { url: l.into(), ..Default::default() }).collect());
+            x.cloud_url = cloud_link(m).unwrap_or_default().into();
+            fill_previews(&mut x, pics);
             fill_cloud(&mut x, pics);
         }
         if !m.emoji_pics.is_empty() && m.media.is_none() {
@@ -4180,14 +4241,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             }
             // (a poll's answers are rows of their own, under its question)
             let said = m.poll.as_ref().map_or(x.text.to_string(), |p| format!("📊 **{}**", p.question));
-            let mut blocks = crate::rich::blocks_of(&said, UNCOVERED.with(|u| u.borrow().contains(&m.id)), &people(&x));
-            // a few emoji alone are drawn large (Discord draws up to 27 so)
-            x.jumbo = blocks.is_empty() && core::emoji::emoji_only(&x.text).is_some_and(|n| n <= 27);
-            // plain text too is drawn as StyledText, which can be selected
-            if blocks.is_empty() && !x.jumbo && !x.text.is_empty() {
-                blocks.push(crate::rich::plain(&x.text));
-            }
-            x.blocks = model(blocks);
+            set_blocks(&mut x, &said, UNCOVERED.with(|u| u.borrow().contains(&m.id)));
         }
         if last_day != Some(day) {
             x.day_divider = core::time::day_label(m.ts_ms).into();
@@ -4600,10 +4654,11 @@ fn ask_previews(account: &str, infos: &[core::MessageInfo]) {
         }
         let mut v = vec![];
         for m in infos.iter().rev().take(120) {
-            if m.link.is_empty() || n.pics.previews.contains_key(&m.link) || !n.pics.asked_links.insert(m.link.clone()) {
-                continue;
+            for link in links_of(m) {
+                if !n.pics.previews.contains_key(&link) && n.pics.asked_links.insert(link.clone()) {
+                    v.push(link);
+                }
             }
-            v.push(m.link.clone());
         }
         v
     })
@@ -4635,8 +4690,8 @@ fn preview_in(app: &mut App, url: &str, p: Option<core::LinkPreview>) {
         n.pics.link_seen(url);
         for i in 0..app.messages.row_count() {
             let Some(mut m) = app.messages.row_data(i) else { continue };
-            if m.embed_url.as_str() == url {
-                fill_preview(&mut m, &n.pics);
+            if m.embeds.iter().any(|e| e.url.as_str() == url) {
+                fill_previews(&mut m, &n.pics);
                 app.messages.set_row_data(i, m);
             }
         }
@@ -5153,8 +5208,12 @@ fn avatar_fetched(ui: &AppWindow, path: &str) {
 /// A link to a message that opens in any Matrix app (matrix.to), or a link embed's address.
 pub fn copy_link(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
-    let link = if !m.embed_url.is_empty() && m.media_kind.is_empty() {
-        m.embed_url.to_string()
+    let s = st(ui);
+    let playing = s.get_show_player() && s.get_player_link() && s.get_player_msg_id() == m.id;
+    let link = if playing {
+        s.get_player_url().to_string()
+    } else if let Some(e) = m.embeds.row_data(0).filter(|_| m.media_kind.is_empty()) {
+        e.url.to_string()
     } else {
         let Some((account, room)) = open_key(app) else { return };
         message_link(&account, &room, &m.id)
@@ -5981,8 +6040,8 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
     let hosts = st(ui).get_cloud_hosts().to_string();
     if cloud == 2 || (cloud == 1 && !hosts.trim().is_empty()) {
         for m in infos.iter().rev().take(120) {
-            if !m.link.is_empty() && zeux_cloud::is_link(&m.link) && (cloud == 2 || host_listed(&m.link, &hosts)) {
-                cloud_start(&m.link);
+            if let Some(link) = cloud_link(m).filter(|l| cloud == 2 || host_listed(l, &hosts)) {
+                cloud_start(&link);
             }
         }
     }
@@ -6151,8 +6210,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && (&a.poll_state, &a.poll_note) == (&b.poll_state, &b.poll_note)
         && a.poll.iter().eq(b.poll.iter())
         && a.image_ready == b.image_ready
-        && a.embed_title == b.embed_title
-        && a.has_embed_image == b.has_embed_image
+        && a.embeds.iter().map(|e| (e.url, e.title, e.has_image)).eq(b.embeds.iter().map(|e| (e.url, e.title, e.has_image)))
         && a.has_image == b.has_image
         && a.reactions.row_count() == b.reactions.row_count()
         && a.reactions.iter().zip(b.reactions.iter()).all(|(x, y)| x.emoji == y.emoji && x.count == y.count && x.mine == y.mine && x.who == y.who)
@@ -6964,7 +7022,8 @@ fn people(m: &Message) -> Vec<(String, String)> {
 pub fn uncover(app: &App, mi: usize) {
     let Some(mut m) = app.messages.row_data(mi) else { return };
     UNCOVERED.with(|u| u.borrow_mut().insert(m.id.to_string()));
-    m.blocks = model(crate::rich::blocks_of(&m.text, true, &people(&m)));
+    let text = m.text.to_string();
+    set_blocks(&mut m, &text, true);
     app.messages.set_row_data(mi, m);
 }
 
@@ -8502,6 +8561,20 @@ mod tests {
         assert_eq!(one_line("first\n\nsecond  line\r\n"), "first second line");
         assert_eq!(one_line("```"), "");
         assert_eq!(one_line("plain"), "plain");
+    }
+
+    #[test]
+    fn cards_go_under_their_lines() {
+        let at = |t: &str| {
+            let mut b = crate::rich::blocks_of(t, false, &[]);
+            let placed = place_cards(&mut b, &core::preview_links(t));
+            (placed, b.iter().map(|b| (b.card, b.cards)).collect::<Vec<_>>())
+        };
+        assert_eq!(at("https://a.org\nb\nhttps://b.org\nc"), (true, vec![(0, 1), (1, 1), (2, 0)]));
+        assert_eq!(at("https://a.org https://b.org\n> https://c.org\nhttps://a.org https://d.org"), (true, vec![(0, 2), (2, 0), (2, 1)]));
+        // one link: under the message, however long it is
+        assert_eq!(at("https://a.org\nb").0, false);
+        assert_eq!(at("no link").0, false);
     }
 
     #[test]

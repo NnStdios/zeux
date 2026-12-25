@@ -332,7 +332,10 @@ struct Source {
     header: String,
     title: String,
     message: i32,
+    /// `what` is a web page (YouTube and the like) that yt-dlp turns into a stream
     ytdl: bool,
+    /// a link in the message rather than its attachment
+    link: bool,
 }
 
 impl Source {
@@ -1006,14 +1009,14 @@ fn in_cache(what: &str) -> bool {
 
 /// Starts mpv on `what` (a path or a URL). `header`: an HTTP header the URL needs.
 fn start(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32) -> bool {
-    start_with(ui, what, header, title, message, false)
+    start_with(ui, Source { what: what.into(), header: header.into(), title: title.into(), message, ytdl: false, link: false })
 }
 
-/// `ytdl`: `what` is a web page (YouTube and the like) that yt-dlp turns into a stream.
-fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i32, ytdl: bool) -> bool {
+fn start_with(ui: &AppWindow, src: Source) -> bool {
     let Some(a) = api() else { return false };
     close(ui);
-    let src = Source { what: what.into(), header: header.into(), title: title.into(), message, ytdl };
+    let Source { what, header, title, message, ytdl, link } = src.clone();
+    let (what, header, title) = (what.as_str(), header.as_str(), title.as_str());
     let h = H(unsafe { (a.create)() });
     if h.0.is_null() {
         return false;
@@ -1138,15 +1141,16 @@ fn start_with(ui: &AppWindow, what: &str, header: &str, title: &str, message: i3
     h.cmd(a, &["loadfile", what, "replace"]);
     st.set_player_title(title.into());
     st.set_player_message(message);
-    st.set_player_link(false);
+    st.set_player_link(link);
+    st.set_player_url(if link { what.into() } else { Default::default() });
     // a video of a message with a picture of it plays in the picture's place (if the user
     // wants that), a sound in its file card, always (the big player is a click away); a
     // video link in its embed's picture, a cloud's video in its card
     let can_inline = sound
         || (!audio
             && row.as_ref().is_some_and(|m| {
-                (m.has_image && m.media_kind == "video")
-                    || (m.embed_video && m.media_kind.is_empty())
+                (!link && m.has_image && m.media_kind == "video")
+                    || (link && m.embeds.iter().any(|e| e.video && e.url == what))
                     || (m.cloud_state == "ready" && m.cloud_kind == "video" && m.media_kind.is_empty())
             }));
     st.set_player_msg_id(row.map(|m| m.id).unwrap_or_default());
@@ -1248,7 +1252,7 @@ fn retry(ui: &AppWindow) {
     // where it was: in the chat or the big player
     let (inline, in_chat) = (st.get_player_inline(), st.get_player_in_chat());
     st.set_player_in_chat(inline);
-    let ok = start_with(ui, &src.what, &src.header, &src.title, src.message, src.ytdl);
+    let ok = start_with(ui, src);
     st.set_player_in_chat(in_chat);
     if ok {
         PLAYER.with(|p| {
@@ -1360,10 +1364,8 @@ pub fn play_link(ui: &AppWindow, url: &str, message: i32) -> bool {
     let row = (message >= 0).then(|| st.get_messages().row_data(message as usize)).flatten();
     let short = url.split_once("://").map_or(url, |x| x.1).trim_start_matches("www.");
     // the embed's title, if it has a real one (without a preview it's the address)
-    let title = row.map(|m| m.embed_title.to_string()).filter(|t| !t.is_empty() && !short.starts_with(t.as_str())).unwrap_or_else(|| short.to_string());
-    let ok = start_with(ui, url, "", &title, message, !file);
-    st.set_player_link(ok);
-    ok
+    let title = row.and_then(|m| m.embeds.iter().find(|e| e.url == url)).map(|e| e.title.to_string()).filter(|t| !t.is_empty() && !short.starts_with(t.as_str())).unwrap_or_else(|| short.to_string());
+    start_with(ui, Source { what: url.into(), header: String::new(), title, message, ytdl: !file, link: true })
 }
 
 /// Streams an attachment (it plays while it downloads). `false`: not possible here, fetch it.

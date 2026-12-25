@@ -78,6 +78,7 @@ pub enum Which {
     Around(String),
 }
 
+#[derive(Clone)]
 struct Card {
     preview: LinkPreview,
     /// Its picture's address, "" for none.
@@ -1310,8 +1311,10 @@ impl World {
 
     fn note_cards(&mut self, m: &Message) {
         let shown = m.embeds.iter().filter(|e| matches!(text(e, "type"), "Website" | "Image" | "Video"));
+        // (the cards of the links Stoat wrote another way: by the address each card has)
         let mut found: Vec<(String, Card)> = Vec::new();
-        let first = preview_link(&m.content);
+        let mut cards: Vec<Card> = Vec::new();
+        let mut at: Vec<String> = Vec::new();
         for e in shown {
             let of = |k: &str| text(e, k).to_string();
             let image = match text(e, "type") {
@@ -1326,10 +1329,11 @@ impl World {
             for link in [of("original_url"), of("url")].into_iter().filter(|l| !l.is_empty()) {
                 found.push((link, card(image.clone())));
             }
-            // the card under a message is its first link's
-            if let Some(l) = first.clone().filter(|l| !found.iter().any(|f| f.0 == *l)) {
-                found.push((l, card(image)));
-            }
+            at.push([of("original_url"), of("url")].into_iter().find(|l| !l.is_empty()).unwrap_or_default());
+            cards.push(card(image));
+        }
+        for (link, i) in links_of_cards(&preview_links(&m.content), &at.iter().map(String::as_str).collect::<Vec<_>>()) {
+            found.push((link, cards[i].clone()));
         }
         if self.cards.len() + found.len() > ASIDE {
             self.cards.clear();

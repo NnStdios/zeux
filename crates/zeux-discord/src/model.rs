@@ -527,10 +527,10 @@ fn clip(t: &str, n: usize) -> String {
     if t.chars().count() <= n { t.to_string() } else { format!("{}…", t.chars().take(n).collect::<String>().trim_end()) }
 }
 
-/// A message's link cards, each under its own address; the one for `link` (the first link in
-/// the text, which the app asks about) also under that, when Discord wrote the address another
-/// way (youtu.be → youtube.com). Embeds a bot wrote (no address) have no card.
-pub fn embeds_of(m: &Value, link: &str) -> Vec<(String, Embed)> {
+/// A message's link cards, each under its own address, and under the one of `links` (those in
+/// the text, which the app asks about) it's of when Discord wrote that another way (youtu.be →
+/// youtube.com). Embeds a bot wrote (no address) have no card.
+pub fn embeds_of(m: &Value, links: &[String]) -> Vec<(String, Embed)> {
     let mut out = Vec::new();
     for e in arr(m, "embeds") {
         let Some(url) = s(e, "url").filter(|u| u.starts_with("https://") || u.starts_with("http://")) else { continue };
@@ -554,12 +554,9 @@ pub fn embeds_of(m: &Value, link: &str) -> Vec<(String, Embed)> {
         }
         out.push((url, card));
     }
-    if !link.is_empty() && !out.iter().any(|(u, _)| u == link) {
-        if let Some((_, first)) = out.first() {
-            let first = first.clone();
-            out.push((link.to_string(), first));
-        }
-    }
+    let of = zeux_core::links_of_cards(links, &out.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>());
+    let more: Vec<_> = of.into_iter().map(|(link, i)| (link, out[i].1.clone())).collect();
+    out.extend(more);
     out
 }
 
@@ -1170,7 +1167,7 @@ impl State {
             id,
             ..Default::default()
         };
-        self.note_embeds(m, &info.link);
+        self.note_embeds(m, &zeux_core::preview_links(&info.text));
         // the thread it started: known from here on, so it opens like the others
         if let (Some(t), Some(gid)) = (m.get("thread").filter(|t| t.is_object()), guild.as_ref()) {
             if let Some(g) = self.guilds.iter_mut().find(|g| g.id == *gid) {
@@ -1182,8 +1179,8 @@ impl State {
     }
 
     /// Keeps a message's link cards; the addresses that got one.
-    pub fn note_embeds(&mut self, m: &Value, link: &str) -> Vec<String> {
-        let cards = embeds_of(m, link);
+    pub fn note_embeds(&mut self, m: &Value, links: &[String]) -> Vec<String> {
+        let cards = embeds_of(m, links);
         if self.embeds.len() + cards.len() > MAX_EMBEDS {
             self.embeds.clear();
         }
@@ -1452,17 +1449,17 @@ impl State {
             "MESSAGE_UPDATE" => {
                 let channel = id_of(d, "channel_id");
                 let id = id_of(d, "id");
-                let link = self.timelines.get(&channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == id)).map(|m| m.info.link.clone());
-                if d.get("author").is_some() && link.is_some() {
+                let links = self.timelines.get(&channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == id)).map(|m| zeux_core::preview_links(&m.info.text));
+                if d.get("author").is_some() && links.is_some() {
                     let msg = self.message(d);
-                    ch.embeds = embeds_of(d, &msg.info.link).into_iter().map(|(u, _)| u).collect();
+                    ch.embeds = embeds_of(d, &zeux_core::preview_links(&msg.info.text)).into_iter().map(|(u, _)| u).collect();
                     if let Some(m) = self.timelines.get_mut(&channel).and_then(|tl| tl.msgs.iter_mut().find(|m| m.info.id == id)) {
                         *m = msg;
                         ch.timeline = Some(channel);
                     }
                 } else if d.get("embeds").is_some() {
                     // only the cards Discord made for the message's links (no author, no text)
-                    ch.embeds = self.note_embeds(d, &link.unwrap_or_default());
+                    ch.embeds = self.note_embeds(d, &links.unwrap_or_default());
                 }
             }
             "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => {
@@ -2259,7 +2256,7 @@ mod tests {
         // address makes no card; the site falls back to the host
         let cards = embeds_of(&json!({"embeds": [
             {"url": "https://example.com/a", "title": "T", "thumbnail": {"proxy_url": "https://evil.example/x.png"}},
-            {"title": "Bot", "description": "no url"}]}), "");
+            {"title": "Bot", "description": "no url"}]}), &[]);
         assert_eq!(cards.len(), 1);
         assert_eq!((cards[0].1.site.as_str(), cards[0].1.image.is_none()), ("example.com", true));
     }

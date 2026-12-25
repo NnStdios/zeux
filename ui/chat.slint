@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, TextBlock, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory, Caps } from "state.slint";
+import { AppState, Message, TextBlock, Embed, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory, Caps } from "state.slint";
 import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 
@@ -266,6 +266,132 @@ component MessageText inherits StyledText {
         changed s0 => { self.set-selection-offsets(self.s0, self.s1); }
         changed s1 => { self.set-selection-offsets(self.s0, self.s1); }
         init => { self.set-selection-offsets(sp.start, sp.end); }
+    }
+}
+
+// A link's card: the page's name, what it says about itself, its picture; a video or a sound
+// plays in it. Nothing while there's nothing to say (or its cloud's card says it already).
+component LinkCard inherits VerticalLayout {
+    in property <Message> m;
+    in property <Embed> e;
+    in property <int> index;
+    // how wide a card can be here
+    in property <length> room;
+    // the pointer is over the message: the card's button is there
+    in property <bool> pointed;
+    if (root.e.title != "" || root.e.desc != "" || root.e.has-image) && !(m.cloud-state == "ready" && root.e.url == m.cloud-url): HorizontalLayout {
+        alignment: start;
+        padding-top: 4px;
+        Rectangle {
+            width: min(root.e.wide ? 560px : 420px, root.room);
+            height: el.preferred-height;
+            border-radius: Theme.r-sm + 2px;
+            background: eta2.has-hover && root.e.url != "" ? Theme.hover-strong : Theme.glass-strong;
+            clip: true;
+            eta2 := TouchArea {
+                mouse-cursor: root.e.url != "" ? pointer : default;
+                clicked => {
+                    if (root.e.url != "") {
+                        AppState.open-link(root.e.url);
+                    }
+                }
+            }
+            Rectangle {
+                x: 0;
+                width: 4px;
+                background: root.e.color;
+            }
+            el := VerticalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                spacing: 4px;
+                Text {
+                    text: root.e.site;
+                    color: Theme.text-faint;
+                    font-size: Theme.fs-xs;
+                    overflow: elide;
+                }
+                if root.e.title != "": Text {
+                    min-width: 0px;
+                    text: root.e.title;
+                    color: Theme.accent;
+                    font-weight: 650;
+                    wrap: word-wrap;
+                }
+                if root.e.desc != "": Text {
+                    min-width: 0px;
+                    text: root.e.desc;
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                    max-height: 4.6 * Theme.fs-sm * 1.3;
+                    overflow: elide;
+                }
+                // the picture; a video's (a dark 16:9 box without one) has a
+                // play button, and the video plays right here, in its place
+                if root.e.has-image || root.e.video: eimg := Rectangle {
+                    property <bool> here: AppState.show-player && AppState.player-inline && !AppState.player-fullscreen && AppState.player-link && AppState.player-msg-id == m.id && AppState.player-url == root.e.url;
+                    height: root.e.has-image ? root.e.image-h : 299px;
+                    border-radius: Theme.r-sm;
+                    background: #000000;
+                    clip: true;
+                    if root.e.has-image: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.e.image;
+                        image-fit: cover;
+                    }
+                    if root.e.wide && !eimg.here: TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.play-embed(root.index, root.e.url); }
+                        Rectangle {
+                            width: 60px;
+                            height: 60px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 30px;
+                            // the site's colour on hover; over a picture dark,
+                            // over the dark box light
+                            background: parent.has-hover ? root.e.color : root.e.has-image ? #000000b8 : #ffffff24;
+                            animate background { duration: Theme.anim; }
+                            Image {
+                                x: (parent.width - self.width) / 2 + 2px;
+                                y: (parent.height - self.height) / 2;
+                                width: 24px;
+                                height: 24px;
+                                source: Icons.play;
+                                colorize: #ffffff;
+                            }
+                        }
+                    }
+                    if eimg.here: InlinePlayer {
+                        poster: root.e.image;
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: Theme.r-sm;
+                        clip: true;
+                    }
+                }
+                // a sound without a picture (SoundCloud …): a play button
+                if root.e.wide && !root.e.video && !root.e.has-image: HorizontalLayout {
+                    alignment: start;
+                    padding-top: 4px;
+                    Button {
+                        text: "Play";
+                        height: 30px;
+                        clicked => { AppState.play-embed(root.index, root.e.url); }
+                    }
+                }
+            }
+            if root.pointed && root.e.url != "": IconButton {
+                x: parent.width - self.width - 6px;
+                y: 6px;
+                size: 28px;
+                icon-size: 15px;
+                icon: Icons.link;
+                clicked => { AppState.copy-text(root.e.url); }
+            }
+        }
     }
 }
 
@@ -936,6 +1062,14 @@ component MessageRow inherits Rectangle {
                                 }
                             }
                         }
+                        // the cards of its links, when the message has several
+                        for ci in b.cards: LinkCard {
+                            m: m;
+                            e: m.embeds[b.card + ci];
+                            index: root.index;
+                            room: root.card-room;
+                            pointed: ta.has-hover;
+                        }
                     }
                     // not sent: under the message, as one in a group has no line with its time
                     if m.failed || m.waiting: Text {
@@ -1418,124 +1552,19 @@ component MessageRow inherits Rectangle {
                                         text: "Open in browser";
                                         kind: "ghost";
                                         height: 30px;
-                                        clicked => { AppState.open-link(m.embed-url); }
+                                        clicked => { AppState.open-link(m.cloud-url); }
                                     }
                                 }
                             }
                         }
                     }
-                    if (m.embed-title != "" || m.embed-desc != "" || m.has-embed-image) && m.cloud-state != "ready": HorizontalLayout {
-                        alignment: start;
-                        padding-top: 4px;
-                        Rectangle {
-                            width: min(m.embed-wide ? 560px : 420px, root.card-room);
-                            height: el.preferred-height;
-                            border-radius: Theme.r-sm + 2px;
-                            background: eta2.has-hover && m.embed-url != "" ? Theme.hover-strong : Theme.glass-strong;
-                            clip: true;
-                            eta2 := TouchArea {
-                                mouse-cursor: m.embed-url != "" ? pointer : default;
-                                clicked => {
-                                    if (m.embed-url != "") {
-                                        AppState.open-link(m.embed-url);
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                x: 0;
-                                width: 4px;
-                                background: m.embed-color;
-                            }
-                            el := VerticalLayout {
-                                padding: 12px;
-                                padding-left: 16px;
-                                spacing: 4px;
-                                Text {
-                                    text: m.embed-site;
-                                    color: Theme.text-faint;
-                                    font-size: Theme.fs-xs;
-                                    overflow: elide;
-                                }
-                                if m.embed-title != "": Text {
-                                    min-width: 0px;
-                                    text: m.embed-title;
-                                    color: Theme.accent;
-                                    font-weight: 650;
-                                    wrap: word-wrap;
-                                }
-                                if m.embed-desc != "": Text {
-                                    min-width: 0px;
-                                    text: m.embed-desc;
-                                    color: Theme.text-muted;
-                                    font-size: Theme.fs-sm;
-                                    wrap: word-wrap;
-                                    max-height: 4.6 * Theme.fs-sm * 1.3;
-                                    overflow: elide;
-                                }
-                                // the picture; a video's (a dark 16:9 box without one) has a
-                                // play button, and the video plays right here, in its place
-                                if m.has-embed-image || m.embed-video: eimg := Rectangle {
-                                    property <bool> here: AppState.show-player && AppState.player-inline && !AppState.player-fullscreen && AppState.player-msg-id == m.id;
-                                    height: m.has-embed-image ? m.embed-image-h : 299px;
-                                    border-radius: Theme.r-sm;
-                                    background: #000000;
-                                    clip: true;
-                                    if m.has-embed-image: Image {
-                                        width: parent.width;
-                                        height: parent.height;
-                                        source: m.embed-image;
-                                        image-fit: cover;
-                                    }
-                                    if m.embed-wide && !eimg.here: TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { AppState.play-embed(root.index); }
-                                        Rectangle {
-                                            width: 60px;
-                                            height: 60px;
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            border-radius: 30px;
-                                            // the site's colour on hover; over a picture dark,
-                                            // over the dark box light
-                                            background: parent.has-hover ? m.embed-color : m.has-embed-image ? #000000b8 : #ffffff24;
-                                            animate background { duration: Theme.anim; }
-                                            Image {
-                                                x: (parent.width - self.width) / 2 + 2px;
-                                                y: (parent.height - self.height) / 2;
-                                                width: 24px;
-                                                height: 24px;
-                                                source: Icons.play;
-                                                colorize: #ffffff;
-                                            }
-                                        }
-                                    }
-                                    if eimg.here: InlinePlayer {
-                                        poster: m.embed-image;
-                                        width: parent.width;
-                                        height: parent.height;
-                                        border-radius: Theme.r-sm;
-                                        clip: true;
-                                    }
-                                }
-                                // a sound without a picture (SoundCloud …): a play button
-                                if m.embed-wide && !m.embed-video && !m.has-embed-image: HorizontalLayout {
-                                    alignment: start;
-                                    padding-top: 4px;
-                                    Button {
-                                        text: "Play";
-                                        height: 30px;
-                                        clicked => { AppState.play-embed(root.index); }
-                                    }
-                                }
-                            }
-                            if ta.has-hover && m.embed-url != "": IconButton {
-                                x: parent.width - self.width - 6px;
-                                y: 6px;
-                                size: 28px;
-                                icon-size: 15px;
-                                icon: Icons.link;
-                                clicked => { AppState.copy-link(root.index); }
-                            }
+                    if m.embeds-below: VerticalLayout {
+                        for e in m.embeds: LinkCard {
+                            m: m;
+                            e: e;
+                            index: root.index;
+                            room: root.card-room;
+                            pointed: ta.has-hover;
                         }
                     }
                     if m.poll-state != "": PollCard {

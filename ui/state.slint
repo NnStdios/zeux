@@ -182,6 +182,26 @@ export struct TextBlock {
     raw: string,
     // how many lines it has (a code block longer than 15 folds)
     lines: int,
+    // the cards of the links in it, shown after it: the first one in Message.embeds, how many
+    card: int,
+    cards: int,
+}
+
+// A link's card: what its page says about itself, and its picture.
+export struct Embed {
+    url: string,
+    site: string,
+    title: string,
+    desc: string,
+    color: color,
+    image: image,
+    has-image: bool,
+    image-h: length,
+    // a video or audio link (YouTube, SoundCloud, a file on the web …): as large as media,
+    // with a play button; other sites' cards are smaller
+    wide: bool,
+    // of those, a video: a 16:9 picture (a dark one without a preview) that it plays in
+    video: bool,
 }
 
 /// A room on a server's home page.
@@ -312,20 +332,11 @@ export struct Message {
     // the blurhash while the picture loads
     blur: image,
     has-blur: bool,
-    embed-site: string,
-    embed-title: string,
-    embed-desc: string,
-    embed-color: color,
-    // the link the preview is of, and its picture
-    embed-url: string,
-    embed-image: image,
-    has-embed-image: bool,
-    embed-image-h: length,
-    // a video or audio link (YouTube, SoundCloud, a file on the web …): as large as media,
-    // with a play button; other sites' cards are smaller
-    embed-wide: bool,
-    // of those, a video: a 16:9 picture (a dark one without a preview) that it plays in
-    embed-video: bool,
+    // the cards of its links, in its order: each under the line its link is in (TextBlock.card),
+    // or (one link) under the message
+    embeds: [Embed],
+    embeds-in-text: bool,
+    embeds-below: bool,
     file-name: string,
     file-size: string,
     zeux-cloud: bool,
@@ -351,7 +362,9 @@ export struct Message {
     thread-count: int,
     thread-latest: string,
     thread-time: string,
-    // a cloud share link's card: "" none | ask | loading | ready | locked | failed
+    // the first of its links that is a cloud's share
+    cloud-url: string,
+    // its card: "" none | ask | loading | ready | locked | failed
     cloud-state: string,
     cloud-name: string,
     // "Video · 3.4 MB · OpenCloud on cloud.example.com", or why it couldn't be looked up
@@ -1881,7 +1894,7 @@ export global AppState {
     in-out property <float> restore-off;
     // an embed's picture or play button: its link plays in the player (in the embed's picture,
     // if videos play in the chat); a link clicked opens in the system's app for it
-    callback play-embed(int);
+    callback play-embed(int, string);
     // a wheel notch in the chat: the desktop's lines per notch (wheel-lines, src/wheel.rs) of
     // 60 px each, times this; a touchpad's pixels times this, twice
     in-out property <float> scroll-speed: 1;
@@ -1947,6 +1960,8 @@ export global AppState {
     in-out property <bool> player-can-inline;
     // what plays is a message's link (YouTube …), not its file: nothing to save or copy
     in-out property <bool> player-link;
+    // that link, as the message has it (its card is where it plays)
+    in-out property <string> player-url;
     // Tachytome is loaded (the bundled one or the user's): its button and the t key
     in-out property <bool> player-tachytome;
     in-out property <float> player-pos;

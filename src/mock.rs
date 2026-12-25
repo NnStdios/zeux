@@ -153,25 +153,21 @@ pub fn with_reply(mut m: Message, author: &str, text: &str) -> Message {
 }
 
 pub fn with_embed(mut m: Message, site: &str, title: &str, desc: &str, color: u32) -> Message {
-    m.embed_site = s(site);
-    m.embed_title = s(title);
-    m.embed_desc = s(desc);
-    m.embed_color = c(color);
+    m.embeds = model(vec![crate::Embed { site: s(site), title: s(title), desc: s(desc), color: c(color), ..Default::default() }]);
+    m.embeds_below = true;
     m
 }
 
 /// A cloud share link's card, not looked up yet (ZEUX_TEST_CLOUD: one that can be).
 pub fn with_cloud(mut m: Message, url: &str) -> Message {
-    m.embed_url = s(url);
+    m.cloud_url = s(url);
     m.cloud_state = s("ask");
     m
 }
 
 /// A video link's embed (no picture in the demo: the dark 16:9 box with its play button).
 pub fn with_video(mut m: Message, url: &str) -> Message {
-    m.embed_url = s(url);
-    m.embed_wide = true;
-    m.embed_video = true;
+    m.embeds = model(m.embeds.iter().map(|e| crate::Embed { url: s(url), wide: true, video: true, ..e }).collect());
     m
 }
 

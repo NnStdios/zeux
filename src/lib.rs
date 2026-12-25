@@ -3449,10 +3449,8 @@ fn wire_callbacks(win: &AppWindow) {
         }
     });
     // an embed's picture or play button: in the player
-    s.on_play_embed(|i| {
+    s.on_play_embed(|i, url| {
         let ui = ui();
-        let Some(m) = st(&ui).get_messages().row_data(i.max(0) as usize) else { return };
-        let url = m.embed_url.to_string();
         if !player::play_link(&ui, &url, i) {
             features::toast(&ui, if player::available() { "Playing this needs yt-dlp: it opened in the browser" } else { "Playing this needs mpv: it opened in the browser" });
             backend::open_link(&url);

@@ -585,12 +585,41 @@ pub struct LinkPreview {
     pub image: Option<media::Picture>,
 }
 
-/// The link a message gets a preview card for: its first link outside code (a fenced block,
-/// also one left open at the end, or an inline code span) and outside quoted lines (a reply's
-/// fallback quotes the message it answers), as Element and Discord do.
+/// The first of [`preview_links`].
 pub fn preview_link(text: &str) -> Option<String> {
+    preview_links(text).into_iter().next()
+}
+
+/// The links a message gets preview cards for, each once, in its order: those outside code (a
+/// fenced block, also one left open at the end, or an inline code span) and outside quoted
+/// lines (a reply's fallback quotes the message it answers), as Element and Discord do.
+pub fn preview_links(text: &str) -> Vec<String> {
     // (nor a hidden one's: its card would tell)
-    first_link(&outside_code(&spoiler::masked(text)))
+    let text = outside_code(&spoiler::masked(text));
+    let (mut rest, mut out) = (text.as_str(), Vec::new());
+    while let Some(at) = rest.find("http").filter(|_| out.len() < MAX_CARDS) {
+        rest = &rest[at..];
+        let link = (rest.starts_with("https://") || rest.starts_with("http://")).then(|| first_link(rest)).flatten();
+        rest = &rest[link.as_ref().map_or(4, String::len)..];
+        out.extend(link.filter(|l| !out.contains(l)));
+    }
+    out
+}
+
+/// How many preview cards one message has at most.
+const MAX_CARDS: usize = 10;
+
+/// Which of a message's `links` its `cards` are of, by the addresses the platform gave them: it
+/// may write one another way (youtu.be → youtube.com). Those that aren't there as written, each
+/// with a card nobody has: in order when there are as many of both, else only the first link.
+pub fn links_of_cards(links: &[String], cards: &[&str]) -> Vec<(String, usize)> {
+    let left: Vec<&String> = links.iter().filter(|l| !cards.contains(&l.as_str())).collect();
+    let free: Vec<usize> = (0..cards.len()).filter(|&i| !links.iter().any(|l| l == cards[i])).collect();
+    match (left.first(), free.first().or((links.len() == 1 && !cards.is_empty()).then_some(&0))) {
+        _ if left.len() == free.len() => left.into_iter().cloned().zip(free).collect(),
+        (Some(&l), Some(&c)) if links.first() == Some(l) => vec![(l.clone(), c)],
+        _ => Vec::new(),
+    }
 }
 
 /// The text with code and quoted lines blanked out (each left as a space, so words around
@@ -673,7 +702,7 @@ fn without_code_spans(line: &str) -> String {
 
 /// The first http(s) link in a text, without the punctuation that ends a sentence around it.
 pub fn first_link(text: &str) -> Option<String> {
-    let start = text.find("https://").or_else(|| text.find("http://"))?;
+    let start = [text.find("https://"), text.find("http://")].into_iter().flatten().min()?;
     let rest = &text[start..];
     let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`')).unwrap_or(rest.len());
     let mut url = &rest[..end];
@@ -1854,6 +1883,16 @@ mod tests {
         assert_eq!(first_link("<https://x.org/?q=1>, ok"), Some("https://x.org/?q=1".into()));
         assert_eq!(first_link("no link here"), None);
         assert_eq!(first_link("https://nodot"), None);
+        let all = |t: &str| preview_links(t).join(" ");
+        assert_eq!(all("http://a.org and https://b.org/x, https://nodot\nhttps://a.org/https://c.org. `https://d.org` http://a.org"), "http://a.org https://b.org/x https://a.org/https://c.org");
+        assert_eq!(all("no http here"), "");
+        // the cards a platform sends, by links it wrote another way
+        let of = |links: &[&str], cards: &[&str]| links_of_cards(&links.iter().map(|l| l.to_string()).collect::<Vec<_>>(), cards);
+        assert_eq!(of(&["a", "b"], &["a", "b"]), []);
+        assert_eq!(of(&["a", "b"], &["b", "A"]), [("a".to_string(), 1)]);
+        assert_eq!(of(&["a", "b"], &["A", "B"]), [("a".to_string(), 0), ("b".to_string(), 1)]);
+        assert_eq!(of(&["a", "b", "c"], &["A"]), [("a".to_string(), 0)]);
+        assert_eq!(of(&["a", "b", "c"], &["a", "C"]), []);
     }
 
     #[test]

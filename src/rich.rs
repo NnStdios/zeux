@@ -11,7 +11,7 @@ fn has_markup(text: &str) -> bool {
 
 /// A message without formatting, as one block all the same: StyledText, so it can be selected.
 pub fn plain(text: &str) -> TextBlock {
-    TextBlock { kind: "md".into(), styled: StyledText::from_plain_text(text), text: text.into(), lang: "".into(), raw: text.into(), lines: text.lines().count() as i32 }
+    TextBlock { kind: "md".into(), styled: StyledText::from_plain_text(text), text: text.into(), raw: text.into(), lines: text.lines().count() as i32, ..Default::default() }
 }
 
 /// A code block, as typed (coloured when its language is one Zeux knows).
@@ -103,10 +103,12 @@ pub fn blocks(text: &str) -> Vec<TextBlock> {
             let t = md.join("\n");
             let st = styled(&t);
             let raw = i_slint_core::styled_text::get_raw_text(&st).as_ref().into();
-            out.push(TextBlock { kind: kind.into(), styled: st, text: t.clone().into(), lang: "".into(), raw, lines: t.lines().count() as i32 });
+            out.push(TextBlock { kind: kind.into(), styled: st, text: t.clone().into(), raw, lines: t.lines().count() as i32, ..Default::default() });
             md.clear();
         }
     };
+    // several links: a block ends after each line with one, its card goes there
+    let several = zeux_core::preview_links(text).len() > 1;
     while let Some(line) = lines.next() {
         let t = line.trim_start();
         if let Some(lang) = t.strip_prefix("```") {
@@ -133,6 +135,9 @@ pub fn blocks(text: &str) -> Vec<TextBlock> {
         } else {
             flush(&mut out, &mut quote, "quote");
             md.push(line);
+            if several && zeux_core::preview_link(line).is_some() {
+                flush(&mut out, &mut md, "md");
+            }
         }
     }
     flush(&mut out, &mut md, "md");
@@ -277,6 +282,14 @@ mod tests {
     fn quotes() {
         let k = kinds("> one\n> two\nthree");
         assert_eq!(k, vec![("quote".into(), "one\ntwo".into()), ("md".into(), "three".into())]);
+    }
+
+    #[test]
+    fn several_links_split_the_text() {
+        let md = |t: &str| kinds(t).into_iter().map(|k| k.1).collect::<Vec<_>>();
+        assert_eq!(md("a https://a.org\nb\nhttps://b.org\n\nc"), ["a https://a.org", "b\nhttps://b.org", "c"]);
+        assert_eq!(md("a https://a.org\nb"), ["a https://a.org\nb"]);
+        assert_eq!(md("https://a.org https://b.org\nb"), ["https://a.org https://b.org", "b"]);
     }
 
     #[test]

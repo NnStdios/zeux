@@ -71,6 +71,7 @@ pub enum Which {
     Around(Id),
 }
 
+#[derive(Clone)]
 struct Card {
     preview: LinkPreview,
     /// Its picture's address, "" for none.
@@ -1510,8 +1511,10 @@ impl World {
     // -------------------------------------------------------------- link cards
 
     fn note_cards(&mut self, m: &Message) {
+        // (the cards of the links Fluxer wrote another way: by the address each card has)
         let mut found: Vec<(String, Card)> = Vec::new();
-        let first = preview_link(&m.content);
+        let mut cards: Vec<Card> = Vec::new();
+        let mut at: Vec<String> = Vec::new();
         for e in m.embeds.iter().filter(|e| !matches!(text(e, "type"), "rich" | "poll_result")) {
             let of = |k: &str| text(e, k).to_string();
             // (through the server: the site itself doesn't see us)
@@ -1525,10 +1528,11 @@ impl World {
             if !of("url").is_empty() {
                 found.push((of("url"), card()));
             }
-            // the card under a message is its first link's
-            if let Some(l) = first.clone().filter(|l| !found.iter().any(|f| f.0 == *l)) {
-                found.push((l, card()));
-            }
+            at.push(of("url"));
+            cards.push(card());
+        }
+        for (link, i) in links_of_cards(&preview_links(&m.content), &at.iter().map(String::as_str).collect::<Vec<_>>()) {
+            found.push((link, cards[i].clone()));
         }
         if self.cards.len() + found.len() > ASIDE {
             self.cards.clear();
