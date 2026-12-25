@@ -1021,7 +1021,7 @@ impl World {
     fn preview(&self, c: &Channel) -> (String, String) {
         let Some(m) = self.latest.get(&c.id) else { return Default::default() };
         let i = self.show(m);
-        let what = if i.text.is_empty() { i.file_name.clone() } else { i.text };
+        let what = i.said();
         let who = i.kind != MsgKind::System && (c.kind != DM || i.own);
         (if who { format!("{}: {what}", if i.own { "You" } else { &i.sender }) } else { what }, i.id)
     }
@@ -1292,7 +1292,7 @@ impl World {
                     i.reply_id = r.to_string();
                     // (not what that one answers in turn)
                     let q = self.show(&Message { message_reference: None, referenced_message: None, ..q.clone() });
-                    (q.sender, if q.text.is_empty() { q.file_name } else { q.text.chars().take(200).collect() })
+                    (q.sender.clone(), q.said().chars().take(200).collect())
                 }
                 None => ("Unknown".into(), "Original message was deleted".into()),
             };

@@ -441,6 +441,20 @@ pub enum MediaKind {
     File,
 }
 
+/// An attachment without a word to it, as a line in a chat list, the inbox or a notification:
+/// what it is, or its name when that says more.
+pub fn attachment_line(kind: MediaKind, gif: bool, voice: bool, name: &str) -> String {
+    match kind {
+        MediaKind::Image if gif => "GIF".into(),
+        MediaKind::Image => "Picture".into(),
+        MediaKind::Sticker => "Sticker".into(),
+        MediaKind::Video => "Video".into(),
+        MediaKind::Audio if voice || name.is_empty() => "Voice message".into(),
+        MediaKind::File if name.is_empty() => "File".into(),
+        MediaKind::Audio | MediaKind::File => name.into(),
+    }
+}
+
 /// What a message's attachment is, so the UI can lay it out before it is downloaded.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -513,6 +527,17 @@ pub struct MessageInfo {
     pub emoji_pics: Vec<String>,
     /// A poll to vote in (`text` says it too, for a preview, a copy and the search).
     pub poll: Option<PollInfo>,
+}
+
+impl MessageInfo {
+    /// Its text, else what its attachment is ([`attachment_line`]): for a chat list or a quote.
+    pub fn said(&self) -> String {
+        match &self.media {
+            _ if !self.text.is_empty() => self.text.clone(),
+            Some(m) => attachment_line(m.kind, m.mime == "image/gif", m.voice, &self.file_name),
+            None => self.file_name.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

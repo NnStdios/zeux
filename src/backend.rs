@@ -3117,7 +3117,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
 /// else the last one kept.
 fn dm_preview(fresh: Option<&Message>, d: &core::DmInfo, kept: Option<&Message>) -> String {
     if let Some(m) = fresh {
-        return one_line(&m.text);
+        return said(m);
     }
     if !d.preview.trim().is_empty() {
         return one_line(&d.preview);
@@ -3125,7 +3125,7 @@ fn dm_preview(fresh: Option<&Message>, d: &core::DmInfo, kept: Option<&Message>)
     if d.unread > 0 || d.mentions > 0 {
         return unread_text(d.mentions);
     }
-    kept.map(|m| one_line(&m.text)).unwrap_or_default()
+    kept.map(said).unwrap_or_default()
 }
 
 /// How many of a chat's newest messages Home's inbox shows (as many as a notification does,
@@ -3144,13 +3144,7 @@ fn inbox_lines(msgs: &[Message], behind: bool, who: bool, social: bool, preview:
     msgs[msgs.len().saturating_sub(room)..]
         .iter()
         .map(|m| {
-            let body = if !m.text.is_empty() {
-                one_line(&m.text)
-            } else if !m.file_name.is_empty() {
-                m.file_name.to_string()
-            } else {
-                "a picture".to_string()
-            };
+            let body = said(m);
             crate::NoticeLine {
                 text: if who { format!("{}: {body}", m.author) } else { body }.into(),
                 reactions: m.reactions.clone(),
@@ -3178,6 +3172,26 @@ pub fn one_line(text: &str) -> String {
         l.starts_with("```") || l.starts_with("~~~")
     };
     core::spoiler::masked(text).lines().filter(|l| !fence(l)).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
+}
+
+/// What a message says as one line: its text, else what its attachment is, as the platforms'
+/// own previews call it (`core::attachment_line`).
+pub fn said(m: &Message) -> String {
+    let text = one_line(&m.text);
+    if !text.is_empty() {
+        return text;
+    }
+    let kind = match m.media_kind.as_str() {
+        "image" => MediaKind::Image,
+        "sticker" => MediaKind::Sticker,
+        "video" => MediaKind::Video,
+        "audio" => MediaKind::Audio,
+        "file" => MediaKind::File,
+        // (emoji pictures alone, a demo's picture)
+        _ if m.has_image => MediaKind::Image,
+        _ => return m.file_name.to_string(),
+    };
+    core::attachment_line(kind, m.is_gif, m.voice, &m.file_name)
 }
 
 /// A message's first line, for a quote over an answer: the first one that says something (a code
@@ -3773,7 +3787,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
                         context: si.name.clone().into(),
                         // the latest message kept here, else the room list's, else that there's something
                         preview: match &last {
-                            Some(m) => format!("{}: {}", m.author, one_line(&m.text)),
+                            Some(m) => format!("{}: {}", m.author, said(m)),
                             None if !ch.preview.trim().is_empty() => one_line(&ch.preview),
                             None => unread_text(ch.mentions),
                         }
@@ -3789,7 +3803,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
                         hidden: false,
                         event: last.as_ref().map(|m| m.id.to_string()).unwrap_or_else(|| ch.last_event.clone()).into(),
                         lines: model(inbox_lines(&newest, behind, true, caps(acc.protocol).reactions, &match &last {
-                            Some(m) => format!("{}: {}", m.author, one_line(&m.text)),
+                            Some(m) => format!("{}: {}", m.author, said(m)),
                             None if !ch.preview.trim().is_empty() => one_line(&ch.preview),
                             None => unread_text(ch.mentions),
                         }, &ch.last_event)),
@@ -5950,7 +5964,7 @@ fn timeline(app: &mut App, ui: &AppWindow, account: &str, room: &str, infos: &[c
         if let Some(d) = app.profiles[0].dms.get_mut(i) {
             d.messages = kept.clone();
             if let Some(m) = msgs.last() {
-                d.item.preview = one_line(&m.text).into();
+                d.item.preview = said(m).into();
             }
         }
     }
@@ -8557,6 +8571,13 @@ mod tests {
         assert_eq!(dm_preview(None, &d, Some(&kept)), "New messages");
         d.unread = 0;
         assert_eq!(dm_preview(None, &d, Some(&kept)), "e");
+        // an attachment without a word: what it is
+        let sent = |kind: &str, name: &str| Message { media_kind: kind.into(), file_name: name.into(), ..Default::default() };
+        assert_eq!(dm_preview(Some(&sent("image", "")), &d, None), "Picture");
+        assert_eq!(said(&Message { is_gif: true, ..sent("image", "") }), "GIF");
+        assert_eq!(said(&sent("video", "")), "Video");
+        assert_eq!(said(&sent("file", "notes.pdf")), "notes.pdf");
+        assert_eq!(said(&Message { text: "look".into(), ..sent("image", "") }), "look");
     }
 
     #[test]

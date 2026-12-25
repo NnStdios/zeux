@@ -3380,8 +3380,8 @@ fn counts_as_message(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> b
     matches!(kind.as_str(), "m.room.message" | "m.room.encrypted" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start") && !edit
 }
 
-/// A chat's preview before it's opened: what its latest message says (a file's caption or
-/// name), from what matrix-sdk keeps of it. Empty for anything else, or one not decrypted.
+/// A chat's preview before it's opened: what its latest message says (a file's caption, else
+/// what it is), from what matrix-sdk keeps of it. Empty for anything else, or one not decrypted.
 fn latest_text(room: &Room) -> String {
     use matrix_sdk::latest_events::LatestEventValue;
     // the base room's (matrix-sdk-ui's RoomExt has an async one of the same name)
@@ -3392,6 +3392,9 @@ fn latest_text(room: &Room) -> String {
     }
     if let Some(q) = content.pointer("/org.matrix.msc3381.poll.start/question").and_then(|q| q.get("org.matrix.msc1767.text").or(q.get("body"))).and_then(|v| v.as_str()) {
         return format!("📊 {q}");
+    }
+    if e.raw().get_field::<String>("type").ok().flatten().as_deref() == Some("m.sticker") {
+        return zeux_core::attachment_line(zeux_core::MediaKind::Sticker, false, false, "");
     }
     let Ok(c) = serde_json::from_value::<RoomMessageEventContent>(content) else { return String::new() };
     preview_of(&c.msgtype)
@@ -3446,13 +3449,13 @@ async fn latest_line(room: &Room) -> String {
 }
 
 fn preview_of(t: &MessageType) -> String {
-    let media = |caption: Option<&str>, name: &Option<String>, body: &str| caption.map(str::to_string).unwrap_or_else(|| name.clone().unwrap_or_else(|| body.to_string()));
+    use zeux_core::{MediaKind, attachment_line};
+    let media = |caption: Option<&str>, kind, gif, voice, name: &Option<String>, body: &str| caption.map(str::to_string).unwrap_or_else(|| attachment_line(kind, gif, voice, name.as_deref().unwrap_or(body)));
     let text = match t {
-        MessageType::Image(i) => media(i.caption(), &i.filename, &i.body),
-        MessageType::File(f) => media(f.caption(), &f.filename, &f.body),
-        MessageType::Video(f) => media(f.caption(), &f.filename, &f.body),
-        MessageType::Audio(f) if f.voice.is_some() => "Voice message".into(),
-        MessageType::Audio(f) => media(f.caption(), &f.filename, &f.body),
+        MessageType::Image(i) => media(i.caption(), MediaKind::Image, i.info.as_ref().is_some_and(|x| x.mimetype.as_deref() == Some("image/gif")), false, &i.filename, &i.body),
+        MessageType::File(f) => media(f.caption(), MediaKind::File, false, false, &f.filename, &f.body),
+        MessageType::Video(f) => media(f.caption(), MediaKind::Video, false, false, &f.filename, &f.body),
+        MessageType::Audio(f) => media(f.caption(), MediaKind::Audio, false, f.voice.is_some(), &f.filename, &f.body),
         MessageType::Location(_) => "📍 Location".into(),
         other => spoiler::from_html(other.body(), html_of(other)),
     };
@@ -3829,6 +3832,12 @@ mod tests {
         assert_eq!(text("> just a quote"), "> just a quote");
         let file = MessageType::File(matrix_sdk::ruma::events::room::message::FileMessageEventContent::plain("notes.pdf".into(), "mxc://x/y".into()));
         assert_eq!(preview_of(&file), "notes.pdf");
+        let picture = |c: matrix_sdk::ruma::events::room::message::ImageMessageEventContent| preview_of(&MessageType::Image(c));
+        let plain = matrix_sdk::ruma::events::room::message::ImageMessageEventContent::plain("IMG_1.jpg".into(), "mxc://x/y".into());
+        assert_eq!(picture(plain.clone()), "Picture");
+        let mut told = plain;
+        (told.filename, told.body) = (Some("IMG_1.jpg".into()), "the lake".into());
+        assert_eq!(picture(told), "the lake");
     }
 
     #[test]
