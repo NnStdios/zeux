@@ -39,6 +39,48 @@ pub fn wrap(text: &str, anchor: usize, cursor: usize, mark: &str) -> (String, us
     (out, ns, ne)
 }
 
+/// A web address pasted over the bytes between `anchor` and `cursor`: they link to it
+/// (`[text](address)`), and the caret goes after it. `None`: no selection, more than a line
+/// selected, or the clipboard isn't one address.
+pub fn link_over(text: &str, anchor: usize, cursor: usize, clip: &str) -> Option<(String, usize)> {
+    let url = clip.trim();
+    let web = (url.starts_with("https://") || url.starts_with("http://")) && url.len() > 8 && !url.contains(char::is_whitespace);
+    let (s, e) = (anchor.min(cursor), anchor.max(cursor));
+    if !web || s == e || e > text.len() || !text.is_char_boundary(s) || !text.is_char_boundary(e) {
+        return None;
+    }
+    let sel = &text[s..e];
+    // (an address over an address is only a paste)
+    if sel.contains('\n') || sel.trim().starts_with("http://") || sel.trim().starts_with("https://") {
+        return None;
+    }
+    let label = sel.replace('[', "\\[").replace(']', "\\]");
+    let target = if url.contains(['(', ')', '<', '>']) { format!("<{}>", url.replace('<', "%3C").replace('>', "%3E")) } else { url.to_string() };
+    let link = format!("[{label}]({target})");
+    let caret = s + link.len();
+    Some((format!("{}{link}{}", &text[..s], &text[e..]), caret))
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::link_over;
+
+    #[test]
+    fn an_address_over_words_links_them() {
+        assert_eq!(link_over("see the docs here", 4, 13, " https://x.org/a "), Some(("see [the docs](https://x.org/a) here".into(), 31)));
+        // selected from the right
+        assert_eq!(link_over("ab", 2, 0, "https://x.org").map(|x| x.0), Some("[ab](https://x.org)".into()));
+        // brackets in the words, brackets in the address
+        assert_eq!(link_over("a [b]", 0, 5, "https://w.org/A_(b)").map(|x| x.0), Some("[a \\[b\\]](<https://w.org/A_(b)>)".into()));
+        // nothing selected, two lines, an address on an address, not an address
+        assert_eq!(link_over("ab", 1, 1, "https://x.org"), None);
+        assert_eq!(link_over("a\nb", 0, 3, "https://x.org"), None);
+        assert_eq!(link_over("https://y.org", 0, 13, "https://x.org"), None);
+        assert_eq!(link_over("ab", 0, 2, "two words"), None);
+        assert_eq!(link_over("ab", 0, 2, "https://"), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::wrap;

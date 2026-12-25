@@ -2850,7 +2850,14 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_chat_hop(|back| with_app(|app, ui| hop::step(app, ui, back)));
     s.on_wrap_marks(|text, anchor, cursor, mark| {
         let (text, anchor, cursor) = marks::wrap(&text, anchor.max(0) as usize, cursor.max(0) as usize, &mark);
-        Wrapped { text: text.into(), anchor: anchor as i32, cursor: cursor as i32 }
+        Wrapped { text: text.into(), anchor: anchor as i32, cursor: cursor as i32, done: true }
+    });
+    s.on_paste_link(|text, anchor, cursor| {
+        let clip = features::clipboard(|c| c.get_text()).unwrap_or_default();
+        match marks::link_over(&text, anchor.max(0) as usize, cursor.max(0) as usize, &clip) {
+            Some((text, caret)) => Wrapped { text: text.into(), anchor: caret as i32, cursor: caret as i32, done: true },
+            None => Wrapped { text, anchor, cursor, done: false },
+        }
     });
     s.on_cancel_edit(|| with_app(end_edit));
 

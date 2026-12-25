@@ -689,6 +689,8 @@ export struct Wrapped {
     text: string,
     anchor: int,
     cursor: int,
+    // false: nothing to do (paste-link: not an address over a selection)
+    done: bool,
 }
 
 export struct VimResult {
@@ -1235,6 +1237,8 @@ export global AppState {
     callback chat-hop(bool);
     // text, anchor, cursor (bytes), the mark ("**", "*", "~~", "||")
     pure callback wrap-marks(string, int, int, string) -> Wrapped;
+    // Ctrl+V over a selection: a web address on the clipboard links it ([text](address))
+    callback paste-link(string, int, int) -> Wrapped;
     callback edit-step(int) -> bool;
     callback cancel-edit();
     callback join-voice(int);

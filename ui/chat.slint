@@ -4002,6 +4002,17 @@ export component ChatPanel inherits Rectangle {
                                     if (e.modifiers.control && !e.modifiers.alt && (e.text == "v" || e.text == "V") && AppState.paste-image()) {
                                         return accept;
                                     }
+                                    // a web address pasted over selected text links it
+                                    if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && (e.text == "v" || e.text == "V")
+                                        && self.anchor-position-byte-offset != self.cursor-position-byte-offset && (!AppState.vim-enabled || AppState.vim-mode == "insert")) {
+                                        let w = AppState.paste-link(self.text, self.anchor-position-byte-offset, self.cursor-position-byte-offset);
+                                        if (w.done) {
+                                            self.text = w.text;
+                                            self.set-selection-offsets(w.anchor, w.cursor);
+                                            AppState.draft-edited();
+                                            return accept;
+                                        }
+                                    }
                                     // Ctrl+B bold, Ctrl+I italic, Ctrl+Shift+X struck through,
                                     // Ctrl+Shift+S hidden: the marks round the selection (with
                                     // vim, in insert mode)
