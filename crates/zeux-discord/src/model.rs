@@ -922,6 +922,7 @@ impl State {
             pending: true,
             reply_author,
             reply_text,
+            reply_id: reply_to.unwrap_or("").to_string(),
             file_name: file.to_string(),
             ..Default::default()
         };
@@ -1080,6 +1081,7 @@ impl State {
             None if kind == 19 => ("Unknown".into(), "Original message was deleted".into()),
             None => (String::new(), String::new()),
         };
+        let reply_id = reply.map(|r| id_of(r, "id")).unwrap_or_default();
         let att = arr(m, "attachments").first();
         let (file_name, file_size, media, attach) = match att {
             Some(a) => {
@@ -1126,6 +1128,7 @@ impl State {
             mentions_me: m.get("mention_everyone").and_then(Value::as_bool).unwrap_or(false) || arr(m, "mentions").iter().any(|u| id_of(u, "id") == *me),
             reply_author,
             reply_text,
+            reply_id,
             reactions: arr(m, "reactions")
                 .iter()
                 .map(|r| ReactionInfo {

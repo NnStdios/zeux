@@ -3269,6 +3269,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_join_found(|id| with_app(|app, ui| backend::join_found(app, ui, &id)));
     s.on_strip_photos_changed(|| zeux_core::details::keep(!st(&ui()).get_strip_photos()));
     s.on_new_above_done(|go| with_app(|app, ui| backend::new_above_done(app, ui, go)));
+    s.on_go_to_reply(|i| with_app(|app, ui| backend::go_to_reply(app, ui, i.max(0) as usize)));
+    s.on_back_to_reply(|go| with_app(|app, ui| backend::back_to_reply(app, ui, go)));
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();

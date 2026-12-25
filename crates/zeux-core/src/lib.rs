@@ -458,6 +458,8 @@ pub struct MessageInfo {
     pub mentions_me: bool,
     pub reply_author: String,
     pub reply_text: String,
+    /// The message it answers (its id), when it is a reply.
+    pub reply_id: String,
     pub reactions: Vec<ReactionInfo>,
     /// An attachment: file name and size ("2.4 MB").
     pub file_name: String,

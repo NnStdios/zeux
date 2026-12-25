@@ -3507,6 +3507,7 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             uploaded: m.uploaded,
             reply_author: m.reply_author.clone().into(),
             reply_text: core::spoiler::masked(&m.reply_text).into(),
+            reply_id: m.reply_id.clone().into(),
             file_name: m.file_name.clone().into(),
             file_size: m.file_size.clone().into(),
             reactions: model(
@@ -5138,6 +5139,7 @@ fn same_message(a: &Message, b: &Message) -> bool {
         && a.grouped == b.grouped
         && a.reply_author == b.reply_author
         && a.reply_text == b.reply_text
+        && a.reply_id == b.reply_id
         && (&a.poll_state, &a.poll_note) == (&b.poll_state, &b.poll_note)
         && a.poll.iter().eq(b.poll.iter())
         && a.image_ready == b.image_ready
@@ -5993,6 +5995,28 @@ pub fn forget_jump(ui: &AppWindow) {
         n.at_old = false;
     });
     st(ui).set_viewing_old(false);
+    st(ui).set_back_reply("".into());
+}
+
+/// A reply's quote clicked: the chat goes to the message it answers, and the bar that comes
+/// back to the reply shows.
+pub fn go_to_reply(app: &mut App, ui: &AppWindow, i: usize) {
+    let Some(m) = app.messages.row_data(i) else { return };
+    if m.reply_id.is_empty() {
+        return;
+    }
+    st(ui).set_back_reply(m.id.clone());
+    jump_to(app, ui, &m.reply_id);
+}
+
+/// The bar's button (`go`: back to the reply) or its x.
+pub fn back_to_reply(app: &mut App, ui: &AppWindow, go: bool) {
+    let s = st(ui);
+    let id = s.get_back_reply().to_string();
+    s.set_back_reply("".into());
+    if go && !id.is_empty() {
+        jump_to(app, ui, &id);
+    }
 }
 
 /// A message to go to (`Net::jump`): select it if it's in the chat now, else ask for older

@@ -2541,6 +2541,7 @@ fn message(e: &EventTimelineItem, who: &Me) -> Option<MessageInfo> {
                 _ => return None,
             }
             if let Some(r) = &ml.in_reply_to {
+                m.reply_id = r.event_id.to_string();
                 // an answer to one of yours mentions you, a picture or a file too: known from the
                 // loaded timeline even before the reply's own details are
                 if who.own.contains(&*r.event_id) {
