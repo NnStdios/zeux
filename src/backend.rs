@@ -3180,6 +3180,15 @@ pub fn one_line(text: &str) -> String {
     core::spoiler::masked(text).lines().filter(|l| !fence(l)).flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
 }
 
+/// A message's first line, for a quote over an answer: the first one that says something (a code
+/// block's own, not its fence), with "…" when there are more.
+fn first_line(text: &str) -> String {
+    let masked = core::spoiler::masked(text);
+    let mut lines = masked.lines().map(one_line).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() { format!("{first} …") } else { first }
+}
+
 /// A server's room order: as chosen for it, else its own way.
 fn room_order<'a>(si: &core::ServerInfo, chosen: Option<&'a String>) -> &'a str {
     chosen.map_or(if si.bridged { "activity" } else { "space" }, |s| s.as_str())
@@ -4122,13 +4131,13 @@ fn to_messages(account: &str, v: &[core::MessageInfo], pics: &mut Pics) -> Vec<M
             pinned: m.pinned,
             seen: m.seen.join("\n").into(),
             thread_count: m.thread_count as i32,
-            thread_latest: m.thread_latest.clone().into(),
+            thread_latest: first_line(&m.thread_latest).into(),
             thread_time: if m.thread_ts_ms > 0 { core::time::short(m.thread_ts_ms).into() } else { "".into() },
             mentions_me: m.mentions_me,
             pending: m.pending,
             uploaded: m.uploaded,
             reply_author: m.reply_author.clone().into(),
-            reply_text: core::spoiler::masked(&m.reply_text).into(),
+            reply_text: first_line(&m.reply_text).into(),
             reply_id: m.reply_id.clone().into(),
             file_name: m.file_name.clone().into(),
             file_size: m.file_size.clone().into(),
@@ -8472,6 +8481,15 @@ mod tests {
         assert_eq!(one_line("first\n\nsecond  line\r\n"), "first second line");
         assert_eq!(one_line("```"), "");
         assert_eq!(one_line("plain"), "plain");
+    }
+
+    #[test]
+    fn a_quote_is_the_first_line() {
+        assert_eq!(first_line("plain"), "plain");
+        assert_eq!(first_line("\n one  two \n\nthree"), "one two …");
+        assert_eq!(first_line("```rust\nfn x() {}\n```"), "fn x() {}");
+        assert_eq!(first_line("so ||he\ndies||"), "so ██ …");
+        assert_eq!(first_line(""), "");
     }
 
     use super::*;
