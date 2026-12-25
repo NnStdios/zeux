@@ -38,6 +38,7 @@ const ALL: &[Command] = &[
     c("/date", true, "Goes to a day in the chat", At::Days),
     c("/spoiler", true, "Hidden until it's clicked", At::Everywhere),
     c("/topic", true, "Changes what the room is about", At::Matrix),
+    c("/join", true, "Joins a room: #room:server", At::Matrix),
     c("/invite", true, "Asks someone in: @name:server", At::Matrix),
     c("/nick", true, "Changes your name, everywhere on this account", At::Matrix),
     c("/kick", true, "Name, and why if you like", At::Matrix),
@@ -166,6 +167,12 @@ pub fn run(app: &mut App, ui: &AppWindow, text: &str) -> Ran {
             toast(ui, "Changing the topic…");
             change(RoomChange::Topic(rest.to_string()))
         }
+        "/join" if !room_address(rest) => need("a room's address (#room:server)"),
+        "/join" => {
+            toast(ui, &format!("Joining {rest}…"));
+            backend::account_cmd(&account, AccountCommand::StartChat { target: rest.to_string() });
+            Ran::Done
+        }
         "/invite" | "/unban" if !(rest.starts_with('@') && rest.contains(':')) => need("a Matrix ID (@name:server)"),
         "/invite" => change(RoomChange::Invite(rest.to_string())),
         "/unban" => change(RoomChange::Unban(rest.to_string())),
@@ -190,6 +197,11 @@ pub fn run(app: &mut App, ui: &AppWindow, text: &str) -> Ran {
         }
         _ => Ran::No,
     }
+}
+
+/// A Matrix room's address: `#alias:server` or `!id:server`, in one piece.
+fn room_address(s: &str) -> bool {
+    s.len() > 3 && (s.starts_with('#') || s.starts_with('!')) && s[1..].contains(':') && !s.starts_with("#:") && !s.contains(char::is_whitespace)
 }
 
 /// A message of yours as you'd type it: one shown as "✱ Ana waves" was "/me waves".
@@ -238,6 +250,17 @@ mod tests {
         // typed whole: nothing to pick, Enter sends it
         assert!(names("/me").is_empty());
         assert!(starting("/to", |a| a != At::Matrix).next().is_none());
+    }
+
+    #[test]
+    fn knows_a_room_address() {
+        assert!(room_address("#rust:matrix.org"));
+        assert!(room_address("!abc:example.org"));
+        assert!(!room_address("rust:matrix.org"));
+        assert!(!room_address("#rust"));
+        assert!(!room_address("#:x"));
+        assert!(!room_address("#a b:x"));
+        assert!(!room_address("@ana:x"));
     }
 
     #[test]
