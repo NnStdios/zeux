@@ -411,6 +411,8 @@ struct Account {
     last_order: Option<Vec<zeux_core::OrderItem>>,
     /// Rooms already checked by `repair_dms`.
     dm_checked: HashSet<OwnedRoomId>,
+    /// DMs started in this run that the account's `m.direct` doesn't list yet.
+    starting: Starting,
     last_invites: Option<Vec<InviteInfo>>,
     /// Who you blocked: the server sends nothing of theirs, what came before is left out here.
     blocked: HashSet<OwnedUserId>,
@@ -467,7 +469,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -1163,9 +1165,9 @@ impl Account {
             }
             AccountCommand::E2ee(a) => self.e2ee(a).await,
             AccountCommand::StartChat { target } => {
-                let (c, ev, id) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                let (c, ev, id, starting) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone(), self.starting.clone());
                 tokio::spawn(async move {
-                    let r = start_chat(&c, target.trim()).await;
+                    let r = start_chat(&c, target.trim(), &starting).await;
                     ev.send(match r {
                         Ok(room) => Event::ChatReady { account: id, room },
                         Err(error) => Event::ChatFailed { account: id, error },
@@ -2014,7 +2016,7 @@ impl Account {
         self.publish_invites().await;
         let notif = self.notifications().await;
         self.follow_rooms().await;
-        let (servers, dms) = rooms_snapshot(&self.client, &notif, &self.last_msg).await;
+        let (servers, dms) = rooms_snapshot(&self.client, &notif, &self.last_msg, &self.starting).await;
         if self.last_servers.is_none() && std::env::var_os("ZEUX_DEBUG_ROOMS").is_some() {
             debug_rooms(&self.client, &self.ctx.dir.join("rooms.log")).await;
         }
@@ -2129,8 +2131,87 @@ fn changes_people(up: &matrix_sdk::sync::JoinedRoomUpdate) -> bool {
     state.iter().any(|e| about(e.get_field("type").ok().flatten())) || up.timeline.events.iter().any(|e| about(e.raw().get_field("type").ok().flatten()))
 }
 
+/// A DM being started: with whom, and its room once the server has made it.
+struct Started {
+    with: OwnedUserId,
+    room: Option<OwnedRoomId>,
+}
+
+/// The DMs being started. A sync brings the new room before the account's `m.direct` lists it:
+/// until then it would be a group in "Other rooms", and be opened there, only to move away.
+type Starting = Arc<std::sync::Mutex<Vec<Started>>>;
+
+fn lock(s: &Starting) -> std::sync::MutexGuard<'_, Vec<Started>> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Who a DM that is being started is with, when `room` is its room.
+async fn started_with(room: &Room, starting: &Starting) -> Option<OwnedUserId> {
+    // (its room isn't known while the server is still answering: the invitation says it's one)
+    let unknown: Vec<OwnedUserId> = {
+        let s = lock(starting);
+        if let Some(s) = s.iter().find(|s| s.room.as_deref() == Some(room.room_id())) {
+            return Some(s.with.clone());
+        }
+        s.iter().filter(|s| s.room.is_none()).map(|s| s.with.clone()).collect()
+    };
+    for with in unknown {
+        let Ok(Some(raw)) = room.get_state_event(StateEventType::RoomMember, with.as_str()).await else { continue };
+        let json = match &raw {
+            matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Sync(r) => r.json().get(),
+            matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState::Stripped(r) => r.json().get(),
+        };
+        if invites_to_dm(json, room.own_user_id().as_str()) {
+            return Some(with);
+        }
+    }
+    None
+}
+
+/// A member event (JSON) in which `me` invited someone to a DM.
+fn invites_to_dm(event: &str, me: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(event) else { return false };
+    v.get("sender").and_then(|s| s.as_str()) == Some(me) && v.pointer("/content/is_direct").and_then(|d| d.as_bool()) == Some(true)
+}
+
+/// How long the account's list of DMs has to say a new one is in it, before it's told again.
+const DM_LISTED: Duration = Duration::from_secs(30);
+
+/// Makes a DM; from before the server has it, `starting` says what it is.
+async fn new_dm(client: &Client, user: OwnedUserId, starting: &Starting) -> Result<String, String> {
+    lock(starting).push(Started { with: user.clone(), room: None });
+    let made = client.create_dm(&user).await;
+    let mut all = lock(starting);
+    let i = all.iter().position(|s| s.with == user && s.room.is_none());
+    match made {
+        Ok(room) => {
+            if let Some(i) = i {
+                all[i].room = Some(room.room_id().to_owned());
+            }
+            drop(all);
+            let id = room.room_id().to_string();
+            // (the SDK only logs that the list couldn't be changed)
+            tokio::spawn(async move {
+                tokio::time::sleep(DM_LISTED).await;
+                if room.direct_targets().is_empty() {
+                    if let Err(e) = room.client().account().mark_as_dm(room.room_id(), &[user]).await {
+                        eprintln!("zeux-matrix: couldn't mark {} as a DM: {e}", room.room_id());
+                    }
+                }
+            });
+            Ok(id)
+        }
+        Err(e) => {
+            if let Some(i) = i {
+                all.remove(i);
+            }
+            Err(short_err(&e.to_string()))
+        }
+    }
+}
+
 /// A DM with a user (the existing one, else a new one), or a room joined by alias or id.
-async fn start_chat(client: &Client, target: &str) -> Result<String, String> {
+async fn start_chat(client: &Client, target: &str, starting: &Starting) -> Result<String, String> {
     use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedUserId};
     if target.starts_with('@') {
         let user = OwnedUserId::try_from(target).map_err(|_| format!("{target} isn't a Matrix user id (@name:server)"))?;
@@ -2140,10 +2221,12 @@ async fn start_chat(client: &Client, target: &str) -> Result<String, String> {
         if let Some(room) = client.get_dm_room(&user) {
             return Ok(room.room_id().to_string());
         }
+        if let Some(room) = lock(starting).iter().filter(|s| s.with == user).find_map(|s| s.room.clone()) {
+            return Ok(room.to_string());
+        }
         // check the user exists before making a room for them
         client.account().fetch_user_profile_of(&user).await.map_err(|e| format!("{user}: {}", short_err(&e.to_string())))?;
-        let room = client.create_dm(&user).await.map_err(|e| short_err(&e.to_string()))?;
-        Ok(room.room_id().to_string())
+        new_dm(client, user, starting).await
     } else {
         let id = OwnedRoomOrAliasId::try_from(target).map_err(|_| format!("{target} isn't a room (#room:server or !id:server)"))?;
         let room = client.join_room_by_id_or_alias(&id, &[]).await.map_err(|e| short_err(&e.to_string()))?;
@@ -3394,10 +3477,13 @@ fn room_ts(room: &Room, seen: &HashMap<OwnedRoomId, u64>) -> u64 {
     latest.max(seen.get(room.room_id()).copied().unwrap_or(0))
 }
 
-async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &HashMap<OwnedRoomId, u64>) -> (Vec<ServerInfo>, Vec<DmInfo>) {
+async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &HashMap<OwnedRoomId, u64>, starting: &Starting) -> (Vec<ServerInfo>, Vec<DmInfo>) {
     let mut rows: HashMap<OwnedRoomId, RoomRow> = HashMap::new();
     let mut dms = Vec::new();
     let mut joined = client.joined_rooms();
+    // a room just made or joined, that no sync has said anything about yet: it has no name, and
+    // whether it's a DM or a space isn't known
+    joined.retain(|r| r.create_content().is_some() || r.joined_members_count() > 0);
     // a room that was upgraded, once you are in the room that replaced it: other clients
     // show only the new one
     let ids: HashSet<OwnedRoomId> = joined.iter().map(|r| r.room_id().to_owned()).collect();
@@ -3449,14 +3535,20 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
         let mentions_only = mode == Some(RoomNotificationMode::MentionsAndKeywordsOnly);
         let unread = !muted && (counts.notification_count > 0 || room.num_unread_messages() > 0 || room.is_marked_unread());
         let mentions = counts.highlight_count as u32;
-        if room.is_direct().await.unwrap_or(false) && !room.is_space() && !spaced.contains(room.room_id()) {
-            let target = room.direct_targets().into_iter().next();
-            let user = target.as_ref().map(|u| u.to_string()).unwrap_or_default();
+        // the other person, when it's a DM
+        let with: Option<String> = match room.is_direct().await.unwrap_or(false) {
+            true => {
+                lock(starting).retain(|s| s.room.as_deref() != Some(room.room_id()));
+                Some(room.direct_targets().into_iter().next().map(|u| u.to_string()).unwrap_or_default())
+            }
+            false => started_with(&room, starting).await.map(|u| u.to_string()),
+        };
+        if let Some(user) = with.filter(|_| !room.is_space() && !spaced.contains(room.room_id())) {
             // the room's own picture, else the other person's; and whether they joined yet
             let mut avatar = room.avatar_url().map(|u| u.to_string()).unwrap_or_default();
             let mut pending = false;
-            if let Some(uid) = target.as_ref().and_then(|t| t.as_user_id()) {
-                if let Ok(Some(m)) = room.get_member_no_sync(uid).await {
+            if let Ok(uid) = UserId::parse(user.as_str()) {
+                if let Ok(Some(m)) = room.get_member_no_sync(&uid).await {
                     if avatar.is_empty() {
                         avatar = m.avatar_url().map(|u| u.to_string()).unwrap_or_default();
                     }
@@ -3667,6 +3759,17 @@ mod tests {
         assert_eq!(v(r#"{"content":{"body":"* second","m.new_content":{"msgtype":"m.text","body":"second"}}}"#).as_deref(), Some("second"));
         // (deleted: it says nothing)
         assert_eq!(v(r#"{"content":{}}"#), None);
+    }
+
+    #[test]
+    fn a_dm_being_started() {
+        let e = |sender: &str, content: serde_json::Value| serde_json::json!({"type": "m.room.member", "state_key": "@ana:x", "sender": sender, "content": content}).to_string();
+        let dm = serde_json::json!({"membership": "invite", "is_direct": true});
+        assert!(super::invites_to_dm(&e("@me:x", dm.clone()), "@me:x"));
+        // someone else's, or an invitation to a room
+        assert!(!super::invites_to_dm(&e("@eve:x", dm), "@me:x"));
+        assert!(!super::invites_to_dm(&e("@me:x", serde_json::json!({"membership": "invite"})), "@me:x"));
+        assert!(!super::invites_to_dm("not json", "@me:x"));
     }
 
     #[test]
