@@ -2854,8 +2854,9 @@ export component ChatPanel inherits Rectangle {
         root.reveal-dir = j < AppState.cursor-msg ? -1 : 1;
         AppState.cursor-msg = j;
         if (j == n - 1) {
-            list.content-y = min(0px, list.visible-height - list.content-height);
-            root.reveal-dir = 0;
+            // (held there while the rows on the way get measured: the bottom the list guesses
+            // is short of it when they are taller)
+            root.to-present();
         } else if (j == 0) {
             list.content-y = 0px;
             root.reveal-dir = 0;
