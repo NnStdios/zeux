@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Account } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, Button, SearchField, Segmented, LineInput, SoftScroll } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, Button, SearchField, Segmented, LineInput, SoftScroll, Dropdown } from "components.slint";
 
 // A one-line text field; `secret` hides what is typed.
 export component SecretField inherits Rectangle {
@@ -31,6 +31,36 @@ export component SecretField inherits Rectangle {
         secret: root.secret;
         font-family: root.mono ? Theme.mono-family : Theme.font-family;
         accepted(t) => { root.accepted(t); }
+    }
+}
+
+// Which of your accounts something is done from.
+export component AccountPick inherits VerticalLayout {
+    in property <[string]> accounts;
+    in property <int> at;
+    callback picked(int);
+    // picked, and the list is closed
+    callback done();
+    spacing: 5px;
+    Text {
+        text: "From";
+        color: Theme.text-muted;
+        font-size: Theme.fs-xs;
+        font-weight: 650;
+    }
+    Rectangle {
+        height: 34px;
+        Dropdown {
+            width: 100%;
+            height: 100%;
+            options: root.accounts;
+            value: root.accounts[root.at];
+            text: root.accounts[root.at];
+            index: root.at;
+            picked-at(i) => { root.picked(i); }
+            keys-back: false;
+            closed => { root.done(); }
+        }
     }
 }
 
@@ -566,13 +596,14 @@ export component NewChatDialog inherits Glass {
             }
         }
         Line { text: AppState.new-chat-makes-rooms ? "Someone to message or a public room to join: a name, or a full address." : "A person to message directly, or a room to join."; }
-        if AppState.new-chat-accounts.length > 1: Segmented {
-            options: AppState.new-chat-accounts;
-            selected: AppState.new-chat-account;
+        if AppState.new-chat-accounts.length > 1: AccountPick {
+            accounts: AppState.new-chat-accounts;
+            at: AppState.new-chat-account;
             picked(i) => {
                 AppState.new-chat-from(i);
                 AppState.find-chats(root.target);
             }
+            done => { f.focus(); }
         }
         f := SecretField {
             secret: false;

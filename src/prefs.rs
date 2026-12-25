@@ -260,6 +260,8 @@ pub struct Prefs {
     pub overlay_notes: bool,
     pub voice_input: String,
     pub voice_output: String,
+    /// The account the last chat or room was started from.
+    pub chat_account: String,
     /// What attachments are turned into before sending (each file can change it).
     pub upload_mp4: bool,
     pub upload_png: bool,
@@ -391,6 +393,7 @@ impl Default for Prefs {
             overlay_notes: false,
             voice_input: String::new(),
             voice_output: String::new(),
+            chat_account: String::new(),
             upload_mp4: false,
             upload_png: false,
             upload_ogg: false,
@@ -576,6 +579,7 @@ impl Prefs {
                 put("overlay_notes", self.overlay_notes.to_string());
                 put("voice_input", self.voice_input.clone());
                 put("voice_output", self.voice_output.clone());
+                put("chat_account", self.chat_account.clone());
             }
             put("type_in", self.type_in.to_string());
             put("type_out", self.type_out.to_string());
@@ -900,6 +904,7 @@ impl Prefs {
                 "overlay_notes" => self.overlay_notes = b,
                 "voice_input" => self.voice_input = v.clone(),
                 "voice_output" => self.voice_output = v.clone(),
+                "chat_account" => self.chat_account = v.clone(),
                 "upload_mp4" => self.upload_mp4 = b,
                 "upload_png" => self.upload_png = b,
                 "upload_ogg" => self.upload_ogg = b,

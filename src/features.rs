@@ -2227,6 +2227,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.overlay_notes = s.get_overlay_notes();
     p.voice_input = s.get_input_device().to_string();
     p.voice_output = s.get_output_device().to_string();
+    p.chat_account = s.get_new_chat_last().to_string();
     p.upload_mp4 = s.get_upload_mp4();
     p.upload_png = s.get_upload_png();
     p.upload_ogg = s.get_upload_ogg();
@@ -2478,6 +2479,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         crate::overlay::settings_changed(ui);
         s.set_input_device(p.voice_input.clone().into());
         s.set_output_device(p.voice_output.clone().into());
+        s.set_new_chat_last(p.chat_account.clone().into());
         s.set_upload_mp4(p.upload_mp4);
         s.set_upload_png(p.upload_png);
         s.set_upload_ogg(p.upload_ogg);

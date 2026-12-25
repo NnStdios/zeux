@@ -2918,7 +2918,8 @@ fn chat_accounts(app: &App) -> Vec<(String, core::Protocol, String)> {
     with_net(|n| n.accounts.iter().filter(|a| !a.off && caps(a.protocol).start_chat && n.profiles.here(&a.id)).map(|a| (a.id.clone(), a.protocol, a.handle.clone())).collect()).unwrap_or_default()
 }
 
-/// The new-chat dialog is for the `i`th of them (-1: the open server's, else the first).
+/// The new-chat dialog is for the `i`th of them (-1: the open server's, else the one used last,
+/// else the first).
 pub fn new_chat_from(app: &App, ui: &AppWindow, i: i32) {
     let s = st(ui);
     let all = chat_accounts(app);
@@ -2927,7 +2928,8 @@ pub fn new_chat_from(app: &App, ui: &AppWindow, i: i32) {
         let account = sd.server.id.split(SEP).next()?;
         all.iter().position(|a| a.0 == account)
     };
-    let i = usize::try_from(i).ok().filter(|i| *i < all.len()).or_else(here).unwrap_or(0);
+    let last = || all.iter().position(|a| a.0 == s.get_new_chat_last().as_str());
+    let i = usize::try_from(i).ok().filter(|i| *i < all.len()).or_else(here).or_else(last).unwrap_or(0);
     let protocol = all.get(i).map_or("matrix", |a| a.1);
     s.set_new_chat_accounts(model(all.iter().map(|(_, p, handle)| format!("{} · {handle}", caps(p).name).into()).collect()));
     s.set_new_chat_account(i as i32);
@@ -2938,6 +2940,16 @@ pub fn new_chat_from(app: &App, ui: &AppWindow, i: i32) {
     });
     s.set_new_chat_makes_rooms(protocol == "matrix");
     s.set_new_chat_error("".into());
+}
+
+/// The account a chat or room was just started from: the next one starts from it too.
+fn chat_from(ui: &AppWindow, account: &str) {
+    let s = st(ui);
+    if s.get_new_chat_last() != account {
+        s.set_new_chat_last(account.into());
+        // (not here: the settings are written with the app free)
+        slint::Timer::single_shot(std::time::Duration::ZERO, || with_app(crate::features::store_prefs));
+    }
 }
 
 /// The new-chat dialog's Start.
@@ -2953,6 +2965,7 @@ pub fn start_chat(app: &mut App, ui: &AppWindow, target: &str) {
     };
     s.set_new_chat_error("".into());
     s.set_new_chat_busy(true);
+    chat_from(ui, &account);
     account_cmd(&account, AccountCommand::StartChat { target: target.to_string() });
 }
 
@@ -3501,15 +3514,35 @@ pub fn takes_rooms(app: &App, ws: usize, server: usize) -> bool {
 }
 
 thread_local! {
-    /// Where the room being made goes: its account and space (None: the first Matrix account, on its own).
-    static NEW_ROOM_IN: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    /// Where the room being made goes: the accounts it can be made from, as the dialog lists
+    /// them, and its space ("": on its own).
+    static NEW_ROOM_IN: RefCell<(Vec<String>, String)> = const { RefCell::new((Vec::new(), String::new())) };
 }
 
 /// The dialog for a new room (or space), in this server or on its own.
 pub fn open_new_room(app: &App, ui: &AppWindow, at: Option<(usize, usize)>, space: bool) {
     let s = st(ui);
     let to = at.and_then(|(ws, sv)| matrix_server(app, ws, sv)).and_then(|id| id.split_once(SEP).map(|(a, r)| (a.to_string(), r.to_string())));
-    NEW_ROOM_IN.with(|n| *n.borrow_mut() = to);
+    let (first, space_id) = match to {
+        // the account whose space it is; another one of yours in it can be picked
+        Some((account, space)) => (Some(account), space),
+        // the one picked in New chat, where this was opened
+        None => {
+            let picked = chat_accounts(app).into_iter().nth(s.get_new_chat_account().max(0) as usize).map(|a| a.0);
+            (picked.filter(|_| s.get_show_new_chat()), String::new())
+        }
+    };
+    let accounts: Vec<(String, String)> = with_net(|n| {
+        let there = |a: &str| space_id.is_empty() || n.servers.get(a).is_some_and(|v| v.iter().any(|x| x.id == space_id));
+        n.accounts.iter().filter(|a| !a.off && a.protocol == "matrix" && n.profiles.here(&a.id) && there(&a.id)).map(|a| (a.id.clone(), a.handle.clone())).collect()
+    })
+    .filter(|_| is_real(app))
+    .unwrap_or_default();
+    let place = |id: &str| accounts.iter().position(|a| a.0 == id);
+    let from = first.and_then(|f| place(&f)).or_else(|| place(&s.get_new_chat_last())).unwrap_or(0);
+    s.set_new_room_accounts(model(accounts.iter().map(|a| a.1.as_str().into()).collect()));
+    s.set_new_room_account(from as i32);
+    NEW_ROOM_IN.with(|n| *n.borrow_mut() = (accounts.into_iter().map(|a| a.0).collect(), space_id));
     let name = at.and_then(|(ws, sv)| Some(app.prof().workspaces.get(ws)?.servers.get(sv)?.server.name.clone()));
     s.set_new_room_parent(name.unwrap_or_default());
     s.set_new_room_space(space);
@@ -3520,15 +3553,15 @@ pub fn open_new_room(app: &App, ui: &AppWindow, at: Option<(usize, usize)>, spac
 
 pub fn create_room(app: &App, ui: &AppWindow, name: &str, topic: &str, join: &str, encrypted: bool) {
     let s = st(ui);
-    let to = NEW_ROOM_IN.with(|n| n.borrow().clone());
-    let first = || with_net(|n| n.accounts.iter().find(|a| a.protocol == "matrix" && n.profiles.here(&a.id)).map(|a| a.id.clone())).flatten();
-    let Some((account, parent)) = to.or_else(|| Some((first().filter(|_| is_real(app))?, String::new()))) else {
+    let (accounts, parent) = NEW_ROOM_IN.with(|n| n.borrow().clone());
+    let Some(account) = accounts.into_iter().nth(s.get_new_room_account().max(0) as usize).filter(|_| is_real(app)) else {
         s.set_new_chat_error("Add a Matrix account to this profile first (Settings → Accounts).".into());
         return;
     };
     s.set_new_chat_error("".into());
     s.set_new_chat_busy(true);
     let new = core::NewRoom { name: name.trim().into(), topic: topic.trim().into(), space: s.get_new_room_space(), parent, join: join.into(), encrypted };
+    chat_from(ui, &account);
     account_cmd(&account, AccountCommand::CreateRoom(new));
 }
 

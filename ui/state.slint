@@ -1518,6 +1518,9 @@ export global AppState {
     in-out property <bool> show-new-room;
     in-out property <bool> new-room-space;
     in-out property <string> new-room-parent;
+    // the accounts it can be made from ("@nn:matrix.org"), and the one picked
+    in-out property <[string]> new-room-accounts;
+    in-out property <int> new-room-account;
     callback open-new-room(space: bool);
     callback create-room(name: string, topic: string, join: string, encrypted: bool);
     // Forward: message forward-msg to the chats picked in forward-targets (the ones the search
@@ -2142,6 +2145,8 @@ export global AppState {
     // the accounts a chat can be started from ("IRC · nn"), the one picked, and what it takes
     in-out property <[string]> new-chat-accounts;
     in-out property <int> new-chat-account;
+    // the account the last chat or room was started from (its id; kept in the settings file)
+    in-out property <string> new-chat-last;
     in-out property <string> new-chat-hint;
     // it can make rooms and spaces (Matrix)
     in-out property <bool> new-chat-makes-rooms: true;

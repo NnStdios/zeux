@@ -2577,3 +2577,129 @@ export component SoftScroll inherits Rectangle {
         @children
     }
 }
+
+// One line of a picker's list.
+export component PickOption inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    height: 28px;
+    border-radius: Theme.r-sm;
+    background: oa.has-hover ? Theme.hover-strong : transparent;
+    Text {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.text;
+        color: root.on ? Theme.accent : Theme.text-muted;
+        font-size: Theme.fs-sm;
+        font-weight: root.on ? 650 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    oa := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A picker that opens its list over the page, scrolling when long (the easing curves, an account).
+// `text` is what it shows closed: the picked option's label.
+export component Dropdown inherits Rectangle {
+    in property <[string]> options;
+    in property <[string]> labels;
+    // one more option put first (the cursor's "spring")
+    in property <string> first;
+    in property <string> first-label;
+    in property <string> value;
+    in property <string> text;
+    // where the picked option is in the list (counting `first`), to open the list there
+    in property <int> index;
+    callback picked(string);
+    // the same, by its place in `options`
+    callback picked-at(int);
+    // the list is gone: the keyboard goes back to the app, or (`keys-back` false) where
+    // `closed` puts it
+    in property <bool> keys-back: true;
+    callback closed();
+    function done() {
+        if (root.keys-back) {
+            AppState.keys-tick += 1;
+        }
+        root.closed();
+    }
+    property <int> rows: root.options.length + (root.first != "" ? 1 : 0);
+    width: 200px;
+    height: 32px;
+    border-radius: Theme.r-sm + 2px;
+    background: dta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Image {
+            source: Icons.chevron-down;
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.text-muted;
+        }
+    }
+    dta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { pop.show(); }
+    }
+    pop := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        height: min(320px, root.rows * 28px + 10px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            border-radius: Theme.r-sm + 2px;
+            background: Theme.popup;
+            border-width: 1px;
+            border-color: Theme.popup-border;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000066;
+            clip: true;
+            FocusScope {
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        pop.close();
+                        root.done();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            SoftScroll {
+                content-height: dcol.preferred-height;
+                // the picked option a few rows down from the top
+                content-y: -max(0px, min(root.index * 28px - 84px, root.rows * 28px + 10px - 320px));
+                dcol := VerticalLayout {
+                    padding: 5px;
+                    if root.first != "": PickOption {
+                        text: root.first-label;
+                        on: root.value == root.first;
+                        clicked => { root.picked(root.first); pop.close(); root.done(); }
+                    }
+                    for o[i] in root.options: PickOption {
+                        text: root.labels.length > i ? root.labels[i] : o;
+                        on: root.value == o;
+                        clicked => { root.picked(o); root.picked-at(i); pop.close(); root.done(); }
+                    }
+                }
+            }
+        }
+    }
+}
