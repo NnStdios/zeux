@@ -310,7 +310,7 @@ export component AppWindow inherits Window {
                 if (AppState.show-new-poll) { AppState.show-new-poll = false; return accept; }
                 if (AppState.show-room) { AppState.show-room = false; return accept; }
                 if (AppState.show-new-chat) { AppState.show-new-chat = false; return accept; }
-                if (AppState.show-add-account) { AppState.show-add-account = false; return accept; }
+                if (AppState.show-add-account) { AppState.cancel-login(); AppState.show-add-account = false; return accept; }
                 if (AppState.show-stream-picker) { AppState.show-stream-picker = false; return accept; }
                 if (AppState.show-settings) { AppState.show-settings = false; return accept; }
                 if (AppState.viewing-stream) { AppState.close-stream(); return accept; }
@@ -688,7 +688,9 @@ export component AppWindow inherits Window {
             height: parent.height - 92px;
         }
         if AppState.show-add-account: Scrim {
-            dismiss => { AppState.show-add-account = false; }
+            // (not while a sign-in goes on in another window, or on the phone: a click back in Zeux
+            // isn't giving up on it)
+            dismiss => { if (!AppState.login-busy) { AppState.show-add-account = false; } }
         }
         if AppState.show-add-account: AddAccountModal {
             x: (parent.width - self.width) / 2;

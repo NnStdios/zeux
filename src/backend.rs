@@ -7652,8 +7652,8 @@ fn in_steps(protocol: &str) -> bool {
 }
 
 thread_local! {
-    /// The add-account dialog closed before Discord's sign-in said which account it is: stop
-    /// it as soon as it does.
+    /// The add-account dialog closed before Discord's sign-in, or a plugin's, said which account
+    /// it is: stop it as soon as it does.
     static DISCORD_CANCEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -7661,6 +7661,8 @@ thread_local! {
 fn discord_login_step(s: &AppState, account: String, protocol: &str, step: LoginStep) {
     if DISCORD_CANCEL.replace(false) {
         send(Command::Account { account, cmd: AccountCommand::Logout });
+        s.set_login_busy(false);
+        with_net(|n| n.switch_on_login = false);
         return;
     }
     s.set_discord_login_account(account.into());
@@ -7703,6 +7705,11 @@ pub fn cancel_login() {
     let s = st(&ui);
     s.set_login_fields(Default::default());
     if s.get_discord_step().is_empty() {
+        // (a plugin's that hasn't said a step yet, as when its program is still starting: it
+        // stops at the first one)
+        if s.get_login_busy() && plugin(&s.get_add_account_protocol()).is_some() {
+            DISCORD_CANCEL.set(true);
+        }
         return;
     }
     let account = s.get_discord_login_account().to_string();
