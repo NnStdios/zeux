@@ -68,6 +68,11 @@ pub fn brief(ts_ms: u64) -> String {
     t.format(&how).to_string()
 }
 
+/// "Wednesday, 25 December 2026 at 14:05": a time in full (a message's, under the pointer).
+pub fn full(ts_ms: u64) -> String {
+    local(ts_ms).map(|t| format!("{} at {}", t.format("%A, %-d %B %Y"), t.format(hours()))).unwrap_or_default()
+}
+
 /// Minutes since midnight, now.
 pub fn minute_of_day() -> u32 {
     let t = Local::now();
@@ -85,5 +90,14 @@ mod tests {
         let now = super::now_ms();
         assert_eq!(super::day_label(now), "Today");
         assert_eq!(super::clock(now).len(), 5);
+    }
+
+    #[test]
+    fn in_full() {
+        let now = super::now_ms();
+        let year = chrono::Local::now().format("%Y").to_string();
+        let full = super::full(now);
+        assert!(full.ends_with(&format!(" at {}", super::clock(now))), "{full}");
+        assert!(full.contains(&format!(" {year} at ")), "{full}");
     }
 }

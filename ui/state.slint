@@ -1780,6 +1780,8 @@ export global AppState {
     in-out property <bool> clock-12: false;
     // a day as the chat's lines say it ("Today", "Monday", a date), from a message's sent-min
     pure callback day-label(int) -> string;
+    // "Wednesday, 25 December 2026 at 14:05", from a message's sent-min ("" without one)
+    pure callback full-time(int) -> string;
     // the message box without vim: Ctrl+Enter sends, Enter is a new line
     in-out property <bool> ctrl-enter-sends: false;
     // it's there now

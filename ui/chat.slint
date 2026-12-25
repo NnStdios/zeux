@@ -389,6 +389,28 @@ component EditedLabel inherits Rectangle {
     }
 }
 
+// a message's time in full, over it while the pointer is on it (as who reacted, over a chip)
+component TimeTip inherits Glass {
+    in property <string> text;
+    popup: true;
+    radius: Theme.r-md;
+    width: tl.preferred-width;
+    height: tl.preferred-height;
+    y: -self.height - 6px;
+    tl := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component MessageRow inherits Rectangle {
     in property <Message> m;
     in property <int> index;
@@ -413,6 +435,12 @@ component MessageRow inherits Rectangle {
     // the day's divider stands above the message, outside its hover and highlight
     property <length> div-h: round(Theme.fs-xs * 1.5 / 1px) * 1px;
     property <length> top: m.day-divider != "" ? 14px + root.div-h + 4px : 0px;
+    // the pointer, over the message, is in this box (in the window's coordinates)
+    pure function over(bx: length, by: length, bw: length, bh: length) -> bool {
+        let px = ta.absolute-position.x + ta.mouse-x;
+        let py = ta.absolute-position.y + ta.mouse-y;
+        return ta.has-hover && px >= bx && px < bx + bw && py >= by && py < by + bh;
+    }
     height: root.top + lay.preferred-height;
     // where the picked message is in the window: its keys open the menu and the reactions there
     property <length> ax: self.absolute-position.x;
@@ -609,14 +637,23 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
-                    if m.grouped && ta.has-hover: Text {
+                    if m.grouped && ta.has-hover: gtr := Rectangle {
                         x: 0;
                         y: 3px;
                         width: 40px;
-                        text: m.time;
-                        font-size: 10px;
-                        color: Theme.text-faint;
-                        horizontal-alignment: center;
+                        height: gtm.preferred-height;
+                        gtm := Text {
+                            width: 100%;
+                            text: m.time;
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                            horizontal-alignment: center;
+                        }
+                        if root.over(gtr.absolute-position.x + (gtr.width - gtm.preferred-width) / 2, gtr.absolute-position.y, gtm.preferred-width, gtr.height)
+                            && AppState.full-time(m.sent-min) != "": TimeTip {
+                            x: 0;
+                            text: AppState.full-time(m.sent-min);
+                        }
                     }
                 }
                 VerticalLayout {
@@ -707,17 +744,26 @@ component MessageRow inherits Rectangle {
                             solid: true;
                             height: 16px;
                         }
-                        StyledText {
-                            text: @markdown("\{m.time}");
-                            default-color: Theme.text-faint;
-                            default-font-size: Theme.fs-xs;
-                            vertical-alignment: center;
-                            selectable: true;
-                            selection-background-color: Theme.selection(Theme.accent);
-                            selection-foreground-color: Theme.selection-text;
-                            accessible-role: text;
-                            accessible-label: m.time;
-                            accessible-id: "zeux-head:" + root.index;
+                        htr := Rectangle {
+                            width: htm.preferred-width;
+                            htm := StyledText {
+                                height: parent.height;
+                                text: @markdown("\{m.time}");
+                                default-color: Theme.text-faint;
+                                default-font-size: Theme.fs-xs;
+                                vertical-alignment: center;
+                                selectable: true;
+                                selection-background-color: Theme.selection(Theme.accent);
+                                selection-foreground-color: Theme.selection-text;
+                                accessible-role: text;
+                                accessible-label: m.time;
+                                accessible-id: "zeux-head:" + root.index;
+                            }
+                            if root.over(htr.absolute-position.x, htr.absolute-position.y, htr.width, htr.height)
+                                && AppState.full-time(m.sent-min) != "": TimeTip {
+                                x: 0;
+                                text: AppState.full-time(m.sent-min);
+                            }
                         }
                     }
                     if m.text != "" && m.blocks.length == 0 && !m.jumbo && m.emoji-pics.length == 0: Text {
