@@ -345,7 +345,7 @@ it doesn't look like a browser; notifications always come; Linux too.
   events go through the same code as Zeux's own Discord (`zeux_discord::model`).
 - **Building it**: `scripts/build-web.ps1` (Windows). It isn't in the workspace, as it needs CEF
   (a 173 MB download) and CMake. The folder it makes, `target/web/dist/discord-web` (348 MB, most of
-  it `libcef.dll`), goes to `plugins/` in Zeux's folder.
+  it `libcef.dll`), goes to `plugins/` in Zeux's folder; `-Install` puts it there.
 - **Testing it**: `scripts/build-web.ps1 -Test` takes the real plugin and the real browser through
   an account's whole life, with a Discord made up on this computer (`tests/discord.rs`). It never
   reaches the real one: the build for the tests (the feature `fake`) leads every address to the

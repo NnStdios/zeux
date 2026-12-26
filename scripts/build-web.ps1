@@ -1,10 +1,11 @@
 # Builds zeux-web, the hidden browser some platforms need, and puts it with everything it runs on
-# in target\web\dist\discord-web: the folder that goes to plugins\ in Zeux's folder. CEF comes
-# from CEF_PATH, or is downloaded by the build (~170 MB). -Test runs its tests instead: with a Discord made up on this computer,
+# in target\web\dist\discord-web: the folder that goes to plugins\ in Zeux's folder. -Install
+# puts it there too, for the Zeux of whoever runs this. CEF comes from CEF_PATH, or is downloaded
+# by the build (~170 MB). -Test runs its tests instead: with a Discord made up on this computer,
 # in a build of its own (target\web-fake) that can't reach any other.
 # On Windows its program is CEF's own bootstrapc.exe, which loads zeux_web.dll: only so do the
 # browser's processes run in Chromium's sandbox.
-param([switch]$Test)
+param([switch]$Test, [switch]$Install)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $crate = Join-Path $root 'crates\zeux-web'
@@ -37,3 +38,14 @@ Copy-Item (Join-Path $out 'bootstrapc.exe') (Join-Path $dist 'zeux_web.exe') -Fo
 Copy-Item (Join-Path $crate 'plugin.toml'), (Join-Path $crate 'icon.svg'), (Join-Path $cef '158.0.7\cef_windows_x86_64\CREDITS.html') $dist -Force
 $mb = (Get-ChildItem $dist -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
 '{0}: {1:N0} MB' -f $dist, $mb
+
+if ($Install) {
+    $there = Join-Path $env:LOCALAPPDATA 'Zeux\plugins\discord-web'
+    # (a program that runs can't be written over)
+    if (Get-Process zeux_web -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$there\*" }) {
+        throw "Discord (web) is running: close Zeux, then run this again."
+    }
+    New-Item -ItemType Directory -Force $there | Out-Null
+    Copy-Item (Join-Path $dist '*') $there -Recurse -Force
+    "Installed in $there. Zeux finds it when it starts."
+}
