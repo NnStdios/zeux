@@ -1,8 +1,10 @@
-//! `--probe <url> <seconds> [--show] [--keep name] [--get url] [--switch name[=value]]…`: opens one
+//! `--probe <url> <seconds> [--show] [--share] [--keep name] [--get url] [--switch name[=value]]…`: opens one
 //! page with a throwaway profile and says what it got, to see whether a site works in the hidden
 //! browser and what it takes. Addresses are said without what's after `?`, which can hold secrets.
 //!
 //! - `--own`: in the kind of window that is the user's own, as in a call.
+//! - `--share`: as in a call in which the user shares the screen: what the page asks the browser for
+//!   in the first 30 seconds, it gets once.
 //! - `--press`: after half the time, what this finds in the page is pressed (with the keyboard).
 //! - `--get`: fetches a file too, as a chat's pictures are.
 //! - `--keep`: the profile stays (in the system's temporary folder, under that name) for the next
@@ -20,6 +22,7 @@ pub struct Probe {
     seconds: u64,
     show: bool,
     own: bool,
+    share: bool,
     press: Option<String>,
     keep: Option<String>,
     get: Option<String>,
@@ -28,12 +31,13 @@ pub struct Probe {
 
 pub fn asked(args: &[String]) -> Option<Probe> {
     let at = args.iter().position(|a| a == "--probe")?;
-    let mut p = Probe { url: args.get(at + 1)?.clone(), seconds: args.get(at + 2).and_then(|s| s.parse().ok()).unwrap_or(20), show: false, own: false, press: None, keep: None, get: None, switches: Vec::new() };
+    let mut p = Probe { url: args.get(at + 1)?.clone(), seconds: args.get(at + 2).and_then(|s| s.parse().ok()).unwrap_or(20), show: false, own: false, share: false, press: None, keep: None, get: None, switches: Vec::new() };
     let mut rest = args[at + 1..].iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
             "--show" => p.show = true,
             "--own" => (p.show, p.own) = (true, true),
+            "--share" => p.share = true,
             "--press" => p.press = rest.next().cloned(),
             // (a name, not a path: never a real account's profile)
             "--keep" => p.keep = rest.next().filter(|n| n.bytes().all(|b| b.is_ascii_alphanumeric())).cloned(),
@@ -105,8 +109,11 @@ async fn watch(p: Probe, profile: PathBuf) {
                 }
             }
             Seen::Address(u) => {
-                if p.own {
+                if p.own || p.share {
                     page.call(true);
+                }
+                if p.share {
+                    page.share();
                 }
                 println!("{at:5.1} s  at {}", plain(&u));
             }
