@@ -193,68 +193,73 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
     let mut stuck_before = false;
     send(&FromPlugin::Alive { ping: 0, stuck: false }, &mut out).await?;
     out.flush().await?;
-    loop {
-        tokio::select! {
-            // a call's packets don't wait for anything else
-            biased;
-            Some(m) = said.recv() => {
-                send(&m, &mut out).await?;
-                send_calls(&mut said, &mut out).await?;
-                out.flush().await?;
-            }
-            line = lines.next_line() => {
-                let Some(line) = line? else { break };
-                if line.trim().is_empty() {
-                    continue;
+    let r: std::io::Result<()> = async {
+        loop {
+            tokio::select! {
+                // a call's packets don't wait for anything else
+                biased;
+                Some(m) = said.recv() => {
+                    send(&m, &mut out).await?;
+                    send_calls(&mut said, &mut out).await?;
+                    out.flush().await?;
                 }
-                match wire::decode::<ToPlugin>(&line) {
-                    Ok(ToPlugin::Presence(p)) => set_presence(p),
-                    Ok(ToPlugin::Indexing(i)) => set_indexing(i),
-                    Ok(ToPlugin::DiscordWriting(on)) => set_discord_writing(on),
-                    Ok(ToPlugin::Habits(h)) => {
-                        change_habits(|now| *now = h);
+                line = lines.next_line() => {
+                    let Some(line) = line? else { break };
+                    if line.trim().is_empty() {
+                        continue;
                     }
-                    Ok(ToPlugin::Start { account, dir, start }) => {
-                        let (tx, rx) = mpsc::unbounded_channel();
-                        let run = connector.run(Ctx { id: account.clone(), dir, events: events.clone() }, start, rx);
-                        let done = ended_tx.clone();
-                        accounts.insert(account.clone(), tx);
-                        tokio::spawn(async move {
-                            run.await;
-                            let _ = done.send(account);
-                        });
-                    }
-                    Ok(ToPlugin::Command { account, cmd }) => {
-                        if let Some(tx) = accounts.get(&account) {
-                            let _ = tx.send(cmd);
+                    match wire::decode::<ToPlugin>(&line) {
+                        Ok(ToPlugin::Presence(p)) => set_presence(p),
+                        Ok(ToPlugin::Indexing(i)) => set_indexing(i),
+                        Ok(ToPlugin::DiscordWriting(on)) => set_discord_writing(on),
+                        Ok(ToPlugin::Habits(h)) => {
+                            change_habits(|now| *now = h);
                         }
-                    }
-                    Ok(ToPlugin::Ping(ping)) => {
-                        let stuck = workers.stuck();
-                        if stuck && !stuck_before {
-                            eprintln!("a task has kept its thread since Zeux last asked: if it goes on, Zeux starts this again");
+                        Ok(ToPlugin::Start { account, dir, start }) => {
+                            let (tx, rx) = mpsc::unbounded_channel();
+                            let run = connector.run(Ctx { id: account.clone(), dir, events: events.clone() }, start, rx);
+                            let done = ended_tx.clone();
+                            accounts.insert(account.clone(), tx);
+                            tokio::spawn(async move {
+                                run.await;
+                                let _ = done.send(account);
+                            });
                         }
-                        stuck_before = stuck;
-                        send(&FromPlugin::Alive { ping, stuck }, &mut out).await?;
-                        out.flush().await?;
+                        Ok(ToPlugin::Command { account, cmd }) => {
+                            if let Some(tx) = accounts.get(&account) {
+                                let _ = tx.send(cmd);
+                            }
+                        }
+                        Ok(ToPlugin::Ping(ping)) => {
+                            let stuck = workers.stuck();
+                            if stuck && !stuck_before {
+                                eprintln!("a task has kept its thread since Zeux last asked: if it goes on, Zeux starts this again");
+                            }
+                            stuck_before = stuck;
+                            send(&FromPlugin::Alive { ping, stuck }, &mut out).await?;
+                            out.flush().await?;
+                        }
+                        Ok(ToPlugin::Voice { account, call, hear }) => sound.heard(account, call, hear),
+                        Ok(ToPlugin::Peer { peer, say }) if peer == zeux_core::web::PART => web::heard(say),
+                        Ok(ToPlugin::Peer { peer, .. }) => eprintln!("{peer:?} said something, but nothing here knows it"),
+                        // (not the line itself: it can have a password in it)
+                        Err(e) => eprintln!("a line from Zeux wasn't understood: {e}"),
                     }
-                    Ok(ToPlugin::Voice { account, call, hear }) => sound.heard(account, call, hear),
-                    Ok(ToPlugin::Peer { peer, say }) if peer == zeux_core::web::PART => web::heard(say),
-                    Ok(ToPlugin::Peer { peer, .. }) => eprintln!("{peer:?} said something, but nothing here knows it"),
-                    // (not the line itself: it can have a password in it)
-                    Err(e) => eprintln!("a line from Zeux wasn't understood: {e}"),
                 }
-            }
-            _ = wake.notified() => send_events(&events, &mut said, &mut out).await?,
-            Some(account) = ended.recv() => {
-                // what it said last goes before its end
-                send_events(&events, &mut said, &mut out).await?;
-                accounts.remove(&account);
-                send(&FromPlugin::Ended { account }, &mut out).await?;
-                out.flush().await?;
+                _ = wake.notified() => send_events(&events, &mut said, &mut out).await?,
+                Some(account) = ended.recv() => {
+                    // what it said last goes before its end
+                    send_events(&events, &mut said, &mut out).await?;
+                    accounts.remove(&account);
+                    send(&FromPlugin::Ended { account }, &mut out).await?;
+                    out.flush().await?;
+                }
             }
         }
+        Ok(())
     }
+    .await;
+    // (what it was told last may not have come through: its end of the pipe goes first, sometimes)
     // Zeux is gone: the accounts' commands end, and they have a moment to
     let mut left = accounts.len();
     drop(accounts);
@@ -264,7 +269,7 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
         }
     })
     .await;
-    Ok(())
+    r
 }
 
 async fn send_events(events: &Events, said: &mut mpsc::UnboundedReceiver<FromPlugin>, out: &mut (impl AsyncWrite + Unpin)) -> std::io::Result<()> {
@@ -364,6 +369,7 @@ mod tests {
     #[tokio::test]
     async fn serves_accounts_and_ends_with_its_input() {
         let _turn = web::tests::TURNS.lock().await;
+        SAID_GOODBYE.store(false, Ordering::SeqCst);
         let (mut zeux, stdin) = tokio::io::duplex(4096);
         let (stdout, from) = tokio::io::duplex(4096);
         let served = tokio::spawn(async move { serve_on(&Parrot, BufReader::new(stdin), stdout).await });
@@ -393,6 +399,24 @@ mod tests {
         assert!(!SAID_GOODBYE.load(Ordering::SeqCst));
         drop(zeux);
         served.await.unwrap().unwrap();
+        assert!(SAID_GOODBYE.load(Ordering::SeqCst));
+    }
+
+    /// Zeux closes, and doesn't read what is said to it any longer before it says so.
+    #[tokio::test]
+    async fn accounts_end_well_when_nobody_listens() {
+        let _turn = web::tests::TURNS.lock().await;
+        SAID_GOODBYE.store(false, Ordering::SeqCst);
+        let (mut zeux, stdin) = tokio::io::duplex(4096);
+        let (stdout, from) = tokio::io::duplex(4096);
+        let served = tokio::spawn(async move { serve_on(&Parrot, BufReader::new(stdin), stdout).await });
+        let mut from = BufReader::new(from).lines();
+        from.next_line().await.unwrap().unwrap();
+        drop(from);
+        for m in [ToPlugin::Start { account: "p/a".into(), dir: "/nowhere".into(), start: Start::Restore }, ToPlugin::Command { account: "p/a".into(), cmd: AccountCommand::Send { room: "r".into(), text: "one".into(), reply_to: None } }] {
+            zeux.write_all((wire::encode(&m).unwrap() + "\n").as_bytes()).await.unwrap();
+        }
+        assert!(served.await.unwrap().is_err());
         assert!(SAID_GOODBYE.load(Ordering::SeqCst));
     }
 }
