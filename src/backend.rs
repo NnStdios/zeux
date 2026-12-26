@@ -7677,6 +7677,8 @@ fn call_over(ui: &AppWindow, account: &str) {
 
 thread_local! {
     static VOICE_TIMER: slint::Timer = slint::Timer::default();
+    /// Measures the microphone while a call has it itself, and its level is on screen.
+    static METER: RefCell<Option<zeux_voice::Meter>> = const { RefCell::new(None) };
 }
 
 pub fn voice_config(ui: &AppWindow) -> core::VoiceConfig {
@@ -7880,7 +7882,18 @@ fn voice_poll() {
         }
         return;
     }
-    let Some(acc) = with_net(|n| n.voice.clone()).flatten() else {
+    let voice = with_net(|n| n.voice.clone()).flatten();
+    let own = voice.as_ref().is_some_and(|a| own_sound(a));
+    if s.get_call_own_sound() != own {
+        s.set_call_own_sound(own);
+    }
+    let measured = own && !s.get_mic_muted() && s.get_show_settings() && s.get_settings_page() == 2;
+    METER.with_borrow_mut(|m| match m {
+        None if measured => *m = Some(zeux_voice::Meter::start()),
+        Some(_) if !measured => *m = None,
+        _ => {}
+    });
+    let Some(acc) = voice else {
         if s.get_mic_level() != 0.0 {
             s.set_mic_level(0.0);
         }

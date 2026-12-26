@@ -23,6 +23,7 @@ mod clip;
 mod deep;
 mod denoise;
 mod jitter;
+mod meter;
 mod ogg;
 mod opus;
 use agc::Agc;
@@ -30,6 +31,7 @@ pub use calls::serve_calls;
 use denoise::Denoiser;
 pub use denoise::Noise;
 use jitter::Jitter;
+pub use meter::Meter;
 pub use opus::{HIGHEST, LOWEST};
 pub use clip::{CLIP_BITRATE, Clip, Playing, Recorder, bars};
 pub use opus::{Decoder, Encoder};
@@ -41,6 +43,12 @@ static LEVEL: AtomicU32 = AtomicU32::new(u32::MAX);
 pub fn mic_level_db() -> Option<f32> {
     let v = LEVEL.load(Ordering::Relaxed);
     (v != u32::MAX).then(|| -(v as f32) / 100.0)
+}
+
+/// How loud a piece of sound is, as `LEVEL` has it.
+fn as_level(samples: &[f32]) -> u32 {
+    let rms = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len().max(1) as f32).sqrt();
+    (-db(rms) * 100.0).clamp(0.0, 10000.0) as u32
 }
 
 /// The output rate of the running engine, 0 when none runs (a cue then opens the speakers
@@ -471,9 +479,8 @@ fn capture(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Vec<f32>>, in_rate
             if frame.len() < FRAME {
                 continue;
             }
-            let rms = (frame.iter().map(|x| x * x).sum::<f32>() / frame.len() as f32).sqrt();
-            let level = db(rms);
-            let l = (-level * 100.0).clamp(0.0, 10000.0) as u32;
+            let l = as_level(&frame);
+            let level = -(l as f32) / 100.0;
             shared.level.store(l, Ordering::Relaxed);
             LEVEL.store(l, Ordering::Relaxed);
             let blocked = shared.muted.load(Ordering::Relaxed) || shared.deafened.load(Ordering::Relaxed);

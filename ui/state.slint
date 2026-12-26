@@ -1206,6 +1206,7 @@ export global AppState {
     in-out property <bool> ptt-binding;
     // the microphone level for the meter, 0–1 (−60…0 dBFS), while in voice
     in-out property <float> mic-level;
+    in-out property <bool> call-own-sound; // the call you're in has the microphone itself (Discord's page): Zeux only measures it
     callback voice-settings-changed();
     callback voice-msg-changed();
     callback list-devices();

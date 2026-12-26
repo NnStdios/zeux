@@ -2385,7 +2385,7 @@ component VoicePage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Input sensitivity";
-                desc: AppState.ptt ? "Push to talk is on: the mic opens only while you hold the key." : "Your voice is sent when the bar passes the line. The bar moves while you're in voice.";
+                desc: AppState.call-own-sound ? "In this call the platform itself decides when your voice is sent. The bar shows how loud your microphone is." : AppState.ptt ? "Push to talk is on: the mic opens only while you hold the key." : "Your voice is sent when the bar passes the line. The bar moves while you're in voice.";
                 VerticalLayout {
                     spacing: 6px;
                     width: 280px;
@@ -2399,9 +2399,9 @@ component VoicePage inherits VerticalLayout {
                             x: 0;
                             width: parent.width * AppState.mic-level;
                             border-radius: 4px;
-                            background: AppState.mic-level >= parent.mark ? Theme.success : Theme.warning;
+                            background: AppState.call-own-sound || AppState.mic-level >= parent.mark ? Theme.success : Theme.warning;
                         }
-                        if !AppState.ptt: Rectangle {
+                        if !AppState.ptt && !AppState.call-own-sound: Rectangle {
                             x: parent.width * parent.mark - 1px;
                             width: 2px;
                             height: 14px;
