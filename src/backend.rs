@@ -5147,12 +5147,13 @@ pub fn save_media(app: &mut App, ui: &AppWindow, mi: usize, then: AfterSave) -> 
 
 /// A video or audio attachment clicked: Zeux's player streams it when it can (an unencrypted
 /// file plays while it downloads), else it's fetched first; without libmpv the system's app
-/// opens it.
+/// opens it, or it's only saved when its name isn't a video's or a sound's.
 pub fn play_media(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some((account, room)) = open_key(app) else { return };
     let Some(m) = app.messages.row_data(mi) else { return };
     if !crate::player::available() {
-        save_media(app, ui, mi, AfterSave::Open);
+        let name = with_net(|n| n.pics.names.get(m.id.as_str()).map(|x| x.0.clone())).flatten().unwrap_or_default();
+        save_media(app, ui, mi, if core::media::named_as_media(&safe_name(&name)) { AfterSave::Open } else { AfterSave::Toast });
         return;
     }
     let Some(path) = cache_path(m.id.as_str()) else { return };

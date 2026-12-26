@@ -160,6 +160,14 @@ pub fn mime_of_name(name: &str) -> &'static str {
     }
 }
 
+/// Whether a file is a video or a sound by its name. Its sender says what a message holds, so a
+/// "video" can be a program: only what's named as media may go to the system's app, which would
+/// run anything else.
+pub fn named_as_media(name: &str) -> bool {
+    let mime = mime_of_name(name);
+    mime.starts_with("video/") || mime.starts_with("audio/")
+}
+
 /// Pictures we can decode (and so show in the timeline and make thumbnails of).
 pub fn can_decode(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/jxl")
@@ -632,6 +640,16 @@ mod tests {
         let mut out = Vec::new();
         DynamicImage::ImageRgba8(img).write_to(&mut Cursor::new(&mut out), ImageFormat::Png).unwrap();
         out
+    }
+
+    #[test]
+    fn a_program_is_not_named_as_media() {
+        for name in ["clip.mp4", "Clip.MKV", "a.exe.webm", "voice message.ogg"] {
+            assert!(named_as_media(name), "{name}");
+        }
+        for name in ["clip.exe", "clip.mp4.exe", "clip.mp4.lnk", "clip.scr", "clip.mp4.", "clip", "mp4", "", "photo.png", "run.desktop"] {
+            assert!(!named_as_media(name), "{name}");
+        }
     }
 
     #[test]
