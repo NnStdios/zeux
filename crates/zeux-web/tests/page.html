@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- What of Discord's web client Zeux goes by, for tests/discord.rs: how it signs in, connects,
+     goes to a chat, loads it, marks it read and is signed out. Written for the test; nothing of
+     Discord's own is in it. -->
+<title>Not Discord</title>
+<style>#chat { height: 600px; overflow-y: scroll } li { height: 40px }</style>
+<div id="chat"><ol data-list-id="chat-messages"></ol></div>
+<script>
+const box = document.getElementById('chat'), list = box.firstChild
+// (the header says that the page asked, not something beside it)
+const api = (path, method = 'GET') => fetch('/api/v9' + path, { method, headers: { authorization: localStorage.token, 'x-page': '1' } })
+let ws, session = false, beats = []
+let chat = null, first = null, last = null, busy = false
+
+function signedOut() {
+  localStorage.removeItem('token')
+  history.pushState({}, '', '/login')
+}
+
+function connect() {
+  ws = new WebSocket('wss://gateway.discord.gg/?encoding=json&v=9&compress=zstd-stream')
+  ws.binaryType = 'arraybuffer'
+  const say = (op, d) => ws.send(JSON.stringify({ op, d }))
+  ws.onopen = () => {
+    const token = localStorage.token
+    session ? say(6, { token, session_id: 's1', seq: 1 }) : say(2, { token, capabilities: 1767421, client_state: { guild_versions: {} } })
+    // as Discord's: the first at a random moment, then at a steady pace
+    const beat = () => say(1, 1), every = 41250
+    beats = [setTimeout(() => { beat(); beats.push(setInterval(beat, every)) }, Math.random() * every)]
+  }
+  // what's packed is for Zeux to read; the page is told in plain text what it has to know
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') return
+    const m = JSON.parse(e.data)
+    session = true
+    if (m.channel && m.channel === chat) { add(m.id, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
+  }
+  ws.onclose = e => {
+    beats.forEach(b => { clearTimeout(b); clearInterval(b) })
+    e.code === 4004 ? signedOut() : setTimeout(connect, 300)
+  }
+}
+
+function add(id, before) {
+  const li = document.createElement('li')
+  li.textContent = id
+  before ? list.prepend(li) : list.append(li)
+}
+
+async function load(before) {
+  busy = true
+  const got = await (await api(`/channels/${chat}/messages?${before ? `before=${before}&` : ''}limit=50`)).json()
+  for (const m of got) add(m.id, true)
+  first = got.length === 50 ? got[49].id : null
+  if (!before) { last = got[0]?.id; box.scrollTop = box.scrollHeight; ack() }
+  busy = false
+}
+box.onscroll = () => { if (box.scrollTop < 100 && first && !busy) load(first) }
+
+// read is what somebody looks at
+let acked = null
+function ack() {
+  if (chat && last && acked !== last && document.visibilityState === 'visible' && document.hasFocus()) {
+    acked = last
+    api(`/channels/${chat}/messages/${last}/ack`, 'POST')
+  }
+}
+addEventListener('focus', ack)
+document.addEventListener('visibilitychange', ack)
+
+// the address says what is on screen
+function route() {
+  const [, , , c] = location.pathname.split('/')
+  if (!c || c === chat) return
+  chat = c; first = last = null
+  list.replaceChildren()
+  load()
+}
+addEventListener('popstate', route)
+
+if (location.pathname === '/login') {
+  // the test says when "the user" has signed in
+  fetch('/made-up/signed-in').then(async r => {
+    localStorage.token = await r.text()
+    history.pushState({}, '', '/channels/@me')
+    connect()
+  })
+} else if (localStorage.token) {
+  connect()
+} else {
+  signedOut()
+}
+</script>

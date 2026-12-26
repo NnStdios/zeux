@@ -1,0 +1,516 @@
+//! Discord (web) as Zeux runs it, in the real browser, with a Discord made up on this computer:
+//! signed in to in its window, read, scrolled, left in the background, cut off and taken up
+//! again, there after a restart, and signed out of. Nothing here ever reaches Discord: in this
+//! build every address leads to the test's own server (`fake` in Cargo.toml).
+//!
+//! `scripts/build-web.ps1 -Test` runs it. A window opens for some seconds: the sign-in's.
+
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use rustls::pki_types::PrivateKeyDer;
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use serde_json::{Value, json};
+use tungstenite::protocol::CloseFrame;
+use tungstenite::{Message as Frame, WebSocket, accept};
+use zeux_core::process::ProcessConnector;
+use zeux_core::*;
+
+const TOKEN: &str = "made.up.t0ken";
+const ANA: &str = "201";
+const GENERAL: &str = "110";
+const DM: &str = "400";
+const PICTURE: &str = "https://cdn.discordapp.com/avatars/201/abc.png?size=80";
+
+/// An 8 × 8 PNG.
+const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mOISP2EFTEMLQkA869rwYBglFUAAAAASUVORK5CYII=";
+
+type Tls = StreamOwned<ServerConnection, TcpStream>;
+
+struct Asked {
+    host: String,
+    what: String,
+    head: String,
+}
+
+#[derive(Default)]
+struct Site {
+    /// "The user" has signed in on the page.
+    signed_in: AtomicBool,
+    /// The page isn't given out any more (403).
+    shut: AtomicBool,
+    /// What was asked of anyone but Discord: the browser should have nothing to say to others.
+    others: Mutex<Vec<String>>,
+}
+
+/// The number of a message in #general, as its id.
+fn id(n: u32) -> String {
+    format!("12000000000000{n:05}")
+}
+
+fn msg(channel: &str, id: &str, text: &str) -> Value {
+    json!({"id": id, "channel_id": channel, "type": 0, "content": text, "timestamp": "2026-12-20T12:00:00.000000+00:00", "edited_timestamp": null,
+        "author": {"id": ANA, "username": "friend1", "global_name": "Friend One", "avatar": "abc", "discriminator": "0"}, "attachments": [], "embeds": [], "mentions": [], "mention_roles": [], "pinned": false})
+}
+
+/// 60 messages in #general, one in the DM.
+fn messages(path: &str) -> Value {
+    if path.contains(&format!("/channels/{DM}/")) {
+        return json!([msg(DM, "1250000000000000000", "psst")]);
+    }
+    let before = (1..=61).find(|n| path.contains(&format!("before={}&", id(*n)))).unwrap_or(61);
+    (1..before).rev().take(50).map(|n| msg(GENERAL, &id(n), &format!("message {n}"))).collect()
+}
+
+/// One request, answered.
+fn answer(mut s: Tls, host: &str, site: &Site, seen: &Sender<Asked>) {
+    let (mut all, mut buf) = (Vec::new(), [0u8; 8192]);
+    while !all.windows(4).any(|w| w == b"\r\n\r\n") {
+        match s.read(&mut buf) {
+            Ok(n) if n > 0 => all.extend_from_slice(&buf[..n]),
+            _ => return,
+        }
+    }
+    let head = String::from_utf8_lossy(&all).to_string();
+    let what = head.lines().next().unwrap_or("").trim_end_matches(" HTTP/1.1").to_string();
+    let path = what.split_once(' ').map_or("", |(_, p)| p).to_string();
+    let _ = seen.send(Asked { host: host.into(), what, head });
+    let html = include_str!("page.html").as_bytes().to_vec();
+    let (status, kind, body) = match path.as_str() {
+        _ if host == "cdn.discordapp.com" => (200, "image/png", base64::engine::general_purpose::STANDARD.decode(DOT).unwrap()),
+        "/made-up/signed-in" => {
+            let since = Instant::now();
+            while !site.signed_in.load(SeqCst) && since.elapsed() < Duration::from_secs(60) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            (200, "text/plain", TOKEN.into())
+        }
+        p if p.starts_with("/api/") && p.contains("/messages?") => (200, "application/json", messages(p).to_string().into_bytes()),
+        p if p.starts_with("/api/") => (204, "application/json", Vec::new()),
+        "/login" => (200, "text/html", html),
+        p if p.starts_with("/channels/") && site.shut.load(SeqCst) => (403, "text/html", b"no".to_vec()),
+        p if p.starts_with("/channels/") => (200, "text/html", html),
+        _ => (404, "text/plain", Vec::new()),
+    };
+    let _ = s.write_all(format!("HTTP/1.1 {status} x\r\ncontent-type: {kind}\r\nset-cookie: known=1; Secure; Path=/\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len()).as_bytes());
+    let _ = s.write_all(&body);
+    s.conn.send_close_notify();
+    let _ = s.flush();
+}
+
+/// The gateway's side of a connection.
+struct Peer {
+    ws: WebSocket<Tls>,
+    z: zstd::stream::write::Encoder<'static, Vec<u8>>,
+}
+
+impl Peer {
+    /// What the page says next with this number.
+    #[track_caller]
+    fn told(&mut self, op: u64) -> Value {
+        loop {
+            if let Frame::Text(t) = self.ws.read().expect("it says something") {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v["op"] == op {
+                    return v["d"].clone();
+                }
+            }
+        }
+    }
+
+    /// As Discord packs it: one stream for the whole connection.
+    fn say(&mut self, v: Value) {
+        self.z.write_all(v.to_string().as_bytes()).unwrap();
+        self.z.flush().unwrap();
+        let packed = std::mem::take(self.z.get_mut());
+        self.ws.send(Frame::binary(packed)).unwrap();
+    }
+
+    fn event(&mut self, name: &str, d: Value) {
+        self.say(json!({"op": 0, "s": 1, "t": name, "d": d}));
+    }
+
+    /// A new message, for whoever listens and for the page.
+    fn message(&mut self, channel: &str, id: &str, text: &str) {
+        self.event("MESSAGE_CREATE", msg(channel, id, text));
+        self.ws.send(Frame::text(json!({"channel": channel, "id": id}).to_string())).unwrap();
+    }
+}
+
+#[track_caller]
+fn hello(peers: &Receiver<Peer>) -> Peer {
+    let mut p = peers.recv_timeout(Duration::from_secs(40)).expect("the page connects");
+    p.say(json!({"op": 10, "d": {"heartbeat_interval": 41250}}));
+    p
+}
+
+/// A connection from the start: everything there is, is told.
+#[track_caller]
+fn welcome(peers: &Receiver<Peer>) -> Peer {
+    let mut p = hello(peers);
+    assert_eq!(p.told(2)["token"], TOKEN);
+    let mut ready: Value = serde_json::from_str(include_str!("../../zeux-discord/tests/ready.json")).unwrap();
+    ready["guilds"][0]["channels"][4]["last_message_id"] = json!(id(60));
+    p.event("READY", ready);
+    p.ws.send(Frame::text("{}")).unwrap();
+    p
+}
+
+fn site() -> (Arc<Site>, Receiver<Asked>, Receiver<Peer>) {
+    let listen = TcpListener::bind("127.0.0.1:0").unwrap();
+    // SAFETY: nothing else runs yet that reads it
+    unsafe { std::env::set_var("ZEUX_WEB_FAKE", listen.local_addr().unwrap().port().to_string()) };
+    let key = rcgen::generate_simple_self_signed(vec!["discord.com".into()]).unwrap();
+    let config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider())).with_safe_default_protocol_versions().unwrap();
+    let private = PrivateKeyDer::Pkcs8(key.signing_key.serialize_der().into());
+    let config = Arc::new(config.with_no_client_auth().with_single_cert(vec![key.cert.der().clone()], private).unwrap());
+    let site = Arc::new(Site::default());
+    let ((seen_tx, seen), (peer_tx, peers)) = (channel(), channel());
+    let shared = site.clone();
+    std::thread::spawn(move || {
+        for mut s in listen.incoming().flatten() {
+            let (config, site, seen, peers) = (config.clone(), shared.clone(), seen_tx.clone(), peer_tx.clone());
+            std::thread::spawn(move || {
+                let _ = s.set_read_timeout(Some(Duration::from_secs(90)));
+                let mut first = [0u8; 1];
+                match s.peek(&mut first) {
+                    Ok(1) if first[0] == 0x16 => {}
+                    Ok(1) => {
+                        let mut b = [0u8; 600];
+                        let n = s.read(&mut b).unwrap_or(0);
+                        site.others.lock().unwrap().push(format!("without TLS: {}", String::from_utf8_lossy(&b[..n])));
+                        return;
+                    }
+                    // (a connection made ahead, and not used)
+                    _ => return,
+                }
+                let mut c = ServerConnection::new(config).unwrap();
+                while c.is_handshaking() {
+                    if c.complete_io(&mut s).is_err() {
+                        return;
+                    }
+                }
+                let host = c.server_name().unwrap_or("(no name)").to_string();
+                let mut s = StreamOwned::new(c, s);
+                if !["discord.com", "gateway.discord.gg", "cdn.discordapp.com"].contains(&host.as_str()) {
+                    let mut b = [0u8; 600];
+                    let n = s.read(&mut b).unwrap_or(0);
+                    site.others.lock().unwrap().push(format!("{host}: {}", String::from_utf8_lossy(&b[..n])));
+                    return;
+                }
+                if host == "gateway.discord.gg" {
+                    if let Ok(ws) = accept(s) {
+                        let _ = peers.send(Peer { ws, z: zstd::stream::write::Encoder::new(Vec::new(), 3).unwrap() });
+                    }
+                } else {
+                    answer(s, &host, &site, &seen);
+                }
+            });
+        }
+    });
+    (site, seen, peers)
+}
+
+/// Up to a request that starts so.
+#[track_caller]
+fn asked(seen: &Receiver<Asked>, start: &str) -> Asked {
+    let mut before = Vec::new();
+    loop {
+        match seen.recv_timeout(Duration::from_secs(20)) {
+            Ok(a) if a.what.starts_with(start) => return a,
+            Ok(a) => before.push(a.what),
+            Err(_) => panic!("no {start:?} in {before:#?}"),
+        }
+    }
+}
+
+/// The plugin's folder with everything it runs on, in a new data folder. (Links, not copies: it's
+/// 350 MB.)
+fn installed(name: &str) -> PathBuf {
+    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    let dir = manifest::plugins_dir(&data).join("discord-web");
+    std::fs::create_dir_all(dir.join("locales")).unwrap();
+    std::fs::write(dir.join("plugin.toml"), include_str!("../plugin.toml")).unwrap();
+    let built = std::env::current_exe().unwrap().ancestors().nth(2).unwrap().to_path_buf();
+    let link = |from: PathBuf, to: PathBuf| std::fs::hard_link(&from, &to).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+    for f in std::fs::read_dir(&built).unwrap().flatten() {
+        let (path, name) = (f.path(), f.file_name());
+        // (what the packaging script leaves out isn't there either)
+        let left_out = ["zeux_web", "dxcompiler", "d3dcompiler", "vulkan", "vk_"].iter().any(|n| name.to_string_lossy().starts_with(n));
+        if path.is_file() && !left_out && path.extension().is_some_and(|e| ["pak", "dat", "bin", "so", "dll"].iter().any(|x| e == *x)) {
+            link(path, dir.join(name));
+        }
+    }
+    link(built.join("locales/en-US.pak"), dir.join("locales/en-US.pak"));
+    if cfg!(windows) {
+        link(built.join("bootstrapc.exe"), dir.join("zeux_web.exe"));
+        // (a copy: the next build writes over the file itself)
+        std::fs::copy(built.join("deps/zeux_web.dll"), dir.join("zeux_web.dll")).unwrap();
+    } else {
+        link(PathBuf::from(env!("CARGO_BIN_EXE_zeux-web")), dir.join("zeux_web"));
+    }
+    data
+}
+
+struct Zeux(Hub, VecDeque<Event>);
+
+impl Zeux {
+    fn start(data: &Path) -> Zeux {
+        let (found, bad) = manifest::find(data);
+        assert!(bad.is_empty(), "{bad:?}");
+        Zeux(Hub::start(Some(data.to_path_buf()), vec![Box::new(ProcessConnector::new(found[0].plugin(data)))], vec![], || {}), VecDeque::new())
+    }
+
+    fn login(&self, data: &Path) {
+        self.0.send(Command::Login(manifest::find(data).0[0].login(0, &[]).unwrap()));
+    }
+
+    #[track_caller]
+    fn wait<T>(&mut self, mut f: impl FnMut(Event) -> Option<T>) -> T {
+        let mut seen = Vec::new();
+        for _ in 0..1600 {
+            self.1.extend(self.0.drain());
+            while let Some(e) = self.1.pop_front() {
+                let mut said = format!("{e:?}");
+                // what only the page has to know doesn't come to Zeux
+                assert!(!said.contains(TOKEN), "{said}");
+                said.truncate(said.char_indices().nth(400).map_or(said.len(), |(i, _)| i));
+                seen.push(said);
+                if let Some(t) = f(e) {
+                    return t;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("it didn't come; there was {seen:#?}");
+    }
+
+    #[track_caller]
+    fn offline(&mut self, why: &str) {
+        self.wait(|e| matches!(e, Event::Account(a) if matches!(&a.status, Status::Offline(w) if w.contains(why))).then_some(()));
+    }
+}
+
+fn connected(e: Event) -> Option<String> {
+    match e {
+        Event::Account(a) if a.status == Status::Connected && a.display_name == "Tester" => Some(a.id),
+        _ => None,
+    }
+}
+
+/// The chat on screen: how many messages, its first and last, and whether it begins there.
+fn chat(e: Event, room: &str) -> Option<(usize, String, String, bool)> {
+    match e {
+        Event::Timeline { room: r, messages, at_start, .. } if r == room && !messages.is_empty() => Some((messages.len(), messages[0].text.clone(), messages.last()?.text.clone(), at_start)),
+        _ => None,
+    }
+}
+
+fn is(n: usize, first: &str, last: &str, at_start: bool) -> impl Fn((usize, String, String, bool)) -> Option<()> {
+    let want = (n, first.to_string(), last.to_string(), at_start);
+    move |c| (c == want).then_some(())
+}
+
+fn files(dir: &Path, all: &mut Vec<PathBuf>) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        match f.path() {
+            p if p.is_dir() => files(&p, all),
+            p => all.push(p),
+        }
+    }
+}
+
+/// How many accounts have a browser profile.
+fn profiles(data: &Path) -> usize {
+    let web = std::fs::read_dir(data.join("web")).unwrap().flatten();
+    web.filter(|f| f.file_name().to_string_lossy().starts_with("discord-web-")).count()
+}
+
+#[test]
+fn an_account_from_its_sign_in_to_its_end() {
+    let (site, seen, peers) = site();
+    let data = installed("discord-web");
+    let mut z = Zeux::start(&data);
+    let window = |e: Event| matches!(e, Event::LoginProgress { step: LoginStep::Waiting(w), .. } if w.contains("window")).then(|| ());
+
+    // a sign-in given up on leaves nothing behind
+    z.login(&data);
+    let account = z.wait(|e| match e {
+        Event::LoginProgress { step: LoginStep::Waiting(w), account, .. } if w.contains("window") => Some(account),
+        _ => None,
+    });
+    asked(&seen, "GET /made-up/signed-in");
+    z.0.send(Command::Account { account, cmd: AccountCommand::Logout });
+    z.wait(|e| matches!(e, Event::AccountGone(_)).then_some(()));
+    assert!(saved_accounts(&data, "discord-web").is_empty());
+
+    z.login(&data);
+    z.wait(window);
+    asked(&seen, "GET /made-up/signed-in");
+    site.signed_in.store(true, SeqCst);
+    let in_the_window = welcome(&peers);
+    // the window goes, and the page that's never seen takes its place with the same sign-in
+    let mut p = welcome(&peers);
+    drop(in_the_window);
+    let account = z.wait(connected);
+    let folder = saved_accounts(&data, "discord-web")[0].1.clone();
+    z.wait(|e| matches!(e, Event::Servers { servers, dms, .. } if servers[0].channels[2].unread && dms[0].name == "Friend One").then_some(()));
+    let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.clone(), cmd });
+
+    // what's new in a chat that isn't open: for the notifications
+    p.message(DM, "1250000000000000001", "are you there?");
+    z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread == 2).then_some(()));
+    send(&z, AccountCommand::News { room: DM.into(), most: 5 });
+    z.wait(|e| matches!(e, Event::News { messages, .. } if messages.len() == 1 && messages[0].text == "are you there?").then_some(()));
+
+    // a chat is opened: the page goes there, and marks it read as it's in front of the user
+    send(&z, AccountCommand::Open { room: GENERAL.into(), read: true });
+    z.wait(|e| chat(e, GENERAL).and_then(is(50, "message 11", "message 60", false)));
+    asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(60)));
+    // scrolled up in Zeux
+    send(&z, AccountCommand::LoadOlder { room: GENERAL.into() });
+    z.wait(|e| chat(e, GENERAL).and_then(is(60, "message 1", "message 60", true)));
+    p.message(GENERAL, &id(61), "hello");
+    z.wait(|e| chat(e, GENERAL).and_then(is(61, "message 1", "hello", true)));
+    asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(61)));
+    p.event("TYPING_START", json!({"channel_id": GENERAL, "guild_id": "100", "user_id": ANA, "timestamp": 1766230000}));
+    z.wait(|e| matches!(e, Event::Typing { names, .. } if names == ["Friend One"]).then_some(()));
+
+    // Zeux isn't looked at: what comes is shown, but nothing is marked read
+    send(&z, AccountCommand::Close);
+    std::thread::sleep(Duration::from_millis(500));
+    p.message(GENERAL, &id(62), "anyone?");
+    z.wait(|e| chat(e, GENERAL).and_then(is(62, "message 1", "anyone?", true)));
+    let quiet: Vec<_> = std::iter::from_fn(|| seen.recv_timeout(Duration::from_secs(2)).ok()).map(|a| a.what).collect();
+    assert!(quiet.iter().all(|w| !w.contains("/ack")), "{quiet:?}");
+    // and now it is
+    send(&z, AccountCommand::Open { room: GENERAL.into(), read: true });
+    asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(62)));
+
+    send(&z, AccountCommand::Open { room: DM.into(), read: true });
+    z.wait(|e| chat(e, DM).filter(|c| c.1 == "psst"));
+
+    // a picture comes through the browser too, without the account
+    send(&z, AccountCommand::Avatar { url: PICTURE.into() });
+    z.wait(|e| matches!(e, Event::Avatar { url, picture: Some(_), .. } if url == PICTURE).then_some(()));
+    let a = asked(&seen, "GET /avatars/201/abc.png");
+    let head = a.head.to_lowercase();
+    assert!(a.host == "cdn.discordapp.com" && !head.contains("cookie:") && !head.contains("authorization:"), "{head}");
+    // from nowhere else
+    send(&z, AccountCommand::Avatar { url: "https://example.org/x.png".into() });
+    z.wait(|e| matches!(e, Event::Avatar { url, picture: None, .. } if url.contains("example.org")).then_some(()));
+
+    // the connection breaks: the page takes the session up again by itself
+    drop(p);
+    z.wait(|e| matches!(e, Event::Account(a) if a.status == Status::Connecting).then_some(()));
+    let mut p = hello(&peers);
+    assert_eq!(p.told(6)["session_id"], "s1");
+    p.message(DM, "1250000000000000002", "missed me?");
+    p.event("RESUMED", json!({}));
+    z.wait(connected);
+    send(&z, AccountCommand::Open { room: DM.into(), read: true });
+    z.wait(|e| chat(e, DM).filter(|c| c.2 == "missed me?"));
+
+    // Zeux is closed and started again: still signed in
+    drop(z);
+    drop(p);
+    let mut z = Zeux::start(&data);
+    let mut p = welcome(&peers);
+    assert_eq!(z.wait(connected), account);
+
+    // signed out from elsewhere: it says so, and leaves it at that
+    p.ws.close(Some(CloseFrame { code: 4004.into(), reason: "Authentication failed.".into() })).unwrap();
+    let _ = p.ws.flush();
+    z.offline("signed this account out");
+    assert!(peers.recv_timeout(Duration::from_secs(4)).is_err());
+    drop(z);
+
+    // it isn't let in at all: once is enough
+    while seen.try_recv().is_ok() {}
+    site.shut.store(true, SeqCst);
+    let mut z = Zeux::start(&data);
+    z.offline("HTTP 403");
+    std::thread::sleep(Duration::from_secs(4));
+    let tries = std::iter::from_fn(|| seen.try_recv().ok()).filter(|a| a.what.starts_with("GET /channels/")).count();
+    assert_eq!(tries, 1);
+
+    // removed: its folder goes, and its browser profile with the sign-in
+    assert_eq!(profiles(&data), 1);
+    z.0.send(Command::Account { account: account.clone(), cmd: AccountCommand::Logout });
+    z.wait(|e| matches!(e, Event::AccountGone(_)).then_some(()));
+    assert!(!folder.exists());
+    drop(z);
+
+    // it never tripped over itself
+    let log = std::fs::read_to_string(data.join("web/browser.log")).unwrap_or_default();
+    assert!(!log.contains("Check failed"), "{log}");
+    // (wpad: Windows' own search for a proxy, on the local network)
+    let others: Vec<String> = site.others.lock().unwrap().iter().filter(|o| !o.contains("Host: wpad\r\n")).cloned().collect();
+    assert!(others.is_empty(), "the browser went elsewhere too: {others:#?}");
+    let mut all = Vec::new();
+    files(&data, &mut all);
+    assert_eq!(profiles(&data), 0);
+    // (the programs are links to what was built)
+    for f in all.iter().filter(|f| !f.starts_with(manifest::plugins_dir(&data).join("discord-web"))) {
+        let b = std::fs::read(f).unwrap_or_default();
+        assert!(!b.windows(TOKEN.len()).any(|w| w == TOKEN.as_bytes()), "the token is in {}", f.display());
+    }
+    gone(&data);
+}
+
+/// Nothing of it runs any more, so its folder can go.
+fn gone(data: &Path) {
+    let since = Instant::now();
+    while let Err(e) = std::fs::remove_dir_all(data) {
+        assert!(since.elapsed() < Duration::from_secs(15), "{}: {e}", data.display());
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Ten minutes in the background, where a browser slows pages down: the connection is kept alive
+/// often enough, and what comes is there at once.
+#[test]
+#[ignore = "takes ten minutes"]
+fn news_come_however_long_it_is_hidden() {
+    let (site, _seen, peers) = site();
+    let data = installed("discord-web-long");
+    let mut z = Zeux::start(&data);
+    z.login(&data);
+    site.signed_in.store(true, SeqCst);
+    let in_the_window = welcome(&peers);
+    let mut p = welcome(&peers);
+    drop(in_the_window);
+    z.wait(connected);
+    p.ws.get_mut().sock.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let (start, mut last, mut longest, mut slowest, mut n) = (Instant::now(), Instant::now(), Duration::ZERO, Duration::ZERO, 0u64);
+    while start.elapsed() < Duration::from_secs(600) {
+        match p.ws.read() {
+            Ok(Frame::Text(t)) if t.contains("\"op\":1,") => {
+                println!("{:4} s: alive, {:.1} s after the last", start.elapsed().as_secs(), last.elapsed().as_secs_f32());
+                longest = longest.max(last.elapsed());
+                last = Instant::now();
+                p.say(json!({"op": 11}));
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e) => panic!("the page is gone after {:?}: {e}", start.elapsed()),
+        }
+        n += 1;
+        let (text, sent) = (format!("number {n}"), Instant::now());
+        p.message(DM, &format!("13000000000000{n:05}"), &text);
+        z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread as u64 > n).then_some(()));
+        slowest = slowest.max(sent.elapsed());
+    }
+    println!("longest between signs of life: {longest:?}; slowest news: {slowest:?}");
+    assert!(longest < Duration::from_secs(65) && slowest < Duration::from_secs(2));
+    drop(z);
+    drop(p);
+    gone(&data);
+}

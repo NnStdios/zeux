@@ -771,9 +771,20 @@ pub fn child(s: &Started) -> Option<i32> {
     (code >= 0).then_some(code)
 }
 
+/// The browser gets nowhere but to the test's server, whatever address it wants (with no port
+/// given, nowhere at all).
+#[cfg(feature = "fake")]
+fn only_this_computer() -> [(String, String); 2] {
+    let port = std::env::var("ZEUX_WEB_FAKE").ok().and_then(|p| p.parse::<u16>().ok());
+    let rule = port.map_or("MAP * ~NOTFOUND".into(), |p| format!("MAP * 127.0.0.1:{p}"));
+    [("host-resolver-rules".into(), rule), ("ignore-certificate-errors".into(), String::new())]
+}
+
 /// Starts the browser and works until [`quit`]. On the program's main thread. `root`: the folder
 /// all profiles are in. `ready` is called once pages can be opened.
 pub fn run(s: &Started, root: &Path, switches: Vec<(String, String)>, ready: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    #[cfg(feature = "fake")]
+    let switches = switches.into_iter().chain(only_this_computer()).collect();
     let mut app = WebApp::new(Arc::new(Mutex::new(Some(Box::new(ready)))), switches);
     let settings = Settings {
         root_cache_path: path(root),

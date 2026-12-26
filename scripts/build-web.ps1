@@ -1,6 +1,7 @@
 # Builds zeux-web, the hidden browser some platforms need, and puts it with everything it runs on
 # in target\web\dist\discord-web: the folder that goes to plugins\ in Zeux's folder. CEF comes
-# from CEF_PATH, or is downloaded by the build (~170 MB). -Test runs its tests instead.
+# from CEF_PATH, or is downloaded by the build (~170 MB). -Test runs its tests instead: with a Discord made up on this computer,
+# in a build of its own (target\web-fake) that can't reach any other.
 # On Windows its program is CEF's own bootstrapc.exe, which loads zeux_web.dll: only so do the
 # browser's processes run in Chromium's sandbox.
 param([switch]$Test)
@@ -8,18 +9,20 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $crate = Join-Path $root 'crates\zeux-web'
 # (put back at the end: they'd stay in the shell this was started from)
-$before = $env:CARGO_TARGET_DIR, $env:CEF_PATH
-$env:CARGO_TARGET_DIR = Join-Path $root 'target\web'
+$before = $env:CARGO_TARGET_DIR, $env:CEF_PATH, $env:CARGO_PROFILE_RELEASE_PANIC
+$env:CARGO_TARGET_DIR = Join-Path $root $(if ($Test) { 'target\web-fake' } else { 'target\web' })
 if (-not $env:CEF_PATH) { $env:CEF_PATH = Join-Path $root 'target\cef' }
 $cef = $env:CEF_PATH
+# (tests unwind, a program doesn't: Cargo would make zeux_web.dll twice at once, in one place)
+if ($Test) { $env:CARGO_PROFILE_RELEASE_PANIC = 'unwind' }
 
 Push-Location $crate
 try {
-    if ($Test) { cargo test --release --lib } else { cargo build --release --lib }
+    if ($Test) { cargo test --release --features fake --lib --test discord } else { cargo build --release --lib }
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Pop-Location
-    $env:CARGO_TARGET_DIR, $env:CEF_PATH = $before
+    $env:CARGO_TARGET_DIR, $env:CEF_PATH, $env:CARGO_PROFILE_RELEASE_PANIC = $before
 }
 if ($Test) { exit 0 }
 

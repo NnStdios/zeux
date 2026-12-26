@@ -14,6 +14,16 @@ crate-type = ["cdylib", "rlib"]
 name = "zeux-web"
 path = "src/main.rs"
 
+# Discord made up on this computer: needs the browser that goes nowhere else (`fake`)
+[[test]]
+name = "discord"
+required-features = ["fake"]
+
+[features]
+# For the tests only, never in what's given out: every address there is leads to one server on
+# this computer, whose certificate isn't checked (`ZEUX_WEB_FAKE`: its port).
+fake = []
+
 [dependencies]
 # Chromium. Its version and the browser's go together: `=`, and raised often (Chromium's security
 # fixes). Building downloads CEF itself (~170 MB) unless CEF_PATH has it.
@@ -34,6 +44,9 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 [dev-dependencies]
 zeux-core = { path = "../zeux-core" }
 flate2 = "1"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 
 [profile.release]
 panic = "abort"

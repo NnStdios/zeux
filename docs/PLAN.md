@@ -346,6 +346,10 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **Building it**: `scripts/build-web.ps1` (Windows). It isn't in the workspace, as it needs CEF
   (a 173 MB download) and CMake. The folder it makes, `target/web/dist/discord-web` (348 MB, most of
   it `libcef.dll`), goes to `plugins/` in Zeux's folder.
+- **Testing it**: `scripts/build-web.ps1 -Test` takes the real plugin and the real browser through
+  an account's whole life, with a Discord made up on this computer (`tests/discord.rs`). It never
+  reaches the real one: the build for the tests (the feature `fake`) leads every address to the
+  test's own server, and what's given out is built without it.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.
 - **Left**: a sign-in with a real account, and how it does over days; a build on Linux (the code is
   there, `main.rs`, but was never built or run there); the filters of an ad blocker for sites
