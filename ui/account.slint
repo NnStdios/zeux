@@ -233,7 +233,8 @@ export component AccountDialog inherits Glass {
                     spacing: 8px;
                     alignment: start;
                     Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
-                    if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
+                    if AppState.picture-accounts-here > 1 && AppState.picture-accounts-here < AppState.picture-accounts: Button { text: "For this profile…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-here", ""); } }
+                if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
                     if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
                 }
             }
@@ -489,6 +490,7 @@ export component AccountDialog inherits Glass {
                 spacing: 8px;
                 alignment: start;
                 Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
+                if AppState.picture-accounts-here > 1 && AppState.picture-accounts-here < AppState.picture-accounts: Button { text: "For this profile…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-here", ""); } }
                 if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
                 if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
             }

@@ -1168,7 +1168,8 @@ fn notes_in(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
 fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
     let s = st(ui);
     // do not disturb: nothing pops up and nothing sounds (the inbox and the badges still say)
-    if notes.is_empty() || hushed(&s) {
+    let notes: Vec<_> = notes.into_iter().filter(|n| !hushed(&s, &n.account)).collect();
+    if notes.is_empty() {
         return;
     }
     let focused = ui.global::<crate::Theme>().get_focused();
@@ -1220,10 +1221,10 @@ fn with_pictures(mut pops: Vec<crate::notify::Note>, keys: Vec<String>, waits: u
     crate::notify::show(pops, keys);
 }
 
-/// Do not disturb is on, or it's the quiet hours: no notifications.
-pub fn hushed(s: &AppState) -> bool {
+/// Do not disturb is on for an account, or it's the quiet hours: no notifications.
+pub fn hushed(s: &AppState, account: &str) -> bool {
     let quiet = s.get_notify_quiet().then(|| crate::notify::quiet_hours(&s.get_notify_quiet_hours())).flatten();
-    s.get_presence_state() == "dnd" || quiet.is_some_and(|q| crate::notify::is_quiet(q, core::time::minute_of_day()))
+    crate::status::quiet(account) || quiet.is_some_and(|q| crate::notify::is_quiet(q, core::time::minute_of_day()))
 }
 
 /// A reminder's notification (src/later.rs).
@@ -1496,6 +1497,10 @@ fn with_net<R>(f: impl FnOnce(&mut Net) -> R) -> Option<R> {
     NET.with(|n| n.borrow_mut().as_mut().map(f))
 }
 
+pub fn with_profiles<R>(f: impl FnOnce(&mut crate::profiles::Profiles) -> R) -> Option<R> {
+    with_net(|n| f(&mut n.profiles))
+}
+
 fn hash(s: &str) -> usize {
     s.bytes().fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize)
 }
@@ -1764,6 +1769,8 @@ pub fn show_profiles(app: &App, ui: &AppWindow) {
     s.set_own_profiles(own as i32);
     let own_rail = with_net(|n| n.profiles.list.get(n.profiles.active).is_some_and(|p| app.x.order.has_own(&p.name))).unwrap_or(false);
     s.set_own_rail(is_real(app) && own_rail);
+    crate::status::show(ui);
+    crate::status::tell(ui);
     let hidden = if is_real(app) { with_net(|n| hidden_servers(n).into_iter().map(|x| x.1).collect()).unwrap_or_default() } else { vec![] };
     s.set_hidden_servers(crate::kept(s.get_hidden_servers(), hidden));
 }
@@ -2055,8 +2062,9 @@ pub fn rename_profile(ui: &AppWindow, i: usize) {
                 app.x.prefs.shown.insert(name.clone(), shown);
             }
             if app.p == 0 && with_net(|n| n.profiles.active) == Some(i) {
-                app.profiles[0].profile.name = name.into();
+                app.profiles[0].profile.name = name.as_str().into();
             }
+            crate::later::renamed(&old, &name);
             app.x.order.profile_named(&old, with_net(|n| n.profiles.list[i].name.clone()).as_deref());
             open_order(app);
             crate::rail::save(&app.x.order);
@@ -4278,7 +4286,9 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         }
     }
     s.set_has_matrix(with_net(|n| n.accounts.iter().any(|a| a.protocol == "matrix")).unwrap_or(false));
-    s.set_picture_accounts(with_net(|n| n.accounts.iter().filter(|a| matches!(a.protocol, "matrix" | "mumble")).count()).unwrap_or(0) as i32);
+    let pictures = |here: bool| with_net(|n| n.accounts.iter().filter(|a| matches!(a.protocol, "matrix" | "mumble") && (!here || n.profiles.here(&a.id))).count()).unwrap_or(0) as i32;
+    s.set_picture_accounts(pictures(false));
+    s.set_picture_accounts_here(pictures(true));
     show_accounts(app, ui);
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open
@@ -7687,7 +7697,7 @@ fn ring_in(ui: &AppWindow, account: String, room: String, on: bool) {
     .unwrap_or(false);
     show_ring(ui);
     let s = st(ui);
-    if !new || hushed(&s) {
+    if !new || hushed(&s, &key.0) {
         return;
     }
     RINGING.with(|t| t.start(slint::TimerMode::Repeated, RING, ring_sound));
@@ -7716,7 +7726,8 @@ fn ring_sound() {
     let ui = ui();
     let s = st(&ui);
     let talks = with_net(|n| n.voice.clone()).flatten().is_some_and(|a| own_sound(&a));
-    if s.get_notify_sound() && !hushed(&s) && !talks {
+    let quiet = with_net(|n| n.rings.last().map(|k| k.0.clone())).flatten().is_none_or(|a| hushed(&s, &a));
+    if s.get_notify_sound() && !quiet && !talks {
         let out = s.get_output_device().to_string();
         zeux_voice::play_cue(zeux_voice::Cue::Ring, (!out.is_empty()).then_some(out));
     }
@@ -8726,7 +8737,13 @@ pub fn account_action(action: &str, text: &str) {
         "picture-all" => {
             let path = pick_file(false, "");
             if !path.is_empty() {
-                picture_everywhere(&ui, path);
+                picture_everywhere(&ui, path, false);
+            }
+        }
+        "picture-here" => {
+            let path = pick_file(false, "");
+            if !path.is_empty() {
+                picture_everywhere(&ui, path, true);
             }
         }
         "on" | "off" => with_app(|app, ui| account_power(app, ui, &id, action == "on")),
@@ -8739,13 +8756,14 @@ pub fn account_action(action: &str, text: &str) {
     }
 }
 
-/// One picture for every account that takes one, after saying what each gets.
-pub fn picture_everywhere(ui: &AppWindow, path: String) {
-    let accounts = with_net(|n| n.accounts.clone()).unwrap_or_default();
+/// One picture for every account that takes one (`here`: that the open profile shows), after
+/// saying what each gets.
+pub fn picture_everywhere(ui: &AppWindow, path: String, here: bool) {
+    let accounts = with_net(|n| n.accounts.iter().filter(|a| !here || n.profiles.here(&a.id)).cloned().collect::<Vec<_>>()).unwrap_or_default();
     // (Matrix only takes it while it's connected; a Mumble identity keeps it for its servers)
     let (to, not): (Vec<_>, Vec<_>) = accounts.into_iter().filter(|a| matches!(a.protocol, "matrix" | "mumble")).partition(|a| a.protocol == "mumble" || a.status == core::Status::Connected);
     if to.is_empty() {
-        return toast(ui, "None of your accounts is connected");
+        return toast(ui, if here { "None of this profile's accounts is connected" } else { "None of your accounts is connected" });
     }
     let mut body: Vec<String> = to
         .iter()
@@ -8758,7 +8776,8 @@ pub fn picture_everywhere(ui: &AppWindow, path: String) {
     let name = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
     body.insert(0, name);
     let body = body.join("\n");
-    let a = crate::features::Ask { title: "Your picture everywhere?", body: &body, action: "Use it", confirm: true, ..Default::default() };
+    let title = if here { "Your picture on this profile's accounts?" } else { "Your picture everywhere?" };
+    let a = crate::features::Ask { title, body: &body, action: "Use it", confirm: true, ..Default::default() };
     crate::features::ask(ui, a, move |_, ui, _| {
         for a in &to {
             account_cmd(&a.id, AccountCommand::Profile(core::ProfileChange::Picture(Some(path.clone()))));
@@ -8772,7 +8791,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
     let s = st(ui);
     match k {
         // a file as the picture of every account
-        "picture-all" => picture_everywhere(ui, v.to_string()),
+        "picture-all" => picture_everywhere(ui, v.to_string(), false),
         // open a server of the rail by (part of) its name
         "server" => {
             let pos = app.x.rail.iter().position(|&(w, sv)| w != features::FOLDER && app.prof().workspaces[w].servers[sv].server.name.to_lowercase().contains(&v.to_lowercase()));

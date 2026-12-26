@@ -50,6 +50,7 @@ mod screens;
 mod setfind;
 mod signin;
 mod splash;
+mod status;
 mod sysfont;
 mod palette;
 mod people;
@@ -1699,7 +1700,8 @@ pub fn run(launch: Launch) {
 
     with_app(|app, ui| {
         // what others are told, before any account says anything
-        zeux_core::set_presence(features::presence_of(&prefs));
+        status::set_shared(features::status_of(&prefs));
+        status::start(prefs.private_receipts, prefs.send_typing);
         zeux_core::set_indexing(features::indexing_of(&prefs));
         zeux_core::set_discord_writing(prefs.discord_writing);
         // first: outside demo builds it makes the only profile
@@ -2845,6 +2847,7 @@ fn wire_callbacks(win: &AppWindow) {
     });
     s.on_new_profile(|| with_app(|_, ui| backend::new_profile(ui)));
     s.on_own_rail_set(|on| with_app(|app, ui| backend::own_order(app, ui, on)));
+    s.on_own_status_set(|on| status::own_set(&ui(), on));
     s.on_unhide_server(|i| with_app(|app, ui| backend::unhide_server(app, ui, i.max(0) as usize)));
     s.on_rename_profile(|i| with_app(|_, ui| backend::rename_profile(ui, i.max(0) as usize)));
     s.on_delete_profile(|i| with_app(|_, ui| backend::delete_profile(ui, i.max(0) as usize)));

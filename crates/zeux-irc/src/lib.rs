@@ -449,7 +449,7 @@ async fn session(w: &mut World, screen: &mut Screen, rx: &mut Commands, login: &
                             screen.ctx.send(Event::LoggedIn { account: screen.ctx.id.clone() });
                         }
                         screen.status(w, Status::Connected);
-                        gone = away(&presence.borrow_and_update());
+                        gone = away(&presence.borrow_and_update().of(&screen.ctx.id));
                         if let Some(t) = &gone {
                             w.urgent.push(proto::line(&["AWAY"], Some(t)));
                         }
@@ -463,7 +463,7 @@ async fn session(w: &mut World, screen: &mut Screen, rx: &mut Commands, login: &
                 Some(e) => break (Some(e), "cancelled".into()),
             },
             Ok(()) = presence.changed(), if w.ready => {
-                let now = away(&presence.borrow_and_update());
+                let now = away(&presence.borrow_and_update().of(&screen.ctx.id));
                 if now != gone {
                     w.urgent.push(now.as_ref().map_or("AWAY".into(), |t| proto::line(&["AWAY"], Some(t))));
                     gone = now;

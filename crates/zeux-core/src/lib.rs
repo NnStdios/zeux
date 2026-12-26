@@ -1365,8 +1365,8 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
 
 // ------------------------------------------------------------------ presence
 
-/// What others are told about you, the same for every account (Settings → Accounts →
-/// Privacy). Adapters read it when they start and follow it as it changes.
+/// What others are told about you (Settings → Accounts → Privacy). Adapters read it when they
+/// start and follow it as it changes; each goes by what is said `of` its account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Presence {
     /// "online", "idle", "dnd" (no notifications here; the network sees you online if it has
@@ -1378,11 +1378,30 @@ pub struct Presence {
     pub private_receipts: bool,
     /// Others see when you're typing.
     pub typing: bool,
+    /// The accounts with a state and a message of their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<PresenceOf>,
+}
+
+/// What others are told about you on one account.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PresenceOf {
+    pub account: String,
+    pub state: String,
+    pub status: String,
+}
+
+impl Presence {
+    /// What goes for one account.
+    pub fn of(&self, account: &str) -> Presence {
+        let (state, status) = self.own.iter().find(|p| p.account == account).map_or((&self.state, &self.status), |p| (&p.state, &p.status));
+        Presence { state: state.clone(), status: status.clone(), own: vec![], ..*self }
+    }
 }
 
 impl Default for Presence {
     fn default() -> Self {
-        Presence { state: "online".into(), status: String::new(), private_receipts: false, typing: true }
+        Presence { state: "online".into(), status: String::new(), private_receipts: false, typing: true, own: vec![] }
     }
 }
 

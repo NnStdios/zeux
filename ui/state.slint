@@ -2162,6 +2162,9 @@ export global AppState {
     // files from another program are held over the window
     in-out property <bool> files-over;
     in-out property <string> status-msg;
+    // those two are the open profile's own, not the ones the profiles share
+    in-out property <bool> own-status;
+    callback own-status-set(bool);
     in-out property <bool> private-receipts;
     // shown as away after ten minutes with nobody here (src/away.rs)
     in-out property <bool> auto-away: false;
@@ -2207,6 +2210,7 @@ export global AppState {
     callback account-action(string, string);
     // how many of your accounts take a picture (Matrix, Mumble)
     in property <int> picture-accounts;
+    in property <int> picture-accounts-here;
     // The open chat's account can't read encrypted history yet (this session isn't verified).
     in-out property <bool> chat-unverified;
     // The open chat's account doesn't load or send anything: "" | "off" (you turned it off) |

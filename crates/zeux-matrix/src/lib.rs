@@ -518,7 +518,7 @@ impl Account {
         // what others are told: synced with it from the first request, so nobody sees an
         // "online" you didn't want
         let mut pres_rx = zeux_core::watch_presence();
-        let mut pres = pres_rx.borrow_and_update().clone();
+        let mut pres = pres_rx.borrow_and_update().of(&self.ctx.id);
         tokio::spawn(push_presence(self.client.clone(), pres.clone()));
         // the search index takes what the syncs bring
         let fill = |a: &Account| index::Filling::start(&a.client, &a.me, &a.ctx.dir, a.ctx.events.clone(), &a.ctx.id, &a.index);
@@ -588,7 +588,7 @@ impl Account {
         loop {
             tokio::select! {
                 Ok(()) = pres_rx.changed() => {
-                    let p = pres_rx.borrow_and_update().clone();
+                    let p = pres_rx.borrow_and_update().of(&self.ctx.id);
                     if p != pres {
                         let restart = p.state != pres.state;
                         if p.state != pres.state || p.status != pres.status {

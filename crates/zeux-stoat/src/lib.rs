@@ -1150,7 +1150,7 @@ async fn idle(a: &mut Account, rx: &mut Commands, finished: &mut mpsc::Unbounded
 /// One connection, from opening it to its end: what you asked for that ended it, or why it did.
 async fn session(a: &mut Account, rx: &mut Commands, finished: &mut mpsc::UnboundedReceiver<Done>, new: &mut bool) -> Result<End, No> {
     let mut presence = watch_presence();
-    let now = presence.borrow_and_update().clone();
+    let now = presence.borrow_and_update().of(&a.ctx.id);
     // what Stoat was last told from elsewhere stays, unless you've said otherwise here since
     let tell = (told(&now) != a.w.saved.told && !(a.w.saved.told.is_empty() && told(&now) == told(&Presence::default()))).then(|| now.clone());
     if tell.is_some() {
@@ -1216,7 +1216,7 @@ async fn session(a: &mut Account, rx: &mut Commands, finished: &mut mpsc::Unboun
             },
             Some(d) = finished.recv() => a.finished(d),
             Ok(()) = presence.changed(), if ready => {
-                let p = presence.borrow_and_update().clone();
+                let p = presence.borrow_and_update().of(&a.ctx.id);
                 if a.w.saved.told != told(&p) {
                     a.w.saved.told = told(&p);
                     a.w.save = true;

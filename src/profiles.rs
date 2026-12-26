@@ -3,6 +3,7 @@
 //! connected whichever profile is open.
 
 use crate::places::Place;
+use crate::status::Status;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -30,6 +31,9 @@ pub struct One {
     /// The servers and rooms it doesn't show, by their id in the UI ("{account}\u{1f}{id}").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
+    /// What others are told on its accounts, if that isn't the status the profiles share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
     /// Where you were in it when another one was opened; None: at Home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Place>,
@@ -244,6 +248,7 @@ mod tests {
         assert!(p.shown_elsewhere("a", &server, &room).is_none());
         p.hide_here(&room, false);
         p.active = 0;
+        p.list[0].status = Some(Status::default());
         p.list[0].at = Some(Place { account: "a".into(), server: server.clone(), room: "!dice".into() });
         // written and read back the same
         let text = toml::to_string(&p).unwrap();

@@ -51,6 +51,6 @@ pub fn tick(ui: &AppWindow) {
     // (in a call you're here, whatever your hands do)
     let away = s.get_auto_away() && !s.get_in_voice() && idle() >= AFTER;
     if AWAY.replace(away) != away {
-        crate::features::presence_changed(ui);
+        crate::status::tell(ui);
     }
 }

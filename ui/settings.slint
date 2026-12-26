@@ -775,6 +775,12 @@ component AccountsPage inherits VerticalLayout {
             padding-right: 16px;
             padding-top: 4px;
             padding-bottom: 4px;
+            if AppState.own-profiles > 1 && AppState.active-profile < AppState.own-profiles: SettingRow {
+                title: "This profile's own status";
+                desc: AppState.own-status ? "The two below are only for the accounts in this profile. (One that is also in an earlier profile with its own status goes by that.)" : "Off: the profiles share one status. On: this one starts from it, and what is set below is then only for its accounts.";
+                Toggle { controlled: true; checked: AppState.own-status; toggled(on) => { AppState.own-status-set(on); } }
+            }
+            if AppState.own-profiles > 1 && AppState.active-profile < AppState.own-profiles: Divider { }
             SettingRow {
                 title: "Show me as";
                 desc: AppState.presence-state == "invisible" ? "Invisible: you look offline to everyone, and no status message shows. You can still do everything." : AppState.presence-state == "idle" ? "Away, on every account that has presence (Matrix)." : AppState.presence-state == "dnd" ? "Do not disturb: no notifications and no sounds for messages; the inbox and the badges still count them. Matrix has no such state, others see you online." : "Online, on every account that has presence (Matrix). Also in your picture's menu.";

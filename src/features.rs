@@ -2244,8 +2244,9 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.keep_rooms = s.get_keep_rooms();
     p.only_unread = s.get_only_unread();
     p.tell_order = s.get_tell_order();
-    p.presence = s.get_presence_state().to_string();
-    p.status_msg = s.get_status_msg().to_string();
+    let status = crate::status::shared();
+    p.presence = status.state;
+    p.status_msg = status.message;
     p.private_receipts = s.get_private_receipts();
     p.auto_away = s.get_auto_away();
     p.send_typing = s.get_send_typing();
@@ -2378,9 +2379,9 @@ pub fn store_prefs(app: &mut App, ui: &AppWindow) {
 }
 
 /// Saves the settings once things rest for a moment (sliders send many changes a second).
-/// What others are told, from the prefs.
-pub fn presence_of(p: &Prefs) -> zeux_core::Presence {
-    zeux_core::Presence { state: p.presence.clone(), status: p.status_msg.clone(), private_receipts: p.private_receipts, typing: p.send_typing }
+/// The status the profiles share, from the prefs.
+pub fn status_of(p: &Prefs) -> crate::status::Status {
+    crate::status::Status { state: p.presence.clone(), message: p.status_msg.clone() }
 }
 
 /// Whether encrypted chats are indexed, from the prefs.
@@ -2413,7 +2414,7 @@ fn index_delete(ui: &AppWindow) {
 
 /// A privacy setting changed: every account follows it, and it's saved.
 pub fn privacy_changed(ui: &AppWindow) {
-    presence_changed(ui);
+    crate::status::changed(ui);
     set_discord_writing(ui, st(ui).get_discord_writing());
     save_soon(ui);
 }
@@ -2426,17 +2427,6 @@ fn set_discord_writing(ui: &AppWindow, on: bool) {
     if !protocol.is_empty() {
         crate::set_chat_protocol(&s, protocol);
     }
-}
-
-/// The accounts are told how you are.
-pub fn presence_changed(ui: &AppWindow) {
-    let s = st(ui);
-    zeux_core::set_presence(zeux_core::Presence {
-        state: crate::away::shown(&s.get_presence_state()),
-        status: s.get_status_msg().to_string(),
-        private_receipts: s.get_private_receipts(),
-        typing: s.get_send_typing(),
-    });
 }
 
 pub fn save_soon(ui: &AppWindow) {
@@ -2498,12 +2488,12 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_keep_rooms(p.keep_rooms);
         s.set_only_unread(p.only_unread);
         s.set_tell_order(p.tell_order);
-        s.set_presence_state(p.presence.clone().into());
-        s.set_status_msg(p.status_msg.clone().into());
         s.set_private_receipts(p.private_receipts);
         s.set_auto_away(p.auto_away);
         s.set_send_typing(p.send_typing);
-        zeux_core::set_presence(presence_of(p));
+        crate::status::set_shared(status_of(p));
+        crate::status::show(ui);
+        crate::status::tell(ui);
         s.set_search_index(p.search_index);
         zeux_core::set_metered_check(crate::metered::now);
         zeux_core::set_indexing(indexing_of(p));

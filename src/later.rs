@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use zeux_core::{AccountCommand, time};
 
 use crate::backend::{self, toast};
-use crate::features;
+use crate::{features, status};
 use crate::{App, AppWindow, st};
 use slint::{ComponentHandle, Model};
 
@@ -18,7 +18,8 @@ use slint::{ComponentHandle, Model};
 enum What {
     Unmute,
     Remind,
-    /// Do not disturb ends: the status it was before is in `text`.
+    /// Do not disturb ends: the status it was before is in `text`, whose it is (a profile's, or
+    /// the shared one, src/status.rs) in `who`.
     Status,
     /// A message of yours goes out.
     Send,
@@ -129,27 +130,32 @@ pub fn take_back(ui: &AppWindow, at_ms: u64) {
 
 /// Do not disturb for `minutes`, or until tomorrow at eight; then the status it was before.
 pub fn dnd_for(ui: &AppWindow, minutes: Option<u64>) {
-    let s = st(ui);
+    let whose = status::whose();
     let minutes = minutes.unwrap_or_else(|| u64::from(24 * 60 - time::minute_of_day() + 8 * 60));
-    let now = s.get_presence_state().to_string();
-    let before = with(|l| l.iter().find(|x| x.what == What::Status).map(|x| x.text.clone())).unwrap_or(if now == "dnd" { "online".into() } else { now });
+    let now = st(ui).get_presence_state().to_string();
+    let before = with(|l| l.iter().find(|x| x.what == What::Status && x.who == whose).map(|x| x.text.clone())).unwrap_or(if now == "dnd" { "online".into() } else { now });
     let at_ms = time::now_ms() + minutes * 60_000;
     change(|l| {
-        l.retain(|x| x.what != What::Status);
-        l.push(Later { what: What::Status, at_ms, account: String::new(), room: String::new(), event: String::new(), who: String::new(), text: before });
+        l.retain(|x| x.what != What::Status || x.who != whose);
+        l.push(Later { what: What::Status, at_ms, account: String::new(), room: String::new(), event: String::new(), who: whose.clone(), text: before });
     });
-    s.set_presence_state("dnd".into());
-    features::privacy_changed(ui);
+    status::set_state(ui, &whose, "dnd");
+    features::save_soon(ui);
 }
 
 /// A status picked by hand stays.
-pub fn forget_status() {
-    change(|l| l.retain(|x| x.what != What::Status));
+pub fn forget_status(whose: &str) {
+    change(|l| l.retain(|x| x.what != What::Status || x.who != whose));
+}
+
+/// A profile has another name (its status waits under it).
+pub fn renamed(old: &str, name: &str) {
+    change(|l| l.iter_mut().filter(|x| x.what == What::Status && x.who == old).for_each(|x| x.who = name.into()));
 }
 
 /// When Do not disturb ends by itself, as the menu says it.
-pub fn dnd_until() -> Option<String> {
-    with(|l| l.iter().find(|x| x.what == What::Status).map(|x| x.at_ms)).map(|t| format!("until {}", when(t)))
+pub fn dnd_until(whose: &str) -> Option<String> {
+    with(|l| l.iter().find(|x| x.what == What::Status && x.who == whose).map(|x| x.at_ms)).map(|t| format!("until {}", when(t)))
 }
 
 /// When a message's reminder is, as the menu says it.
@@ -240,12 +246,11 @@ pub fn tick(ui: &AppWindow) {
     if due.is_empty() {
         return;
     }
-    let hush = backend::hushed(&st(ui));
     let done: Vec<Later> = due
         .into_iter()
         .filter(|x| match x.what {
             What::Unmute | What::Send => backend::connected(&x.account),
-            What::Remind => !hush,
+            What::Remind => !backend::hushed(&st(ui), &x.account),
             What::Status => true,
         })
         .collect();
@@ -254,8 +259,8 @@ pub fn tick(ui: &AppWindow) {
             What::Unmute => backend::account_cmd(&x.account, AccountCommand::Mute { rooms: vec![x.room.clone()], muted: false }),
             What::Send => backend::account_cmd(&x.account, AccountCommand::Send { room: x.room.clone(), text: x.text.clone(), reply_to: None }),
             What::Status => {
-                st(ui).set_presence_state(x.text.as_str().into());
-                features::privacy_changed(ui);
+                status::set_state(ui, &x.who, &x.text);
+                features::save_soon(ui);
             }
             What::Remind => {
                 // (so it isn't lost if nobody is there to see it)
