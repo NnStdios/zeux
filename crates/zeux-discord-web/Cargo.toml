@@ -11,6 +11,8 @@ zeux-plugin = { path = "../zeux-plugin" }
 zeux-discord = { path = "../zeux-discord" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# emoji by the names Discord's picker knows
+emojis = "0.9"
 # how Discord packs its gateway's messages
 zstd = { version = "0.13", default-features = false }
 

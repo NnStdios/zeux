@@ -352,7 +352,20 @@ it doesn't look like a browser; notifications always come; Linux too.
   and ends some seconds after the last, one browser for all platforms and accounts. In Chromium's
   sandbox on Windows too (that's why the program there is CEF's own `bootstrapc.exe`, which loads
   `zeux_web.dll`).
-- **Discord is the first** (`crates/zeux-discord-web`, the platform `discord-web`; reading only): the
+- **What you write in Zeux is written in that page** (nn, Dec 26; `zeux_discord_web::write`), as
+  somebody at its keyboard would: the text goes into the page's own message box and Enter sends it,
+  a reply, an edit, a reaction, a pin and a deletion go by the client's own shortcuts on the
+  message (R, E, +, P, Backspace) and its own dialogs, a file into its field for files (all through
+  DevTools' `Input` and `DOM`). Zeux makes no request to Discord and doesn't know the token. One
+  thing at a time, in the order you did them, only what you did just now, and only with **Write to
+  Discord** on. It's done
+  once Discord answered the page with a yes; with a no, the message stays in the chat as not sent,
+  with Discord's reason, and nothing is tried again by itself. If Discord asks for a captcha or a
+  phone number, Zeux writes nothing more on that account and says why. Typing is shown to others
+  as in the client (a character in the page's box, taken out again).
+  Marking as read opens the chat in the page, or uses the client's own "mark server as read".
+  Left out on purpose: invites, new DMs, friend requests, settings.
+- **Discord is the first** (`crates/zeux-discord-web`, the platform `discord-web`): the
   gateway's events go through the same code as Zeux's own Discord (`zeux_discord::model`). A forum
   shows its posts as messages, the title over the first message, as far as the page has asked for
   them (`threads/search`, `post-data`); a click opens the post's thread. It asks for the first
@@ -848,7 +861,7 @@ Built and tested (`cargo test`), and seen working on made-up Matrix and Mumble s
 - **Matrix**: New chat finds people and public rooms by name, a list of the account's sessions with signing out.
 - **Calls**: the call card says how long you've been in.
 - **Discord blocks Zeux at its edge (Dec 25), and Zeux leaves it there**: the QR connection's 403 was wreq's own WebSocket handshake; it opens through the gateway's (`gateway::open`) now, and the code comes. After the scan, though, the first request (`POST /users/@me/remote-auth/login`) got 403 with code 40333, as the dialog said (a failed sign-in takes its folder, safety log included, away; the rest is from the checks below). Checked without an account: every HTTP/2 request to discord.com gets Discord's Cloudflare block ("Temporary Network Error"), the app page as much as the API, whatever the User-Agent; HTTP/1.1 and the gateways still pass. The trigger is the TLS handshake of wreq-util's Chrome 149 profile: with only its signature list changed, the same request gets 200. Chromium 150 and later (the Discord client's 152 too) put ML-DSA (0x0904–0x0906) after a GREASE value at the head of that list, which the published btls 0.5.6 (BoringSSL) refuses; btls on GitHub has them. Decided with nn (Dec 25): Zeux doesn't get round the block, so Discord stays in the official app. Not done for the same reason: btls from GitHub under `[patch.crates-io]`. Left as it is: the 40333 message still says to sort it out in the official app, which can't help here.
-- **Discord through its web client, a prototype** (nn, Dec 25; §9.2, `crates/zeux-web`): done in code. Without an account it was seen working in Zeux: the platform in the add-account dialog, Discord's own sign-in page in a window, cancelling from either side, the hidden page telling that nobody is signed in, and what a page saves still there after a restart. Not yet tried, as it takes a signed-in alt: the messages, opening a chat in the page, scrolling up in it (both go by how Discord's page is built today, so they're the first to break), and the memory it takes. Dec 26: tried all the way with a made-up Discord, in the tests and in Zeux itself (sign-in, lists, unread marks, news as they come, a restart, no network, signing out, the account removed). It found that a signed-in account stayed at "Connecting" for good, as the page could open its connection before Zeux listened; that a hidden page's heartbeat came 20 s late; that a start without a network waited up to 15 minutes after it was back; and that opening a chat fetched a page of older messages nobody asked for (all fixed). The real site, signed in, is still untried.
+- **Discord through its web client, a prototype** (nn, Dec 25; §9.2, `crates/zeux-web`): done in code. Without an account it was seen working in Zeux: the platform in the add-account dialog, Discord's own sign-in page in a window, cancelling from either side, the hidden page telling that nobody is signed in, and what a page saves still there after a restart. Not yet tried, as it takes a signed-in alt: the messages, opening a chat in the page, scrolling up in it (both go by how Discord's page is built today, so they're the first to break), and the memory it takes. Dec 26: tried all the way with a made-up Discord, in the tests and in Zeux itself (sign-in, lists, unread marks, news as they come, a restart, no network, signing out, the account removed). The same evening: it writes as well (§9.2), all of it tried with the made-up Discord in the real browser; which keys and fields to use was read in the scripts of Discord's client, so on the real site it's the first thing to try with the alt. It found that a signed-in account stayed at "Connecting" for good, as the page could open its connection before Zeux listened; that a hidden page's heartbeat came 20 s late; that a start without a network waited up to 15 minutes after it was back; and that opening a chat fetched a page of older messages nobody asked for (all fixed). The real site, signed in, is still untried.
 
 ### Dec 25
 Built and tested (`cargo test`, 319 tests), and seen on made-up Matrix servers unless said otherwise. None tried on a real account.

@@ -1,29 +1,38 @@
 //! Zeux: Discord through its own web client (docs/PLAN.md §9.2), a platform plugin. The page is in
 //! the hidden browser that plugins share ([`zeux_plugin::web`]): it signs in, connects and asks for
-//! messages exactly as it does in any browser, and Zeux shows what it receives. Reading only.
+//! messages exactly as it does in any browser, and Zeux shows what it receives. What the user
+//! writes in Zeux is written in that page, with its own message box and shortcuts ([`write`]).
 //!
 //! - Signing in happens in a window of discord.com itself. Zeux doesn't see what's typed there,
 //!   nor the token: what the page sends is never read (the browser doesn't tell it).
 //! - Zeux makes no requests of its own to Discord's API. Opening a chat in Zeux takes the page to
 //!   that chat, as a click in its list would, and the page loads it.
+//! - Nothing is written unless the user did it just now, and turned it on (Settings → Accounts →
+//!   Write to Discord).
 //! - While a chat is in front of you in Zeux, the page is a page in front of you: Discord's client
 //!   marks the chat read by itself. Otherwise it's a tab in the background.
 //! - Pictures come from Discord's CDN through the browser too, without the account
 //!   ([`zeux_plugin::web::Files`]), and from nowhere else ([`zeux_discord::cdn::allowed`]).
 
-use std::collections::{HashMap, HashSet};
+mod write;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
-use tokio::sync::{Semaphore, mpsc};
+use serde_json::{Value, json};
+use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 use zeux_discord::cdn;
 use zeux_discord::gateway::{Inflater, required_action};
 use zeux_discord::model::{self, State};
 use zeux_discord::store::{self, SavedUser};
+use zeux_discord::write as may;
 use zeux_plugin::web::{Files, Open, Page, Profile, Seen, host_of};
-use zeux_plugin::{AccountCommand, AccountInfo, AfterSave, BoxFuture, Capabilities, Commands, Connector, Ctx, Event, LoginStep, Start, Status};
+use zeux_plugin::{AccountCommand, AccountInfo, AfterSave, BoxFuture, Capabilities, Commands, Connector, Ctx, Event, LoginStep, Start, Status, Uploads};
+
+use write::{Answered, Failed, Job, What};
 
 pub const PROTOCOL: &str = "discord-web";
 const HOST: &str = "discord.com";
@@ -33,6 +42,10 @@ const SIGN_IN: &str = "https://discord.com/login";
 const PAGE: usize = 50;
 /// A link card's picture, at most this wide or tall.
 const CARD_SIDE: u32 = 560;
+/// Others are told that we type at most this often, as the client does it.
+const TYPING_EVERY: Duration = Duration::from_millis(9_500);
+/// Chats that are marked read by visiting each; more of them are a server's, or for the app.
+const VISITS: usize = 10;
 const SIGNED_OUT: &str = "Discord signed this account out. Remove it here and add it again.";
 
 pub struct DiscordWeb;
@@ -43,7 +56,21 @@ impl Connector for DiscordWeb {
     }
     fn capabilities(&self) -> Capabilities {
         // (what Zeux goes by is in plugin.toml)
-        Capabilities { name: "Discord (web)".into(), read_only: true, markdown: true, spoilers: true, threads: true, ..Default::default() }
+        Capabilities {
+            name: "Discord (web)".into(),
+            reactions: true,
+            replies: true,
+            edits: true,
+            redactions: true,
+            resend: true,
+            pins: true,
+            pinning: true,
+            threads: true,
+            uploads: Uploads::Any,
+            markdown: true,
+            spoilers: true,
+            ..Default::default()
+        }
     }
     fn run(&self, ctx: Ctx, start: Start, rx: Commands) -> BoxFuture {
         Box::pin(run(ctx, start, rx))
@@ -109,8 +136,7 @@ async fn run(ctx: Ctx, start: Start, mut rx: Commands) {
             user.unwrap_or_default()
         }
     };
-    let gone = Account { ctx: ctx.clone(), me, files: None, st: None, open: None, thread_key: None, front: false, flush_at: None, typing: HashMap::new(), asked: HashSet::new(), fetches: Arc::new(Semaphore::new(4)), stopped: false }.work(&mut rx).await;
-    if gone {
+    if Account::new(ctx.clone(), me).work(&mut rx).await {
         forget(&ctx).await;
     }
 }
@@ -143,7 +169,7 @@ fn info(ctx: &Ctx, user: Option<&SavedUser>, status: Status) -> AccountInfo {
         avatar: user.filter(|u| !u.id.is_empty()).map(|u| model::avatar_url(&u.id, u.avatar.as_deref(), u.discriminator.as_deref())).unwrap_or_default(),
         server: "discord.com".into(),
         status,
-        note: "through Discord's web client, reading only".into(),
+        note: "through Discord's web client".into(),
         off: false,
     }
 }
@@ -332,8 +358,16 @@ fn messages_of(url: &str) -> Option<(String, bool)> {
     let mut parts = path.split('/').skip(1);
     let (Some("channels"), Some(channel), Some("messages"), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return None };
     let has = |k: &str| query.split('&').any(|p| p.split('=').next() == Some(k));
-    // (around a message, or after one: not a piece that fits what's there)
-    (!has("around") && !has("after")).then(|| (channel.to_string(), has("before")))
+    // (around a message, or after one: not a piece that fits what's there; without a number, it's
+    // the page sending one)
+    (has("limit") && !has("around") && !has("after")).then(|| (channel.to_string(), has("before")))
+}
+
+/// The page told Discord that a chat is read: the chat, and up to which message.
+fn acked(path: &str) -> Option<(&str, &str)> {
+    let mut parts = path.split('/').skip(1);
+    let (Some("channels"), Some(channel), Some("messages"), Some(message), Some("ack"), None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { return None };
+    Some((channel, message))
 }
 
 /// A forum's posts that were asked for: the forum.
@@ -365,6 +399,36 @@ struct Account {
     fetches: Arc<Semaphore>,
     /// It's offline until the user does something about it (signed out, or it can't be read).
     stopped: bool,
+    /// The page is there, signed in and connected.
+    ready: bool,
+    /// What the user did that's still to be done in the page, in order.
+    jobs: VecDeque<Job>,
+    /// What's being done there just now, and where Discord's answers go meanwhile.
+    doing: Option<(Job, mpsc::UnboundedSender<Answered>)>,
+    /// Something is waiting for what's being done.
+    hurry: Arc<Notify>,
+    /// What couldn't be sent, by the id of its copy in the chat.
+    unsent: HashMap<String, Job>,
+    /// Older messages of the open chat are wanted, once the page is free.
+    older: bool,
+    /// The chat others were told we type in, and when.
+    typed: Option<(String, Instant)>,
+    /// The pinned messages of chats, once asked for. false: the page has started anew since.
+    pins: HashMap<String, (Vec<Value>, bool)>,
+    /// Discord wants something of the user first: nothing more is written until Zeux starts again.
+    no_more: Option<String>,
+}
+
+type Doing = Pin<Box<dyn Future<Output = Result<Value, Failed>> + Send>>;
+
+/// Shows Zeux's own copy of what's being sent.
+fn copy(st: &mut State, job: &Job) {
+    let (nonce, text, file, reply) = match &job.what {
+        What::Send { nonce, reply, .. } => (nonce, job.shown.as_str(), "", reply),
+        What::File { nonce, reply, .. } => (nonce, "", job.shown.as_str(), reply),
+        _ => return,
+    };
+    st.pending(&job.room, nonce, text, file, reply.as_deref());
 }
 
 fn far() -> Instant {
@@ -372,6 +436,32 @@ fn far() -> Instant {
 }
 
 impl Account {
+    fn new(ctx: Ctx, me: SavedUser) -> Account {
+        Account {
+            ctx,
+            me,
+            files: None,
+            st: None,
+            open: None,
+            thread_key: None,
+            front: false,
+            flush_at: None,
+            typing: HashMap::new(),
+            asked: HashSet::new(),
+            fetches: Arc::new(Semaphore::new(4)),
+            stopped: false,
+            ready: false,
+            jobs: VecDeque::new(),
+            doing: None,
+            hurry: Arc::default(),
+            unsent: HashMap::new(),
+            older: false,
+            typed: None,
+            pins: HashMap::new(),
+            no_more: None,
+        }
+    }
+
     /// Until the account is removed (true) or Zeux closes.
     async fn work(mut self, rx: &mut Commands) -> bool {
         self.status(Status::Connecting);
@@ -382,7 +472,11 @@ impl Account {
             let started = Instant::now();
             let mut gateway = Gateway::default();
             let mut begun = false;
+            let mut doing: Option<Doing> = None;
             let ended = loop {
+                if doing.is_none() {
+                    doing = self.begin(&page);
+                }
                 let flush_at = self.flush_at.unwrap_or_else(far);
                 let typing_at = self.typing.values().min().copied().unwrap_or_else(far);
                 tokio::select! {
@@ -399,6 +493,7 @@ impl Account {
                             begun = true;
                             self.saw(&page, &mut gateway, s).await;
                             if self.stopped {
+                                self.drop_jobs();
                                 // no page that waits for nothing, and asks for new QR codes meanwhile
                                 drop(page);
                                 return Self::idle(rx).await;
@@ -415,6 +510,10 @@ impl Account {
                         }
                         Some(c) => self.command(Some(&page), c).await,
                     },
+                    r = async { doing.as_mut().unwrap().await }, if doing.is_some() => {
+                        doing = None;
+                        self.finished(&page, r).await;
+                    }
                     _ = sleep_until(flush_at) => self.flush(),
                     _ = sleep_until(typing_at) => {
                         let now = Instant::now();
@@ -423,6 +522,8 @@ impl Account {
                     }
                 }
             };
+            self.ready = false;
+            self.drop_jobs();
             // the page is opened again
             crashes = if started.elapsed() > Duration::from_secs(300) { 1 } else { crashes + 1 };
             eprintln!("{}: the page ended: {ended:?}", self.ctx.id);
@@ -468,6 +569,17 @@ impl Account {
     }
 
     async fn saw(&mut self, page: &Page, gateway: &mut Gateway, s: Seen) {
+        if let Seen::Answer { id, url, status } = &s {
+            if let Some(path) = write::api_path(url) {
+                if let Some((_, to)) = &self.doing {
+                    let _ = to.send(Answered { id: id.clone(), path: path.into(), status: *status });
+                }
+                // the page marked a chat read
+                if let Some((channel, message)) = acked(path).filter(|_| *status < 300) {
+                    self.event(page, "MESSAGE_ACK", json!({"channel_id": channel, "message_id": message, "mention_count": 0})).await;
+                }
+            }
+        }
         match &s {
             // the page asks for a sign-in: it was ended from another device, or by Discord
             Seen::Address(url) if host_of(url) == Some("discord.com") && url.split(['?', '#']).next().is_some_and(|u| u.ends_with("/login")) => {
@@ -513,6 +625,13 @@ impl Account {
             return;
         }
         st.add_page(channel, &raw, older, PAGE);
+        // (the ones that weren't sent, where the page was opened again since)
+        let mut lost: Vec<&Job> = self.unsent.values().filter(|j| j.room == channel && j.nonce().is_some_and(|n| st.msg(channel, n).is_none())).collect();
+        lost.sort_by(|a, b| a.nonce().cmp(&b.nonce()));
+        for job in lost {
+            copy(st, job);
+            st.failed(channel, job.nonce().unwrap_or_default());
+        }
         if self.open.as_deref() == Some(channel) {
             self.send_timeline(channel);
         }
@@ -526,7 +645,7 @@ impl Account {
         }
     }
 
-    async fn event(&mut self, page: &Page, t: &str, d: Value) {
+    async fn event(&mut self, page: &Page, t: &str, mut d: Value) {
         if let Some(action) = required_action(t, &d) {
             return self.stop(format!("Discord wants something done on this account first ({action}). Do it in the official Discord app, then restart Zeux."));
         }
@@ -541,15 +660,16 @@ impl Account {
                 self.set_me(&st.me);
                 let order = st.order.clone();
                 self.st = Some(st);
+                self.ready = true;
+                self.pins.values_mut().for_each(|p| p.1 = false);
                 self.status(Status::Connected);
                 self.flush();
                 if !order.is_empty() {
                     self.ctx.send(Event::ServerOrder { account: self.ctx.id.clone(), items: order });
                 }
-                if let Some(room) = self.open.clone() {
+                if self.open.is_some() {
                     // (it may be another page than the one the chat was opened in)
-                    page.front(self.front);
-                    self.go(page, &room).await;
+                    self.settle(page).await;
                     self.lay_out_posts();
                 }
             }
@@ -563,6 +683,10 @@ impl Account {
                 }
             }
             _ => {
+                if t == "MESSAGE_CREATE" {
+                    self.is_ours(&mut d);
+                }
+                self.note_pins(t, &d);
                 let Some(st) = self.st.as_mut() else { return };
                 let c = st.apply(t, &d);
                 let me = c.me.then(|| st.me.clone());
@@ -686,8 +810,7 @@ impl Account {
     /// Takes the page to a chat, as a click in its list does.
     async fn go(&self, page: &Page, room: &str) {
         let Some(path) = self.st.as_ref().and_then(|st| path_of(st, room)) else { return };
-        let script = format!("if (location.pathname !== '{path}') {{ history.pushState({{}}, '', '{path}'); dispatchEvent(new PopStateEvent('popstate', {{ state: {{}} }})) }}");
-        if let Err(e) = page.run(&script).await {
+        if let Err(e) = page.run(&write::go(&path)).await {
             eprintln!("{}: the page couldn't go to a chat: {e}", self.ctx.id);
         }
     }
@@ -707,8 +830,21 @@ impl Account {
         }
         self.send_timeline(&room);
         if let Some(page) = page {
-            page.front(read);
-            self.go(page, &room).await;
+            self.settle(page).await;
+        }
+    }
+
+    /// The page shows the chat on screen, as far in front of the user as that one is. Not while
+    /// something is done in it: then right after that.
+    async fn settle(&mut self, page: &Page) {
+        if self.doing.is_some() || !self.jobs.is_empty() {
+            return self.hurry.notify_one();
+        }
+        page.front(self.front);
+        let Some(room) = self.open.clone() else { return };
+        self.go(page, &room).await;
+        if std::mem::take(&mut self.older) {
+            self.load_older(page, &room).await;
         }
     }
 
@@ -719,7 +855,7 @@ impl Account {
             AccountCommand::Close => {
                 self.front = false;
                 if let Some(page) = page {
-                    page.front(false);
+                    self.settle(page).await;
                 }
             }
             AccountCommand::News { room, most } => {
@@ -729,8 +865,9 @@ impl Account {
                 }
             }
             AccountCommand::LoadOlder { room } => {
+                self.older = self.open.as_deref() == Some(Self::channel_of(&room).as_str());
                 if let Some(page) = page {
-                    self.older(page, &Self::channel_of(&room)).await;
+                    self.settle(page).await;
                 }
             }
             AccountCommand::Avatar { url } => {
@@ -753,6 +890,7 @@ impl Account {
                 Some(a) => self.save(a.url, path, then),
                 None => self.ctx.notice("Open the channel again to save that"),
             },
+            AccountCommand::SaveAvatar { url, path, then } => self.save(url.replace("?size=80", "?size=4096").replace("?size=96", "?size=4096"), path, then),
             AccountCommand::StreamUrl { room, event, .. } => {
                 let url = self.attachment(&room, &event).map(|a| a.url).unwrap_or_default();
                 self.ctx.send(Event::StreamUrl { account: self.ctx.id.clone(), event, url, header: String::new() });
@@ -773,22 +911,326 @@ impl Account {
                 let messages = self.st.as_ref().map(|s| s.threads_of(&room).into_iter().map(|c| s.thread_row(c)).collect()).unwrap_or_default();
                 self.ctx.send(Event::Threads { account: self.ctx.id.clone(), room: self.key_of(&room), messages, loading: false });
             }
-            AccountCommand::Send { .. } | AccountCommand::SendFile { .. } | AccountCommand::React { .. } | AccountCommand::Edit { .. } | AccountCommand::Redact { .. } | AccountCommand::Forward { .. } | AccountCommand::Pin { .. } => {
-                self.ctx.notice("Zeux only reads this Discord account for now. Write in the Discord app.");
-            }
+            AccountCommand::Send { room, text, reply_to } => self.send(&Self::channel_of(&room), &text, reply_to.as_deref()),
+            AccountCommand::SendFile { room, path, reply_to } => self.send_file(&Self::channel_of(&room), path, reply_to.as_deref()),
+            AccountCommand::Resend { room, event } => self.resend(&Self::channel_of(&room), &event),
+            AccountCommand::Edit { room, event, text } => self.change(&room, &event, |st, room| may::edit(st, room, &event, &text).map(|content| What::Edit { event: event.clone(), content })),
+            AccountCommand::Redact { room, event } => self.delete(&room, &event),
+            AccountCommand::React { room, event, key } => self.change(&room, &event, |st, room| may::react(st, room, &event, &key).map(|reaction| What::React { event: event.clone(), reaction })),
+            AccountCommand::Pin { room, event, pin } => self.change(&room, &event, |st, room| may::pin(st, room, &event, pin).map(|_| What::Pin { event: event.clone() })),
+            AccountCommand::Pins { room } => self.show_pins(&Self::channel_of(&room)),
+            AccountCommand::Typing { room, typing } => self.type_in(Self::channel_of(&room), typing),
+            AccountCommand::MarkRead { rooms } => self.mark_read(rooms),
             _ => {}
         }
     }
 
     /// Scrolls the page's chat up, which makes it load what's before.
-    async fn older(&self, page: &Page, room: &str) {
-        if self.open.as_deref() != Some(room) || self.st.as_ref().and_then(|s| s.timelines.get(room)).is_none_or(|t| t.at_start) {
+    async fn load_older(&self, page: &Page, room: &str) {
+        if self.st.as_ref().and_then(|s| s.timelines.get(room)).is_none_or(|t| t.at_start) {
             return;
         }
         let script = "(() => { let e = document.querySelector('[data-list-id=\"chat-messages\"]'); while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement; if (!e) return false; e.scrollTop = e.scrollTop === 0 ? 1 : 0; return true })()";
         match page.run(script).await {
             Ok(Value::Bool(true)) => {}
             r => eprintln!("{}: the page's chat couldn't be scrolled: {r:?}", self.ctx.id),
+        }
+    }
+
+    // ---- writing ----
+
+    /// What `check` says to it, if it can be done now. Else the user is told why not.
+    fn may<T>(&self, check: impl FnOnce(&State) -> Result<T, String>) -> Option<T> {
+        let st = match &self.no_more {
+            Some(why) => Err(format!("{why}. Do that in the official Discord app, then start Zeux again: until then it writes nothing on this account.")),
+            None => may::on(self.st.as_ref().filter(|_| self.ready)),
+        };
+        match st.and_then(check) {
+            Ok(t) => Some(t),
+            Err(why) => {
+                if !why.is_empty() {
+                    self.ctx.notice(why);
+                }
+                None
+            }
+        }
+    }
+
+    fn add(&mut self, job: Job) {
+        self.jobs.push_back(job);
+        self.hurry.notify_one();
+    }
+
+    fn send(&mut self, room: &str, text: &str, reply_to: Option<&str>) {
+        let Some((mut reply, parts)) = self.may(|st| may::text(st, room, text, reply_to)) else { return };
+        for text in parts {
+            let Some(st) = &self.st else { return };
+            let Some(path) = path_of(st, room) else { return };
+            let what = What::Send { nonce: may::nonce(), content: st.encode(room, &text, ""), reply: reply.take() };
+            self.on_its_way(Job { shown: text, ..Job::new(room, path, what) });
+        }
+    }
+
+    fn send_file(&mut self, room: &str, file: String, reply_to: Option<&str>) {
+        let Some((reply, name)) = self.may(|st| may::file(st, room, &file, reply_to)) else { return };
+        let Some(path) = self.st.as_ref().and_then(|st| path_of(st, room)) else { return };
+        self.on_its_way(Job { shown: name, ..Job::new(room, path, What::File { nonce: may::nonce(), path: file, reply }) });
+    }
+
+    /// Shows our copy, and sends it. Too soon for the channel's slow mode, Discord would refuse it:
+    /// then it stays there, not sent.
+    fn on_its_way(&mut self, job: Job) {
+        let Some(st) = self.st.as_mut() else { return };
+        let left = st.slow_left(&job.room, model::now_ms());
+        copy(st, &job);
+        self.typed = None;
+        match left {
+            Some(left) => {
+                self.ctx.notice(format!("Slow mode: you can write here again in {}", may::span(left)));
+                self.not_sent(job);
+            }
+            None => {
+                self.show(&job.room);
+                self.add(job);
+            }
+        }
+    }
+
+    /// Its copy stays in the chat, marked: it can be sent again, or deleted.
+    fn not_sent(&mut self, job: Job) {
+        let Some(nonce) = job.nonce().map(str::to_string) else { return };
+        if self.st.as_mut().is_some_and(|st| st.failed(&job.room, &nonce)) {
+            self.show(&job.room);
+        }
+        self.unsent.insert(nonce, job);
+    }
+
+    fn resend(&mut self, room: &str, nonce: &str) {
+        let left = |st: &State| match st.slow_left(room, model::now_ms()) {
+            Some(left) => Err(format!("Slow mode: you can write here again in {}", may::span(left))),
+            None => Ok(()),
+        };
+        if self.may(left).is_none() {
+            return;
+        }
+        let Some(job) = self.unsent.remove(nonce) else { return };
+        if self.st.as_mut().is_some_and(|st| st.again(room, nonce)) {
+            self.show(room);
+            self.add(job);
+        }
+    }
+
+    /// Something is done to a message, where it is.
+    fn change(&mut self, room: &str, event: &str, check: impl FnOnce(&State, &str) -> Result<What, String>) {
+        let job = self.may(|st| {
+            let room = st.home_of(&Self::channel_of(room), event);
+            let what = check(st, &room)?;
+            Ok(Job::new(room.clone(), path_of(st, &room).ok_or("")?, what))
+        });
+        if let Some(job) = job {
+            self.add(job);
+        }
+    }
+
+    fn delete(&mut self, room: &str, event: &str) {
+        // our copy of a message that never went: only here
+        let channel = Self::channel_of(room);
+        if let Some(st) = self.st.as_mut().filter(|st| st.msg(&channel, event).is_some_and(|m| m.info.failed)) {
+            st.forget_sending(&channel, event);
+            self.unsent.remove(event);
+            return self.show(&channel);
+        }
+        self.change(room, event, |st, room| may::delete(st, room, event).map(|_| What::Delete { event: event.into() }));
+    }
+
+    /// Others are told that we type.
+    fn type_in(&mut self, room: String, typing: bool) {
+        // (Discord has no "stopped typing": it ends by itself, or with the message)
+        let on = typing && self.ready && self.front && self.no_more.is_none() && zeux_plugin::discord_writing() && zeux_plugin::presence().typing;
+        let free = self.doing.is_none() && self.jobs.is_empty() && self.open.as_deref() == Some(room.as_str());
+        if !on || !free || self.typed.as_ref().is_some_and(|(r, at)| *r == room && at.elapsed() < TYPING_EVERY) {
+            return;
+        }
+        let Some(path) = self.st.as_ref().filter(|st| may::typing(st, &room)).and_then(|st| path_of(st, &room)) else { return };
+        self.typed = Some((room.clone(), Instant::now()));
+        self.add(Job::new(room, path, What::Typing));
+    }
+
+    /// "Mark as read": a server whole, with the client's shortcut for it, or a few chats by going
+    /// there.
+    fn mark_read(&mut self, rooms: Vec<String>) {
+        let Some(st) = self.st.as_ref().filter(|_| self.ready) else { return };
+        let mut rooms: Vec<String> = rooms.iter().map(|r| Self::channel_of(r)).filter(|r| st.is_unread(r)).collect();
+        rooms.sort();
+        rooms.dedup();
+        let mut jobs = Vec::new();
+        for g in &st.guilds {
+            let new = st.unread_of(g);
+            let Some(path) = new.first().and_then(|r| path_of(st, r)) else { continue };
+            if new.len() > 1 && new.iter().all(|r| rooms.contains(r)) {
+                let (all, others) = rooms.into_iter().partition(|r| st.guild_of(r).is_some_and(|x| x.id == g.id));
+                rooms = others;
+                jobs.push(Job::new(new[0].clone(), path, What::ReadServer { rooms: all }));
+            }
+        }
+        let left = rooms.len().saturating_sub(VISITS);
+        jobs.extend(rooms.into_iter().take(VISITS).filter_map(|room| path_of(st, &room).map(|path| Job::new(room, path, What::Read))));
+        if left > 0 {
+            self.ctx.notice(format!("Zeux marks {VISITS} chats at a time as read here; {left} are left."));
+        }
+        jobs.into_iter().for_each(|j| self.add(j));
+    }
+
+    /// The pinned messages of a chat: the page asks Discord for them once, then they change with
+    /// what happens there.
+    fn show_pins(&mut self, room: &str) {
+        let Some(st) = self.st.as_ref().filter(|_| self.ready) else { return };
+        let Some(path) = path_of(st, room) else { return };
+        if st.perms(room) & model::READ_MESSAGE_HISTORY == 0 {
+            self.pins.insert(room.into(), (vec![], true));
+        }
+        match self.pins.get(room) {
+            Some((_, true)) => self.send_pins(room),
+            _ => self.add(Job::new(room, path, What::Pins)),
+        }
+    }
+
+    fn send_pins(&mut self, room: &str) {
+        let (Some(st), Some((pins, _))) = (self.st.as_mut(), self.pins.get(room)) else { return };
+        let messages = pins.iter().map(|m| st.message(m).info).collect();
+        self.ctx.send(Event::Pins { account: self.ctx.id.clone(), room: self.key_of(room), messages, loading: false });
+    }
+
+    /// What an event does to the pinned messages that are kept.
+    fn note_pins(&mut self, t: &str, d: &Value) {
+        let id = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("");
+        let Some((pins, _)) = self.pins.get_mut(id("channel_id")) else { return };
+        let here = pins.iter().position(|m| m.get("id").and_then(Value::as_str) == Some(id("id")));
+        match (t, d.get("pinned").and_then(Value::as_bool), here) {
+            ("MESSAGE_DELETE", _, Some(i)) | ("MESSAGE_UPDATE", Some(false), Some(i)) => drop(pins.remove(i)),
+            ("MESSAGE_UPDATE", Some(true), Some(i)) => pins[i] = d.clone(),
+            ("MESSAGE_UPDATE", Some(true), None) if d.get("author").is_some() => pins.insert(0, d.clone()),
+            _ => {}
+        }
+    }
+
+    /// A chat's messages changed here.
+    fn show(&self, room: &str) {
+        if self.open.as_deref() == Some(room) {
+            self.send_timeline(room);
+        }
+    }
+
+    /// The next thing the user did is begun in the page.
+    fn begin(&mut self, page: &Page) -> Option<Doing> {
+        if !self.ready {
+            return None;
+        }
+        let job = self.jobs.pop_front()?;
+        let (to, answers) = mpsc::unbounded_channel();
+        self.hurry = Arc::default();
+        self.doing = Some((job.clone(), to));
+        Some(Box::pin(write::run(job, page.hand(), answers, self.hurry.clone())))
+    }
+
+    async fn finished(&mut self, page: &Page, r: Result<Value, Failed>) {
+        let Some((job, _)) = self.doing.take() else { return };
+        match r {
+            Ok(v) => self.done(page, job, v).await,
+            Err(Failed::No(why)) => self.not_done(job, &why),
+            Err(Failed::Stop(why)) => {
+                eprintln!("{}: nothing more is written: {why}", self.ctx.id);
+                self.no_more = Some(why.clone());
+                self.not_done(job, &format!("{why}. Do that in the official Discord app"));
+                std::mem::take(&mut self.jobs).into_iter().for_each(|j| self.not_sent(j));
+            }
+        }
+        self.settle(page).await;
+    }
+
+    /// Discord did it, and said so (`v`).
+    async fn done(&mut self, page: &Page, job: Job, mut v: Value) {
+        match job.what {
+            What::Send { nonce, .. } | What::File { nonce, .. } => {
+                if v.get("id").is_some() {
+                    // Discord's copy, in case its event is late; the page called it something else
+                    v["nonce"] = nonce.into();
+                    self.event(page, "MESSAGE_CREATE", v).await;
+                } else if self.st.as_mut().is_some_and(|st| st.forget_sending(&job.room, &nonce)) {
+                    self.show(&job.room);
+                }
+            }
+            What::Pins => {
+                // (one of these, as Discord changes from the one to the other)
+                let list = match v {
+                    Value::Array(l) => l,
+                    mut v => v.get_mut("items").and_then(Value::as_array_mut).map(std::mem::take).unwrap_or_default().iter_mut().filter_map(|i| i.get_mut("message").map(Value::take)).collect(),
+                };
+                self.pins.insert(job.room.clone(), (list, true));
+                self.send_pins(&job.room);
+            }
+            What::ReadServer { rooms } => {
+                for room in rooms {
+                    let last = self.st.as_ref().map_or(0, |st| st.last_of(&room));
+                    self.event(page, "MESSAGE_ACK", json!({"channel_id": room, "message_id": last.to_string(), "mention_count": 0})).await;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// It isn't done, and isn't tried again.
+    fn not_done(&mut self, job: Job, why: &str) {
+        eprintln!("{}: {} didn't work: {why}", self.ctx.id, job.what.name());
+        let what = match &job.what {
+            What::Send { .. } | What::File { .. } => None,
+            What::Edit { .. } => Some("change the message"),
+            What::Delete { .. } => Some("delete the message"),
+            What::React { .. } => Some("react"),
+            What::Pin { .. } => Some("pin or unpin it"),
+            What::Pins => {
+                // (the page has them already, and doesn't ask again)
+                if let Some(p) = self.pins.get_mut(&job.room) {
+                    p.1 = true;
+                } else {
+                    self.ctx.notice(format!("Couldn't load the pinned messages: {why}."));
+                }
+                self.pins.entry(job.room.clone()).or_default();
+                return self.send_pins(&job.room);
+            }
+            What::Read | What::ReadServer { .. } | What::Typing => return,
+        };
+        match what {
+            Some(what) => self.ctx.notice(format!("Couldn't {what} on Discord: {why}.")),
+            None => {
+                self.ctx.notice(format!("Not sent to Discord: {why}."));
+                self.not_sent(job);
+            }
+        }
+    }
+
+    /// The page is gone: what was begun there may be done or not, the rest isn't.
+    fn drop_jobs(&mut self) {
+        if let Some((job, _)) = self.doing.take() {
+            self.not_done(job, "Discord's page closed while it was at it. Look in the chat before you do it again");
+        }
+        for job in std::mem::take(&mut self.jobs) {
+            self.not_done(job, "Discord's page closed before it");
+        }
+    }
+
+    /// Our own message comes as an event, maybe before the answer to sending it: it's the one that's
+    /// on its way.
+    fn is_ours(&self, d: &mut Value) {
+        let Some((job, _)) = &self.doing else { return };
+        let is = |at: &str, v: &str| d.pointer(at).and_then(Value::as_str).is_some_and(|x| x.trim() == v.trim());
+        let same = match &job.what {
+            What::Send { content, .. } => is("/content", content),
+            What::File { .. } => d.get("attachments").and_then(Value::as_array).is_some_and(|a| !a.is_empty()),
+            _ => false,
+        };
+        if same && is("/channel_id", &job.room) && is("/author/id", &self.me.id) {
+            d["nonce"] = job.nonce().unwrap_or_default().into();
         }
     }
 
@@ -842,7 +1284,6 @@ impl Account {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::io::Write;
 
     #[test]
@@ -863,9 +1304,8 @@ mod tests {
         let m = zeux_plugin::manifest::Manifest::parse(include_str!("../plugin.toml"), dir).unwrap();
         assert_eq!((m.protocol.as_str(), m.needs), (PROTOCOL, vec!["web".to_string()]));
         assert!(m.login.len() == 1 && m.login[0].fields.is_empty());
-        // reading only: nothing Zeux would offer a button for
-        let c = &m.capabilities;
-        assert!(c.read_only && !c.reactions && !c.edits && !c.replies);
+        // it says what the plugin says
+        assert_eq!(serde_json::to_value(&m.capabilities).unwrap(), serde_json::to_value(DiscordWeb.capabilities()).unwrap());
     }
 
     #[test]
@@ -905,6 +1345,7 @@ mod tests {
         assert_eq!(m("channels/12/messages?limit=50"), Some(("12".into(), false)));
         assert_eq!(m("channels/12/messages?before=99&limit=50"), Some(("12".into(), true)));
         assert_eq!(m("channels/12/messages?limit=50&around=99"), None);
+        assert_eq!(m("channels/12/messages"), None);
         assert_eq!(m("channels/12/messages?after=99&limit=50"), None);
         assert_eq!(m("channels/12/messages/pins?limit=50"), None);
         assert_eq!(m("channels/12/pins"), None);

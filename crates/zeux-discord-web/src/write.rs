@@ -1,0 +1,717 @@
+//! Writing through Discord's own web client: what the user does in Zeux is done once in the hidden
+//! page, in its own message box and with its own shortcuts and dialogs, as somebody at its keyboard
+//! would do it ([`Hand`]). What may be written is checked before ([`zeux_discord::write`]).
+//!
+//! - One thing at a time, in the order the user did them. Nothing happens by itself, and what
+//!   failed isn't tried again: the user is told, and decides.
+//! - Something is done once Discord answered the page's own request with a yes. Zeux makes none.
+//! - Where Discord wants the user themself (a captcha, a phone number), it's left alone and said
+//!   ([`Failed::Stop`]): Zeux never solves or goes around those.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
+use tokio::time::{Instant, sleep, timeout_at};
+use zeux_discord::rest::wants_the_user;
+use zeux_discord::write::Reaction;
+use zeux_plugin::web::Hand;
+
+/// How long Discord may take to answer what the page sent.
+const ANSWERS: Duration = Duration::from_secs(20);
+/// The same with a file, which is uploaded first.
+const UPLOADS: Duration = Duration::from_secs(600);
+/// The page's list of a channel's emoji may take a moment to be there.
+const PICKER: Duration = Duration::from_secs(6);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    /// `nonce`: Zeux's copy of it in the chat.
+    Send { nonce: String, content: String, reply: Option<String> },
+    File { nonce: String, path: String, reply: Option<String> },
+    Edit { event: String, content: String },
+    Delete { event: String },
+    React { event: String, reaction: Reaction },
+    /// Pins a message, or unpins it.
+    Pin { event: String },
+    /// Which messages are pinned.
+    Pins,
+    /// The chat is read up to its end.
+    Read,
+    /// So is everything in its server, these rooms among it.
+    ReadServer { rooms: Vec<String> },
+    /// The user is typing (the page says so itself once something is in its box).
+    Typing,
+}
+
+/// Something the user did, still to be done in the page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Job {
+    pub room: String,
+    /// Where the room is on Discord's site.
+    pub path: String,
+    pub what: What,
+    /// How Zeux's copy of it reads: the text as it was written, or the file's name.
+    pub shown: String,
+}
+
+impl What {
+    /// For the log: what it is, never what's in it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            What::Send { .. } => "sending",
+            What::File { .. } => "sending a file",
+            What::Edit { .. } => "an edit",
+            What::Delete { .. } => "a deletion",
+            What::React { .. } => "a reaction",
+            What::Pin { .. } => "a pin",
+            What::Pins => "the list of pins",
+            What::Read | What::ReadServer { .. } => "marking as read",
+            What::Typing => "showing that we type",
+        }
+    }
+}
+
+impl Job {
+    pub fn new(room: impl Into<String>, path: String, what: What) -> Job {
+        Job { room: room.into(), path, what, shown: String::new() }
+    }
+
+    /// Zeux's copy of what it sends.
+    pub fn nonce(&self) -> Option<&str> {
+        match &self.what {
+            What::Send { nonce, .. } | What::File { nonce, .. } => Some(nonce),
+            _ => None,
+        }
+    }
+}
+
+/// Discord answered something the page asked for.
+pub struct Answered {
+    /// For [`Hand::body`].
+    pub id: String,
+    /// `/channels/12/messages?limit=50`
+    pub path: String,
+    pub status: u16,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Failed {
+    /// It wasn't done, and why ("" if there's nothing to say).
+    No(String),
+    /// Discord wants something of the user first: nothing more is written.
+    Stop(String),
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed::No(why)
+    }
+}
+
+impl From<&str> for Failed {
+    fn from(why: &str) -> Failed {
+        Failed::No(why.into())
+    }
+}
+
+/// The path of a request to Discord's API: "https://discord.com/api/v9/users/@me" → "/users/@me".
+pub fn api_path(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://discord.com/api/v")?;
+    rest.find('/').map(|i| &rest[i..])
+}
+
+/// What Discord said instead of doing it.
+fn refused(status: u16, body: &Value) -> Failed {
+    if let Some(why) = wants_the_user(body) {
+        return Failed::Stop(why);
+    }
+    if status == 429 {
+        let wait = body.get("retry_after").and_then(Value::as_f64).unwrap_or(1.0).ceil().max(1.0);
+        return Failed::No(format!("Discord asks to slow down; try again in {wait} s"));
+    }
+    match body.get("message").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+        Some(m) => Failed::No(m.to_string()),
+        None => Failed::No(format!("HTTP {status}")),
+    }
+}
+
+/// A text as it's typed there: one that would be a command of the client's is only text in Zeux.
+/// (Discord drops the space.)
+fn typed(content: &str) -> String {
+    match ["/", "s/", "+:"].iter().any(|p| content.starts_with(p)) {
+        true => format!(" {content}"),
+        false => content.to_string(),
+    }
+}
+
+/// Whether Enter at its end would still leave a line in a code block that isn't closed, instead of
+/// sending it.
+fn in_a_block(content: &str) -> bool {
+    content.matches("```").count() % 2 == 1
+}
+
+/// Whether the client may offer something for a line's last word (a name, a channel, an emoji), which
+/// Enter would then pick.
+fn offers(line: &str) -> bool {
+    line.rsplit(' ').next().is_some_and(|w| w.contains(['@', '#', ':', '/', '+']))
+}
+
+/// What to look an emoji up by in the page's picker, the best first.
+fn names_of(emoji: &str) -> Vec<String> {
+    if let Some((name, _)) = emoji.split_once(':') {
+        return vec![name.to_string()];
+    }
+    let Some(e) = emojis::get(emoji) else { return vec![] };
+    let mut v: Vec<String> = e.shortcodes().map(str::to_string).collect();
+    v.push(e.name().replace([' ', ':', '-', '’', '.'], "").to_lowercase());
+    v.dedup();
+    v
+}
+
+/// What every script here can use. `room` and `path` are set before it.
+const TOOLS: &str = r#"
+const row = m => document.getElementById(`chat-messages-${room}-${m}`)
+const item = m => row(m)?.querySelector('[data-list-item-id]')
+const field = '[role="textbox"][data-slate-editor="true"]'
+const boxes = [...document.querySelectorAll(field)].filter(e => !e.closest('li[id^="chat-messages-"]'))
+const inForms = boxes.filter(e => e.closest('form'))
+const box = (inForms.length ? inForms : boxes).length === 1 ? (inForms.length ? inForms : boxes)[0] : null
+const edit = m => row(m)?.querySelector(field)
+const words = e => { const p = e.querySelector('[data-slate-placeholder]')?.textContent ?? ''; return e.textContent.replace(/[\uFEFF\u200B]/g, '').replace(p, '') }
+const filled = e => !!e.querySelector('[data-slate-void="true"], img') || words(e).trim() !== ''
+const dialog = [...document.querySelectorAll('[role="alertdialog"], [role="dialog"][aria-modal="true"], [data-dialog="modal"]')].at(-1) ?? null
+const replying = !!document.getElementById('channel-reply-bar-a11y-description')
+const files = document.querySelectorAll('form [data-list-item-id^="attachments"]').length
+const same = s => (s ?? '').replaceAll('\uFE0F', '')
+"#;
+
+/// The page, while something is done in it.
+struct Desk {
+    hand: Hand,
+    room: String,
+    path: String,
+    answers: mpsc::UnboundedReceiver<Answered>,
+    hurry: Arc<Notify>,
+    /// It went to an old message, away from the chat's end.
+    away: bool,
+}
+
+/// Does it. What Discord answered, if there's something in it. `hurry`: something else is waiting,
+/// so typing isn't shown any longer.
+pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered>, hurry: Arc<Notify>) -> Result<Value, Failed> {
+    let mut desk = Desk { hand, room: job.room, path: job.path, answers, hurry, away: false };
+    let r = match &job.what {
+        What::Send { content, reply, .. } => desk.send(content, reply.as_deref()).await,
+        What::File { path, reply, .. } => desk.file(path, reply.as_deref()).await,
+        What::Edit { event, content } => desk.edit(event, content).await,
+        What::Delete { event } => desk.delete(event).await,
+        What::React { event, reaction } => desk.react(event, reaction).await,
+        What::Pin { event } => desk.pin(event).await,
+        What::Pins => desk.pins().await,
+        What::Read => desk.read().await,
+        What::ReadServer { .. } => desk.read_server().await,
+        What::Typing => desk.typing().await,
+    };
+    let r = match r {
+        Err(Failed::No(why)) => Err(desk.tidy(&job.what, why).await),
+        r => r,
+    };
+    if desk.away {
+        desk.back().await;
+    }
+    r
+}
+
+impl Desk {
+    /// Runs a script with [`TOOLS`]; what it returns.
+    async fn js(&self, body: &str) -> Result<Value, Failed> {
+        let script = format!("(() => {{ const room = {}, path = {}; {TOOLS}; {body} }})()", json!(self.room), json!(self.path));
+        self.hand.run(&script).await.map_err(|e| Failed::No(format!("Discord's page didn't take it ({e})")))
+    }
+
+    /// Runs it again and again until it returns something (not null or false). None: it didn't.
+    async fn until(&self, wait: Duration, body: &str) -> Result<Option<Value>, Failed> {
+        let end = Instant::now() + wait;
+        loop {
+            let v = self.js(body).await?;
+            if !matches!(v, Value::Null | Value::Bool(false)) {
+                return Ok(Some(v));
+            }
+            if Instant::now() >= end {
+                return Ok(None);
+            }
+            sleep(Duration::from_millis(80)).await;
+        }
+    }
+
+    async fn press(&self, keys: &str) -> Result<(), Failed> {
+        self.hand.press(keys).await.map_err(|e| Failed::No(format!("Discord's page didn't take a key ({e})")))
+    }
+
+    /// Discord's answer to something the page asked for, if it comes in time: its status and what's
+    /// in it. A dialog that comes up instead is an answer too.
+    async fn answer(&mut self, wait: Duration, which: impl Fn(&str) -> bool, waits: bool) -> Result<Value, Failed> {
+        let mut end = Instant::now() + wait;
+        let mut look = Instant::now() + Duration::from_millis(1500);
+        loop {
+            match timeout_at(look.min(end), self.answers.recv()).await {
+                Ok(None) => return Err("the page is gone".into()),
+                Ok(Some(a)) if which(&a.path) => {
+                    let body = match a.status {
+                        204 => Value::Null,
+                        _ => self.hand.body(&a.id).await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null),
+                    };
+                    if a.status < 400 {
+                        return Ok(body);
+                    }
+                    match refused(a.status, &body) {
+                        // (the page waits, and sends it itself)
+                        Failed::No(_) if a.status == 429 && waits => end = end.max(Instant::now() + Duration::from_secs(45)),
+                        f => return Err(f),
+                    }
+                }
+                Ok(Some(_)) => {}
+                Err(_) if Instant::now() >= end => return Err("Discord didn't answer. Look in the chat before you do it again".into()),
+                Err(_) => {
+                    look = Instant::now() + Duration::from_secs(1);
+                    if let Some(said) = self.dialog().await? {
+                        return Err(Failed::No(format!("Discord says: “{said}”")));
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a dialog in front says.
+    async fn dialog(&self) -> Result<Option<String>, Failed> {
+        let v = self.js("return dialog && dialog.innerText.trim()").await?;
+        Ok(v.as_str().map(|t| {
+            let mut t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            if t.chars().count() > 200 {
+                t = t.chars().take(200).collect::<String>() + "…";
+            }
+            t
+        }))
+    }
+
+    /// Goes to an address, as a click on a link there does.
+    async fn go(&self, path: &str) -> Result<(), Failed> {
+        self.js(&go(path)).await.map(drop)
+    }
+
+    /// The page shows the room, with nothing in front of it.
+    async fn arrive(&self) -> Result<(), Failed> {
+        self.hand.front(true);
+        self.go(&self.path).await?;
+        // (its own messages are there, or there are none: then it has had time to say so)
+        let mut empty: Option<Instant> = None;
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let there = self.js(r#"return location.pathname !== path ? null : document.querySelector(`li[id^="chat-messages-${room}-"]`) ? 'there' : 'empty'"#).await?;
+            match there.as_str() {
+                Some("there") => break,
+                Some(_) if empty.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(2) => break,
+                Some(_) => {}
+                None => empty = None,
+            }
+            if Instant::now() >= end {
+                return Err("Discord's page didn't open that chat".into());
+            }
+            sleep(Duration::from_millis(80)).await;
+        }
+        for tries in 0.. {
+            let Some(said) = self.dialog().await? else { break };
+            if tries == 2 {
+                return Err(Failed::No(format!("Discord's page has something in front: “{said}”. Sign in to Discord in a browser and answer it there")));
+            }
+            self.press("Escape").await?;
+            sleep(Duration::from_millis(400)).await;
+        }
+        Ok(())
+    }
+
+    /// The cursor is in a text field (`field`: which, in a script), and what was in it is gone.
+    async fn enter(&self, field: &str) -> Result<(), Failed> {
+        let focus = format!("const e = {field}; if (!e) return null; e.focus(); return document.activeElement === e");
+        if self.until(Duration::from_secs(5), &focus).await?.is_none() {
+            return Err("there's no message box in Discord's page now".into());
+        }
+        // (the page follows the cursor a moment later)
+        sleep(Duration::from_millis(100)).await;
+        if self.js(&format!("return filled({field})")).await? == true {
+            self.press("Ctrl+a").await?;
+            self.press("Backspace").await?;
+            if self.until(Duration::from_secs(2), &format!("const e = {field}; return e && !filled(e)")).await?.is_none() {
+                return Err("the message box in Discord's page couldn't be cleared".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Types a text into the field the cursor is in. A new line is Shift+Enter there, as Enter sends.
+    async fn write(&self, field: &str, text: &str) -> Result<(), Failed> {
+        let mut last = "";
+        for (i, line) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.no_offer(field, last).await?;
+                self.press("Shift+Enter").await?;
+            }
+            if !line.is_empty() {
+                self.hand.type_text(line).await.map_err(|e| Failed::No(format!("Discord's page didn't take the text ({e})")))?;
+            }
+            last = line;
+        }
+        if self.until(Duration::from_secs(3), &format!("const e = {field}; return e && document.activeElement === e && filled(e)")).await?.is_none() {
+            return Err("Discord's page didn't take the text".into());
+        }
+        self.no_offer(field, last).await
+    }
+
+    /// Whatever the page offers for the word being typed goes away: Enter would pick it.
+    async fn no_offer(&self, field: &str, line: &str) -> Result<(), Failed> {
+        if !offers(line) {
+            return Ok(());
+        }
+        sleep(Duration::from_millis(200)).await;
+        for _ in 0..3 {
+            if self.js(&format!("return {field}?.getAttribute('aria-expanded') === 'true'")).await? != true {
+                return Ok(());
+            }
+            self.press("Escape").await?;
+            sleep(Duration::from_millis(100)).await;
+        }
+        Err("Discord's page wants to complete a name in it. Put a space at its end and try again".into())
+    }
+
+    /// The box is as for a new message: no reply begun, no file that was left there.
+    async fn fresh(&self) -> Result<(), Failed> {
+        for _ in 0..2 {
+            let v = self.js("if (replying) box?.focus(); return replying ? 'reply' : files ? 'files' : null").await?;
+            match v.as_str() {
+                Some("reply") => self.press("Escape").await?,
+                Some(_) => return Err("a file was left in Discord's message box; try again in a moment".into()),
+                None => return Ok(()),
+            }
+            self.until(Duration::from_secs(1), "return !replying").await?;
+        }
+        Ok(())
+    }
+
+    async fn send(&mut self, content: &str, reply: Option<&str>) -> Result<Value, Failed> {
+        if in_a_block(content) {
+            return Err("close its code block with ``` first".into());
+        }
+        self.arrive().await?;
+        self.fresh().await?;
+        if let Some(r) = reply {
+            self.reply(r).await?;
+        }
+        self.enter("box").await?;
+        self.write("box", &typed(content)).await?;
+        self.sent(ANSWERS).await
+    }
+
+    /// Enter in the message box, and what becomes of it.
+    async fn sent(&mut self, wait: Duration) -> Result<Value, Failed> {
+        if self.js("return !!box && document.activeElement === box").await? != true {
+            return Err("Discord's page didn't take the text".into());
+        }
+        self.press("Enter").await?;
+        let to = format!("/channels/{}/messages", self.room);
+        // (with a "?": it asks for messages)
+        self.answer(wait, |p| p == to, true).await
+    }
+
+    async fn file(&mut self, path: &str, reply: Option<&str>) -> Result<Value, Failed> {
+        self.arrive().await?;
+        self.fresh().await?;
+        if let Some(r) = reply {
+            self.reply(r).await?;
+        }
+        self.enter("box").await?;
+        let into = r#"form:has([role="textbox"][data-slate-editor="true"]) input[type="file"]"#;
+        self.hand.put(into, vec![path.to_string()]).await.map_err(|e| Failed::No(format!("Discord's page didn't take the file ({e})")))?;
+        if self.until(Duration::from_secs(20), "return files > 0 || !!dialog").await?.is_none() {
+            return Err("Discord's page didn't take the file".into());
+        }
+        if let Some(said) = self.dialog().await? {
+            return Err(Failed::No(format!("Discord says: “{said}”")));
+        }
+        self.js("box?.focus()").await?;
+        self.sent(UPLOADS).await
+    }
+
+    /// The message is on the page, and the page's keyboard shortcuts are about it.
+    async fn select(&mut self, event: &str) -> Result<(), Failed> {
+        let m = json!(event);
+        if self.js(&format!("return !!item({m})")).await? != true {
+            self.away = true;
+            self.go(&format!("{}/{event}", self.path)).await?;
+            if self.until(Duration::from_secs(12), &format!("return !!item({m})")).await?.is_none() {
+                return Err("that message isn't there any more".into());
+            }
+            sleep(Duration::from_millis(300)).await;
+        }
+        let focus = format!("const i = item({m}); if (!i) return null; i.scrollIntoView({{ block: 'center' }}); i.focus(); return document.activeElement === i ? document.documentElement.classList.contains('keyboard-mode') ? 'keys' : 'mouse' : null");
+        let mode = self.until(Duration::from_secs(3), &focus).await?;
+        if mode.as_ref().and_then(Value::as_str) == Some("mouse") {
+            // (its shortcuts work for who goes about it with the keyboard: Tab says so)
+            self.press("Tab").await?;
+            sleep(Duration::from_millis(80)).await;
+            self.until(Duration::from_secs(3), &focus).await?;
+        }
+        match mode {
+            Some(_) => {
+                sleep(Duration::from_millis(80)).await;
+                Ok(())
+            }
+            None => Err("Discord's page didn't take the message".into()),
+        }
+    }
+
+    async fn reply(&mut self, event: &str) -> Result<(), Failed> {
+        self.select(event).await?;
+        self.press("r").await?;
+        match self.until(Duration::from_secs(4), "return replying && !!box").await? {
+            Some(_) => Ok(()),
+            None => Err("Discord's page didn't start the reply".into()),
+        }
+    }
+
+    async fn edit(&mut self, event: &str, content: &str) -> Result<Value, Failed> {
+        if in_a_block(content) {
+            return Err("close its code block with ``` first".into());
+        }
+        self.arrive().await?;
+        self.select(event).await?;
+        self.press("e").await?;
+        let field = format!("edit({})", json!(event));
+        if self.until(Duration::from_secs(4), &format!("return !!{field}")).await?.is_none() {
+            return Err("Discord's page didn't open it to change".into());
+        }
+        self.enter(&field).await?;
+        // (empty: only its file stays)
+        if !content.is_empty() {
+            self.write(&field, content).await?;
+        }
+        self.press("Enter").await?;
+        let to = format!("/channels/{}/messages/{event}", self.room);
+        self.answer(ANSWERS, |p| p == to, false).await
+    }
+
+    async fn delete(&mut self, event: &str) -> Result<Value, Failed> {
+        self.arrive().await?;
+        self.select(event).await?;
+        self.press("Backspace").await?;
+        let to = format!("/channels/{}/messages/{event}", self.room);
+        self.confirmed(|p| p == to).await
+    }
+
+    /// Discord's answer, after a yes to the dialog that asks first, if one does.
+    async fn confirmed(&mut self, which: impl Fn(&str) -> bool) -> Result<Value, Failed> {
+        // (its buttons: the last one does it)
+        let yes = "if (!dialog) return null; const all = [...dialog.querySelectorAll('button')], own = all.filter(b => b.matches('[data-mana-component=\"button\"]')); const b = (own.length ? own : all).at(-1); if (!b) return null; b.focus(); return document.activeElement === b";
+        if self.until(Duration::from_millis(2500), yes).await?.is_some() {
+            sleep(Duration::from_millis(150)).await;
+            self.press("Enter").await?;
+            self.until(Duration::from_secs(2), "return !dialog").await?;
+        }
+        self.answer(ANSWERS, which, false).await
+    }
+
+    async fn react(&mut self, event: &str, r: &Reaction) -> Result<Value, Failed> {
+        self.arrive().await?;
+        let (to, m, id, name) = (format!("/channels/{}/messages/{event}/reactions/", self.room), json!(event), json!(r.emoji.split_once(':').map(|(_, id)| id)), json!(r.emoji));
+        if r.there {
+            // the reaction that's there is a button
+            self.select(event).await?;
+            let button = format!(
+                r#"const all = [...(document.getElementById('message-reactions-' + {m}) ?? row({m})).querySelectorAll('img[data-type="emoji"]')].filter(e => !e.closest('[id^="message-content-"], [id^="message-reply-context-"], article article'));
+                const e = all.find(e => {id} ? e.dataset.id === {id} : !e.dataset.id && same(e.dataset.name) === same({name}));
+                const b = e?.closest('[aria-pressed], [role="button"], button'); if (!b) return null; b.focus(); return document.activeElement === b"#
+            );
+            if self.until(Duration::from_secs(3), &button).await?.is_none() {
+                return Err("the reaction isn't in Discord's page".into());
+            }
+            self.press("Enter").await?;
+        } else {
+            self.pick(event, r).await?;
+        }
+        self.answer(ANSWERS, |p| p.starts_with(&to), false).await
+    }
+
+    /// Picks a new reaction in the page's own picker.
+    async fn pick(&mut self, event: &str, r: &Reaction) -> Result<(), Failed> {
+        let names = names_of(&r.emoji);
+        if names.is_empty() {
+            return Err("Zeux doesn't know that emoji's name; react in the Discord app".into());
+        }
+        self.select(event).await?;
+        self.press("+").await?;
+        let search = "const s = document.querySelector('[id^=\"emoji-picker\"] input'); if (!s) return null; s.focus(); return document.activeElement === s";
+        if self.until(PICKER, search).await?.is_none() {
+            return Err("Discord's page didn't open its emoji".into());
+        }
+        let (id, name) = (json!(r.emoji.split_once(':').map(|(_, id)| id)), json!(r.emoji));
+        let button = format!(
+            r#"const b = [...document.querySelectorAll('[id^="emoji-picker"] button[data-type="emoji"]')].find(b => {id} ? b.dataset.id === {id} : !b.dataset.id && same(b.dataset.surrogates) === same({name})); if (!b) return null; b.focus(); return document.activeElement === b"#
+        );
+        for n in names {
+            self.js(search).await?;
+            if self.js("return !!document.activeElement.value").await? == true {
+                self.press("Ctrl+a").await?;
+                self.press("Backspace").await?;
+            }
+            self.hand.type_text(&n).await.map_err(|e| Failed::No(format!("Discord's page didn't take it ({e})")))?;
+            if self.until(Duration::from_millis(1500), &button).await?.is_some() {
+                sleep(Duration::from_millis(100)).await;
+                return self.press("Enter").await;
+            }
+        }
+        Err("that emoji isn't in Discord's list for you".into())
+    }
+
+    async fn pin(&mut self, event: &str) -> Result<Value, Failed> {
+        self.arrive().await?;
+        self.select(event).await?;
+        self.press("p").await?;
+        let to = [format!("/channels/{}/messages/pins/{event}", self.room), format!("/channels/{}/pins/{event}", self.room)];
+        self.confirmed(|p| to.iter().any(|t| t == p)).await
+    }
+
+    async fn pins(&mut self) -> Result<Value, Failed> {
+        self.arrive().await?;
+        self.press("Ctrl+p").await?;
+        let to = [format!("/channels/{}/messages/pins", self.room), format!("/channels/{}/pins", self.room)];
+        let r = self.answer(Duration::from_secs(6), |p| to.iter().any(|t| t == p.split('?').next().unwrap_or(p)), false).await;
+        self.press("Ctrl+p").await?;
+        r
+    }
+
+    /// The chat is in front, down at its end: the page itself says it's read. Escape too.
+    async fn read(&mut self) -> Result<Value, Failed> {
+        self.arrive().await?;
+        sleep(Duration::from_millis(500)).await;
+        self.js("document.activeElement?.blur()").await?;
+        self.press("Escape").await?;
+        sleep(Duration::from_millis(300)).await;
+        Ok(Value::Null)
+    }
+
+    /// The client's own shortcut for it. (Without an answer, nothing there was new to it.)
+    async fn read_server(&mut self) -> Result<Value, Failed> {
+        self.arrive().await?;
+        self.js("document.activeElement?.blur()").await?;
+        self.press("Shift+Escape").await?;
+        self.answer(Duration::from_secs(8), |p| p == "/read-states/ack-bulk", false).await
+    }
+
+    /// Something is in the page's box for as long as it takes the page to say that the user types.
+    async fn typing(&mut self) -> Result<Value, Failed> {
+        if self.js("return location.pathname === path && !dialog && !!box && !files").await? != true {
+            return Err("".into());
+        }
+        self.enter("box").await?;
+        self.hand.type_text(".").await?;
+        let to = format!("/channels/{}/typing", self.room);
+        let hurry = self.hurry.clone();
+        let r = tokio::select! {
+            r = self.answer(Duration::from_millis(2500), |p| p == to, false) => r,
+            _ = hurry.notified() => Ok(Value::Null),
+        };
+        self.press("Backspace").await?;
+        match r {
+            Err(Failed::Stop(why)) => Err(Failed::Stop(why)),
+            _ => Ok(Value::Null),
+        }
+    }
+
+    /// Something didn't work out: the page is left as if nothing had been begun. Why it didn't.
+    async fn tidy(&mut self, what: &What, why: String) -> Failed {
+        let r: Result<(), Failed> = async {
+            for _ in 0..3 {
+                // (a dialog, the emoji, a message being changed, a reply that was begun)
+                if self.js("return !!dialog || !!document.querySelector('[id^=\"emoji-picker\"]') || replying || !!document.querySelector(`li[id^=\"chat-messages-\"] ${field}`)").await? != true {
+                    break;
+                }
+                self.press("Escape").await?;
+                sleep(Duration::from_millis(300)).await;
+            }
+            if matches!(what, What::Send { .. } | What::File { .. } | What::Typing) && self.js("return !!box && (filled(box) || files > 0)").await? == true {
+                self.enter("box").await?;
+                // a file stays only until the page is loaded again
+                if self.js("return files > 0").await? == true {
+                    self.hand.run("location.reload()").await?;
+                }
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(Failed::No(e)) = r {
+            eprintln!("the page couldn't be tidied up: {e}");
+        }
+        Failed::No(why)
+    }
+
+    /// From an old message back to the chat's end.
+    async fn back(&self) {
+        let r: Result<(), Failed> = async {
+            self.go(&self.path).await?;
+            self.js("document.activeElement?.blur()").await?;
+            self.press("Escape").await
+        }
+        .await;
+        if let Err(Failed::No(e)) = r {
+            eprintln!("the page couldn't go back to the chat's end: {e}");
+        }
+    }
+}
+
+/// A script that takes the page to an address of its own, as a click in its list does.
+pub fn go(path: &str) -> String {
+    let path = json!(path);
+    format!("if (location.pathname !== {path}) {{ history.pushState({{}}, '', {path}); dispatchEvent(new PopStateEvent('popstate', {{ state: {{}} }})) }}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_typed() {
+        assert_eq!(typed("hi / there"), "hi / there");
+        assert_eq!([typed("/shrug"), typed("s/a/b"), typed("+:tada:")], [" /shrug", " s/a/b", " +:tada:"]);
+        assert!(in_a_block("```rust\nlet a"));
+        assert!(!in_a_block("```rust\nlet a\n``` and `b`"));
+        assert!(offers("hello @an") && offers("see <#12>") && offers(":sm") && offers("/x"));
+        assert!(!offers("a: b") && !offers("") && !offers("me@home now"));
+    }
+
+    #[test]
+    fn an_emojis_names() {
+        assert_eq!(names_of("blob:77"), ["blob"]);
+        assert_eq!(names_of("🎉"), ["tada", "partypopper"]);
+        assert!(names_of("👍").contains(&"thumbsup".to_string()), "{:?}", names_of("👍"));
+        assert!(names_of("?").is_empty());
+    }
+
+    #[test]
+    fn what_discord_says_no_with() {
+        assert_eq!(refused(403, &json!({"message": "Missing Permissions", "code": 50013})), Failed::No("Missing Permissions".into()));
+        assert_eq!(refused(500, &Value::Null), Failed::No("HTTP 500".into()));
+        assert_eq!(refused(429, &json!({"message": "You are being rate limited.", "retry_after": 3.2})), Failed::No("Discord asks to slow down; try again in 4 s".into()));
+        // these are for the user, whatever the status
+        for body in [json!({"captcha_key": ["captcha-required"], "captcha_sitekey": "x"}), json!({"code": 20013, "message": "…"}), json!({"code": 40002}), json!({"code": 70007})] {
+            assert!(matches!(refused(400, &body), Failed::Stop(_)), "{body}");
+        }
+    }
+
+    #[test]
+    fn whose_answer_it_is() {
+        assert_eq!(api_path("https://discord.com/api/v9/channels/12/messages?limit=50"), Some("/channels/12/messages?limit=50"));
+        assert_eq!(api_path("https://discord.com.example/api/v9/users/@me"), None);
+        assert_eq!(api_path("https://discord.com/app"), None);
+    }
+}

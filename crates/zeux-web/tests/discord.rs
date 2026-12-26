@@ -1,6 +1,6 @@
 //! Discord (web) as Zeux runs it, a plugin that has its page in the real browser, which is another
 //! (this crate), with a Discord made up on this computer:
-//! signed in to in its window, read, scrolled, left in the background, cut off and taken up
+//! signed in to in its window, read, written to, scrolled, left in the background, cut off and taken up
 //! again, there after a restart, and signed out of. Nothing here ever reaches Discord: in this
 //! build every address leads to the test's own server (`fake` in Cargo.toml).
 //!
@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -43,6 +43,7 @@ struct Asked {
     host: String,
     what: String,
     head: String,
+    body: String,
 }
 
 #[derive(Default)]
@@ -51,6 +52,8 @@ struct Site {
     signed_in: AtomicBool,
     /// The page isn't given out any more (403).
     shut: AtomicBool,
+    /// How many messages were sent there.
+    sent: AtomicU32,
     /// What was asked of anyone but Discord: the browser should have nothing to say to others.
     others: Mutex<Vec<String>>,
 }
@@ -78,8 +81,44 @@ fn messages(path: &str) -> Value {
     if path.contains(&format!("/channels/{DM}/")) {
         return json!([msg(DM, "1250000000000000000", "psst")]);
     }
+    if path.contains("around=") {
+        return (11..=60).rev().map(|n| msg(GENERAL, &id(n), &format!("message {n}"))).collect();
+    }
     let before = (1..=61).find(|n| path.contains(&format!("before={}&", id(*n)))).unwrap_or(61);
     (1..before).rev().take(50).map(|n| msg(GENERAL, &id(n), &format!("message {n}"))).collect()
+}
+
+/// A message of our own, as Discord has it once it's sent there.
+fn ours(channel: &str, id: &str, sent: &Value) -> Value {
+    let mut m = msg(channel, id, sent["content"].as_str().unwrap_or(""));
+    m["author"] = json!({"id": "200", "username": "tester", "global_name": "Tester", "avatar": null, "discriminator": "0"});
+    m["nonce"] = sent["nonce"].clone();
+    if let Some(files) = sent["attachments"].as_array() {
+        m["attachments"] = files.iter().map(|f| json!({"id": "77", "filename": f["filename"], "size": 5, "url": "https://cdn.discordapp.com/attachments/1/77/x", "proxy_url": "https://media.discordapp.net/attachments/1/77/x"})).collect();
+    }
+    if let Some(r) = sent["message_reference"]["message_id"].as_str() {
+        m["type"] = json!(19);
+        m["message_reference"] = json!({"message_id": r, "channel_id": channel});
+    }
+    m
+}
+
+/// The id of the nth message sent there.
+fn sent(n: u32) -> String {
+    format!("12600000000000{n:05}")
+}
+
+/// What becomes of a message the page sends.
+fn take(site: &Site, channel: &str, body: &str) -> (u16, Value) {
+    let v: Value = serde_json::from_str(body).unwrap_or_default();
+    match v["content"].as_str().unwrap_or("") {
+        "not here" => return (403, json!({"message": "Cannot send messages in a voice channel", "code": 50008})),
+        "are you sure" => return (400, json!({"captcha_key": ["captcha-required"], "captcha_sitekey": "x", "captcha_service": "hcaptcha"})),
+        // (its event comes first)
+        "slowly" => std::thread::sleep(Duration::from_secs(2)),
+        _ => {}
+    }
+    (200, ours(channel, &sent(site.sent.fetch_add(1, SeqCst) + 1), &v))
 }
 
 /// One request, answered.
@@ -91,10 +130,20 @@ fn answer(mut s: Tls, host: &str, site: &Site, seen: &Sender<Asked>) {
             _ => return,
         }
     }
-    let head = String::from_utf8_lossy(&all).to_string();
+    let end = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let head = String::from_utf8_lossy(&all[..end]).to_string();
+    let long = head.to_lowercase().lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse().ok()).unwrap_or(0);
+    while all.len() < end + long {
+        match s.read(&mut buf) {
+            Ok(n) if n > 0 => all.extend_from_slice(&buf[..n]),
+            _ => return,
+        }
+    }
+    let said = String::from_utf8_lossy(&all[end..]).to_string();
     let what = head.lines().next().unwrap_or("").trim_end_matches(" HTTP/1.1").to_string();
     let path = what.split_once(' ').map_or("", |(_, p)| p).to_string();
-    let _ = seen.send(Asked { host: host.into(), what, head });
+    let sends = what.strip_prefix("POST /api/v9/channels/").and_then(|p| p.strip_suffix("/messages")).map(str::to_string);
+    let _ = seen.send(Asked { host: host.into(), what, head, body: said.clone() });
     let html = include_str!("page.html").as_bytes().to_vec();
     let (status, kind, body) = match path.as_str() {
         _ if host == "cdn.discordapp.com" => (200, "image/png", base64::engine::general_purpose::STANDARD.decode(DOT).unwrap()),
@@ -104,6 +153,15 @@ fn answer(mut s: Tls, host: &str, site: &Site, seen: &Sender<Asked>) {
                 std::thread::sleep(Duration::from_millis(50));
             }
             (200, "text/plain", TOKEN.into())
+        }
+        _ if sends.is_some() => {
+            let (status, answer) = take(site, &sends.unwrap(), &said);
+            (status, "application/json", answer.to_string().into_bytes())
+        }
+        p if p.contains("/messages/pins?") => {
+            let mut m = msg(GENERAL, &id(7), "message 7");
+            m["pinned"] = json!(true);
+            (200, "application/json", json!({"items": [{"pinned_at": "2026-12-21T12:00:00.000000+00:00", "message": m}], "has_more": false}).to_string().into_bytes())
         }
         p if p.contains(&format!("/channels/{FORUM}/threads/search?")) => {
             let found = json!({"threads": [post(POSTS[0], "Old question", 4, true)], "members": [], "has_more": false, "total_results": 1, "first_messages": [msg(POSTS[0], POSTS[0], "how do I?")]});
@@ -161,7 +219,7 @@ impl Peer {
     /// A new message, for whoever listens and for the page.
     fn message(&mut self, channel: &str, id: &str, text: &str) {
         self.event("MESSAGE_CREATE", msg(channel, id, text));
-        self.ws.send(Frame::text(json!({"channel": channel, "id": id}).to_string())).unwrap();
+        self.ws.send(Frame::text(json!({"channel": channel, "id": id, "content": text}).to_string())).unwrap();
     }
 }
 
@@ -180,6 +238,8 @@ fn welcome(peers: &Receiver<Peer>) -> Peer {
     let mut ready: Value = serde_json::from_str(include_str!("../../zeux-discord/tests/ready.json")).unwrap();
     ready["guilds"][0]["channels"][4]["last_message_id"] = json!(id(60));
     ready["guilds"][0]["channels"].as_array_mut().unwrap().push(json!({"id": FORUM, "type": 15, "name": "help", "position": 9, "parent_id": "120", "permission_overwrites": []}));
+    // see, read back, write, attach, react, and delete or pin anyone's
+    ready["guilds"][0]["roles"][0]["permissions"] = json!((1u64 << 10 | 1 << 16 | 1 << 11 | 1 << 15 | 1 << 6 | 1 << 13).to_string());
     ready["guilds"][0]["threads"] = json!([post(POSTS[1], "Broken", 0, false)]);
     p.event("READY", ready);
     p.ws.send(Frame::text("{}")).unwrap();
@@ -241,13 +301,21 @@ fn site() -> (Arc<Site>, Receiver<Asked>, Receiver<Peer>) {
     (site, seen, peers)
 }
 
+/// What was sent to Discord, the next thing in a chat.
+#[track_caller]
+fn wrote(seen: &Receiver<Asked>, what: &str) -> Value {
+    let a = asked(seen, &format!("{what} "));
+    assert!(a.head.to_lowercase().contains("x-page: 1"), "{}", a.head);
+    serde_json::from_str(&a.body).unwrap_or_default()
+}
+
 /// Up to a request that starts so.
 #[track_caller]
 fn asked(seen: &Receiver<Asked>, start: &str) -> Asked {
     let mut before = Vec::new();
     loop {
         match seen.recv_timeout(Duration::from_secs(20)) {
-            Ok(a) if a.what.starts_with(start) => return a,
+            Ok(a) if format!("{} ", a.what).starts_with(start) => return a,
             Ok(a) => before.push(a.what),
             Err(_) => panic!("no {start:?} in {before:#?}"),
         }
@@ -362,6 +430,131 @@ fn is(n: usize, first: &str, last: &str, at_start: bool) -> impl Fn((usize, Stri
     move |c| (c == want).then_some(())
 }
 
+/// Writing, all of it: done by the page itself, which is asked with keys, and shown as it goes.
+fn writes(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
+    let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.into(), cmd });
+    let text = |s: &str, reply: Option<String>| AccountCommand::Send { room: GENERAL.into(), text: s.into(), reply_to: reply };
+    let to = format!("/api/v9/channels/{GENERAL}/messages");
+    // the last message of the chat, once it's so
+    let last = |z: &mut Zeux, so: &dyn Fn(&MessageInfo) -> bool| {
+        z.wait(|e| match e {
+            Event::Timeline { room, messages, .. } if room == GENERAL => messages.last().filter(|m| so(m)).cloned().map(|m| (messages.len(), m)),
+            _ => None,
+        })
+    };
+    let notice = |z: &mut Zeux, has: &str| z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains(has)).then_some(()));
+    send(z, AccountCommand::Open { room: GENERAL.into(), read: true });
+    let (before, _) = last(z, &|_| true);
+
+    // not before the user turned it on
+    send(z, text("too early", None));
+    notice(z, "Write to Discord");
+    set_discord_writing(true);
+    std::thread::sleep(Duration::from_millis(500));
+
+    // at once in the chat, on its way; then it's Discord's
+    send(z, text("hello *there*\nsecond line @fri", None));
+    last(z, &|m| m.pending && m.own);
+    let body = wrote(seen, &format!("POST {to}"));
+    assert_eq!(body["content"], "hello *there*\nsecond line @fri", "{body}");
+    let (n, m) = last(z, &|m| !m.pending && !m.failed && m.id == sent(1));
+    assert_eq!((n, m.own), (before + 1, true));
+    // its event comes too: still one
+    p.event("MESSAGE_CREATE", ours(GENERAL, &sent(1), &body));
+
+    // an answer to a message, whose event is there before Discord's answer is
+    send(z, text("slowly", Some(id(60))));
+    let body = wrote(seen, &format!("POST {to}"));
+    assert_eq!(body["message_reference"]["message_id"], id(60), "{body}");
+    p.event("MESSAGE_CREATE", ours(GENERAL, &sent(2), &body));
+    let (n, m) = last(z, &|m| !m.pending && m.id == sent(2));
+    assert_eq!((n, m.text.as_str()), (before + 2, "slowly"));
+
+    // two at once: one after the other
+    send(z, text("one", None));
+    send(z, text("two", None));
+    assert_eq!([wrote(seen, &format!("POST {to}"))["content"].clone(), wrote(seen, &format!("POST {to}"))["content"].clone()], ["one", "two"]);
+    assert_eq!(last(z, &|m| !m.pending && m.id == sent(4)).0, before + 4);
+
+    // changed, reacted to, the reaction taken back, pinned, deleted
+    let mine = sent(4);
+    send(z, AccountCommand::Edit { room: GENERAL.into(), event: mine.clone(), text: "two, better".into() });
+    assert_eq!(wrote(seen, &format!("PATCH {to}/{mine}"))["content"], "two, better");
+    let mut changed = ours(GENERAL, &mine, &json!({"content": "two, better"}));
+    changed["edited_timestamp"] = json!("2026-12-20T12:01:00.000000+00:00");
+    p.event("MESSAGE_UPDATE", changed);
+    last(z, &|m| m.text == "two, better" && m.edited);
+    let reacted = json!({"channel_id": GENERAL, "guild_id": "100", "message_id": mine, "user_id": "200", "emoji": {"id": null, "name": "🎉"}});
+    let react = AccountCommand::React { room: GENERAL.into(), event: mine.clone(), key: "🎉".into() };
+    send(z, react.clone());
+    wrote(seen, &format!("PUT {to}/{mine}/reactions/%F0%9F%8E%89/%40me"));
+    p.event("MESSAGE_REACTION_ADD", reacted.clone());
+    last(z, &|m| m.reactions.iter().any(|r| r.mine));
+    send(z, react);
+    wrote(seen, &format!("DELETE {to}/{mine}/reactions/%F0%9F%8E%89/%40me"));
+    p.event("MESSAGE_REACTION_REMOVE", reacted);
+    last(z, &|m| m.reactions.is_empty());
+    send(z, AccountCommand::Pin { room: GENERAL.into(), event: mine.clone(), pin: true });
+    wrote(seen, &format!("PUT {to}/pins/{mine}"));
+    send(z, AccountCommand::Redact { room: GENERAL.into(), event: mine.clone() });
+    wrote(seen, &format!("DELETE {to}/{mine}"));
+    p.event("MESSAGE_DELETE", json!({"id": mine, "channel_id": GENERAL, "guild_id": "100"}));
+    last(z, &|m| m.id == sent(3));
+
+    // one that the page has to go back for, as it keeps only so many
+    send(z, AccountCommand::LoadOlder { room: GENERAL.into() });
+    z.wait(|e| chat(e, GENERAL).filter(|c| c.1 == "message 1"));
+    send(z, AccountCommand::React { room: GENERAL.into(), event: id(60), key: "👍".into() });
+    asked(seen, &format!("GET {to}?around={}", id(60)));
+    wrote(seen, &format!("PUT {to}/{}/reactions/%F0%9F%91%8D/%40me", id(60)));
+
+    // a file
+    let file = std::env::temp_dir().join(format!("zeux note {}.txt", std::process::id()));
+    std::fs::write(&file, "hello").unwrap();
+    send(z, AccountCommand::SendFile { room: GENERAL.into(), path: file.to_string_lossy().into(), reply_to: None });
+    let name = file.file_name().unwrap().to_str().unwrap();
+    assert_eq!(wrote(seen, &format!("POST {to}"))["attachments"][0]["filename"], name);
+    last(z, &|m| !m.pending && m.id == sent(5) && m.file_name == name);
+    let _ = std::fs::remove_file(&file);
+
+    // the pinned messages, asked for once
+    for _ in 0..2 {
+        send(z, AccountCommand::Pins { room: GENERAL.into() });
+        z.wait(|e| matches!(e, Event::Pins { messages, loading: false, .. } if messages.len() == 1 && messages[0].text == "message 7").then_some(()));
+    }
+
+    // others see that the user types, and an unsent text isn't left there
+    send(z, AccountCommand::Typing { room: GENERAL.into(), typing: true });
+    wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/typing"));
+
+    // Discord says no: it stays there, not sent, and goes only when the user says so
+    send(z, text("not here", None));
+    notice(z, "Cannot send messages in a voice channel");
+    let failed = last(z, &|m| m.failed).1;
+    asked(seen, &format!("POST {to}"));
+    send(z, AccountCommand::Resend { room: GENERAL.into(), event: failed.id });
+    asked(seen, &format!("POST {to}"));
+    let failed = last(z, &|m| m.failed).1;
+    send(z, AccountCommand::Redact { room: GENERAL.into(), event: failed.id });
+    last(z, &|m| m.id == sent(5));
+
+    // another chat's news are marked read, by going there; this one stays on screen
+    p.message(DM, "1250000000000000009", "look");
+    z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread > 0).then_some(()));
+    send(z, AccountCommand::MarkRead { rooms: vec![DM.into()] });
+    asked(seen, &format!("POST /api/v9/channels/{DM}/messages/"));
+    z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread == 0).then_some(()));
+
+    // Discord wants the user themself: nothing more is written
+    send(z, text("are you sure", None));
+    notice(z, "never solves captchas");
+    last(z, &|m| m.failed);
+    while seen.try_recv().is_ok() {}
+    send(z, text("again", None));
+    notice(z, "until then it writes nothing");
+    assert!(std::iter::from_fn(|| seen.recv_timeout(Duration::from_secs(2)).ok()).all(|a| !a.what.starts_with("POST")));
+}
+
 fn files(dir: &Path, all: &mut Vec<PathBuf>) {
     for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         match f.path() {
@@ -471,12 +664,14 @@ fn an_account_from_its_sign_in_to_its_end() {
     send(&z, AccountCommand::Avatar { url: "https://example.org/x.png".into() });
     z.wait(|e| matches!(e, Event::Avatar { url, picture: None, .. } if url.contains("example.org")).then_some(()));
 
+    writes(&mut z, &mut p, &seen, &account);
+
     // the connection breaks: the page takes the session up again by itself
     drop(p);
     z.wait(|e| matches!(e, Event::Account(a) if a.status == Status::Connecting).then_some(()));
     let mut p = hello(&peers);
     assert_eq!(p.told(6)["session_id"], "s1");
-    p.message(DM, "1250000000000000002", "missed me?");
+    p.message(DM, "1250000000000000012", "missed me?");
     p.event("RESUMED", json!({}));
     z.wait(connected);
     send(&z, AccountCommand::Open { room: DM.into(), read: true });

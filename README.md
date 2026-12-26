@@ -32,11 +32,11 @@ The archive holds a single `zeux` binary, the themes and the README. It runs on 
 
 On Linux itself: `./scripts/build-linux.sh` (builds into `dist/zeux-linux/`).
 
-**Discord (web)**, optional: a plugin that reads Discord through its own web client, in a hidden browser (Chromium, about 340 MB on disk). Zeux does without it, and it isn't in the builds above. With the tools above, and Zeux closed:
+**Discord (web)**, optional: a plugin with Discord through its own web client, in a hidden browser (Chromium, about 340 MB on disk). Zeux does without it, and it isn't in the builds above. With the tools above, and Zeux closed:
 ```powershell
 scripts\build-web.ps1 -Install  # builds both plugins and puts them in %LOCALAPPDATA%\Zeux\plugins
 ```
-Then Add account → Discord (web), and sign in on Discord's own page. `-Linux` makes `dist\zeux-web-linux-x86_64.tar.gz` instead, to unpack in `~/.config/zeux/plugins/` (not tried on Linux yet). More in [docs/PLAN.md](docs/PLAN.md), §9.2.
+Then Add account → Discord (web), and sign in on Discord's own page. It only reads until you turn on Settings → Accounts → Write to Discord. `-Linux` makes `dist\zeux-web-linux-x86_64.tar.gz` instead, to unpack in `~/.config/zeux/plugins/` (not tried on Linux yet). More in [docs/PLAN.md](docs/PLAN.md), §9.2.
 
 **CI:** `.github/workflows/build.yml` builds the Windows `.exe` and the Linux binary on every push and uploads them as artifacts.
 

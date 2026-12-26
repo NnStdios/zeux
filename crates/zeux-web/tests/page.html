@@ -1,16 +1,24 @@
 <!doctype html>
 <!-- What of Discord's web client Zeux goes by, for tests/discord.rs: how it signs in, connects,
-     goes to a chat, loads it, marks it read and is signed out. Written for the test; nothing of
-     Discord's own is in it. -->
+     goes to a chat, loads it, marks it read, writes there with the keyboard and is signed out.
+     Written for the test; nothing of Discord's own is in it. -->
 <title>Not Discord</title>
-<style>#chat { height: 600px; overflow-y: scroll } li { height: 40px }</style>
+<style>#chat { height: 600px; overflow-y: scroll } #chat li { min-height: 40px } [role=textbox] { white-space: pre-wrap; min-height: 20px }</style>
 <div id="chat"><ol data-list-id="chat-messages"></ol></div>
+<form>
+  <div id="bar"></div>
+  <ul id="files"></ul>
+  <div id="box" role="textbox" data-slate-editor="true" contenteditable="true" aria-expanded="false"></div>
+  <input type="file" multiple hidden>
+</form>
+<div id="front"></div>
 <script>
 const box = document.getElementById('chat'), list = box.firstChild
 // (the header says that the page asked, not something beside it)
-const api = (path, method = 'GET') => fetch('/api/v9' + path, { method, headers: { authorization: localStorage.token, 'x-page': '1' } })
+const api = (path, method = 'GET', body) => fetch('/api/v9' + path, { method, body: body && JSON.stringify(body), headers: { authorization: localStorage.token, 'x-page': '1' } })
 let ws, session = false, beats = []
 let chat = null, first = null, last = null, busy = false
+const news = {}
 
 function signedOut() {
   localStorage.removeItem('token')
@@ -33,7 +41,8 @@ function connect() {
     if (typeof e.data !== 'string') return
     const m = JSON.parse(e.data)
     session = true
-    if (m.channel && m.channel === chat) { add(m.id, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
+    if (m.channel) news[m.channel] = m
+    if (m.channel && m.channel === chat) { add(m, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
   }
   ws.onclose = e => {
     beats.forEach(b => { clearTimeout(b); clearInterval(b) })
@@ -41,9 +50,16 @@ function connect() {
   }
 }
 
-function add(id, before) {
-  const li = document.createElement('li')
-  li.textContent = id
+function make(tag, attributes, ...inside) {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attributes)) e.setAttribute(k, v)
+  e.append(...inside)
+  return e
+}
+
+function add(m, before) {
+  const text = make('div', { id: `message-content-${m.id}` }, m.content ?? '')
+  const li = make('li', { id: `chat-messages-${chat}-${m.id}` }, make('div', { role: 'article', 'data-list-item-id': `chat-messages___chat-messages-${chat}-${m.id}`, tabindex: -1 }, text))
   before ? list.prepend(li) : list.append(li)
 }
 
@@ -54,11 +70,16 @@ async function posts() {
   await api(`/channels/${FORUM}/post-data`, 'POST')
 }
 
-async function load(before) {
+async function load(before, around) {
   busy = true
-  const got = await (await api(`/channels/${chat}/messages?${before ? `before=${before}&` : ''}limit=50`)).json()
-  for (const m of got) add(m.id, true)
+  const got = await (await api(`/channels/${chat}/messages?${before ? `before=${before}&` : around ? `around=${around}&` : ''}limit=50`)).json()
+  for (const m of got) add(m, true)
+  // (it keeps only so many: further up, the last ones go)
+  while (before && list.children.length > 55) list.lastChild.remove()
+  if (around) { first = last = null; busy = false; return }
   first = got.length === 50 ? got[49].id : null
+  const later = news[chat]
+  if (!before && later && !(got[0]?.id >= later.id)) { add(later, false); got.unshift(later) }
   if (!before) { last = got[0]?.id; box.scrollTop = box.scrollHeight; ack() }
   busy = false
 }
@@ -77,13 +98,114 @@ document.addEventListener('visibilitychange', ack)
 
 // the address says what is on screen
 function route() {
-  const [, , , c] = location.pathname.split('/')
-  if (!c || c === chat) return
+  const [, , , c, message] = location.pathname.split('/')
+  if (!c || c === chat && !message && last) return
   chat = c; first = last = null
   list.replaceChildren()
-  c === FORUM ? posts() : load()
+  drop()
+  c === FORUM ? posts() : load(null, message)
 }
 addEventListener('popstate', route)
+
+// ---- writing: what the keys do there ----
+
+const editor = document.getElementById('box'), bar = document.getElementById('bar'), files = document.getElementById('files'), front = document.getElementById('front')
+const picks = document.querySelector('input[type=file]')
+const EMOJI = { tada: '\u{1F389}', thumbsup: '\u{1F44D}' }
+let replyTo = null, says = null
+
+function drop() { replyTo = null; bar.replaceChildren() }
+const text = e => e.innerText.replace(/\n$/, '')
+
+// a dialog that asks first; its last button does it
+function ask(yes, does) {
+  const button = (name, f) => { const b = make('button', { 'data-mana-component': 'button', type: 'button' }, name); b.onclick = () => { front.replaceChildren(); f() }; return b }
+  front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true', 'data-dialog': 'modal' }, 'Sure?', button('Cancel', () => {}), button(yes, does)))
+}
+
+function pick(message) {
+  const search = make('input', {}), grid = make('div', { id: 'emoji-picker-grid' })
+  search.oninput = () => grid.replaceChildren(...Object.entries(EMOJI).filter(([name]) => name.includes(search.value)).map(([name, e]) => {
+    const b = make('button', { type: 'button', 'data-type': 'emoji', 'data-name': name, 'data-surrogates': e }, e)
+    b.onclick = () => { front.replaceChildren(); react(message, e, true) }
+    return b
+  }))
+  // (it takes a moment to be there)
+  setTimeout(() => { front.replaceChildren(make('div', { id: 'emoji-picker-tab-panel' }, search, grid)); search.focus() }, 200)
+}
+
+function react(message, emoji, on) {
+  api(`/channels/${chat}/messages/${message}/reactions/${encodeURIComponent(emoji)}/%40me`, on ? 'PUT' : 'DELETE')
+  const li = document.getElementById(`chat-messages-${chat}-${message}`)
+  if (!on) return li.querySelector('[aria-pressed]').remove()
+  const b = make('div', { role: 'button', 'aria-pressed': 'true', tabindex: 0 }, make('img', { 'data-type': 'emoji', 'data-name': emoji }))
+  b.onkeydown = e => { if (e.key === 'Enter') react(message, emoji, false) }
+  li.append(b)
+}
+
+function edit(message) {
+  const li = document.getElementById(`chat-messages-${chat}-${message}`), content = li.querySelector('[id^=message-content]')
+  const e = make('div', { role: 'textbox', 'data-slate-editor': 'true', contenteditable: 'true' }, content.textContent)
+  e.done = () => { api(`/channels/${chat}/messages/${message}`, 'PATCH', { content: text(e) }); content.textContent = text(e); e.remove() }
+  li.append(e)
+}
+
+async function send() {
+  const content = text(editor), attachments = [...picks.files].map((f, id) => ({ id, filename: f.name }))
+  if (!content.trim() && !attachments.length) return
+  const body = { content: content.trim(), nonce: '1', ...(replyTo && { message_reference: { message_id: replyTo } }), ...(attachments.length && { attachments }) }
+  editor.replaceChildren(); picks.value = ''; files.replaceChildren(); drop()
+  editor.oninput()
+  const to = chat, r = await api(`/channels/${chat}/messages`, 'POST', body), m = await r.json()
+  if (m.captcha_key) front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'Are you human?'))
+  if (r.ok && to === chat) { add(m, false); last = m.id }
+}
+
+// the words before the cursor may be a name: then Enter picks what's offered
+editor.oninput = () => {
+  editor.ariaExpanded = /(^|\s)[@#:]\w+$/.test(editor.innerText)
+  if (!text(editor)) { clearTimeout(says); says = null }
+  else says ??= setTimeout(() => api(`/channels/${chat}/typing`, 'POST'), 800)
+}
+picks.onchange = () => files.replaceChildren(...[...picks.files].map((f, i) => make('li', { 'data-list-item-id': `attachments___${i}` }, f.name)))
+
+document.addEventListener('mousedown', () => document.documentElement.classList.remove('keyboard-mode'))
+document.addEventListener('keydown', e => {
+  // (only what a keyboard could have done)
+  if (!e.isTrusted) return
+  if (e.key === 'Tab') document.documentElement.classList.add('keyboard-mode')
+  const field = e.target.closest?.('[role=textbox]'), here = e.target.closest?.('[data-list-item-id^=chat-messages]')
+  if (e.ctrlKey && e.key === 'p') {
+    e.preventDefault()
+    return api(`/channels/${chat}/messages/pins?limit=50`)
+  }
+  if (e.key === 'Escape' && e.shiftKey) return api('/read-states/ack-bulk', 'POST', {})
+  if (field && e.key === 'Enter') {
+    e.preventDefault()
+    if (e.shiftKey) return document.execCommand('insertLineBreak')
+    if (field.ariaExpanded === 'true') { field.textContent = 'it picked something'; field.ariaExpanded = 'false'; return }
+    return field === editor ? send() : field.done()
+  }
+  if (e.key === 'Escape') {
+    if (field?.ariaExpanded === 'true') return field.ariaExpanded = 'false'
+    if (front.firstChild) return front.replaceChildren()
+    if (field && field !== editor) return field.remove()
+    if (replyTo) return drop()
+    if (location.pathname.split('/')[4]) history.pushState({}, '', location.pathname.split('/').slice(0, 4).join('/'))
+    last ??= list.lastChild?.id.split('-').at(-1)
+    return ack()
+  }
+  if (!here || !document.documentElement.classList.contains('keyboard-mode') || e.ctrlKey) return
+  const message = here.dataset.listItemId.split('-').at(-1)
+  const does = {
+    r: () => { replyTo = message; bar.replaceChildren(make('span', { id: 'channel-reply-bar-a11y-description' }, 'Replying')); editor.focus() },
+    e: () => edit(message),
+    p: () => ask('Pin', () => api(`/channels/${chat}/messages/pins/${message}`, 'PUT')),
+    '+': () => pick(message),
+    Backspace: () => ask('Delete', () => { api(`/channels/${chat}/messages/${message}`, 'DELETE'); here.closest('li').remove() }),
+  }[e.key]
+  if (does) { e.preventDefault(); does() }
+})
 
 if (location.pathname === '/login') {
   // the test says when "the user" has signed in

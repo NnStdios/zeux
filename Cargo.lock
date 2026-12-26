@@ -11003,6 +11003,7 @@ dependencies = [
 name = "zeux-discord-web"
 version = "0.1.0"
 dependencies = [
+ "emojis",
  "flate2",
  "serde_json",
  "tokio",
