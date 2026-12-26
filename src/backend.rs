@@ -3211,7 +3211,7 @@ pub fn new_chat_from(app: &App, ui: &AppWindow, i: i32) {
     s.set_new_chat_hint(match plugin(protocol) {
         Some(m) if m.chat_hint.is_empty() => "Their name, or the room's".into(),
         Some(m) => m.chat_hint.as_str().into(),
-        None => "A name, @someone:matrix.org or #room:matrix.org".into(),
+        None => "A name (or #room) on your server, @someone:matrix.org…".into(),
     });
     s.set_new_chat_makes_rooms(protocol == "matrix");
     s.set_new_chat_error("".into());

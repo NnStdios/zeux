@@ -2197,9 +2197,11 @@ async fn new_dm(client: &Client, user: OwnedUserId, starting: &Starting) -> Resu
 
 /// A DM with a user (the existing one, else a new one), or a room joined by alias or id.
 async fn start_chat(client: &Client, target: &str, starting: &Starting) -> Result<String, String> {
-    use matrix_sdk::ruma::{OwnedRoomOrAliasId, OwnedUserId};
-    if target.starts_with('@') {
-        let user = OwnedUserId::try_from(target).map_err(|_| format!("{target} isn't a Matrix user id (@name:server)"))?;
+    use matrix_sdk::ruma::OwnedRoomOrAliasId;
+    // (without a server it's somebody, or a room, on ours)
+    let server = client.user_id().map(|u| u.server_name().to_string()).unwrap_or_default();
+    if !target.starts_with(['#', '!']) {
+        let user = room::full_user(target, &server)?;
         if Some(user.as_ref()) == client.user_id() {
             return Err("That's you.".into());
         }
@@ -2213,7 +2215,8 @@ async fn start_chat(client: &Client, target: &str, starting: &Starting) -> Resul
         client.account().fetch_user_profile_of(&user).await.map_err(|e| format!("{user}: {}", short_err(&e.to_string())))?;
         new_dm(client, user, starting).await
     } else {
-        let id = OwnedRoomOrAliasId::try_from(target).map_err(|_| format!("{target} isn't a room (#room:server or !id:server)"))?;
+        let whole = if target.starts_with('#') { room::full_address(target, &server)?.map(|a| a.to_string()).unwrap_or_default() } else { target.to_string() };
+        let id = OwnedRoomOrAliasId::try_from(whole).map_err(|_| format!("{target} isn't a room (#room:server or !id:server)"))?;
         let room = client.join_room_by_id_or_alias(&id, &[]).await.map_err(|e| short_err(&e.to_string()))?;
         Ok(room.room_id().to_string())
     }

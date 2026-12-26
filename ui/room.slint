@@ -245,7 +245,7 @@ export component RoomDialog inherits Glass {
                 }
                 if r.can-invite: Field {
                     label: "Invite someone";
-                    placeholder: "@name:server";
+                    placeholder: "A name on your server, or @name:server";
                     action: "Invite";
                     once: true;
                     save(t) => { AppState.room-set("invite", t); }

@@ -238,7 +238,7 @@ pub async fn change(room: &Room, change: RoomChange) -> Result<Option<RoomPerson
             }));
         }
         RoomChange::Invite(who) => {
-            let id = OwnedUserId::try_from(who.trim()).map_err(|_| "an address looks like @name:server".to_string())?;
+            let id = full_user(&who, room.own_user_id().server_name().as_str())?;
             room.invite_user_by_id(&id).await.map_err(err)?;
         }
         RoomChange::Remove { who, ban, reason } => {
@@ -247,7 +247,7 @@ pub async fn change(room: &Room, change: RoomChange) -> Result<Option<RoomPerson
             if ban { room.ban_user(&id, reason).await } else { room.kick_user(&id, reason).await }.map_err(err)?;
         }
         RoomChange::Unban(who) => {
-            let id = OwnedUserId::try_from(who.as_str()).map_err(|e| e.to_string())?;
+            let id = full_user(&who, room.own_user_id().server_name().as_str())?;
             room.unban_user(&id, None).await.map_err(err)?;
         }
         RoomChange::Address(to) => {
@@ -398,8 +398,18 @@ async fn delete(room: &Room) -> Result<(), String> {
     room.leave().await.map_err(err)
 }
 
+/// A person as typed: `@name:server`, or the name alone for someone on our own server.
+pub fn full_user(typed: &str, server: &str) -> Result<OwnedUserId, String> {
+    let t = typed.trim().trim_start_matches('@');
+    let whole = if t.contains(':') { format!("@{t}") } else { format!("@{}:{server}", t.to_lowercase()) };
+    if t.is_empty() || t.starts_with(':') || t.contains(char::is_whitespace) {
+        return Err("a Matrix address looks like @name:server".into());
+    }
+    OwnedUserId::try_from(whole).map_err(|_| "a Matrix address looks like @name:server".into())
+}
+
 /// An address as typed (`#name:server`, `#name` or `name`), whole; None for an empty one.
-fn full_address(typed: &str, server: &str) -> Result<Option<OwnedRoomAliasId>, String> {
+pub fn full_address(typed: &str, server: &str) -> Result<Option<OwnedRoomAliasId>, String> {
     let t = typed.trim().trim_start_matches('#');
     if t.is_empty() {
         return Ok(None);
@@ -519,6 +529,12 @@ mod tests {
 
     #[test]
     fn addresses() {
+        let u = |t: &str| full_user(t, "x.org").map(|u| u.to_string()).ok();
+        for t in ["ana", "@ana", " Ana ", "@ana:x.org"] {
+            assert_eq!(u(t).as_deref(), Some("@ana:x.org"), "{t}");
+        }
+        assert_eq!(u("ana:y.org:8448").as_deref(), Some("@ana:y.org:8448"));
+        assert_eq!([u(""), u("@"), u(":x.org"), u("ana banana")], [None, None, None, None]);
         let a = |t: &str| full_address(t, "x.org").map(|a| a.map(|a| a.to_string()));
         assert_eq!(a(" "), Ok(None));
         for t in ["cats", "#cats", "#cats:x.org", " cats:x.org "] {
