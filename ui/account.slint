@@ -458,6 +458,17 @@ export component AccountDialog inherits Glass {
             }
         }
 
+        // ---------------- the site itself ----------------
+        if a.own-page && !a.off: VerticalLayout {
+            spacing: 10px;
+            Label { text: "THE SITE ITSELF"; }
+            Line { text: "What Zeux doesn't do for you (friend requests, invites, settings, a captcha), you do on \{a.server}: it opens in a window, signed in as this account. If the site wanted something before you can write again, close the window once it's done."; }
+            HorizontalLayout {
+                alignment: start;
+                Button { text: "Open \{a.server}"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("own-page", ""); } }
+            }
+        }
+
         // ---------------- Mumble: the certificate ----------------
         if a.protocol == "mumble": VerticalLayout {
             spacing: 10px;

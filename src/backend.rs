@@ -3195,6 +3195,7 @@ fn ui_account(i: usize, a: &AccountInfo) -> Account {
         avatar: avatar_key(&a.id, &a.avatar),
         name: a.display_name.clone().into(),
         off: a.off,
+        own_page: caps(a.protocol).own_page,
     }
 }
 
@@ -8033,6 +8034,18 @@ fn split_host(s: &str) -> (String, u16) {
     (s.to_string(), zeux_mumble::DEFAULT_PORT)
 }
 
+/// The name of the site a chat can be opened on ([`core::Capabilities::own_page`]), if there is one.
+pub fn site_of(account: &str) -> Option<String> {
+    with_net(|n| n.accounts.iter().find(|a| a.id == account && !a.off && caps(a.protocol).own_page).map(|a| a.server.clone())).flatten()
+}
+
+/// Opens the account's own site in a window, at a chat ("": wherever it begins).
+pub fn own_page(ui: &AppWindow, account: &str, room: &str) {
+    let Some(site) = site_of(account) else { return };
+    toast(ui, &format!("Opening {site} in a window…"));
+    account_cmd(account, AccountCommand::OwnPage { room: room.to_string() });
+}
+
 /// Settings → Accounts: a row's "⋯".
 pub fn account_open(app: &mut App, ui: &AppWindow, i: usize) {
     let s = st(ui);
@@ -8230,6 +8243,10 @@ pub fn account_action(action: &str, text: &str) {
                 s.set_sessions_loading(true);
                 account_cmd(&id, AccountCommand::EndSession { id: x.id.to_string(), password: password.to_string() });
             });
+        }
+        "own-page" => {
+            s.set_show_account(false);
+            own_page(&ui, &id, "");
         }
         "show-verify" => s.set_e2ee_step("verify".into()),
         "setup-recovery" => e2ee(E2eeAction::SetupRecovery),

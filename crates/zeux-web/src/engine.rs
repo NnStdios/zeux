@@ -11,7 +11,7 @@
 //! sign-in's token is in them ([`HEARD`]).
 //!
 //! A page has the microphone, and is heard, only while the user is in a call in it, which they joined
-//! in Zeux ([`Page::call`]). It never has the camera or the screen.
+//! in Zeux, or while it's theirs, in a window ([`Page::call`]). It never has the camera or the screen.
 //!
 //! CEF works on the program's main thread ([`run`]); everything here can be called from any other.
 
@@ -133,11 +133,20 @@ impl Page {
     }
 
     /// Whether the page is in front of the user: what Zeux shows of it is. Otherwise it's a tab in
-    /// the background, which draws nothing.
+    /// the background, which draws nothing. One in a window comes before the others.
     pub fn front(&self, front: bool) {
         let id = self.id;
         on_ui(move || {
-            let host = PAGES.with_borrow(|p| p.get(&id).and_then(|l| l.browser.host()));
+            let (host, window) = PAGES.with_borrow(|p| p.get(&id).map_or((None, None), |l| (l.browser.host(), l.window.clone())));
+            if let Some(w) = window {
+                if front {
+                    if w.is_minimized() != 0 {
+                        w.restore();
+                    }
+                    w.activate();
+                }
+                return;
+            }
             if let Some(h) = host {
                 h.was_hidden(i32::from(!front));
                 h.set_focus(i32::from(front));
@@ -571,6 +580,9 @@ wrap_client! {
         fn permission_handler(&self) -> Option<PermissionHandler> {
             Some(Permissions::new(self.link.clone()))
         }
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(NoGoodbyes::new())
+        }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(NoDownloads::new())
         }
@@ -726,6 +738,21 @@ wrap_permission_handler! {
         fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _id: u64, _origin: Option<&CefString>, _wanted: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
             if let Some(c) = callback {
                 c.cont(PermissionRequestResult::DENY);
+            }
+            1
+        }
+    }
+}
+
+// A page that is closed is closed: one that asks first ("Leave site?", in a call) would stay, with the
+// microphone, after Zeux is gone.
+wrap_jsdialog_handler! {
+    struct NoGoodbyes;
+
+    impl JsdialogHandler {
+        fn on_before_unload_dialog(&self, _browser: Option<&mut Browser>, _message: Option<&CefString>, _is_reload: i32, callback: Option<&mut JsdialogCallback>) -> i32 {
+            if let Some(c) = callback {
+                c.cont(1, None);
             }
             1
         }

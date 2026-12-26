@@ -808,6 +808,12 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     items.push(divider());
                     items.push(icon(item("save-chat", "Save as text…"), "download"));
                 }
+                // the chat on its platform's site
+                let on_site = backend::one_chat(&keys_of(app, &c)).filter(|_| matches!(what, "dm" | "channel" | "room") && backend::is_real(app)).and_then(|(a, _)| backend::site_of(&a));
+                if let Some(site) = on_site {
+                    items.push(divider());
+                    items.push(icon(item("own-page", &format!("Open on {site}")), "link"));
+                }
                 // a Matrix room's or space's settings
                 let own = space_items(app, what, &c, at);
                 if !own.is_empty() {
@@ -993,6 +999,11 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
         }
         "read" => mark_read(app, ui, &chats),
         "save-chat" => backend::save_chat(app, ui, &title),
+        "own-page" => {
+            if let Some((account, room)) = backend::one_chat(&keys_of(app, &chats)) {
+                backend::own_page(ui, &account, &room);
+            }
+        }
         _ if id.starts_with("mute-for:") => {
             set_muted(app, ui, &chats, true);
             if let (Some((account, room)), Ok(hours)) = (backend::one_chat(&keys_of(app, &chats)), id[9..].parse()) {

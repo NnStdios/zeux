@@ -1421,6 +1421,7 @@ impl Account {
             | AccountCommand::TrustCert { .. }
             | AccountCommand::RemoveServer { .. }
             | AccountCommand::KeepChat { .. }
+            | AccountCommand::OwnPage { .. }
             | AccountCommand::Profile(_)
             | AccountCommand::TellOrder { .. }
             | AccountCommand::Voice { .. }

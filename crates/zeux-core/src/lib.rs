@@ -1258,6 +1258,9 @@ pub enum AccountCommand {
     /// Notify for every message in these rooms, or only for mentions (Matrix: the room's push
     /// rule; either one replaces a mute).
     Notify { rooms: Vec<String>, mentions_only: bool },
+    /// The user wants the platform's own site, in a window and signed in as this account
+    /// (`Capabilities::own_page`), at this chat ("": wherever it begins).
+    OwnPage { room: String },
     Logout,
 }
 
@@ -1610,6 +1613,9 @@ pub struct Capabilities {
     /// Zeux through `Ctx::call`: there is no push-to-talk in them, none of Zeux's voice settings
     /// apply, and one that ended by a crash isn't joined again by itself.
     pub own_sound: bool,
+    /// Its own site can be opened in a window, signed in as the account, for what Zeux doesn't do
+    /// itself (`AccountCommand::OwnPage`).
+    pub own_page: bool,
     /// Every channel is a voice channel and a text chat at once (Mumble).
     pub voice_in_every_channel: bool,
     /// Channels are shown in the server's own order (else the latest active first).

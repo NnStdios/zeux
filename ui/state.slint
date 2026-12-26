@@ -521,6 +521,7 @@ export struct Account {
     avatar: string,       // its picture (AppState.avatar-of)
     name: string,         // your display name there
     off: bool,            // turned off: not connecting (Settings → Accounts)
+    own-page: bool,       // its site can be opened in a window, signed in as this account
 }
 
 // a Matrix room's or space's settings (its dialog); can-…: what you may change there

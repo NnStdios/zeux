@@ -44,7 +44,7 @@ pub struct Open {
     /// The name of its profile (cookies, storage): a folder in the browser's own.
     pub profile: String,
     pub url: String,
-    /// A window, for signing in. Otherwise the page is never on screen.
+    /// A window, for signing in or for the user themself. Otherwise the page is never on screen.
     pub shown: bool,
     /// The sites the page itself may go to, with what's under them ("discord.com").
     pub hosts: Vec<String>,
