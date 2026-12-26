@@ -7,8 +7,12 @@
 //! - Something is done once Discord answered the page's own request with a yes. Zeux makes none.
 //! - Where Discord wants the user themself (a captcha, a phone number), it's left alone and said
 //!   ([`Failed::Stop`]): Zeux never solves or goes around those.
+//!
+//! The page's part of calls is here too ([`crate::call`] has the rest).
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -24,6 +28,10 @@ const ANSWERS: Duration = Duration::from_secs(20);
 const UPLOADS: Duration = Duration::from_secs(600);
 /// The page's list of a channel's emoji may take a moment to be there.
 const PICKER: Duration = Duration::from_secs(6);
+/// So may a microphone, until it's on.
+const MICROPHONE: Duration = Duration::from_secs(6);
+/// And a call, until the page says it's in one.
+const CALL: Duration = Duration::from_secs(12);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -43,6 +51,12 @@ pub enum What {
     ReadServer { rooms: Vec<String> },
     /// The user is typing (the page says so itself once something is in its box).
     Typing,
+    /// Into a voice channel's call, with the microphone and the sound as they are in Zeux.
+    Join { mute: bool, deaf: bool },
+    /// The microphone and the sound of the call the page is in, off or on.
+    Hush { mute: bool, deaf: bool },
+    /// Out of the call.
+    Leave,
 }
 
 /// Something the user did, still to be done in the page.
@@ -69,7 +83,14 @@ impl What {
             What::Pins => "the list of pins",
             What::Read | What::ReadServer { .. } => "marking as read",
             What::Typing => "showing that we type",
+            What::Join { .. } => "joining a call",
+            What::Hush { .. } => "turning the microphone or the sound off or on",
+            What::Leave => "leaving a call",
         }
+    }
+
+    pub fn of_a_call(&self) -> bool {
+        matches!(self, What::Join { .. } | What::Hush { .. } | What::Leave)
     }
 }
 
@@ -85,6 +106,20 @@ impl Job {
             _ => None,
         }
     }
+}
+
+/// What something being done in the page and whatever else wants the page know of each other.
+#[derive(Default)]
+pub struct Way {
+    /// It has to go: typing isn't shown any longer, a call isn't joined.
+    pub hurry: Notify,
+    /// A file is on its way up: until it's there the page is free.
+    pub free: AtomicBool,
+    pub freed: Notify,
+    /// Something else is done there meanwhile, and a dialog is about that.
+    pub lent: AtomicBool,
+    /// Somebody is calling the user: Escape would turn them down.
+    pub rings: Arc<AtomicBool>,
 }
 
 /// Discord answered something the page asked for.
@@ -185,7 +220,13 @@ const dialog = [...document.querySelectorAll('[role="alertdialog"], [role="dialo
 const replying = !!document.getElementById('channel-reply-bar-a11y-description')
 const files = document.querySelectorAll('form [data-list-item-id^="attachments"]').length
 const same = s => (s ?? '').replaceAll('\uFE0F', '')
+const area = [...document.querySelectorAll('section')].find(s => s.querySelectorAll('[role="switch"][aria-checked]').length > 1) ?? null
+const off = i => { const s = area?.querySelectorAll('[role="switch"][aria-checked]')[i]; return s ? s.getAttribute('aria-checked') === 'true' : null }
+const call = area?.querySelector('a[href^="/channels/"]') ?? null
 "#;
+/// The user's own part of the page has two switches: the microphone is off, the sound is off.
+const NO_MICROPHONE: usize = 0;
+const NO_SOUND: usize = 1;
 
 /// The page, while something is done in it.
 struct Desk {
@@ -193,15 +234,14 @@ struct Desk {
     room: String,
     path: String,
     answers: mpsc::UnboundedReceiver<Answered>,
-    hurry: Arc<Notify>,
+    way: Arc<Way>,
     /// It went to an old message, away from the chat's end.
     away: bool,
 }
 
-/// Does it. What Discord answered, if there's something in it. `hurry`: something else is waiting,
-/// so typing isn't shown any longer.
-pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered>, hurry: Arc<Notify>) -> Result<Value, Failed> {
-    let mut desk = Desk { hand, room: job.room, path: job.path, answers, hurry, away: false };
+/// Does it. What Discord answered, if there's something in it.
+pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered>, way: Arc<Way>) -> Result<Value, Failed> {
+    let mut desk = Desk { hand, room: job.room, path: job.path, answers, way, away: false };
     let r = match &job.what {
         What::Send { content, reply, .. } => desk.send(content, reply.as_deref()).await,
         What::File { path, reply, .. } => desk.file(path, reply.as_deref()).await,
@@ -213,6 +253,9 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Read => desk.read().await,
         What::ReadServer { .. } => desk.read_server().await,
         What::Typing => desk.typing().await,
+        What::Join { mute, deaf } => desk.join(*mute, *deaf).await,
+        What::Hush { mute, deaf } => desk.hush(*mute, *deaf).await,
+        What::Leave => desk.leave(Duration::from_millis(800)).await,
     };
     let r = match r {
         Err(Failed::No(why)) => Err(desk.tidy(&job.what, why).await),
@@ -247,6 +290,9 @@ impl Desk {
     }
 
     async fn press(&self, keys: &str) -> Result<(), Failed> {
+        if keys == "Escape" && self.way.rings.load(Relaxed) {
+            return Ok(());
+        }
         self.hand.press(keys).await.map_err(|e| Failed::No(format!("Discord's page didn't take a key ({e})")))
     }
 
@@ -276,6 +322,9 @@ impl Desk {
                 Err(_) if Instant::now() >= end => return Err("Discord didn't answer. Look in the chat before you do it again".into()),
                 Err(_) => {
                     look = Instant::now() + Duration::from_secs(1);
+                    if self.way.lent.load(Relaxed) {
+                        continue;
+                    }
                     if let Some(said) = self.dialog().await? {
                         return Err(Failed::No(format!("Discord says: “{said}”")));
                     }
@@ -321,6 +370,11 @@ impl Desk {
             }
             sleep(Duration::from_millis(80)).await;
         }
+        self.clear().await
+    }
+
+    /// Nothing is in front of the page any more.
+    async fn clear(&self) -> Result<(), Failed> {
         for tries in 0.. {
             let Some(said) = self.dialog().await? else { break };
             if tries == 2 {
@@ -388,15 +442,43 @@ impl Desk {
     /// The box is as for a new message: no reply begun, no file that was left there.
     async fn fresh(&self) -> Result<(), Failed> {
         for _ in 0..2 {
-            let v = self.js("if (replying) box?.focus(); return replying ? 'reply' : files ? 'files' : null").await?;
-            match v.as_str() {
-                Some("reply") => self.press("Escape").await?,
-                Some(_) => return Err("a file was left in Discord's message box; try again in a moment".into()),
-                None => return Ok(()),
+            if self.js("if (replying) box?.focus(); return replying").await? != true {
+                break;
             }
+            self.press("Escape").await?;
             self.until(Duration::from_secs(1), "return !replying").await?;
         }
-        Ok(())
+        self.no_files().await
+    }
+
+    /// Files that were left in the box go from it.
+    async fn no_files(&self) -> Result<(), Failed> {
+        if self.js("return files > 0").await? != true {
+            return Ok(());
+        }
+        // (the client's own shortcut on one of them, for all)
+        if self.take("document.querySelector('form [data-list-item-id^=\"attachments\"]')").await? {
+            self.press("Ctrl+Backspace").await?;
+        }
+        match self.until(Duration::from_secs(2), "return files === 0").await? {
+            Some(_) => Ok(()),
+            None => Err("a file was left in the message box of Discord's page".into()),
+        }
+    }
+
+    /// An element (which: in a script) has the focus, and the page's keyboard shortcuts are about it.
+    async fn take(&self, which: &str) -> Result<bool, Failed> {
+        let focus = format!("const i = {which}; if (!i) return null; i.scrollIntoView({{ block: 'center' }}); i.focus(); return document.activeElement === i ? document.documentElement.classList.contains('keyboard-mode') ? 'keys' : 'mouse' : null");
+        let mode = self.until(Duration::from_secs(3), &focus).await?;
+        if mode.as_ref().and_then(Value::as_str) == Some("mouse") {
+            // (its shortcuts work for who goes about it with the keyboard: Tab says so)
+            self.press("Tab").await?;
+            sleep(Duration::from_millis(80)).await;
+            self.until(Duration::from_secs(3), &focus).await?;
+        }
+        // (the page follows a moment later)
+        sleep(Duration::from_millis(80)).await;
+        Ok(mode.is_some())
     }
 
     async fn send(&mut self, content: &str, reply: Option<&str>) -> Result<Value, Failed> {
@@ -440,7 +522,20 @@ impl Desk {
             return Err(Failed::No(format!("Discord says: “{said}”")));
         }
         self.js("box?.focus()").await?;
-        self.sent(UPLOADS).await
+        // (once it's on its way, the page can be anywhere)
+        let way = self.way.clone();
+        let lend = async {
+            sleep(Duration::from_millis(1500)).await;
+            way.free.store(true, Relaxed);
+            way.freed.notify_one();
+            std::future::pending().await
+        };
+        let r = tokio::select! {
+            r = self.sent(UPLOADS) => r,
+            r = lend => r,
+        };
+        self.way.free.store(false, Relaxed);
+        r
     }
 
     /// The message is on the page, and the page's keyboard shortcuts are about it.
@@ -454,20 +549,9 @@ impl Desk {
             }
             sleep(Duration::from_millis(300)).await;
         }
-        let focus = format!("const i = item({m}); if (!i) return null; i.scrollIntoView({{ block: 'center' }}); i.focus(); return document.activeElement === i ? document.documentElement.classList.contains('keyboard-mode') ? 'keys' : 'mouse' : null");
-        let mode = self.until(Duration::from_secs(3), &focus).await?;
-        if mode.as_ref().and_then(Value::as_str) == Some("mouse") {
-            // (its shortcuts work for who goes about it with the keyboard: Tab says so)
-            self.press("Tab").await?;
-            sleep(Duration::from_millis(80)).await;
-            self.until(Duration::from_secs(3), &focus).await?;
-        }
-        match mode {
-            Some(_) => {
-                sleep(Duration::from_millis(80)).await;
-                Ok(())
-            }
-            None => Err("Discord's page didn't take the message".into()),
+        match self.take(&format!("item({m})")).await? {
+            true => Ok(()),
+            false => Err("Discord's page didn't take the message".into()),
         }
     }
 
@@ -616,16 +700,136 @@ impl Desk {
         self.enter("box").await?;
         self.hand.type_text(".").await?;
         let to = format!("/channels/{}/typing", self.room);
-        let hurry = self.hurry.clone();
+        let way = self.way.clone();
         let r = tokio::select! {
             r = self.answer(Duration::from_millis(2500), |p| p == to, false) => r,
-            _ = hurry.notified() => Ok(Value::Null),
+            _ = way.hurry.notified() => Ok(Value::Null),
         };
         self.press("Backspace").await?;
         match r {
             Err(Failed::Stop(why)) => Err(Failed::Stop(why)),
             _ => Ok(Value::Null),
         }
+    }
+
+    // ---- calls ----
+
+    /// Into the call of the voice channel, unless the user changes their mind meanwhile.
+    async fn join(&mut self, mute: bool, deaf: bool) -> Result<Value, Failed> {
+        let way = self.way.clone();
+        tokio::select! {
+            r = self.into_call(mute, deaf) => r,
+            _ = way.hurry.notified() => Err("".into()),
+        }
+    }
+
+    async fn into_call(&mut self, mute: bool, deaf: bool) -> Result<Value, Failed> {
+        self.hand.front(true);
+        self.clear().await?;
+        // (in another call it would ask first)
+        self.leave(Duration::from_millis(250)).await?;
+        // before a call the microphone is shown off, however it will be in one: it's turned on, and
+        // off again if it's to be off. Without a microphone one can still listen
+        if let Err(Failed::No(why)) = self.switch(mute, deaf, true).await {
+            eprintln!("the microphone before a call: {why}");
+        }
+        self.clear().await?;
+        self.go(&self.path).await?;
+        let channel = "const e = document.querySelector(`[data-list-item-id=\"channels___${room}\"]`); if (!e || location.pathname !== path) return null; e.scrollIntoView({ block: 'center' }); e.focus(); return document.activeElement === e";
+        if self.until(Duration::from_secs(15), channel).await?.is_none() {
+            return Err("Discord's page doesn't show that voice channel".into());
+        }
+        sleep(Duration::from_millis(150)).await;
+        self.press("Enter").await?;
+        match self.until(CALL, "return call ? 'in' : dialog ? 'asks' : null").await?.as_ref().and_then(Value::as_str) {
+            Some("in") => {}
+            Some(_) => {
+                let said = self.dialog().await?.unwrap_or_default();
+                return Err(Failed::No(format!("Discord asks something first, so join it in the Discord app: “{said}”")));
+            }
+            None => return Err("Discord's page didn't join it".into()),
+        }
+        // (that there's no microphone it says in a dialog)
+        if self.until(Duration::from_secs(1), "return !!dialog").await?.is_some() {
+            self.clear().await?;
+        }
+        Ok(Value::Null)
+    }
+
+    async fn hush(&mut self, mute: bool, deaf: bool) -> Result<Value, Failed> {
+        if self.js("return !!call").await? == true {
+            self.switch(mute, deaf, false).await?;
+        }
+        Ok(Value::Null)
+    }
+
+    /// The switches of the microphone and the sound. `anew`: whatever they show, as before a call
+    /// they don't show all of it.
+    async fn switch(&self, mute: bool, deaf: bool, anew: bool) -> Result<(), Failed> {
+        let no_sound = self.is_off(NO_SOUND).await?;
+        if no_sound && deaf && !anew {
+            return Ok(());
+        }
+        if no_sound {
+            self.turn(NO_SOUND, false).await?;
+        }
+        if self.is_off(NO_MICROPHONE).await? && (anew || !mute) {
+            self.turn(NO_MICROPHONE, false).await?;
+        }
+        if mute {
+            self.turn(NO_MICROPHONE, true).await?;
+        }
+        if deaf {
+            self.turn(NO_SOUND, true).await?;
+        }
+        Ok(())
+    }
+
+    async fn is_off(&self, which: usize) -> Result<bool, Failed> {
+        match self.js(&format!("return off({which})")).await?.as_bool() {
+            Some(off) => Ok(off),
+            None => Err("Discord's page doesn't show its microphone's switch".into()),
+        }
+    }
+
+    /// With the client's shortcut for it, and as its switch then shows.
+    async fn turn(&self, which: usize, off: bool) -> Result<(), Failed> {
+        if self.is_off(which).await? == off {
+            return Ok(());
+        }
+        self.press(if which == NO_SOUND { "Ctrl+Shift+d" } else { "Ctrl+Shift+m" }).await?;
+        let now = self.until(MICROPHONE, &format!("return off({which}) === {off} ? 'done' : dialog ? 'says' : null")).await?;
+        match now.as_ref().and_then(Value::as_str) {
+            Some("done") => Ok(()),
+            Some(_) => Err(Failed::No(format!("Discord says: “{}”", self.dialog().await?.unwrap_or_default()))),
+            None if which == NO_MICROPHONE && !off => Err("Discord's page has no microphone".into()),
+            None => Err("Discord's page didn't take it".into()),
+        }
+    }
+
+    /// Out of the call, if the page is in one. (One that was just being joined is there within `wait`.)
+    async fn leave(&mut self, wait: Duration) -> Result<Value, Failed> {
+        if self.until(wait, "return !!call").await?.is_none() {
+            return Ok(Value::Null);
+        }
+        self.clear().await?;
+        // the button is the last one beside the call's name; if that was another one, of what's
+        // around it
+        for n in 0..3 {
+            let button = format!("if (!call) return 'left'; const all = []; for (let e = call.parentElement; e && e !== area; e = e.parentElement) {{ const b = [...e.querySelectorAll('button')].at(-1); if (b && !all.includes(b)) all.push(b) }} const b = all[{n}]; if (!b) return 'none'; b.focus(); return document.activeElement === b ? 'here' : null");
+            match self.until(Duration::from_secs(1), &button).await?.as_ref().and_then(Value::as_str) {
+                Some("here") => {}
+                Some("left") => return Ok(Value::Null),
+                _ => break,
+            }
+            sleep(Duration::from_millis(80)).await;
+            self.press("Enter").await?;
+            if self.until(Duration::from_secs(3), "return !call").await?.is_some() {
+                return Ok(Value::Null);
+            }
+            self.press("Escape").await?;
+        }
+        Err("Discord's page didn't leave the call".into())
     }
 
     /// Something didn't work out: the page is left as if nothing had been begun. Why it didn't.
@@ -641,10 +845,7 @@ impl Desk {
             }
             if matches!(what, What::Send { .. } | What::File { .. } | What::Typing) && self.js("return !!box && (filled(box) || files > 0)").await? == true {
                 self.enter("box").await?;
-                // a file stays only until the page is loaded again
-                if self.js("return files > 0").await? == true {
-                    self.hand.run("location.reload()").await?;
-                }
+                self.no_files().await?;
             }
             Ok(())
         }

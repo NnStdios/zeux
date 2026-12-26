@@ -1,7 +1,7 @@
 //! Discord (web) as Zeux runs it, a plugin that has its page in the real browser, which is another
 //! (this crate), with a Discord made up on this computer:
-//! signed in to in its window, read, written to, scrolled, left in the background, cut off and taken up
-//! again, there after a restart, and signed out of. Nothing here ever reaches Discord: in this
+//! signed in to in its window, read, written to, called in, scrolled, left in the background, cut off
+//! and taken up again, there after a restart, and signed out of. Nothing here ever reaches Discord: in this
 //! build every address leads to the test's own server (`fake` in Cargo.toml).
 //!
 //! `scripts/build-web.ps1 -Test` runs it. A window opens for some seconds: the sign-in's.
@@ -32,6 +32,9 @@ const DM: &str = "400";
 const FORUM: &str = "140";
 /// Two of its posts: an old one, which only the forum's own list has, and one that's going on.
 const POSTS: [&str; 2] = ["1240000000000000000", "1241000000000000000"];
+/// Two voice channels.
+const LOUNGE: &str = "130";
+const DEN: &str = "131";
 const PICTURE: &str = "https://cdn.discordapp.com/avatars/201/abc.png?size=80";
 
 /// An 8 × 8 PNG.
@@ -117,6 +120,9 @@ fn take(site: &Site, channel: &str, body: &str) -> (u16, Value) {
         // (its event comes first)
         "slowly" => std::thread::sleep(Duration::from_secs(2)),
         _ => {}
+    }
+    if v["attachments"][0]["filename"].as_str().is_some_and(|f| f.contains("large")) {
+        std::thread::sleep(Duration::from_secs(12));
     }
     (200, ours(channel, &sent(site.sent.fetch_add(1, SeqCst) + 1), &v))
 }
@@ -216,6 +222,21 @@ impl Peer {
         self.say(json!({"op": 0, "s": 1, "t": name, "d": d}));
     }
 
+    /// What the page says of us in a call, which everybody is told: the channel ("" for none), and
+    /// that we don't speak or hear.
+    #[track_caller]
+    fn voice(&mut self) -> (String, bool, bool) {
+        let d = self.told(4);
+        let (room, mute, deaf) = (d["channel_id"].as_str().unwrap_or("").to_string(), d["self_mute"] == true, d["self_deaf"] == true);
+        self.we_are(&room, mute, deaf);
+        (room, mute, deaf)
+    }
+
+    fn we_are(&mut self, room: &str, mute: bool, deaf: bool) {
+        let room = Some(room).filter(|r| !r.is_empty());
+        self.event("VOICE_STATE_UPDATE", json!({"guild_id": "100", "channel_id": room, "user_id": "200", "session_id": "made-up-session", "self_mute": mute, "self_deaf": deaf, "mute": false, "deaf": false}));
+    }
+
     /// A new message, for whoever listens and for the page.
     fn message(&mut self, channel: &str, id: &str, text: &str) {
         self.event("MESSAGE_CREATE", msg(channel, id, text));
@@ -238,8 +259,9 @@ fn welcome(peers: &Receiver<Peer>) -> Peer {
     let mut ready: Value = serde_json::from_str(include_str!("../../zeux-discord/tests/ready.json")).unwrap();
     ready["guilds"][0]["channels"][4]["last_message_id"] = json!(id(60));
     ready["guilds"][0]["channels"].as_array_mut().unwrap().push(json!({"id": FORUM, "type": 15, "name": "help", "position": 9, "parent_id": "120", "permission_overwrites": []}));
-    // see, read back, write, attach, react, and delete or pin anyone's
-    ready["guilds"][0]["roles"][0]["permissions"] = json!((1u64 << 10 | 1 << 16 | 1 << 11 | 1 << 15 | 1 << 6 | 1 << 13).to_string());
+    ready["guilds"][0]["channels"].as_array_mut().unwrap().push(json!({"id": DEN, "type": 2, "name": "Den", "position": 9, "parent_id": "121"}));
+    // see, read back, write, attach, react, delete or pin anyone's, join and speak
+    ready["guilds"][0]["roles"][0]["permissions"] = json!((1u64 << 10 | 1 << 16 | 1 << 11 | 1 << 15 | 1 << 6 | 1 << 13 | 1 << 20 | 1 << 21).to_string());
     ready["guilds"][0]["threads"] = json!([post(POSTS[1], "Broken", 0, false)]);
     p.event("READY", ready);
     p.ws.send(Frame::text("{}")).unwrap();
@@ -430,8 +452,93 @@ fn is(n: usize, first: &str, last: &str, at_start: bool) -> impl Fn((usize, Stri
     move |c| (c == want).then_some(())
 }
 
+/// The call, once it's so.
+#[track_caller]
+fn call(z: &mut Zeux, so: impl Fn(&VoiceStatus) -> bool) {
+    z.wait(|e| matches!(e, Event::Voice { status, .. } if so(&status)).then_some(()));
+}
+
+/// Calls: the page joins and leaves them, and has the microphone only in one.
+fn calls(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Asked>, account: &str) {
+    let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.into(), cmd });
+    let hush = |z: &Zeux, mute, deaf| send(z, AccountCommand::SelfState { mute, deaf });
+    let join = |z: &Zeux, room: &str, mute| {
+        send(z, AccountCommand::Join { channel: room.into() });
+        hush(z, mute, false);
+        send(z, AccountCommand::Voice { on: true });
+    };
+    let is = |room: &str, mute, deaf| (room.to_string(), mute, deaf);
+    let (out, on) = (is("", true, false), |s: &VoiceStatus| s.on);
+
+    // with the microphone off: nobody hears a word
+    join(z, LOUNGE, true);
+    call(z, |s| s.waiting && !s.on);
+    assert_eq!(p.voice(), is(LOUNGE, true, false));
+    call(z, on);
+    hush(z, false, false);
+    assert_eq!(p.voice(), is(LOUNGE, false, false));
+    // no sound: the microphone goes off first
+    hush(z, true, true);
+    assert_eq!([p.voice(), p.voice()], [is(LOUNGE, true, false), is(LOUNGE, true, true)]);
+    hush(z, false, false);
+    assert_eq!([p.voice(), p.voice()], [is(LOUNGE, true, false), is(LOUNGE, false, false)]);
+
+    // meanwhile everything else goes on
+    send(z, AccountCommand::Send { room: GENERAL.into(), text: "from a call".into(), reply_to: None });
+    assert_eq!(wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/messages"))["content"], "from a call");
+
+    // to another channel: out of the one, into the other
+    send(z, AccountCommand::Join { channel: DEN.into() });
+    assert_eq!([p.voice().0, p.voice().0], ["", DEN]);
+    call(z, on);
+    // somebody moves us back, and somebody puts us out
+    p.we_are(LOUNGE, false, false);
+    p.we_are("", false, false);
+    call(z, |s| s.error.contains("Discord ended it"));
+    assert_eq!(p.voice(), out);
+    // out of the call the page can't have the microphone (nor could it before the first)
+    asked(seen, "GET /made-up/refused/audio/NotAllowedError");
+
+    // a call doesn't wait for a file on its way
+    let file = std::env::temp_dir().join(format!("zeux large {}.txt", std::process::id()));
+    std::fs::write(&file, "hello").unwrap();
+    send(z, AccountCommand::SendFile { room: GENERAL.into(), path: file.to_string_lossy().into(), reply_to: None });
+    wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/messages"));
+    join(z, LOUNGE, false);
+    assert_eq!(p.voice(), is(LOUNGE, false, false));
+    let sent = |e: Event| matches!(e, Event::Timeline { room, messages, .. } if room == GENERAL && messages.last().is_some_and(|m| !m.pending && !m.failed && m.file_name.contains("large"))).then_some(());
+    z.wait(|e| {
+        assert!(!matches!(&e, Event::Timeline { .. } if sent(e.clone()).is_some()), "the file was there first");
+        matches!(e, Event::Voice { status, .. } if status.on).then_some(())
+    });
+    z.wait(sent);
+    let _ = std::fs::remove_file(&file);
+
+    // the user leaves
+    send(z, AccountCommand::Voice { on: false });
+    assert_eq!(p.voice(), out);
+    call(z, |s| *s == VoiceStatus::default());
+
+    // a call on the phone ends the one here
+    join(z, LOUNGE, true);
+    assert_eq!(p.voice().0, LOUNGE);
+    call(z, on);
+    p.event("VOICE_STATE_UPDATE", json!({"guild_id": "100", "channel_id": DEN, "user_id": "200", "session_id": "the phone", "self_mute": false, "self_deaf": false}));
+    call(z, |s| s.error.contains("another device"));
+    assert_eq!(p.voice(), out);
+
+    // the page doesn't leave: it's closed, and another one opened
+    join(z, LOUNGE, true);
+    p.voice();
+    call(z, on);
+    p.ws.send(Frame::text(json!({"stuck": true}).to_string())).unwrap();
+    send(z, AccountCommand::Voice { on: false });
+    *p = welcome(peers);
+    z.wait(connected);
+}
+
 /// Writing, all of it: done by the page itself, which is asked with keys, and shown as it goes.
-fn writes(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
+fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Asked>, account: &str) {
     let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.into(), cmd });
     let text = |s: &str, reply: Option<String>| AccountCommand::Send { room: GENERAL.into(), text: s.into(), reply_to: reply };
     let to = format!("/api/v9/channels/{GENERAL}/messages");
@@ -516,6 +623,18 @@ fn writes(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     assert_eq!(wrote(seen, &format!("POST {to}"))["attachments"][0]["filename"], name);
     last(z, &|m| !m.pending && m.id == sent(5) && m.file_name == name);
     let _ = std::fs::remove_file(&file);
+    // one that Discord doesn't take isn't left in the page's box
+    let file = std::env::temp_dir().join(format!("zeux too big {}.txt", std::process::id()));
+    std::fs::write(&file, "hello").unwrap();
+    send(z, AccountCommand::SendFile { room: GENERAL.into(), path: file.to_string_lossy().into(), reply_to: None });
+    notice(z, "too powerful");
+    let failed = last(z, &|m| m.failed).1;
+    send(z, AccountCommand::Redact { room: GENERAL.into(), event: failed.id });
+    send(z, text("without it", None));
+    let body = wrote(seen, &format!("POST {to}"));
+    assert!(body["content"] == "without it" && body["attachments"].is_null(), "{body}");
+    last(z, &|m| !m.pending && m.id == sent(6));
+    let _ = std::fs::remove_file(&file);
 
     // the pinned messages, asked for once
     for _ in 0..2 {
@@ -536,7 +655,7 @@ fn writes(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     asked(seen, &format!("POST {to}"));
     let failed = last(z, &|m| m.failed).1;
     send(z, AccountCommand::Redact { room: GENERAL.into(), event: failed.id });
-    last(z, &|m| m.id == sent(5));
+    last(z, &|m| m.id == sent(6));
 
     // another chat's news are marked read, by going there; this one stays on screen
     p.message(DM, "1250000000000000009", "look");
@@ -544,6 +663,8 @@ fn writes(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     send(z, AccountCommand::MarkRead { rooms: vec![DM.into()] });
     asked(seen, &format!("POST /api/v9/channels/{DM}/messages/"));
     z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread == 0).then_some(()));
+
+    calls(z, p, peers, seen, account);
 
     // Discord wants the user themself: nothing more is written
     send(z, text("are you sure", None));
@@ -664,7 +785,11 @@ fn an_account_from_its_sign_in_to_its_end() {
     send(&z, AccountCommand::Avatar { url: "https://example.org/x.png".into() });
     z.wait(|e| matches!(e, Event::Avatar { url, picture: None, .. } if url.contains("example.org")).then_some(()));
 
-    writes(&mut z, &mut p, &seen, &account);
+    writes(&mut z, &mut p, &peers, &seen, &account);
+
+    // (the page is another one since the calls)
+    send(&z, AccountCommand::Open { room: DM.into(), read: true });
+    z.wait(|e| chat(e, DM).filter(|c| c.1 == "psst"));
 
     // the connection breaks: the page takes the session up again by itself
     drop(p);

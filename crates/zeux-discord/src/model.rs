@@ -26,6 +26,10 @@ pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
 pub const BYPASS_SLOWMODE: u64 = 1 << 52;
 /// Pinning, its own permission (before, Manage Messages had it).
 pub const PIN_MESSAGES: u64 = 1 << 51;
+/// Joining a voice channel.
+pub const CONNECT: u64 = 1 << 20;
+/// Moving people between voice channels; who may also gets into a full one.
+pub const MOVE_MEMBERS: u64 = 1 << 24;
 /// `@everyone`, `@here` and every role notify (else only the mentionable roles).
 pub const MENTION_EVERYONE: u64 = 1 << 17;
 
@@ -168,6 +172,8 @@ pub struct Chan {
     pub count: u32,
     /// Slow mode: the seconds between two messages of one person (0: off).
     pub slow: u64,
+    /// A voice channel: how many may be in it (0: any number).
+    pub most: u64,
 }
 
 impl Chan {
@@ -197,6 +203,7 @@ impl Chan {
             owner: id_of(v, "owner_id"),
             count: v.get("message_count").and_then(Value::as_u64).unwrap_or(0) as u32,
             slow: v.get("rate_limit_per_user").and_then(Value::as_u64).unwrap_or(0),
+            most: v.get("user_limit").and_then(Value::as_u64).unwrap_or(0),
         }
     }
 

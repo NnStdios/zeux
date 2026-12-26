@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- What of Discord's web client Zeux goes by, for tests/discord.rs: how it signs in, connects,
-     goes to a chat, loads it, marks it read, writes there with the keyboard and is signed out.
+     goes to a chat, loads it, marks it read, writes there with the keyboard, is in a call and is
+     signed out.
      Written for the test; nothing of Discord's own is in it. -->
 <title>Not Discord</title>
 <style>#chat { height: 600px; overflow-y: scroll } #chat li { min-height: 40px } [role=textbox] { white-space: pre-wrap; min-height: 20px }</style>
@@ -12,6 +13,13 @@
   <input type="file" multiple hidden>
 </form>
 <div id="front"></div>
+<ul id="channels"></ul>
+<section aria-label="you">
+  <div id="rtc"></div>
+  <button type="button" role="switch" aria-checked="true">Mute</button><button type="button">^</button>
+  <button type="button" role="switch" aria-checked="false">Deafen</button><button type="button">^</button>
+  <button type="button">Settings</button>
+</section>
 <script>
 const box = document.getElementById('chat'), list = box.firstChild
 // (the header says that the page asked, not something beside it)
@@ -29,6 +37,7 @@ function connect() {
   ws = new WebSocket('wss://gateway.discord.gg/?encoding=json&v=9&compress=zstd-stream')
   ws.binaryType = 'arraybuffer'
   const say = (op, d) => ws.send(JSON.stringify({ op, d }))
+  tell = d => say(4, d)
   ws.onopen = () => {
     const token = localStorage.token
     session ? say(6, { token, session_id: 's1', seq: 1 }) : say(2, { token, capabilities: 1767421, client_state: { guild_versions: {} } })
@@ -41,6 +50,7 @@ function connect() {
     if (typeof e.data !== 'string') return
     const m = JSON.parse(e.data)
     session = true
+    if (m.stuck) stuck = true
     if (m.channel) news[m.channel] = m
     if (m.channel && m.channel === chat) { add(m, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
   }
@@ -99,7 +109,8 @@ document.addEventListener('visibilitychange', ack)
 // the address says what is on screen
 function route() {
   const [, , , c, message] = location.pathname.split('/')
-  if (!c || c === chat && !message && last) return
+  // (a call's channel is only looked at, until somebody goes in)
+  if (!c || VOICE[c] || c === chat && !message && last) return
   chat = c; first = last = null
   list.replaceChildren()
   drop()
@@ -167,7 +178,65 @@ editor.oninput = () => {
   if (!text(editor)) { clearTimeout(says); says = null }
   else says ??= setTimeout(() => api(`/channels/${chat}/typing`, 'POST'), 800)
 }
-picks.onchange = () => files.replaceChildren(...[...picks.files].map((f, i) => make('li', { 'data-list-item-id': `attachments___${i}` }, f.name)))
+picks.onchange = () => {
+  files.replaceChildren(...[...picks.files].map((f, i) => make('li', { 'data-list-item-id': `attachments___${i}`, tabindex: -1 }, f.name)))
+  if ([...picks.files].some(f => f.name.includes('too big'))) front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'Your files are too powerful'))
+}
+
+// ---- calls: the microphone is asked for once one is joined, or turned on before that ----
+
+const VOICE = { 130: 'Lounge', 131: 'Den' }
+const channels = document.getElementById('channels'), rtc = document.getElementById('rtc'), switches = document.querySelectorAll('section [role=switch]')
+let tell, stuck = false, call = null, stream = null, mute = false, deaf = false
+
+for (const [id, name] of Object.entries(VOICE)) {
+  const a = make('div', { role: 'button', tabindex: 0, 'data-list-item-id': `channels___${id}` }, name)
+  a.onkeydown = e => { if (e.isTrusted && e.key === 'Enter') enter(id) }
+  channels.append(make('li', {}, a))
+}
+
+function shown() {
+  // (without one that's on, the microphone is always shown off)
+  switches[0].ariaChecked = String(!stream || mute || deaf)
+  switches[1].ariaChecked = String(deaf)
+  if (call) tell({ guild_id: '100', channel_id: call, self_mute: !stream || mute || deaf, self_deaf: deaf })
+}
+
+async function microphone(want) {
+  try { return await navigator.mediaDevices.getUserMedia(want) } catch (e) { fetch(`/made-up/refused/${Object.keys(want).join('+')}/${e.name}`) }
+}
+
+async function turnOn() {
+  stream = await microphone({ audio: true })
+  if (!stream) front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'No microphone'))
+}
+
+async function toggleMute() {
+  if (!stream) { await turnOn(); if (stream) mute = deaf = false }
+  else { mute = !deaf && !mute; if (!mute) deaf = false }
+  shown()
+}
+
+async function enter(id) {
+  if (call) return front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'You are in another call'))
+  call = id
+  const link = make('a', { href: `/channels/100/${id}` }, VOICE[id]), noise = make('button', { type: 'button' }, 'Noise'), out = make('button', { type: 'button' }, 'Disconnect')
+  noise.onclick = () => fetch('/made-up/wrong-button')
+  out.onclick = () => { if (!stuck) leave() }
+  rtc.replaceChildren(make('div', {}, make('div', {}, make('div', {}, 'Voice connected'), link), make('div', {}, noise, out)))
+  if (!stream) await turnOn()
+  shown()
+}
+
+async function leave() {
+  stream?.getTracks().forEach(t => t.stop())
+  call = stream = null
+  rtc.replaceChildren()
+  shown()
+  tell({ guild_id: null, channel_id: null, self_mute: true, self_deaf: deaf })
+  // out of a call it can't have it, nor the camera ever
+  setTimeout(() => microphone({ audio: true }), 1000)
+}
 
 document.addEventListener('mousedown', () => document.documentElement.classList.remove('keyboard-mode'))
 document.addEventListener('keydown', e => {
@@ -179,6 +248,9 @@ document.addEventListener('keydown', e => {
     e.preventDefault()
     return api(`/channels/${chat}/messages/pins?limit=50`)
   }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') { e.preventDefault(); return toggleMute() }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); deaf = !deaf; return shown() }
+  if (e.ctrlKey && e.key === 'Backspace' && e.target.closest?.('#files')) { picks.value = ''; return files.replaceChildren() }
   if (e.key === 'Escape' && e.shiftKey) return api('/read-states/ack-bulk', 'POST', {})
   if (field && e.key === 'Enter') {
     e.preventDefault()
@@ -216,6 +288,7 @@ if (location.pathname === '/login') {
   })
 } else if (localStorage.token) {
   connect()
+  microphone({ audio: true })
 } else {
   signedOut()
 }

@@ -8,21 +8,24 @@
 //! - Zeux makes no requests of its own to Discord's API. Opening a chat in Zeux takes the page to
 //!   that chat, as a click in its list would, and the page loads it.
 //! - Nothing is written unless the user did it just now, and turned it on (Settings → Accounts →
-//!   Write to Discord).
+//!   Write to Discord). The same goes for joining a call, which is then in the page ([`call`]).
 //! - While a chat is in front of you in Zeux, the page is a page in front of you: Discord's client
 //!   marks the chat read by itself. Otherwise it's a tab in the background.
 //! - Pictures come from Discord's CDN through the browser too, without the account
 //!   ([`zeux_plugin::web::Files`]), and from nowhere else ([`zeux_discord::cdn::allowed`]).
 
+mod call;
 mod write;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 use zeux_discord::cdn;
 use zeux_discord::gateway::{Inflater, required_action};
@@ -30,9 +33,10 @@ use zeux_discord::model::{self, State};
 use zeux_discord::store::{self, SavedUser};
 use zeux_discord::write as may;
 use zeux_plugin::web::{Files, Open, Page, Profile, Seen, host_of};
-use zeux_plugin::{AccountCommand, AccountInfo, AfterSave, BoxFuture, Capabilities, Commands, Connector, Ctx, Event, LoginStep, Start, Status, Uploads};
+use zeux_plugin::{AccountCommand, AccountInfo, AfterSave, BoxFuture, Capabilities, Commands, Connector, Ctx, Event, LoginStep, Start, Status, Uploads, VoiceStatus};
 
-use write::{Answered, Failed, Job, What};
+use call::Call;
+use write::{Answered, Failed, Job, Way, What};
 
 pub const PROTOCOL: &str = "discord-web";
 const HOST: &str = "discord.com";
@@ -69,6 +73,8 @@ impl Connector for DiscordWeb {
             uploads: Uploads::Any,
             markdown: true,
             spoilers: true,
+            voice: true,
+            own_sound: true,
             ..Default::default()
         }
     }
@@ -80,8 +86,12 @@ impl Connector for DiscordWeb {
 /// Where a chat is on Discord's site. None: nowhere the page should go. A voice channel is one of
 /// those: whatever the site does there, nobody asked to be in a call.
 fn path_of(st: &State, room: &str) -> Option<String> {
+    address(st, room).filter(|_| st.chan(room).is_none_or(|(_, c)| !c.is_voice()))
+}
+
+/// The same of any channel.
+fn address(st: &State, room: &str) -> Option<String> {
     let path = match (st.chan(room), st.dm(room)) {
-        (Some((_, c)), _) if c.is_voice() => return None,
         (Some((g, _)), _) => format!("/channels/{}/{room}", g.id),
         (None, Some(_)) => format!("/channels/@me/{room}"),
         _ => return None,
@@ -97,6 +107,8 @@ enum Ended {
     Page(String),
     /// There was no browser to open it in.
     NoBrowser(String),
+    /// Zeux closed it for another one.
+    Anew,
 }
 
 /// How long after the page ended it's opened again: each time later if it keeps ending.
@@ -105,6 +117,7 @@ fn opened_again_in(ended: &Ended, times: u32) -> Duration {
     // come again as soon as there's a network)
     const NO_NETWORK: [&str; 6] = ["ERR_INTERNET_DISCONNECTED", "ERR_NAME_NOT_RESOLVED", "ERR_NETWORK_CHANGED", "ERR_NETWORK_IO_SUSPENDED", "ERR_ADDRESS_UNREACHABLE", "ERR_PROXY_CONNECTION_FAILED"];
     let ended = match ended {
+        Ended::Anew => return Duration::ZERO,
         // (nor of these)
         Ended::NoBrowser(_) => return Duration::from_secs(30),
         Ended::Page(e) if NO_NETWORK.contains(&e.as_str()) => return Duration::from_secs(30),
@@ -405,8 +418,10 @@ struct Account {
     jobs: VecDeque<Job>,
     /// What's being done there just now, and where Discord's answers go meanwhile.
     doing: Option<(Job, mpsc::UnboundedSender<Answered>)>,
-    /// Something is waiting for what's being done.
-    hurry: Arc<Notify>,
+    /// What that and what's waiting know of each other.
+    way: Arc<Way>,
+    /// What's done for a call while a file is on its way up.
+    aside: Option<(Job, Arc<Way>)>,
     /// What couldn't be sent, by the id of its copy in the chat.
     unsent: HashMap<String, Job>,
     /// Older messages of the open chat are wanted, once the page is free.
@@ -417,6 +432,19 @@ struct Account {
     pins: HashMap<String, (Vec<Value>, bool)>,
     /// Discord wants something of the user first: nothing more is written until Zeux starts again.
     no_more: Option<String>,
+    /// The page's session with Discord.
+    session: String,
+    /// The call the user is in, or on the way into.
+    call: Option<Call>,
+    /// The microphone is off in Zeux, and the sound.
+    hushed: (bool, bool),
+    /// The page has the microphone.
+    microphone: bool,
+    /// The chat of a call that rings here.
+    ringing: Option<String>,
+    rings: Arc<AtomicBool>,
+    /// The page has to be closed, and another opened.
+    anew: bool,
 }
 
 type Doing = Pin<Box<dyn Future<Output = Result<Value, Failed>> + Send>>;
@@ -453,12 +481,20 @@ impl Account {
             ready: false,
             jobs: VecDeque::new(),
             doing: None,
-            hurry: Arc::default(),
+            way: Arc::default(),
+            aside: None,
             unsent: HashMap::new(),
             older: false,
             typed: None,
             pins: HashMap::new(),
             no_more: None,
+            session: String::new(),
+            call: None,
+            hushed: (false, false),
+            microphone: false,
+            ringing: None,
+            rings: Arc::default(),
+            anew: false,
         }
     }
 
@@ -472,11 +508,17 @@ impl Account {
             let started = Instant::now();
             let mut gateway = Gateway::default();
             let mut begun = false;
-            let mut doing: Option<Doing> = None;
+            let (mut doing, mut aside): (Option<Doing>, Option<Doing>) = (None, None);
             let ended = loop {
+                if std::mem::take(&mut self.anew) {
+                    break Ended::Anew;
+                }
                 if doing.is_none() {
                     doing = self.begin(&page);
+                } else if aside.is_none() {
+                    aside = self.begin_aside(&page);
                 }
+                let (way, call_at) = (self.way.clone(), self.call_at());
                 let flush_at = self.flush_at.unwrap_or_else(far);
                 let typing_at = self.typing.values().min().copied().unwrap_or_else(far);
                 tokio::select! {
@@ -496,7 +538,7 @@ impl Account {
                                 self.drop_jobs();
                                 // no page that waits for nothing, and asks for new QR codes meanwhile
                                 drop(page);
-                                return Self::idle(rx).await;
+                                return self.idle(rx).await;
                             }
                         }
                     },
@@ -505,7 +547,7 @@ impl Account {
                         Some(AccountCommand::Logout) => {
                             self.ctx.notice("Removed from Zeux. To end this sign-in on Discord's side too: Discord → Settings → Devices.");
                             drop(page);
-                            let _ = tokio::time::timeout(Duration::from_secs(5), async { while !matches!(seen.recv().await, None | Some(Seen::Closed)) {} }).await;
+                            Self::closed(&mut seen).await;
                             return true;
                         }
                         Some(c) => self.command(Some(&page), c).await,
@@ -514,6 +556,16 @@ impl Account {
                         doing = None;
                         self.finished(&page, r).await;
                     }
+                    r = async { aside.as_mut().unwrap().await }, if aside.is_some() => {
+                        aside = None;
+                        self.way.lent.store(false, Relaxed);
+                        if let Some((job, _)) = self.aside.take() {
+                            self.called(&page, job, r);
+                        }
+                        self.settle(&page).await;
+                    }
+                    _ = way.freed.notified() => self.settle(&page).await,
+                    _ = sleep_until(call_at) => self.look(&page),
                     _ = sleep_until(flush_at) => self.flush(),
                     _ = sleep_until(typing_at) => {
                         let now = Instant::now();
@@ -524,15 +576,21 @@ impl Account {
             };
             self.ready = false;
             self.drop_jobs();
+            // (what it can't get is said at once, so that it's asked for again)
+            self.files = None;
+            self.microphone = false;
             // the page is opened again
             crashes = if started.elapsed() > Duration::from_secs(300) { 1 } else { crashes + 1 };
             eprintln!("{}: the page ended: {ended:?}", self.ctx.id);
-            self.status(Status::Offline(match &ended {
-                Ended::Page(e) => format!("Discord's page isn't there ({e}). Opening it again…"),
-                Ended::NoBrowser(e) => no_browser(e),
-            }));
-            // (what it can't get is said at once, so that it's asked for again)
-            self.files = None;
+            self.status(match &ended {
+                Ended::Page(e) => Status::Offline(format!("Discord's page isn't there ({e}). Opening it again…")),
+                Ended::NoBrowser(e) => Status::Offline(no_browser(e)),
+                Ended::Anew => Status::Connecting,
+            });
+            if ended == Ended::Anew {
+                drop(page);
+                Self::closed(&mut seen).await;
+            }
             let until = Instant::now() + opened_again_in(&ended, crashes);
             loop {
                 tokio::select! {
@@ -547,11 +605,20 @@ impl Account {
         }
     }
 
+    /// Until a page that was let go is gone.
+    async fn closed(seen: &mut mpsc::UnboundedReceiver<Seen>) {
+        let _ = tokio::time::timeout(Duration::from_secs(5), async { while !matches!(seen.recv().await, None | Some(Seen::Closed)) {} }).await;
+    }
+
     /// Only removing the account is left. true: it was.
-    async fn idle(rx: &mut Commands) -> bool {
+    async fn idle(&self, rx: &mut Commands) -> bool {
         while let Some(cmd) = rx.recv().await {
-            if let AccountCommand::Logout = cmd {
-                return true;
+            match cmd {
+                AccountCommand::Logout => return true,
+                AccountCommand::Join { .. } => {
+                    self.ctx.send(Event::Voice { account: self.ctx.id.clone(), status: VoiceStatus { error: "this Discord account isn't connected".into(), ..Default::default() } });
+                }
+                _ => {}
             }
         }
         false
@@ -569,6 +636,10 @@ impl Account {
     }
 
     async fn saw(&mut self, page: &Page, gateway: &mut Gateway, s: Seen) {
+        if let Seen::Microphone(on) = s {
+            self.microphone = on;
+            return;
+        }
         if let Seen::Answer { id, url, status } = &s {
             if let Some(path) = write::api_path(url) {
                 if let Some((_, to)) = &self.doing {
@@ -657,6 +728,10 @@ impl Account {
                     st.keep_posts(old);
                 }
                 eprintln!("{}: ready ({} servers, {} chats)", self.ctx.id, st.guilds.len(), st.dms.len());
+                self.session = d.get("session_id").and_then(Value::as_str).unwrap_or("").into();
+                self.ringing = None;
+                self.rings.store(false, Relaxed);
+                self.call_again();
                 self.set_me(&st.me);
                 let order = st.order.clone();
                 self.st = Some(st);
@@ -687,6 +762,8 @@ impl Account {
                     self.is_ours(&mut d);
                 }
                 self.note_pins(t, &d);
+                self.rung(t, &d);
+                let voices = call::voices(t, &d);
                 let Some(st) = self.st.as_mut() else { return };
                 let c = st.apply(t, &d);
                 let me = c.me.then(|| st.me.clone());
@@ -696,6 +773,9 @@ impl Account {
                 if let Some(me) = me {
                     self.set_me(&me);
                     self.status(Status::Connected);
+                }
+                for v in voices {
+                    self.my_voice(page, &v);
                 }
                 if let Some(ch) = c.timeline.filter(|c| self.open.as_deref() == Some(c.as_str())) {
                     self.send_timeline(&ch);
@@ -837,8 +917,9 @@ impl Account {
     /// The page shows the chat on screen, as far in front of the user as that one is. Not while
     /// something is done in it: then right after that.
     async fn settle(&mut self, page: &Page) {
-        if self.doing.is_some() || !self.jobs.is_empty() {
-            return self.hurry.notify_one();
+        let busy = (self.doing.is_some() || !self.jobs.is_empty()) && !self.way.free.load(Relaxed);
+        if busy || self.aside.is_some() {
+            return self.make_way();
         }
         page.front(self.front);
         let Some(room) = self.open.clone() else { return };
@@ -921,6 +1002,9 @@ impl Account {
             AccountCommand::Pins { room } => self.show_pins(&Self::channel_of(&room)),
             AccountCommand::Typing { room, typing } => self.type_in(Self::channel_of(&room), typing),
             AccountCommand::MarkRead { rooms } => self.mark_read(rooms),
+            AccountCommand::Join { channel } => self.join(page, channel),
+            AccountCommand::Voice { on } => self.call_on(page, on),
+            AccountCommand::SelfState { mute, deaf } => self.hush(mute, deaf),
             _ => {}
         }
     }
@@ -939,13 +1023,18 @@ impl Account {
 
     // ---- writing ----
 
-    /// What `check` says to it, if it can be done now. Else the user is told why not.
-    fn may<T>(&self, check: impl FnOnce(&State) -> Result<T, String>) -> Option<T> {
+    /// What `check` says to it, if it can be done now.
+    fn check<T>(&self, check: impl FnOnce(&State) -> Result<T, String>) -> Result<T, String> {
         let st = match &self.no_more {
             Some(why) => Err(format!("{why}. Do that in the official Discord app, then start Zeux again: until then it writes nothing on this account.")),
             None => may::on(self.st.as_ref().filter(|_| self.ready)),
         };
-        match st.and_then(check) {
+        st.and_then(check)
+    }
+
+    /// The same. If it can't be done, the user is told why not.
+    fn may<T>(&self, check: impl FnOnce(&State) -> Result<T, String>) -> Option<T> {
+        match self.check(check) {
             Ok(t) => Some(t),
             Err(why) => {
                 if !why.is_empty() {
@@ -958,7 +1047,14 @@ impl Account {
 
     fn add(&mut self, job: Job) {
         self.jobs.push_back(job);
-        self.hurry.notify_one();
+        self.make_way();
+    }
+
+    /// Something else wants the page: typing isn't shown any longer.
+    fn make_way(&self) {
+        if self.doing.as_ref().is_some_and(|(j, _)| matches!(j.what, What::Typing)) {
+            self.way.hurry.notify_one();
+        }
     }
 
     fn send(&mut self, room: &str, text: &str, reply_to: Option<&str>) {
@@ -1123,26 +1219,51 @@ impl Account {
 
     /// The next thing the user did is begun in the page.
     fn begin(&mut self, page: &Page) -> Option<Doing> {
-        if !self.ready {
+        if !self.ready || self.aside.is_some() {
             return None;
         }
-        let job = self.jobs.pop_front()?;
+        let job = self.next(0)?;
         let (to, answers) = mpsc::unbounded_channel();
-        self.hurry = Arc::default();
+        self.way = Arc::new(Way { rings: self.rings.clone(), ..Default::default() });
         self.doing = Some((job.clone(), to));
-        Some(Box::pin(write::run(job, page.hand(), answers, self.hurry.clone())))
+        Some(Box::pin(write::run(job, page.hand(), answers, self.way.clone())))
+    }
+
+    /// A call doesn't wait for a file that is on its way up.
+    fn begin_aside(&mut self, page: &Page) -> Option<Doing> {
+        if self.aside.is_some() || !self.way.free.load(Relaxed) {
+            return None;
+        }
+        let job = self.next(self.jobs.iter().position(|j| j.what.of_a_call())?)?;
+        let way = Arc::new(Way { rings: self.rings.clone(), ..Default::default() });
+        self.way.lent.store(true, Relaxed);
+        self.aside = Some((job.clone(), way.clone()));
+        // (no answers of Discord's are waited for)
+        Some(Box::pin(write::run(job, page.hand(), mpsc::unbounded_channel().1, way)))
+    }
+
+    /// Takes something that waits, as it's wanted now.
+    fn next(&mut self, i: usize) -> Option<Job> {
+        let mut job = self.jobs.remove(i)?;
+        if let What::Join { mute, deaf } | What::Hush { mute, deaf } = &mut job.what {
+            (*mute, *deaf) = self.hushed;
+        }
+        Some(job)
     }
 
     async fn finished(&mut self, page: &Page, r: Result<Value, Failed>) {
         let Some((job, _)) = self.doing.take() else { return };
         match r {
+            r if job.what.of_a_call() => self.called(page, job, r),
             Ok(v) => self.done(page, job, v).await,
             Err(Failed::No(why)) => self.not_done(job, &why),
             Err(Failed::Stop(why)) => {
                 eprintln!("{}: nothing more is written: {why}", self.ctx.id);
                 self.no_more = Some(why.clone());
                 self.not_done(job, &format!("{why}. Do that in the official Discord app"));
-                std::mem::take(&mut self.jobs).into_iter().for_each(|j| self.not_sent(j));
+                let (calls, others) = std::mem::take(&mut self.jobs).into_iter().partition(|j| j.what.of_a_call());
+                self.jobs = calls;
+                others.into_iter().for_each(|j| self.not_sent(j));
             }
         }
         self.settle(page).await;
@@ -1199,6 +1320,8 @@ impl Account {
                 return self.send_pins(&job.room);
             }
             What::Read | What::ReadServer { .. } | What::Typing => return,
+            // (what becomes of the call is said: `drop_call`)
+            What::Join { .. } | What::Hush { .. } | What::Leave => return,
         };
         match what {
             Some(what) => self.ctx.notice(format!("Couldn't {what} on Discord: {why}.")),
@@ -1217,6 +1340,8 @@ impl Account {
         for job in std::mem::take(&mut self.jobs) {
             self.not_done(job, "Discord's page closed before it");
         }
+        self.aside = None;
+        self.drop_call();
     }
 
     /// Our own message comes as an event, maybe before the answer to sending it: it's the one that's
@@ -1326,6 +1451,8 @@ mod tests {
         let of = |name: &str| path_of(&st, &g.channels.iter().find(|c| c.name == name).unwrap().id);
         assert!(of("general").is_some_and(|p| p.starts_with(&format!("/channels/{}/", g.id))));
         assert_eq!(of("Lounge"), None);
+        assert_eq!(address(&st, "130").as_deref(), Some("/channels/100/130"));
+        assert_eq!(address(&st, "13'0"), None);
         assert!(path_of(&st, &st.dms[0].id).is_some_and(|p| p.starts_with("/channels/@me/")));
         assert_eq!(path_of(&st, "1');alert('"), None);
     }

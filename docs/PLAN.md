@@ -312,7 +312,8 @@ written in any language.
   carries Opus packets between them and its network (`Ctx::call`, `zeux_core::voice`). They go
   through the same pipe as the rest, in base64, ahead of anything else waiting: there and back
   took 2 ms, 8 at most, with a busy chat beside it, and a socket or shared memory of its own
-  would have to be made for each system.
+  would have to be made for each system. The exception is a call that a site makes itself, in the
+  browser (`own_sound`, §9.2).
 - The built-in three run as plugins do, each in a process of its own (§11.1, "A crash never
   takes Zeux down").
 - **Parts** are for what several platforms need and each would be too heavy to have alone (the
@@ -365,6 +366,19 @@ it doesn't look like a browser; notifications always come; Linux too.
   as in the client (a character in the page's box, taken out again).
   Marking as read opens the chat in the page, or uses the client's own "mark server as read".
   Left out on purpose: invites, new DMs, friend requests, settings.
+- **Calls in voice channels are the page's too** (`zeux_discord_web::call`): you join in Zeux, and the
+  page joins as it does for Enter on a channel in its list. Zeux shows who is in the call, from
+  what Discord says; the sound is the page's own (`own_sound`), so Discord's encryption between
+  the people in a call (DAVE) is done by Discord's client itself. The page may have the microphone, and is
+  heard, only from your click until you leave: outside a call a request for it is refused, the
+  camera and the screen always are, and a page that keeps the microphone for 8 s after a call is
+  closed. Mute and deafen use the client's own shortcuts, and its switches are read to see that it
+  took them; if you muted and it didn't, Zeux leaves the call and says so. Zeux never joins
+  by itself, nor again after a page that closed. What Zeux does to sound elsewhere doesn't apply
+  there: which device (the system's default one), noise suppression, push-to-talk, each person's
+  volume, the ring around who talks. Discord's own sounds for messages may be heard during a call.
+  Somebody who calls you in a direct message is only told of: answer in the Discord app. Not yet tried on
+  Discord itself.
 - **Discord is the first** (`crates/zeux-discord-web`, the platform `discord-web`): the
   gateway's events go through the same code as Zeux's own Discord (`zeux_discord::model`). A forum
   shows its posts as messages, the title over the first message, as far as the page has asked for
@@ -398,8 +412,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   package is built; Ubuntu 23.10 and newer also want `chrome-sandbox` given to root: when that's
   why the browser can't start, the plugin says so, with the command); the filters of an ad blocker
   for sites that have ads (Brave's `adblock` crate, which reads uBlock Origin's lists: uBlock itself
-  is an extension, which a hidden page has no place for); sending, only once reading has
-  gone well for a while; then WhatsApp and VK, each a small plugin that needs the same browser.
+  is an extension, which a hidden page has no place for); writing and calls on the real Discord, as
+  they were tried only on the made-up one; its search, new posts in forums, calls in direct
+  messages; then WhatsApp and VK, each a small plugin that needs the same browser.
 
 ---
 
@@ -593,7 +608,7 @@ Grouped by area. Within a group, bugs come first, then missing features, then id
   4. ~~A first plugin to prove it, a small protocol not built in yet~~: IRC, `crates/zeux-irc` (it comes with Zeux: found when `zeux-irc` lies beside Zeux's own program, as `cargo build` and the packages put it; one in `plugins/irc/` goes before it). TLS with the system's CAs, SASL PLAIN or a server password (bouncers), channels and private chats, people, topics, typing, answers (`+draft/reply`, and the name in front), `/me`, `/join`, `/part`, `/msg` and the like (`/help`), history where the network has `draft/chathistory`, away, long lines split, sending slowed to what networks take, back by itself after a drop. A channel notifies only for your name unless you choose otherwise. Tested on a made-up server (`tests/network.rs`) and in the app under Xvfb on an Ergo server; not on a public network, with a bouncer, or on Windows. What it took in the app: New chat has a choice of account, a manifest says what starting a chat takes (`chat_hint`), "Send again" goes by a capability (`resend`), a person's menu starts a chat on a plugin's platform, and a plugin gets its second to say goodbye when Zeux closes (`Connector::close`; it was killed at once).
      Left: nothing said is kept on this computer (gone with a restart where the network keeps none); leaving a channel is only `/part`; client certificates, and servers with a certificate of their own making; of the chat header's buttons, threads and pins are only there where a platform has them; the search always is, as it looks through what's loaded.
   5. ~~Settings → Plugins: the platforms found, on/off, their version and capabilities; Add account offers the enabled ones~~: done (`src/plugins.rs`). Each has a row: its version, how many accounts, what it can do, how its program is doing (running, restarting, can't start, not in use) and when and why it last stopped, a switch, Restart, and its log (the end of the last one and of the one before, to copy or open). A plugin that can't be used is listed with the reason. Off: its program ends, its accounts leave the app but stay signed in and in their profiles, and Add account doesn't offer it (`platforms_off` in prefs.toml, `PlatformChange` in zeux-core). A plugin put in the folder while Zeux runs shows up there and in Add account at once, and its saved accounts start (`backend::find_new_plugins`, `Hub::add`); one still being copied waits until its program is there. A new version of one Zeux has, or one that was removed, counts from the next start.
-  6. ~~Voice for plugins~~: done (`zeux_core::voice`, `crates/zeux-voice/src/calls.rs`). A platform opens a call with `ctx.call(bitrate)`, gets the microphone as 20 ms Opus packets, and hands over what it receives by user and place in time; over the wire that is `Voice` both ways, for a plugin in any language. The sound stays in Zeux: devices, noise suppression, voice detection, push-to-talk, mute and each person's volume are applied there whatever the platform does, and who talks is told from there. The microphone opens only for an account you joined a call on, one call at a time, and closes when you leave or the platform's process ends. The example plugin has a voice channel where you hear yourself a second later. Tested with a made-up microphone (`crates/zeux-plugin/tests/voice.rs`) and in the app under Xvfb. Left: video and screenshare; a ring for an incoming call (`Event` has none).
+  6. ~~Voice for plugins~~: done (`zeux_core::voice`, `crates/zeux-voice/src/calls.rs`). A platform opens a call with `ctx.call(bitrate)`, gets the microphone as 20 ms Opus packets, and hands over what it receives by user and place in time; over the wire that is `Voice` both ways, for a plugin in any language. The sound stays in Zeux (but for a site that makes the call itself, §9.2): devices, noise suppression, voice detection, push-to-talk, mute and each person's volume are applied there whatever the platform does, and who talks is told from there. The microphone opens only for an account you joined a call on, one call at a time, and closes when you leave or the platform's process ends. The example plugin has a voice channel where you hear yourself a second later. Tested with a made-up microphone (`crates/zeux-plugin/tests/voice.rs`) and in the app under Xvfb. Left: video and screenshare; a ring for an incoming call (`Event` has none).
   7. ~~The built-in three in processes of their own~~: done (below, "A crash never takes Zeux down").
   8. ~~Stoat (Revolt before)~~: done in code, `crates/zeux-stoat` (it comes with Zeux, as IRC does). stoat.chat or a server of one's own; signed in to with email and password (and a two-factor or recovery code), or a browser's session token. Servers with their categories, chats with people, groups, saved notes; history, replies, edits, deleting, reactions (custom emoji too), pins, search, files, link cards, typing, unread marks shared with your other devices, people with their roles, friend requests as invitations, invites by their link, your status, name and picture. Requests keep to the server's limits, and only Stoat's own servers are asked for anything (other sites' pictures come through its proxy). Tested on a made-up server (`tests/server.rs`) and in the app under Xvfb; on stoat.chat only as far as it goes without an account (`cargo test -p zeux-stoat -- --ignored`). Not with a real account, a server of one's own, or on Windows. What it took in the app: `Capabilities::search`, so searching a whole chat and going to an old message aren't only Matrix's.
      Left: voice (Stoat's calls are LiveKit: WebRTC, a big library); a voice message goes as a sound file, as Stoat has none of its own; making and managing servers and channels; how a chat notifies is kept in Zeux (Stoat's own setting is read, but its API has no documented way to change it); of several files in one message the first is shown and the others are links; spoilers (`!!…!!`) show as they're written.

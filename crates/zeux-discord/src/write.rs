@@ -4,7 +4,7 @@
 //!
 //! An error is for the user to read; an empty one: there's nothing to say, and nothing to do.
 
-use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, Msg, PIN_MESSAGES, State};
+use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, CONNECT, MANAGE_MESSAGES, MOVE_MEMBERS, Msg, PIN_MESSAGES, State};
 use zeux_core::split::{Limit, split};
 
 /// Discord's limit for a message's text without Nitro.
@@ -198,6 +198,29 @@ pub fn pin(st: &State, room: &str, event: &str, pin: bool) -> Result<(), String>
     Ok(())
 }
 
+/// Whether we can join a voice channel's call. (The error is never empty: who asks to join wants to
+/// know that they aren't in it.)
+pub fn join(st: &State, room: &str) -> Result<(), String> {
+    let Some((g, c)) = st.chan(room) else { return Err("That voice channel isn't there any more".into()) };
+    match c.kind {
+        model::GUILD_VOICE => {}
+        model::GUILD_STAGE => return Err("Stages are only in the Discord app".into()),
+        _ => return Err("That isn't a voice channel".into()),
+    }
+    if let Some(left) = st.timeout_left(room) {
+        return Err(format!("You're timed out on this server for {} more", span(left)));
+    }
+    let perms = st.perms(room);
+    if perms & CONNECT == 0 {
+        return Err("You can't join this voice channel".into());
+    }
+    let others = g.voice.iter().filter(|v| v.channel == c.id && v.user != st.me.id).count() as u64;
+    if c.most > 0 && others >= c.most && perms & MOVE_MEMBERS == 0 {
+        return Err("This voice channel is full".into());
+    }
+    Ok(())
+}
+
 /// Whether others can be told that we type in the channel.
 pub fn typing(st: &State, room: &str) -> bool {
     match st.chan(room) {
@@ -264,5 +287,27 @@ mod tests {
         assert!(delete(&st, "110", "9").unwrap_err().contains("isn't on Discord yet"));
         let (a, b): (u64, u64) = (nonce().parse().unwrap(), nonce().parse().unwrap());
         assert!(model::ts_of(a) > 1_700_000_000_000 && b > a);
+    }
+
+    #[test]
+    fn who_may_join_a_call() {
+        // (130 "Lounge" has 201 in it)
+        assert!(join(&state(VIEW_CHANNEL), "130").unwrap_err().contains("can't join"));
+        let mut st = state(VIEW_CHANNEL | CONNECT);
+        assert_eq!(join(&st, "130"), Ok(()));
+        assert!(join(&st, "110").unwrap_err().contains("isn't a voice channel"));
+        assert!(join(&st, "5").unwrap_err().contains("isn't there"));
+        let most = |st: &mut State, kind: u8, n: u64| st.apply("CHANNEL_UPDATE", &json!({"id": "130", "guild_id": "100", "type": kind, "name": "Lounge", "user_limit": n}));
+        most(&mut st, 2, 1);
+        assert!(join(&st, "130").unwrap_err().contains("full"));
+        // (you, on another device, take no place of your own)
+        most(&mut st, 2, 2);
+        st.apply("VOICE_STATE_UPDATE", &json!({"guild_id": "100", "channel_id": "130", "user_id": "200", "session_id": "x"}));
+        assert_eq!(join(&st, "130"), Ok(()));
+        most(&mut st, 13, 0);
+        assert!(join(&st, "130").unwrap_err().contains("Stages"));
+        let mut st = state(VIEW_CHANNEL | CONNECT | MOVE_MEMBERS);
+        most(&mut st, 2, 1);
+        assert_eq!(join(&st, "130"), Ok(()));
     }
 }
