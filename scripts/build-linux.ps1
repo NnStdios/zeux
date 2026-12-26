@@ -5,9 +5,6 @@
 # (https://ziglang.org) and python. scripts\zig\zigcc.py makes `zig cc` the linker, aimed at
 # glibc 2.31, so the binary runs on Ubuntu 20.04 / Debian 11 / Fedora 32 and anything newer.
 # Everything else (OpenGL/EGL, Wayland, X11, xkbcommon, fontconfig) is loaded at run time.
-# The Discord adapter's BoringSSL (wreq) is C/C++ built with CMake: it also needs CMake and Ninja
-# on the PATH and LLVM (libclang, for bindgen). zig compiles it too, and zig's glibc headers are
-# what bindgen reads.
 # cargo prints progress on stderr: do not let PowerShell treat that as an error.
 $ErrorActionPreference = "Continue"
 Set-Location (Split-Path $PSScriptRoot -Parent)

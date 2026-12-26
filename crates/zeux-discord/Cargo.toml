@@ -2,35 +2,17 @@
 name = "zeux-discord"
 version = "0.1.0"
 edition = "2024"
-description = "Zeux: Discord in low-risk mode (behaves on the wire like the official desktop client)."
+description = "Zeux: what Discord's events mean, and what may be written there (without a connection of its own)."
 license = "MIT OR Apache-2.0"
 
 [dependencies]
 zeux-core = { path = "../zeux-core" }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 serde = { version = "1.0.230", features = ["derive"] }
-# preserve_order: request bodies and gateway payloads keep the official client's key order
-serde_json = { version = "1", features = ["preserve_order"] }
 base64 = "0.22"
-uuid = { version = "1", features = ["v4"] }
-# What the official client reports about the machine; all already in the tree.
-sys-locale = "0.3"
-iana-time-zone = "0.1"
+serde_json = { version = "1", features = ["preserve_order"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-# Every HTTP request and the gateway WebSockets go through wreq (BoringSSL) with a Chrome
-# profile from wreq-util, so the TLS (JA3/JA4) and HTTP/2 fingerprints are Chromium's, as the
-# desktop client's are: Cloudflare checks both. Never rustls/reqwest for Discord. Pre-releases,
-# so pinned. Building needs CMake and libclang (LLVM); see docs/PLAN.md §7.3.
-wreq = { version = "=6.0.0-rc.31", features = ["json", "ws", "gzip", "brotli", "deflate", "zstd"] }
-wreq-util = "=3.0.0-rc.14"
-# RSA-OAEP and SHA-256 for the QR sign-in (already in the tree through rustls).
-aws-lc-rs = "1.19"
-# The gateway's zlib-stream (already in the tree).
+# The gateway's zlib-stream
 flate2 = "1"
-# The gateway's WebSocket on top of wreq's HTTP/1.1 upgrade, so the handshake can carry
-# exactly Chromium's headers (both already in the tree through wreq).
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

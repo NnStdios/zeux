@@ -315,8 +315,8 @@ mod tests {
     fn what_plugins_share_has_a_row_too() {
         let of = |shares: Shares, h: &Health| row("web", "0.1.0", &Capabilities { name: "Browser".into(), ..Default::default() }, true, true, 0, &shares, h, None);
         let mut h = Health::default();
-        let r = of(Shares { part_of: Some(vec!["Discord (web)"]), missing: None }, &h);
-        assert!(r.part && r.about == "Version 0.1.0 · shared by Discord (web)" && r.abilities.is_empty() && r.state == "Not in use", "{r:?}");
+        let r = of(Shares { part_of: Some(vec!["Discord"]), missing: None }, &h);
+        assert!(r.part && r.about == "Version 0.1.0 · shared by Discord" && r.abilities.is_empty() && r.state == "Not in use", "{r:?}");
         // one that has all it needs but the browser
         h.state = Some(ProgramState::Running);
         let r = of(Shares { part_of: None, missing: Some("web") }, &h);

@@ -774,7 +774,7 @@ component AccountsPage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Write to Discord";
-                desc: AppState.discord-writing ? "On: send, reply, react, edit and delete on Discord from Zeux, and join its calls with Discord (web), only when you do (low-risk mode)." : "Off: Discord is read-only in Zeux. Turn it on after a few days of reading with no warning or email from Discord.";
+                desc: AppState.discord-writing ? "On: send, reply, react, edit and delete on Discord from Zeux, and join its calls, only when you do." : "Off: Discord is read-only in Zeux. Turn it on after a few days of reading with no warning or email from Discord.";
                 off-default: AppState.discord-writing;
                 reset => { AppState.discord-writing = false; AppState.privacy-changed(); }
                 Toggle {
@@ -2676,8 +2676,6 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Mumble"; desc: "Direct messages and mentions"; Toggle { checked <=> AppState.notify-mumble; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Discord"; desc: "Mentions and DMs only"; Toggle { checked <=> AppState.notify-discord; toggled => { AppState.caret-changed(); } } }
-            Divider { }
             SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one, while Zeux hasn't the focus"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
             Divider { }
             SettingRow { title: "Light up the taskbar"; desc: "Zeux's button in the taskbar or dock asks for a look, until you come back"; Toggle { checked <=> AppState.notify-taskbar; toggled => { AppState.caret-changed(); } } }
@@ -4275,7 +4273,7 @@ component AboutPage inherits VerticalLayout {
         al := VerticalLayout {
             padding: 18px;
             spacing: 8px;
-            Text { text: "Protocols: Matrix (matrix-rust-sdk) · Mumble (own Rust impl) · Discord (low-risk mode)"; color: Theme.text-muted; font-size: Theme.fs-sm; }
+            Text { text: "Protocols: Matrix (matrix-rust-sdk) · Mumble (own Rust impl) · Discord (its own web client, a plugin)"; color: Theme.text-muted; font-size: Theme.fs-sm; }
             Text { text: "Planned: sharing the screen (native capture, hardware encoding, QUIC), video calls, plugins"; color: Theme.text-muted; font-size: Theme.fs-sm; }
             Text { text: "Plan & architecture: docs/PLAN.md"; color: Theme.text-muted; font-size: Theme.fs-sm; }
         }

@@ -1,14 +1,10 @@
-//! What an account keeps in its folder (`<data>/accounts/discord/<id>/`), next to the other
-//! accounts' data, never in the repository:
-//!
-//! - `token.dat`: the session token. On Windows sealed with DPAPI (`CryptProtectData`, bound
-//!   to the Windows user: another user or machine can't read it); elsewhere a file only the
-//!   user can read (mode 0600). The token never goes in a log.
-//! - `account.json`: who it is (id, names, avatar hash), to show the account before connecting.
+//! What an account keeps in its folder (`<data>/accounts/<platform>/<id>/`): `account.json`, who it is
+//! (id, names, avatar hash), to show the account before connecting. What nobody else should read is
+//! sealed ([`seal`]): on Windows with DPAPI (`CryptProtectData`, bound to the Windows user), elsewhere
+//! it's a file only the user can read (mode 0600).
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use zeux_core::Secret;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SavedUser {
@@ -23,7 +19,7 @@ pub struct SavedUser {
 }
 
 impl SavedUser {
-    /// From `GET /users/@me`.
+    /// From what Discord says of a user.
     pub fn from_json(v: &serde_json::Value) -> Option<SavedUser> {
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string);
         Some(SavedUser { id: s("id")?, username: s("username")?, global_name: s("global_name"), avatar: s("avatar"), discriminator: s("discriminator").filter(|d| d != "0") })
@@ -50,42 +46,6 @@ pub fn save_user(dir: &Path, user: &SavedUser) -> std::io::Result<()> {
 
 pub fn load_user(dir: &Path) -> Option<SavedUser> {
     serde_json::from_str(&std::fs::read_to_string(dir.join("account.json")).ok()?).ok()
-}
-
-/// The installation id Discord gave in READY (`apex_experiments.installation`), which the
-/// client keeps and sends as `X-Installation-ID` (not a secret: an analytics id).
-pub fn save_installation(dir: &Path, id: &str) -> std::io::Result<()> {
-    write_atomic(dir, "installation.txt", id.as_bytes())
-}
-
-pub fn load_installation(dir: &Path) -> Option<String> {
-    let id = std::fs::read_to_string(dir.join("installation.txt")).ok()?;
-    let id = id.trim();
-    installation_ok(id).then(|| id.to_string())
-}
-
-/// What an installation id looks like ("1234567890123456789.abcDEF-_…"): a header value.
-pub fn installation_ok(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 200 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
-}
-
-pub fn save_token(dir: &Path, token: &Secret) -> std::io::Result<()> {
-    // the folder too: only the user can list or open it
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    }
-    write_atomic(dir, "token.dat", &seal(token.0.as_bytes())?)
-}
-
-pub fn load_token(dir: &Path) -> Option<Secret> {
-    let bytes = unseal(&std::fs::read(dir.join("token.dat")).ok()?)?;
-    String::from_utf8(bytes).ok().filter(|t| !t.is_empty()).map(Secret)
-}
-
-pub fn delete_token(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join("token.dat"));
 }
 
 /// Through a temporary file, so a crash leaves the old file or the new one, never half.
@@ -151,26 +111,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn installation_ids_are_header_safe() {
-        assert!(installation_ok("1449820343424123456.QWxhZGRpbi1zZXNhbWU_-x"));
-        assert!(!installation_ok(""));
-        assert!(!installation_ok("abc\r\nx-evil: 1"));
-        assert!(!installation_ok(&"a".repeat(201)));
-    }
-
-    #[test]
-    fn token_round_trip_and_not_in_clear() {
+    fn it_comes_back_and_sealed_isnt_in_clear() {
         let dir = std::env::temp_dir().join(format!("zeux-discord-store-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let t = Secret("MTIzNDU2Nzg5.Gabcde.not-a-real-token".into());
-        save_token(&dir, &t).unwrap();
-        assert_eq!(load_token(&dir), Some(t.clone()));
-        let raw = std::fs::read(dir.join("token.dat")).unwrap();
-        if cfg!(windows) {
-            assert!(!raw.windows(8).any(|w| w == b"MTIzNDU2"), "sealed");
-        }
-        delete_token(&dir);
-        assert_eq!(load_token(&dir), None);
+        let sealed = seal(b"a secret").unwrap();
+        assert_eq!(unseal(&sealed).as_deref(), Some(&b"a secret"[..]));
+        assert!(!cfg!(windows) || !sealed.windows(8).any(|w| w == b"a secret"));
         let u = SavedUser { id: "1".into(), username: "alt".into(), global_name: Some("Alt".into()), avatar: None, discriminator: None };
         save_user(&dir, &u).unwrap();
         assert_eq!(load_user(&dir), Some(u));

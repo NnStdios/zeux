@@ -68,7 +68,7 @@ impl Connector for DiscordWeb {
     fn capabilities(&self) -> Capabilities {
         // (what Zeux goes by is in plugin.toml)
         Capabilities {
-            name: "Discord (web)".into(),
+            name: "Discord".into(),
             reactions: true,
             replies: true,
             edits: true,
@@ -182,7 +182,7 @@ async fn forget(ctx: &Ctx) {
 
 /// What the user reads when there's no browser. (What it needs isn't a part of Zeux.)
 fn no_browser(why: &str) -> String {
-    format!("Discord (web) needs the browser plugin, and it isn't there: {why}.")
+    format!("Discord needs the browser plugin, and it isn't there: {why}.")
 }
 
 fn info(ctx: &Ctx, user: Option<&SavedUser>, status: Status) -> AccountInfo {

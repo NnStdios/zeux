@@ -1,4 +1,4 @@
-//! Discord (web) as Zeux runs it, a plugin that has its page in the real browser, which is another
+//! Discord as Zeux runs it, a plugin that has its page in the real browser, which is another
 //! (this crate), with a Discord made up on this computer:
 //! signed in to in its window, read, written to, called in, scrolled, left in the background, cut off
 //! and taken up again, there after a restart, and signed out of. Nothing here ever reaches Discord: in this

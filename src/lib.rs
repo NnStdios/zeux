@@ -2747,7 +2747,7 @@ fn apply_start_view(view: &str) {
                     switcher_query(app, ui, "");
                 }
                 "add" => {
-                    s.set_add_account_protocol("discord".into());
+                    s.set_add_account_protocol("matrix".into());
                     s.set_show_add_account(true);
                 }
                 "profile" => s.set_show_profile_menu(true),
@@ -3525,8 +3525,7 @@ fn wire_callbacks(win: &AppWindow) {
             let handle = if handle.is_empty() {
                 match protocol.as_str() {
                     "matrix" => "@new:matrix.org",
-                    "mumble" => "new_identity",
-                    _ => "new_account",
+                    _ => "new_identity",
                 }
                 .to_string()
             } else {
@@ -3537,14 +3536,13 @@ fn wire_callbacks(win: &AppWindow) {
                 handle: handle.clone().into(),
                 server: match protocol.as_str() {
                     "matrix" => "matrix.org",
-                    "mumble" => "voice.example.net",
-                    _ => "discord.com",
+                    _ => "voice.example.net",
                 }
                 .into(),
                 initials: handle.trim_start_matches('@').chars().next().unwrap_or('?').to_uppercase().to_string().into(),
                 color: c(0x3bd671),
                 status: "connecting".into(),
-                note: if protocol == "discord" { "low-risk mode".into() } else { "new".into() },
+                note: "new".into(),
                 in_profile: true,
                 ..Default::default()
             };

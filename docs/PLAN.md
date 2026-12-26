@@ -65,7 +65,7 @@ App profile  (e.g. "Personal", "Work")        ← switches the whole context in 
  └─ Protocol accounts                          ← any number per protocol
      ├─ Matrix: @trowe:matrix.org, @trowe:tchncs.de
      ├─ Mumble: identity (certificate) + server
-     └─ Discord: account (low-risk mode)
+     └─ Discord: account (its web client in a hidden browser, §9.2)
 Workspaces (on the rail on the left)
  ├─ 🏠 Home     ← shared: inbox, all DMs, favourites, who is live
  ├─ Matrix      ← spaces and rooms from ALL Matrix accounts of the current profile
@@ -91,7 +91,7 @@ Every protocol has a **signature colour and glyph**:
 | Home | theme accent (Glacier `#56D8F5`) | rail, active indicators |
 | Matrix | `#0DBD8B` | a 3 px strip on the edge of the sidebar, the section mark on the rail, a badge on avatars in Home |
 | Mumble | `#F5A524` | the same |
-| Discord | `#5865F2` | the same, with a "low-risk mode" mark |
+| Discord | `#5865F2` | the same |
 
 In the **Home** workspace every item (DM, mention, favourite) has a small protocol badge in the corner of the avatar. That way you can always see where a message comes from, while everything is in one place.
 
@@ -208,16 +208,9 @@ Themes can be shared as `.toml` and as part of plugins.
 - Audio: `cpal` (WASAPI/PipeWire/ALSA), DeepFilterNet or RNNoise for noise, AGC, VAD and PTT, a jitter buffer, per-user volume.
 - Channel tree, ACLs, linked channels, text messages (an HTML subset), images in chat.
 
-### 7.3 Discord (priority 2, "low-risk mode")
+### 7.3 Discord
 
-**Reality:** the Discord ToS doesn't allow automating user accounts, and using alternative clients is a grey area. Enforcement is inconsistent. The main risk is automated systems that flag a client that doesn't behave like the official one and therefore treat it as a "self-bot". **Low risk ≠ no risk.** Test on a secondary account.
-
-Options:
-
-| Option | Risk | Capabilities |
-|---|---|---|
-| A) Bot bridge (our own bot or mautrix-discord in bot mode) | None (by the rules) | You appear as a bot, none of your DMs, the server has to add the bot |
-| B) User account, "behave like the official client" | Low to medium | Everything: DMs, servers, as if you were in Discord |
+**Reality:** the Discord ToS doesn't allow automating user accounts, and using alternative clients is a grey area. Enforcement is inconsistent. **Low risk ≠ no risk.** Test on a secondary account.
 
 **Research (Dec 2026):**
 - **Discord's position:** its help center says automating a user account ("self-bot") is forbidden and can get the account terminated. A 2020 statement from Discord said third-party clients are against the ToS and can get accounts disabled.
@@ -226,32 +219,17 @@ Options:
 - **Voice:** DAVE (E2EE, MLS RFC 9420) has been mandatory for voice and video since March 2026; clients without it can't join a call.
 - So zero risk is impossible for a full client. The user accepted low risk, with careful mimicry and testing on an alt account first. Not getting the account banned is the top priority, and every choice below serves it; when in doubt, the more conservative option.
 
-**Low-risk mode (B), decided:**
+**How it is done: through Discord's own web client in a hidden browser, §9.2.** Until Dec 26 Zeux also had a connection of its own ("low-risk mode": the desktop client's headers, super properties and TLS profile through `wreq`, QR sign-in, REST and gateway by hand). It worked on the alt for a while; then Discord signed the account out everywhere (Dec 20), and from Dec 25 its edge turned Zeux's TLS handshake away (40333). Making Zeux harder to recognise is not the answer to Discord saying no, so it was taken out (nn, Dec 26); it's in the history before that day (`crates/zeux-discord`: `account`, `gateway`, `http`, `profile`, `remote_auth`, `rest`). What didn't depend on the connection stayed in that crate: what Discord's events mean (`model`), what may be written, checked before it's sent (`write`), the kept messages, how chats notify.
 
-| Area | Rule |
-|---|---|
-| Network fingerprint | All HTTP and the gateway WebSocket go through `wreq` (BoringSSL) with a Chrome profile from `wreq-util` (TLS JA3/JA4 and HTTP/2 like Chromium; Cloudflare checks both). Never rustls/reqwest for Discord. The profile's own headers are off; Zeux sends the Electron renderer's. |
-| Identity | One module (`crates/zeux-discord/src/profile.rs`) holds the client profile: the desktop client's `User-Agent` (Electron), the super properties (`os`, `browser: "Discord Client"`, `release_channel: "stable"`, `client_version`, `os_version`, `os_arch`, `app_arch`, `system_locale`, `browser_user_agent` = the `User-Agent`, `browser_version`, `client_build_number`, `native_build_number`, `client_event_source: null`, `has_client_mods: false`, per-launch ids), sent base64 as `X-Super-Properties` on every REST call and as `properties` in Identify, plus `X-Discord-Locale`, `X-Discord-Timezone`, and the renderer's `Origin`/`Referer`. As the client does, `X-Installation-ID` goes with every call once READY gave one (`apex_experiments.installation`, kept in the account folder, the first one stays), and a message sent from the message box carries `X-Context-Properties` (`{"location":"chat_input"}`, base64). Checked against the client's own scripts (Dec 2026): the send, reply, edit, delete, reaction, typing and upload requests have the client's paths, query strings and bodies. The versions are those of a current official build (Dec 2026: 1.0.9273, Chromium 152, Electron 44). `client_build_number` is read at start from discord.com's web app assets, the way other clients do, and cached; a fallback only when that fails. |
-| Gateway | `wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream` (`zstd-stream` later). Identify with the official client's `capabilities`, presence `{status: "unknown", activities: [], since: 0, afk: false}`, `client_state`, `compress: false`. Resume through `resume_gateway_url`. Heartbeat exactly per `heartbeat_interval`, with jitter on the first beat. Never close with 1000/1001 unless the user logs out (those end the session). |
-| Login | QR remote auth (primary): `wss://remote-auth-gateway.discord.gg/?v=2` with `Origin: https://discord.com`, RSA-OAEP-2048/SHA-256; the user scans the QR with the Discord mobile app and Zeux exchanges the ticket (`POST /users/@me/remote-auth/login`). No pasted token (removed Dec 20, see section 11.1): one copied from another client looks stolen to Discord. Never email/password through the API; Zeux never sees the password. The token stays in the account folder (like Matrix's `session.json`), or the OS keychain, never in the repository. |
-| Only what the user does | No background history for channels that aren't open, no member scraping (no op 8), op 37 lazy subscriptions only for the channel on screen. No polling, no auto-reactions, no automation. Opening a channel fetches `GET /channels/{id}/messages?limit=50`, viewing it sends the official `ack`, a message goes with a `nonce`, an attachment the official way (`POST /channels/{id}/attachments`, a PUT to `upload_url`, then the message with `uploaded_filename`). |
-| Rate limits and errors | One request queue per account, buckets read from the `X-RateLimit-*` headers (never hard-coded), at most 1–2 requests at a time, a little jitter, 429 `retry_after` honoured strictly. Invalid requests (401/403/429) are counted; Cloudflare bans an IP for 24 h at 10 000 per 10 minutes, and Zeux stays orders of magnitude below. 401: the account stops and asks to sign in again. A captcha, a phone or email verification demand, 20013 (account disabled) or 70007 (phone needed): stop, tell the user plainly, never retry on its own, never solve or bypass a captcha (show the official hCaptcha to the user, or send them to the official client). Reconnects back off exponentially. |
-| Kept out of v1 | Joining a server by invite, opening a DM with someone you have never written to (`POST /users/@me/channels`), friend requests, account and settings changes: an "Open in Discord" link (`discord://`) instead. |
-| Safety log | `safety.log` in the account folder: method, route, status and time of every REST call, gateway connects and closes. For working out what happened if the account is ever flagged. Never a token. |
-| UI | A clear warning when adding a Discord account (third-party clients are against Discord's ToS; Discord can sign the account out, limit it or ban it), and a "low-risk mode" mark on the workspace. |
+**What stays decided:**
+- Only what the user does: no history of chats that aren't open, no member scraping, no polling, no reactions or messages of Zeux's own.
+- Writing is off until the user turns on Settings → Accounts → **Write to Discord** (`discord_writing`).
+- A captcha, a phone or email verification, a suspended account: Zeux stops, says so plainly, tries nothing again by itself, and never solves or gets round a captcha. The user does it on Discord's own page.
+- Zeux never sees the password, nor the token.
+- Joining a server by invite, a DM to someone you have never written to, friend requests, account and settings changes: on Discord's own page (Open discord.com).
+- The user decides when their main account comes.
 
-**Phases and gates:**
-1. Phase 0 (no network to Discord): this plan, the `zeux-discord` crate scaffold (`LoginRequest::Discord*`), `wreq` building for Windows and for the Linux cross build. Done (Dec 2026). BoringSSL needs CMake, Ninja, LLVM (libclang, for bindgen) and on Windows NASM (README, "Discord adapter build tools"); the Linux cross build compiles it with zig (`scripts/zig/linux-x86_64.cmake`, `zigcxx.cmd`) and hands bindgen zig's glibc 2.31 headers (`scripts/build-linux.ps1`).
-2. **Gate A:** before the first connection, the user has a secondary (alt) account, ideally older, with a verified phone and 2FA; their main account only after Gate C. They sign in themselves by scanning the QR in Zeux, run on a scratch profile (`LOCALAPPDATA` and `USERPROFILE` pointed at a scratch folder) so their own settings and accounts are untouched.
-3. Phase 1: QR login, the token fallback, token storage. Written (Dec 2026), not yet run against Discord: remote auth v2 (`remote_auth.rs`, RSA-2048 OAEP-SHA256 with aws-lc-rs), the build number read from discord.com/app and its scripts once per start and cached in `accounts/discord/build.json` (`build_number.rs`), the REST scheduler (`rest.rs`: one request at a time, buckets from `X-RateLimit-*`, 429 waited out once, stops on 401 / captcha / 20013 / 40002 / 70007 / 40333 and at 50 invalid requests in ten minutes), the token in `token.dat` (DPAPI on Windows, a 0600 file elsewhere; `store.rs`), sign-out with `POST /auth/logout`. The add-account dialog's Discord tab shows the ToS warning, the QR code, "scanned as …", and a token field; closing it cancels the sign-in.
-4. Phase 2 (read-only gateway): written (Dec 2026), not yet run against Discord. `gateway.rs`: `wss://gateway.discord.gg/?v=9&encoding=json&compress=zlib-stream` through wreq (one inflater per connection), Identify with the docs' `capabilities` value (1734653, to confirm), presence `unknown`, `compress: false`, `client_state`; heartbeats exactly per `heartbeat_interval` (the first at a random point in it), a missed ack drops the connection; Resume through `resume_gateway_url` after a drop or op 7; op 9 and close codes 4007/4009 identify again, 4003 and 4004 stop and delete the token (Dec 20; the sign-in is dead, so it is never sent again), 4010–4014 stop with the reason shown, as does a `required_action` in READY, nothing is closed with 1000/1001 except on sign-out; reconnects with exponential backoff (1 s up to 5 min, jitter). `model.rs`: READY (both shapes the capabilities give: `properties`, `users` + `recipient_ids`, `merged_members`, versioned `read_state` and `user_guild_settings`) into servers with only the channels you can see (permissions: @everyone, roles, overwrites; owner and administrator see all), uncategorised channels first, categories by position, text before voice, empty categories left out; DMs and group DMs by last message; unread marks and mention counts from read states (a channel never read counts as unread only after you joined), mutes and "only mentions" from the notification settings; who is in voice; friends' presence from READY_SUPPLEMENTAL; the folder order from `user_settings_proto` (field numbers a guess, validated against the known servers: a wrong guess only loses the order); a new token from READY's `auth_token` saved. Tests use a made-up READY (`crates/zeux-discord/tests/ready.json`), never Discord.
-5. Phase 3 (reading): written (Dec 2026), not yet run (`account.rs`). Opening a channel sends op 37 for that one channel (typing, threads, activities, members 0–99) and `GET /channels/{id}/messages?limit=50` with the channel's page as Referer; scrolling up `?before=`; cached per channel. New, edited and deleted messages, reactions, typing and the member list (GUILD_MEMBER_LIST_UPDATE ops) follow live for the open channel; mentions, channels, custom emoji and timestamps are written out (custom emoji as pictures on reactions and, large, in a message of only custom emoji, since Dec 16: `cdn.discordapp.com/emojis/{id}.webp?size=48`, fetched as avatars are; inside a line of text they stay `:name:`, as Slint's text can't hold pictures); replies, the first attachment (thumbnail through the media proxy, the original for "save"), stickers and embeds' text. The open channel is acked 1–2.5 s after its newest message shows while Zeux has the focus (`POST /channels/{c}/messages/{m}/ack` with `{token: null, last_viewed}`); "Mark as read" sends `POST /read-states/ack-bulk`. Avatars, server icons and attachments come from `cdn.discordapp.com` / `media.discordapp.net` only, without the token, with Chromium's image headers, four at a time. Voice channels and writing (send, react, edit, delete, typing) say "open in Discord"; nothing is sent. A forum shows the posts Discord has told of by itself (the active ones, by title; Dec 26), each a message whose thread it opens. A REST stop (401, captcha, verification) ends the connection and shows why.
-6. **Gate B:** a few days of read-only use on the alt; the user reports any security email or flag before writing is turned on.
-7. Phase 4 (writing, user actions only): written (Dec 2026), not yet run, and off until the user turns on Settings → Accounts → **Write to Discord** (pref `discord_writing`, default off; `zeux_discord::set_writing`). Send `POST /channels/{c}/messages` with `{mobile_network_type, content, nonce, tts, [message_reference], flags}` (the nonce a snowflake of now; our copy shows as sending until Discord's comes back with the same nonce, failed ones stay marked until deleted); replies with `message_reference {guild_id, channel_id, message_id}` (the ping on, as the client's default, so no `allowed_mentions`); edit `PATCH` `{content}`; delete `DELETE` (yours, or anyone's with Manage Messages); reactions `PUT …/reactions/{emoji}/@me?location=…&type=0` and `DELETE …/reactions/{emoji}/0/@me?location=Message&burst=false` (custom emoji as `name:id`, only ones Zeux has seen); typing `POST /channels/{c}/typing` at most every 9.5 s while you type, never when Settings' typing notifications are off; files through `POST /channels/{c}/attachments`, a `PUT` to `discord-attachments-uploads-prd.storage.googleapis.com` only, then the message with `attachments [{id, filename, uploaded_filename}]` (up to 10 MB, Discord's limit without Nitro). Checked first so Discord isn't asked for what it would refuse: Send Messages / Attach Files / Add Reactions permissions, 2000 characters, 20 different reactions, voice and forum channels. Forward, pin, mute and new DMs stay "open in Discord". `@name`, `#channel` and `:emoji:` typed in Zeux go out as the client sends them when they aren't picked from its list (Dec 16): `<@id>` for someone in the channel (its member list, its authors, the server's nicknames; by nick, display name or user name, the longest first; a name two people share stays text), `<#id>` for a channel of the server you can see, `<:name:id>` for the server's own still emoji you may use (animated and other servers' need Nitro); `@everyone`, `@here`, roles and code stay as typed. An edit puts the message's own tags back where their written form still is, so a message with mentions can be edited in Zeux. The message box suggests names after `@` (the latest authors first, then the member list), in the `:emoji` popup. JSON bodies and gateway payloads keep the client's key order (serde_json `preserve_order`; before that, Identify went out with its keys sorted).
-8. **Gate C:** the user decides when their main account comes.
-9. Later: the guarded high-risk actions (opt-in, the hCaptcha shown to the user when Discord asks), then voice: DAVE through `davey` (MIT, on OpenMLS) or Discord's `libdave` (C++, MIT), voice gateway v8, UDP with `aead_aes256_gcm_rtpsize`, Opus from `zeux-voice`.
-
-Reference: Discord Userdoccers, https://docs.discord.food (read the relevant page before writing each part).
+Reference: Discord Userdoccers, https://docs.discord.food.
 
 ---
 
@@ -293,7 +271,7 @@ written in any language.
 
 - **The contract is what Zeux has already**: `zeux-core`'s `Connector` trait, `AccountCommand`
   (what the app asks: send, edit, react, join voice, fetch media…) and `Event` (what comes
-  back: rooms, messages, typing, voice state…). Matrix, Mumble and Discord are connectors in
+  back: rooms, messages, typing, voice state…). Matrix and Mumble are connectors in
   the app today; a plugin is the same connector in another process.
 - **Wire**: the commands and events serialized (serde; JSON lines first, a binary encoding
   later if it matters) over the plugin's stdin/stdout, every message with the protocol
@@ -393,7 +371,7 @@ it doesn't look like a browser; notifications always come; Linux too.
   one looks has to be seen on a signed-in page first: words that land in the message box instead
   would be sent.)
 - **Discord is the first** (`crates/zeux-discord-web`, the platform `discord-web`): the
-  gateway's events go through the same code as Zeux's own Discord (`zeux_discord::model`). A forum
+  gateway's events go through `zeux_discord::model`. A forum
   shows its posts as messages, the title over the first message, as far as the page has asked for
   them (`threads/search`, `post-data`); a click opens the post's thread. It asks for the first
   messages of ten or so of the active posts and for 25 of the older ones: the other active ones
@@ -428,15 +406,15 @@ it doesn't look like a browser; notifications always come; Linux too.
   else 30 s doubling to 15 minutes. A site that refuses (403 and the rest of 4xx) isn't asked again.
   The new page is taken to the chat you have open, also one you opened meanwhile.
 - **Where Zeux only reads, it says so** (`read_only` in the manifest): the message box has no buttons
-  and says why, a message can't be forwarded there, and a voice channel isn't offered to join. Both
-  Discords only read until Write to Discord is on (`reads_first`), and the box says that; joining a
+  and says why, a message can't be forwarded there, and a voice channel isn't offered to join.
+  Discord only reads until Write to Discord is on (`reads_first`), and the box says that; joining a
   call there says it too.
-- **How a chat notifies is set in Zeux only** (`zeux_discord::notify`, on Zeux's own Discord too): muted,
+- **How a chat notifies is set in Zeux only** (`zeux_discord::notify`): muted,
   only mentions, or everything again although it's muted on Discord. It's kept in the account's
   folder (`notify.json`); the user's settings on Discord aren't changed, and where nothing is set in
   Zeux it goes by them.
 - **To find a message, or for a search of the whole chat, Zeux loads four older pages at a time at
-  most** (`few_pages`), as on Zeux's own Discord: nobody scrolls through sixty of them in a row.
+  most** (`few_pages`): nobody scrolls through sixty of them in a row.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.
 - **Left**: a sign-in with a real account, and how it does over days; running it on Linux (its
   package is built; Ubuntu 23.10 and newer also want `chrome-sandbox` given to root: when that's
@@ -458,7 +436,7 @@ crates/
   zeux-store      ← SQLite cache (rusqlite): the last layout and lists for an instant start
   zeux-matrix     ← adapter around matrix-rust-sdk
   zeux-mumble     ← Mumble protocol + voice
-  zeux-discord    ← low-risk adapter
+  zeux-discord    ← what Discord's events mean (its connection is a plugin, §9.2)
   zeux-audio      ← capture/playback, Opus, DSP
   zeux-media      ← image and animation decoding, texture cache
   zeux-stream     ← screenshare (capture/encode/transport/decode)
@@ -523,7 +501,7 @@ The prototype shows both times in Settings → About.
 | F2 | Mumble: text + voice, audio pipeline |
 | F3 | Zeux home server: large uploads, profile sync; themes from files; animated images |
 | F4 | Zeux Stream v1 (1:1 P2P), then v2 (relay 1→N, simulcast) |
-| F5 | Discord low-risk (text), then Discord voice (DAVE) |
+| F5 | Discord: text and calls through its web client (§9.2) |
 | F6 | Public plugin API + store, Google Fonts, system blur |
 
 ---
@@ -840,17 +818,10 @@ Seen in the running app with a made-up homeserver, not with real accounts.
 - ~~**Mumble: private messages, kicks and refusals**~~ (Dec 22, tried on a made-up server, not on a real one): a private text is a chat of its own among the direct messages (it landed in whatever channel you were in), and "Message" on a person starts one. Kicked, banned or refused (a wrong password, a certificate wanted), Zeux stays out and says why; only a dropped connection comes back by itself, to the channel you were in. A text the server refuses is marked as not sent, and says what isn't allowed. Left as it was, to decide: after a drop during a call you're not put back in voice, as that would open the microphone by itself (Mumble's own client does it).
 - **Mumble identity and several servers**: an account is a name + certificate, and servers are added to it (each its own connection, connect and disconnect by right-click). The dialog that adds a server lists the ones saved in this computer's Mumble client (`mumble.sqlite`, only read): a click fills in the address and the password (Dec 22, tried with a made-up database). Still to do: Zeux's own chat type that combines protocols.
 
-### Discord (low-risk mode, §7.3)
-- **Where it stands**: Phases 0–3 on `master` (Dec 2026). The QR sign-in worked on the alt (Gate A); the gateway and reading are written and tested offline. The first real try (Dec 13, a token sign-in) never opened the gateway: Cloudflare answered the WebSocket handshake at `gateway.discord.gg` with its "Attention Required" block page (HTTP 403), before any token was sent, while REST to discord.com went through. Likely cause, not yet confirmed: over HTTP/1.1 wreq writes header names in lowercase and its own order (and `Connection: upgrade`), where Chromium sends a fixed order in title case (Host, Connection: Upgrade, Pragma, Cache-Control, User-Agent, Upgrade, Origin, Sec-WebSocket-Version, Accept-Encoding, Accept-Language, Sec-WebSocket-Key, Sec-WebSocket-Extensions). A refused handshake (any 4xx) now stops the account instead of retrying; restarting Zeux tries once more. Fixed the same day: the handshake is now made by hand on wreq's HTTP/1.1 upgrade with exactly Chromium's headers, order and spelling (tokio-tungstenite on top); a check without a token got 101 and the Hello. Discord doesn't turn on permessage-deflate (a connection where it would is refused, since Zeux can't read those frames). Still not matched: cookies (`__cf_bm` from the gateway, Cloudflare's cookies on discord.com), which the client sends back. A Discord account's servers go to the Discord workspace (index 3), each marked "low-risk mode". Dec 14, with a build from master: everything loads (nn), so the gateway, READY and reading work live; Gate B (a few days of reading) runs from here. Dec 25: stopped. Discord's edge turns away Zeux's TLS handshake over HTTP/2 (40333), and Zeux doesn't get round it (§11.1, the night of Dec 24).
-- **Signed out by Discord (Dec 20)**: the alt's token, pasted on Dec 13, was refused (4004) at the first start after two days off. A new one, copied from Firefox, worked for 0.6 s after READY (4003, then 4004), and Discord signed the account out in Firefox and the desktop app too. No captcha or warning in the safety log. Most likely, not proven: a token given to a browser and then used by a "desktop client" is what a stolen token looks like. So the pasted token is gone, and 4003 stops the account at once. Not known: whether Discord will also refuse a QR sign-in, or whether it's Zeux itself it noticed. If a QR sign-in is ended the same way, Discord on Zeux stops there: making Zeux harder to recognise is not the answer to Discord saying no. Nothing is tried live until nn has looked at the account in the official app.
-- **What Dissent does (Dec 20)**: read for ideas only, as it's GPL-3.0 and Zeux is MIT/Apache. It signs in with a browser's token and, since Nov 20, says it is Chrome with Chrome's TLS fingerprint; its issue 343 has users signed out everywhere and suspended for spam from 2025 to Nov 2026, often right after sending a picture, so far nothing shows the new fingerprint helps. Taken over as an idea: the first message of a DM where nobody has written yet goes from the official app (Zeux refuses it). Zeux already had the size limit before an upload, the dead token deleted on 4004 and the client's headers. Not taken: posing as Chrome so that copied tokens pass.
-- **To confirm on the alt before Gate B**: the gateway connects and READY maps right (servers, channels, DMs, avatars); the `capabilities` value against the official client's Identify; the op 37 shape and the ack body (not in the docs; from the client's own traffic); the `user_settings_proto` folder field numbers; the REST header set and order against one request from the official desktop client (without `Authorization`); `sec-ch-ua` for Electron's two brands; the build number reader; where the Linux client's version comes from.
-- **Checked against the client's own scripts (Dec 16)**: the send body and its key order, `message_reference` (no `type`), the reaction `location` values and the `/0/@me` delete path, edit and delete, typing, the attachments body (`original_content_type` and a counting `id` added), `X-Context-Properties` on a message from the message box and `X-Installation-ID` (both added). Still open: where Chromium puts those two headers among the others, the upload `PUT`'s headers, the message body with attachments (`channel_id`, `type`, `sticker_ids`), whether Chromium sends `content-length: 0` on bodiless POST/PUT over HTTP/2. (Dec 16: turning Write to Discord on was this note's advice, not a decision by nn.)
-- **Link cards from Discord's embeds**: done in code (Dec 14), not yet tried live. Discord unfurls a link itself and sends the card with the message or in a MESSAGE_UPDATE without an author a moment later; Zeux keeps the cards by address (Discord's and the text's, youtu.be → youtube.com) and answers the card request from them, so nothing is asked of Discord for it. The picture comes through Discord's proxy (`images-ext-N.discordapp.net`, `media.discordapp.net`), only when the message is on screen and link previews are on, with the same width/height query as attachments (to confirm against the client's own request). Bots' embeds without an address still show as text. Dec 14, nn: "Discord links don't show anything yet", with the build that has it; not found yet. The card's text now goes out at once and its picture after it (it waits behind the avatars), a card with only a picture (a GIF, an image link) shows instead of nothing, and a picture that fails is in the safety log (`link card picture from <host>: …`).
-- **Threads and pins** (Dec 18, not yet tried live): a thread is a channel Zeux keeps with the server's (from READY's `threads`, THREAD_CREATE / UPDATE / DELETE / LIST_SYNC and the `thread` of the message that started it), not listed in the sidebar, with its channel's permissions (sending needs Send Messages in Threads; archived and locked ones are for the Discord app). The header's thread list answers from those, the latest first, without asking Discord; a thread opens with the app's thread key (`{channel}\u{1e}{thread}`: a thread's id is the id of the message it started from), loads, sends, reacts and types like a channel, keeps its channel's op 37 subscription, and shows its first message (type 21) as the message it started from. Starting a thread is for the Discord app. The pins panel asks `GET /channels/{c}/messages/pins` when it opens (one page, Discord's default of 50; the client's own request isn't in its cached scripts, so the query is the docs'); a click on a pin that isn't loaded looks back at most four pages on Discord (the client asks once with `around=`), then says to scroll or open Discord.
+### Discord (§7.3, §9.2)
+- **Zeux's own connection is gone** (nn, Dec 26: "it doesn't work anyway"): what happened to it is in §7.3 and below (Dec 25). BoringSSL went with it, so Zeux builds without CMake, Ninja, LLVM and NASM again; only the browser plugin needs those.
 - **Servers off screen** (Dec 26, from the client's own scripts; tested offline only): the summary Discord sends of those (PASSIVE_UPDATE_V2: what's new in the channels, who is in the calls), VOICE_STATE_UPDATE_BATCH, a group's people coming and going, and PRESENCES_REPLACE are known now. The other way round, in a browser the client keeps no copy of the servers (its `kv_storage` isn't there on the web), so its READY always has them whole; the desktop client's may come in part, which Zeux couldn't put together.
-- **Friends, slow mode, timeouts** (Dec 22, tested offline only; the alt isn't signed in): Home → Friends also lists Discord friends without a DM, from READY's relationships, so nothing is asked of Discord; a click says to write to them in the Discord app first. Before a message or a file goes out, the channel's slow mode (`rate_limit_per_user`, counted from our latest message there, from any client; the Bypass Slowmode permission skips it) and a timeout on the server (`communication_disabled_until`) are checked, as a refused request counts against the account. A text stopped by slow mode stays in the chat, marked as not sent. A 429 that asks for more than 30 s fails the next requests on that route at once instead of sleeping with the account's queue held. `ZEUX_MEMSTEPS` has `fake-friends:Ana,Marko` to look at the page offline.
-- **Then**: archived threads (`threads/search?archived=true`, as the client's thread browser asks), a forum's older posts and their first messages (Discord (web) has them, §9.2), Linux token storage in the Secret Service instead of a 0600 file.
+- **Friends, slow mode, timeouts** (Dec 22): Home → Friends also lists Discord friends without a DM, from READY's relationships, so nothing is asked of Discord. Before a message or a file goes out, the channel's slow mode (`rate_limit_per_user`, counted from our latest message there, from any client; the Bypass Slowmode permission skips it) and a timeout on the server (`communication_disabled_until`) are checked. `ZEUX_MEMSTEPS` has `fake-friends:Ana,Marko` to look at the page offline.
 
 ### Media and the player
 - **Player controls, new layout**: done in code (loop button right after play, then the volume that opens on hover, speed after the time, small gaps between the right-hand groups, cut first, title 1.5×); not yet tried in the running app. What was asked:
@@ -951,5 +922,4 @@ Built and tested (`cargo test`, 319 tests), and seen on made-up Matrix servers u
 - The final name and logo.
 - Does the UI stay in English with translations (Slint `@tr` + gettext), or is Serbian primary?
 - A self-hosted home server for every user, or a central service (or both)?
-- Discord: is option A (bot) acceptable as a "safe mode" alongside B?
 - The request list has an item "nnra": what exactly is it?

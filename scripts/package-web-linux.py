@@ -4,7 +4,7 @@ CEF's library without its debug symbols (strip): 285 MB instead of 1.5 GB."""
 import os, sys, tarfile
 
 built, libcef, discord, crates, out = sys.argv[1:6]
-README = """The browser that Zeux's plugins share, and Discord (web), for Linux x86_64
+README = """The browser that Zeux's plugins share, and Discord, for Linux x86_64
 
 Unpack both in plugins/ in Zeux's folder: Zeux shows them in Settings, Plugins.
     mkdir -p ~/.config/zeux/plugins && tar -xzf {name} -C ~/.config/zeux/plugins

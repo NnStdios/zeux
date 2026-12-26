@@ -1,14 +1,6 @@
-//! Pictures and files from Discord's CDN (avatars, server icons, attachments), fetched as the
-//! client's renderer fetches an `<img>`: no token, Chromium's image headers. Only Discord's
-//! own CDN hosts; nothing else is ever fetched from here.
+//! Addresses of pictures and files on Discord's CDN (avatars, server icons, attachments).
 
-use crate::profile::Profile;
-use std::time::Duration;
-
-/// Past this a download stops (a picture for the timeline, or a file to save).
-const MAX_BYTES: usize = 200 << 20;
-
-/// Discord's CDN hosts, the only ones this fetches from: its CDN, its media proxy, and the
+/// Discord's CDN hosts, the only ones pictures are fetched from: its CDN, its media proxy, and the
 /// proxy for other sites' pictures in link cards (images-ext-1, images-ext-2 …), which the
 /// client loads them through.
 pub fn allowed(url: &str) -> bool {
@@ -35,37 +27,6 @@ pub fn thumbnail(proxy_url: &str, width: u32, height: u32, max_side: u32) -> Str
     };
     let sep = if proxy_url.contains('?') { '&' } else { '?' };
     format!("{proxy_url}{sep}format=webp&quality=lossless&width={w}&height={h}")
-}
-
-pub async fn get(client: &wreq::Client, p: &Profile, url: &str) -> Result<Vec<u8>, String> {
-    if !allowed(url) {
-        return Err("not a Discord picture address".into());
-    }
-    let req = client
-        .get(url)
-        .header("sec-ch-ua-platform", format!("\"{}\"", p.host.os))
-        .header("user-agent", p.user_agent())
-        .header("sec-ch-ua", p.sec_ch_ua())
-        .header("sec-ch-ua-mobile", "?0")
-        .header("accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
-        .header("sec-fetch-site", "cross-site")
-        .header("sec-fetch-mode", "no-cors")
-        .header("sec-fetch-dest", "image")
-        .header("referer", "https://discord.com/")
-        .header("accept-encoding", "gzip, deflate, br, zstd")
-        .header("accept-language", p.host.locale.clone())
-        .header("priority", "i")
-        .timeout(Duration::from_secs(60));
-    let resp = req.send().await.map_err(|e| crate::rest::short_error(&e))?;
-    let status = resp.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}"));
-    }
-    let bytes = resp.bytes().await.map_err(|e| crate::rest::short_error(&e))?;
-    if bytes.len() > MAX_BYTES {
-        return Err("too large".into());
-    }
-    Ok(bytes.to_vec())
 }
 
 #[cfg(test)]

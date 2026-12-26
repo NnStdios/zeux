@@ -5,14 +5,13 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use zeux_core::process::{PATIENCE, PING, Plugin, ProcessConnector, log_path};
 use zeux_core::{Connector, accounts_dir};
 
 /// The built-in platforms, `data` being Zeux's folder. `ZEUX_ONE_PROCESS`: all of them in
 /// Zeux itself (for a debugger).
 pub fn connectors(data: Option<&Path>) -> Vec<Box<dyn Connector>> {
-    let apart = |c: Box<dyn Connector>, patience: Duration| -> Box<dyn Connector> {
+    let apart = |c: Box<dyn Connector>| -> Box<dyn Connector> {
         let (Some(data), Some(program), None) = (data, program(), std::env::var_os("ZEUX_ONE_PROCESS")) else { return c };
         Box::new(ProcessConnector::new(Plugin {
             protocol: c.protocol().into(),
@@ -23,16 +22,11 @@ pub fn connectors(data: Option<&Path>) -> Vec<Box<dyn Connector>> {
             keeps: None,
             capabilities: c.capabilities(),
             log: Some(log_path(data, c.protocol())),
-            patience,
+            patience: PATIENCE,
             ping: PING,
         }))
     };
-    vec![
-        apart(Box::new(zeux_matrix::MatrixConnector), PATIENCE),
-        apart(Box::new(zeux_mumble::MumbleConnector), PATIENCE),
-        // an account that signs in every minute for hours is one Discord looks at
-        apart(Box::new(zeux_discord::DiscordConnector), Duration::from_secs(15 * 60)),
-    ]
+    vec![apart(Box::new(zeux_matrix::MatrixConnector)), apart(Box::new(zeux_mumble::MumbleConnector))]
 }
 
 /// This program. On Linux the very file that runs, also once an update has replaced it: the
@@ -57,7 +51,6 @@ pub fn serve() -> bool {
     match name.to_str() {
         Some("matrix") => zeux_plugin::serve(zeux_matrix::MatrixConnector),
         Some("mumble") => zeux_plugin::serve(zeux_mumble::MumbleConnector),
-        Some("discord") => zeux_plugin::serve(zeux_discord::DiscordConnector),
         _ => {
             eprintln!("zeux --platform: there is no {}", name.to_string_lossy());
             std::process::exit(2);
@@ -76,7 +69,7 @@ fn only_one(data: &Path, name: &str) -> Option<File> {
         if f.try_lock().is_ok() {
             return Some(f);
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     eprintln!("another Zeux has these accounts open");
     None
@@ -85,6 +78,7 @@ fn only_one(data: &Path, name: &str) -> Option<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn the_platforms_keep_their_names_and_abilities_apart() {

@@ -47,15 +47,13 @@ png = "0.18"
 write-fonts = { version = "0.50", features = ["read"] }
 # Vim search patterns (src/vimre.rs); already in the tree.
 regex = "1"
-# The backend (docs/PLAN.md §10): protocol-neutral core, Matrix, Mumble and Discord adapters.
+# The backend (docs/PLAN.md §10): protocol-neutral core, Matrix and Mumble adapters.
 zeux-core = { path = "crates/zeux-core" }
 zeux-matrix = { path = "crates/zeux-matrix" }
 zeux-mumble = { path = "crates/zeux-mumble" }
-# Discord in low-risk mode (docs/PLAN.md §7.3).
-zeux-discord = { path = "crates/zeux-discord" }
 # Runs a platform in a process of its own (src/platforms.rs).
 zeux-plugin = { path = "crates/zeux-plugin" }
-# The QR code for signing in to Discord with the phone (pure Rust, no dependencies).
+# A plugin's QR code for signing in with the phone (pure Rust, no dependencies).
 qrcodegen = "1.8"
 # Cloud share links in messages (Nextcloud, OpenCloud, ownCloud).
 zeux-cloud = { path = "crates/zeux-cloud" }
@@ -164,6 +162,4 @@ opt-level = 1
 [profile.fastrel.package.zeux-core]
 opt-level = 1
 [profile.fastrel.package.zeux-cloud]
-opt-level = 1
-[profile.fastrel.package.zeux-discord]
 opt-level = 1

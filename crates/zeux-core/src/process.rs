@@ -677,6 +677,10 @@ while IFS= read -r l; do
 done
 "#;
 
+    fn sign_in() -> crate::LoginRequest {
+        crate::LoginRequest::Plugin { protocol: "t", method: String::new(), fields: Default::default() }
+    }
+
     fn notices(ev: &Events) -> Vec<String> {
         ev.drain()
             .into_iter()
@@ -729,7 +733,7 @@ done
             w.fetch_add(1, Ordering::SeqCst);
         });
         let (tx, rx) = mpsc::unbounded_channel();
-        let run = tokio::spawn(c.run(Ctx { id: "t/a".into(), dir: base.join("a"), events: ev.clone() }, Start::Login(crate::LoginRequest::DiscordQr), rx));
+        let run = tokio::spawn(c.run(Ctx { id: "t/a".into(), dir: base.join("a"), events: ev.clone() }, Start::Login(sign_in()), rx));
         let mut seen = Vec::new();
         until(&ev, &mut seen, "login").await;
         assert_eq!(seen[..2], ["program: Running", "presence"], "presence goes first: {seen:?}");
@@ -914,7 +918,7 @@ done
         let dir = std::env::temp_dir().join(format!("zeux-plugin-missing-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (_tx, rx) = mpsc::unbounded_channel();
-        tokio::time::timeout(Duration::from_secs(5), c.run(Ctx { id: "nope/a".into(), dir: dir.clone(), events: ev.clone() }, Start::Login(crate::LoginRequest::DiscordQr), rx))
+        tokio::time::timeout(Duration::from_secs(5), c.run(Ctx { id: "nope/a".into(), dir: dir.clone(), events: ev.clone() }, Start::Login(sign_in()), rx))
             .await
             .expect("run returns");
         let got = ev.drain();

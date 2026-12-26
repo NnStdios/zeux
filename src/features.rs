@@ -2301,7 +2301,6 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.search_centered = s.get_search_centered();
     p.notify_matrix = s.get_notify_matrix();
     p.notify_mumble = s.get_notify_mumble();
-    p.notify_discord = s.get_notify_discord();
     p.notify_sounds = s.get_notify_sounds();
     p.notify_text = s.get_notify_text();
     p.notify_popups = s.get_notify_popups();
@@ -2570,7 +2569,6 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_wheel_lines(crate::wheel::lines());
         s.set_notify_matrix(p.notify_matrix);
         s.set_notify_mumble(p.notify_mumble);
-        s.set_notify_discord(p.notify_discord);
         s.set_notify_sounds(p.notify_sounds);
         s.set_notify_text(p.notify_text);
         s.set_notify_popups(p.notify_popups);
@@ -2824,7 +2822,7 @@ pub fn wire(win: &AppWindow) {
     s.on_open_friends(|| with_app(open_friends));
     s.on_friend_filter_changed(|_| with_app(|app, ui| refresh_friends(app, ui)));
     s.on_friend_without_dm(|name| {
-        with_app(move |_, ui| toast(ui, &format!("Write to {name} in the Discord app first (low-risk mode); the chat is here after that")))
+        with_app(move |_, ui| toast(ui, &format!("Write to {name} on Discord's own page first (right-click a Discord chat → Open on discord.com); the chat is here after that")))
     });
     s.on_friends_tab_changed(|| with_app(|app, ui| refresh_friends(app, ui)));
     s.on_home_filter_changed(|| with_app(refresh_home));

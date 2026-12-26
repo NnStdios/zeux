@@ -1046,10 +1046,6 @@ pub enum LoginRequest {
     /// `cert`: a certificate to use (.p12 / .pfx / .pem), "" to make a new one. `host` ""
     /// makes only the identity; servers are added to it later (`AccountCommand::AddServer`).
     Mumble { host: String, port: u16, user: String, password: String, cert: String, cert_password: String },
-    /// Discord, signed in with the Discord mobile app: Zeux shows a QR code, the user scans it
-    /// and confirms on the phone (remote auth; the password never reaches Zeux). The account
-    /// reports each step with `Event::LoginProgress`, then `LoggedIn` or `LoginFailed`.
-    DiscordQr,
     /// A plugin's protocol: the way to sign in that was picked and what was filled in, both by
     /// their ids in its manifest (`manifest::LoginMethod`).
     Plugin {
@@ -1065,7 +1061,6 @@ impl LoginRequest {
         match self {
             LoginRequest::Matrix { .. } => "matrix",
             LoginRequest::Mumble { .. } => "mumble",
-            LoginRequest::DiscordQr => "discord",
             LoginRequest::Plugin { protocol, .. } => protocol,
         }
     }
@@ -1083,7 +1078,7 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// A step of a login that takes several (Discord's QR code, a code to enter in a browser), for
+/// A step of a login that takes several (a QR code, a code to enter in a browser), for
 /// its dialog.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LoginStep {
@@ -2025,7 +2020,6 @@ mod tests {
     fn secrets_stay_out_of_debug() {
         let shown = format!("{:?}", Secret("mfa.abc123".into()));
         assert!(!shown.contains("abc123"), "{shown}");
-        assert_eq!(LoginRequest::DiscordQr.protocol(), "discord");
     }
 
     /// A platform whose accounts take a moment to stop, and say when they start and have.

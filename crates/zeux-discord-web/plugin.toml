@@ -2,7 +2,7 @@
 # It doesn't come with Zeux: scripts/build-web.ps1 builds it and the browser it needs
 # (crates/zeux-web), a folder each for plugins/ in Zeux's folder.
 protocol = "discord-web"
-name = "Discord (web)"
+name = "Discord"
 version = "0.1.0"
 wire = 1
 program = "zeux-discord-web"

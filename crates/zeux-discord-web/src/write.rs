@@ -18,8 +18,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep, timeout_at};
-use zeux_discord::rest::wants_the_user;
-use zeux_discord::write::Reaction;
+use zeux_discord::write::{Reaction, wants_the_user};
 use zeux_plugin::web::Hand;
 
 /// How long Discord may take to answer what the page sent.

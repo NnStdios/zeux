@@ -1193,7 +1193,6 @@ export global AppState {
     callback list-devices();
     in-out property <bool> notify-matrix: true;
     in-out property <bool> notify-mumble: true;
-    in-out property <bool> notify-discord: false;
     // the short sounds for muting and deafening
     in-out property <bool> notify-sounds: true;
     // a direct message's notification shows its text (else only who it's from)
@@ -2095,8 +2094,8 @@ export global AppState {
     pure callback login-server-of(string) -> string;
     // the full user id a Matrix login will use, from the two fields ("" if it can't tell)
     pure callback login-preview(string, string) -> string;
-    // the platforms you can add an account on: the three in Zeux, then the plugins'
-    in-out property <[string]> login-platforms: ["matrix", "mumble", "discord"];
+    // the platforms you can add an account on: the two in Zeux, then the plugins'
+    in-out property <[string]> login-platforms: ["matrix", "mumble"];
     // a plugin's sign-in: its ways to (their names), the one picked, its fields and its note
     in-out property <[string]> login-methods;
     in-out property <int> login-method;
@@ -2107,11 +2106,11 @@ export global AppState {
     callback connect-platform(string);
     in-out property <bool> login-busy;
     in-out property <string> login-error;
-    // Discord's QR sign-in, or a plugin's that takes steps: "" (not started) | "waiting" | "qr" (show discord-qr) | "code" (show login-code) | "scanned";
+    // a plugin's sign-in that takes steps: "" (not started) | "waiting" | "qr" (show login-qr) | "code" (show login-code) | "scanned";
     // the line to show with it
-    in-out property <string> discord-step;
-    in-out property <string> discord-text;
-    in-out property <image> discord-qr;
+    in-out property <string> login-step;
+    in-out property <string> login-step-text;
+    in-out property <image> login-qr;
     in-out property <string> login-code;
     // the add-account dialog closed: a sign-in in progress stops
     callback cancel-login();
@@ -2125,7 +2124,7 @@ export global AppState {
     // shown as away after ten minutes with nobody here (src/away.rs)
     in-out property <bool> auto-away: false;
     in-out property <bool> send-typing: true;
-    // Discord: writing from Zeux (low-risk mode), off until the user turns it on
+    // Discord: writing from Zeux, off until the user turns it on
     in-out property <bool> discord-writing: false;
     // one of them changed: every account follows, and it's saved
     callback privacy-changed();

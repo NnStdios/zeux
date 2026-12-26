@@ -1,6 +1,5 @@
 //! What may be written on Discord, checked in Zeux first: something Discord would refuse isn't
-//! sent at all. Both ways of writing go by it, the API ([`crate::account`]) and Discord's own web
-//! client (`crates/zeux-discord-web`).
+//! sent at all.
 //!
 //! An error is for the user to read; an empty one: there's nothing to say, and nothing to do.
 
@@ -11,6 +10,24 @@ use zeux_core::split::{Limit, split};
 pub const MAX_TEXT: usize = 2000;
 /// The upload limit without Nitro (bigger files: the Discord app).
 pub const MAX_FILE: u64 = 10 * 1024 * 1024;
+
+/// Discord's error codes that need the user, not another try.
+const STOP_CODES: [(u64, &str); 4] = [
+    (20013, "Discord wants you to verify your account before this can be done"),
+    (40002, "Discord wants you to verify your account"),
+    (70007, "Discord wants a phone number verified on this account"),
+    (40333, "Discord's network (Cloudflare) blocked the request"),
+];
+
+/// What Discord wants of the user themself before it does more, from the body of a refusal: never
+/// something to try again, or to get round.
+pub fn wants_the_user(body: &serde_json::Value) -> Option<String> {
+    if body.get("captcha_key").is_some() || body.get("captcha_sitekey").is_some() {
+        return Some("Discord asked for a captcha, and Zeux never solves captchas".into());
+    }
+    let code = body.get("code").and_then(|c| c.as_u64())?;
+    STOP_CODES.iter().find(|(c, _)| *c == code).map(|(_, why)| format!("{why} (error {code})"))
+}
 
 /// Seconds for the user: "45 s", "12 min", "3 h".
 pub fn span(secs: u64) -> String {

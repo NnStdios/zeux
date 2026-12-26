@@ -1668,7 +1668,6 @@ fn empty_profile() -> ProfileData {
             WorkspaceData { kind: "home", name: "Home", servers: vec![] },
             WorkspaceData { kind: "matrix", name: "Matrix", servers: vec![] },
             WorkspaceData { kind: "mumble", name: "Mumble", servers: vec![] },
-            WorkspaceData { kind: "discord", name: "Discord", servers: vec![] },
         ]
         .into_iter()
         .chain(plugins().iter().filter(|m| !m.part).map(|m| WorkspaceData { kind: core::wire::intern(&m.protocol), name: &m.name, servers: vec![] }))
@@ -2234,7 +2233,7 @@ pub fn show_platforms(ui: &AppWindow) {
 
 /// The platforms you can add an account on: the ones that are on.
 fn show_login_platforms(ui: &AppWindow) {
-    let all = ["matrix", "mumble", "discord"].into_iter().chain(plugins().iter().filter(|m| !m.part).map(|m| m.protocol.as_str()));
+    let all = ["matrix", "mumble"].into_iter().chain(plugins().iter().filter(|m| !m.part).map(|m| m.protocol.as_str()));
     st(ui).set_login_platforms(model(all.filter(|p| !crate::plugins::is_off(p)).map(SharedString::from).collect()));
 }
 
@@ -2242,8 +2241,7 @@ fn show_login_platforms(ui: &AppWindow) {
 /// as the user lets it. The demo's servers go by it too.
 pub fn caps(protocol: &str) -> core::Capabilities {
     let c = known().iter().find(|(p, ..)| *p == protocol).map(|(_, c, _)| c.clone()).unwrap_or_default();
-    // (the demo's Discord is made up: write there as you like)
-    if c.reads_first && !core::discord_writing() && !cfg!(feature = "demo") { c.only_read() } else { c }
+    if c.reads_first && !core::discord_writing() { c.only_read() } else { c }
 }
 
 /// A connector's protocol, what it can do, and whether it runs as a program of its own.
@@ -2262,10 +2260,32 @@ fn known() -> &'static [Known] {
     if !k.is_empty() {
         return k;
     }
-    let all: Vec<Known> = connectors().iter().map(|c| known_of(c.as_ref())).collect();
+    let mut all: Vec<Known> = connectors().iter().map(|c| known_of(c.as_ref())).collect();
+    if cfg!(feature = "demo") {
+        all.push(("discord", demo_discord(), false));
+    }
     let all: &'static [Known] = Box::leak(all.into_boxed_slice());
     *KNOWN.write().unwrap() = all;
     all
+}
+
+/// The demo's made-up Discord (the real one is a plugin, docs/PLAN.md §9.2).
+fn demo_discord() -> core::Capabilities {
+    core::Capabilities {
+        name: "Discord".into(),
+        reactions: true,
+        replies: true,
+        edits: true,
+        redactions: true,
+        pins: true,
+        threads: true,
+        forward: true,
+        markdown: true,
+        spoilers: true,
+        mentions_only: true,
+        profile: true,
+        ..Default::default()
+    }
 }
 
 /// What the open chat's protocol can do.
@@ -2409,7 +2429,7 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     send(Command::Account { account, cmd: AccountCommand::Logout });
                 }
             }
-            // a QR code's steps (Discord's, a plugin's), for the add-account dialog
+            // a plugin's steps (a QR code, a code to enter), for the add-account dialog
             Event::LoginProgress { account, protocol, step } => {
                 if !given_up(&account) {
                     login_step(&st(ui), protocol, step);
@@ -2452,7 +2472,6 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 let on = |p: &str| match p {
                     "matrix" => st(ui).get_notify_matrix(),
                     "mumble" => st(ui).get_notify_mumble(),
-                    "discord" => st(ui).get_notify_discord(),
                     _ => true,
                 };
                 let notes = with_net(|n| {
@@ -7739,12 +7758,6 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
             let (host, port) = if server.trim().is_empty() { (String::new(), 0) } else { split_host(server.trim()) };
             LoginRequest::Mumble { host, port, user: user.to_string(), password: password.to_string(), cert: extra.to_string(), cert_password: String::new() }
         }
-        // only with the QR code: a sign-in of Zeux's own
-        "discord" => {
-            s.set_discord_step("waiting".into());
-            s.set_discord_text("Connecting to Discord…".into());
-            LoginRequest::DiscordQr
-        }
         _ => return,
     };
     sign_in(&s, req);
@@ -7797,28 +7810,28 @@ fn given_up(account: &str) -> bool {
     SIGN_IN.with_borrow(|l| l.is_given_up(account))
 }
 
-/// A step of Discord's QR sign-in, or a plugin's: into the add-account dialog.
+/// A step of a plugin's sign-in: into the add-account dialog.
 fn login_step(s: &AppState, protocol: &str, step: LoginStep) {
     match step {
         LoginStep::Waiting(text) => {
-            s.set_discord_step("waiting".into());
-            s.set_discord_text(text.into());
+            s.set_login_step("waiting".into());
+            s.set_login_step_text(text.into());
         }
         LoginStep::Qr(url) => {
-            s.set_discord_qr(qr_image(&url));
-            s.set_discord_step("qr".into());
-            s.set_discord_text("".into());
+            s.set_login_qr(qr_image(&url));
+            s.set_login_step("qr".into());
+            s.set_login_step_text("".into());
         }
         LoginStep::Code { code, about } => {
             // (ready to paste on the page that asks for it)
             crate::features::copy_as(&crate::ui(), &code, "The code is copied: paste it in the browser");
             s.set_login_code(code.into());
-            s.set_discord_step("code".into());
-            s.set_discord_text(about.into());
+            s.set_login_step("code".into());
+            s.set_login_step_text(about.into());
         }
         LoginStep::Scanned { name, .. } => {
-            s.set_discord_step("scanned".into());
-            s.set_discord_text(format!("Scanned as {name}. Confirm the sign-in in the {} app on your phone.", caps(protocol).name).into());
+            s.set_login_step("scanned".into());
+            s.set_login_step_text(format!("Scanned as {name}. Confirm the sign-in in the {} app on your phone.", caps(protocol).name).into());
         }
     }
 }
@@ -7826,9 +7839,9 @@ fn login_step(s: &AppState, protocol: &str, step: LoginStep) {
 /// The dialog waits for no sign-in any more.
 fn login_over(s: &AppState) {
     s.set_login_busy(false);
-    s.set_discord_step("".into());
-    s.set_discord_text("".into());
-    s.set_discord_qr(slint::Image::default());
+    s.set_login_step("".into());
+    s.set_login_step_text("".into());
+    s.set_login_qr(slint::Image::default());
 }
 
 fn login_failed(s: &AppState, protocol: &str, error: &str) {
@@ -8497,16 +8510,6 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             s.set_show_add_account(true);
             pick_login_method(v, 0);
             login_step(&s, v, LoginStep::Code { code: "ABCDEF123456".into(), about: "Sign in at https://example.org/login and enter this code there.".into() });
-        }
-        // Discord's sign-in dialog at a step, offline: `fake-discord:qr` or `fake-discord:scanned`
-        "fake-discord" => {
-            s.set_add_account_protocol("discord".into());
-            s.set_show_add_account(true);
-            let step = match v {
-                "scanned" => LoginStep::Scanned { name: "tester".into(), avatar: String::new() },
-                _ => LoginStep::Qr("https://discord.com/ra/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE".into()),
-            };
-            login_step(&s, "discord", step);
         }
         "action" => {
             let (a, t) = v.split_once('=').unwrap_or((v, ""));

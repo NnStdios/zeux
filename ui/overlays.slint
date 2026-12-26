@@ -182,7 +182,7 @@ export component AddAccountModal inherits Glass {
     // Mumble: adding a server to an identity you have (else making a new identity)
     property <bool> server-step: root.p == "mumble" && AppState.add-server-for != "";
     // a plugin's platform: its fields are its manifest's
-    property <bool> from-plugin: root.p != "matrix" && root.p != "mumble" && root.p != "discord";
+    property <bool> from-plugin: root.p != "matrix" && root.p != "mumble";
     init => {
         AppState.login-error = "";
         AppState.login-protocol(root.p);
@@ -247,7 +247,7 @@ export component AddAccountModal inherits Glass {
                 }
                 pta := TouchArea {
                     mouse-cursor: pointer;
-                    enabled: AppState.discord-step == "";
+                    enabled: AppState.login-step == "";
                     clicked => { AppState.add-account-protocol = pr; }
                 }
             }
@@ -407,72 +407,6 @@ export component AddAccountModal inherits Glass {
                 wrap: word-wrap;
             }
         }
-        if root.p == "discord": VerticalLayout {
-            spacing: 12px;
-            Rectangle {
-                height: wl.preferred-height;
-                border-radius: Theme.r-md;
-                background: Theme.warning.with-alpha(0.1);
-                border-width: 1px;
-                border-color: Theme.warning.with-alpha(0.4);
-                wl := HorizontalLayout {
-                    padding: 12px;
-                    spacing: 10px;
-                    Image {
-                        source: Icons.shield;
-                        width: 20px;
-                        height: 20px;
-                        colorize: Theme.warning;
-                    }
-                    Text {
-                        text: "Discord's Terms of Service don't allow third-party clients. In low-risk mode Zeux behaves like the official app and does only what you do (no automation, no captcha solving, Discord's own rate limits), but Discord can still sign you out everywhere, limit the account or ban it. Don't use your main account.";
-                        color: Theme.text-muted;
-                        font-size: Theme.fs-xs;
-                        wrap: word-wrap;
-                        horizontal-stretch: 1;
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 16px;
-                Rectangle {
-                    width: 152px;
-                    height: 152px;
-                    border-radius: Theme.r-md;
-                    background: AppState.discord-step == "qr" ? #ffffff : Theme.hover;
-                    if AppState.discord-step == "qr": Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: AppState.discord-qr;
-                        image-rendering: pixelated;
-                    }
-                    if AppState.discord-step != "qr": Image {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: 40px;
-                        height: 40px;
-                        source: Icons.proto("discord");
-                        colorize: AppState.discord-step == "scanned" ? Theme.proto("discord") : Theme.text-faint;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    Text {
-                        text: AppState.discord-step == "qr" ? "Scan with the Discord mobile app" : AppState.discord-step == "scanned" ? "Confirm on your phone" : AppState.discord-step == "waiting" ? AppState.discord-text : "Sign in with your phone";
-                        color: Theme.text;
-                        font-weight: 650;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: AppState.discord-step == "qr" ? "In the Discord app on your phone: Settings → Scan QR Code. Your password never touches Zeux." : AppState.discord-step == "scanned" ? AppState.discord-text : "Connect shows a QR code. Scan it with the Discord app on your phone and confirm there: your password never touches Zeux.";
-                        color: Theme.text-faint;
-                        font-size: Theme.fs-xs;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-        }
         if root.from-plugin: VerticalLayout {
             spacing: 12px;
             if AppState.login-methods.length > 1: HorizontalLayout {
@@ -482,11 +416,11 @@ export component AddAccountModal inherits Glass {
                     text: m;
                     kind: AppState.login-method == mi ? "secondary" : "ghost";
                     height: 30px;
-                    enabled: AppState.discord-step == "";
+                    enabled: AppState.login-step == "";
                     clicked => { AppState.pick-login-method(root.p, mi); }
                 }
             }
-            if AppState.discord-step == "": VerticalLayout {
+            if AppState.login-step == "": VerticalLayout {
                 spacing: 12px;
                 for f in AppState.login-fields: VerticalLayout {
                     spacing: 6px;
@@ -500,7 +434,7 @@ export component AddAccountModal inherits Glass {
                     }
                 }
             }
-            if AppState.discord-step == "qr": HorizontalLayout {
+            if AppState.login-step == "qr": HorizontalLayout {
                 alignment: center;
                 Rectangle {
                     width: 152px;
@@ -510,12 +444,12 @@ export component AddAccountModal inherits Glass {
                     Image {
                         width: parent.width;
                         height: parent.height;
-                        source: AppState.discord-qr;
+                        source: AppState.login-qr;
                         image-rendering: pixelated;
                     }
                 }
             }
-            if AppState.discord-step == "code": HorizontalLayout {
+            if AppState.login-step == "code": HorizontalLayout {
                 spacing: 12px;
                 alignment: center;
                 Text {
@@ -537,9 +471,9 @@ export component AddAccountModal inherits Glass {
                     }
                 }
             }
-            if AppState.discord-text != "": Text {
+            if AppState.login-step-text != "": Text {
                 min-width: 0px;
-                text: AppState.discord-text;
+                text: AppState.login-step-text;
                 color: Theme.text;
                 font-weight: 650;
                 wrap: word-wrap;
@@ -570,18 +504,13 @@ export component AddAccountModal inherits Glass {
                 }
             }
             Button {
-                text: (root.p == "discord" || root.from-plugin) && (AppState.discord-step == "qr" || AppState.discord-step == "scanned") ? "Waiting for your phone…" : root.from-plugin && AppState.discord-step == "code" ? "Waiting for the code…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
+                text: root.from-plugin && (AppState.login-step == "qr" || AppState.login-step == "scanned") ? "Waiting for your phone…" : root.from-plugin && AppState.login-step == "code" ? "Waiting for the code…" : AppState.login-busy ? "Connecting…" : root.server-step ? "Add and connect" : root.p == "mumble" ? "Create identity" : "Connect";
                 enabled: !AppState.login-busy;
                 clicked => {
                     if (root.server-step) {
                         AppState.add-mumble-server(root.server, root.password);
                     } else if (root.from-plugin) {
                         AppState.connect-platform(root.p);
-                    } else if (root.p == "discord" && AppState.demo) {
-                        AppState.add-account(root.p, root.handle);
-                        AppState.show-add-account = false;
-                    } else if (root.p == "discord") {
-                        AppState.connect-account(root.p, "", "", "", "");
                     } else {
                         AppState.connect-account(root.p, root.server, root.handle, root.password, root.extra);
                     }

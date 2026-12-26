@@ -232,7 +232,7 @@ pub struct Prefs {
     pub type_in: i32,
     pub type_out: i32,
     pub type_ms: i32,
-    /// Discord: sending, replies, reactions, edits and deletes from Zeux (low-risk mode).
+    /// Discord: sending, replies, reactions, edits and deletes from Zeux.
     /// Off until the user turns it on, after the read-only trial (docs/PLAN.md §7.3, Gate B).
     pub discord_writing: bool,
     /// Voice: push-to-talk and its key (a Windows virtual-key code), voice detection,
@@ -317,7 +317,6 @@ pub struct Prefs {
     /// Desktop notifications, per kind of account, and sounds.
     pub notify_matrix: bool,
     pub notify_mumble: bool,
-    pub notify_discord: bool,
     pub notify_sounds: bool,
     /// A DM's notification shows its text
     pub notify_text: bool,
@@ -425,7 +424,6 @@ impl Default for Prefs {
             search_centered: false,
             notify_matrix: true,
             notify_mumble: true,
-            notify_discord: false,
             notify_sounds: true,
             notify_text: true,
             notify_taskbar: true,
@@ -615,7 +613,6 @@ impl Prefs {
             put("search_centered", self.search_centered.to_string());
             put("notify_matrix", self.notify_matrix.to_string());
             put("notify_mumble", self.notify_mumble.to_string());
-            put("notify_discord", self.notify_discord.to_string());
             put("notify_sounds", self.notify_sounds.to_string());
             put("notify_text", self.notify_text.to_string());
             put("notify_popups", self.notify_popups.to_string());
@@ -929,7 +926,6 @@ impl Prefs {
                 "ask_where" => self.ask_where = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,
-                "notify_discord" => self.notify_discord = b,
                 "notify_sounds" => self.notify_sounds = b,
                 "notify_text" => self.notify_text = b,
                 "notify_popups" => self.notify_popups = b,

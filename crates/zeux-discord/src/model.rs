@@ -898,7 +898,7 @@ impl State {
                     id: g.id.clone(),
                     name: g.name.clone(),
                     avatar: g.icon_url(),
-                    meta: if g.member_count > 0 { format!("Discord server · {} members · low-risk mode", g.member_count) } else { "Discord server · low-risk mode".into() },
+                    meta: if g.member_count > 0 { format!("Discord server · {} members", g.member_count) } else { "Discord server".into() },
                     topic: String::new(),
                     channels: list,
                     default_channel,

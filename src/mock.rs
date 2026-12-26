@@ -713,7 +713,7 @@ pub fn personal_profile() -> ProfileData {
         acc("matrix", "@trowe:tchncs.de", "tchncs.de", ACC_B, "connected", "E2EE · device verified"),
         acc("mumble", "trowe", "voice.example.net", ACC_C, "connected", "certificate: trowe-main"),
         acc("mumble", "trowe_raid", "raid.example.org", ACC_B, "connecting", "certificate: trowe-alt"),
-        acc("discord", "trowe", "discord.com", ACC_D, "connected", "low-risk mode"),
+        acc("discord", "trowe", "discord.com", ACC_D, "connected", ""),
     ];
 
     let dm = |name: &str, protocol: &str, preview: &str, time: &str, unread: i32, account: &str, ac: u32, lines: &[(&str, &str)]| {
