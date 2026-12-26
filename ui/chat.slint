@@ -2908,7 +2908,10 @@ export component ChatPanel inherits Rectangle {
         if (root.reveal-dir != 0) {
             return;
         }
-        if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -max(600px, 2 * list.visible-height)) {
+        // (a chat that was only opened, and fills the view and a half, has enough: more is asked
+        // for once somebody scrolls up. On Discord nothing is fetched that nobody asked for)
+        if (!AppState.history-start && !AppState.loading && AppState.messages.length > 0 && list.content-y > -max(600px, 2 * list.visible-height)
+            && (!root.pinned || list.content-height < 1.5 * list.visible-height)) {
             AppState.load-older();
         }
         if (AppState.viewing-old && !AppState.loading && AppState.messages.length > 0 && list.content-y < list.visible-height - list.content-height + 400px) {
