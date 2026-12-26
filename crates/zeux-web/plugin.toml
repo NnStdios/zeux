@@ -10,6 +10,7 @@ color = "#5865f2"
 icon = "icon.svg"
 
 [capabilities]
+read_only = true
 markdown = true
 spoilers = true
 threads = true

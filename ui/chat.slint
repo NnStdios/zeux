@@ -4199,7 +4199,8 @@ export component ChatPanel inherits Rectangle {
                         padding: 7px;
                         spacing: 4px;
                         alignment: stretch;
-                        IconButton {
+                        // (where Zeux only reads, the box has no buttons: nothing can be sent)
+                        if !AppState.server-caps.read-only: IconButton {
                             icon: Icons.plus;
                             size: 36px;
                             icon-size: 20px;
@@ -4482,7 +4483,7 @@ export component ChatPanel inherits Rectangle {
                             if AppState.draft == "": Text {
                                 x: 6px;
                                 y: 8px;
-                                text: AppState.thread-root != "" ? "Reply in the thread" : AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
+                                text: AppState.server-caps.read-only ? "Zeux only reads here: write in its own app" : AppState.thread-root != "" ? "Reply in the thread" : AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
                                 color: Theme.text-faint;
                                 font-size: Theme.fs-md;
                             }
@@ -4495,7 +4496,7 @@ export component ChatPanel inherits Rectangle {
                             y: parent.height - self.height - 7px;
                             clicked => { AppState.open-new-poll(); }
                         }
-                        if AppState.gifs.length > 0: Rectangle {
+                        if AppState.gifs.length > 0 && !AppState.server-caps.read-only: Rectangle {
                             width: 40px;
                             height: 36px;
                             y: parent.height - self.height - 7px;
@@ -4522,7 +4523,7 @@ export component ChatPanel inherits Rectangle {
                                 }
                             }
                         }
-                        IconButton {
+                        if !AppState.server-caps.read-only: IconButton {
                             icon: Icons.smile;
                             size: 36px;
                             icon-size: 20px;
@@ -4554,7 +4555,7 @@ export component ChatPanel inherits Rectangle {
                                 }
                             }
                         }
-                        IconButton {
+                        if !AppState.server-caps.read-only: IconButton {
                             icon: Icons.send;
                             size: 36px;
                             icon-size: 18px;
@@ -4670,7 +4671,7 @@ export component ChatPanel inherits Rectangle {
                     background: AppState.server-account-color;
                 }
                 Text {
-                    text: "Sending as " + AppState.server-account + " · " + Theme.proto-name(AppState.server-protocol);
+                    text: (AppState.server-caps.read-only ? "Reading as " : "Sending as ") + AppState.server-account + " · " + Theme.proto-name(AppState.server-protocol);
                     color: Theme.text-faint;
                     font-size: 11px;
                     vertical-alignment: center;

@@ -115,6 +115,7 @@ export struct Reaction {
 
 // What the open chat's protocol can do (zeux-core's Capabilities): the chat offers only that.
 export struct Caps {
+    read-only: bool,      // nothing can be sent there
     reactions: bool,
     replies: bool,
     edits: bool,
@@ -1108,9 +1109,9 @@ export global AppState {
     in-out property <int> splash-ms: -1;
     in-out property <string> renderer: "femtovg";
     in-out property <string> version: "0.1.0-prototype";
-    in-out property <string> themes-dir;
     // when this Zeux was built: a build of one's own can be older than one thinks
     in-out property <string> built;
+    in-out property <string> themes-dir;
     in-out property <bool> maximized;
 
     // settings values (mock)

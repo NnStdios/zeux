@@ -171,8 +171,12 @@ fn abilities(c: &Capabilities) -> String {
         (c.voice, "voice"),
         (c.e2ee, "end-to-end encryption"),
     ];
-    let v: Vec<&str> = all.iter().filter(|a| a.0).map(|a| a.1).collect();
-    if v.is_empty() { "Text messages".into() } else { format!("Messages, {}", v.join(", ")) }
+    let mut v: Vec<&str> = all.iter().filter(|a| a.0).map(|a| a.1).collect();
+    if v.is_empty() && !c.read_only {
+        return "Text messages".into();
+    }
+    v.insert(0, if c.read_only { "Messages (only to read)" } else { "Messages" });
+    v.join(", ")
 }
 
 /// A platform's switch.
@@ -274,6 +278,8 @@ mod tests {
         assert_eq!(of(false, true, 1, &h).0, "Running");
         assert_eq!(row("irc", "0.1.0", &caps, true, true, 1, &h, None).about.as_str(), "Version 0.1.0 · 1 account");
         assert_eq!(abilities(&caps), "Messages, replies, pictures");
+        assert_eq!(abilities(&Capabilities::default()), "Text messages");
+        assert_eq!(abilities(&Capabilities { read_only: true, threads: true, ..Default::default() }), "Messages (only to read), threads");
         h.state = Some(ProgramState::Stopped { why: "signal: 6".into(), secs: 1 });
         h.stops = 1;
         h.last = Some((1000, "signal: 6".into()));

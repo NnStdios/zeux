@@ -47,7 +47,7 @@ impl Connector for DiscordWeb {
     }
     fn capabilities(&self) -> Capabilities {
         // (what Zeux goes by is in plugin.toml)
-        Capabilities { name: "Discord (web)".into(), markdown: true, spoilers: true, threads: true, ..Default::default() }
+        Capabilities { name: "Discord (web)".into(), read_only: true, markdown: true, spoilers: true, threads: true, ..Default::default() }
     }
     fn run(&self, ctx: Ctx, start: Start, rx: Commands) -> BoxFuture {
         Box::pin(run(self.gate.clone(), ctx, start, rx))
@@ -817,7 +817,7 @@ mod tests {
         assert!(m.login.len() == 1 && m.login[0].fields.is_empty());
         // reading only: nothing Zeux would offer a button for
         let c = &m.capabilities;
-        assert!(!c.reactions && !c.edits && !c.replies);
+        assert!(c.read_only && !c.reactions && !c.edits && !c.replies);
     }
 
     #[test]

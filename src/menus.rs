@@ -423,7 +423,8 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
             v.push(icon(item("msg:quote", "Quote"), "reply"));
         }
     }
-    if !m.pending && !m.system {
+    // (it goes to chats of the same account)
+    if !m.pending && !m.system && !caps.read_only {
         v.push(icon(item("msg:forward", "Forward"), "forward"));
     }
     // its thread (threads don't nest: none inside one)
@@ -1184,6 +1185,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
         "report" => backend::ask_report(app, ui, mi),
         "resend" | "unsend" => backend::unsent(app, mi, what == "resend"),
         "pin" | "unpin" => backend::pin(app, mi, what == "pin"),
+        "forward" if !backend::takes_messages(app, ui) => {}
         "forward" => crate::forward::open(app, ui, mi),
         "thread" => crate::threads::open(app, ui, mi),
         "copy-id" => features::copy_text(ui, &m.id),

@@ -669,6 +669,7 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
 fn set_chat_protocol(s: &AppState, protocol: SharedString) {
     let c = backend::caps(&protocol);
     s.set_server_caps(Caps {
+        read_only: c.read_only,
         reactions: c.reactions,
         replies: c.replies,
         edits: c.edits,
@@ -1610,8 +1611,8 @@ pub fn run(launch: Launch) {
     }
     s.set_themes_dir(theme::user_dir().map(|p| p.display().to_string()).unwrap_or_default().into());
     s.set_version(env!("CARGO_PKG_VERSION").into());
-    s.set_system_blur_supported(blur);
     s.set_built(built().unwrap_or_default().into());
+    s.set_system_blur_supported(blur);
     s.set_system_titlebar(system_titlebar);
     material::set_custom_frame(ui.window(), !system_titlebar);
 
@@ -3746,7 +3747,6 @@ fn settings_go(ui: &AppWindow, i: usize) {
     later(300, |s| s.set_settings_find_tick(s.get_settings_find_tick() + 1));
 }
 
-fn open_settings(ui: &AppWindow, page: i32) {
 /// When this program was built ("26 Dec, 01:33"): its file's time.
 fn built() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
@@ -3756,6 +3756,7 @@ fn built() -> Option<String> {
     Some(zeux_core::time::brief(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64))
 }
 
+fn open_settings(ui: &AppWindow, page: i32) {
     let s = st(ui);
     s.set_settings_page(page);
     // (a search from the last time is over)

@@ -1563,6 +1563,8 @@ pub type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub struct Capabilities {
     /// The name the user sees ("Matrix").
     pub name: String,
+    /// Its chats are only read: nothing can be sent there, and Zeux doesn't offer to.
+    pub read_only: bool,
     pub reactions: bool,
     pub replies: bool,
     /// Your own messages can be changed after they're sent.

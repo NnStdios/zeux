@@ -3907,7 +3907,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
                         streaming: "".into(),
                         users: model(sd.channels[ci].users.clone()),
                         color: sd.server.color,
-                        joinable: ch.kind == core::ChannelKind::Voice,
+                        joinable: ch.kind == core::ChannelKind::Voice && caps(acc.protocol).voice,
                         hidden: false,
                     },
                     Target::Channel { ws, server, channel: ci },
@@ -6503,10 +6503,13 @@ fn blocked(a: &core::AccountInfo, servers: &[core::ServerInfo], dm: bool, room: 
     }
 }
 
-/// `blocked` for a room of an account.
+/// `blocked` for a room of an account, or its platform is one Zeux only reads.
 pub fn cannot_send(account: &str, room: &str) -> &'static str {
     with_net(|n| {
         let Some(a) = n.accounts.iter().find(|a| a.id == account) else { return "" };
+        if caps(a.protocol).read_only {
+            return "Not sent: Zeux only reads this account. Write in its own app";
+        }
         let dm = n.dms.get(account).into_iter().flatten().any(|d| d.room == room);
         blocked(a, n.servers.get(account).map_or(&[][..], |s| s.as_slice()), dm, room)
     })
