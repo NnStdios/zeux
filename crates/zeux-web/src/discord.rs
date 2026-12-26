@@ -56,7 +56,9 @@ impl Connector for DiscordWeb {
 
 /// `<data>/accounts/discord-web/<account>` → `<data>`
 fn data_dir(ctx: &Ctx) -> PathBuf {
-    ctx.dir.ancestors().nth(3).unwrap_or(&ctx.dir).to_path_buf()
+    // (put together anew: with a `/` left in it on Windows, the browser takes a profile's folder
+    // for one outside its own, and keeps nothing)
+    ctx.dir.ancestors().nth(3).unwrap_or(&ctx.dir).components().collect()
 }
 
 /// The account's browser profile: the sign-in is in it. (Not in the account's folder: the browser

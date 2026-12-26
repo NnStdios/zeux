@@ -429,10 +429,8 @@ wrap_life_span_handler! {
             }
             let id = self.link.id;
             PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0 }));
+            // (the first message: its answer opens the site)
             devtools(id, "Network.enable", json!({ "maxTotalBufferSize": KEPT, "maxResourceBufferSize": KEPT / 2, "maxPostDataSize": 0 }), None);
-            if let Some(f) = browser.main_frame() {
-                f.load_url(Some(&CefString::from(self.link.url.as_str())));
-            }
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
@@ -631,6 +629,20 @@ wrap_dev_tools_message_observer! {
 
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, id: i32, success: i32, result: Option<&[u8]>) {
+            // it's listened to from now on, so the page can go to its site: one that connects as
+            // soon as it's there would do so unheard otherwise, and never be understood
+            if id == 1 {
+                if success == 0 {
+                    return self.link.see(Seen::Failed { url: self.link.url.clone(), error: "the browser can't be listened to".into() });
+                }
+                let link = self.link.clone();
+                // (not from in here: going somewhere is an event too, and one can't come in another)
+                return on_ui(move || {
+                    if let Some(f) = PAGES.with_borrow(|p| p.get(&link.id).and_then(|l| l.browser.main_frame())) {
+                        f.load_url(Some(&CefString::from(link.url.as_str())));
+                    }
+                });
+            }
             let back = PAGES.with_borrow_mut(|p| p.get_mut(&self.link.id).and_then(|l| l.waiting.remove(&id)));
             let Some(back) = back else { return };
             let v: Value = result.and_then(|r| serde_json::from_slice(r).ok()).unwrap_or(Value::Null);
@@ -696,7 +708,13 @@ pub const SWITCHES: [(&str, &str); 6] = [
     ("disable-spell-checking", ""),
     // one process for a site's pages, however many accounts
     ("renderer-process-limit", "1"),
-    ("disable-features", "Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess"),
+    // (from the time on: what Chromium asks Google for by itself, every start)
+    (
+        "disable-features",
+        "Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,NetworkTimeServiceQuerying,\
+         TranslateRankerQuery,TranslateRankerEnforcement,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,\
+         AimServerRequestOnIdentityChangeEnabled,PreconnectToSearch,PreconnectFromKeyedService",
+    ),
 ];
 
 wrap_app! {
