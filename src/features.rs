@@ -395,6 +395,7 @@ pub fn filters_changed(app: &mut App, ui: &AppWindow) {
     refresh_rail(app, ui);
     refresh_dms(app, ui);
     refresh_home(app, ui);
+    crate::places::leave_hidden(app, ui);
     store_prefs(app, ui);
 }
 

@@ -2,6 +2,7 @@
 //! accounts it shows, and which of their servers and rooms it doesn't. The accounts themselves are signed in once, for all of them, and stay
 //! connected whichever profile is open.
 
+use crate::places::Place;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -26,6 +27,9 @@ pub struct One {
     /// The servers and rooms it doesn't show, by their id in the UI ("{account}\u{1f}{id}").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
+    /// Where you were in it when another one was opened; None: at Home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Place>,
 }
 
 impl Default for Profiles {
@@ -123,7 +127,7 @@ impl Profiles {
         let name = self.name(name, None)?;
         // a colour none has yet, as long as there are any
         let color = (0..).find(|c| self.list.iter().all(|p| p.color != *c)).unwrap_or(0);
-        self.list.push(One { name, color, accounts: Some(vec![]), hidden: vec![] });
+        self.list.push(One { name, color, accounts: Some(vec![]), ..Default::default() });
         Ok(self.list.len() - 1)
     }
 
@@ -169,6 +173,7 @@ impl Profiles {
                 ids.retain(|a| a != account);
             }
             p.hidden.retain(|s| s.split(crate::backend::SEP).next() != Some(account));
+            p.at.take_if(|at| at.account == account);
         }
     }
 
@@ -210,11 +215,12 @@ mod tests {
         assert!(p.shown_elsewhere("a", &server, &room).is_none());
         p.hide_here(&room, false);
         p.active = 0;
+        p.list[0].at = Some(Place { account: "a".into(), server: server.clone(), room: "!dice".into() });
         // written and read back the same
         let text = toml::to_string(&p).unwrap();
         assert_eq!(toml::from_str::<Profiles>(&text).unwrap(), p);
         p.forget("a");
-        assert_eq!((&p.list[1].accounts, p.list[0].hidden.len()), (&Some(vec![]), 0));
+        assert_eq!((&p.list[1].accounts, p.list[0].hidden.len(), &p.list[0].at), (&Some(vec![]), 0, &None));
         // the open one stays open when another goes, and the last can't go
         assert_eq!(p.add("Work"), Ok(2));
         assert_eq!((p.list[1].color, p.list[2].color), (1, 2));

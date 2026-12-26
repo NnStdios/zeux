@@ -34,6 +34,7 @@ mod convert;
 mod mictest;
 mod mock;
 mod notify;
+mod places;
 mod platforms;
 mod opener;
 mod plugins;
@@ -168,6 +169,7 @@ fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
         backend::screen_changed(app, &ui);
         voicemsg::moved(app, &ui);
         back::note(app, &ui);
+        places::note(app, &ui);
         r
     })
 }
@@ -625,6 +627,18 @@ fn typing_for(server: &str, channel: &str) -> &'static str {
 
 // ------------------------------------------------------------------ navigation
 fn apply_profile(app: &mut App, ui: &AppWindow) {
+    fill_profile(app, ui);
+    let start = app.prof().start;
+    if backend::start_ok(app) {
+        open_target(app, ui, start);
+    } else {
+        // nothing to open yet (a real account still syncing): Home
+        select_workspace(app, ui, 0);
+    }
+}
+
+/// The open profile's lists; what is open in it comes after.
+fn fill_profile(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     // what this profile showed last
     let prefs = app.x.prefs.clone();
@@ -639,13 +653,6 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
     features::refresh_home(app, ui);
     refresh_workspaces(app, ui);
     refresh_servers(app, ui);
-    let start = app.prof().start;
-    if backend::start_ok(app) {
-        open_target(app, ui, start);
-    } else {
-        // nothing to open yet (a real account still syncing): Home
-        select_workspace(app, ui, 0);
-    }
 }
 
 /// Opens profile `i` of the list: one of yours, or (after them) one of the demo's.

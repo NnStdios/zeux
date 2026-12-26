@@ -1895,11 +1895,18 @@ pub fn account_rows(app: &App) -> Vec<Account> {
 
 /// Opens one of your profiles.
 pub fn open_profile(app: &mut App, ui: &AppWindow, i: usize) {
+    let at = crate::places::now(app, ui);
     let was = with_net(|n| std::mem::replace(&mut n.profiles.active, i)).unwrap_or(0);
     if was == i && app.p == 0 {
         return;
     }
-    with_net(|n| crate::profiles::save(&n.profiles));
+    with_net(|n| {
+        // it opens where you leave it now
+        if let Some(p) = n.profiles.list.get_mut(was).filter(|_| app.p == 0) {
+            p.at = at;
+        }
+        crate::profiles::save(&n.profiles);
+    });
     app.p = 0;
     profile_changed(app, ui);
 }
@@ -1952,16 +1959,21 @@ pub fn own_order(app: &mut App, ui: &AppWindow, on: bool) {
     show_profiles(app, ui);
 }
 
-/// The open profile is another one, or the same with a new name.
+/// The open profile is another one.
 fn profile_changed(app: &mut App, ui: &AppWindow) {
     open_order(app);
     app.ws = 0;
     app.dm = None;
+    st(ui).set_home_page("overview".into());
     app.last_server.clear();
     if let Some(p) = with_net(|n| build(n, app.profiles.first(), &app.x.order)) {
         app.profiles[0] = p;
     }
-    apply_profile(app, ui);
+    crate::fill_profile(app, ui);
+    let at = with_net(|n| n.profiles.list.get(n.profiles.active).and_then(|p| p.at.clone())).flatten();
+    if !at.is_some_and(|at| crate::places::go(app, ui, &at)) {
+        select_workspace(app, ui, 0);
+    }
     show_me(app, ui);
     show_invites(app, ui);
     crate::menus::show_notify(app, ui);
@@ -3074,6 +3086,11 @@ pub fn open_place(app: &mut App, ui: &AppWindow, key: &(String, String)) -> bool
         }
     }
     false
+}
+
+/// An account's protocol and handle, as the filters know it.
+pub fn account_named(account: &str) -> Option<(&'static str, String)> {
+    with_net(|n| n.accounts.iter().find(|a| a.id == account).map(|a| (a.protocol, a.handle.clone()))).flatten()
 }
 
 /// The open server of the real profile ("account SEP server").
