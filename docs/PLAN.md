@@ -343,7 +343,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   phone number, Zeux writes nothing more on that account, until you were on Discord's own page
   (below), and says why. Typing is shown to others
   as in the client (a character in the page's box, taken out again).
-  Marking as read opens the chat in the page, or uses the client's own "mark server as read".
+  Marking as read opens the chat in the page, or uses the client's own "mark server as read". What
+  the page didn't get to (voice channels, more than ten chats at once) is read in Zeux all the same,
+  and stays so (`zeux_discord::marked`, `read.json` in the account's folder) until something new comes.
   Left out on purpose: invites, new DMs, friend requests, settings.
 - **Calls in voice channels are the page's too** (`zeux_discord_web::call`): you join in Zeux, and the
   page joins as it does for Enter on a channel in its list. Zeux shows who is in the call, from
@@ -371,7 +373,14 @@ it doesn't look like a browser; notifications always come; Linux too.
   an account that had stopped (signed out, or Discord wanted something first) connects again, and
   one that wrote nothing any more writes again, with the next thing you send. Not yet tried on
   Discord itself.
-- **The screen and the camera are shared in that window** (nn, Dec 26). Share and Video in a call open
+- **The screen is shared from Zeux** (nn, Dec 26: "built into the UI, and only passed on to Discord"):
+  Share in a call opens Zeux's own picker, and the page is told to share (`Ask::Share`), once, within
+  15 s of your click, only in a call and only the picture; the computer's sound isn't sent. The
+  picker has one tile, all your screens together, as that's what Chromium gives a page nobody sees.
+  One screen or one window is written and tested on the made-up Discord, but off (`picks_screen`):
+  it needs a one-time stand-in for the page's `getDisplayMedia`, which is a change to Discord's page,
+  and nn decides on that. Not yet tried on Discord itself.
+- **The camera is shared in Discord's own window** (nn, Dec 26). Video in a call opens
   it at the same call; joined there, Discord takes the call along, and Zeux's hidden page leaves it.
   Chromium itself asks which screen or window, and whether the site may have the camera, in its own
   dialogs, which no page and not Zeux can answer for you. For that the window is of Chrome's own kind
@@ -436,7 +445,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   most** (`few_pages`): nobody scrolls through sixty of them in a row.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.
 - **Left**: a sign-in with a real account, and how it does over days; running it on Linux (its
-  package is built; Ubuntu 23.10 and newer also want `chrome-sandbox` given to root: when that's
+  package is built, and a Linux user signed in with it; a restart, a lost connection and removing
+  the account aren't seen through there; the browser's key is its own there, not the system
+  keyring's, as a locked one left the sign-in window blank; Ubuntu 23.10 and newer also want `chrome-sandbox` given to root: when that's
   why the browser can't start, the plugin says so, with the command); the filters of an ad blocker
   for sites that have ads (Brave's `adblock` crate, which reads uBlock Origin's lists: uBlock itself
   is an extension, which a hidden page has no place for); writing and calls on the real Discord, as
