@@ -1184,6 +1184,7 @@ pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
         in_voice,
         volume: pp.volume,
         muted: pp.muted,
+        own_sound: false,
         note: pp.note.into(),
         connections: model(demo_connections(app, name, is_me, &u_handle_for(name))),
         may_remove: false,
@@ -1191,6 +1192,7 @@ pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
     };
     if crate::backend::is_real(app) && app.p == 0 {
         real_profile(app, ui, &mut u);
+        u.own_sound = crate::backend::caps(&u.protocol).own_sound;
     }
     // removing them: only when the name is one person here (two may have the same)
     let all = if app.ws == 0 { crate::backend::open_members(app).unwrap_or_default() } else { app.prof().workspaces[app.ws].servers[app.server].members.clone() };

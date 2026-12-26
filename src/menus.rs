@@ -791,7 +791,7 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                     // which sets the person in AppState.user
                     if !title.is_empty() {
                         let u = features::profile_for(app, ui, &title);
-                        if !u.is_me {
+                        if !u.is_me && !u.own_sound {
                             app.x.user = title.clone();
                             s.set_user(u);
                             items.push(divider());

@@ -831,6 +831,7 @@ export struct UserProfile {
     in-voice: bool,
     volume: float,        // 0..2, 1 = 100 %
     muted: bool,          // muted for me only
+    own-sound: bool,      // calls there have the sound themselves: how loud this person is isn't set in Zeux
     note: string,
     connections: [UserConnection],
     may-remove: bool,     // you may remove them from the open room, or ban them

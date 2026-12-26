@@ -837,7 +837,7 @@ export component UserProfileCard inherits Glass {
                         }
                     }
                     // voice, for this person only
-                    if root.tab == 0 && !root.u.is-me: VerticalLayout {
+                    if root.tab == 0 && !root.u.is-me && !root.u.own-sound: VerticalLayout {
                         spacing: 6px;
                         HorizontalLayout {
                             SectionLabel { text: "VOICE"; horizontal-stretch: 1; }
@@ -1133,8 +1133,8 @@ export component UserMenu inherits Glass {
         if AppState.user-block != 0: Divider { }
         if AppState.user-block != 0: RemoveLine { block: true; }
         // their voice volume, for you only (0–200 %)
-        if !AppState.user.is-me: Divider { }
-        if !AppState.user.is-me: PersonVolume { }
+        if !AppState.user.is-me && !AppState.user.own-sound: Divider { }
+        if !AppState.user.is-me && !AppState.user.own-sound: PersonVolume { }
     }
 }
 
