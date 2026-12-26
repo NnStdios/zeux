@@ -279,7 +279,8 @@ fn on_a_server() {
     wait(&mut z, |e| texts(e, &[("Ana M", "welcome"), ("Ana M", "hi @nn"), ("nn", "hello @Ana M")]));
 
     // a file goes up first, without the session, and then by its key in a message
-    let file = data.join("cat \"1\".txt");
+    // (Windows has no quotes in names)
+    let file = data.join(if cfg!(windows) { "cat 1.txt" } else { "cat \"1\".txt" });
     std::fs::write(&file, "meow").unwrap();
     send(&z, AccountCommand::SendFile { room: DEN.into(), path: file.to_string_lossy().into(), reply_to: None });
     let up = asked(&seen, "PUT /up/1");

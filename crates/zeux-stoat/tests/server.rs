@@ -237,12 +237,14 @@ fn on_a_server() {
     assert_eq!((body["content"].as_str(), body["replies"][0]["id"].as_str()), (Some(format!("hello <@{ANA}>").as_str()), Some(NEW)));
     wait(&mut z, |e| texts(e, &[("Ana M", "welcome"), ("Ana M", "hi @nn"), ("nn", "hello @Ana M")]));
 
-    let file = data.join("cat \"1\".txt");
+    // (Windows has no quotes in names)
+    let (name, sent) = if cfg!(windows) { ("cat 1.txt", "cat 1.txt") } else { ("cat \"1\".txt", "cat %221%22.txt") };
+    let file = data.join(name);
     std::fs::write(&file, "meow").unwrap();
     send(&z, AccountCommand::SendFile { room: DEN.into(), path: file.to_string_lossy().into(), reply_to: None });
     let up = asked(&seen, "POST /files/attachments");
     let form = String::from_utf8_lossy(&up.body).to_string();
-    assert!(form.contains("\r\n\r\nmeow\r\n--") && form.contains("filename=\"cat %221%22.txt\""), "{form}");
+    assert!(form.contains("\r\n\r\nmeow\r\n--") && form.contains(&format!("filename=\"{sent}\"")), "{form}");
     assert_eq!(asked(&seen, &format!("POST /channels/{DEN}/messages")).json()["attachments"], json!(["f1"]));
 
     // a voice message is a sound file there
