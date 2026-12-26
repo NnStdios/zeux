@@ -708,10 +708,12 @@ pub const SWITCHES: [(&str, &str); 6] = [
     ("disable-spell-checking", ""),
     // one process for a site's pages, however many accounts
     ("renderer-process-limit", "1"),
-    // (from the time on: what Chromium asks Google for by itself, every start)
+    // (the waking up: after five minutes out of sight a page's timers would run once a minute, and
+    // its connection's signs of life come late. From the time on: what Chromium asks Google for by
+    // itself, every start)
     (
         "disable-features",
-        "Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,NetworkTimeServiceQuerying,\
+        "Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,IntensiveWakeUpThrottling,NetworkTimeServiceQuerying,\
          TranslateRankerQuery,TranslateRankerEnforcement,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,\
          AimServerRequestOnIdentityChangeEnabled,PreconnectToSearch,PreconnectFromKeyedService",
     ),

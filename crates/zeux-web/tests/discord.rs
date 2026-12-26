@@ -509,7 +509,7 @@ fn news_come_however_long_it_is_hidden() {
         slowest = slowest.max(sent.elapsed());
     }
     println!("longest between signs of life: {longest:?}; slowest news: {slowest:?}");
-    assert!(longest < Duration::from_secs(65) && slowest < Duration::from_secs(2));
+    assert!(longest < Duration::from_secs(45) && slowest < Duration::from_secs(2));
     drop(z);
     drop(p);
     gone(&data);
