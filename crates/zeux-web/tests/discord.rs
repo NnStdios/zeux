@@ -535,3 +535,38 @@ fn news_come_however_long_it_is_hidden() {
     drop(p);
     gone(&data);
 }
+
+/// The made-up Discord for a Zeux one looks at: opened with LOCALAPPDATA (XDG_DATA_HOME) and
+/// ZEUX_WEB_FAKE set to what this prints. Someone writes every few seconds.
+#[test]
+#[ignore = "runs until it's stopped"]
+fn to_look_at() {
+    let home = PathBuf::from(std::env::var("ZEUX_LOOK").expect("ZEUX_LOOK: a new folder, on the disk of the build"));
+    let (site, seen, peers) = site();
+    install(&home.join(if cfg!(windows) { "Zeux" } else { "zeux" }));
+    println!("data in {}\nZEUX_WEB_FAKE={}", home.display(), std::env::var("ZEUX_WEB_FAKE").unwrap());
+    // the sign-in, as if by someone who took a few seconds for it
+    seen.iter().find(|a| a.what == "GET /made-up/signed-in").unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+    site.signed_in.store(true, SeqCst);
+    std::thread::spawn(move || seen.iter().for_each(|a| println!("{} {}", a.host, a.what)));
+    // (for as long as it's wanted: nobody connects while Zeux is closed)
+    for (n, peer) in peers.iter().enumerate() {
+        let (tx, one) = channel();
+        tx.send(peer).unwrap();
+        let mut p = welcome(&one);
+        std::thread::spawn(move || {
+            let _ = p.ws.get_mut().sock.set_read_timeout(Some(Duration::from_secs(6)));
+            for i in 0u64.. {
+                match p.ws.read() {
+                    Ok(Frame::Text(t)) if t.contains("\"op\":1,") => p.say(json!({"op": 11})),
+                    Ok(_) => {}
+                    Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                        p.message(if i % 3 == 2 { GENERAL } else { DM }, &format!("14{n:02}0000000000{i:05}"), &format!("made up, number {i}"));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+    }
+}

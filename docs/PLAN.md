@@ -349,7 +349,9 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **Testing it**: `scripts/build-web.ps1 -Test` takes the real plugin and the real browser through
   an account's whole life, with a Discord made up on this computer (`tests/discord.rs`). It never
   reaches the real one: the build for the tests (the feature `fake`) leads every address to the
-  test's own server, and what's given out is built without it.
+  test's own server, and what's given out is built without it. `to_look_at` in the same file gives
+  a Zeux of your own that made-up Discord to look at, and a ten-minute test watches a page nobody
+  looks at stay alive.
 - **A page nobody sees keeps its time**: Chromium lets a hidden page's timers run once a minute after
   five minutes, which made Discord's heartbeat 20 s late (61 s instead of 41). That is off here
   (`IntensiveWakeUpThrottling`), so the page is as punctual as one you look at.
