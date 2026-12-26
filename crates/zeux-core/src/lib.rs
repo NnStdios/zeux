@@ -1570,6 +1570,9 @@ pub struct Capabilities {
     pub name: String,
     /// Its chats are only read: nothing can be sent there, and Zeux doesn't offer to.
     pub read_only: bool,
+    /// They are, until the user turns on Settings → Accounts → Write to Discord
+    /// ([`discord_writing`]).
+    pub reads_first: bool,
     /// Zeux by itself (to find a message, for a search) asks for a few pages of older messages at
     /// most: the platform's own client never asks for a long run of them, and one that does
     /// stands out.
@@ -1632,6 +1635,29 @@ pub struct Capabilities {
     pub profile: bool,
     /// User ids mean something to a reader (`@ana:matrix.org`), so they're shown beside names.
     pub readable_ids: bool,
+}
+
+impl Capabilities {
+    /// What's left of it as long as Zeux only reads there.
+    pub fn only_read(self) -> Self {
+        Self {
+            read_only: true,
+            reactions: false,
+            replies: false,
+            edits: false,
+            redactions: false,
+            resend: false,
+            pinning: false,
+            new_threads: false,
+            forward: false,
+            uploads: Uploads::None,
+            voice_messages: false,
+            polls: false,
+            moderation: false,
+            start_chat: false,
+            ..self
+        }
+    }
 }
 
 /// What can be sent as a file.

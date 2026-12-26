@@ -419,7 +419,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   else 30 s doubling to 15 minutes. A site that refuses (403 and the rest of 4xx) isn't asked again.
   The new page is taken to the chat you have open, also one you opened meanwhile.
 - **Where Zeux only reads, it says so** (`read_only` in the manifest): the message box has no buttons
-  and says why, a message can't be forwarded there, and a voice channel isn't offered to join.
+  and says why, a message can't be forwarded there, and a voice channel isn't offered to join. Both
+  Discords only read until Write to Discord is on (`reads_first`), and the box says that; joining a
+  call there says it too.
 - **To find a message, or for a search of the whole chat, Zeux loads four older pages at a time at
   most** (`few_pages`), as on Zeux's own Discord: nobody scrolls through sixty of them in a row.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.

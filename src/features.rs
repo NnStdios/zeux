@@ -2414,8 +2414,18 @@ fn index_delete(ui: &AppWindow) {
 /// A privacy setting changed: every account follows it, and it's saved.
 pub fn privacy_changed(ui: &AppWindow) {
     presence_changed(ui);
-    zeux_core::set_discord_writing(st(ui).get_discord_writing());
+    set_discord_writing(ui, st(ui).get_discord_writing());
     save_soon(ui);
+}
+
+/// Whether Zeux may write to Discord: for its accounts, and for what the open chat offers.
+fn set_discord_writing(ui: &AppWindow, on: bool) {
+    zeux_core::set_discord_writing(on);
+    let s = st(ui);
+    let protocol = s.get_server_protocol();
+    if !protocol.is_empty() {
+        crate::set_chat_protocol(&s, protocol);
+    }
 }
 
 /// The accounts are told how you are.
@@ -2498,7 +2508,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         zeux_core::set_metered_check(crate::metered::now);
         zeux_core::set_indexing(indexing_of(p));
         s.set_discord_writing(p.discord_writing);
-        zeux_core::set_discord_writing(p.discord_writing);
+        set_discord_writing(ui, p.discord_writing);
         s.set_ptt(p.voice_ptt);
         s.set_ptt_key(p.voice_ptt_key as i32);
         s.set_ptt_key_name(crate::ptt::name(p.voice_ptt_key).into());

@@ -116,6 +116,7 @@ export struct Reaction {
 // What the open chat's protocol can do (zeux-core's Capabilities): the chat offers only that.
 export struct Caps {
     read-only: bool,      // nothing can be sent there
+    reads-first: bool,    // read-only only until the user turns on Write to Discord
     reactions: bool,
     replies: bool,
     edits: bool,

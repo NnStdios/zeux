@@ -774,7 +774,7 @@ component AccountsPage inherits VerticalLayout {
             Divider { }
             SettingRow {
                 title: "Write to Discord";
-                desc: AppState.discord-writing ? "On: send, reply, react, edit and delete on Discord from Zeux, only when you do (low-risk mode)." : "Off: Discord is read-only in Zeux. Turn it on after a few days of reading with no warning or email from Discord.";
+                desc: AppState.discord-writing ? "On: send, reply, react, edit and delete on Discord from Zeux, and join its calls with Discord (web), only when you do (low-risk mode)." : "Off: Discord is read-only in Zeux. Turn it on after a few days of reading with no warning or email from Discord.";
                 off-default: AppState.discord-writing;
                 reset => { AppState.discord-writing = false; AppState.privacy-changed(); }
                 Toggle {

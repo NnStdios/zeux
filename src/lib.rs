@@ -666,10 +666,11 @@ fn select_workspace(app: &mut App, ui: &AppWindow, i: usize) {
 }
 
 /// The open chat's protocol, and what the chat offers for it.
-fn set_chat_protocol(s: &AppState, protocol: SharedString) {
+pub(crate) fn set_chat_protocol(s: &AppState, protocol: SharedString) {
     let c = backend::caps(&protocol);
     s.set_server_caps(Caps {
         read_only: c.read_only,
+        reads_first: c.reads_first,
         reactions: c.reactions,
         replies: c.replies,
         edits: c.edits,

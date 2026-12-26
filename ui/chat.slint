@@ -4487,7 +4487,7 @@ export component ChatPanel inherits Rectangle {
                             if AppState.draft == "": Text {
                                 x: 6px;
                                 y: 8px;
-                                text: AppState.server-caps.read-only ? "Zeux only reads here: write in its own app" : AppState.thread-root != "" ? "Reply in the thread" : AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
+                                text: AppState.server-caps.read-only && AppState.server-caps.reads-first ? "Only reading: turn on Settings → Accounts → Write to Discord" : AppState.server-caps.read-only ? "Zeux only reads here: write in its own app" : AppState.thread-root != "" ? "Reply in the thread" : AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
                                 color: Theme.text-faint;
                                 font-size: Theme.fs-md;
                             }

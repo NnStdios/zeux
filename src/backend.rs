@@ -2220,10 +2220,12 @@ fn show_login_platforms(ui: &AppWindow) {
     st(ui).set_login_platforms(model(all.filter(|p| !crate::plugins::is_off(p)).map(SharedString::from).collect()));
 }
 
-/// What a protocol can do, as its connector says (nothing, for one Zeux doesn't have). The
-/// demo's servers go by it too.
+/// What a protocol can do, as its connector says (nothing, for one Zeux doesn't have), and as far
+/// as the user lets it. The demo's servers go by it too.
 pub fn caps(protocol: &str) -> core::Capabilities {
-    known().iter().find(|(p, ..)| *p == protocol).map(|(_, c, _)| c.clone()).unwrap_or_default()
+    let c = known().iter().find(|(p, ..)| *p == protocol).map(|(_, c, _)| c.clone()).unwrap_or_default();
+    // (the demo's Discord is made up: write there as you like)
+    if c.reads_first && !core::discord_writing() && !cfg!(feature = "demo") { c.only_read() } else { c }
 }
 
 /// A connector's protocol, what it can do, and whether it runs as a program of its own.
@@ -6587,7 +6589,11 @@ fn blocked(a: &core::AccountInfo, servers: &[core::ServerInfo], dm: bool, room: 
 pub fn cannot_send(account: &str, room: &str) -> &'static str {
     with_net(|n| {
         let Some(a) = n.accounts.iter().find(|a| a.id == account) else { return "" };
-        if caps(a.protocol).read_only {
+        let c = caps(a.protocol);
+        if c.reads_first && c.read_only {
+            return "Not sent: Zeux only reads Discord until you turn on Settings → Accounts → Write to Discord";
+        }
+        if c.read_only {
             return "Not sent: Zeux only reads this account. Write in its own app";
         }
         let dm = n.dms.get(account).into_iter().flatten().any(|d| d.room == room);
