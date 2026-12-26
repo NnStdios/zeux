@@ -373,6 +373,7 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **Without a network, or with the site down**, the page is opened again by itself: every 30 s while
   there's no network, after 5 minutes or more when the site answers with an error of its own (5xx),
   else 30 s doubling to 15 minutes. A site that refuses (403 and the rest of 4xx) isn't asked again.
+  The new page is taken to the chat you have open, also one you opened meanwhile.
 - **Where Zeux only reads, it says so** (`read_only` in the manifest): the message box has no buttons
   and says why, a message can't be forwarded there, and a voice channel isn't offered to join.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.

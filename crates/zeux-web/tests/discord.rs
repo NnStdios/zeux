@@ -447,6 +447,22 @@ fn an_account_from_its_sign_in_to_its_end() {
     let mut z = Zeux::start(&data);
     let p = welcome(&peers);
     assert_eq!(z.wait(connected), account);
+    let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.clone(), cmd });
+
+    // the browser is gone for a while: what the user does meanwhile, the next page is told
+    send(&z, AccountCommand::Open { room: GENERAL.into(), read: true });
+    z.wait(|e| chat(e, GENERAL).and_then(is(50, "message 11", "message 60", false)));
+    asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(60)));
+    z.0.send(Command::Platform { protocol: "web".into(), change: PlatformChange::Restart });
+    z.offline("Opening it again");
+    drop(p);
+    send(&z, AccountCommand::Open { room: DM.into(), read: true });
+    send(&z, AccountCommand::Avatar { url: PICTURE.into() });
+    z.wait(|e| matches!(e, Event::Avatar { url, picture: None, .. } if url == PICTURE).then_some(()));
+    let p = welcome(&peers);
+    z.wait(connected);
+    z.wait(|e| chat(e, DM).filter(|c| c.1 == "psst"));
+    asked(&seen, &format!("POST /api/v9/channels/{DM}/messages/1250000000000000000/ack"));
 
     // no network when Zeux starts: it says so, and tries again by itself
     drop(z);

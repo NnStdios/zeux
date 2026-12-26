@@ -404,7 +404,7 @@ impl Account {
                             let _ = tokio::time::timeout(Duration::from_secs(5), async { while !matches!(seen.recv().await, None | Some(Seen::Closed)) {} }).await;
                             return true;
                         }
-                        Some(c) => self.command(&page, c).await,
+                        Some(c) => self.command(Some(&page), c).await,
                     },
                     _ = sleep_until(flush_at) => self.flush(),
                     _ = sleep_until(typing_at) => {
@@ -421,6 +421,8 @@ impl Account {
                 Ended::Page(e) => format!("Discord's page isn't there ({e}). Opening it again…"),
                 Ended::NoBrowser(e) => no_browser(e),
             }));
+            // (what it can't get is said at once, so that it's asked for again)
+            self.files = None;
             let until = Instant::now() + opened_again_in(&ended, crashes);
             loop {
                 tokio::select! {
@@ -428,7 +430,7 @@ impl Account {
                     cmd = rx.recv() => match cmd {
                         None => return false,
                         Some(AccountCommand::Logout) => return true,
-                        _ => {}
+                        Some(c) => self.command(None, c).await,
                     }
                 }
             }
@@ -514,6 +516,8 @@ impl Account {
                     self.ctx.send(Event::ServerOrder { account: self.ctx.id.clone(), items: order });
                 }
                 if let Some(room) = self.open.clone() {
+                    // (it may be another page than the one the chat was opened in)
+                    page.front(self.front);
                     self.go(page, &room).await;
                 }
             }
@@ -653,7 +657,8 @@ impl Account {
         }
     }
 
-    async fn open_room(&mut self, page: &Page, key: &str, read: bool) {
+    /// Without a page: the next one goes there.
+    async fn open_room(&mut self, page: Option<&Page>, key: &str, read: bool) {
         let room = Self::channel_of(key);
         self.thread_key = (key != room).then(|| (room.clone(), key.to_string()));
         if self.open.as_deref() != Some(room.as_str()) {
@@ -661,18 +666,23 @@ impl Account {
         }
         self.open = Some(room.clone());
         self.front = read;
-        page.front(read);
         self.send_members(&room);
         self.send_timeline(&room);
-        self.go(page, &room).await;
+        if let Some(page) = page {
+            page.front(read);
+            self.go(page, &room).await;
+        }
     }
 
-    async fn command(&mut self, page: &Page, cmd: AccountCommand) {
+    /// Does what the user asks; `page`: if there is one just now.
+    async fn command(&mut self, page: Option<&Page>, cmd: AccountCommand) {
         match cmd {
             AccountCommand::Open { room, read } => self.open_room(page, &room, read).await,
             AccountCommand::Close => {
                 self.front = false;
-                page.front(false);
+                if let Some(page) = page {
+                    page.front(false);
+                }
             }
             AccountCommand::News { room, most } => {
                 let messages = self.st.as_ref().map(|s| s.news(&Self::channel_of(&room), most as usize)).unwrap_or_default();
@@ -680,7 +690,11 @@ impl Account {
                     self.ctx.send(Event::News { account: self.ctx.id.clone(), room, messages });
                 }
             }
-            AccountCommand::LoadOlder { room } => self.older(page, &Self::channel_of(&room)).await,
+            AccountCommand::LoadOlder { room } => {
+                if let Some(page) = page {
+                    self.older(page, &Self::channel_of(&room)).await;
+                }
+            }
             AccountCommand::Avatar { url } => {
                 let (get, ctx) = (self.getter(url.clone()), self.ctx.clone());
                 tokio::spawn(async move {
