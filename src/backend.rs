@@ -7778,7 +7778,7 @@ fn call_over(ui: &AppWindow, account: &str) {
         core::voice::leave(account);
         let s = st(ui);
         s.set_in_voice(false);
-        s.set_streaming(false);
+        crate::share::shown(ui, false);
         s.set_show_stream_picker(false);
     }
 }
@@ -7812,7 +7812,7 @@ pub fn leave_voice(ui: &AppWindow) -> bool {
     account_cmd(&acc, AccountCommand::Voice { on: false });
     let s = st(ui);
     s.set_in_voice(false);
-    s.set_streaming(false);
+    crate::share::shown(ui, false);
     s.set_show_stream_picker(false);
     true
 }
@@ -7941,7 +7941,7 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
     }
     s.set_voice_waiting(status.waiting);
     s.set_ping(status.ping_ms as i32);
-    s.set_streaming(status.sharing);
+    crate::share::shown(ui, status.sharing);
 }
 
 /// The ring on your own picture.
@@ -8849,6 +8849,16 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             let found = vec![one(0, "screen:0:0", "Screen 1 · 2560 × 1440", 0), one(1, "screen:1:0", "Screen 2 · 1920 × 1080", 0), one(2, "window:1:0", "A film", 7), one(3, "window:2:0", "Some game with a name that is far too long for its tile", 8)];
             let programs = ["mpv", "Some game", "Firefox"].iter().zip(7..).map(|(n, id)| Program { id, name: n.to_string() }).chain((20..40).map(|id| Program { id, name: format!("Program {id}") }));
             crate::share::to_pick(ui, found, Some(programs.collect()));
+        }
+        // a call you're in that shares a made-up picture
+        "fake-sharing" => {
+            s.set_in_voice(true);
+            s.set_streaming(true);
+            // (`dm`: over the open DM's messages)
+            if v == "dm" {
+                s.set_chat_call("in".into());
+            }
+            s.set_share_picture(to_image(&core::media::Picture { width: 320, height: 180, rgba: (0..320 * 180).flat_map(|n| [60, (n % 320 / 2) as u8, (n / 320) as u8, 255]).collect::<Vec<u8>>().into() }));
         }
         "startchat" => start_chat(app, ui, v),
         // a message shown in the open chat only (nothing is sent); `\n` for a line break

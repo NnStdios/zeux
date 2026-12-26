@@ -397,6 +397,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   gives; for more, `zeux-web`'s sound.rs hears each by itself and mixes them. Checked with three
   tones here. A program can be left out of the sound, not out of the picture of a screen: Windows
   lets a window hide itself, not another's.
+- **A small picture of what you share** (nn, Dec 27) is in the call's card, or over the DM's messages,
+  while it goes on. Zeux takes it here once a second, so it says what is being captured, not that the
+  others get it. Not on Linux, where only the system knows what was picked.
 - **Discord takes the picture only as H.264, and Zeux's browser can't make it** (seen Dec 27: the
   others get "Stream failed to start", error 2012, and half a minute later Discord's page
   crashes). CEF's ready-made builds are without H.264 for sending (it needs `proprietary_codecs` and

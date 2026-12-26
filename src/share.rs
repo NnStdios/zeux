@@ -1,9 +1,10 @@
 //! Sharing the screen in your call: the picker of what to share (ui/share.slint), what is heard with
-//! it.
+//! it, and the small picture of it while it goes on.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::time::Duration;
 
-use slint::{ComponentHandle, Model};
+use slint::{ComponentHandle, Model, Timer, TimerMode};
 use zeux_core::AccountCommand;
 use zeux_core::web::Sound;
 
@@ -11,8 +12,16 @@ use crate::mock::model;
 use crate::screens::{self, Program, Source};
 use crate::{AppWindow, StreamProgram, StreamSource, backend, st};
 
+/// How often the small picture is taken again.
+const ANEW: Duration = Duration::from_secs(1);
+
 thread_local! {
     static PICKER: RefCell<Picker> = RefCell::default();
+    /// What was picked last, as `AccountCommand::Share` has it.
+    static SHARED: RefCell<String> = RefCell::default();
+    static LOOKS: Timer = Timer::default();
+    /// A picture of it is being taken.
+    static TAKEN: Cell<bool> = const { Cell::new(false) };
 }
 
 /// What is heard with what's shared. The numbers are places in [`Picker::programs`].
@@ -224,6 +233,7 @@ pub fn this(ui: &AppWindow, i: usize) {
 
 fn begin(what: String, sound: Sound) {
     if let Some(account) = backend::call_account() {
+        SHARED.replace(what.clone());
         backend::account_cmd(&account, AccountCommand::Share { what: Some(what), sound });
     }
 }
@@ -233,6 +243,50 @@ pub fn end() {
     if let Some(account) = backend::call_account() {
         backend::account_cmd(&account, AccountCommand::Share { what: None, sound: Sound::None });
     }
+}
+
+/// While it's shared there's a small picture of it, taken here: not what the platform sends.
+pub fn shown(ui: &AppWindow, on: bool) {
+    let s = st(ui);
+    let was = s.get_streaming();
+    s.set_streaming(on);
+    if on == was {
+        return;
+    }
+    s.set_share_picture(Default::default());
+    if !on {
+        return LOOKS.with(|t| t.stop());
+    }
+    take(ui);
+    let weak = ui.as_weak();
+    LOOKS.with(|t| {
+        t.start(TimerMode::Repeated, ANEW, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if !st(&ui).get_streaming() {
+                st(&ui).set_share_picture(Default::default());
+                LOOKS.with(|t| t.stop());
+            } else if ui.window().is_visible() && !ui.window().is_minimized() {
+                take(&ui);
+            }
+        })
+    });
+}
+
+fn take(ui: &AppWindow) {
+    if TAKEN.replace(true) {
+        return;
+    }
+    let (weak, what) = (ui.as_weak(), SHARED.with_borrow(Clone::clone));
+    std::thread::spawn(move || {
+        let picture = screens::one(&what);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            TAKEN.set(false);
+            // (one that can't be drawn now stays as it was)
+            if let Some(p) = picture.filter(|_| st(&ui).get_streaming()) {
+                st(&ui).set_share_picture(backend::to_image(&p));
+            }
+        });
+    });
 }
 
 #[cfg(test)]

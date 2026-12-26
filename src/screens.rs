@@ -34,6 +34,18 @@ pub fn all(picks: bool) -> Vec<Source> {
     }
 }
 
+/// It as it looks now, small (`what`: a [`Source::id`]). None: it can't be drawn, or isn't there any
+/// longer, or only the system knows what the user picked. Not for the UI's thread.
+pub fn one(what: &str) -> Option<Picture> {
+    #[cfg(windows)]
+    return windows::one(what);
+    #[cfg(not(windows))]
+    {
+        let _ = what;
+        None
+    }
+}
+
 /// The programs that can be heard, the ones that play something now first. None: the sound can't be
 /// had here. (Not Zeux: the others in the call would hear themselves.) Not for the UI's thread.
 pub fn programs() -> Option<Vec<Program>> {
@@ -267,6 +279,15 @@ mod programs {
 mod tests {
     use super::*;
 
+    /// What is shared now, small: only what's really there, and never larger than the picker's.
+    #[test]
+    fn a_picture_of_one() {
+        assert!(["window:1:0", "window:x:0", "screen:77:0", "tab:1:0", "nothing"].iter().all(|w| one(w).is_none()));
+        for p in ["", "screen:0:0"].iter().filter_map(|w| one(w)) {
+            assert!(p.width <= 420 && p.height <= 240 && p.rgba.len() == (p.width * p.height * 4) as usize);
+        }
+    }
+
     #[test]
     fn each_program_once() {
         let p = |id, name: &str| Program { id, name: name.into() };
@@ -304,6 +325,17 @@ mod windows {
         });
         let windows = windows().into_iter().map(|(w, name)| Source { id: format!("window:{}:0", w as usize), name, window: true, picture: of_window(w), program: super::programs::of(process(w)) });
         screens.chain(windows).collect()
+    }
+
+    pub fn one(what: &str) -> Option<Picture> {
+        let mut parts = what.split(':');
+        match (parts.next()?, parts.next().and_then(|n| n.parse::<usize>().ok())) {
+            ("screen", Some(n)) => screens().into_iter().find(|(id, _)| *id as usize == n).and_then(|(_, at)| of_screen(at)),
+            // (a minimized one has nothing to draw)
+            ("window", Some(w)) => Some(w as HWND).filter(|w| unsafe { IsWindow(*w) != 0 && IsIconic(*w) == 0 }).and_then(of_window),
+            ("", _) => of_screen(whole()),
+            _ => None,
+        }
     }
 
     /// Where all the screens are, together.

@@ -118,6 +118,36 @@ component CallButton inherits Rectangle {
     }
 }
 
+// What you share now, small, as it is on your own screen.
+export component SharePreview inherits Rectangle {
+    border-radius: Theme.r-md;
+    background: Theme.hover;
+    border-width: 1px;
+    border-color: Theme.glass-border;
+    clip: true;
+    Image {
+        x: 1px;
+        y: 1px;
+        width: root.width - 2px;
+        height: root.height - 2px;
+        source: AppState.share-picture;
+        image-fit: contain;
+        image-rendering: smooth;
+    }
+    Rectangle {
+        x: 6px;
+        y: root.height - self.height - 6px;
+        width: what.preferred-width;
+        height: 18px;
+        what := Chip {
+            text: "You share this";
+            tone: Theme.danger;
+            solid: true;
+            height: 18px;
+        }
+    }
+}
+
 export component CallPanel inherits Rectangle {
     // (small pictures where there's little room for the messages under it)
     property <bool> small: Theme.win-h < 640px || root.people.length > 8;
@@ -130,13 +160,23 @@ export component CallPanel inherits Rectangle {
     property <int> rows: ceil(root.people.length / root.per-row);
     // (at most two rows are seen at once)
     property <length> faces-h: max(1, min(2, root.rows)) * root.cell-h;
-    height: 14px + root.faces-h + 24px + 44px + 16px;
+    // what you share, over the faces
+    property <bool> shares: root.mine && AppState.streaming && AppState.share-picture.width > 0;
+    property <length> share-h: Theme.win-h < 640px ? 90px : 150px;
+    property <length> top: 14px + (root.shares ? root.share-h + 6px : 0px);
+    height: root.top + root.faces-h + 24px + 44px + 16px;
     clip: true;
     // (a click on it isn't also the message box's)
     TouchArea { }
+    if root.shares: SharePreview {
+        x: (root.width - self.width) / 2;
+        y: 14px;
+        height: root.share-h;
+        width: min(root.width - 28px, root.share-h * AppState.share-picture.width / AppState.share-picture.height);
+    }
     Flickable {
         x: 0px;
-        y: 14px;
+        y: root.top;
         width: parent.width;
         height: root.faces-h;
         content-height: max(1, root.rows) * root.cell-h;
@@ -153,7 +193,7 @@ export component CallPanel inherits Rectangle {
         }
     }
     Text {
-        y: 14px + root.faces-h;
+        y: root.top + root.faces-h;
         width: parent.width;
         height: 16px;
         horizontal-alignment: center;
@@ -163,7 +203,7 @@ export component CallPanel inherits Rectangle {
         font-size: Theme.fs-sm;
     }
     HorizontalLayout {
-        y: 14px + root.faces-h + 24px;
+        y: root.top + root.faces-h + 24px;
         width: parent.width;
         height: 44px;
         alignment: center;

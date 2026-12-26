@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Channel, VoiceUser, DmItem, InviteItem, JoinRoom } from "state.slint";
-import { CallFaces } from "call.slint";
+import { CallFaces, SharePreview } from "call.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, SoftScroll, SelectFlash } from "components.slint";
 
 component VoiceUserRow inherits Rectangle {
@@ -381,6 +381,10 @@ export component VoiceCard inherits Rectangle {
             }
         }
         if AppState.call-people.length > 0: CallFaces { }
+        // (over the open DM's messages when the call is there)
+        if AppState.streaming && AppState.share-picture.width > 0 && AppState.chat-call != "in": SharePreview {
+            height: min(130px, self.width * AppState.share-picture.height / AppState.share-picture.width);
+        }
         HorizontalLayout {
             spacing: 6px;
             Rectangle {
