@@ -5,6 +5,7 @@
 //! Nothing here touches the network. READY's fields come in two shapes depending on the
 //! capabilities (docs.discord.food, Gateway Capabilities); both are read.
 
+use crate::marked::Mark;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -892,9 +893,37 @@ impl State {
         }
     }
 
-    /// The server's channels with something new, other than those muted on Discord.
+    /// The server's channels with something new, other than those that are muted: the ones that
+    /// are read when the server is.
     pub fn unread_of(&self, g: &Guild) -> Vec<String> {
-        g.channels.iter().filter(|c| !c.is_thread() && !c.is_voice() && g.can_view(&self.me.id, c) && !self.notify_there(g, c).0 && self.is_unread(&c.id)).map(|c| c.id.clone()).collect()
+        g.channels
+            .iter()
+            .filter(|c| c.listed() && !c.is_voice() && g.can_view(&self.me.id, c) && !self.notify_there(g, c).0 && !self.notify(&c.id, (false, false)).0 && self.is_unread(&c.id))
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
+    /// Everything in a server that Discord counts something new in, shown or not.
+    pub fn all_unread_of(&self, guild: &str) -> Vec<String> {
+        self.guilds.iter().filter(|g| g.id == guild).flat_map(|g| &g.channels).filter(|c| self.is_unread(&c.id)).map(|c| c.id.clone()).collect()
+    }
+
+    /// The channel is read as far as it goes: how far that is, and the mentions that were counted.
+    pub(crate) fn mark(&mut self, channel: &str) -> Mark {
+        let last = self.last_of(channel);
+        let r = self.read.entry(channel.to_string()).or_default();
+        r.last_read = r.last_read.max(last);
+        Mark { to: r.last_read, mentions: std::mem::take(&mut r.mentions) }
+    }
+
+    /// The channel was marked as read up to there: so it's read that far, unless Discord says so
+    /// itself (then: false).
+    pub(crate) fn still_marked(&mut self, channel: &str, m: Mark) -> bool {
+        let last = self.last_of(channel);
+        let Some(r) = self.read.get_mut(channel).filter(|r| r.last_read < m.to || (r.mentions > 0 && last <= m.to)) else { return false };
+        r.last_read = r.last_read.max(m.to);
+        r.mentions = if last <= m.to { 0 } else { r.mentions.saturating_sub(m.mentions) };
+        true
     }
 
     /// The servers for the sidebar, with the channels you can see in the client's order.
@@ -2369,8 +2398,9 @@ mod tests {
         st.set_notify("110", true, None);
         st.set_notify("111", false, None);
         assert_eq!((of(&st, "110").0, of(&st, "111").0), (true, false));
-        // what Discord itself marks as read with its server goes by its own mutes
-        assert_eq!(st.unread_of(&st.guilds[0]), ["110"]);
+        // muted here, it's no longer one of those a server is read by, but goes with it
+        assert!(st.unread_of(&st.guilds[0]).is_empty());
+        assert_eq!(st.all_unread_of("100"), ["110"]);
         // only mentions: heard again, and for those
         st.set_notify("110", false, Some(true));
         assert_eq!(of(&st, "110"), (false, true));

@@ -1146,7 +1146,7 @@ fn an_account_from_its_sign_in_to_its_end() {
     let mut z = Zeux::start(&data);
     let mut p = welcome(&peers);
     z.wait(connected);
-    p.message(DM, "1250000000000000003", "back?");
+    p.message(DM, "1250000000000000013", "back?");
     z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread > 0).then_some(()));
 
     // signed out from elsewhere: it says so, and leaves it at that
@@ -1264,6 +1264,16 @@ fn to_look_at() {
             for i in 0u64.. {
                 match p.ws.read() {
                     Ok(Frame::Text(t)) if t.contains("\"op\":1,") => p.say(json!({"op": 11})),
+                    // a call from Zeux: she's in it, and we both talk
+                    Ok(Frame::Text(t)) if t.contains("\"op\":4,") => {
+                        let v: Value = serde_json::from_str(&t).unwrap();
+                        let room = v["d"]["channel_id"].as_str().unwrap_or("").to_string();
+                        p.we_are(&room, v["d"]["self_mute"] == true, v["d"]["self_deaf"] == true, v["d"]["self_stream"] == true);
+                        if room == DM {
+                            p.ana_calls("CALL_CREATE", false);
+                            p.ws.send(Frame::text(json!({"talking": [["201", true], ["200", true]]}).to_string())).unwrap();
+                        }
+                    }
                     Ok(_) => {}
                     Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
                         match i {

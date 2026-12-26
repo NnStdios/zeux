@@ -53,7 +53,7 @@ pub enum What {
     /// The chat is read up to its end.
     Read,
     /// So is everything in its server, these rooms among it.
-    ReadServer { rooms: Vec<String> },
+    ReadServer { guild: String },
     /// The user is typing (the page says so itself once something is in its box).
     Typing,
     /// Into a voice channel's call or a DM's (which it starts, if there is none), with the microphone and the sound as they are in Zeux.

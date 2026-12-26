@@ -13,6 +13,7 @@
 pub mod cdn;
 pub mod gateway;
 pub mod kept;
+pub mod marked;
 pub mod model;
 pub mod notify;
 pub mod store;

@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 use zeux_discord::cdn;
-use zeux_discord::kept;
+use zeux_discord::{kept, marked};
 use zeux_discord::gateway::{Inflater, required_action};
 use zeux_discord::model::{self, State};
 use zeux_discord::store::{self, SavedUser};
@@ -488,6 +488,8 @@ struct Account {
     /// Discord wants something of the user first: nothing more is written until they were on its own
     /// page, or Zeux starts again.
     no_more: Option<String>,
+    /// The chats marked as read here that Discord may not know of.
+    marked: marked::All,
     /// The page's session with Discord.
     session: String,
     /// The call the user is in, or on the way into.
@@ -554,7 +556,7 @@ fn far() -> Instant {
 
 impl Account {
     fn new(ctx: Ctx, me: SavedUser) -> Account {
-        let chats = kept::load(&ctx.dir);
+        let (chats, marked) = (kept::load(&ctx.dir), marked::load(&ctx.dir));
         Account {
             ctx,
             me,
@@ -581,6 +583,7 @@ impl Account {
             typed: None,
             pins: HashMap::new(),
             no_more: None,
+            marked,
             session: String::new(),
             call: None,
             rings_seen: None,
@@ -996,6 +999,11 @@ impl Account {
             "READY" => {
                 let mut st = State::from_ready(&d);
                 st.own_notify = zeux_discord::notify::load(&self.ctx.dir);
+                let known = self.marked.len();
+                marked::keep(&mut st, &mut self.marked);
+                if self.marked.len() != known {
+                    marked::save(&self.ctx.dir, &self.marked);
+                }
                 // (what the page has already it doesn't ask for again)
                 st.keep_chats(std::mem::take(&mut self.chats));
                 if let Some(mut old) = self.st.take() {
@@ -1470,22 +1478,34 @@ impl Account {
         let mut rooms: Vec<String> = rooms.iter().map(|r| Self::channel_of(r)).filter(|r| st.is_unread(r)).collect();
         rooms.sort();
         rooms.dedup();
+        let all = rooms.clone();
         let mut jobs = Vec::new();
         for g in &st.guilds {
             let new = st.unread_of(g);
             let Some(path) = new.first().and_then(|r| path_of(st, r)) else { continue };
             if new.len() > 1 && new.iter().all(|r| rooms.contains(r)) {
-                let (all, others) = rooms.into_iter().partition(|r| st.guild_of(r).is_some_and(|x| x.id == g.id));
-                rooms = others;
-                jobs.push(Job::new(new[0].clone(), path, What::ReadServer { rooms: all }));
+                rooms.retain(|r| st.guild_of(r).is_none_or(|x| x.id != g.id));
+                jobs.push(Job::new(new[0].clone(), path, What::ReadServer { guild: g.id.clone() }));
             }
         }
+        // (a voice channel's own chat isn't gone to)
+        rooms.retain(|r| !st.chan(r).is_some_and(|(_, c)| c.is_voice()));
         let left = rooms.len().saturating_sub(VISITS);
         jobs.extend(rooms.into_iter().take(VISITS).filter_map(|room| path_of(st, &room).map(|path| Job::new(room, path, What::Read))));
         if left > 0 {
-            self.ctx.notice(format!("Zeux marks {VISITS} chats at a time as read here; {left} are left."));
+            self.ctx.notice(format!("Zeux opens {VISITS} chats at a time on Discord to mark them there; the other {left} are read only in Zeux."));
         }
+        // here they're read now, and stay so, whatever becomes of it there
+        self.mark_here(&all);
         jobs.into_iter().for_each(|j| self.add(j));
+    }
+
+    /// These channels are read in Zeux, also if Discord doesn't know.
+    fn mark_here(&mut self, channels: &[String]) {
+        let Some(st) = self.st.as_mut().filter(|_| !channels.is_empty()) else { return };
+        marked::mark(st, &mut self.marked, channels);
+        marked::save(&self.ctx.dir, &self.marked);
+        self.dirty();
     }
 
     /// How these chats notify in Zeux. (Discord isn't told, nor is its page asked for anything.)
@@ -1611,11 +1631,10 @@ impl Account {
                 self.pins.insert(job.room.clone(), (list, true));
                 self.send_pins(&job.room);
             }
-            What::ReadServer { rooms } => {
-                for room in rooms {
-                    let last = self.st.as_ref().map_or(0, |st| st.last_of(&room));
-                    self.event(page, "MESSAGE_ACK", json!({"channel_id": room, "message_id": last.to_string(), "mention_count": 0})).await;
-                }
+            // (its muted channels and its threads too)
+            What::ReadServer { guild } => {
+                let rooms = self.st.as_ref().map(|st| st.all_unread_of(&guild)).unwrap_or_default();
+                self.mark_here(&rooms);
             }
             _ => {}
         }
