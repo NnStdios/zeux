@@ -2252,6 +2252,7 @@ async fn session(
                     | AccountCommand::Preview { .. }
                     | AccountCommand::StreamUrl { .. }
                     | AccountCommand::OwnPage { .. }
+                    | AccountCommand::Decline { .. }
                     | AccountCommand::Logout
                     // (these stay in Zeux)
                     | AccountCommand::Ptt(_)

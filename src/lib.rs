@@ -683,6 +683,7 @@ pub(crate) fn set_chat_protocol(s: &AppState, protocol: SharedString) {
         voice_messages: c.voice_messages,
         receipts: c.receipts,
         polls: c.polls,
+        calls: c.dm_calls,
     });
     s.set_server_protocol(protocol);
 }
@@ -916,6 +917,7 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     features::refresh_dms(app, ui);
     set_messages(app, ui, msgs);
     backend::open_dm(app, ui);
+    backend::show_call(app, ui);
     // who's in it, if already known (else when the account says)
     features::refresh_members(app, ui);
 }
@@ -1277,6 +1279,10 @@ fn minutes_text(min: u64) -> String {
 }
 
 fn go_to_voice(app: &mut App, ui: &AppWindow) {
+    if let Some((account, room)) = backend::direct_call().filter(|_| st(ui).get_in_voice()) {
+        open_chat_of(app, ui, &account, &room);
+        return;
+    }
     let Some((p, ws, server, channel)) = voice_spot(app, ui) else { return };
     if p != app.p {
         return;
@@ -3129,7 +3135,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_leave_voice(|| {
         with_app(|app, ui| {
             if backend::leave_voice(ui) {
-                return;
+                return backend::show_call(app, ui);
             }
             let voice = app.voice;
             remove_me_from_voice(app);
@@ -3143,6 +3149,8 @@ fn wire_callbacks(win: &AppWindow) {
             }
         })
     });
+    s.on_call_here(|| with_app(|app, ui| backend::call_here(app, ui)));
+    s.on_answer(|yes| with_app(|app, ui| backend::answer(app, ui, yes)));
     s.on_open_server_home(|| with_app(open_server_home));
     s.on_go_to_voice(|| with_app(go_to_voice));
     s.on_open_room_card(|i| {
@@ -3202,7 +3210,6 @@ fn wire_callbacks(win: &AppWindow) {
         with_app(|app, ui| {
             let s = st(ui);
             s.set_show_stream_picker(false);
-            // (the demo shows how it's meant to look)
             if !DEMO {
                 return backend::toast(ui, if src == -2 { "Video calls aren't built yet" } else { "Sharing the screen isn't built yet" });
             }

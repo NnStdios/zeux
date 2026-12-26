@@ -10,7 +10,7 @@ import { HomeDashboard, FriendsPage } from "home.slint";
 import { ServerHome } from "space.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
 import { SettingsView } from "settings.slint";
-import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, UploadPreview, PlayerView, PinsPanel, ThreadsPanel, ForwardDialog, KeysDialog } from "overlays.slint";
+import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, RingCard, UploadPreview, PlayerView, PinsPanel, ThreadsPanel, ForwardDialog, KeysDialog } from "overlays.slint";
 import { AccountDialog, NewChatDialog, PromptDialog } from "account.slint";
 import { TextEditDialog } from "account.slint";
 import { RoomDialog, NewRoomDialog, NewPollDialog } from "room.slint";
@@ -929,6 +929,10 @@ export component AppWindow inherits Window {
                 : AppState.ctx-menu-y + 1px + self.height + 8px <= parent.height ? AppState.ctx-menu-y + 1px : max(8px, AppState.ctx-menu-y - self.height - 1px);
         }
         if root.player-over: PlayerView { }
+        if AppState.ringing: RingCard {
+            x: (parent.width - self.width) / 2;
+            y: 64px;
+        }
         Toast {
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - (AppState.show-image ? 86px : 28px);

@@ -336,6 +336,7 @@ impl Key {
             ("Backspace", _) => ("Backspace".into(), 8, ""),
             ("Delete", _) => ("Delete".into(), 46, ""),
             ("+", _) => ("NumpadAdd".into(), 107, ""),
+            ("'", _) => ("Quote".into(), 222, ""),
             (_, Some(c @ 'a'..='z')) => (format!("Key{}", c.to_ascii_uppercase()), u32::from(c.to_ascii_uppercase()), ""),
             _ => return None,
         };
@@ -1056,6 +1057,7 @@ mod tests {
         assert_eq!(k("Shift+Enter"), Some(("Enter".into(), "Enter".into(), 13, 8, "\r")));
         assert_eq!(k("r"), Some(("r".into(), "KeyR".into(), 82, 0, "")));
         assert_eq!(k("Ctrl+Shift+m"), Some(("M".into(), "KeyM".into(), 77, 10, "")));
+        assert_eq!(k("Ctrl+'"), Some(("'".into(), "Quote".into(), 222, 2, "")));
         assert_eq!(k("+").map(|k| (k.0, k.3)), Some(("+".into(), 0)));
         assert_eq!(k("Shift++").map(|k| (k.0, k.3)), Some(("+".into(), 8)));
         for no in ["", "Meta+a", "Shift+", "F5", "ab", "é"] {

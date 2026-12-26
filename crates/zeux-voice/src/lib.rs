@@ -49,8 +49,8 @@ static ENGINE_RATE: AtomicU32 = AtomicU32::new(0);
 /// Cue samples waiting to be mixed into the running engine's output.
 static CUES: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 
-/// The short sounds that confirm a change to your own mic or sound, and the one for a new
-/// message.
+/// The short sounds that confirm a change to your own mic or sound, the one for a new message
+/// and the one of a call that comes in (said again while it rings).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
     Mute,
@@ -58,6 +58,7 @@ pub enum Cue {
     Deafen,
     Undeafen,
     Message,
+    Ring,
 }
 
 /// A cue at `rate`: two short soft notes, going down when something turns off and up when it
@@ -70,8 +71,22 @@ pub fn cue_samples(cue: Cue, rate: u32) -> Vec<f32> {
         Cue::Deafen => (587.33, 392.0),
         Cue::Undeafen => (392.0, 587.33),
         Cue::Message => (880.0, 1174.66),
+        Cue::Ring => (659.26, 880.0),
     };
     let r = rate as f32;
+    // a call's notes are longer, and come twice
+    if cue == Cue::Ring {
+        let two = [a, b, a, b].map(|f| {
+            let n = (r * 0.2) as usize;
+            (0..n).map(move |i| {
+                let t = i as f32 / r;
+                let env = (t / 0.008).min(1.0) * (-t * 9.0).exp() * (1.0 - i as f32 / n as f32);
+                let w = std::f32::consts::TAU * f * t;
+                0.2 * env * (w.sin() + 0.2 * (2.0 * w).sin())
+            })
+        });
+        return two.into_iter().flatten().collect();
+    }
     let note = (r * 0.085) as usize;
     let gap = (r * 0.012) as usize;
     let mut out = Vec::with_capacity(note * 2 + gap);
@@ -927,6 +942,9 @@ mod tests {
             assert!(s[0].abs() < 0.01 && s[s.len() - 1].abs() < 0.01);
         }
         assert_ne!(cue_samples(Cue::Mute, 48_000), cue_samples(Cue::Unmute, 48_000));
+        // a call's is longer, and as soft
+        let ring = cue_samples(Cue::Ring, 48_000);
+        assert!(ring.len() == 4 * 9600 && ring.iter().all(|x| x.abs() < 0.25));
     }
 
     #[test]

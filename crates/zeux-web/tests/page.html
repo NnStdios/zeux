@@ -51,6 +51,7 @@ function connect() {
     const m = JSON.parse(e.data)
     session = true
     if (m.stuck) stuck = true
+    if ('rings' in m) { rings = m.rings; ringing() }
     if (m.channel) news[m.channel] = m
     if (m.channel && m.channel === chat) { add(m, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
   }
@@ -109,6 +110,7 @@ document.addEventListener('visibilitychange', ack)
 // the address says what is on screen
 function route() {
   const [, , , c, message] = location.pathname.split('/')
+  ringing()
   // (a call's channel is only looked at, until somebody goes in)
   if (!c || VOICE[c] || c === chat && !message && last) return
   chat = c; first = last = null
@@ -187,7 +189,7 @@ picks.onchange = () => {
 
 const VOICE = { 130: 'Lounge', 131: 'Den' }
 const channels = document.getElementById('channels'), rtc = document.getElementById('rtc'), switches = document.querySelectorAll('section [role=switch]')
-let tell, stuck = false, call = null, stream = null, mute = false, deaf = false
+let tell, stuck = false, rings = null, call = null, stream = null, mute = false, deaf = false
 
 for (const [id, name] of Object.entries(VOICE)) {
   const a = make('div', { role: 'button', tabindex: 0, 'data-list-item-id': `channels___${id}` }, name)
@@ -199,7 +201,7 @@ function shown() {
   // (without one that's on, the microphone is always shown off)
   switches[0].ariaChecked = String(!stream || mute || deaf)
   switches[1].ariaChecked = String(deaf)
-  if (call) tell({ guild_id: '100', channel_id: call, self_mute: !stream || mute || deaf, self_deaf: deaf })
+  if (call) tell({ guild_id: VOICE[call] ? '100' : null, channel_id: call, self_mute: !stream || mute || deaf, self_deaf: deaf })
 }
 
 async function microphone(want) {
@@ -220,12 +222,19 @@ async function toggleMute() {
 async function enter(id) {
   if (call) return front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'You are in another call'))
   call = id
-  const link = make('a', { href: `/channels/100/${id}` }, VOICE[id]), noise = make('button', { type: 'button' }, 'Noise'), out = make('button', { type: 'button' }, 'Disconnect')
+  const link = make('a', { href: `/channels/${VOICE[id] ? 100 : '@me'}/${id}` }, VOICE[id] ?? 'Ana'), noise = make('button', { type: 'button' }, 'Noise'), out = make('button', { type: 'button' }, 'Disconnect')
   noise.onclick = () => fetch('/made-up/wrong-button')
   out.onclick = () => { if (!stuck) leave() }
   rtc.replaceChildren(make('div', {}, make('div', {}, make('div', {}, 'Voice connected'), link), make('div', {}, noise, out)))
   if (!stream) await turnOn()
   shown()
+}
+
+// somebody calls: a dialog says so, unless their chat is what's on screen
+function ringing() {
+  const shown = document.getElementById('rings')
+  if (!rings || location.pathname === `/channels/@me/${rings}`) return shown?.remove()
+  if (!shown) document.body.append(make('div', { id: 'rings', role: 'dialog', 'aria-modal': 'true' }, 'Ana is calling'))
 }
 
 async function leave() {
@@ -251,6 +260,14 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') { e.preventDefault(); return toggleMute() }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); deaf = !deaf; return shown() }
   if (e.ctrlKey && e.key === 'Backspace' && e.target.closest?.('#files')) { picks.value = ''; return files.replaceChildren() }
+  if (e.ctrlKey && e.key === "'" && e.code === 'Quote') {
+    // the call in this chat: the one there is, or a new one
+    const [, , where, c] = location.pathname.split('/')
+    if (where !== '@me' || !c) return
+    fetch(`/made-up/call/${c}/${rings === c ? 'taken' : 'begun'}`)
+    return enter(c)
+  }
+  if (e.key === 'Escape' && document.getElementById('rings')) return fetch(`/made-up/call/${rings}/declined`)
   if (e.key === 'Escape' && e.shiftKey) return api('/read-states/ack-bulk', 'POST', {})
   if (field && e.key === 'Enter') {
     e.preventDefault()

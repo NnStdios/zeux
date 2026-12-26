@@ -227,7 +227,7 @@ impl Chan {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Voice {
     pub user: String,
     pub channel: String,
@@ -597,6 +597,8 @@ pub struct State {
     pub users: HashMap<String, User>,
     pub guilds: Vec<Guild>,
     pub dms: Vec<Dm>,
+    /// Who is in the calls of DMs.
+    pub dm_voice: Vec<Voice>,
     pub read: HashMap<String, ReadState>,
     /// Per server ("" for DMs).
     pub guild_notify: HashMap<String, Notify>,
@@ -803,6 +805,13 @@ impl State {
         let user = id_of(v, "user_id");
         if let Some(m) = v.get("member") {
             self.met(guild, m);
+        }
+        if guild.is_empty() {
+            let (new, before) = (voice_of(v), self.dm_voice.iter().find(|v| v.user == user).cloned());
+            let same = new == before;
+            self.dm_voice.retain(|v| v.user != user);
+            self.dm_voice.extend(new);
+            return !same;
         }
         let Some(g) = self.guilds.iter_mut().find(|g| g.id == guild) else { return false };
         g.voice.retain(|v| v.user != user);
@@ -1021,6 +1030,7 @@ impl State {
                         presence,
                         status,
                         pending: false,
+                        in_call: self.dm_voice.iter().filter(|v| v.channel == d.id && v.user != self.me.id).map(|v| self.user_name(&v.user)).collect(),
                     },
                 )
             })
@@ -1927,6 +1937,17 @@ impl State {
                 self.guild_settings(d);
                 ch.sidebar = true;
             }
+            // (a DM's call; `Event::Ring` is the connection's)
+            "CALL_CREATE" => {
+                for v in arr(d, "voice_states") {
+                    ch.sidebar |= self.voice_state("", v);
+                }
+            }
+            "CALL_DELETE" => {
+                let (id, before) = (id_of(d, "channel_id"), self.dm_voice.len());
+                self.dm_voice.retain(|v| v.channel != id);
+                ch.sidebar = self.dm_voice.len() != before;
+            }
             "VOICE_STATE_UPDATE" => ch.sidebar = self.voice_state(&id_of(d, "guild_id"), d),
             // (many at once: a stage emptied, a big server's calls)
             "VOICE_STATE_UPDATE_BATCH" => {
@@ -2401,6 +2422,23 @@ mod tests {
         assert_eq!(users(&st), ["Two"]);
         assert!(!st.apply("VOICE_STATE_UPDATE", &json!({"guild_id": "999", "channel_id": "1", "user_id": "202"})).sidebar);
         assert_eq!(users(&st), ["Two"]);
+    }
+
+    #[test]
+    fn who_is_in_a_dms_call() {
+        let mut st = State::from_ready(&ready());
+        let of = |st: &State, room: &str| st.dm_list().into_iter().find(|d| d.room == room).unwrap().in_call;
+        assert!(st.apply("CALL_CREATE", &json!({"channel_id": "400", "ringing": ["200"], "voice_states": [{"channel_id": "400", "user_id": "201"}]})).sidebar);
+        assert_eq!((of(&st, "400"), of(&st, "401")), (vec!["Friend One".to_string()], vec![]));
+        // we aren't one of the others, and the same once more is nothing new
+        st.apply("VOICE_STATE_UPDATE", &json!({"guild_id": null, "channel_id": "400", "user_id": "200"}));
+        assert!(!st.apply("VOICE_STATE_UPDATE", &json!({"channel_id": "400", "user_id": "201"})).sidebar);
+        assert_eq!(of(&st, "400"), ["Friend One"]);
+        assert!(st.apply("VOICE_STATE_UPDATE", &json!({"channel_id": null, "user_id": "201"})).sidebar);
+        assert!(of(&st, "400").is_empty());
+        st.apply("VOICE_STATE_UPDATE", &json!({"channel_id": "400", "user_id": "201"}));
+        assert!(st.apply("CALL_DELETE", &json!({"channel_id": "400"})).sidebar);
+        assert!(st.dm_voice.is_empty());
     }
 
     #[test]

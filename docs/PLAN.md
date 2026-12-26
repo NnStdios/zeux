@@ -356,17 +356,22 @@ it doesn't look like a browser; notifications always come; Linux too.
   by itself, nor again after a page that closed. What Zeux does to sound elsewhere doesn't apply
   there: which device (the system's default one), noise suppression, push-to-talk, each person's
   volume, the ring around who talks. Discord's own sounds for messages may be heard during a call.
-  Somebody who calls you in a direct message is only told of: answer on Discord's own page (below), or
-  in the app. Not yet tried on Discord itself.
+  Not yet tried on Discord itself.
+- **Calls in direct messages too**: the phone in the chat's header calls, or joins the call that's
+  on (the client's own Ctrl+'). Somebody who calls you rings in Zeux: a card with Answer and
+  Decline, a sound, a notification while Zeux isn't in front; not in do not disturb. Declining is
+  Escape in the page's own dialog of the call, the one dialog Zeux otherwise leaves alone: while
+  one rings, a message isn't deleted or pinned, since the yes could go to the wrong dialog. A DM
+  nobody ever wrote in isn't called from Zeux.
 - **What Zeux leaves to you, you do on the site itself** (`own_page`, `AccountCommand::OwnPage`):
   Open discord.com, in the account's settings or a chat's menu, shows it in a window, signed in as
-  the same account, at that chat. That's where a captcha is solved, a friend request sent, a call
-  answered, a setting changed, by your own hand; Zeux does nothing in that window. You may speak
+  the same account, at that chat. That's where a captcha is solved, a friend request sent,
+  a setting changed, by your own hand; Zeux does nothing in that window. You may speak
   there; the camera, the screen, downloads and links to other sites stay off. Once you close it,
   an account that had stopped (signed out, or Discord wanted something first) connects again, and
   one that wrote nothing any more writes again, with the next thing you send. Not yet tried on
   Discord itself.
-- **Not in Zeux yet, so there too**: search, calls in direct messages, new threads and forum posts,
+- **Not in Zeux yet, so there too**: search, new threads and forum posts,
   the text chat of a voice channel. (Search would be typed into the client's search bar. How that
   one looks has to be seen on a signed-in page first: words that land in the message box instead
   would be sent.)

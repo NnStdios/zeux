@@ -2154,6 +2154,57 @@ export component ImageViewer inherits Rectangle {
 }
 
 // A short note at the bottom ("Copied", "Saved to …"); fades out on its own.
+// A DM calls you: who, and the two answers.
+export component RingCard inherits Glass {
+    popup: true;
+    radius: Theme.r-lg;
+    width: min(470px, Theme.win-w - 32px);
+    height: rl.preferred-height;
+    // (what's under it isn't clicked)
+    TouchArea { }
+    rl := HorizontalLayout {
+        padding: 14px;
+        spacing: 12px;
+        Avatar {
+            size: 44px;
+            y: (parent.height - self.height) / 2;
+            initials: AppState.ring-from.initials;
+            tone: AppState.ring-from.tone;
+            url: AppState.ring-from.avatar;
+            ring: Theme.popup;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: AppState.ring-from.name;
+                color: Theme.text;
+                font-size: Theme.fs-md;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: "Calling you on \{AppState.ring-from.site}";
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                overflow: elide;
+            }
+        }
+        Button {
+            text: "Decline";
+            kind: "secondary";
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.answer(false); }
+        }
+        Button {
+            text: "Answer";
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.answer(true); }
+        }
+    }
+}
+
 export component Toast inherits Rectangle {
     property <int> tick: AppState.toast-tick;
     property <bool> shown;

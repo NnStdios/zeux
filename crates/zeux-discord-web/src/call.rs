@@ -1,5 +1,5 @@
-//! Calls: the user joins a voice channel in Zeux, and the hidden page joins it, with its own list of
-//! channels and shortcuts. The page has the microphone and plays the others (`own_sound`); Zeux
+//! Calls: the user joins a voice channel in Zeux, or calls somebody in a DM, and the hidden page does
+//! it, with its own list of channels and shortcuts. The page has the microphone and plays the others (`own_sound`); Zeux
 //! shows who is in the call, and has its switches.
 //!
 //! - The page has the microphone, and is heard, only from the user's click until they leave
@@ -59,8 +59,8 @@ impl Account {
         self.ctx.send(Event::Voice { account: self.ctx.id.clone(), status });
     }
 
-    /// The user picked a voice channel. From another call, it's joined at once; a new one is with the
-    /// `Voice { on: true }` that comes next.
+    /// The user picked a voice channel, or a DM to call or be called in. From another call, it's
+    /// joined at once; a new one is with the `Voice { on: true }` that comes next.
     pub(super) fn join(&mut self, page: Option<&Page>, room: String) {
         let on = self.call.as_ref().is_some_and(|c| c.begun);
         if on && self.call.as_ref().is_some_and(|c| c.room == room) {
@@ -285,21 +285,37 @@ impl Account {
         }
     }
 
-    /// Somebody calls: that's for the user, on Discord's own page or in its app.
+    /// Whether somebody calls the user, as Discord says it.
     pub(super) fn rung(&mut self, t: &str, d: &Value) {
         let id = d.get("channel_id").and_then(Value::as_str).unwrap_or("");
         let rings = d.get("ringing").and_then(Value::as_array).is_some_and(|r| r.iter().any(|u| u.as_str() == Some(&self.me.id)));
         match t {
-            "CALL_CREATE" | "CALL_UPDATE" if rings => {
-                if self.ringing.as_deref() != Some(id) {
-                    self.ringing = Some(id.into());
-                    let who = self.st.as_ref().and_then(|st| st.dm_list().into_iter().find(|c| c.room == id)).map(|c| c.name).unwrap_or_else(|| "Somebody".into());
-                    self.ctx.notice(format!("{who} is calling you on Discord. Zeux can't take calls in direct messages yet: right-click the chat → Open on discord.com, and answer there."));
-                }
-            }
-            "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" if self.ringing.as_deref() == Some(id) => self.ringing = None,
+            "CALL_CREATE" | "CALL_UPDATE" if rings => self.ring(Some(id)),
+            "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" if self.ringing.as_deref() == Some(id) => self.ring(None),
             _ => {}
         }
-        self.rings.store(self.ringing.is_some(), Relaxed);
+    }
+
+    /// The chat whose call rings here now. Zeux is told; whether it's taken is for the user.
+    pub(super) fn ring(&mut self, room: Option<&str>) {
+        if self.ringing.as_deref() == room {
+            return;
+        }
+        let tell = |room: String, on| self.ctx.send(Event::Ring { account: self.ctx.id.clone(), room, on });
+        if let Some(old) = self.ringing.take() {
+            tell(old, false);
+        }
+        self.ringing = room.map(str::to_string);
+        if let Some(new) = self.ringing.clone() {
+            tell(new, true);
+        }
+        self.rings.store(room.is_some(), Relaxed);
+    }
+
+    /// The user doesn't take it.
+    pub(super) fn decline(&mut self, room: String) {
+        if self.ringing.as_ref() == Some(&room) && self.may(|_| Ok(())).is_some() {
+            self.first(Job::new(room, "/channels/@me".into(), What::Decline));
+        }
     }
 }

@@ -192,6 +192,8 @@ pub struct DmInfo {
     pub status: String,
     /// The other person was invited and hasn't joined yet (a request you sent).
     pub pending: bool,
+    /// Who else is in its call now, by name (`Capabilities::dm_calls`).
+    pub in_call: Vec<String>,
 }
 
 /// A friend on the service you have no DM with yet (`Event::Friends`).
@@ -936,6 +938,9 @@ pub enum Event {
     Typing { account: String, room: String, names: Vec<String> },
     /// The account's voice connection changed.
     Voice { account: String, status: VoiceStatus },
+    /// Somebody calls the user in a DM (`on`), or doesn't any longer: they gave up, or it was
+    /// answered or declined, here or elsewhere (`Capabilities::dm_calls`).
+    Ring { account: String, room: String, on: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1240,6 +1245,8 @@ pub enum AccountCommand {
     Voice { on: bool },
     /// Voice: mute or deafen ourselves.
     SelfState { mute: bool, deaf: bool },
+    /// Voice: a call in a DM isn't taken (`Event::Ring`).
+    Decline { room: String },
     /// Voice: the push-to-talk key went down or up. This and `VoiceConfig` stay in Zeux, which
     /// has the microphone (`voice`; but see `Capabilities::own_sound`): an account isn't sent them.
     Ptt(bool),
@@ -1331,6 +1338,7 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
             Event::Invites { account, .. } => Some((3, account.clone(), String::new())),
             Event::Talking { account, .. } => Some((4, account.clone(), String::new())),
             Event::Voice { account, .. } => Some((5, account.clone(), String::new())),
+            Event::Ring { account, room, .. } => Some((7, account.clone(), room.clone())),
             Event::Typing { account, room, .. } => Some((6, account.clone(), room.clone())),
             _ => None,
         };
@@ -1615,6 +1623,8 @@ pub struct Capabilities {
     /// Zeux through `Ctx::call`: there is no push-to-talk in them, none of Zeux's voice settings
     /// apply, and one that ended by a crash isn't joined again by itself.
     pub own_sound: bool,
+    /// A DM can be called (`AccountCommand::Join` with its room), and rings (`Event::Ring`).
+    pub dm_calls: bool,
     /// Its own site can be opened in a window, signed in as the account, for what Zeux doesn't do
     /// itself (`AccountCommand::OwnPage`).
     pub own_page: bool,

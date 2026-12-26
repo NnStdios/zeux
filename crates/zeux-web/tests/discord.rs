@@ -234,8 +234,15 @@ impl Peer {
     }
 
     fn we_are(&mut self, room: &str, mute: bool, deaf: bool) {
-        let room = Some(room).filter(|r| !r.is_empty());
-        self.event("VOICE_STATE_UPDATE", json!({"guild_id": "100", "channel_id": room, "user_id": "200", "session_id": "made-up-session", "self_mute": mute, "self_deaf": deaf, "mute": false, "deaf": false}));
+        let (guild, room) = (Some("100").filter(|_| room != DM), Some(room).filter(|r| !r.is_empty()));
+        self.event("VOICE_STATE_UPDATE", json!({"guild_id": guild, "channel_id": room, "user_id": "200", "session_id": "made-up-session", "self_mute": mute, "self_deaf": deaf, "mute": false, "deaf": false}));
+    }
+
+    /// Ana calls, or doesn't any longer: `t` is what Discord calls that.
+    fn ana_calls(&mut self, t: &str, rings: bool) {
+        let ringing: &[&str] = if rings { &["200"] } else { &[] };
+        self.event(t, json!({"channel_id": DM, "message_id": "1250000000000000010", "region": "x", "ringing": ringing, "voice_states": [{"channel_id": DM, "user_id": ANA, "session_id": "hers"}]}));
+        self.ws.send(Frame::text(json!({"rings": rings.then_some(DM)}).to_string())).unwrap();
     }
 
     /// A new message, for whoever listens and for the page.
@@ -528,6 +535,8 @@ fn calls(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Ask
     call(z, |s| s.error.contains("another device"));
     assert_eq!(p.voice(), out);
 
+    direct_calls(z, p, seen, account);
+
     // the page doesn't leave: it's closed, and another one opened
     join(z, LOUNGE, true);
     p.voice();
@@ -536,6 +545,64 @@ fn calls(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Ask
     send(z, AccountCommand::Voice { on: false });
     *p = welcome(peers);
     z.wait(connected);
+}
+
+/// Calls in a DM: ours, one that's taken, one that isn't, and one that stops ringing.
+fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
+    let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.into(), cmd });
+    let rings = |z: &mut Zeux, so: bool| z.wait(|e| matches!(e, Event::Ring { room, on, .. } if room == DM && on == so).then_some(()));
+    let there = |z: &mut Zeux, who: &[&str]| z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms.iter().any(|d| d.room == DM && d.in_call == who)).then_some(()));
+    let call_her = |z: &Zeux| {
+        send(z, AccountCommand::Join { channel: DM.into() });
+        send(z, AccountCommand::SelfState { mute: false, deaf: false });
+        send(z, AccountCommand::Voice { on: true });
+    };
+    let done = |how: &str| format!("GET /made-up/call/{DM}/{how}");
+    let (on, out) = (|s: &VoiceStatus| s.on, ("".to_string(), true, false));
+
+    // the user calls
+    call_her(z);
+    asked(seen, &done("begun"));
+    assert_eq!(p.voice(), (DM.to_string(), false, false));
+    call(z, on);
+    p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": DM, "user_id": ANA, "session_id": "hers"}));
+    there(z, &["Friend One"]);
+    // from there to a voice channel
+    send(z, AccountCommand::Join { channel: LOUNGE.into() });
+    assert_eq!([p.voice().0, p.voice().0], ["", LOUNGE]);
+    call(z, on);
+    p.event("CALL_DELETE", json!({"channel_id": DM}));
+    there(z, &[]);
+
+    // she calls, and is told no; the other call goes on
+    p.ana_calls("CALL_CREATE", true);
+    rings(z, true);
+    there(z, &["Friend One"]);
+    send(z, AccountCommand::Decline { room: DM.into() });
+    asked(seen, &done("declined"));
+    p.ana_calls("CALL_UPDATE", false);
+    rings(z, false);
+    // once more, and it's taken: that ends the other call
+    p.ana_calls("CALL_UPDATE", true);
+    rings(z, true);
+    call_her(z);
+    asked(seen, &done("taken"));
+    assert_eq!([p.voice().0, p.voice().0], ["", DM]);
+    call(z, on);
+    p.ana_calls("CALL_UPDATE", false);
+    rings(z, false);
+    send(z, AccountCommand::Voice { on: false });
+    assert_eq!(p.voice(), out);
+    // she gives up; what no longer rings isn't declined
+    p.ana_calls("CALL_CREATE", true);
+    rings(z, true);
+    p.event("CALL_DELETE", json!({"channel_id": DM}));
+    p.ws.send(Frame::text(json!({"rings": null}).to_string())).unwrap();
+    rings(z, false);
+    send(z, AccountCommand::Decline { room: DM.into() });
+    // the rest is as before
+    send(z, AccountCommand::Send { room: GENERAL.into(), text: "after the calls".into(), reply_to: None });
+    assert_eq!(wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/messages"))["content"], "after the calls");
 }
 
 /// Writing, all of it: done by the page itself, which is asked with keys, and shown as it goes.
@@ -1041,7 +1108,8 @@ fn news_come_however_long_it_is_hidden() {
 }
 
 /// The made-up Discord for a Zeux one looks at: opened with LOCALAPPDATA (XDG_DATA_HOME) and
-/// ZEUX_WEB_FAKE set to what this prints. Someone writes every few seconds.
+/// ZEUX_WEB_FAKE set to what this prints. Someone writes every few
+/// seconds, and calls after half a minute.
 #[test]
 #[ignore = "runs until it's stopped"]
 fn to_look_at() {
@@ -1066,6 +1134,11 @@ fn to_look_at() {
                     Ok(Frame::Text(t)) if t.contains("\"op\":1,") => p.say(json!({"op": 11})),
                     Ok(_) => {}
                     Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                        match i {
+                            4 => p.ana_calls("CALL_CREATE", true),
+                            10 => p.ana_calls("CALL_UPDATE", false),
+                            _ => {}
+                        }
                         p.message(if i % 3 == 2 { GENERAL } else { DM }, &format!("14{n:02}0000000000{i:05}"), &format!("made up, number {i}"));
                     }
                     Err(_) => return,

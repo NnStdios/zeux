@@ -1426,6 +1426,7 @@ impl Account {
             | AccountCommand::TellOrder { .. }
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }
+            | AccountCommand::Decline { .. }
             | AccountCommand::Ptt(_)
             | AccountCommand::VoiceConfig(_) => {}
             AccountCommand::MarkRead { rooms } => {
@@ -3619,6 +3620,7 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 presence: String::new(),
                 status: String::new(),
                 pending,
+                in_call: vec![],
             });
             continue;
         }

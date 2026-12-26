@@ -117,6 +117,8 @@ struct Net {
     voice_server: Option<String>,
     /// The channel it's in there, to go back to if its platform is started again.
     voice_room: Option<String>,
+    /// The DMs that call you now (account, room), the latest last.
+    rings: Vec<(String, String)>,
     /// Who talks, by account: their user ids, and whether we do.
     talking: HashMap<String, (HashSet<String>, bool)>,
     ptt_down: bool,
@@ -1641,6 +1643,7 @@ pub fn start(app: &mut App) {
             voice: None,
             voice_server: None,
             voice_room: None,
+            rings: vec![],
             talking: HashMap::new(),
             ptt_down: false,
             binder: None,
@@ -2339,6 +2342,7 @@ fn drop_account(ui: &AppWindow, id: &str) {
         n.invites.remove(id);
         n.friends.remove(id);
         n.talking.remove(id);
+        n.rings.retain(|k| k.0 != id);
         n.indexes.remove(id);
         n.msgs.retain(|k, _| k.0 != id);
         n.msgs_ts.retain(|k, _| k.0 != id);
@@ -2363,6 +2367,7 @@ fn from_off(e: &Event) -> bool {
         | Event::Invites { account, .. }
         | Event::SearchIndex { account, .. }
         | Event::Talking { account, .. }
+        | Event::Ring { account, .. }
         | Event::Notice { account, .. } => account,
         _ => return false,
     };
@@ -2810,7 +2815,11 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 show_talking(ui);
                 talking_in(app, &account);
             }
-            Event::Voice { account, status } => voice_in(ui, &account, status),
+            Event::Voice { account, status } => {
+                voice_in(ui, &account, status);
+                show_call(app, ui);
+            }
+            Event::Ring { account, room, on } => ring_in(ui, account, room, on),
             Event::StreamUrl { event, url, header, .. } => {
                 let Some((id, mi)) = with_net(|n| n.to_play.clone()).flatten() else { continue };
                 if id != event {
@@ -2829,6 +2838,8 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
         show_invites(app, ui);
         open_pending(app, ui);
         crate::back::reopen(app, ui);
+        show_ring(ui);
+        show_call(app, ui);
     }
 }
 
@@ -5848,6 +5859,9 @@ fn restarted(app: &App, ui: &AppWindow, account: &str) {
     s.set_avatar_rev(s.get_avatar_rev().wrapping_add(1));
     s.set_media_fetching("".into());
     s.set_new_chat_busy(false);
+    // (what rang says so again, if it still does)
+    with_net(|n| n.rings.retain(|k| k.0 != account));
+    show_ring(ui);
     // back into the call you were in
     let room = with_net(|n| n.voice_room.clone().filter(|_| n.voice.as_deref() == Some(account))).flatten();
     if room.is_some() && own_sound(account) {
@@ -7423,9 +7437,7 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     if sd.channels.get(real).is_none() {
         return true;
     }
-    // (the microphone would be open all the time)
-    if c.own_sound && st(ui).get_ptt() {
-        toast(ui, &format!("{} calls have no push to talk: turn it off in Settings → Voice to join one", c.name));
+    if !talks_freely(ui, &c) {
         return true;
     }
     crate::back::other_call();
@@ -7436,6 +7448,16 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
         refresh_channel_rows(app);
     }
     true
+}
+
+/// `false`: push to talk is on, which this platform's calls don't have (you're told). The
+/// microphone would be open all the time.
+fn talks_freely(ui: &AppWindow, c: &core::Capabilities) -> bool {
+    let ok = !(c.own_sound && st(ui).get_ptt());
+    if !ok {
+        toast(ui, &format!("{} calls have no push to talk: turn it off in Settings → Voice to join one", c.name));
+    }
+    ok
 }
 
 /// The call you're in: (server, room), the server's id with its account's in it.
@@ -7465,28 +7487,174 @@ pub fn rejoin(app: &mut App, ui: &AppWindow, (server, room): &(String, String)) 
 /// Joins the voice of a channel there is.
 fn join_at(app: &App, ui: &AppWindow, ws: usize, server: usize, real: usize) {
     let sd = &app.profiles[0].workspaces[ws].servers[server];
-    let account = sd.server.id.split(SEP).next().unwrap_or_default().to_string();
-    let ch = sd.channels[real].id.clone();
-    let (channel_name, server_name) = (sd.channels[real].name.clone(), sd.server.name.clone());
-    account_cmd(&account, AccountCommand::Join { channel: ch.clone() });
+    let account = sd.server.id.split(SEP).next().unwrap_or_default();
+    into_call(ui, account, &sd.channels[real].id, Some(sd.server.id.to_string()));
+    let s = st(ui);
+    s.set_voice_channel(sd.channels[real].name.clone().into());
+    s.set_voice_server(sd.server.name.clone());
+    s.set_voice_protocol(sd.server.protocol.clone());
+}
+
+/// Into the call of the account's `room`: a channel of `server`, or a DM (`None`).
+fn into_call(ui: &AppWindow, account: &str, room: &str, server: Option<String>) {
+    account_cmd(account, AccountCommand::Join { channel: room.to_string() });
     // in the channel is in its voice: turn it on (and off on another account)
-    let prev = with_net(|n| n.voice.replace(account.clone())).flatten();
-    with_net(|n| {
-        n.voice_server = Some(sd.server.id.to_string());
-        n.voice_room = Some(ch);
-    });
-    if prev.as_deref() != Some(account.as_str()) {
+    let prev = with_net(|n| {
+        n.voice_server = server;
+        n.voice_room = Some(room.to_string());
+        n.voice.replace(account.to_string())
+    })
+    .flatten();
+    if prev.as_deref() != Some(account) {
         if let Some(p) = prev {
             account_cmd(&p, AccountCommand::Voice { on: false });
         }
-        voice_on(ui, &account);
+        voice_on(ui, account);
     }
+    st(ui).set_in_voice(true);
+    st(ui).set_voice_waiting(false);
+}
+
+// ------------------------------------------------------------------ calls in DMs
+
+/// How often a call that comes in sounds.
+const RING: Duration = Duration::from_millis(2600);
+
+thread_local! {
+    static RINGING: Timer = Timer::default();
+}
+
+/// The DM's call you're in: (account, room).
+pub fn direct_call() -> Option<(String, String)> {
+    with_net(|n| n.voice.clone().filter(|_| n.voice_server.is_none()).zip(n.voice_room.clone())).flatten()
+}
+
+/// Calls whom the account's DM is with, or joins the call that's on there (one that rings: takes it).
+fn call_dm(app: &App, ui: &AppWindow, account: &str, room: &str) {
+    let Some((protocol, name)) = with_net(|n| {
+        let protocol = n.accounts.iter().find(|a| a.id == account)?.protocol;
+        Some((protocol, n.dms.get(account)?.iter().find(|d| d.room == room)?.name.clone()))
+    })
+    .flatten() else {
+        return;
+    };
+    let c = caps(protocol);
+    if !c.dm_calls || !talks_freely(ui, &c) {
+        return;
+    }
+    crate::back::other_call();
+    with_net(|n| n.rings.retain(|k| (k.0.as_str(), k.1.as_str()) != (account, room)));
+    show_ring(ui);
+    into_call(ui, account, room, None);
     let s = st(ui);
-    s.set_in_voice(true);
-    s.set_voice_waiting(false);
-    s.set_voice_channel(channel_name.into());
-    s.set_voice_server(server_name);
-    s.set_voice_protocol(sd.server.protocol.clone());
+    s.set_voice_channel(name.into());
+    s.set_voice_server(c.name.as_str().into());
+    s.set_voice_protocol(protocol.into());
+    refresh_channel_rows(app);
+    show_call(app, ui);
+}
+
+/// The phone in an open DM's header: into its call, or out of it.
+pub fn call_here(app: &App, ui: &AppWindow) {
+    let Some((account, room)) = room_key(app) else { return };
+    if direct_call().is_some_and(|k| k.0 == account && k.1 == room) {
+        leave_voice(ui);
+        return show_call(app, ui);
+    }
+    call_dm(app, ui, &account, &room);
+}
+
+/// What the open chat's header says of its call: you're "in" it, somebody else is ("on"), or
+/// there is none ("").
+pub fn show_call(app: &App, ui: &AppWindow) {
+    let at = room_key(app).filter(|_| app.dm.is_some()).map_or("", |(account, room)| {
+        let on = with_net(|n| n.dms.get(&account).is_some_and(|all| all.iter().any(|d| d.room == room && !d.in_call.is_empty()))).unwrap_or(false);
+        match direct_call().is_some_and(|k| k.0 == account && k.1 == room) {
+            true => "in",
+            false if on => "on",
+            false => "",
+        }
+    });
+    st(ui).set_chat_call(at.into());
+}
+
+/// A DM calls you, or doesn't any longer.
+fn ring_in(ui: &AppWindow, account: String, room: String, on: bool) {
+    let key = (account, room);
+    let new = with_net(|n| {
+        let had = n.rings.contains(&key);
+        n.rings.retain(|k| *k != key);
+        if on {
+            n.rings.push(key.clone());
+        }
+        on && !had
+    })
+    .unwrap_or(false);
+    show_ring(ui);
+    let s = st(ui);
+    if !new || hushed(&s) {
+        return;
+    }
+    RINGING.with(|t| t.start(slint::TimerMode::Repeated, RING, ring_sound));
+    ring_sound();
+    if ui.global::<crate::Theme>().get_focused() {
+        return;
+    }
+    if s.get_notify_taskbar() {
+        use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
+        ui.window().with_winit_window(|w| w.request_user_attention(Some(UserAttentionType::Critical)));
+    }
+    if s.get_notify_popups() {
+        let (name, avatar, _) = caller(&key);
+        let note = crate::notify::Note { title: name.clone(), body: "is calling you".into(), account: key.0, room: key.1, avatar, name, popup: true, fresh: true, ..Default::default() };
+        with_pictures(vec![note], vec![], PICTURE_WAITS);
+    }
+}
+
+/// Who calls: the DM's name, its picture's address, and whose colour it has.
+fn caller((account, room): &(String, String)) -> (String, String, String) {
+    with_net(|n| n.dms.get(account)?.iter().find(|d| d.room == *room).map(|d| (d.name.clone(), d.avatar.clone(), d.user.clone()))).flatten().unwrap_or_else(|| ("Somebody".into(), String::new(), String::new()))
+}
+
+/// One ring, unless you turned such sounds off, or your call has the other platform's own.
+fn ring_sound() {
+    let ui = ui();
+    let s = st(&ui);
+    let talks = with_net(|n| n.voice.clone()).flatten().is_some_and(|a| own_sound(&a));
+    if s.get_notify_sound() && !hushed(&s) && !talks {
+        let out = s.get_output_device().to_string();
+        zeux_voice::play_cue(zeux_voice::Cue::Ring, (!out.is_empty()).then_some(out));
+    }
+}
+
+/// The card of the call that comes in: the latest one, if there are more.
+fn show_ring(ui: &AppWindow) {
+    let s = st(ui);
+    let Some(key) = with_net(|n| n.rings.last().cloned()).flatten() else {
+        RINGING.with(|t| t.stop());
+        return s.set_ringing(false);
+    };
+    let (name, avatar, user) = caller(&key);
+    s.set_ring_from(crate::Caller {
+        initials: initials(&name),
+        name: name.into(),
+        avatar: avatar_key(&key.0, &avatar),
+        tone: person_color(&user),
+        site: caps(key.0.split('/').next().unwrap_or("")).name.into(),
+    });
+    s.set_ringing(true);
+}
+
+/// The card's buttons: the call is taken, or declined.
+pub fn answer(app: &mut App, ui: &AppWindow, yes: bool) {
+    let Some((account, room)) = with_net(|n| n.rings.last().cloned()).flatten() else { return };
+    if yes {
+        crate::open_chat_of(app, ui, &account, &room);
+        return call_dm(app, ui, &account, &room);
+    }
+    with_net(|n| n.rings.retain(|k| *k != (account.clone(), room.clone())));
+    show_ring(ui);
+    account_cmd(&account, AccountCommand::Decline { room });
 }
 
 /// The account's call starts, muted or not as you are now.

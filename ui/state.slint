@@ -129,6 +129,16 @@ export struct Caps {
     voice-messages: bool,
     receipts: bool,
     polls: bool,
+    calls: bool,          // a DM can be called
+}
+
+// Somebody who calls you (the picture's address for avatar-of), and on what platform.
+export struct Caller {
+    name: string,
+    avatar: string,
+    initials: string,
+    tone: color,
+    site: string,
 }
 
 // A message in the title bar's notifications: its text, its reactions (once its account has
@@ -1006,6 +1016,14 @@ export global AppState {
     in-out property <string> voice-server;
     // to the call: its channel (Mumble) or its server (the voice card's title in the sidebar)
     callback go-to-voice();
+    // the open DM's call: you're "in" it, somebody else is ("on"), or there's none (""); and
+    // into it, or out of it
+    in-out property <string> chat-call;
+    callback call-here();
+    // a DM calls you: who, and what you say to it
+    in-out property <bool> ringing;
+    in-out property <Caller> ring-from;
+    callback answer(bool);
     in-out property <string> voice-protocol;
     in-out property <bool> mic-muted;
     in-out property <bool> deafened;
@@ -1469,7 +1487,7 @@ export global AppState {
     callback pane-move(string);
     // select this pane (island) and give it the keyboard, as a click inside it does
     // the cursor of the title bar's pane (0 profile, 1 search, 2 inbox, 3 Settings) and of a
-    // chat header's (0 threads, 1 pins, 2 notifications, 3 members, 4 search)
+    // chat header's (-1 a DM's call, 0 threads, 1 pins, 2 notifications, 3 members, 4 search)
     in-out property <int> top-cursor: 1;
     in-out property <int> head-cursor: 4;
     public function focus-pane(p: string) {

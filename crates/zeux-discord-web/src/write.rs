@@ -54,12 +54,14 @@ pub enum What {
     ReadServer { rooms: Vec<String> },
     /// The user is typing (the page says so itself once something is in its box).
     Typing,
-    /// Into a voice channel's call, with the microphone and the sound as they are in Zeux.
+    /// Into a voice channel's call or a DM's (which it starts, if there is none), with the microphone and the sound as they are in Zeux.
     Join { mute: bool, deaf: bool },
     /// The microphone and the sound of the call the page is in, off or on.
     Hush { mute: bool, deaf: bool },
     /// Out of the call.
     Leave,
+    /// The call that rings isn't taken.
+    Decline,
 }
 
 /// Something the user did, still to be done in the page.
@@ -89,6 +91,7 @@ impl What {
             What::Join { .. } => "joining a call",
             What::Hush { .. } => "turning the microphone or the sound off or on",
             What::Leave => "leaving a call",
+            What::Decline => "declining a call",
         }
     }
 
@@ -210,7 +213,8 @@ fn names_of(emoji: &str) -> Vec<String> {
     v
 }
 
-/// What every script here can use. `room` and `path` are set before it.
+/// What every script here can use. `room`, `path` and `rings` are set before it: while a call rings,
+/// a dialog in front may be that call's, whose buttons are only for the user.
 const TOOLS: &str = r#"
 const row = m => document.getElementById(`chat-messages-${room}-${m}`)
 const item = m => row(m)?.querySelector('[data-list-item-id]')
@@ -221,7 +225,7 @@ const box = (inForms.length ? inForms : boxes).length === 1 ? (inForms.length ? 
 const edit = m => row(m)?.querySelector(field)
 const words = e => { const p = e.querySelector('[data-slate-placeholder]')?.textContent ?? ''; return e.textContent.replace(/[\uFEFF\u200B]/g, '').replace(p, '') }
 const filled = e => !!e.querySelector('[data-slate-void="true"], img') || words(e).trim() !== ''
-const dialog = [...document.querySelectorAll('[role="alertdialog"], [role="dialog"][aria-modal="true"], [data-dialog="modal"]')].at(-1) ?? null
+const dialog = rings ? null : [...document.querySelectorAll('[role="alertdialog"], [role="dialog"][aria-modal="true"], [data-dialog="modal"]')].at(-1) ?? null
 const replying = !!document.getElementById('channel-reply-bar-a11y-description')
 const files = document.querySelectorAll('form [data-list-item-id^="attachments"]').length
 const same = s => (s ?? '').replaceAll('\uFE0F', '')
@@ -261,6 +265,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Join { mute, deaf } => desk.join(*mute, *deaf).await,
         What::Hush { mute, deaf } => desk.hush(*mute, *deaf).await,
         What::Leave => desk.leave(Duration::from_millis(800)).await,
+        What::Decline => desk.decline().await,
     };
     let r = match r {
         Err(Failed::No(why)) => Err(desk.tidy(&job.what, why).await),
@@ -275,7 +280,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
 impl Desk {
     /// Runs a script with [`TOOLS`]; what it returns.
     async fn js(&self, body: &str) -> Result<Value, Failed> {
-        let script = format!("(() => {{ const room = {}, path = {}; {TOOLS}; {body} }})()", json!(self.room), json!(self.path));
+        let script = format!("(() => {{ const room = {}, path = {}, rings = {}; {TOOLS}; {body} }})()", json!(self.room), json!(self.path), self.way.rings.load(Relaxed));
         self.hand.run(&script).await.map_err(|e| Failed::No(format!("Discord's page didn't take it ({e})")))
     }
 
@@ -608,11 +613,20 @@ impl Desk {
     }
 
     async fn delete(&mut self, event: &str) -> Result<Value, Failed> {
+        self.quiet()?;
         self.arrive().await?;
         self.select(event).await?;
         self.press("Backspace").await?;
         let to = format!("/channels/{}/messages/{event}", self.room);
         self.confirmed(|p| p == to).await
+    }
+
+    /// What asks first isn't done while a call rings: the answer could go to the call's dialog.
+    fn quiet(&self) -> Result<(), Failed> {
+        if self.way.rings.load(Relaxed) {
+            return Err("somebody is calling you just now, so try that again in a moment".into());
+        }
+        Ok(())
     }
 
     /// Discord's answer, after a yes to the dialog that asks first, if one does.
@@ -680,6 +694,7 @@ impl Desk {
     }
 
     async fn pin(&mut self, event: &str) -> Result<Value, Failed> {
+        self.quiet()?;
         self.arrive().await?;
         self.select(event).await?;
         self.press("p").await?;
@@ -756,6 +771,9 @@ impl Desk {
             eprintln!("the microphone before a call: {why}");
         }
         self.clear().await?;
+        if self.path.starts_with("/channels/@me/") {
+            return self.into_direct_call().await;
+        }
         self.go(&self.path).await?;
         let channel = "const e = document.querySelector(`[data-list-item-id=\"channels___${room}\"]`); if (!e || location.pathname !== path) return null; e.scrollIntoView({ block: 'center' }); e.focus(); return document.activeElement === e";
         if self.until(Duration::from_secs(15), channel).await?.is_none() {
@@ -771,11 +789,53 @@ impl Desk {
             }
             None => return Err("Discord's page didn't join it".into()),
         }
-        // (that there's no microphone it says in a dialog)
+        self.no_microphone().await
+    }
+
+    /// The client's shortcut for a call in the chat it shows: that starts one, joins the one there is
+    /// and takes the one that rings.
+    async fn into_direct_call(&mut self) -> Result<Value, Failed> {
+        self.arrive().await?;
+        sleep(Duration::from_millis(250)).await;
+        self.press("Ctrl+'").await?;
+        match self.until(CALL, "return call ? 'in' : dialog ? 'asks' : null").await?.as_ref().and_then(Value::as_str) {
+            Some("in") => self.no_microphone().await,
+            Some(_) => {
+                let said = self.dialog().await?.unwrap_or_default();
+                Err(Failed::No(format!("Discord asks something first, so call on discord.com (right-click the chat): “{said}”")))
+            }
+            None => Err("Discord's page didn't begin the call".into()),
+        }
+    }
+
+    /// In a call it says in a dialog that there's no microphone.
+    async fn no_microphone(&mut self) -> Result<Value, Failed> {
         if self.until(Duration::from_secs(1), "return !!dialog").await?.is_some() {
             self.clear().await?;
         }
         Ok(Value::Null)
+    }
+
+    /// The call that rings has a dialog, where Escape declines it. (Not while its chat is what the
+    /// page shows: it goes elsewhere first.)
+    async fn decline(&mut self) -> Result<Value, Failed> {
+        self.hand.front(true);
+        self.go(&self.path).await?;
+        for _ in 0..3 {
+            sleep(Duration::from_millis(600)).await;
+            // (past `press`, which leaves the dialog alone)
+            if self.way.rings.load(Relaxed) {
+                self.hand.press("Escape").await.map_err(|e| Failed::No(format!("Discord's page didn't take a key ({e})")))?;
+            }
+            let end = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < end {
+                if !self.way.rings.load(Relaxed) {
+                    return Ok(Value::Null);
+                }
+                sleep(LOOKS).await;
+            }
+        }
+        Err("it still rings there".into())
     }
 
     async fn hush(&mut self, mute: bool, deaf: bool) -> Result<Value, Failed> {

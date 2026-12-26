@@ -12,7 +12,7 @@ use slint::ComponentHandle;
 use zeux_core::{DmInfo, ServerInfo};
 
 /// One notification: its title, its text, and the room it's about.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Note {
     pub title: String,
     pub body: String,

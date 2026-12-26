@@ -215,10 +215,17 @@ pub fn pin(st: &State, room: &str, event: &str, pin: bool) -> Result<(), String>
     Ok(())
 }
 
-/// Whether we can join a voice channel's call. (The error is never empty: who asks to join wants to
+/// Whether we can join a voice channel's call, or a DM's, which this starts if there is none. (The error is never empty: who asks to join wants to
 /// know that they aren't in it.)
 pub fn join(st: &State, room: &str) -> Result<(), String> {
-    let Some((g, c)) = st.chan(room) else { return Err("That voice channel isn't there any more".into()) };
+    let Some((g, c)) = st.chan(room) else {
+        return match st.dm(room) {
+            None => Err("That voice channel isn't there any more".into()),
+            // (as for the first message to somebody)
+            Some(d) if d.unstarted() => Err("Call this person in the Discord app: you haven't written with each other yet, and Discord may take a call from Zeux for spam".into()),
+            Some(_) => Ok(()),
+        };
+    };
     match c.kind {
         model::GUILD_VOICE => {}
         model::GUILD_STAGE => return Err("Stages are only in the Discord app".into()),

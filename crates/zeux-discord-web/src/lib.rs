@@ -83,6 +83,7 @@ impl Connector for DiscordWeb {
             mentions_only: true,
             voice: true,
             own_sound: true,
+            dm_calls: true,
             own_page: true,
             reads_first: true,
             few_pages: true,
@@ -897,8 +898,7 @@ impl Account {
                 }
                 eprintln!("{}: ready ({} servers, {} chats)", self.ctx.id, st.guilds.len(), st.dms.len());
                 self.session = d.get("session_id").and_then(Value::as_str).unwrap_or("").into();
-                self.ringing = None;
-                self.rings.store(false, Relaxed);
+                self.ring(None);
                 self.call_again();
                 self.set_me(&st.me);
                 let order = st.order.clone();
@@ -1179,6 +1179,7 @@ impl Account {
             AccountCommand::Join { channel } => self.join(page, channel),
             AccountCommand::Voice { on } => self.call_on(page, on),
             AccountCommand::SelfState { mute, deaf } => self.hush(mute, deaf),
+            AccountCommand::Decline { room } => self.decline(room),
             _ => {}
         }
     }
@@ -1493,6 +1494,7 @@ impl Account {
             What::Delete { .. } => Some("delete the message"),
             What::React { .. } => Some("react"),
             What::Pin { .. } => Some("pin or unpin it"),
+            What::Decline => Some("decline the call"),
             What::Pins => {
                 // (the page has them already, and doesn't ask again)
                 if let Some(p) = self.pins.get_mut(&job.room) {
@@ -1526,6 +1528,7 @@ impl Account {
         }
         self.aside = None;
         self.drop_call();
+        self.ring(None);
     }
 
     /// Our own message comes as an event, maybe before the answer to sending it: it's the one that's
