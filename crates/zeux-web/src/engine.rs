@@ -1072,8 +1072,14 @@ fn only_this_computer() -> [(String, String); 3] {
 pub fn run(s: &Started, root: &Path, switches: Vec<(String, String)>, ready: impl FnOnce() + Send + 'static) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     crate::linux::sandbox()?;
+    // (on Linux the key for the cookies would be in the system's keyring, and with that one locked
+    // the first page waits, blank, for a password nobody is asked for. The folder is the user's
+    // alone, as the other accounts' are)
+    let own_key = cfg!(target_os = "linux").then(|| ("password-store".to_string(), "basic".to_string()));
+    let switches = switches.into_iter().chain(own_key);
     #[cfg(feature = "fake")]
-    let switches = switches.into_iter().chain(only_this_computer()).collect();
+    let switches = switches.chain(only_this_computer());
+    let switches = switches.collect();
     let mut app = WebApp::new(Arc::new(Mutex::new(Some(Box::new(ready)))), switches);
     let settings = Settings {
         root_cache_path: path(root),
