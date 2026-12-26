@@ -80,6 +80,7 @@ impl Connector for DiscordWeb {
             voice: true,
             own_sound: true,
             own_page: true,
+            few_pages: true,
             ..Default::default()
         }
     }

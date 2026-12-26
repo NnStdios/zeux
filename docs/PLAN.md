@@ -420,6 +420,8 @@ it doesn't look like a browser; notifications always come; Linux too.
   The new page is taken to the chat you have open, also one you opened meanwhile.
 - **Where Zeux only reads, it says so** (`read_only` in the manifest): the message box has no buttons
   and says why, a message can't be forwarded there, and a voice channel isn't offered to join.
+- **To find a message, or for a search of the whole chat, Zeux loads four older pages at a time at
+  most** (`few_pages`), as on Zeux's own Discord: nobody scrolls through sixty of them in a row.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.
 - **Left**: a sign-in with a real account, and how it does over days; running it on Linux (its
   package is built; Ubuntu 23.10 and newer also want `chrome-sandbox` given to root: when that's

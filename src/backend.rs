@@ -5924,7 +5924,7 @@ fn watch_behind() {
 /// How often older messages are asked for by Zeux itself. Discord: a few pages only (see
 /// `jump_on`).
 fn most_asks(app: &App) -> u32 {
-    if chat_protocol(app) == "discord" { 4 } else { 60 }
+    if caps(chat_protocol(app)).few_pages { 4 } else { 60 }
 }
 
 /// Where the open chat is scrolled to: the message at the top of the view, and how far up.
@@ -6846,7 +6846,7 @@ pub fn open_pins(app: &mut App, ui: &AppWindow, x: f32, y: f32) {
 pub fn search_all(app: &mut App, ui: &AppWindow, x: f32, y: f32, more: bool) {
     let s = st(ui);
     // Discord: a few pages only (see `jump_on`)
-    let pages = if chat_protocol(app) == "discord" { 4 } else { 10 };
+    let pages = if caps(chat_protocol(app)).few_pages { 4 } else { 10 };
     if more && with_net(|n| n.here.as_mut().map(|h| h.pages = pages)).flatten().is_some() {
         return look_here(app, ui);
     }
@@ -7320,10 +7320,15 @@ fn jump_on(app: &mut App, ui: &AppWindow) {
     }
     // Discord: a few pages only, not a run of history requests the client never makes (it
     // asks once, around the message)
-    let discord = chat_protocol(app) == "discord";
-    if s.get_history_start() || tries >= if discord { 4 } else { 40 } {
+    let c = caps(chat_protocol(app));
+    if s.get_history_start() || tries >= if c.few_pages { 4 } else { 40 } {
         with_net(|n| n.jump = None);
-        toast(ui, if discord && !s.get_history_start() { "That message is further back: scroll up to it, or open it in Discord" } else { "Couldn't find that message in the chat's history" });
+        let why = match (c.few_pages && !s.get_history_start(), c.own_page) {
+            (true, true) => "That message is further back: scroll up to it, or right-click the chat to open it on its own site".into(),
+            (true, false) => format!("That message is further back: scroll up to it, or open it in {}", c.name),
+            (false, _) => "Couldn't find that message in the chat's history".into(),
+        };
+        toast(ui, &why);
         return;
     }
     with_net(|n| {

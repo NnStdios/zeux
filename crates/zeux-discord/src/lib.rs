@@ -53,6 +53,7 @@ impl Connector for DiscordConnector {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             name: "Discord".into(),
+            few_pages: true,
             reactions: true,
             replies: true,
             edits: true,

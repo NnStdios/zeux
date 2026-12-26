@@ -1570,6 +1570,10 @@ pub struct Capabilities {
     pub name: String,
     /// Its chats are only read: nothing can be sent there, and Zeux doesn't offer to.
     pub read_only: bool,
+    /// Zeux by itself (to find a message, for a search) asks for a few pages of older messages at
+    /// most: the platform's own client never asks for a long run of them, and one that does
+    /// stands out.
+    pub few_pages: bool,
     pub reactions: bool,
     pub replies: bool,
     /// Your own messages can be changed after they're sent.
