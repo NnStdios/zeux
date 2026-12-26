@@ -85,6 +85,7 @@ impl Connector for DiscordWeb {
             voice: true,
             own_sound: true,
             dm_calls: true,
+            shares_screen: true,
             own_page: true,
             reads_first: true,
             few_pages: true,
@@ -1314,6 +1315,7 @@ impl Account {
             AccountCommand::Voice { on } => self.call_on(page, on),
             AccountCommand::SelfState { mute, deaf } => self.hush(mute, deaf),
             AccountCommand::Decline { room } => self.decline(room),
+            AccountCommand::Share { what } => self.share(what),
             _ => {}
         }
     }
@@ -1641,7 +1643,7 @@ impl Account {
             }
             What::Read | What::ReadServer { .. } | What::Typing => return,
             // (what becomes of the call is said: `drop_call`)
-            What::Join { .. } | What::Hush { .. } | What::Leave => return,
+            What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare => return,
         };
         match what {
             Some(what) => self.ctx.notice(format!("Couldn't {what} on Discord: {why}.")),

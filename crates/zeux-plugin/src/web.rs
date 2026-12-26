@@ -231,6 +231,15 @@ impl Hand {
         }
     }
 
+    /// The user picked something of their screen to share in the page's call: the page may begin to
+    /// capture it once, now.
+    pub fn share(self) {
+        let b = browser();
+        if b.pages.contains_key(&self.page) {
+            b.ask(&Ask::Share { page: self.page });
+        }
+    }
+
     /// As [`Page::body`].
     pub async fn body(self, request: &str) -> Result<Vec<u8>, String> {
         let (page, request) = (self.page, request.to_string());

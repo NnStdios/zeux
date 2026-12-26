@@ -35,6 +35,8 @@ const PICKER: Duration = Duration::from_secs(6);
 const MICROPHONE: Duration = Duration::from_secs(6);
 /// And a call, until the page says it's in one.
 const CALL: Duration = Duration::from_secs(12);
+/// And sharing the screen, until the page shows that it does, or doesn't any longer.
+const SHARE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -60,6 +62,9 @@ pub enum What {
     Hush { mute: bool, deaf: bool },
     /// Out of the call.
     Leave,
+    /// Shares this in the page's call: a screen, a window, or "" for all there is.
+    Share { source: String },
+    Unshare,
     /// The call that rings isn't taken.
     Decline,
 }
@@ -91,12 +96,14 @@ impl What {
             What::Join { .. } => "joining a call",
             What::Hush { .. } => "turning the microphone or the sound off or on",
             What::Leave => "leaving a call",
+            What::Share { .. } => "sharing the screen",
+            What::Unshare => "ending the sharing of the screen",
             What::Decline => "declining a call",
         }
     }
 
     pub fn of_a_call(&self) -> bool {
-        matches!(self, What::Join { .. } | What::Hush { .. } | What::Leave)
+        matches!(self, What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare)
     }
 }
 
@@ -213,6 +220,25 @@ fn names_of(emoji: &str) -> Vec<String> {
     v
 }
 
+/// The next time the page asks the browser for the screen it gets what the user picked (as in
+/// Discord's own app, where that is how it asks). Once: before anything else the page has its browser
+/// back as it was. It comes to null, or to why it didn't work.
+fn picks(source: &str) -> String {
+    let id = json!(source);
+    format!(
+        "new Promise(done => {{
+  const m = navigator.mediaDevices, over = why => {{ clearTimeout(late); delete m.getDisplayMedia; done(why) }}
+  const late = setTimeout(over, 9000, 'the page did not ask')
+  m.getDisplayMedia = async want => {{
+    delete m.getDisplayMedia
+    const n = (v, or) => typeof v === 'number' ? v : v?.ideal ?? v?.max ?? or, v = want?.video ?? {{}}
+    const video = {{ mandatory: {{ chromeMediaSource: 'desktop', chromeMediaSourceId: {id}, maxWidth: n(v.width, 1280), maxHeight: n(v.height, 720), maxFrameRate: n(v.frameRate, 30) }} }}
+    try {{ const s = await m.getUserMedia({{ audio: false, video }}); over(null); return s }} catch (e) {{ over(String(e?.name)); throw e }}
+  }}
+}})"
+    )
+}
+
 /// What every script here can use. `room`, `path` and `rings` are set before it: while a call rings,
 /// a dialog in front may be that call's, whose buttons are only for the user.
 const TOOLS: &str = r#"
@@ -232,7 +258,15 @@ const same = s => (s ?? '').replaceAll('\uFE0F', '')
 const area = [...document.querySelectorAll('section')].find(s => s.querySelectorAll('[role="switch"][aria-checked]').length > 1) ?? null
 const off = i => { const s = area?.querySelectorAll('[role="switch"][aria-checked]')[i]; return s ? s.getAttribute('aria-checked') === 'true' : null }
 const call = area?.querySelector('a[href^="/channels/"]') ?? null
+const picture = (() => { const p = [...(call ? area.querySelectorAll('button[aria-pressed]') : [])]
+  for (let i = 0; i + 1 < p.length; i++) { let e = p[i].parentElement; while (!e.contains(p[i + 1])) e = e.parentElement; if (!e.contains(call)) return p[i + 1] }
+  return null })()
+const streams = which => document.querySelector(`[role="menuitem"][id="manage-streams-${which}"]`)
 "#;
+// (`picture`: beside the call's name there's a row of buttons of its own, the camera's and then the
+// screen's, which show whether they're on; with something shared there already, by whomever, the
+// screen's opens a menu, `streams`)
+
 /// The user's own part of the page has two switches: the microphone is off, the sound is off.
 const NO_MICROPHONE: usize = 0;
 const NO_SOUND: usize = 1;
@@ -265,6 +299,8 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Join { mute, deaf } => desk.join(*mute, *deaf).await,
         What::Hush { mute, deaf } => desk.hush(*mute, *deaf).await,
         What::Leave => desk.leave(Duration::from_millis(800)).await,
+        What::Share { source } => desk.share(source).await,
+        What::Unshare => desk.unshare().await,
         What::Decline => desk.decline().await,
     };
     let r = match r {
@@ -887,6 +923,90 @@ impl Desk {
             None if which == NO_MICROPHONE && !off => Err("Discord's page has no microphone".into()),
             None => Err("Discord's page didn't take it".into()),
         }
+    }
+
+    /// The call's own button for it, as somebody at the keyboard would press it. The page then asks the
+    /// browser for the screen, which gives it once ([`Hand::share`]).
+    ///
+    /// The browser alone would give all there is, every screen at once. A page can't say which one the
+    /// user picked, so for this one time it's put to the browser for it ([`picks`]).
+    async fn share(&mut self, source: &str) -> Result<Value, Failed> {
+        self.clear().await?;
+        match self.until(Duration::from_secs(3), "return !picture ? null : picture.disabled || picture.ariaDisabled === 'true' ? 'no' : picture.ariaPressed === 'true' ? 'on' : 'yes'").await?.as_ref().and_then(Value::as_str) {
+            Some("yes") => {}
+            Some("on") => return Ok(Value::Null),
+            Some(_) => return Err("Discord doesn't let you share your screen in this channel".into()),
+            None => return Err("Discord's page doesn't show its button for it".into()),
+        }
+        self.hand.share();
+        let (hand, script) = (self.hand, picks(source));
+        let picked = async {
+            if source.is_empty() {
+                return std::future::pending().await;
+            }
+            hand.run(&script).await
+        };
+        let begun = async {
+            self.press_on("picture").await?;
+            loop {
+                match self.until(SHARE, "return picture?.ariaPressed === 'true' ? 'on' : streams('share-your-screen') ? 'menu' : dialog ? 'says' : null").await?.as_ref().and_then(Value::as_str) {
+                    Some("on") => return Ok(()),
+                    Some("menu") => {
+                        self.press_on("streams('share-your-screen')").await?;
+                        if self.until(Duration::from_secs(2), "return !streams('share-your-screen')").await?.is_none() {
+                            return Err(Failed::from("Discord's page didn't take it"));
+                        }
+                    }
+                    Some(_) => return Err(Failed::No(format!("Discord says: “{}”", self.dialog().await?.unwrap_or_default()))),
+                    None => return Err("Discord's page didn't begin".into()),
+                }
+            }
+        };
+        tokio::pin!(picked, begun);
+        let mut waits = true;
+        let r = loop {
+            // (what's picked is there before the button is pressed)
+            tokio::select! {
+                biased;
+                p = &mut picked, if waits => match p {
+                    Ok(Value::Null) => waits = false,
+                    Ok(why) => break Err(Failed::No(format!("it can't be captured ({})", why.as_str().unwrap_or_default()))),
+                    Err(e) => break Err(Failed::No(format!("Discord's page didn't take it ({e})"))),
+                },
+                r = &mut begun => break r,
+            }
+        };
+        if r.is_err() && !source.is_empty() {
+            let _ = self.hand.run("delete navigator.mediaDevices.getDisplayMedia; null").await;
+        }
+        r.map(|()| Value::Null)
+    }
+
+    async fn unshare(&mut self) -> Result<Value, Failed> {
+        if self.js("return picture?.ariaPressed === 'true'").await? != true {
+            return Ok(Value::Null);
+        }
+        self.clear().await?;
+        self.press_on("picture").await?;
+        match self.until(Duration::from_secs(3), "return picture?.ariaPressed !== 'true' ? 'off' : streams('stop-streaming') ? 'menu' : null").await?.as_ref().and_then(Value::as_str) {
+            Some("off") => return Ok(Value::Null),
+            Some(_) => self.press_on("streams('stop-streaming')").await?,
+            None => return Err("Discord's page didn't take it".into()),
+        }
+        match self.until(SHARE, "return picture?.ariaPressed !== 'true'").await? {
+            Some(_) => Ok(Value::Null),
+            None => Err("Discord's page still shares it".into()),
+        }
+    }
+
+    /// Enter on something of the page's (`which`, in a script).
+    async fn press_on(&self, which: &str) -> Result<(), Failed> {
+        let focus = format!("const e = {which}; if (!e) return null; e.focus(); return document.activeElement === e");
+        if self.until(Duration::from_secs(1), &focus).await?.is_none() {
+            return Err("a button of Discord's page doesn't take the keyboard".into());
+        }
+        sleep(Duration::from_millis(80)).await;
+        self.press("Enter").await
     }
 
     /// Out of the call, if the page is in one. (One that was just being joined is there within `wait`.)

@@ -959,6 +959,8 @@ pub struct VoiceStatus {
     pub error: String,
     /// The connection dropped: voice comes back with it, in the channel you were in.
     pub waiting: bool,
+    /// We share a screen or a window in the call (`AccountCommand::Share`).
+    pub sharing: bool,
 }
 
 /// How voice behaves; the same for every account.
@@ -1251,6 +1253,10 @@ pub enum AccountCommand {
     SelfState { mute: bool, deaf: bool },
     /// Voice: a call in a DM isn't taken (`Event::Ring`).
     Decline { room: String },
+    /// Voice: share what the user picked in the call, or stop (`Capabilities::shares_screen`). A
+    /// screen is "screen:<its number>:0", a window "window:<its handle>:0"; "" is everything there is
+    /// (on Linux whatever the system then asks for).
+    Share { what: Option<String> },
     /// Voice: the push-to-talk key went down or up. This and `VoiceConfig` stay in Zeux, which
     /// has the microphone (`voice`; but see `Capabilities::own_sound`): an account isn't sent them.
     Ptt(bool),
@@ -1629,6 +1635,10 @@ pub struct Capabilities {
     pub own_sound: bool,
     /// A DM can be called (`AccountCommand::Join` with its room), and rings (`Event::Ring`).
     pub dm_calls: bool,
+    /// A screen or a window can be shared in its calls (`AccountCommand::Share`).
+    pub shares_screen: bool,
+    /// And it can be one of the screens, or a window: else it's all there is on them.
+    pub picks_screen: bool,
     /// Its own site can be opened in a window, signed in as the account, for what Zeux doesn't do
     /// itself (`AccountCommand::OwnPage`).
     pub own_page: bool,

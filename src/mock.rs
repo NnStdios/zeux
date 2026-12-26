@@ -996,7 +996,7 @@ pub fn keybinds() -> Vec<Keybind> {
 }
 
 pub fn stream_sources() -> Vec<StreamSource> {
-    let src = |n: &str, k: &str, a: u32, b: u32| StreamSource { name: s(n), kind: s(k), c1: c(a), c2: c(b) };
+    let src = |n: &str, k: &str, a: u32, b: u32| StreamSource { name: s(n), kind: s(k), c1: c(a), c2: c(b), ..Default::default() };
     vec![
         src("Display 1 · 2560×1440 @ 165 Hz", "screen", 0x1d4ed8, 0x7c3aed),
         src("Display 2 · 1920×1080", "screen", 0x0e7490, 0x134e4a),

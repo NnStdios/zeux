@@ -45,6 +45,7 @@ mod rail;
 mod recent;
 mod rich;
 mod saved;
+mod screens;
 mod setfind;
 mod signin;
 mod splash;
@@ -3213,7 +3214,7 @@ fn wire_callbacks(win: &AppWindow) {
             let s = st(ui);
             s.set_show_stream_picker(false);
             if !DEMO {
-                return backend::share_there(ui, src == -2);
+                return if src < 0 { backend::share(ui, src == -2) } else { backend::share_this(ui, src as usize) };
             }
             if !s.get_in_voice() {
                 return;
@@ -3233,6 +3234,9 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_stop_stream(|| {
         with_app(|app, ui| {
             let s = st(ui);
+            if !DEMO {
+                return backend::unshare();
+            }
             s.set_streaming(false);
             if s.get_stream_user() == s.get_me_name() {
                 s.set_viewing_stream(false);

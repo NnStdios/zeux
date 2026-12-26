@@ -863,7 +863,7 @@ impl Rt {
 
     /// Tells the UI when something it shows changed.
     fn report(&mut self, ctx: &Ctx, error: String) {
-        let s = VoiceStatus { on: self.call.is_some(), udp: self.udp_good(), ping_ms: self.ping_ms, error, waiting: false };
+        let s = VoiceStatus { on: self.call.is_some(), udp: self.udp_good(), ping_ms: self.ping_ms, error, ..Default::default() };
         if s != self.sent || !s.error.is_empty() {
             ctx.send(Event::Voice { account: ctx.id.clone(), status: s.clone() });
             self.sent = VoiceStatus { error: String::new(), ..s };
@@ -2254,6 +2254,7 @@ async fn session(
                     | AccountCommand::StreamUrl { .. }
                     | AccountCommand::OwnPage { .. }
                     | AccountCommand::Decline { .. }
+                    | AccountCommand::Share { .. }
                     | AccountCommand::Logout
                     // (these stay in Zeux)
                     | AccountCommand::Ptt(_)

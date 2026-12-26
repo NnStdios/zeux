@@ -21,7 +21,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use cef::*;
@@ -59,6 +59,8 @@ const LEFT: i64 = 3000;
 
 /// How long a page may take to answer what it's asked.
 const ANSWERS: Duration = Duration::from_secs(15);
+/// How long after the user picked what to share a page may begin to capture it.
+const SHARES: Duration = Duration::from_secs(15);
 
 pub struct Options {
     /// The page's profile (cookies, storage): a folder right under the engine's root, not deeper.
@@ -95,6 +97,8 @@ struct Live {
     calls: u64,
     /// It has the microphone.
     holds: bool,
+    /// Until then it may begin to capture the screen, once.
+    share: Option<Instant>,
 }
 
 thread_local! {
@@ -164,7 +168,7 @@ impl Page {
         on_ui(move || {
             let host = PAGES.with_borrow_mut(|p| {
                 let l = p.get_mut(&id)?;
-                (l.call, l.calls) = (on, l.calls + 1);
+                (l.call, l.calls, l.share) = (on, l.calls + 1, None);
                 l.browser.host()
             });
             if let Some(h) = host {
@@ -173,6 +177,19 @@ impl Page {
             if !on {
                 lets_go(id);
             }
+        });
+    }
+
+    /// The user picked something of their screen to share in this page's call: it may begin to
+    /// capture that once, now.
+    pub fn share(&self) {
+        let id = self.id;
+        on_ui(move || {
+            PAGES.with_borrow_mut(|p| {
+                if let Some(l) = p.get_mut(&id).filter(|l| l.call) {
+                    l.share = Some(Instant::now() + SHARES);
+                }
+            });
         });
     }
 
@@ -542,9 +559,13 @@ fn its_site(url: &str, hosts: &[String]) -> bool {
     url.starts_with("https://") && host_of(url).is_some_and(|h| hosts.iter().any(|a| h == a || h.strip_suffix(a.as_str()).is_some_and(|sub| sub.ends_with('.'))))
 }
 
-/// What a page may have in a call: the microphone. (The camera and the screen are asked for by the
-/// browser itself, and only in the user's own window.)
+/// What a page may have in a call: the microphone. (The camera is asked for by the browser itself,
+/// and only in the user's own window.)
 const MICROPHONE: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32;
+
+/// Once the user picked what to share: the screen, and never what the computer plays.
+const SCREEN: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE as u32;
+const ITS_SOUND: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE as u32;
 
 /// What the browser's own question may be about there.
 const ASKS_FOR: u32 = {
@@ -613,7 +634,7 @@ wrap_life_span_handler! {
                 host.was_hidden(1);
             }
             let id = self.link.id;
-            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, call: false, calls: 0, holds: false }));
+            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, call: false, calls: 0, holds: false, share: None }));
             // (the first message: its answer opens the site)
             devtools(id, "Network.enable", json!({ "maxTotalBufferSize": KEPT, "maxResourceBufferSize": KEPT / 2, "maxPostDataSize": 0 }), None);
         }
@@ -730,8 +751,8 @@ wrap_permission_handler! {
     }
 
     impl PermissionHandler {
-        // nothing a page may ask for but the microphone, in a call; the rest is the user's to give, in
-        // their own window
+        // nothing a page may ask for but the microphone, in a call, and there once the screen, each time
+        // the user picked what to share; the rest is the user's to give, in their own window
         fn on_request_media_access_permission(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, origin: Option<&CefString>, wanted: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
             let Some(c) = callback else { return 1 };
             let call = PAGES.with_borrow(|p| p.get(&self.link.id).is_some_and(|l| l.call));
@@ -741,6 +762,8 @@ wrap_permission_handler! {
                 c.cont(MICROPHONE);
             } else if self.link.own {
                 return 0;
+            } else if wanted & !ITS_SOUND == SCREEN && PAGES.with_borrow_mut(|p| p.get_mut(&self.link.id).and_then(|l| l.share.take())).is_some_and(|t| Instant::now() < t) {
+                c.cont(SCREEN);
             } else {
                 c.cancel();
             }

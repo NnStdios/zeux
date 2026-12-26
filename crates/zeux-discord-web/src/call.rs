@@ -34,6 +34,8 @@ pub(super) struct Call {
     begun: bool,
     /// We're in it, and as Discord has us there: without a microphone, without sound.
     there: Option<(bool, bool)>,
+    /// We share our screen in it, as Discord has it.
+    shares: bool,
     /// Then it's given up.
     until: Option<Instant>,
     /// Then it's looked at, after so many looks.
@@ -49,6 +51,12 @@ impl Call {
 
 fn error(error: impl Into<String>) -> VoiceStatus {
     VoiceStatus { error: error.into(), ..Default::default() }
+}
+
+/// "screen:0:0", "window:1312:0"
+fn is_source(what: &str) -> bool {
+    let numbers = what.strip_prefix("screen:").or_else(|| what.strip_prefix("window:")).and_then(|n| n.split_once(':'));
+    numbers.is_some_and(|(id, n)| [id, n].iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
 }
 
 /// The voice states an event brings.
@@ -74,7 +82,7 @@ impl Account {
         }
         match self.check(|st| may::join(st, &room).and_then(|_| address(st, &room).ok_or_else(|| "That voice channel isn't there any more".into()))) {
             Ok(path) => {
-                self.call = Some(Call { room, path, begun: false, there: None, until: None, look: None, looks: 0 });
+                self.call = Some(Call { room, path, begun: false, there: None, shares: false, until: None, look: None, looks: 0 });
                 if on {
                     self.enter(page);
                 }
@@ -97,7 +105,8 @@ impl Account {
     /// Zeux is told how it stands with the call.
     fn say_call(&self) {
         let there = self.call.as_ref().is_some_and(|c| c.there.is_some());
-        self.voice(VoiceStatus { on: there, udp: there, waiting: !there, ..Default::default() });
+        let sharing = self.call.as_ref().is_some_and(|c| c.shares);
+        self.voice(VoiceStatus { on: there, udp: there, waiting: !there, sharing, ..Default::default() });
     }
 
     fn enter(&mut self, page: Option<&Page>) {
@@ -189,11 +198,11 @@ impl Account {
                     self.first(Job::new("", String::new(), What::Leave));
                 }
             }
-            (true, false) => self.in_call(page, room, (is("self_mute"), is("self_deaf"))),
+            (true, false) => self.in_call(page, room, (is("self_mute"), is("self_deaf")), is("self_stream")),
         }
     }
 
-    fn in_call(&mut self, page: &Page, room: String, as_is: (bool, bool)) {
+    fn in_call(&mut self, page: &Page, room: String, as_is: (bool, bool), shares: bool) {
         let path = self.st.as_ref().and_then(|st| address(st, &room)).unwrap_or_default();
         let Some(call) = self.call.as_mut() else { return };
         match call.there {
@@ -207,8 +216,10 @@ impl Account {
             Some(_) => {}
         }
         let new = call.there.replace(as_is).is_none();
-        if new {
+        if std::mem::replace(&mut call.shares, shares) != shares || new {
             self.say_call();
+        }
+        if new {
             self.watch_rings(Some(page));
         }
         // nobody hears who doesn't want to be heard
@@ -221,6 +232,21 @@ impl Account {
     /// As Discord should have us: without the sound there's no microphone either.
     fn wanted(&self) -> (bool, bool) {
         (self.hushed.0 || self.hushed.1, self.hushed.1)
+    }
+
+    /// The user picked what to share in the call, or shares nothing any longer.
+    pub(super) fn share(&mut self, what: Option<String>) {
+        if !self.call.as_ref().is_some_and(|c| c.there.is_some()) {
+            if what.is_some() {
+                self.ctx.notice("The screen can be shared once you're in the call.");
+            }
+            return;
+        }
+        if what.as_deref().is_some_and(|w| !w.is_empty() && !is_source(w)) {
+            return;
+        }
+        self.jobs.retain(|j| !matches!(j.what, What::Share { .. } | What::Unshare));
+        self.first(Job::new("", String::new(), what.map_or(What::Unshare, |source| What::Share { source })));
     }
 
     /// The page's connection to Discord began anew: it goes back into the call by itself.
@@ -283,6 +309,13 @@ impl Account {
             (What::Hush { mute, deaf }, Some(_)) if (mute || deaf) && self.call.is_some() => {
                 self.over(Some(page), "your microphone couldn't be turned off in Discord's page, so Zeux left the call".into());
             }
+            (What::Share { .. }, Some(why)) if self.call.is_some() => {
+                self.ctx.notice(format!("Your screen isn't shared: {why}."));
+                self.say_call();
+            }
+            (What::Unshare, Some(_)) if self.call.as_ref().is_some_and(|c| c.shares) => {
+                self.over(Some(page), "Discord's page didn't stop sharing your screen, so Zeux left the call".into());
+            }
             // (else it's looked at once more)
             (What::Hush { .. }, Some(why)) if self.call.as_ref().is_some_and(|c| c.look.is_none()) => self.ctx.notice(format!("Your microphone couldn't be turned on: {why}.")),
             _ => {}
@@ -328,5 +361,16 @@ impl Account {
         if self.ringing.as_ref() == Some(&room) && self.may(|_| Ok(())).is_some() {
             self.first(Job::new(room, "/channels/@me".into(), What::Decline));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_source;
+
+    #[test]
+    fn what_can_be_shared() {
+        assert!(["screen:0:0", "window:1312:0"].iter().all(|w| is_source(w)));
+        assert!(!["", "screen:", "screen:0", "web:1:0", "window:'+x:0", "screen:0:"].iter().any(|w| is_source(w)));
     }
 }

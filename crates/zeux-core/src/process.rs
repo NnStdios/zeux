@@ -373,7 +373,7 @@ fn waits(cmd: &AccountCommand) -> bool {
     use AccountCommand::*;
     !matches!(
         cmd,
-        Open { .. } | OpenAt { .. } | Close | Typing { .. } | LoadOlder { .. } | LoadNewer { .. } | Media { .. } | Avatar { .. } | Preview { .. } | Search { .. } | StopSearch | OwnPage { .. } | Decline { .. }
+        Open { .. } | OpenAt { .. } | Close | Typing { .. } | LoadOlder { .. } | LoadNewer { .. } | Media { .. } | Avatar { .. } | Preview { .. } | Search { .. } | StopSearch | OwnPage { .. } | Decline { .. } | Share { .. }
     )
 }
 

@@ -9,6 +9,7 @@ import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
 import { HomeDashboard, FriendsPage } from "home.slint";
 import { ServerHome } from "space.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
+import { SharePicker } from "share.slint";
 import { SettingsView } from "settings.slint";
 import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, RingCard, UploadPreview, PlayerView, PinsPanel, ThreadsPanel, ForwardDialog, KeysDialog } from "overlays.slint";
 import { AccountDialog, NewChatDialog, PromptDialog } from "account.slint";
@@ -670,7 +671,11 @@ export component AppWindow inherits Window {
         if AppState.show-stream-picker: Scrim {
             dismiss => { AppState.show-stream-picker = false; }
         }
-        if AppState.show-stream-picker: StreamPicker {
+        if AppState.show-stream-picker && AppState.demo: StreamPicker {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        if AppState.show-stream-picker && !AppState.demo: SharePicker {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
         }

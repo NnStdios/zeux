@@ -709,7 +709,9 @@ export struct ForwardTarget {
 export struct StreamSource {
     name: string,
     kind: string,         // screen | window
-    c1: color,
+    id: string,           // what's shared of it (src/screens.rs)
+    picture: image,       // it now
+    c1: color,            // (the demo's, for a picture)
     c2: color,
 }
 
@@ -995,6 +997,9 @@ export global AppState {
     in-out property <[SwitcherItem]> switcher-items;
     in-out property <int> switcher-index;
     in-out property <[StreamSource]> stream-sources;
+    // how many of them are screens (they come first), and that they're still looked for
+    in property <int> stream-screens;
+    in property <bool> stream-looking;
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
     // the sidebar's rows: what's left unsent in a room (its id, its name) or a DM (its index),

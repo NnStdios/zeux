@@ -68,6 +68,9 @@ pub enum Ask {
     /// The user is in a call in the page, or left it. Only that long may it have the microphone, and
     /// is it heard; one that keeps the microphone after it is closed.
     Call { page: u64, on: bool },
+    /// The user picked something of their screen to share in the page's call: the page may begin to
+    /// capture it once, now. Only the picture: what the computer plays has the others in it.
+    Share { page: u64 },
     /// What a request was answered with ([`Seen::Answer`]).
     Body { page: u64, ask: u64, request: String },
     /// Runs a line of script in the page, for what the user does in Zeux.

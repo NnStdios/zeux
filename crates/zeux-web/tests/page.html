@@ -52,6 +52,7 @@ function connect() {
     session = true
     if (m.stuck) stuck = true
     if (m.talking) talking(m.talking)
+    if ('others' in m) others = m.others
     if ('rings' in m) { rings = m.rings; ringing() }
     if (m.channel) news[m.channel] = m
     if (m.channel && m.channel === chat) { add(m, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
@@ -212,7 +213,7 @@ picks.onchange = () => {
 
 const VOICE = { 130: 'Lounge', 131: 'Den' }
 const channels = document.getElementById('channels'), rtc = document.getElementById('rtc'), switches = document.querySelectorAll('section [role=switch]')
-let tell, stuck = false, rings = null, call = null, stream = null, mute = false, deaf = false
+let tell, stuck = false, rings = null, call = null, stream = null, mute = false, deaf = false, screen = null, others = false
 
 for (const [id, name] of Object.entries(VOICE)) {
   const a = make('div', { role: 'button', tabindex: 0, 'data-list-item-id': `channels___${id}` }, name)
@@ -224,7 +225,7 @@ function shown() {
   // (without one that's on, the microphone is always shown off)
   switches[0].ariaChecked = String(!stream || mute || deaf)
   switches[1].ariaChecked = String(deaf)
-  if (call) tell({ guild_id: VOICE[call] ? '100' : null, channel_id: call, self_mute: !stream || mute || deaf, self_deaf: deaf })
+  if (call) tell({ guild_id: VOICE[call] ? '100' : null, channel_id: call, self_mute: !stream || mute || deaf, self_deaf: deaf, self_stream: !!screen })
 }
 
 async function microphone(want) {
@@ -266,7 +267,11 @@ async function enter(id) {
   const link = make('a', { href: `/channels/${VOICE[id] ? 100 : '@me'}/${id}` }, VOICE[id] ?? 'Ana'), noise = make('button', { type: 'button' }, 'Noise'), out = make('button', { type: 'button' }, 'Disconnect')
   noise.onclick = () => fetch('/made-up/wrong-button')
   out.onclick = () => { if (!stuck) leave() }
-  rtc.replaceChildren(make('div', {}, make('div', {}, make('div', {}, 'Voice connected'), link), make('div', {}, noise, out)))
+  noise.ariaPressed = 'true'
+  const camera = make('button', { type: 'button', 'aria-pressed': 'false' }, 'Camera'), share = make('button', { type: 'button', 'aria-pressed': 'false', id: 'share' }, 'Screen')
+  camera.onclick = () => fetch('/made-up/wrong-button')
+  share.onclick = e => { if (e.isTrusted) screen || others ? menu() : begin() }
+  rtc.replaceChildren(make('div', {}, make('div', {}, make('div', {}, 'Voice connected'), link), make('div', {}, noise, out)), make('div', {}, make('div', {}, camera), make('div', {}, share), make('button', { type: 'button' }, 'Activities')))
   if (!stream) await turnOn()
   shown()
 }
@@ -278,8 +283,42 @@ function ringing() {
   if (!shown) document.body.append(make('div', { id: 'rings', role: 'dialog', 'aria-modal': 'true' }, 'Ana is calling'))
 }
 
+// the screen: once something is shared, the button has a menu
+async function begin() {
+  const { audio, video } = { audio: { echoCancellation: false }, video: { width: 1280, height: 720, frameRate: 30 } }
+  const own = () => Object.hasOwn(navigator.mediaDevices, 'getDisplayMedia'), before = own()
+  try { screen = await navigator.mediaDevices.getDisplayMedia({ audio, video }) } catch (e) { return fetch(`/made-up/screen/${e.name}`) }
+  const [t] = screen.getVideoTracks()
+  t.onended = end
+  document.getElementById('share').ariaPressed = 'true'
+  shown()
+  // (what comes of it, also while the page is in the background)
+  const r = new MediaStreamTrackProcessor({ track: t }).readable.getReader()
+  const f = (await r.read()).value, size = `${f?.displayWidth}x${f?.displayHeight}`
+  f?.close()
+  r.cancel()
+  fetch(`/made-up/screen/${t.label.replaceAll(':', '_')}/${size}/${screen.getAudioTracks().length}/${before}/${own()}`)
+}
+
+function end() {
+  screen?.getTracks().forEach(t => t.stop())
+  screen = null
+  const b = document.getElementById('share')
+  if (b) b.ariaPressed = 'false'
+  shown()
+}
+
+function menu() {
+  const [id, act] = screen ? ['stop-streaming', end] : ['share-your-screen', begin]
+  const item = make('div', { role: 'menuitem', id: `manage-streams-${id}`, tabindex: -1 }, id)
+  item.onkeydown = e => { if (e.isTrusted && e.key === 'Enter') { e.stopPropagation(); front.replaceChildren(); act() } }
+  front.replaceChildren(make('div', { role: 'menu', id: 'manage-streams' }, item))
+}
+
 async function leave() {
   stream?.getTracks().forEach(t => t.stop())
+  screen?.getTracks().forEach(t => t.stop())
+  screen = null
   call = stream = null
   rtc.replaceChildren()
   talking([])
@@ -287,6 +326,7 @@ async function leave() {
   tell({ guild_id: null, channel_id: null, self_mute: true, self_deaf: deaf })
   // out of a call it can't have it, nor the camera ever
   setTimeout(() => microphone({ audio: true }), 1000)
+  // (nor the screen; without a click it isn't even asked for)
 }
 
 document.addEventListener('mousedown', () => document.documentElement.classList.remove('keyboard-mode'))

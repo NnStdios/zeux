@@ -7706,7 +7706,10 @@ fn voice_on(ui: &AppWindow, account: &str) {
 fn call_over(ui: &AppWindow, account: &str) {
     if with_net(|n| n.voice.take_if(|v| v == account).is_some()).unwrap_or(false) {
         core::voice::leave(account);
-        st(ui).set_in_voice(false);
+        let s = st(ui);
+        s.set_in_voice(false);
+        s.set_streaming(false);
+        s.set_show_stream_picker(false);
     }
 }
 
@@ -7740,6 +7743,7 @@ pub fn leave_voice(ui: &AppWindow) -> bool {
     let s = st(ui);
     s.set_in_voice(false);
     s.set_streaming(false);
+    s.set_show_stream_picker(false);
     true
 }
 
@@ -7862,6 +7866,7 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
     }
     s.set_voice_waiting(status.waiting);
     s.set_ping(status.ping_ms as i32);
+    s.set_streaming(status.sharing);
 }
 
 /// The ring on your own picture.
@@ -8306,9 +8311,13 @@ pub fn own_page(ui: &AppWindow, account: &str, room: &str) {
     account_cmd(account, AccountCommand::OwnPage { room: room.to_string() });
 }
 
-/// Share and Video in your call: the site's own window at that call, which has both (joining it
-/// there takes the call along).
-pub fn share_there(ui: &AppWindow, video: bool) {
+/// Share and Video in your call. The screen: the user picks what to share here, where the platform
+/// can take that. Else the site's own window at that call, which has both (joining it there takes the
+/// call along).
+pub fn share(ui: &AppWindow, video: bool) {
+    if !video && let Some(c) = with_net(|n| n.voice.clone()).flatten().and_then(|a| a.split('/').next().map(caps)).filter(|c| c.shares_screen) {
+        return pick_screen(ui, c.picks_screen);
+    }
     let what = if video { "turn your camera on" } else { "share your screen" };
     let at = with_net(|n| n.voice.clone().zip(n.voice_room.clone())).flatten();
     match at.filter(|(account, _)| site_of(account).is_some()) {
@@ -8317,6 +8326,62 @@ pub fn share_there(ui: &AppWindow, video: bool) {
             toast(ui, &format!("Join the call in the window that opens, then {what} there"));
         }
         None => toast(ui, if video { "Video calls aren't built yet" } else { "Sharing the screen isn't built yet" }),
+    }
+}
+
+/// Zeux's own picker (ui/share.slint), with what's there to share as soon as it's looked at.
+fn pick_screen(ui: &AppWindow, picks: bool) {
+    if cfg!(not(windows)) {
+        // the system asks for it itself
+        return share_what(String::new());
+    }
+    let s = st(ui);
+    s.set_stream_sources(Default::default());
+    s.set_stream_screens(0);
+    s.set_stream_looking(true);
+    s.set_show_stream_picker(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let found = crate::screens::all(picks);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let s = st(&ui);
+            s.set_stream_looking(false);
+            if !s.get_show_stream_picker() {
+                return;
+            }
+            s.set_stream_screens(found.iter().filter(|f| !f.window).count() as i32);
+            let row = |f: crate::screens::Source| StreamSource {
+                name: f.name.into(),
+                kind: if f.window { "window" } else { "screen" }.into(),
+                id: f.id.into(),
+                picture: f.picture.as_ref().map(to_image).unwrap_or_default(),
+                ..Default::default()
+            };
+            s.set_stream_sources(model(found.into_iter().map(row).collect()));
+        });
+    });
+}
+
+/// One was picked.
+pub fn share_this(ui: &AppWindow, i: usize) {
+    let s = st(ui);
+    if let Some(x) = s.get_stream_sources().row_data(i) {
+        share_what(x.id.into());
+    }
+    // (their pictures aren't kept)
+    s.set_stream_sources(Default::default());
+}
+
+fn share_what(what: String) {
+    if let Some(account) = with_net(|n| n.voice.clone()).flatten() {
+        account_cmd(&account, AccountCommand::Share { what: Some(what) });
+    }
+}
+
+/// Nothing is shared any longer. (That it isn't, the platform says: `VoiceStatus::sharing`.)
+pub fn unshare() {
+    if let Some(account) = with_net(|n| n.voice.clone()).flatten() {
+        account_cmd(&account, AccountCommand::Share { what: None });
     }
 }
 

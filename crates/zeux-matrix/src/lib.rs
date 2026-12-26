@@ -1427,6 +1427,7 @@ impl Account {
             | AccountCommand::Voice { .. }
             | AccountCommand::SelfState { .. }
             | AccountCommand::Decline { .. }
+            | AccountCommand::Share { .. }
             | AccountCommand::Ptt(_)
             | AccountCommand::VoiceConfig(_) => {}
             AccountCommand::MarkRead { rooms } => {

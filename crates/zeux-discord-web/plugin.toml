@@ -26,6 +26,7 @@ mentions_only = true
 voice = true
 own_sound = true
 dm_calls = true
+shares_screen = true
 own_page = true
 reads_first = true
 few_pages = true

@@ -264,13 +264,13 @@ impl Peer {
     fn voice(&mut self) -> (String, bool, bool) {
         let d = self.told(4);
         let (room, mute, deaf) = (d["channel_id"].as_str().unwrap_or("").to_string(), d["self_mute"] == true, d["self_deaf"] == true);
-        self.we_are(&room, mute, deaf);
+        self.we_are(&room, mute, deaf, d["self_stream"] == true);
         (room, mute, deaf)
     }
 
-    fn we_are(&mut self, room: &str, mute: bool, deaf: bool) {
+    fn we_are(&mut self, room: &str, mute: bool, deaf: bool, shares: bool) {
         let (guild, room) = (Some("100").filter(|_| room != DM), Some(room).filter(|r| !r.is_empty()));
-        self.event("VOICE_STATE_UPDATE", json!({"guild_id": guild, "channel_id": room, "user_id": "200", "session_id": "made-up-session", "self_mute": mute, "self_deaf": deaf, "mute": false, "deaf": false}));
+        self.event("VOICE_STATE_UPDATE", json!({"guild_id": guild, "channel_id": room, "user_id": "200", "session_id": "made-up-session", "self_mute": mute, "self_deaf": deaf, "self_stream": shares, "mute": false, "deaf": false}));
     }
 
     /// Ana calls, or doesn't any longer: `t` is what Discord calls that.
@@ -387,6 +387,17 @@ fn asked(seen: &Receiver<Asked>, start: &str) -> Asked {
             Ok(a) if format!("{} ", a.what).starts_with(start) => return a,
             Ok(a) => before.push(a.what),
             Err(_) => panic!("no {start:?} in {before:#?}"),
+        }
+    }
+}
+
+/// What it's called, whatever comes after `start`.
+fn asked_like(seen: &Receiver<Asked>, start: &str) -> String {
+    loop {
+        match seen.recv_timeout(Duration::from_secs(20)) {
+            Ok(a) if a.what.starts_with(start) => return a.what,
+            Ok(_) => {}
+            Err(_) => panic!("no {start:?}"),
         }
     }
 }
@@ -539,8 +550,8 @@ fn calls(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Ask
     assert_eq!([p.voice().0, p.voice().0], ["", DEN]);
     call(z, on);
     // somebody moves us back, and somebody puts us out
-    p.we_are(LOUNGE, false, false);
-    p.we_are("", false, false);
+    p.we_are(LOUNGE, false, false, false);
+    p.we_are("", false, false, false);
     call(z, |s| s.error.contains("Discord ended it"));
     assert_eq!(p.voice(), out);
     // out of the call the page can't have the microphone (nor could it before the first)
@@ -610,7 +621,7 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
     let talks = |z: &mut Zeux, who: &[&str], mine: bool| {
         z.wait(|e| matches!(e, Event::Talking { users, me, .. } if users == who && me == mine).then_some(()));
     };
-    let speaks = |p: &Peer, who: Value| p.ws.send(Frame::text(json!({"talking": who}).to_string())).unwrap();
+    let speaks = |p: &mut Peer, who: Value| p.ws.send(Frame::text(json!({"talking": who}).to_string())).unwrap();
     speaks(p, json!([["201", true], ["200", true]]));
     talks(z, &[ANA], true);
     speaks(p, json!([["201", false], ["200", true]]));
@@ -621,6 +632,7 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
     speaks(p, json!([["201", false], [null, true]]));
     talks(z, &["203"], false);
     p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": null, "user_id": "203", "session_id": "theirs"}));
+    shares(z, p, seen, account);
     // from there to a voice channel
     send(z, AccountCommand::Join { channel: LOUNGE.into() });
     assert_eq!([p.voice().0, p.voice().0], ["", LOUNGE]);
@@ -657,6 +669,52 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
     // the rest is as before
     send(z, AccountCommand::Send { room: GENERAL.into(), text: "after the calls".into(), reply_to: None });
     assert_eq!(wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/messages"))["content"], "after the calls");
+}
+
+/// The screen in the call: all of it, one screen of it, and with somebody else's there. (Runs only
+/// where there is a screen.)
+fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
+    let share = |z: &Zeux, what: Option<&str>| z.0.send(Command::Account { account: account.into(), cmd: AccountCommand::Share { what: what.map(Into::into) } });
+    let shared = |z: &mut Zeux, so: bool| call(z, |s| s.on && s.sharing == so);
+    // what the page got: what it's called, its size, whether it has sound, whether its own function
+    // for it was another one when it asked, and still is after
+    let got = |seen: &Receiver<Asked>| {
+        let line = asked_like(seen, "GET /made-up/screen/");
+        eprintln!("the page shares {line}");
+        line
+    };
+    share(z, Some(""));
+    assert!(got(seen).ends_with("/0/false/false"));
+    p.voice();
+    shared(z, true);
+    share(z, None);
+    p.voice();
+    shared(z, false);
+
+    share(z, Some("screen:0:0"));
+    let line = got(seen);
+    assert!(line.ends_with("/0/true/false"), "{line}");
+    p.voice();
+    shared(z, true);
+    share(z, None);
+    p.voice();
+    shared(z, false);
+
+    // somebody else shares theirs: there's a menu first
+    p.ws.send(Frame::text(json!({"others": true}).to_string())).unwrap();
+    share(z, Some("screen:0:0"));
+    assert!(got(seen).ends_with("/0/true/false"));
+    p.voice();
+    shared(z, true);
+    share(z, None);
+    p.voice();
+    shared(z, false);
+    p.ws.send(Frame::text(json!({"others": false}).to_string())).unwrap();
+
+    // a window that isn't there
+    share(z, Some("window:1:0"));
+    assert!(asked_like(seen, "GET /made-up/screen/").ends_with("Error"));
+    z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("isn't shared")).then_some(()));
 }
 
 /// Writing, all of it: done by the page itself, which is asked with keys, and shown as it goes.
