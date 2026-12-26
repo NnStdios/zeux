@@ -26,6 +26,10 @@ use zeux_plugin::web::Hand;
 const ANSWERS: Duration = Duration::from_secs(20);
 /// The same with a file, which is uploaded first.
 const UPLOADS: Duration = Duration::from_secs(600);
+/// The page follows the cursor a moment after it came to a field.
+const FOLLOWS: Duration = Duration::from_millis(100);
+/// How often the page is looked at while something is waited for in it.
+const LOOKS: Duration = Duration::from_millis(15);
 /// The page's list of a channel's emoji may take a moment to be there.
 const PICKER: Duration = Duration::from_secs(6);
 /// So may a microphone, until it's on.
@@ -190,7 +194,9 @@ fn in_a_block(content: &str) -> bool {
 /// Whether the client may offer something for a line's last word (a name, a channel, an emoji), which
 /// Enter would then pick.
 fn offers(line: &str) -> bool {
-    line.rsplit(' ').next().is_some_and(|w| w.contains(['@', '#', ':', '/', '+']))
+    let word = line.rsplit(' ').next().unwrap_or(line);
+    let link = word.starts_with("https://") || word.starts_with("http://");
+    word.contains(['@', '#']) || !link && word.contains([':', '/', '+'])
 }
 
 /// What to look an emoji up by in the page's picker, the best first.
@@ -285,7 +291,7 @@ impl Desk {
             if Instant::now() >= end {
                 return Ok(None);
             }
-            sleep(Duration::from_millis(80)).await;
+            sleep(LOOKS).await;
         }
     }
 
@@ -368,7 +374,7 @@ impl Desk {
             if Instant::now() >= end {
                 return Err("Discord's page didn't open that chat".into());
             }
-            sleep(Duration::from_millis(80)).await;
+            sleep(LOOKS).await;
         }
         self.clear().await
     }
@@ -388,12 +394,12 @@ impl Desk {
 
     /// The cursor is in a text field (`field`: which, in a script), and what was in it is gone.
     async fn enter(&self, field: &str) -> Result<(), Failed> {
-        let focus = format!("const e = {field}; if (!e) return null; e.focus(); return document.activeElement === e");
-        if self.until(Duration::from_secs(5), &focus).await?.is_none() {
-            return Err("there's no message box in Discord's page now".into());
+        let focus = format!("const e = {field}; if (!e) return null; const here = e === box && document.activeElement === e; e.focus(); return document.activeElement !== e ? null : here ? 'here' : 'now'");
+        match self.until(Duration::from_secs(5), &focus).await? {
+            None => return Err("there's no message box in Discord's page now".into()),
+            Some(v) if v == "here" => {}
+            Some(_) => sleep(FOLLOWS).await,
         }
-        // (the page follows the cursor a moment later)
-        sleep(Duration::from_millis(100)).await;
         if self.js(&format!("return filled({field})")).await? == true {
             self.press("Ctrl+a").await?;
             self.press("Backspace").await?;
@@ -485,21 +491,36 @@ impl Desk {
         if in_a_block(content) {
             return Err("close its code block with ``` first".into());
         }
-        self.arrive().await?;
-        self.fresh().await?;
-        if let Some(r) = reply {
-            self.reply(r).await?;
+        if reply.is_some() || !self.at_hand().await? {
+            self.arrive().await?;
+            self.fresh().await?;
+            if let Some(r) = reply {
+                self.reply(r).await?;
+            }
+            self.enter("box").await?;
         }
-        self.enter("box").await?;
         self.write("box", &typed(content)).await?;
         self.sent(ANSWERS).await
     }
 
+    /// The chat is there already, with nothing begun in its box, and the cursor is in it: as it is
+    /// whenever the user writes in the chat they look at.
+    async fn at_hand(&self) -> Result<bool, Failed> {
+        self.hand.front(true);
+        let box_is = r#"if (location.pathname !== path || dialog || !box || replying || files || filled(box) || !document.querySelector(`li[id^="chat-messages-${room}-"]`)) return null;
+            if (document.activeElement === box) return 'here'; box.focus(); return document.activeElement === box ? 'now' : null"#;
+        match self.js(box_is).await?.as_str() {
+            Some("here") => Ok(true),
+            Some(_) => {
+                sleep(FOLLOWS).await;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     /// Enter in the message box, and what becomes of it.
     async fn sent(&mut self, wait: Duration) -> Result<Value, Failed> {
-        if self.js("return !!box && document.activeElement === box").await? != true {
-            return Err("Discord's page didn't take the text".into());
-        }
         self.press("Enter").await?;
         let to = format!("/channels/{}/messages", self.room);
         // (with a "?": it asks for messages)
@@ -521,7 +542,9 @@ impl Desk {
         if let Some(said) = self.dialog().await? {
             return Err(Failed::No(format!("Discord says: “{said}”")));
         }
-        self.js("box?.focus()").await?;
+        if self.js("box?.focus(); return !!box && document.activeElement === box").await? != true {
+            return Err("Discord's page didn't take the file".into());
+        }
         // (once it's on its way, the page can be anywhere)
         let way = self.way.clone();
         let lend = async {
@@ -888,6 +911,7 @@ mod tests {
         assert!(!in_a_block("```rust\nlet a\n``` and `b`"));
         assert!(offers("hello @an") && offers("see <#12>") && offers(":sm") && offers("/x"));
         assert!(!offers("a: b") && !offers("") && !offers("me@home now"));
+        assert!(!offers("see https://example.org/a") && offers("https://example.org/@me"));
     }
 
     #[test]

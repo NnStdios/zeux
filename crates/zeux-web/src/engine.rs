@@ -45,10 +45,9 @@ const KEPT: u32 = 24 << 20;
 /// The largest file fetched (a picture for a chat, or one to save), in bytes.
 const LARGEST: usize = 200 << 20;
 
-/// How often a hidden page may draw itself, a second: hardly ever, and as any page does for as long
-/// as something is typed or pressed in it ([`BUSY`]), since what it opens then takes a few pictures.
-const DRAWS: (i32, i32) = (1, 30);
-const BUSY: i64 = 5000;
+/// How often a hidden page may draw itself, a second: hardly ever, and as any page does while it's in
+/// front ([`Page::front`]). Nobody sees it, but what a page opens takes a few pictures to be there.
+const DRAWS: (i32, i32) = (1, 60);
 
 /// How long a page may keep the microphone once the call is over, in milliseconds.
 const LETS_GO: i64 = 8000;
@@ -86,8 +85,6 @@ struct Live {
     _heard: Option<Registration>,
     waiting: HashMap<i32, Answered>,
     last: i32,
-    /// How often something was typed or pressed in it.
-    touched: u64,
     /// The user is in a call in it.
     call: bool,
     /// How often that changed.
@@ -148,6 +145,7 @@ impl Page {
                 return;
             }
             if let Some(h) = host {
+                h.set_windowless_frame_rate(if front { DRAWS.1 } else { DRAWS.0 });
                 h.was_hidden(i32::from(!front));
                 h.set_focus(i32::from(front));
             }
@@ -234,7 +232,6 @@ impl Reach {
 
     /// Types a text where the page's cursor is.
     pub fn type_text(self, text: &str) -> impl Future<Output = Result<(), String>> + Send + 'static {
-        on_ui(move || touched(self.page));
         let answer = self.ask("Input.insertText", json!({ "text": text }));
         async move { answer.await.map(drop) }
     }
@@ -242,7 +239,6 @@ impl Reach {
     /// Presses a key and lets go of it ("Enter", "r", "Shift+Enter").
     pub fn press(self, keys: &str) -> impl Future<Output = Result<(), String>> + Send + 'static {
         let pressed = Key::named(keys).map(|k| {
-            on_ui(move || touched(self.page));
             // (both are on their way before the first is answered: nothing comes in between)
             (self.ask("Input.dispatchKeyEvent", k.event(true)), self.ask("Input.dispatchKeyEvent", k.event(false)))
         });
@@ -392,24 +388,6 @@ fn on_ui(job: impl FnOnce() + Send + 'static) {
 fn on_ui_in(ms: i64, job: impl FnOnce() + Send + 'static) {
     let mut t = UiJob::new(Arc::new(Mutex::new(Some(Box::new(job)))));
     post_delayed_task(ThreadId::UI, Some(&mut t), ms);
-}
-
-/// Something is typed or pressed in a page: it draws itself as it should for a while.
-fn touched(page: u32) {
-    let now = PAGES.with_borrow_mut(|p| {
-        p.get_mut(&page).map(|l| {
-            l.touched += 1;
-            (l.touched, l.browser.host())
-        })
-    });
-    let Some((now, Some(host))) = now else { return };
-    host.set_windowless_frame_rate(DRAWS.1);
-    on_ui_in(BUSY, move || {
-        let host = PAGES.with_borrow(|p| p.get(&page).filter(|l| l.touched == now).and_then(|l| l.browser.host()));
-        if let Some(h) = host {
-            h.set_windowless_frame_rate(DRAWS.0);
-        }
-    });
 }
 
 /// The page is in no call: one that has the microphone a while from now all the same is closed.
@@ -607,7 +585,7 @@ wrap_life_span_handler! {
                 host.was_hidden(1);
             }
             let id = self.link.id;
-            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, touched: 0, call: false, calls: 0, holds: false }));
+            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, call: false, calls: 0, holds: false }));
             // (the first message: its answer opens the site)
             devtools(id, "Network.enable", json!({ "maxTotalBufferSize": KEPT, "maxResourceBufferSize": KEPT / 2, "maxPostDataSize": 0 }), None);
         }
@@ -917,11 +895,13 @@ thread_local! {
 }
 
 /// The browser's switches, beside CEF's own: what a page that is never looked at doesn't need.
-pub const SWITCHES: [(&str, &str); 6] = [
+pub const SWITCHES: [(&str, &str); 7] = [
     ("disable-extensions", ""),
     ("disable-component-update", ""),
     ("disable-background-networking", ""),
     ("disable-spell-checking", ""),
+    // (out of sight is all it ever is: put behind everything else for that, a chat opens late)
+    ("disable-renderer-backgrounding", ""),
     // one process for a site's pages, however many accounts
     ("renderer-process-limit", "1"),
     // (the waking up: after five minutes out of sight a page's timers would run once a minute, and
@@ -1016,8 +996,6 @@ pub fn run(s: &Started, root: &Path, switches: Vec<(String, String)>, ready: imp
         windowless_rendering_enabled: 1,
         // nobody else's switches: a debugging port would let any program in
         command_line_args_disabled: 1,
-        // the memory of its scripts, rather than their speed
-        javascript_flags: CefString::from("--optimize-for-size"),
         disable_signal_handlers: 1,
         ..Default::default()
     };

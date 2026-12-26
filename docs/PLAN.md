@@ -411,6 +411,11 @@ it doesn't look like a browser; notifications always come; Linux too.
   test's own server, and what's given out is built without it. `to_look_at` in the same file gives
   a Zeux of your own that made-up Discord to look at, and a ten-minute test watches a page nobody
   looks at stay alive.
+- **Quick before small** (nn, Dec 26): the page draws at 60 pictures a second while a chat is in front of
+  you or something is done in it, and once a second otherwise; its scripts aren't told to save
+  memory, and Windows doesn't put it behind other programs. A message for the chat you look at
+  is typed at once, as the cursor is in its box already. On the made-up Discord a chat opens in 30 ms, and a
+  message is at Discord 10 ms after Enter (what the real one's network takes comes on top).
 - **A page nobody sees keeps its time**: Chromium lets a hidden page's timers run once a minute after
   five minutes, which made Discord's heartbeat 20 s late (61 s instead of 41). That is off here
   (`IntensiveWakeUpThrottling`), so the page is as punctual as one you look at.
