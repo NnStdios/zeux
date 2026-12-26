@@ -374,10 +374,21 @@ fn an_account_from_its_sign_in_to_its_end() {
     z.wait(|e| matches!(e, Event::AccountGone(_)).then_some(()));
     assert!(saved_accounts(&data, "discord-web").is_empty());
 
+    // one whose connection can't be read says so, and doesn't leave the window waiting
     z.login(&data);
     z.wait(window);
     asked(&seen, "GET /made-up/signed-in");
     site.signed_in.store(true, SeqCst);
+    let mut p = hello(&peers);
+    p.ws.send(Frame::binary(b"what's this".to_vec())).unwrap();
+    z.wait(|e| matches!(e, Event::LoginFailed { error, .. } if error.contains("Zeux can't read")).then_some(()));
+    z.wait(|e| matches!(e, Event::AccountGone(_)).then_some(()));
+    assert!(saved_accounts(&data, "discord-web").is_empty());
+    drop(p);
+
+    z.login(&data);
+    z.wait(window);
+    asked(&seen, "GET /made-up/signed-in");
     let in_the_window = welcome(&peers);
     // the window goes, and the page that's never seen takes its place with the same sign-in
     let mut p = welcome(&peers);

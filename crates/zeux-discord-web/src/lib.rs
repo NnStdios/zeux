@@ -170,15 +170,16 @@ async fn sign_in(ctx: &Ctx, rx: &mut Commands) -> Result<Option<SavedUser>, Stri
                     if !std::mem::replace(&mut opened, true) {
                         step("Sign in in the Discord window that just opened. It's Discord's own page: Zeux doesn't see your password.");
                     }
-                    let ready = gateway.hear(s).into_iter().find_map(|h| match h {
-                        Heard::Event(t, d) if t == "READY" => Some(d),
-                        _ => None,
-                    });
-                    if let Some(d) = ready {
-                        if let Some(action) = required_action("READY", &d) {
-                            return Err(format!("Discord wants something done on this account first ({action}). Do it in the official Discord app, then add it here again."));
+                    match gateway.hear(s) {
+                        Some(Heard::Event(t, d)) if t == "READY" => {
+                            if let Some(action) = required_action("READY", &d) {
+                                return Err(format!("Discord wants something done on this account first ({action}). Do it in the official Discord app, then add it here again."));
+                            }
+                            break saved(&State::from_ready(&d).me);
                         }
-                        break saved(&State::from_ready(&d).me);
+                        // (they are signed in, and the window would wait for nothing)
+                        Some(Heard::Unreadable(e)) => return Err(e),
+                        _ => {}
                     }
                 }
             },
@@ -301,7 +302,7 @@ impl Gateway {
                     Err(e) => {
                         // the rest of this connection can't be read either
                         self.now = None;
-                        return Some(Heard::Unreadable(e));
+                        return Some(Heard::Unreadable(format!("Discord's page was sent something Zeux can't read ({e})")));
                     }
                 };
                 if v.get("op").and_then(Value::as_u64) != Some(0) {
