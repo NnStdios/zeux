@@ -485,8 +485,10 @@ wrap_request_context_handler! {
                 for name in KEEPS_NOTHING {
                     let (name, Some(mut off)) = (CefString::from(name), value_create()) else { continue };
                     off.set_bool(0);
-                    if context.set_preference(Some(&name), Some(&mut off), None) == 0 {
-                        eprintln!("the browser didn't take the setting {name}");
+                    // (where it would say why: without it, it takes no setting at all)
+                    let mut why = CefString::from("no reason given");
+                    if context.set_preference(Some(&name), Some(&mut off), Some(&mut why)) == 0 {
+                        eprintln!("the browser didn't take the setting {name}: {why}");
                     }
                 }
             }
