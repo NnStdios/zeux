@@ -54,6 +54,19 @@ impl Connector for DiscordWeb {
     }
 }
 
+/// Where a chat is on Discord's site. None: nowhere the page should go. A voice channel is one of
+/// those: whatever the site does there, nobody asked to be in a call.
+fn path_of(st: &State, room: &str) -> Option<String> {
+    let path = match (st.chan(room), st.dm(room)) {
+        (Some((_, c)), _) if c.is_voice() => return None,
+        (Some((g, _)), _) => format!("/channels/{}/{room}", g.id),
+        (None, Some(_)) => format!("/channels/@me/{room}"),
+        _ => return None,
+    };
+    // (ids are digits; anything else doesn't go into a script)
+    path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'@').then_some(path)
+}
+
 /// How long after the page ended it's opened again: each time later if it keeps ending.
 fn opened_again_in(ended: &str, times: u32) -> Duration {
     // (nothing gets out of this computer: Discord doesn't see these tries, and the news should
@@ -642,16 +655,7 @@ impl Account {
 
     /// Takes the page to a chat, as a click in its list does.
     async fn go(&self, page: &Page, room: &str) {
-        let Some(st) = &self.st else { return };
-        let path = match (st.guild_of(room), st.dm(room)) {
-            (Some(g), _) => format!("/channels/{}/{room}", g.id),
-            (None, Some(_)) => format!("/channels/@me/{room}"),
-            _ => return,
-        };
-        // (ids are digits; anything else doesn't go into a script)
-        if !path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'@') {
-            return;
-        }
+        let Some(path) = self.st.as_ref().and_then(|st| path_of(st, room)) else { return };
         let script = format!("if (location.pathname !== '{path}') {{ history.pushState({{}}, '', '{path}'); dispatchEvent(new PopStateEvent('popstate', {{ state: {{}} }})) }}");
         if let Err(e) = page.run(&script).await {
             eprintln!("{}: the page couldn't go to a chat: {e}", self.ctx.id);
@@ -814,6 +818,17 @@ mod tests {
         // reading only: nothing Zeux would offer a button for
         let c = &m.capabilities;
         assert!(!c.reactions && !c.edits && !c.replies);
+    }
+
+    #[test]
+    fn the_page_goes_to_chats_and_never_to_a_call() {
+        let st = State::from_ready(&serde_json::from_str(include_str!("../../zeux-discord/tests/ready.json")).unwrap());
+        let g = &st.guilds[0];
+        let of = |name: &str| path_of(&st, &g.channels.iter().find(|c| c.name == name).unwrap().id);
+        assert!(of("general").is_some_and(|p| p.starts_with(&format!("/channels/{}/", g.id))));
+        assert_eq!(of("Lounge"), None);
+        assert!(path_of(&st, &st.dms[0].id).is_some_and(|p| p.starts_with("/channels/@me/")));
+        assert_eq!(path_of(&st, "1');alert('"), None);
     }
 
     #[test]
