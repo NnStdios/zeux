@@ -22,6 +22,10 @@
 //!
 //! The microphone opens only for an account you joined a call on: for any other, and after
 //! you left, [`Ctx::call`] fails. One call at a time.
+//!
+//! (A platform whose site makes the call itself, in the browser, says so with
+//! `Capabilities::own_sound` and needs none of this. There the browser has the microphone, for as
+//! long as the platform says you're in a call: `crate::web::Ask::Call`.)
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};

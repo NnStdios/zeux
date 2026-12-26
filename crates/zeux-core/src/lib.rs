@@ -1246,7 +1246,7 @@ pub enum AccountCommand {
     /// Voice: mute or deafen ourselves.
     SelfState { mute: bool, deaf: bool },
     /// Voice: the push-to-talk key went down or up. This and `VoiceConfig` stay in Zeux, which
-    /// has the microphone (`voice`): an account isn't sent them.
+    /// has the microphone (`voice`; but see `Capabilities::own_sound`): an account isn't sent them.
     Ptt(bool),
     VoiceConfig(VoiceConfig),
     /// Everything in these rooms (channels) has been seen.
@@ -1606,6 +1606,10 @@ pub struct Capabilities {
     pub start_chat: bool,
     /// Voice in Zeux's own calls (`AccountCommand::Voice`, `Ctx::call`).
     pub voice: bool,
+    /// Its calls have the microphone and the speakers themselves (a page in the browser does), not
+    /// Zeux through `Ctx::call`: there is no push-to-talk in them, none of Zeux's voice settings
+    /// apply, and one that ended by a crash isn't joined again by itself.
+    pub own_sound: bool,
     /// Every channel is a voice channel and a text chat at once (Mumble).
     pub voice_in_every_channel: bool,
     /// Channels are shown in the server's own order (else the latest active first).

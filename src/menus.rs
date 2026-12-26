@@ -901,7 +901,7 @@ fn voice_changed(app: &mut App, ui: &AppWindow, before: (bool, bool)) {
     } else {
         None
     };
-    if let Some(c) = cue.filter(|_| s.get_notify_sounds()) {
+    if let Some(c) = cue.filter(|_| s.get_notify_sounds() && !backend::call_has_own_sound()) {
         let out = s.get_output_device().to_string();
         zeux_voice::play_cue(c, (!out.is_empty()).then_some(out));
     }

@@ -5809,7 +5809,11 @@ fn restarted(app: &App, ui: &AppWindow, account: &str) {
     s.set_media_fetching("".into());
     s.set_new_chat_busy(false);
     // back into the call you were in
-    if let Some(room) = with_net(|n| n.voice_room.clone().filter(|_| n.voice.as_deref() == Some(account))).flatten() {
+    let room = with_net(|n| n.voice_room.clone().filter(|_| n.voice.as_deref() == Some(account))).flatten();
+    if room.is_some() && own_sound(account) {
+        call_over(ui, account);
+        toast(ui, "Your call ended: what it was in stopped. Join it again.");
+    } else if let Some(room) = room {
         account_cmd(account, AccountCommand::Join { channel: room });
         voice_on(ui, account);
     }
@@ -7370,6 +7374,11 @@ pub fn join(app: &mut App, ui: &AppWindow, real: usize) -> bool {
     if sd.channels.get(real).is_none() {
         return true;
     }
+    // (the microphone would be open all the time)
+    if c.own_sound && st(ui).get_ptt() {
+        toast(ui, &format!("{} calls have no push to talk: turn it off in Settings → Voice to join one", c.name));
+        return true;
+    }
     crate::back::other_call();
     join_at(app, ui, app.ws, app.server, real);
     if c.voice_in_every_channel {
@@ -7385,7 +7394,8 @@ pub fn call_place() -> Option<(String, String)> {
     with_net(|n| n.voice.as_ref().and_then(|_| Some((n.voice_server.clone()?, n.voice_room.clone()?)))).flatten()
 }
 
-/// Back into the call you were in, if its channel is there; what's on screen stays.
+/// Back into the call you were in, if its channel is there; what's on screen stays. `true`: you
+/// are, or it's one Zeux doesn't join by itself (`own_sound`).
 pub fn rejoin(app: &mut App, ui: &AppWindow, (server, room): &(String, String)) -> bool {
     if !is_real(app) {
         return false;
@@ -7395,6 +7405,9 @@ pub fn rejoin(app: &mut App, ui: &AppWindow, (server, room): &(String, String)) 
         Some((ws, sv, w.servers[sv].channels.iter().position(|c| c.id == *room)?))
     });
     let Some((ws, sv, real)) = at else { return false };
+    if caps(&app.profiles[0].workspaces[ws].servers[sv].server.protocol).own_sound {
+        return true;
+    }
     join_at(app, ui, ws, sv, real);
     refresh_channel_rows(app);
     true
@@ -7539,6 +7552,16 @@ pub fn set_muted(app: &App, rooms: &[(String, String, Option<usize>)], muted: bo
     }
 }
 
+/// The account's calls have the microphone themselves, not Zeux ([`core::Capabilities::own_sound`]).
+fn own_sound(account: &str) -> bool {
+    account.split('/').next().is_some_and(|p| caps(p).own_sound)
+}
+
+/// You're in a call which has the sound itself: it says by a sound of its own that you're muted.
+pub fn call_has_own_sound() -> bool {
+    with_net(|n| n.voice.clone()).flatten().is_some_and(|a| own_sound(&a))
+}
+
 pub fn self_state(ui: &AppWindow) {
     let s = st(ui);
     if let Some(acc) = with_net(|n| n.voice.clone()).flatten() {
@@ -7552,6 +7575,11 @@ pub fn voice_settings_changed(app: &mut App, ui: &AppWindow) {
     let ids: Vec<String> = with_net(|n| n.accounts.iter().filter(|a| caps(a.protocol).voice).map(|a| a.id.clone()).collect()).unwrap_or_default();
     for id in ids {
         account_cmd(&id, AccountCommand::VoiceConfig(cfg.clone()));
+    }
+    // (nobody is heard without the key, now that it's needed)
+    if cfg.ptt && call_has_own_sound() && !st(ui).get_mic_muted() {
+        crate::menus::toggle_mute(app, ui);
+        toast(ui, "This call has no push to talk: you're muted in it");
     }
     crate::features::store_prefs(app, ui);
 }
