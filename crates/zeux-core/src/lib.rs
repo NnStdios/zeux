@@ -1255,8 +1255,13 @@ pub enum AccountCommand {
     Decline { room: String },
     /// Voice: share what the user picked in the call, or stop (`Capabilities::shares_screen`). A
     /// screen is "screen:<its number>:0", a window "window:<its handle>:0"; "" is everything there is
-    /// (on Linux whatever the system then asks for).
-    Share { what: Option<String> },
+    /// (on Linux whatever the system then asks for). `sound` goes along with it
+    /// (`Capabilities::shares_sound`).
+    Share {
+        what: Option<String>,
+        #[serde(default)]
+        sound: web::Sound,
+    },
     /// Voice: the push-to-talk key went down or up. This and `VoiceConfig` stay in Zeux, which
     /// has the microphone (`voice`; but see `Capabilities::own_sound`): an account isn't sent them.
     Ptt(bool),
@@ -1658,6 +1663,8 @@ pub struct Capabilities {
     pub shares_screen: bool,
     /// And it can be one of the screens, or a window: else it's all there is on them.
     pub picks_screen: bool,
+    /// And what the computer plays goes along, all or one program's.
+    pub shares_sound: bool,
     /// Its own site can be opened in a window, signed in as the account, for what Zeux doesn't do
     /// itself (`AccountCommand::OwnPage`).
     pub own_page: bool,

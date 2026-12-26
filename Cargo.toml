@@ -77,6 +77,8 @@ libc = "0.2"
 # desktop notifications (4.11: on the zbus 5 the file dialogs already use)
 [target.'cfg(not(windows))'.dependencies]
 notify-rust = "=4.11.7"
+# (what `pactl` says plays: src/screens.rs)
+serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 # the same (what notify-rust uses on Windows, without what it leaves out: a round picture, a click)
@@ -86,7 +88,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_Storage_Xps",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
@@ -99,6 +103,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# (COM, for the programs that play something: src/screens.rs; Slint has it too)
+windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [features]
 # Skia renderer (Direct3D on Windows, OpenGL/Vulkan on Linux). Experimental here: see docs/PLAN.md.

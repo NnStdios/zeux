@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::time::Instant;
 use zeux_discord::write as may;
-use zeux_plugin::web::Page;
+use zeux_plugin::web::{Page, Sound};
 use zeux_plugin::{Event, VoiceStatus};
 
 use super::write::{Failed, Job, What};
@@ -216,8 +216,14 @@ impl Account {
             Some(_) => {}
         }
         let new = call.there.replace(as_is).is_none();
-        if std::mem::replace(&mut call.shares, shares) != shares || new {
+        let shared = std::mem::replace(&mut call.shares, shares);
+        if shared != shares || new {
             self.say_call();
+        }
+        if shared && !shares {
+            // (the page stops what it had of it; this ends it for sure)
+            let hand = page.hand();
+            tokio::spawn(async move { hand.sound(Sound::None).await });
         }
         if new {
             self.watch_rings(Some(page));
@@ -235,7 +241,7 @@ impl Account {
     }
 
     /// The user picked what to share in the call, or shares nothing any longer.
-    pub(super) fn share(&mut self, what: Option<String>) {
+    pub(super) fn share(&mut self, what: Option<String>, sound: Sound) {
         if !self.call.as_ref().is_some_and(|c| c.there.is_some()) {
             if what.is_some() {
                 self.ctx.notice("The screen can be shared once you're in the call.");
@@ -246,7 +252,7 @@ impl Account {
             return;
         }
         self.jobs.retain(|j| !matches!(j.what, What::Share { .. } | What::Unshare));
-        self.first(Job::new("", String::new(), what.map_or(What::Unshare, |source| What::Share { source })));
+        self.first(Job::new("", String::new(), what.map_or(What::Unshare, |source| What::Share { source, sound })));
     }
 
     /// The page's connection to Discord began anew: it goes back into the call by itself.
@@ -286,6 +292,10 @@ impl Account {
 
     /// The page did its part of a call, or didn't.
     pub(super) fn called(&mut self, page: &Page, job: Job, r: Result<Value, Failed>) {
+        if let (What::Share { .. }, Ok(Value::String(why))) = (&job.what, &r) {
+            eprintln!("{}: the screen is shared without the sound: {why}", self.ctx.id);
+            self.ctx.notice(format!("Your screen is shared without its sound: {why}."));
+        }
         let why = match r {
             Ok(_) => None,
             Err(Failed::No(why) | Failed::Stop(why)) => Some(why),

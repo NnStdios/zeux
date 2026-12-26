@@ -24,6 +24,7 @@ use tungstenite::protocol::CloseFrame;
 use tungstenite::{Message as Frame, WebSocket, accept};
 use zeux_core::parts::{self, Parts};
 use zeux_core::process::ProcessConnector;
+use zeux_core::web::Sound;
 use zeux_core::*;
 
 const TOKEN: &str = "made.up.t0ken";
@@ -674,7 +675,8 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
 /// The screen in the call: all of it, one screen of it, and with somebody else's there. (Runs only
 /// where there is a screen.)
 fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
-    let share = |z: &Zeux, what: Option<&str>| z.0.send(Command::Account { account: account.into(), cmd: AccountCommand::Share { what: what.map(Into::into) } });
+    let share_with = |z: &Zeux, what: Option<&str>, sound| z.0.send(Command::Account { account: account.into(), cmd: AccountCommand::Share { what: what.map(Into::into), sound } });
+    let share = |z: &Zeux, what| share_with(z, what, Sound::None);
     let shared = |z: &mut Zeux, so: bool| call(z, |s| s.on && s.sharing == so);
     // what the page got: what it's called, its size, whether it has sound, whether its own function
     // for it was another one when it asked, and still is after
@@ -710,6 +712,30 @@ fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     p.voice();
     shared(z, false);
     p.ws.send(Frame::text(json!({"others": false}).to_string())).unwrap();
+
+    // what the computer plays goes along (a tone, for the tests), and the others hear it as it is
+    for what in ["screen:0:0", ""] {
+        share_with(z, Some(what), Sound::Of(1));
+        let line = got(seen);
+        assert!(line.ends_with("/1/true/false"), "{line}");
+        p.voice();
+        shared(z, true);
+        let line = asked_like(seen, "GET /made-up/heard/");
+        eprintln!("the others hear {line}");
+        let n: Vec<f32> = line.rsplit('/').take(2).filter_map(|n| n.parse().ok()).collect();
+        assert!((0.15..0.35).contains(&n[0]) && (430.0..450.0).contains(&n[1]), "{line}");
+        share(z, None);
+        p.voice();
+        shared(z, false);
+    }
+    // it can't be had: then only the picture
+    share_with(z, Some("screen:0:0"), Sound::Of(2));
+    assert!(got(seen).ends_with("/0/true/false"));
+    p.voice();
+    z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("without its sound")).then_some(()));
+    share(z, None);
+    p.voice();
+    shared(z, false);
 
     // a window that isn't there
     share(z, Some("window:1:0"));

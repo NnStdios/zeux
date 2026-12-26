@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep, timeout_at};
 use zeux_discord::write::{Reaction, wants_the_user};
-use zeux_plugin::web::Hand;
+use zeux_plugin::web::{Hand, Sound};
 
 /// How long Discord may take to answer what the page sent.
 const ANSWERS: Duration = Duration::from_secs(20);
@@ -62,8 +62,9 @@ pub enum What {
     Hush { mute: bool, deaf: bool },
     /// Out of the call.
     Leave,
-    /// Shares this in the page's call: a screen, a window, or "" for all there is.
-    Share { source: String },
+    /// Shares this in the page's call: a screen, a window, or "" for all there is, and what is heard
+    /// with it.
+    Share { source: String, sound: Sound },
     Unshare,
     /// The call that rings isn't taken.
     Decline,
@@ -222,18 +223,24 @@ fn names_of(emoji: &str) -> Vec<String> {
 
 /// The next time the page asks the browser for the screen it gets what the user picked (as in
 /// Discord's own app, where that is how it asks). Once: before anything else the page has its browser
-/// back as it was. It comes to null, or to why it didn't work.
+/// back as it was. A function, which gets the track of the sound that goes along, or null; it comes to
+/// null, or to why it didn't work.
 fn picks(source: &str) -> String {
     let id = json!(source);
     format!(
-        "new Promise(done => {{
+        "sound => new Promise(done => {{
   const m = navigator.mediaDevices, over = why => {{ clearTimeout(late); delete m.getDisplayMedia; done(why) }}
   const late = setTimeout(over, 9000, 'the page did not ask')
   m.getDisplayMedia = async want => {{
     delete m.getDisplayMedia
     const n = (v, or) => typeof v === 'number' ? v : v?.ideal ?? v?.max ?? or, v = want?.video ?? {{}}
     const video = {{ mandatory: {{ chromeMediaSource: 'desktop', chromeMediaSourceId: {id}, maxWidth: n(v.width, 1280), maxHeight: n(v.height, 720), maxFrameRate: n(v.frameRate, 30) }} }}
-    try {{ const s = await m.getUserMedia({{ audio: false, video }}); over(null); return s }} catch (e) {{ over(String(e?.name)); throw e }}
+    try {{
+      const s = await ({id} ? m.getUserMedia({{ audio: false, video }}) : m.getDisplayMedia({{ ...want, audio: false }}))
+      if (sound) s.addTrack(sound)
+      over(null)
+      return s
+    }} catch (e) {{ over(String(e?.name)); throw e }}
   }}
 }})"
     )
@@ -299,7 +306,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Join { mute, deaf } => desk.join(*mute, *deaf).await,
         What::Hush { mute, deaf } => desk.hush(*mute, *deaf).await,
         What::Leave => desk.leave(Duration::from_millis(800)).await,
-        What::Share { source } => desk.share(source).await,
+        What::Share { source, sound } => desk.share(source, *sound).await,
         What::Unshare => desk.unshare().await,
         What::Decline => desk.decline().await,
     };
@@ -930,7 +937,7 @@ impl Desk {
     ///
     /// The browser alone would give all there is, every screen at once. A page can't say which one the
     /// user picked, so for this one time it's put to the browser for it ([`picks`]).
-    async fn share(&mut self, source: &str) -> Result<Value, Failed> {
+    async fn share(&mut self, source: &str, sound: Sound) -> Result<Value, Failed> {
         self.clear().await?;
         match self.until(Duration::from_secs(3), "return !picture ? null : picture.disabled || picture.ariaDisabled === 'true' ? 'no' : picture.ariaPressed === 'true' ? 'on' : 'yes'").await?.as_ref().and_then(Value::as_str) {
             Some("yes") => {}
@@ -938,13 +945,19 @@ impl Desk {
             Some(_) => return Err("Discord doesn't let you share your screen in this channel".into()),
             None => return Err("Discord's page doesn't show its button for it".into()),
         }
+        // (the picture goes without it too)
+        let silent = self.hand.sound(sound).await.err();
+        let heard = sound != Sound::None && silent.is_none();
         self.hand.share();
         let (hand, script) = (self.hand, picks(source));
         let picked = async {
+            if heard {
+                return hand.run_with_sound(&script).await;
+            }
             if source.is_empty() {
                 return std::future::pending().await;
             }
-            hand.run(&script).await
+            hand.run(&format!("({script})(null)")).await
         };
         let begun = async {
             self.press_on("picture").await?;
@@ -976,10 +989,15 @@ impl Desk {
                 r = &mut begun => break r,
             }
         };
-        if r.is_err() && !source.is_empty() {
-            let _ = self.hand.run("delete navigator.mediaDevices.getDisplayMedia; null").await;
+        if r.is_err() {
+            if heard {
+                let _ = self.hand.sound(Sound::None).await;
+            }
+            if heard || !source.is_empty() {
+                let _ = self.hand.run("delete navigator.mediaDevices.getDisplayMedia; null").await;
+            }
         }
-        r.map(|()| Value::Null)
+        r.map(|()| silent.map_or(Value::Null, Value::String))
     }
 
     async fn unshare(&mut self) -> Result<Value, Failed> {

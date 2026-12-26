@@ -298,6 +298,40 @@ async function begin() {
   f?.close()
   r.cancel()
   fetch(`/made-up/screen/${t.label.replaceAll(':', '_')}/${size}/${screen.getAudioTracks().length}/${before}/${own()}`)
+  if (screen?.getAudioTracks().length) heard(screen.getAudioTracks()[0])
+}
+
+// what the others in the call hear of it: how high, and how loud
+async function heard(track) {
+  const [a, b] = [new RTCPeerConnection(), new RTCPeerConnection()]
+  a.onicecandidate = e => b.addIceCandidate(e.candidate)
+  b.onicecandidate = e => a.addIceCandidate(e.candidate)
+  const there = new Promise(done => b.ontrack = e => done(e.track))
+  a.addTrack(track, new MediaStream([track]))
+  await a.setLocalDescription()
+  await b.setRemoteDescription(a.localDescription)
+  await b.setLocalDescription()
+  await a.setRemoteDescription(b.localDescription)
+  const t = await there, plays = new Audio()
+  plays.srcObject = new MediaStream([t])
+  plays.play()
+  const r = new MediaStreamTrackProcessor({ track: t }).readable.getReader()
+  let time = 0, up = 0, last = 0, loud = 0
+  while (time < 1) {
+    const d = (await r.read()).value, x = new Float32Array(d.numberOfFrames)
+    d.copyTo(x, { planeIndex: 0, format: 'f32-planar' })
+    const top = Math.max(...x)
+    // (from when it's there on)
+    if (time || top > 0.1) {
+      time += d.numberOfFrames / d.sampleRate
+      loud = Math.max(loud, top)
+      for (const v of x) { if (last <= 0 && v > 0) up++; last = v }
+    }
+    d.close()
+  }
+  a.close()
+  b.close()
+  fetch(`/made-up/heard/${Math.round(up / time)}/${loud.toFixed(2)}`)
 }
 
 function end() {

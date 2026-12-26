@@ -712,6 +712,7 @@ export struct StreamSource {
     kind: string,         // screen | window
     id: string,           // what's shared of it (src/screens.rs)
     picture: image,       // it now
+    sound: int,           // what is heard with it unless something else is picked (in stream-sounds)
     c1: color,            // (the demo's, for a picture)
     c2: color,
 }
@@ -1001,6 +1002,9 @@ export global AppState {
     // how many of them are screens (they come first), and that they're still looked for
     in property <int> stream-screens;
     in property <bool> stream-looking;
+    // what can be heard with it (none where the platform shares no sound), and which was picked
+    in property <[string]> stream-sounds;
+    in-out property <int> stream-sound;
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
     // the sidebar's rows: what's left unsent in a room (its id, its name) or a DM (its index),

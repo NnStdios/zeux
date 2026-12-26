@@ -1,5 +1,5 @@
-//! What there is to share in a call: the screens and the open windows, each with a small picture, for
-//! Zeux's own picker (ui/stream.slint). The platform's plugin gets only the one picked
+//! What there is to share in a call: the screens and the open windows, each with a small picture, and
+//! the programs that can be heard with them, for Zeux's own picker (ui/share.slint). The platform's plugin gets only the one picked
 //! (`AccountCommand::Share`). Nothing is kept: the pictures go with the picker.
 
 use zeux_core::media::Picture;
@@ -10,18 +10,267 @@ pub struct Source {
     pub name: String,
     pub window: bool,
     pub picture: Option<Picture>,
+    /// The program a window is of: its number in the system, or 0.
+    pub program: u32,
+}
+
+/// A program whose sound can go along (`zeux_core::web::Sound::Of`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub id: u32,
+    pub name: String,
 }
 
 /// What can be shared now: the screens first, then the windows, the one in front first. `picks`: the
-/// platform can share one of them (else only all the screens at once). Nothing where the system asks
-/// the user itself. Takes a moment (every window is asked to draw itself): not for the UI's thread.
+/// platform can share one of them (else only all the screens at once). Where the system asks the user
+/// itself, only that. Takes a moment (every window is asked to draw itself): not for the UI's thread.
 pub fn all(picks: bool) -> Vec<Source> {
     #[cfg(windows)]
     return windows::all(picks);
     #[cfg(not(windows))]
     {
         let _ = picks;
-        vec![]
+        vec![Source { id: String::new(), name: "Your system asks which screen or window".into(), window: false, picture: None, program: 0 }]
+    }
+}
+
+/// The programs that can be heard, the ones that play something now first. None: the sound can't be
+/// had here. (Not Zeux: the others in the call would hear themselves.) Not for the UI's thread.
+pub fn programs() -> Option<Vec<Program>> {
+    #[cfg(windows)]
+    return Some(programs::all());
+    #[cfg(not(windows))]
+    pulse::all()
+}
+
+/// Each once, and no two called the same.
+fn tidy(found: Vec<Program>) -> Vec<Program> {
+    let mut v: Vec<Program> = Vec::new();
+    for mut p in found {
+        if p.name.is_empty() || v.iter().any(|o| o.id == p.id) {
+            continue;
+        }
+        let (name, mut n) = (p.name.clone(), 1);
+        while v.iter().any(|o| o.name == p.name) {
+            n += 1;
+            p.name = format!("{name} ({n})");
+        }
+        v.push(p);
+    }
+    v
+}
+
+#[cfg(not(windows))]
+mod pulse {
+    use std::process::{Command, Stdio};
+
+    use serde_json::Value;
+
+    use super::{Program, tidy};
+
+    /// Those with a stream now. (As zeux-web's sound.rs records them: with PulseAudio's own tools,
+    /// which PipeWire has too.)
+    pub fn all() -> Option<Vec<Program>> {
+        Command::new("parec").arg("--version").stdin(Stdio::null()).output().ok()?;
+        let out = Command::new("pactl").args(["-f", "json", "list", "sink-inputs"]).stdin(Stdio::null()).output().ok().filter(|o| o.status.success())?;
+        streams(&out.stdout)
+    }
+
+    fn streams(json: &[u8]) -> Option<Vec<Program>> {
+        let v: Vec<Value> = serde_json::from_slice(json).ok()?;
+        let of = |s: &Value| {
+            let p = |k: &str| s.get("properties")?.get(k)?.as_str();
+            // (Zeux's own, and its browser's)
+            if p("application.process.binary").is_some_and(|b| b.starts_with("zeux")) {
+                return None;
+            }
+            Some(Program { id: p("application.process.id")?.parse().ok()?, name: p("application.name")?.trim().to_string() })
+        };
+        Some(tidy(v.iter().filter_map(of).collect()))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn what_plays() {
+            let json = br#"[{"index": 1, "properties": {"application.name": "Firefox", "application.process.id": "812", "application.process.binary": "firefox"}},
+                {"index": 2, "properties": {"application.name": "Firefox", "application.process.id": "812"}}, {"index": 3, "properties": {}},
+                {"index": 4, "properties": {"application.name": "Chromium", "application.process.id": "900", "application.process.binary": "zeux-web"}}]"#;
+            assert_eq!(streams(json), Some(vec![Program { id: 812, name: "Firefox".into() }]));
+        }
+    }
+}
+
+#[cfg(windows)]
+mod programs {
+    use std::collections::HashMap;
+
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::*;
+    use windows::core::Interface;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+
+    use super::{Program, tidy};
+
+    pub fn all() -> Vec<Program> {
+        let running = Running::now();
+        let (playing, quiet) = sessions();
+        // (a player may have no window at all, or a small one)
+        let mut windows: Vec<Program> = super::windows::programs().into_iter().filter_map(|id| running.program(id)).collect();
+        windows.sort_by_key(|p| p.name.to_lowercase());
+        let with_sound = playing.into_iter().chain(quiet).filter_map(|id| running.program(id));
+        tidy(with_sound.chain(windows).collect())
+    }
+
+    /// The program a window's or a sound's process is of.
+    pub fn of(id: u32) -> u32 {
+        Running::now().first(id)
+    }
+
+    /// What runs: each process with who started it, and what its file is called.
+    struct Running(HashMap<u32, (u32, String)>);
+
+    impl Running {
+        fn now() -> Running {
+            let mut v = HashMap::new();
+            unsafe {
+                let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                if all != INVALID_HANDLE_VALUE {
+                    let mut p: PROCESSENTRY32W = std::mem::zeroed();
+                    p.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+                    let mut more = Process32FirstW(all, &mut p) != 0;
+                    while more {
+                        v.insert(p.th32ProcessID, (p.th32ParentProcessID, text(&p.szExeFile).to_lowercase()));
+                        more = Process32NextW(all, &mut p) != 0;
+                    }
+                    CloseHandle(all);
+                }
+            }
+            Running(v)
+        }
+
+        /// The first process of the same program (a browser's sound is of one of its others).
+        fn first(&self, mut id: u32) -> u32 {
+            for _ in 0..16 {
+                let Some((by, file)) = self.0.get(&id) else { break };
+                match self.0.get(by) {
+                    Some((_, f)) if f == file && *by != id => id = *by,
+                    _ => break,
+                }
+            }
+            id
+        }
+
+        fn program(&self, id: u32) -> Option<Program> {
+            let id = self.first(id);
+            let (_, file) = self.0.get(&id)?;
+            // (0 is the system's own sounds)
+            if id == 0 || file.starts_with("zeux") {
+                return None;
+            }
+            let name = described(id).unwrap_or_else(|| file.trim_end_matches(".exe").to_string());
+            Some(Program { id, name })
+        }
+    }
+
+    /// The processes that can be heard: those that play something now, and those that don't.
+    fn sessions() -> (Vec<u32>, Vec<u32>) {
+        let (mut playing, mut quiet) = (vec![], vec![]);
+        let mut look = || -> windows::core::Result<()> {
+            unsafe {
+                let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let devices = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+                for i in 0..devices.GetCount()? {
+                    let sessions: IAudioSessionManager2 = devices.Item(i)?.Activate(CLSCTX_ALL, None)?;
+                    let sessions = sessions.GetSessionEnumerator()?;
+                    for i in 0..sessions.GetCount()? {
+                        let s: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
+                        let id = s.GetProcessId().unwrap_or(0);
+                        let state = s.GetState()?;
+                        if state == AudioSessionStateActive {
+                            playing.push(id);
+                        } else if state == AudioSessionStateInactive {
+                            quiet.push(id);
+                        }
+                    }
+                }
+                Ok(())
+            }
+        };
+        unsafe {
+            // (this thread may have it already, for something else)
+            let ours = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            if let Err(e) = look() {
+                eprintln!("what plays isn't known: {e}");
+            }
+            if ours {
+                CoUninitialize();
+            }
+        }
+        (playing, quiet)
+    }
+
+    /// What its maker calls it ("Google Chrome").
+    fn described(id: u32) -> Option<String> {
+        unsafe {
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+            if p.is_null() {
+                return None;
+            }
+            let (mut path, mut n) = ([0u16; 1024], 1023);
+            let got = QueryFullProcessImageNameW(p, 0, path.as_mut_ptr(), &mut n);
+            CloseHandle(p);
+            let size = if got != 0 { GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut()) } else { 0 };
+            if size == 0 {
+                return None;
+            }
+            let mut info = vec![0u8; size as usize];
+            if GetFileVersionInfoW(path.as_ptr(), 0, size, info.as_mut_ptr().cast()) == 0 {
+                return None;
+            }
+            let ask = |what: &str| {
+                let what: Vec<u16> = what.encode_utf16().chain([0]).collect();
+                let (mut at, mut n) = (std::ptr::null_mut(), 0u32);
+                (VerQueryValueW(info.as_ptr().cast(), what.as_ptr(), &mut at, &mut n) != 0 && n > 0 && !at.is_null()).then_some((at, n as usize))
+            };
+            // the language it's in, and then the name in it
+            let (at, n) = ask("\\VarFileInfo\\Translation")?;
+            if n < 4 {
+                return None;
+            }
+            let [lang, page] = std::ptr::read_unaligned(at.cast::<[u16; 2]>());
+            let (at, n) = ask(&format!("\\StringFileInfo\\{lang:04x}{page:04x}\\FileDescription"))?;
+            let name = text(std::slice::from_raw_parts(at.cast::<u16>(), n)).trim().to_string();
+            Some(name).filter(|n| !n.is_empty() && n.chars().count() <= 60)
+        }
+    }
+
+    fn text(s: &[u16]) -> String {
+        String::from_utf16_lossy(&s[..s.iter().position(|c| *c == 0).unwrap_or(s.len())])
+    }
+
+    /// By hand: `cargo test what_can_be_heard -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn what_can_be_heard() {
+        println!("{} programs", all().len());
+        assert!(sessions().0.len() < 1000);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_program_once() {
+        let p = |id, name: &str| Program { id, name: name.into() };
+        assert_eq!(tidy(vec![p(1, "Java"), p(1, "Java"), p(2, "Java"), p(3, ""), p(4, "Java"), p(5, "mpv")]), [p(1, "Java"), p(2, "Java (2)"), p(4, "Java (3)"), p(5, "mpv")]);
     }
 }
 
@@ -46,15 +295,16 @@ mod windows {
             let name = if screens.len() > 1 { "All your screens" } else { "Your screen" };
             let at = |i| unsafe { GetSystemMetrics(i) };
             let whole = (at(SM_XVIRTUALSCREEN), at(SM_YVIRTUALSCREEN), at(SM_CXVIRTUALSCREEN), at(SM_CYVIRTUALSCREEN));
-            return vec![Source { id: String::new(), name: name.into(), window: false, picture: of_screen(whole) }];
+            return vec![Source { id: String::new(), name: name.into(), window: false, picture: of_screen(whole), program: 0 }];
         }
         let screens = screens.into_iter().enumerate().map(|(i, (id, at))| Source {
             id: format!("screen:{id}:0"),
             name: format!("Screen {} · {} × {}", i + 1, at.2, at.3),
             window: false,
             picture: of_screen(at),
+            program: 0,
         });
-        let windows = windows().into_iter().map(|(w, name)| Source { id: format!("window:{}:0", w as usize), name, window: true, picture: of_window(w) });
+        let windows = windows().into_iter().map(|(w, name)| Source { id: format!("window:{}:0", w as usize), name, window: true, picture: of_window(w), program: super::programs::of(process(w)) });
         screens.chain(windows).collect()
     }
 
@@ -97,7 +347,16 @@ mod windows {
     /// capture), a window of its own.
     unsafe fn shareable(w: HWND) -> Option<String> {
         unsafe {
-            if IsWindowVisible(w) == 0 || IsIconic(w) != 0 {
+            if IsIconic(w) != 0 {
+                return None;
+            }
+            titled(w)
+        }
+    }
+
+    unsafe fn titled(w: HWND) -> Option<String> {
+        unsafe {
+            if IsWindowVisible(w) == 0 {
                 return None;
             }
             let style = GetWindowLongW(w, GWL_EXSTYLE) as u32;
@@ -117,6 +376,43 @@ mod windows {
             let n = GetWindowTextW(w, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
             let title = String::from_utf16_lossy(&title[..n]).trim().to_string();
             Some(title).filter(|t| !t.is_empty())
+        }
+    }
+
+    /// The processes with a window, also a minimized one.
+    pub fn programs() -> Vec<u32> {
+        unsafe extern "system" fn each(w: HWND, to: LPARAM) -> i32 {
+            let v = unsafe { &mut *(to as *mut Vec<u32>) };
+            if unsafe { titled(w) }.is_some() {
+                v.push(process(w));
+            }
+            (v.len() < MOST) as i32
+        }
+        let mut v: Vec<u32> = Vec::new();
+        unsafe { EnumWindows(Some(each), &mut v as *mut _ as LPARAM) };
+        v
+    }
+
+    /// Whose a window is. (A Store app's is the system's, with the app's own in it.)
+    fn process(w: HWND) -> u32 {
+        unsafe extern "system" fn each(w: HWND, to: LPARAM) -> i32 {
+            let (outer, inner) = unsafe { &mut *(to as *mut (u32, u32)) };
+            let mut id = 0;
+            unsafe { GetWindowThreadProcessId(w, &mut id) };
+            if id != *outer {
+                *inner = id;
+            }
+            (*inner == 0) as i32
+        }
+        unsafe {
+            let mut class = [0u16; 32];
+            let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+            let mut of = (0, 0);
+            GetWindowThreadProcessId(w, &mut of.0);
+            if String::from_utf16_lossy(&class[..n]) == "ApplicationFrameWindow" {
+                EnumChildWindows(w, Some(each), &mut of as *mut _ as LPARAM);
+            }
+            if of.1 != 0 { of.1 } else { of.0 }
         }
     }
 

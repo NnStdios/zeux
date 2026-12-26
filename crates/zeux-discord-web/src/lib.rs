@@ -86,6 +86,8 @@ impl Connector for DiscordWeb {
             own_sound: true,
             dm_calls: true,
             shares_screen: true,
+            picks_screen: true,
+            shares_sound: true,
             own_page: true,
             reads_first: true,
             few_pages: true,
@@ -1323,7 +1325,7 @@ impl Account {
             AccountCommand::Voice { on } => self.call_on(page, on),
             AccountCommand::SelfState { mute, deaf } => self.hush(mute, deaf),
             AccountCommand::Decline { room } => self.decline(room),
-            AccountCommand::Share { what } => self.share(what),
+            AccountCommand::Share { what, sound } => self.share(what, sound),
             _ => {}
         }
     }

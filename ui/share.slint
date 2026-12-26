@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, StreamSource } from "state.slint";
-import { Glass, IconButton, Button, Segmented, SoftScroll } from "components.slint";
+import { Glass, IconButton, Button, Segmented, SoftScroll, Dropdown } from "components.slint";
 
 component ShareTile inherits Rectangle {
     in property <StreamSource> source;
@@ -70,6 +70,14 @@ export component SharePicker inherits Glass {
     property <int> first: root.windows ? root.screens : 0;
     property <int> count: root.windows ? root.all - root.screens : root.screens;
     property <length> gap: 10px;
+    // what is heard with it goes with what's picked, until the user says which
+    property <int> said: -1;
+    property <int> sound: root.said >= 0 ? root.said : root.picked < root.all ? AppState.stream-sources[root.picked].sound : 0;
+    property <bool> heard: AppState.stream-sounds.length > 0;
+    function share(i: int) {
+        AppState.stream-sound = root.said >= 0 ? root.said : AppState.stream-sources[i].sound;
+        AppState.start-stream(i);
+    }
     property <length> tile-w: (list.width - (root.across - 1) * root.gap) / root.across;
     property <length> tile-h: root.across == 1 ? 310px : 150px;
     pl := VerticalLayout {
@@ -119,13 +127,28 @@ export component SharePicker inherits Glass {
                 source: s;
                 picked: i == root.picked;
                 clicked => { root.picked = i; }
-                taken => { AppState.start-stream(i); }
+                taken => { root.share(i); }
             }
         }
         HorizontalLayout {
             spacing: 10px;
+            if root.heard && !AppState.stream-looking: Text {
+                text: "Sound";
+                color: Theme.text-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+            }
+            if root.heard && !AppState.stream-looking: Dropdown {
+                width: 260px;
+                y: (parent.height - self.height) / 2;
+                options: AppState.stream-sounds;
+                value: AppState.stream-sounds[root.sound];
+                text: AppState.stream-sounds[root.sound];
+                index: root.sound;
+                picked-at(i) => { root.said = i; }
+            }
             Text {
-                text: AppState.stream-looking ? "Looking at what's open…" : "What your computer plays isn't shared, only the picture.";
+                text: AppState.stream-looking ? "Looking at what's open…" : root.heard ? "" : "What your computer plays isn't shared, only the picture.";
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
                 vertical-alignment: center;
@@ -145,7 +168,7 @@ export component SharePicker inherits Glass {
                 enabled: root.all > 0;
                 clicked => {
                     if (root.all > 0) {
-                        AppState.start-stream(root.picked);
+                        root.share(root.picked);
                     }
                 }
             }

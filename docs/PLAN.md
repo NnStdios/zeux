@@ -373,13 +373,22 @@ it doesn't look like a browser; notifications always come; Linux too.
   an account that had stopped (signed out, or Discord wanted something first) connects again, and
   one that wrote nothing any more writes again, with the next thing you send. Not yet tried on
   Discord itself.
-- **The screen is shared from Zeux** (nn, Dec 26: "built into the UI, and only passed on to Discord"):
-  Share in a call opens Zeux's own picker, and the page is told to share (`Ask::Share`), once, within
-  15 s of your click, only in a call and only the picture; the computer's sound isn't sent. The
-  picker has one tile, all your screens together, as that's what Chromium gives a page nobody sees.
-  One screen or one window is written and tested on the made-up Discord, but off (`picks_screen`):
-  it needs a one-time stand-in for the page's `getDisplayMedia`, which is a change to Discord's page,
-  and nn decides on that. Not yet tried on Discord itself.
+- **The screen is shared from Zeux** (nn, Dec 26: "built into the UI, and only passed on to Discord",
+  and "as on Discord: which screen, which app is heard, and the sound too"): Share in a call opens
+  Zeux's own picker (`src/screens.rs`, `ui/share.slint`) with the screens, the windows and what is
+  heard: a window comes with its program's sound, a screen with the whole computer's, or pick
+  another program or none. The page is told to share (`Ask::Share`), once, within 15 s of your click
+  and only in a call. Chromium gives a page nobody sees only all the screens together, so for that
+  one time the page's `getDisplayMedia` is a stand-in, which takes itself away before it does
+  anything (nn's yes, Dec 26).
+- **Its sound is caught by Zeux's browser part itself** (`crates/zeux-web/src/sound.rs`), not by
+  Chromium, which has only everything at once, with the others in the call in it: they'd hear
+  themselves. On Windows it's the process loopback (Windows 10 2004): one program with what it
+  started, or everything without Zeux. On Linux each stream is recorded with `parec` (PulseAudio's
+  tools; PipeWire has them too), and the system asks for the picture itself. It's a track made in the
+  page (`Ask::Sound`) that only the stand-in gives to Discord's page; it ends with the sharing or the
+  call. If it can't be had, the picture goes alone, and Zeux says so. Not yet tried on Discord itself,
+  nor on Linux.
 - **The camera is shared in Discord's own window** (nn, Dec 26). Video in a call opens
   it at the same call; joined there, Discord takes the call along, and Zeux's hidden page leaves it.
   Chromium itself asks which screen or window, and whether the site may have the camera, in its own
@@ -877,7 +886,7 @@ Seen in the running app with a made-up homeserver, not with real accounts.
 - **Voice messages at a variable bitrate** (nn, Dec 22: if it's widely supported): they are at a constant one now. Every Opus decoder has to play variable-rate packets (RFC 6716; the 20 ms packets and the OGG file stay as they are), so it should play in any Matrix client, Discord, Telegram and WhatsApp. It gives a smaller file for the same sound, silence above all. One switch in the encoder (`OPUS_SET_VBR`, only for messages: calls on Mumble stay constant). To check first: a message made that way, played in Element, on Discord and on a phone.
 - ~~**Backend: deafen without mute**~~: done (Ctrl+click or right-click on the headphones; a plain deafen afterwards restores the microphone as it was). On Mumble it is local, because the server mutes anyone who is deafened.
 - ~~Per-person voice volume and notes are only in memory~~: done in round 12, in `people.toml` next to the settings (src/people.rs), by name as before, and voice gets the volumes at start; seen in the demo (a volume kept over a restart). Not in `zeux-store` per account: a name on two platforms shares one entry. It was: Per-person voice volume and notes are only in memory; store them in `zeux-store` with the account.
-- **Backend: choosing the audio source for screenshare** as in Equibop: the whole system, one application (per process), or no audio; on Windows through WASAPI process loopback, on Linux through PipeWire nodes.
+- **Backend: choosing the audio source for screenshare** as in Equibop: the whole system, one application (per process), or no audio; on Windows through WASAPI process loopback, on Linux through PipeWire nodes. Done for calls in a hidden page (§9.2); not for Zeux's own streams, which don't exist yet.
 - ~~**Automatic microphone gain**~~: done in code (tests on made-up signals), not yet tried in a call. Settings → Voice → Automatic gain, off by default. `crates/zeux-voice/src/agc.rs`: after noise suppression and before the encoder, it brings speech to about −20 dBFS (24 dB up at most, 18 down), learns only while you speak, so pauses aren't raised, and rounds off peaks. The system microphone volume is never touched.
 - **Noise suppression, research**: a stronger setting is in (Dec 22, Settings → Voice → Stronger, off by default; `crates/zeux-voice/src/denoise.rs`): RNNoise twice, and the sound closes between words, 30 ms later. Measured with a computer's voice and made-up key presses: RNNoise alone takes 4 dB off the keys between words, this 19 dB, and leaves the voice as it was; keys pressed while you speak still come through. Not yet tried with a real keyboard and microphone. Next candidate (Dec 23, read about, not tried): DeepFilterNet3, a small neural network (MIT/Apache) made for sounds like keys while you speak; it runs in Rust (`tract`), about a fifth of one laptop core in its paper, and needs its model (about 8 MB) bundled. RNNoise's newer 0.2 has a reported step back on keyboards, so no gain there. The rest of the request: more options and combinations of them (Mumble had Speex + RNNoise together: no thumps and no noise). Look at newer models (DeepFilterNet, newer RNNoise, NVIDIA/Krisp-like open models), their CPU cost and latency, then offer a choice in Settings → Voice. **Dec 24:** DeepFilterNet3 is in as the third strength (Off / Standard / Stronger / Strongest; the model is in the build, run by `tract`, which must be 0.22 or newer: 0.21.10 ran the network but cleaned next to nothing). Measured on made-up noise only: keys from −45 to about −100 dB, the voice kept, 2–4 % of a core. Not yet judged by ear on a real microphone: Settings → Voice → Hear yourself plays the strengths back to compare.
 - **Voice on Linux**: the PulseAudio "simple" API, loaded at startup (it also works on PipeWire through pipewire-pulse). The device list comes from `pactl`; without it, only the default.
