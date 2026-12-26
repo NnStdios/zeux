@@ -140,9 +140,10 @@ fn opened_again_in(ended: &Ended, times: u32) -> Duration {
     Duration::from_secs((15u64 << times.min(6)).clamp(least, 900))
 }
 
-/// `window`: what its window is called, if the user is to see it.
+/// `window`: what its window is called, if the user is to see it. (All of Discord is in it but at the
+/// sign-in.)
 fn open(ctx: &Ctx, url: &str, window: Option<&str>) -> (Page, mpsc::UnboundedReceiver<Seen>) {
-    Page::open(Open { profile: Profile::of(ctx).name, url: url.into(), shown: window.is_some(), hosts: vec![HOST.into()], title: window.unwrap_or_default().into() })
+    Page::open(Open { profile: Profile::of(ctx).name, url: url.into(), shown: window.is_some(), own: window.is_some() && url != SIGN_IN, hosts: vec![HOST.into()], title: window.unwrap_or_default().into() })
 }
 
 async fn run(ctx: Ctx, start: Start, mut rx: Commands) {

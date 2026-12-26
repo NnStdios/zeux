@@ -123,8 +123,8 @@ async fn work(gate: Gate, root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedRece
 
 /// Opens a page, and says what it sees for as long as it's there.
 fn show(root: &std::path::Path, page: u64, open: Open, pages: &Pages, peer: &Peer) {
-    let Open { profile, url, shown, hosts, title } = open;
-    let (p, mut seen) = Page::open(Options { profile: root.join(profile), url, shown, hosts, title });
+    let Open { profile, url, shown, own, hosts, title } = open;
+    let (p, mut seen) = Page::open(Options { profile: root.join(profile), url, shown, own, hosts, title });
     locked(pages).insert(page, p);
     let (pages, peer) = (Arc::downgrade(pages), peer.clone());
     tokio::spawn(async move {

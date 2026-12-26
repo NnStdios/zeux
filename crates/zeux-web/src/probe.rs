@@ -2,6 +2,8 @@
 //! page with a throwaway profile and says what it got, to see whether a site works in the hidden
 //! browser and what it takes. Addresses are said without what's after `?`, which can hold secrets.
 //!
+//! - `--own`: in the kind of window that is the user's own, as in a call.
+//! - `--press`: after half the time, what this finds in the page is pressed (with the keyboard).
 //! - `--get`: fetches a file too, as a chat's pictures are.
 //! - `--keep`: the profile stays (in the system's temporary folder, under that name) for the next
 //!   probe with it, which says whether what the page saved is still there.
@@ -17,6 +19,8 @@ pub struct Probe {
     url: String,
     seconds: u64,
     show: bool,
+    own: bool,
+    press: Option<String>,
     keep: Option<String>,
     get: Option<String>,
     switches: Vec<(String, String)>,
@@ -24,11 +28,13 @@ pub struct Probe {
 
 pub fn asked(args: &[String]) -> Option<Probe> {
     let at = args.iter().position(|a| a == "--probe")?;
-    let mut p = Probe { url: args.get(at + 1)?.clone(), seconds: args.get(at + 2).and_then(|s| s.parse().ok()).unwrap_or(20), show: false, keep: None, get: None, switches: Vec::new() };
+    let mut p = Probe { url: args.get(at + 1)?.clone(), seconds: args.get(at + 2).and_then(|s| s.parse().ok()).unwrap_or(20), show: false, own: false, press: None, keep: None, get: None, switches: Vec::new() };
     let mut rest = args[at + 1..].iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
             "--show" => p.show = true,
+            "--own" => (p.show, p.own) = (true, true),
+            "--press" => p.press = rest.next().cloned(),
             // (a name, not a path: never a real account's profile)
             "--keep" => p.keep = rest.next().filter(|n| n.bytes().all(|b| b.is_ascii_alphanumeric())).cloned(),
             "--get" => p.get = rest.next().cloned(),
@@ -77,9 +83,17 @@ pub fn run(p: Probe, s: &Started) -> i32 {
 
 async fn watch(p: Probe, profile: PathBuf) {
     let hosts = host_of(&p.url).map(str::to_string).into_iter().collect();
-    let (page, mut seen) = Page::open(Options { profile, url: p.url.clone(), shown: p.show, hosts, title: "Zeux".into() });
+    let (page, mut seen) = Page::open(Options { profile, url: p.url.clone(), shown: p.show, own: p.own, hosts, title: "Zeux".into() });
     let t0 = tokio::time::Instant::now();
     let until = t0 + Duration::from_secs(p.seconds);
+    if let Some(what) = p.press.clone() {
+        let (reach, half) = (page.reach(), Duration::from_secs(p.seconds) / 2);
+        tokio::spawn(async move {
+            tokio::time::sleep(half).await;
+            let there = reach.run(&format!("(() => {{ const e = document.querySelector({}); e?.focus(); return !!e }})()", serde_json::json!(what))).await;
+            println!("pressed {what}: {there:?} {:?}", reach.press("Enter").await);
+        });
+    }
     let mut answers = std::collections::BTreeMap::<u16, usize>::new();
     while let Ok(Some(s)) = tokio::time::timeout_at(until, seen.recv()).await {
         let at = t0.elapsed().as_secs_f32();
@@ -90,7 +104,12 @@ async fn watch(p: Probe, profile: PathBuf) {
                     println!("{at:5.1} s  {status} {}", plain(&url));
                 }
             }
-            Seen::Address(u) => println!("{at:5.1} s  at {}", plain(&u)),
+            Seen::Address(u) => {
+                if p.own {
+                    page.call(true);
+                }
+                println!("{at:5.1} s  at {}", plain(&u));
+            }
             Seen::Title(t) => println!("{at:5.1} s  title {t:?}"),
             Seen::Socket { url, .. } => println!("{at:5.1} s  socket {}", plain(&url)),
             Seen::Frame { data, .. } => println!("{at:5.1} s  frame of {} bytes", data.len()),

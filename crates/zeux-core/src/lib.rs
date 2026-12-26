@@ -105,6 +105,8 @@ pub struct VoiceUserInfo {
     pub avatar: String,
     pub muted: bool,
     pub deafened: bool,
+    /// They share their screen or their camera (watched where `Capabilities::own_page` is).
+    pub live: bool,
     pub is_me: bool,
 }
 

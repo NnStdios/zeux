@@ -3211,7 +3211,7 @@ fn wire_callbacks(win: &AppWindow) {
             let s = st(ui);
             s.set_show_stream_picker(false);
             if !DEMO {
-                return backend::toast(ui, if src == -2 { "Video calls aren't built yet" } else { "Sharing the screen isn't built yet" });
+                return backend::share_there(ui, src == -2);
             }
             if !s.get_in_voice() {
                 return;
@@ -3238,7 +3238,7 @@ fn wire_callbacks(win: &AppWindow) {
             update_me_in_voice(app, ui);
         })
     });
-    s.on_watch_stream(|name| watch_stream(&ui(), &name));
+    s.on_watch_stream(|name| with_app(|app, ui| if backend::is_real(app) { backend::watch_there(app, ui, &name) } else { watch_stream(ui, &name) }));
     s.on_close_stream(|| with_app(|_, ui| st(ui).set_viewing_stream(false)));
 
     s.on_switcher_query(|q| with_app(|app, ui| switcher_query(app, ui, &q)));

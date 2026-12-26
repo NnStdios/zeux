@@ -24,7 +24,7 @@ impl Connector for OnePage {
     fn run(&self, ctx: Ctx, _: Start, mut rx: Commands) -> BoxFuture {
         Box::pin(async move {
             loop {
-                let open = Open { profile: Profile::of(&ctx).name, url: "https://example.org/".into(), shown: false, hosts: vec!["example.org".into()], title: String::new() };
+                let open = Open { profile: Profile::of(&ctx).name, url: "https://example.org/".into(), shown: false, own: false, hosts: vec!["example.org".into()], title: String::new() };
                 let (page, mut seen) = Page::open(open);
                 loop {
                     tokio::select! {

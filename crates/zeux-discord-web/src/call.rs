@@ -166,8 +166,11 @@ impl Account {
         let (room, ours) = (get("channel_id").to_string(), get("session_id") == self.session);
         let there = self.call.as_ref().is_some_and(|c| c.there.is_some());
         match (ours, room.is_empty()) {
-            // (another device of the user's; one person is in one call)
-            (false, false) if there => self.over(Some(page), "you joined a call on another device".into()),
+            // (another device of the user's, or their own window; one person is in one call)
+            (false, false) if there => {
+                let why = if self.window.is_some() { "you're in a call in Discord's own window now" } else { "you joined a call on another device" };
+                self.over(Some(page), why.into())
+            }
             (false, _) => {}
             (true, true) if there => self.over(Some(page), "Discord ended it for you".into()),
             (true, true) => {}

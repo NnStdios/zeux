@@ -555,6 +555,7 @@ impl World {
                     avatar: self.picture_of(u),
                     muted: u.mute || u.self_mute || u.suppress,
                     deafened: u.deaf || u.self_deaf,
+                    live: false,
                     is_me: Some(*s) == self.me,
                 })
                 .collect();

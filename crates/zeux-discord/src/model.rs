@@ -233,6 +233,8 @@ pub struct Voice {
     pub channel: String,
     pub muted: bool,
     pub deafened: bool,
+    /// Their screen or their camera can be watched.
+    pub live: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -420,6 +422,7 @@ fn voice_of(v: &Value) -> Option<Voice> {
         channel,
         muted: v.get("self_mute").and_then(Value::as_bool).unwrap_or(false) || v.get("mute").and_then(Value::as_bool).unwrap_or(false),
         deafened: v.get("self_deaf").and_then(Value::as_bool).unwrap_or(false) || v.get("deaf").and_then(Value::as_bool).unwrap_or(false),
+        live: ["self_stream", "self_video"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)),
     })
 }
 
@@ -959,7 +962,7 @@ impl State {
                 .voice
                 .iter()
                 .filter(|v| v.channel == c.id)
-                .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), avatar: String::new(), muted: v.muted, deafened: v.deafened, is_me: v.user == self.me.id })
+                .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), avatar: String::new(), muted: v.muted, deafened: v.deafened, live: v.live, is_me: v.user == self.me.id })
                 .collect(),
         }
     }

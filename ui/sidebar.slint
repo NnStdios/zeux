@@ -410,7 +410,7 @@ export component VoiceCard inherits Rectangle {
                         if (AppState.streaming) {
                             AppState.stop-stream();
                         } else if (!AppState.demo) {
-                            // says that it isn't built yet
+                            // (where the platform has it, or says that it isn't built yet)
                             AppState.start-stream(-1);
                         } else {
                             AppState.show-stream-picker = true;

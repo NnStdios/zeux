@@ -46,6 +46,10 @@ pub struct Open {
     pub url: String,
     /// A window, for signing in or for the user themself. Otherwise the page is never on screen.
     pub shown: bool,
+    /// (with `shown`) The user's own window, not one to sign in with: in a call there the site may
+    /// ask them for the camera and for a screen to share, which the browser itself does.
+    #[serde(default)]
+    pub own: bool,
     /// The sites the page itself may go to, with what's under them ("discord.com").
     pub hosts: Vec<String>,
     /// What its window is called; the site's address goes with it.

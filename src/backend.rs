@@ -3282,7 +3282,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                         talking: n.talking.get(&acc.id).is_some_and(|(t, me)| if u.is_me { *me } else { t.contains(&u.id) }),
                         muted: u.muted,
                         deafened: u.deafened,
-                        streaming: false,
+                        streaming: u.live,
                         is_me: u.is_me,
                     })
                     .collect(),
@@ -8254,6 +8254,32 @@ pub fn own_page(ui: &AppWindow, account: &str, room: &str) {
     let Some(site) = site_of(account) else { return };
     toast(ui, &format!("Opening {site} in a window…"));
     account_cmd(account, AccountCommand::OwnPage { room: room.to_string() });
+}
+
+/// Share and Video in your call: the site's own window at that call, which has both (joining it
+/// there takes the call along).
+pub fn share_there(ui: &AppWindow, video: bool) {
+    let what = if video { "turn your camera on" } else { "share your screen" };
+    let at = with_net(|n| n.voice.clone().zip(n.voice_room.clone())).flatten();
+    match at.filter(|(account, _)| site_of(account).is_some()) {
+        Some((account, room)) => {
+            account_cmd(&account, AccountCommand::OwnPage { room });
+            toast(ui, &format!("Join the call in the window that opens, then {what} there"));
+        }
+        None => toast(ui, if video { "Video calls aren't built yet" } else { "Sharing the screen isn't built yet" }),
+    }
+}
+
+/// What somebody in a call of the open server shows is watched in the site's own window.
+pub fn watch_there(app: &App, ui: &AppWindow, name: &str) {
+    let at = app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|sd| {
+        let c = sd.channels.iter().find(|c| c.users.iter().any(|u| u.streaming && u.name == name))?;
+        Some((sd.server.id.split(SEP).next()?.to_string(), c.id.clone()))
+    });
+    if let Some((account, room)) = at.filter(|(account, _)| site_of(account).is_some()) {
+        account_cmd(&account, AccountCommand::OwnPage { room });
+        toast(ui, &format!("Join the call in the window that opens to watch {name}"));
+    }
 }
 
 /// Settings → Accounts: a row's "⋯".

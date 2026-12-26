@@ -10,7 +10,7 @@
 //! # use zeux_plugin::{Ctx, web::*};
 //! # async fn one(ctx: Ctx) {
 //! let profile = Profile::of(&ctx);
-//! let open = Open { profile: profile.name.clone(), url: "https://example.org/chat".into(), shown: false, hosts: vec!["example.org".into()], title: String::new() };
+//! let open = Open { profile: profile.name.clone(), url: "https://example.org/chat".into(), shown: false, own: false, hosts: vec!["example.org".into()], title: String::new() };
 //! let (page, mut seen) = Page::open(open);
 //! while let Some(s) = seen.recv().await {
 //!     match s {
@@ -372,7 +372,7 @@ pub(crate) mod tests {
     }
 
     fn open() -> Open {
-        Open { profile: "x-a1".into(), url: "https://example.org/".into(), shown: false, hosts: vec!["example.org".into()], title: String::new() }
+        Open { profile: "x-a1".into(), url: "https://example.org/".into(), shown: false, own: false, hosts: vec!["example.org".into()], title: String::new() }
     }
 
     #[tokio::test(start_paused = true)]

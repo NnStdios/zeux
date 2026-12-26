@@ -350,7 +350,7 @@ it doesn't look like a browser; notifications always come; Linux too.
   what Discord says; the sound is the page's own (`own_sound`), so Discord's encryption between
   the people in a call (DAVE) is done by Discord's client itself. The page may have the microphone, and is
   heard, only from your click until you leave: outside a call a request for it is refused, the
-  camera and the screen always are, and a page that keeps the microphone for 8 s after a call is
+  camera and the screen always are in the hidden page, and a page that keeps the microphone for 8 s after a call is
   closed. Mute and deafen use the client's own shortcuts, and its switches are read to see that it
   took them; if you muted and it didn't, Zeux leaves the call and says so. Zeux never joins
   by itself, nor again after a page that closed. What Zeux does to sound elsewhere doesn't apply
@@ -367,10 +367,17 @@ it doesn't look like a browser; notifications always come; Linux too.
   Open discord.com, in the account's settings or a chat's menu, shows it in a window, signed in as
   the same account, at that chat. That's where a captcha is solved, a friend request sent,
   a setting changed, by your own hand; Zeux does nothing in that window. You may speak
-  there; the camera, the screen, downloads and links to other sites stay off. Once you close it,
+  there; downloads and links to other sites stay off. Once you close it,
   an account that had stopped (signed out, or Discord wanted something first) connects again, and
   one that wrote nothing any more writes again, with the next thing you send. Not yet tried on
   Discord itself.
+- **The screen and the camera are shared in that window** (nn, Dec 26). Share and Video in a call open
+  it at the same call; joined there, Discord takes the call along, and Zeux's hidden page leaves it.
+  Chromium itself asks which screen or window, and whether the site may have the camera, in its own
+  dialogs, which no page and not Zeux can answer for you. For that the window is of Chrome's own kind
+  (`Open::own`, CEF's Chrome style, without a toolbar): the only Chrome commands in it are those for
+  text and the page's size. Who shares has **LIVE** in the list; a click on it opens that window at
+  their channel, to watch there. In Zeux itself neither is shown yet.
 - **Not in Zeux yet, so there too**: search, new threads and forum posts,
   the text chat of a voice channel. (Search would be typed into the client's search bar. How that
   one looks has to be seen on a signed-in page first: words that land in the message box instead

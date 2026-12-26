@@ -11,7 +11,8 @@
 //! sign-in's token is in them ([`HEARD`]).
 //!
 //! A page has the microphone, and is heard, only while the user is in a call in it, which they joined
-//! in Zeux, or while it's theirs, in a window ([`Page::call`]). It never has the camera or the screen.
+//! in Zeux, or while it's theirs, in a window ([`Page::call`]). A hidden one never has the camera or
+//! the screen; in the user's own window the browser itself asks them for those ([`Options::own`]).
 //!
 //! CEF works on the program's main thread ([`run`]); everything here can be called from any other.
 
@@ -65,6 +66,9 @@ pub struct Options {
     pub url: String,
     /// A window, for signing in. Otherwise the page is never on screen.
     pub shown: bool,
+    /// A window that is Chrome's in all but its toolbar: the camera and the screen are there for
+    /// the user to give, in Chrome's own dialogs.
+    pub own: bool,
     /// The sites the page itself may go to, with what's under them ("discord.com").
     pub hosts: Vec<String>,
     /// What its window is called; the site's address goes with it.
@@ -105,6 +109,7 @@ struct Link {
     id: u32,
     url: String,
     shown: bool,
+    own: bool,
     hosts: Vec<String>,
     title: String,
     tx: mpsc::UnboundedSender<Seen>,
@@ -123,7 +128,7 @@ impl Page {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let id = LAST.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::unbounded_channel();
-        let link = Arc::new(Link { id, url: o.url, shown: o.shown, hosts: o.hosts, title: o.title, tx, begun: Mutex::default() });
+        let link = Arc::new(Link { id, url: o.url, shown: o.shown, own: o.shown && o.own, hosts: o.hosts, title: o.title, tx, begun: Mutex::default() });
         let profile = o.profile;
         on_ui(move || create(link, &profile));
         (Page { id }, rx)
@@ -510,7 +515,7 @@ fn create_in(link: &Arc<Link>, context: Option<&mut RequestContext>) -> bool {
     // compressed WebSocket is needed to read the ones after it
     let blank = CefString::from("about:blank");
     if link.shown {
-        let mut look = ViewLook::new();
+        let mut look = ViewLook::new(link.own);
         let view = browser_view_create(Some(&mut client), Some(&blank), Some(&BrowserSettings::default()), None, context, Some(&mut look));
         view.is_some() && window_create_top_level(Some(&mut SignInWindow::new(RefCell::new(view), link.clone()))).is_some()
     } else {
@@ -537,8 +542,25 @@ fn its_site(url: &str, hosts: &[String]) -> bool {
     url.starts_with("https://") && host_of(url).is_some_and(|h| hosts.iter().any(|a| h == a || h.strip_suffix(a.as_str()).is_some_and(|sub| sub.ends_with('.'))))
 }
 
-/// What a page may have in a call: the microphone. (Neither the camera nor the screen.)
+/// What a page may have in a call: the microphone. (The camera and the screen are asked for by the
+/// browser itself, and only in the user's own window.)
 const MICROPHONE: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32;
+
+/// What the browser's own question may be about there.
+const ASKS_FOR: u32 = {
+    use sys::cef_permission_request_types_t as p;
+    p::CEF_PERMISSION_TYPE_CAMERA_STREAM as u32 | p::CEF_PERMISSION_TYPE_MIC_STREAM as u32
+};
+
+/// Chrome's commands that its window without a toolbar still has: what's done with a text, and how
+/// big the page is. No other windows, tabs, tools, settings or saved files.
+const COMMANDS: [i32; 13] = {
+    use sys::*;
+    [
+        IDC_CUT, IDC_COPY, IDC_PASTE, IDC_ZOOM_PLUS, IDC_ZOOM_NORMAL, IDC_ZOOM_MINUS, IDC_CONTENT_CONTEXT_COPY, IDC_CONTENT_CONTEXT_CUT, IDC_CONTENT_CONTEXT_PASTE,
+        IDC_CONTENT_CONTEXT_UNDO, IDC_CONTENT_CONTEXT_REDO, IDC_CONTENT_CONTEXT_SELECTALL, IDC_CONTENT_CONTEXT_COPYLINKLOCATION,
+    ]
+};
 
 wrap_client! {
     struct PageClient {
@@ -563,6 +585,9 @@ wrap_client! {
         }
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
             Some(NoGoodbyes::new())
+        }
+        fn command_handler(&self) -> Option<CommandHandler> {
+            Some(FewCommands::new())
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(NoDownloads::new())
@@ -705,18 +730,26 @@ wrap_permission_handler! {
     }
 
     impl PermissionHandler {
-        // nothing a page may ask for but the microphone, in a call
+        // nothing a page may ask for but the microphone, in a call; the rest is the user's to give, in
+        // their own window
         fn on_request_media_access_permission(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, origin: Option<&CefString>, wanted: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
             let Some(c) = callback else { return 1 };
             let call = PAGES.with_borrow(|p| p.get(&self.link.id).is_some_and(|l| l.call));
-            if call && wanted == MICROPHONE && frame.is_some_and(|f| f.is_main() != 0) && its_site(&text(origin), &self.link.hosts) {
+            if !call || frame.is_none_or(|f| f.is_main() == 0) || !its_site(&text(origin), &self.link.hosts) {
+                c.cancel();
+            } else if wanted == MICROPHONE {
                 c.cont(MICROPHONE);
+            } else if self.link.own {
+                return 0;
             } else {
                 c.cancel();
             }
             1
         }
-        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _id: u64, _origin: Option<&CefString>, _wanted: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
+        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _id: u64, origin: Option<&CefString>, wanted: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
+            if self.link.own && wanted != 0 && wanted & !ASKS_FOR == 0 && its_site(&text(origin), &self.link.hosts) {
+                return 0;
+            }
             if let Some(c) = callback {
                 c.cont(PermissionRequestResult::DENY);
             }
@@ -750,6 +783,16 @@ wrap_download_handler! {
     }
 }
 
+wrap_command_handler! {
+    struct FewCommands;
+
+    impl CommandHandler {
+        fn on_chrome_command(&self, _browser: Option<&mut Browser>, command: i32, _disposition: WindowOpenDisposition) -> i32 {
+            i32::from(!COMMANDS.contains(&command))
+        }
+    }
+}
+
 // Where a hidden page would be painted. It thinks it has a window's size.
 wrap_render_handler! {
     struct Unseen;
@@ -763,14 +806,24 @@ wrap_render_handler! {
     }
 }
 
+/// Only Chrome's own kind of window can ask for the camera and the screen.
+fn style(own: bool) -> RuntimeStyle {
+    if own { RuntimeStyle::CHROME } else { RuntimeStyle::ALLOY }
+}
+
 wrap_browser_view_delegate! {
-    struct ViewLook {}
+    struct ViewLook {
+        own: bool,
+    }
 
     impl ViewDelegate {}
 
     impl BrowserViewDelegate {
         fn browser_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::ALLOY
+            style(self.own)
+        }
+        fn chrome_toolbar_type(&self, _view: Option<&mut BrowserView>) -> ChromeToolbarType {
+            ChromeToolbarType::NONE
         }
     }
 }
@@ -813,7 +866,7 @@ wrap_window_delegate! {
             host.map_or(1, |h| h.try_close_browser())
         }
         fn window_runtime_style(&self) -> RuntimeStyle {
-            RuntimeStyle::ALLOY
+            style(self.link.own)
         }
     }
 }
@@ -933,9 +986,13 @@ wrap_app! {
                 let name = CefString::from(name.as_str());
                 if value.is_empty() {
                     line.append_switch(Some(&name));
-                } else {
-                    line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
+                    continue;
                 }
+                // (CEF switches some features off itself, and a second list would take the first
+                // one's place: Chrome's own kind of window breaks with those on)
+                let there = CefString::from(&line.switch_value(Some(&name))).to_string();
+                let value = if there.is_empty() || !name.to_string().ends_with("-features") { value.clone() } else { format!("{there},{value}") };
+                line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
             }
         }
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
