@@ -28,6 +28,8 @@ pub enum Seen {
     Answer { id: String, url: String, status: u16 },
     /// The page itself couldn't be loaded.
     Failed { url: String, error: String },
+    /// It has the microphone now, or no more: only in a call can it ([`Ask::Call`]).
+    Microphone(bool),
     /// Its process ended (a crash, or no memory left).
     Crashed(String),
     /// There is no browser: it isn't installed, can't start, or stopped. Why.
@@ -59,6 +61,9 @@ pub enum Ask {
     /// Whether the page is in front of the user: what Zeux shows of it is. Otherwise it's a tab in
     /// the background, which draws nothing.
     Front { page: u64, front: bool },
+    /// The user is in a call in the page, or left it. Only that long may it have the microphone, and
+    /// is it heard; one that keeps the microphone after it is closed.
+    Call { page: u64, on: bool },
     /// What a request was answered with ([`Seen::Answer`]).
     Body { page: u64, ask: u64, request: String },
     /// Runs a line of script in the page, for what the user does in Zeux.
@@ -113,6 +118,7 @@ mod tests {
         for t in [
             Told::Seen { page: 1, seen: Seen::Frame { id: "1.2".into(), data: vec![0, 159, 146, 150] } },
             Told::Seen { page: 1, seen: Seen::Closed },
+            Told::Seen { page: 1, seen: Seen::Microphone(true) },
             Told::Answer { ask: 3, answer: Ok(Answer::Body(b"[]".to_vec())) },
             Told::Answer { ask: 4, answer: Ok(Answer::Value(json!({"a": [1, null]}))) },
             Told::Answer { ask: 5, answer: Ok(Answer::File(vec![7; 100])) },

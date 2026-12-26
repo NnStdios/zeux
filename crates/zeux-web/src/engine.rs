@@ -10,6 +10,9 @@
 //! What the page sends is never looked at: those events are dropped by their name, unread, as the
 //! sign-in's token is in them ([`HEARD`]).
 //!
+//! A page has the microphone, and is heard, only while the user is in a call in it, which they joined
+//! in Zeux ([`Page::call`]). It never has the camera or the screen.
+//!
 //! CEF works on the program's main thread ([`run`]); everything here can be called from any other.
 
 use std::cell::RefCell;
@@ -47,6 +50,9 @@ const LARGEST: usize = 200 << 20;
 const DRAWS: (i32, i32) = (1, 30);
 const BUSY: i64 = 5000;
 
+/// How long a page may keep the microphone once the call is over, in milliseconds.
+const LETS_GO: i64 = 8000;
+
 /// How long a page may take to answer what it's asked.
 const ANSWERS: Duration = Duration::from_secs(15);
 
@@ -78,6 +84,12 @@ struct Live {
     last: i32,
     /// How often something was typed or pressed in it.
     touched: u64,
+    /// The user is in a call in it.
+    call: bool,
+    /// How often that changed.
+    calls: u64,
+    /// It has the microphone.
+    holds: bool,
 }
 
 thread_local! {
@@ -123,6 +135,25 @@ impl Page {
             if let Some(h) = host {
                 h.was_hidden(i32::from(!front));
                 h.set_focus(i32::from(front));
+            }
+        });
+    }
+
+    /// The user is in a call in this page, or left it. Only that long may it have the microphone,
+    /// and is it heard; one that keeps the microphone after it is closed.
+    pub fn call(&self, on: bool) {
+        let id = self.id;
+        on_ui(move || {
+            let host = PAGES.with_borrow_mut(|p| {
+                let l = p.get_mut(&id)?;
+                (l.call, l.calls) = (on, l.calls + 1);
+                l.browser.host()
+            });
+            if let Some(h) = host {
+                h.set_audio_muted(i32::from(!on));
+            }
+            if !on {
+                lets_go(id);
             }
         });
     }
@@ -366,6 +397,18 @@ fn touched(page: u32) {
     });
 }
 
+/// The page is in no call: one that has the microphone a while from now all the same is closed.
+fn lets_go(page: u32) {
+    let Some(then) = PAGES.with_borrow(|p| p.get(&page).map(|l| l.calls)) else { return };
+    on_ui_in(LETS_GO, move || {
+        let kept = PAGES.with_borrow(|p| p.get(&page).filter(|l| l.holds && !l.call && l.calls == then).and_then(|l| l.browser.host()));
+        if let Some(h) = kept {
+            eprintln!("a page kept the microphone after its call: it's closed");
+            h.close_browser(1);
+        }
+    });
+}
+
 type Got = Arc<Mutex<(Vec<u8>, Option<oneshot::Sender<Result<Vec<u8>, String>>>)>>;
 
 fn fetch(page: u32, url: &str, tx: oneshot::Sender<Result<Vec<u8>, String>>) {
@@ -491,8 +534,15 @@ fn text(s: Option<&CefString>) -> String {
 }
 
 fn allowed(url: &str, hosts: &[String]) -> bool {
-    url == "about:blank" || (url.starts_with("https://") && host_of(url).is_some_and(|h| hosts.iter().any(|a| h == a || h.strip_suffix(a.as_str()).is_some_and(|sub| sub.ends_with('.')))))
+    url == "about:blank" || its_site(url, hosts)
 }
+
+fn its_site(url: &str, hosts: &[String]) -> bool {
+    url.starts_with("https://") && host_of(url).is_some_and(|h| hosts.iter().any(|a| h == a || h.strip_suffix(a.as_str()).is_some_and(|sub| sub.ends_with('.'))))
+}
+
+/// What a page may have in a call: the microphone. (Neither the camera nor the screen.)
+const MICROPHONE: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32;
 
 wrap_client! {
     struct PageClient {
@@ -513,7 +563,7 @@ wrap_client! {
             Some(Requests::new(self.link.clone()))
         }
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(Permissions::new())
+            Some(Permissions::new(self.link.clone()))
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(NoDownloads::new())
@@ -539,7 +589,7 @@ wrap_life_span_handler! {
                 host.was_hidden(1);
             }
             let id = self.link.id;
-            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, touched: 0 }));
+            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, touched: 0, call: false, calls: 0, holds: false }));
             // (the first message: its answer opens the site)
             devtools(id, "Network.enable", json!({ "maxTotalBufferSize": KEPT, "maxResourceBufferSize": KEPT / 2, "maxPostDataSize": 0 }), None);
         }
@@ -595,6 +645,18 @@ wrap_display_handler! {
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             self.link.see(Seen::Title(text(title)));
         }
+        fn on_media_access_change(&self, _browser: Option<&mut Browser>, _camera: i32, microphone: i32) {
+            let (id, holds) = (self.link.id, microphone != 0);
+            let changed = PAGES.with_borrow_mut(|p| p.get_mut(&id).filter(|l| l.holds != holds).map(|l| {
+                l.holds = holds;
+                l.call
+            }));
+            let Some(call) = changed else { return };
+            if holds && !call {
+                lets_go(id);
+            }
+            self.link.see(Seen::Microphone(holds));
+        }
         // the page's own console stays out of our log
         fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, _message: Option<&CefString>, _source: Option<&CefString>, _line: i32) -> i32 {
             1
@@ -635,12 +697,18 @@ wrap_request_handler! {
 }
 
 wrap_permission_handler! {
-    struct Permissions;
+    struct Permissions {
+        link: Arc<Link>,
+    }
 
     impl PermissionHandler {
-        // no microphone, camera, screen, or anything else a page may ask for
-        fn on_request_media_access_permission(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _origin: Option<&CefString>, _wanted: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
-            if let Some(c) = callback {
+        // nothing a page may ask for but the microphone, in a call
+        fn on_request_media_access_permission(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, origin: Option<&CefString>, wanted: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
+            let Some(c) = callback else { return 1 };
+            let call = PAGES.with_borrow(|p| p.get(&self.link.id).is_some_and(|l| l.call));
+            if call && wanted == MICROPHONE && frame.is_some_and(|f| f.is_main() != 0) && its_site(&text(origin), &self.link.hosts) {
+                c.cont(MICROPHONE);
+            } else {
                 c.cancel();
             }
             1
@@ -888,10 +956,11 @@ pub fn child(s: &Started) -> Option<i32> {
 /// The browser gets nowhere but to the test's server, whatever address it wants (with no port
 /// given, nowhere at all).
 #[cfg(feature = "fake")]
-fn only_this_computer() -> [(String, String); 2] {
+fn only_this_computer() -> [(String, String); 3] {
     let port = std::env::var("ZEUX_WEB_FAKE").ok().and_then(|p| p.parse::<u16>().ok());
     let rule = port.map_or("MAP * ~NOTFOUND".into(), |p| format!("MAP * 127.0.0.1:{p}"));
-    [("host-resolver-rules".into(), rule), ("ignore-certificate-errors".into(), String::new())]
+    // (nor does it have a real microphone: a made-up one beeps)
+    [("host-resolver-rules".into(), rule), ("ignore-certificate-errors".into(), String::new()), ("use-fake-device-for-media-stream".into(), String::new())]
 }
 
 /// Starts the browser and works until [`quit`]. On the program's main thread. `root`: the folder

@@ -88,6 +88,11 @@ async fn work(gate: Gate, root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedRece
                     p.front(front);
                 }
             }
+            Ask::Call { page, on } => {
+                if let Some(p) = locked(&pages).get(&page) {
+                    p.call(on);
+                }
+            }
             Ask::Body { page, ask, request } => {
                 let r = locked(&pages).get(&page).map(|p| p.reach().body(&request));
                 answer(&peer, ask, r, Answer::Body);

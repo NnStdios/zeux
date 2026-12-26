@@ -183,6 +183,12 @@ impl Page {
         self.hand().front(front);
     }
 
+    /// The user is in a call in this page, or left it. Only that long may it have the microphone
+    /// ([`Seen::Microphone`]), and is it heard; one that keeps the microphone after it is closed.
+    pub fn call(&self, on: bool) {
+        self.hand().call(on);
+    }
+
     pub fn files(&self) -> Files {
         Files { page: self.id }
     }
@@ -214,6 +220,14 @@ impl Hand {
         let b = browser();
         if b.pages.contains_key(&self.page) {
             b.ask(&Ask::Front { page: self.page, front });
+        }
+    }
+
+    /// As [`Page::call`].
+    pub fn call(self, on: bool) {
+        let b = browser();
+        if b.pages.contains_key(&self.page) {
+            b.ask(&Ask::Call { page: self.page, on });
         }
     }
 

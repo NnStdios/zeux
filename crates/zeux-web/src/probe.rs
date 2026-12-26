@@ -97,6 +97,7 @@ async fn watch(p: Probe, profile: PathBuf) {
             Seen::SocketClosed { .. } => println!("{at:5.1} s  socket closed"),
             Seen::Failed { url, error } => println!("{at:5.1} s  failed {} {error}", plain(&url)),
             Seen::Crashed(e) => println!("{at:5.1} s  crashed {e}"),
+            Seen::Microphone(on) => println!("{at:5.1} s  microphone {on}"),
             // (what only a plugin is told)
             Seen::NoBrowser(_) => {}
             Seen::Closed => {
