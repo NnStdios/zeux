@@ -11000,6 +11000,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zeux-discord-web"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde_json",
+ "tokio",
+ "zeux-discord",
+ "zeux-plugin",
+ "zstd 0.13.6",
+]
+
+[[package]]
 name = "zeux-fluxer"
 version = "0.1.0"
 dependencies = [

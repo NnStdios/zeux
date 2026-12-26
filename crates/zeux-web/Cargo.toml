@@ -2,7 +2,7 @@
 name = "zeux-web"
 version = "0.1.0"
 edition = "2024"
-description = "Zeux: platforms without an API of their own, through their web client in a hidden browser (CEF)."
+description = "Zeux: the hidden browser (CEF) that platforms without an API of their own share."
 license = "MIT OR Apache-2.0"
 
 [lib]
@@ -14,7 +14,8 @@ crate-type = ["cdylib", "rlib"]
 name = "zeux-web"
 path = "src/main.rs"
 
-# Discord made up on this computer: needs the browser that goes nowhere else (`fake`)
+# Discord made up on this computer: needs the browser that goes nowhere else (`fake`), and the
+# plugin that uses it
 [[test]]
 name = "discord"
 required-features = ["fake"]
@@ -28,22 +29,19 @@ fake = []
 # Chromium. Its version and the browser's go together: `=`, and raised often (Chromium's security
 # fixes). Building downloads CEF itself (~170 MB) unless CEF_PATH has it.
 cef = { version = "=158.1.1", default-features = false, features = ["sandbox", "resources"] }
+zeux-core = { path = "../zeux-core" }
 zeux-plugin = { path = "../zeux-plugin" }
-# what Discord's events mean, and pictures from its CDN
-zeux-discord = { path = "../zeux-discord" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "fs"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = "1"
 base64 = "0.22"
-# how Discord packs its gateway's messages
-zstd = { version = "0.13", default-features = false }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
-zeux-core = { path = "../zeux-core" }
-flate2 = "1"
+zeux-discord-web = { path = "../zeux-discord-web" }
+zstd = { version = "0.13", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }

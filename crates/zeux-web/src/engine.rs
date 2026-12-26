@@ -4,7 +4,7 @@
 //! ([`Page::open`] with `shown`). Hidden, it isn't painted at all: Zeux only listens to what the
 //! site sends it ([`Seen`]), through the browser's own DevTools, inside this process (no port is
 //! open), and shows that itself. Nothing of Zeux's stays in the page: a line of script runs in it
-//! only when the user does something in Zeux that the page has to do too ([`Page::run`]).
+//! only when the user does something in Zeux that the page has to do too ([`Reach::run`]).
 //!
 //! What the page sends is never looked at: those events are dropped by their name, unread, as the
 //! sign-in's token is in them ([`HEARD`]).
@@ -22,27 +22,7 @@ use base64::Engine as _;
 use cef::*;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
-
-/// What a page got, and what became of it.
-#[derive(Debug)]
-pub enum Seen {
-    /// The page is at this address now.
-    Address(String),
-    Title(String),
-    /// A WebSocket was opened.
-    Socket { id: String, url: String },
-    /// Something came over it (text as its bytes).
-    Frame { id: String, data: Vec<u8> },
-    SocketClosed { id: String },
-    /// A request was answered, and the answer is all there ([`Page::body`] reads it).
-    Answer { id: String, url: String, status: u16 },
-    /// The page itself couldn't be loaded.
-    Failed { url: String, error: String },
-    /// Its process ended (a crash, or no memory left).
-    Crashed(String),
-    /// It's gone: closed by us, or its window by the user.
-    Closed,
-}
+use zeux_core::web::{Seen, host_of};
 
 /// The DevTools events that are read: only what the page receives. All others are dropped by their
 /// name, not parsed: `Network.webSocketFrameSent` and `Network.requestWillBeSent*` hold the token.
@@ -55,7 +35,7 @@ const HEARD: [&str; 6] = [
     "Network.loadingFailed",
 ];
 
-/// How much of the answers the browser keeps for [`Page::body`], in bytes.
+/// How much of the answers the browser keeps for [`Reach::body`], in bytes.
 const KEPT: u32 = 24 << 20;
 
 /// The largest file fetched (a picture for a chat, or one to save), in bytes.
@@ -71,7 +51,7 @@ pub struct Options {
     /// A window, for signing in. Otherwise the page is never on screen.
     pub shown: bool,
     /// The sites the page itself may go to, with what's under them ("discord.com").
-    pub hosts: &'static [&'static str],
+    pub hosts: Vec<String>,
     /// What its window is called; the site's address goes with it.
     pub title: String,
 }
@@ -102,7 +82,7 @@ struct Link {
     id: u32,
     url: String,
     shown: bool,
-    hosts: &'static [&'static str],
+    hosts: Vec<String>,
     title: String,
     tx: mpsc::UnboundedSender<Seen>,
     /// The answers that have begun: the request, its address and status.
@@ -126,26 +106,6 @@ impl Page {
         (Page { id }, rx)
     }
 
-    /// What a request was answered with ([`Seen::Answer`]).
-    pub async fn body(&self, request: &str) -> Result<Vec<u8>, String> {
-        let v = self.ask("Network.getResponseBody", json!({ "requestId": request })).await?;
-        let body = v.get("body").and_then(Value::as_str).unwrap_or_default();
-        if v.get("base64Encoded").and_then(Value::as_bool) == Some(true) {
-            base64::engine::general_purpose::STANDARD.decode(body).map_err(|e| e.to_string())
-        } else {
-            Ok(body.as_bytes().to_vec())
-        }
-    }
-
-    /// Runs a line of script in the page, for what the user does in Zeux.
-    pub async fn run(&self, script: &str) -> Result<Value, String> {
-        let v = self.ask("Runtime.evaluate", json!({ "expression": script, "returnByValue": true, "awaitPromise": true })).await?;
-        if let Some(e) = v.get("exceptionDetails") {
-            return Err(e.pointer("/exception/description").or_else(|| e.get("text")).and_then(Value::as_str).unwrap_or("failed").to_string());
-        }
-        Ok(v.pointer("/result/value").cloned().unwrap_or(Value::Null))
-    }
-
     /// Whether the page is in front of the user: what Zeux shows of it is. Otherwise it's a tab in
     /// the background, which draws nothing.
     pub fn front(&self, front: bool) {
@@ -159,19 +119,8 @@ impl Page {
         });
     }
 
-    pub fn files(&self) -> Files {
-        Files { page: self.id }
-    }
-
-    async fn ask(&self, method: &'static str, params: Value) -> Result<Value, String> {
-        let (tx, rx) = oneshot::channel();
-        let id = self.id;
-        on_ui(move || devtools(id, method, params, Some(tx)));
-        // (a page whose process just crashed may never answer)
-        match tokio::time::timeout(ANSWERS, rx).await {
-            Ok(r) => r.unwrap_or_else(|_| Err("the page is gone".into())),
-            Err(_) => Err("the page didn't answer".into()),
-        }
+    pub fn reach(&self) -> Reach {
+        Reach { page: self.id }
     }
 }
 
@@ -195,23 +144,62 @@ impl Drop for Page {
     }
 }
 
-/// Gets files for a page (its pictures, which it doesn't load itself), through the browser: the
-/// site sees no other program. Without the page's cookies.
+/// What a page can be asked, for as long as it's there. What is asked first is done first, also
+/// when its answer isn't waited for.
 #[derive(Clone, Copy)]
-pub struct Files {
+pub struct Reach {
     page: u32,
 }
 
-impl Files {
-    /// The caller says which addresses are fine; one that sends elsewhere isn't followed.
-    pub async fn get(self, url: &str) -> Result<Vec<u8>, String> {
+impl Reach {
+    /// What a request was answered with ([`Seen::Answer`]).
+    pub fn body(self, request: &str) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'static {
+        let answer = self.ask("Network.getResponseBody", json!({ "requestId": request }));
+        async move {
+            let v = answer.await?;
+            let body = v.get("body").and_then(Value::as_str).unwrap_or_default();
+            if v.get("base64Encoded").and_then(Value::as_bool) == Some(true) {
+                base64::engine::general_purpose::STANDARD.decode(body).map_err(|e| e.to_string())
+            } else {
+                Ok(body.as_bytes().to_vec())
+            }
+        }
+    }
+
+    /// Runs a line of script in the page, for what the user does in Zeux.
+    pub fn run(self, script: &str) -> impl Future<Output = Result<Value, String>> + Send + 'static {
+        let answer = self.ask("Runtime.evaluate", json!({ "expression": script, "returnByValue": true, "awaitPromise": true }));
+        async move {
+            let v = answer.await?;
+            if let Some(e) = v.get("exceptionDetails") {
+                return Err(e.pointer("/exception/description").or_else(|| e.get("text")).and_then(Value::as_str).unwrap_or("failed").to_string());
+            }
+            Ok(v.pointer("/result/value").cloned().unwrap_or(Value::Null))
+        }
+    }
+
+    fn ask(self, method: &'static str, params: Value) -> impl Future<Output = Result<Value, String>> + Send + 'static {
+        let (tx, rx) = oneshot::channel();
+        on_ui(move || devtools(self.page, method, params, Some(tx)));
+        async move {
+            // (a page whose process just crashed may never answer)
+            match tokio::time::timeout(ANSWERS, rx).await {
+                Ok(r) => r.unwrap_or_else(|_| Err("the page is gone".into())),
+                Err(_) => Err("the page didn't answer".into()),
+            }
+        }
+    }
+
+    /// Gets a file for the page (its pictures, which it doesn't load itself), through the browser:
+    /// the site sees no other program. Without the page's cookies. The caller says which addresses
+    /// are fine; one that sends elsewhere isn't followed.
+    pub async fn get(self, url: String) -> Result<Vec<u8>, String> {
         // (asked for while the page is still opening)
         let mut there = false;
         for _ in 0..60 {
             let (tx, rx) = oneshot::channel();
-            let id = self.page;
             on_ui(move || {
-                let _ = tx.send(PAGES.with_borrow(|p| p.contains_key(&id)));
+                let _ = tx.send(PAGES.with_borrow(|p| p.contains_key(&self.page)));
             });
             there = rx.await.unwrap_or(false);
             if there {
@@ -223,8 +211,7 @@ impl Files {
             return Err("the page is gone".into());
         }
         let (tx, rx) = oneshot::channel();
-        let (id, url) = (self.page, url.to_string());
-        on_ui(move || fetch(id, &url, tx));
+        on_ui(move || fetch(self.page, &url, tx));
         match tokio::time::timeout(Duration::from_secs(120), rx).await {
             Ok(r) => r.unwrap_or_else(|_| Err("the browser stopped".into())),
             Err(_) => Err("it took too long".into()),
@@ -358,11 +345,6 @@ fn create_in(link: &Arc<Link>, context: Option<&mut RequestContext>) -> bool {
     }
 }
 
-/// Whether a profile is on the disk (one the browser couldn't make is only in its memory).
-pub fn kept(profile: &Path) -> bool {
-    profile.join("Preferences").exists() || profile.join("Network").exists()
-}
-
 fn path(p: &Path) -> CefString {
     CefString::from(p.to_string_lossy().as_ref())
 }
@@ -371,16 +353,8 @@ fn text(s: Option<&CefString>) -> String {
     s.map(|s| s.to_string()).unwrap_or_default()
 }
 
-/// "https://discord.com/login?x" → "discord.com"
-pub fn host_of(url: &str) -> Option<&str> {
-    let rest = url.split_once("://")?.1;
-    let host = rest.split(['/', '?', '#']).next()?;
-    // (no "user@", which hides where it goes)
-    (!host.contains('@')).then(|| host.split(':').next().unwrap_or(host))
-}
-
-fn allowed(url: &str, hosts: &[&str]) -> bool {
-    url == "about:blank" || (url.starts_with("https://") && host_of(url).is_some_and(|h| hosts.iter().any(|a| h == *a || h.strip_suffix(a).is_some_and(|sub| sub.ends_with('.')))))
+fn allowed(url: &str, hosts: &[String]) -> bool {
+    url == "about:blank" || (url.starts_with("https://") && host_of(url).is_some_and(|h| hosts.iter().any(|a| h == a || h.strip_suffix(a.as_str()).is_some_and(|sub| sub.ends_with('.')))))
 }
 
 wrap_client! {
@@ -515,7 +489,7 @@ wrap_request_handler! {
         fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: i32, _is_redirect: i32) -> i32 {
             let main = frame.is_none_or(|f| f.is_main() != 0);
             let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
-            i32::from(main && !allowed(&url, self.link.hosts))
+            i32::from(main && !allowed(&url, &self.link.hosts))
         }
         fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, code: i32, error: Option<&CefString>) {
             self.link.see(Seen::Crashed(format!("{} ({code})", text(error))));
@@ -831,7 +805,7 @@ mod tests {
 
     #[test]
     fn a_page_stays_at_its_site() {
-        let hosts = ["discord.com"];
+        let hosts = ["discord.com".to_string()];
         assert!(allowed("https://discord.com/login", &hosts));
         assert!(allowed("https://ptb.discord.com/app", &hosts));
         assert!(allowed("about:blank", &hosts));

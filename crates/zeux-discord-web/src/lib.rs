@@ -1,17 +1,17 @@
-//! Discord through its own web client (docs/PLAN.md §9.2): the page signs in, connects and asks
-//! for messages exactly as it does in any browser, and Zeux shows what it receives. Reading only.
+//! Zeux: Discord through its own web client (docs/PLAN.md §9.2), a platform plugin. The page is in
+//! the hidden browser that plugins share ([`zeux_plugin::web`]): it signs in, connects and asks for
+//! messages exactly as it does in any browser, and Zeux shows what it receives. Reading only.
 //!
 //! - Signing in happens in a window of discord.com itself. Zeux doesn't see what's typed there,
-//!   nor the token: what the page sends is never read (see [`crate::engine`]).
+//!   nor the token: what the page sends is never read (the browser doesn't tell it).
 //! - Zeux makes no requests of its own to Discord's API. Opening a chat in Zeux takes the page to
 //!   that chat, as a click in its list would, and the page loads it.
 //! - While a chat is in front of you in Zeux, the page is a page in front of you: Discord's client
 //!   marks the chat read by itself. Otherwise it's a tab in the background.
 //! - Pictures come from Discord's CDN through the browser too, without the account
-//!   ([`crate::engine::Files`]), and from nowhere else ([`zeux_discord::cdn::allowed`]).
+//!   ([`zeux_plugin::web::Files`]), and from nowhere else ([`zeux_discord::cdn::allowed`]).
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,13 +22,11 @@ use zeux_discord::cdn;
 use zeux_discord::gateway::{Inflater, required_action};
 use zeux_discord::model::{self, State};
 use zeux_discord::store::{self, SavedUser};
+use zeux_plugin::web::{Files, Open, Page, Profile, Seen, host_of};
 use zeux_plugin::{AccountCommand, AccountInfo, AfterSave, BoxFuture, Capabilities, Commands, Connector, Ctx, Event, LoginStep, Start, Status};
 
-use crate::engine::{self, Files, Options, Page, Seen};
-use crate::gate::Gate;
-
 pub const PROTOCOL: &str = "discord-web";
-const HOSTS: &[&str] = &["discord.com"];
+const HOST: &str = "discord.com";
 const HOME: &str = "https://discord.com/channels/@me";
 const SIGN_IN: &str = "https://discord.com/login";
 /// Messages in a page, as Discord's client asks for them.
@@ -37,9 +35,7 @@ const PAGE: usize = 50;
 const CARD_SIDE: u32 = 560;
 const SIGNED_OUT: &str = "Discord signed this account out. Remove it here and add it again.";
 
-pub struct DiscordWeb {
-    pub gate: Gate,
-}
+pub struct DiscordWeb;
 
 impl Connector for DiscordWeb {
     fn protocol(&self) -> &'static str {
@@ -50,7 +46,7 @@ impl Connector for DiscordWeb {
         Capabilities { name: "Discord (web)".into(), read_only: true, markdown: true, spoilers: true, threads: true, ..Default::default() }
     }
     fn run(&self, ctx: Ctx, start: Start, rx: Commands) -> BoxFuture {
-        Box::pin(run(self.gate.clone(), ctx, start, rx))
+        Box::pin(run(ctx, start, rx))
     }
 }
 
@@ -67,48 +63,39 @@ fn path_of(st: &State, room: &str) -> Option<String> {
     path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'@').then_some(path)
 }
 
+/// How a page ended.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    /// By itself, or it couldn't be loaded.
+    Page(String),
+    /// There was no browser to open it in.
+    NoBrowser(String),
+}
+
 /// How long after the page ended it's opened again: each time later if it keeps ending.
-fn opened_again_in(ended: &str, times: u32) -> Duration {
+fn opened_again_in(ended: &Ended, times: u32) -> Duration {
     // (nothing gets out of this computer: Discord doesn't see these tries, and the news should
     // come again as soon as there's a network)
     const NO_NETWORK: [&str; 6] = ["ERR_INTERNET_DISCONNECTED", "ERR_NAME_NOT_RESOLVED", "ERR_NETWORK_CHANGED", "ERR_NETWORK_IO_SUSPENDED", "ERR_ADDRESS_UNREACHABLE", "ERR_PROXY_CONNECTION_FAILED"];
-    if NO_NETWORK.contains(&ended) {
-        return Duration::from_secs(30);
-    }
+    let ended = match ended {
+        // (nor of these)
+        Ended::NoBrowser(_) => return Duration::from_secs(30),
+        Ended::Page(e) if NO_NETWORK.contains(&e.as_str()) => return Duration::from_secs(30),
+        Ended::Page(e) => e,
+    };
     // (Discord is down: not one more who keeps knocking)
     let least = if ended.starts_with("HTTP ") { 300 } else { 0 };
     Duration::from_secs((15u64 << times.min(6)).clamp(least, 900))
 }
 
-/// `<data>/accounts/discord-web/<account>` → `<data>`
-fn data_dir(ctx: &Ctx) -> PathBuf {
-    // (put together anew: with a `/` left in it on Windows, the browser takes a profile's folder
-    // for one outside its own, and keeps nothing)
-    ctx.dir.ancestors().nth(3).unwrap_or(&ctx.dir).components().collect()
-}
-
-/// The account's browser profile: the sign-in is in it. (Not in the account's folder: the browser
-/// takes only folders right under its own, and keeps the others' in memory without a word.)
-fn profile_dir(ctx: &Ctx) -> PathBuf {
-    engine_dir(ctx).join(format!("{PROTOCOL}-{}", ctx.dir.file_name().unwrap_or_default().to_string_lossy()))
-}
-
-fn engine_dir(ctx: &Ctx) -> PathBuf {
-    data_dir(ctx).join("web")
-}
-
 fn open(ctx: &Ctx, url: &str, shown: bool) -> (Page, mpsc::UnboundedReceiver<Seen>) {
-    Page::open(Options { profile: profile_dir(ctx), url: url.into(), shown, hosts: HOSTS, title: "Sign in to Discord for Zeux".into() })
+    Page::open(Open { profile: Profile::of(ctx).name, url: url.into(), shown, hosts: vec![HOST.into()], title: "Sign in to Discord for Zeux".into() })
 }
 
-async fn run(gate: Gate, ctx: Ctx, start: Start, mut rx: Commands) {
+async fn run(ctx: Ctx, start: Start, mut rx: Commands) {
     let user = store::load_user(&ctx.dir);
     let me = match start {
         Start::Login(_) => {
-            ctx.send(Event::LoginProgress { account: ctx.id.clone(), protocol: PROTOCOL, step: LoginStep::Waiting("Starting the browser…".into()) });
-            if let Err(e) = gate.start(&engine_dir(&ctx)).await {
-                return fail(&ctx, e).await;
-            }
             match sign_in(&ctx, &mut rx).await {
                 Ok(Some(me)) => me,
                 Ok(None) => return forget(&ctx).await,
@@ -119,13 +106,6 @@ async fn run(gate: Gate, ctx: Ctx, start: Start, mut rx: Commands) {
         Start::Restore if !ctx.dir.join("account.json").exists() => return forget(&ctx).await,
         Start::Restore => {
             ctx.send(Event::Account(info(&ctx, user.as_ref(), Status::Connecting)));
-            if let Err(e) = gate.start(&engine_dir(&ctx)).await {
-                ctx.send(Event::Account(info(&ctx, user.as_ref(), Status::Offline(e))));
-                if Account::idle(&mut rx).await {
-                    forget(&ctx).await;
-                }
-                return;
-            }
             user.unwrap_or_default()
         }
     };
@@ -142,18 +122,16 @@ async fn fail(ctx: &Ctx, error: String) {
 
 /// The account and its browser profile go from this computer.
 async fn forget(ctx: &Ctx) {
-    let dir = profile_dir(ctx);
-    // (the browser lets go of its files a moment after the page closed)
-    for _ in 0..40 {
-        if !dir.exists() || std::fs::remove_dir_all(&dir).is_ok() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    if dir.exists() {
-        ctx.notice(format!("The sign-in to Discord couldn't be deleted from {}: delete that folder yourself once Zeux is closed.", dir.display()));
+    if let Err(e) = Profile::of(ctx).forget().await {
+        eprintln!("{}: the browser profile couldn't be deleted: {e}", ctx.id);
+        ctx.notice(format!("The sign-in to Discord couldn't be deleted from {}: delete that folder yourself once Zeux is closed.", Profile::of(ctx).dir.display()));
     }
     ctx.forget_soon().await;
+}
+
+/// What the user reads when there's no browser. (What it needs isn't a part of Zeux.)
+fn no_browser(why: &str) -> String {
+    format!("Discord (web) needs the browser plugin, and it isn't there: {why}.")
 }
 
 fn info(ctx: &Ctx, user: Option<&SavedUser>, status: Status) -> AccountInfo {
@@ -176,16 +154,22 @@ fn saved(u: &model::User) -> SavedUser {
 
 /// The user signs in on Discord's page, in a window. None: they cancelled it in Zeux.
 async fn sign_in(ctx: &Ctx, rx: &mut Commands) -> Result<Option<SavedUser>, String> {
+    let step = |text: &str| ctx.send(Event::LoginProgress { account: ctx.id.clone(), protocol: PROTOCOL, step: LoginStep::Waiting(text.into()) });
+    step("Starting the browser…");
     let (page, mut seen) = open(ctx, SIGN_IN, true);
-    ctx.send(Event::LoginProgress { account: ctx.id.clone(), protocol: PROTOCOL, step: LoginStep::Waiting("Sign in in the Discord window that just opened. It's Discord's own page: Zeux doesn't see your password.".into()) });
+    let mut opened = false;
     let mut gateway = Gateway::default();
     let me = loop {
         tokio::select! {
             s = seen.recv() => match s {
                 None | Some(Seen::Closed) => return Err("Discord's window was closed before you signed in.".into()),
+                Some(Seen::NoBrowser(why)) => return Err(no_browser(&why)),
                 Some(Seen::Failed { error, .. }) if error != "ERR_ABORTED" => return Err(format!("Discord's page couldn't be opened ({error}).")),
                 Some(Seen::Crashed(e)) => return Err(format!("Discord's page crashed ({e}).")),
                 Some(s) => {
+                    if !std::mem::replace(&mut opened, true) {
+                        step("Sign in in the Discord window that just opened. It's Discord's own page: Zeux doesn't see your password.");
+                    }
                     let ready = gateway.hear(s).into_iter().find_map(|h| match h {
                         Heard::Event(t, d) if t == "READY" => Some(d),
                         _ => None,
@@ -204,7 +188,7 @@ async fn sign_in(ctx: &Ctx, rx: &mut Commands) -> Result<Option<SavedUser>, Stri
             }
         }
     };
-    if !engine::kept(&profile_dir(ctx)) {
+    if !Profile::of(ctx).is_kept() {
         return Err("the browser couldn't save the sign-in on this computer".into());
     }
     std::fs::create_dir_all(&ctx.dir).and_then(|_| store::save_user(&ctx.dir, &me)).map_err(|e| format!("couldn't save the account ({e})"))?;
@@ -337,7 +321,7 @@ impl Gateway {
 
 /// Discord's main gateway (also the one it names for this account), not the QR sign-in's.
 fn is_gateway(url: &str) -> bool {
-    url.starts_with("wss://") && engine::host_of(url).is_some_and(|h| h.strip_suffix(".discord.gg").is_some_and(|sub| sub.starts_with("gateway")))
+    url.starts_with("wss://") && host_of(url).is_some_and(|h| h.strip_suffix(".discord.gg").is_some_and(|sub| sub.starts_with("gateway")))
 }
 
 /// A page of messages that was asked for: the channel, and whether it's older ones.
@@ -388,18 +372,22 @@ impl Account {
             self.files = Some(page.files());
             let started = Instant::now();
             let mut gateway = Gateway::default();
+            let mut begun = false;
             let ended = loop {
                 let flush_at = self.flush_at.unwrap_or_else(far);
                 let typing_at = self.typing.values().min().copied().unwrap_or_else(far);
                 tokio::select! {
                     s = seen.recv() => match s {
-                        None | Some(Seen::Closed) => break "the page closed".to_string(),
-                        Some(Seen::Crashed(e)) => break e,
+                        None | Some(Seen::Closed) => break Ended::Page("the page closed".into()),
+                        Some(Seen::NoBrowser(e)) if begun => break Ended::Page(e),
+                        Some(Seen::NoBrowser(e)) => break Ended::NoBrowser(e),
+                        Some(Seen::Crashed(e)) => break Ended::Page(e),
                         // (aborted: the page itself went on to another address)
-                        Some(Seen::Failed { error, .. }) if error != "ERR_ABORTED" => break error,
+                        Some(Seen::Failed { error, .. }) if error != "ERR_ABORTED" => break Ended::Page(error),
                         // (Discord itself is down; a refusal, below 500, is final: `saw`)
-                        Some(Seen::Answer { url, status, .. }) if status >= 500 && url.starts_with(HOME) => break format!("HTTP {status}"),
+                        Some(Seen::Answer { url, status, .. }) if status >= 500 && url.starts_with(HOME) => break Ended::Page(format!("HTTP {status}")),
                         Some(s) => {
+                            begun = true;
                             self.saw(&page, &mut gateway, s).await;
                             if self.stopped {
                                 // no page that waits for nothing, and asks for new QR codes meanwhile
@@ -428,8 +416,11 @@ impl Account {
             };
             // the page is opened again
             crashes = if started.elapsed() > Duration::from_secs(300) { 1 } else { crashes + 1 };
-            eprintln!("{}: the page ended: {ended}", self.ctx.id);
-            self.status(Status::Offline(format!("Discord's page isn't there ({ended}). Opening it again…")));
+            eprintln!("{}: the page ended: {ended:?}", self.ctx.id);
+            self.status(Status::Offline(match &ended {
+                Ended::Page(e) => format!("Discord's page isn't there ({e}). Opening it again…"),
+                Ended::NoBrowser(e) => no_browser(e),
+            }));
             let until = Instant::now() + opened_again_in(&ended, crashes);
             loop {
                 tokio::select! {
@@ -468,7 +459,7 @@ impl Account {
     async fn saw(&mut self, page: &Page, gateway: &mut Gateway, s: Seen) {
         match &s {
             // the page asks for a sign-in: it was ended from another device, or by Discord
-            Seen::Address(url) if engine::host_of(url) == Some("discord.com") && url.split(['?', '#']).next().is_some_and(|u| u.ends_with("/login")) => {
+            Seen::Address(url) if host_of(url) == Some("discord.com") && url.split(['?', '#']).next().is_some_and(|u| u.ends_with("/login")) => {
                 return self.stop(SIGNED_OUT.into());
             }
             Seen::Answer { url, status, .. } if *status >= 400 && url.starts_with(HOME) => {
@@ -801,19 +792,21 @@ mod tests {
 
     #[test]
     fn when_the_page_is_opened_again() {
-        let s = |e, n| opened_again_in(e, n).as_secs();
+        let s = |e: &str, n| opened_again_in(&Ended::Page(e.into()), n).as_secs();
         assert_eq!([1, 2, 3, 6, 40].map(|n| s("it crashed", n)), [30, 60, 120, 900, 900]);
         // no network: as soon as there is one
         assert_eq!([1, 9].map(|n| s("ERR_INTERNET_DISCONNECTED", n)), [30, 30]);
         // Discord is down
         assert_eq!([1, 5, 9].map(|n| s("HTTP 503", n)), [300, 480, 900]);
+        // nothing to open it in: soon after there is
+        assert_eq!(opened_again_in(&Ended::NoBrowser("the plugin “web” isn't installed".into()), 9).as_secs(), 30);
     }
 
     #[test]
     fn zeux_can_use_its_manifest() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let m = zeux_core::manifest::Manifest::parse(include_str!("../plugin.toml"), dir).unwrap();
-        assert_eq!(m.protocol, PROTOCOL);
+        let m = zeux_plugin::manifest::Manifest::parse(include_str!("../plugin.toml"), dir).unwrap();
+        assert_eq!((m.protocol.as_str(), m.needs), (PROTOCOL, vec!["web".to_string()]));
         assert!(m.login.len() == 1 && m.login[0].fields.is_empty());
         // reading only: nothing Zeux would offer a button for
         let c = &m.capabilities;

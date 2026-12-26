@@ -341,24 +341,27 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **Zeux listens to what the page receives** (its WebSocket's messages, the answers with a chat's
   history) through DevTools inside the process: no port is open. What the page *sends* is dropped
   by its name, unread: the token is in there. The sign-in stays in the browser's own profile,
-  `web/<protocol>-<account>/` in Zeux's data folder, deleted with the account.
+  `parts/web/<protocol>-<account>/` in Zeux's data folder, deleted with the account.
 - **Zeux asks the site for nothing by itself.** A chat opened in Zeux is opened in the page, which
   loads it as it would for a click; scrolling up in Zeux scrolls the page. A chat in front of you
   is in front of you for the page too, so the site's client marks it read, as it does.
 - **Pictures** come through the browser too, without the page's cookies and only from the site's own
   picture hosts, so the site has one program to deal with, a browser, and none of Zeux's own.
-- **It starts only for an account that needs it**, one browser for all of them. In Chromium's
+- **It's a plugin of its own, a part** (§9.1): platforms ask it for pages (`zeux_core::web`), and
+  get what each page receives; a platform reaches only its own pages. It starts with the first page
+  and ends some seconds after the last, one browser for all platforms and accounts. In Chromium's
   sandbox on Windows too (that's why the program there is CEF's own `bootstrapc.exe`, which loads
   `zeux_web.dll`).
-- **Discord is the first** (`discord.rs`, the platform `discord-web`; reading only): the gateway's
-  events go through the same code as Zeux's own Discord (`zeux_discord::model`).
-- **Building it**: `scripts/build-web.ps1` (Windows). It isn't in the workspace, as it needs CEF
-  (a 173 MB download) and CMake. The folder it makes, `target/web/dist/discord-web` (348 MB, most of
-  it `libcef.dll`), goes to `plugins/` in Zeux's folder; `-Install` puts it there. `-Linux` builds it
+- **Discord is the first** (`crates/zeux-discord-web`, the platform `discord-web`; reading only): the
+  gateway's events go through the same code as Zeux's own Discord (`zeux_discord::model`).
+- **Building it**: `scripts/build-web.ps1` (Windows). The browser isn't in the workspace, as it needs
+  CEF (a 173 MB download) and CMake. The folders it makes in `target/web/dist`, `web` (the browser,
+  340 MB, most of it `libcef.dll`) and `discord-web` (4 MB), go to `plugins/` in Zeux's folder;
+  `-Install` puts them there. `-Linux` builds them
   for Linux from Windows, with zig as Zeux's own Linux build, into
   `dist/zeux-web-linux-x86_64.tar.gz`, to unpack in `~/.config/zeux/plugins/`. Built, but not yet run
   on Linux.
-- **Testing it**: `scripts/build-web.ps1 -Test` takes the real plugin and the real browser through
+- **Testing it**: `scripts/build-web.ps1 -Test` takes the real plugins and the real browser through
   an account's whole life, with a Discord made up on this computer (`tests/discord.rs`). It never
   reaches the real one: the build for the tests (the feature `fake`) leads every address to the
   test's own server, and what's given out is built without it. `to_look_at` in the same file gives
@@ -377,9 +380,8 @@ it doesn't look like a browser; notifications always come; Linux too.
   package is built; Ubuntu 23.10 and newer also want `chrome-sandbox` given to root: when that's
   why the browser can't start, the plugin says so, with the command); the filters of an ad blocker
   for sites that have ads (Brave's `adblock` crate, which reads uBlock Origin's lists: uBlock itself
-  is an extension, which a hidden page has no place for); one browser shared by several platforms'
-  plugins (today they'd be connectors in this one program); sending, only once reading has
-  gone well for a while; then WhatsApp and VK.
+  is an extension, which a hidden page has no place for); sending, only once reading has
+  gone well for a while; then WhatsApp and VK, each a small plugin that needs the same browser.
 
 ---
 
@@ -873,6 +875,7 @@ Built and tested (`cargo test`, 319 tests), and seen on made-up Matrix servers u
 
 ### Dec 26
 - **Giving up a sign-in works on every platform**: closing the add-account dialog stops it, also where it takes no steps (IRC, Stoat, a session token, Matrix, whose account used to turn up anyway). The core says which account a sign-in is as soon as it begins (`Event::LoginStarted`), and `src/signin.rs` keeps what one that is still stopping says away from the next. Tested on a made-up IRC server, and seen under Xvfb: Esc ends the connection, and signing in again at once works. Not tried with a real account.
+- **The hidden browser is a plugin that others need** (nn asked for that, Dec 25; §9.1 "Parts", §9.2): `web` is the browser, `discord-web` a small plugin with `needs = ["web"]`, and WhatsApp and VK will be more of those. Tried with a made-up browser that crashes, hangs and is restarted (`crates/zeux-plugin/tests/web.rs`), and with the real one and a made-up Discord from the sign-in to the sign-out (`scripts/build-web.ps1 -Test`).
 
 ### Vim and the cursor
 - ~~**Smooth caret in vim's command line**~~: done in round 12 (the line and its cursor share one box, so the cursor's target moves with the line: glide, effects and the blink restart now work; seen in the demo, the glide itself not judged by eye). It was (seen in round 9): the : / ? line's cursor has no smoothing or effects and blinks all the time; give it the box caret's glide, effects and blink settings.

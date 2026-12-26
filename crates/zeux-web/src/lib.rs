@@ -1,21 +1,21 @@
-//! Zeux: platforms without an API of their own, through their web client in a hidden browser
-//! (docs/PLAN.md §9.2).
+//! Zeux: the hidden browser that platforms without an API of their own share (docs/PLAN.md §9.2).
+//! It's a part (plugin.toml): it runs while a platform's plugin has a page open in it.
 //!
 //! - [`engine`]: the browser (Chromium through CEF) and its pages.
-//! - [`gate`]: starts it when an account needs it.
-//! - [`discord`]: Discord on it, a platform plugin (plugin.toml).
+//! - [`gate`]: starts it when a page is wanted.
+//! - [`service`]: does what the plugins ask.
 //! - [`probe`]: a page opened from the command line, to try a site.
 //!
 //! On Windows this is a library that CEF's own program loads (`zeux_web.exe` is a copy of CEF's
 //! `bootstrapc.exe`), as only that way the browser's processes run in Chromium's sandbox. On Linux
 //! it's a program (`main.rs`).
 
-pub mod discord;
 pub mod engine;
 pub mod gate;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod probe;
+pub mod service;
 
 use engine::Started;
 
@@ -29,6 +29,10 @@ pub fn start(s: Started) -> i32 {
     if let Some(p) = probe::asked(&args) {
         return probe::run(p, &s);
     }
+    let Some(root) = zeux_plugin::part::folder() else {
+        eprintln!("This is a part of Zeux (web): Zeux starts it. Put its folder, with plugin.toml, in plugins/ in Zeux's folder.");
+        return 2;
+    };
     let out = match own_stdout() {
         Ok(f) => f,
         Err(e) => {
@@ -36,10 +40,10 @@ pub fn start(s: Started) -> i32 {
             return 1;
         }
     };
-    // CEF wants the main thread; the plugin has one of its own
+    // CEF wants the main thread; what serves the plugins has one of its own
     let (gate, keeper) = gate::gate();
     let plugin = std::thread::spawn(move || {
-        let r = zeux_plugin::serve_to(discord::DiscordWeb { gate: gate.clone() }, tokio::fs::File::from_std(out));
+        let r = zeux_plugin::part::serve_part(service::Browser::new(gate.clone(), root), tokio::fs::File::from_std(out));
         if gate.close() {
             engine::quit();
         }

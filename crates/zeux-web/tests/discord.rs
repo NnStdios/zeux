@@ -1,4 +1,5 @@
-//! Discord (web) as Zeux runs it, in the real browser, with a Discord made up on this computer:
+//! Discord (web) as Zeux runs it, a plugin that has its page in the real browser, which is another
+//! (this crate), with a Discord made up on this computer:
 //! signed in to in its window, read, scrolled, left in the background, cut off and taken up
 //! again, there after a restart, and signed out of. Nothing here ever reaches Discord: in this
 //! build every address leads to the test's own server (`fake` in Cargo.toml).
@@ -20,6 +21,7 @@ use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{Message as Frame, WebSocket, accept};
+use zeux_core::parts::{self, Parts};
 use zeux_core::process::ProcessConnector;
 use zeux_core::*;
 
@@ -231,8 +233,8 @@ fn asked(seen: &Receiver<Asked>, start: &str) -> Asked {
     }
 }
 
-/// The plugin's folder with everything it runs on, in a new data folder. (Links, not copies: it's
-/// 350 MB.)
+/// The two plugins' folders with everything they run on, in a new data folder. (Links, not copies:
+/// it's 350 MB.)
 fn installed(name: &str) -> PathBuf {
     let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     install(&data);
@@ -240,12 +242,20 @@ fn installed(name: &str) -> PathBuf {
 }
 
 fn install(data: &Path) {
-    let dir = manifest::plugins_dir(data).join("discord-web");
-    std::fs::create_dir_all(dir.join("locales")).unwrap();
-    std::fs::write(dir.join("plugin.toml"), include_str!("../plugin.toml")).unwrap();
-    std::fs::write(dir.join("icon.svg"), include_str!("../icon.svg")).unwrap();
     let built = std::env::current_exe().unwrap().ancestors().nth(2).unwrap().to_path_buf();
     let link = |from: PathBuf, to: PathBuf| std::fs::hard_link(&from, &to).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+    let folder = |name: &str, manifest: &str, icon: &str| {
+        let dir = manifest::plugins_dir(data).join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+        std::fs::write(dir.join("icon.svg"), icon).unwrap();
+        dir
+    };
+    let dir = folder("discord-web", include_str!("../../zeux-discord-web/plugin.toml"), include_str!("../../zeux-discord-web/icon.svg"));
+    let program = format!("zeux-discord-web{}", std::env::consts::EXE_SUFFIX);
+    link(built.join("examples").join(&program), dir.join(program));
+    let dir = folder("web", include_str!("../plugin.toml"), include_str!("../icon.svg"));
+    std::fs::create_dir(dir.join("locales")).unwrap();
     for f in std::fs::read_dir(&built).unwrap().flatten() {
         let (path, name) = (f.path(), f.file_name());
         // (what the packaging script leaves out isn't there either)
@@ -266,15 +276,23 @@ fn install(data: &Path) {
 
 struct Zeux(Hub, VecDeque<Event>);
 
+/// What Zeux finds in its folder: the two.
+fn plugins(data: &Path) -> [manifest::Manifest; 2] {
+    let (found, bad) = manifest::find(data);
+    assert!(bad.is_empty(), "{bad:?}");
+    found.try_into().unwrap()
+}
+
 impl Zeux {
     fn start(data: &Path) -> Zeux {
-        let (found, bad) = manifest::find(data);
-        assert!(bad.is_empty(), "{bad:?}");
-        Zeux(Hub::start(Some(data.to_path_buf()), vec![Box::new(ProcessConnector::new(found[0].plugin(data)))], vec![], || {}), VecDeque::new())
+        let ([discord, web], parts) = (plugins(data), Arc::new(Parts::default()));
+        assert!(web.part && !discord.part);
+        let all: Vec<Box<dyn Connector>> = vec![Box::new(ProcessConnector::new(discord.plugin(data)).with(&parts)), parts.add(web.plugin(data))];
+        Zeux(Hub::start(Some(data.to_path_buf()), all, vec![], || {}), VecDeque::new())
     }
 
     fn login(&self, data: &Path) {
-        self.0.send(Command::Login(manifest::find(data).0[0].login(0, &[]).unwrap()));
+        self.0.send(Command::Login(plugins(data)[0].login(0, &[]).unwrap()));
     }
 
     #[track_caller]
@@ -334,7 +352,7 @@ fn files(dir: &Path, all: &mut Vec<PathBuf>) {
 
 /// How many accounts have a browser profile.
 fn profiles(data: &Path) -> usize {
-    let web = std::fs::read_dir(data.join("web")).unwrap().flatten();
+    let web = std::fs::read_dir(parts::folder(data, "web")).unwrap().flatten();
     web.filter(|f| f.file_name().to_string_lossy().starts_with("discord-web-")).count()
 }
 
@@ -470,7 +488,7 @@ fn an_account_from_its_sign_in_to_its_end() {
     drop(z);
 
     // it never tripped over itself
-    let log = std::fs::read_to_string(data.join("web/browser.log")).unwrap_or_default();
+    let log = std::fs::read_to_string(parts::folder(&data, "web").join("browser.log")).unwrap_or_default();
     assert!(!log.contains("Check failed"), "{log}");
     // (wpad: Windows' own search for a proxy, on the local network)
     let others: Vec<String> = site.others.lock().unwrap().iter().filter(|o| !o.contains("Host: wpad\r\n")).cloned().collect();
@@ -479,7 +497,7 @@ fn an_account_from_its_sign_in_to_its_end() {
     files(&data, &mut all);
     assert_eq!(profiles(&data), 0);
     // (the programs are links to what was built)
-    for f in all.iter().filter(|f| !f.starts_with(manifest::plugins_dir(&data).join("discord-web"))) {
+    for f in all.iter().filter(|f| !f.starts_with(manifest::plugins_dir(&data))) {
         let b = std::fs::read(f).unwrap_or_default();
         assert!(!b.windows(TOKEN.len()).any(|w| w == TOKEN.as_bytes()), "the token is in {}", f.display());
     }

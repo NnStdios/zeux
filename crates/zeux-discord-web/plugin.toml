@@ -1,0 +1,22 @@
+# Discord through its own web client, in a browser that is never on screen (docs/PLAN.md §9.2).
+# It doesn't come with Zeux: scripts/build-web.ps1 builds it and the browser it needs
+# (crates/zeux-web), a folder each for plugins/ in Zeux's folder.
+protocol = "discord-web"
+name = "Discord (web)"
+version = "0.1.0"
+wire = 1
+program = "zeux-discord-web"
+needs = ["web"]
+color = "#5865f2"
+icon = "icon.svg"
+
+[capabilities]
+read_only = true
+markdown = true
+spoilers = true
+threads = true
+
+[[login]]
+id = "window"
+name = "Discord's own page"
+note = "A window of discord.com opens and you sign in there, with your password or the QR code: Zeux doesn't see what you type. Zeux shows what that page receives, and only reads. Apps other than Discord's own are against its terms: the risk to the account is low, not zero, so try it with a second account first."

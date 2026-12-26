@@ -9,7 +9,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::engine::{self, Options, Page, Seen, Started};
+use zeux_core::web::{Seen, host_of};
+
+use crate::engine::{self, Options, Page, Started};
 
 pub struct Probe {
     url: String,
@@ -74,8 +76,7 @@ pub fn run(p: Probe, s: &Started) -> i32 {
 }
 
 async fn watch(p: Probe, profile: PathBuf) {
-    let host: &'static str = Box::leak(engine::host_of(&p.url).unwrap_or("").to_string().into_boxed_str());
-    let hosts: &'static [&'static str] = Box::leak(vec![host].into_boxed_slice());
+    let hosts = host_of(&p.url).map(str::to_string).into_iter().collect();
     let (page, mut seen) = Page::open(Options { profile, url: p.url.clone(), shown: p.show, hosts, title: "Zeux".into() });
     let t0 = tokio::time::Instant::now();
     let until = t0 + Duration::from_secs(p.seconds);
@@ -96,6 +97,8 @@ async fn watch(p: Probe, profile: PathBuf) {
             Seen::SocketClosed { .. } => println!("{at:5.1} s  socket closed"),
             Seen::Failed { url, error } => println!("{at:5.1} s  failed {} {error}", plain(&url)),
             Seen::Crashed(e) => println!("{at:5.1} s  crashed {e}"),
+            // (what only a plugin is told)
+            Seen::NoBrowser(_) => {}
             Seen::Closed => {
                 println!("{at:5.1} s  closed");
                 return;
@@ -103,12 +106,12 @@ async fn watch(p: Probe, profile: PathBuf) {
         }
     }
     println!("answers by status: {answers:?}");
-    match page.run("JSON.stringify({ua: navigator.userAgent, hidden: document.hidden, text: document.body.innerText.slice(0, 300)})").await {
+    match page.reach().run("JSON.stringify({ua: navigator.userAgent, hidden: document.hidden, text: document.body.innerText.slice(0, 300)})").await {
         Ok(v) => println!("page: {}", v.as_str().unwrap_or_default()),
         Err(e) => println!("page: {e}"),
     }
     if let Some(u) = &p.get {
-        match page.files().get(u).await {
+        match page.reach().get(u.clone()).await {
             Ok(b) => println!("got {}: {} bytes, starting {:?}", plain(u), b.len(), String::from_utf8_lossy(&b[..b.len().min(8)])),
             Err(e) => println!("got {}: {e}", plain(u)),
         }
@@ -116,7 +119,7 @@ async fn watch(p: Probe, profile: PathBuf) {
     if p.keep.is_some() {
         // what an earlier probe left, then a mark for the next one
         let marks = "(() => { const k = 'zeux-probe'; let l = 'no storage'; try { l = localStorage.getItem(k) } catch {} const c = document.cookie.includes(k); try { localStorage.setItem(k, 'here') } catch {} document.cookie = k + '=1; max-age=3600; secure'; return `kept in storage: ${l}, in a cookie: ${c}` })()";
-        match page.run(marks).await {
+        match page.reach().run(marks).await {
             Ok(v) => println!("{}", v.as_str().unwrap_or_default()),
             Err(e) => println!("kept: {e}"),
         }

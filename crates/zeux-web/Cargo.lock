@@ -3077,11 +3077,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "zeux-discord-web"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "zeux-discord",
+ "zeux-plugin",
+ "zstd 0.13.6",
+]
+
+[[package]]
 name = "zeux-plugin"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "http-body",
+ "serde",
+ "serde_json",
  "tokio",
  "zeux-core",
 ]
@@ -3092,7 +3105,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cef",
- "flate2",
  "libc",
  "rcgen",
  "rustls",
@@ -3101,7 +3113,7 @@ dependencies = [
  "tungstenite",
  "windows-sys 0.59.0",
  "zeux-core",
- "zeux-discord",
+ "zeux-discord-web",
  "zeux-plugin",
  "zstd 0.13.6",
 ]

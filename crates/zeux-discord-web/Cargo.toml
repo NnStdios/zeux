@@ -1,0 +1,18 @@
+[package]
+name = "zeux-discord-web"
+version = "0.1.0"
+edition = "2024"
+description = "Zeux: Discord through its own web client, as a plugin (a program of its own that Zeux starts)."
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+zeux-plugin = { path = "../zeux-plugin" }
+# what Discord's events mean, and pictures from its CDN
+zeux-discord = { path = "../zeux-discord" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# how Discord packs its gateway's messages
+zstd = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+flate2 = "1"
