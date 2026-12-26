@@ -53,6 +53,7 @@ function connect() {
     if (m.stuck) stuck = true
     if (m.talking) talking(m.talking)
     if ('others' in m) others = m.others
+    if ('h264' in m) h264 = m.h264
     if ('rings' in m) { rings = m.rings; ringing() }
     if (m.channel) news[m.channel] = m
     if (m.channel && m.channel === chat) { add(m, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
@@ -214,6 +215,15 @@ picks.onchange = () => {
 const VOICE = { 130: 'Lounge', 131: 'Den' }
 const channels = document.getElementById('channels'), rtc = document.getElementById('rtc'), switches = document.querySelectorAll('section [role=switch]')
 let tell, stuck = false, rings = null, call = null, stream = null, mute = false, deaf = false, screen = null, others = false
+
+// (the browser of the tests makes no H.264: here it says that it does, unless it's told not to)
+let h264 = true
+const makes = RTCRtpSender.getCapabilities.bind(RTCRtpSender)
+RTCRtpSender.getCapabilities = kind => {
+  const c = makes(kind)
+  if (kind === 'video') c.codecs = [...c.codecs.filter(c => c.mimeType !== 'video/H264'), ...h264 ? [{ mimeType: 'video/H264', clockRate: 90000 }] : []]
+  return c
+}
 
 for (const [id, name] of Object.entries(VOICE)) {
   const a = make('div', { role: 'button', tabindex: 0, 'data-list-item-id': `channels___${id}` }, name)

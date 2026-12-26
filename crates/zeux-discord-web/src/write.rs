@@ -246,6 +246,9 @@ fn picks(source: &str) -> String {
     )
 }
 
+/// Whether the browser can send video as H.264.
+const MAKES_H264: &str = "return !!RTCRtpSender.getCapabilities('video')?.codecs.some(c => c.mimeType.toLowerCase() === 'video/h264')";
+
 /// What every script here can use. `room`, `path` and `rings` are set before it: while a call rings,
 /// a dialog in front may be that call's, whose buttons are only for the user.
 const TOOLS: &str = r#"
@@ -944,6 +947,11 @@ impl Desk {
             Some("on") => return Ok(Value::Null),
             Some(_) => return Err("Discord doesn't let you share your screen in this channel".into()),
             None => return Err("Discord's page doesn't show its button for it".into()),
+        }
+        // Discord takes the picture as H.264. From a browser that can't make that, nobody would see
+        // anything (its "error 2012"), and soon after the whole page would crash, the call with it.
+        if self.js(MAKES_H264).await? != true {
+            return Err("Discord takes it only as H.264 video, which Zeux's browser can't make yet. The call goes on".into());
         }
         // (the picture goes without it too)
         let silent = self.hand.sound(sound).await.err();

@@ -737,6 +737,13 @@ fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     p.voice();
     shared(z, false);
 
+    // a browser without H.264: the page isn't even asked, and the call goes on
+    p.ws.send(Frame::text(json!({"h264": false}).to_string())).unwrap();
+    share(z, Some("screen:0:0"));
+    z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("H.264")).then_some(()));
+    shared(z, false);
+    p.ws.send(Frame::text(json!({"h264": true}).to_string())).unwrap();
+
     // a window that isn't there
     share(z, Some("window:1:0"));
     assert!(asked_like(seen, "GET /made-up/screen/").ends_with("Error"));
