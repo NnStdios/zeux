@@ -48,6 +48,8 @@
 //! - Calls: say `voice` in the manifest, give channels the kind [`ChannelKind::Voice`], and on
 //!   `AccountCommand::Join` and then `Voice` open one with [`Ctx::call`] ([`voice`] shows it). It
 //!   carries Opus; Zeux has the microphone, and all the user sets about it.
+//! - A platform without an API of its own: its web client in the hidden browser that Zeux's
+//!   plugins share ([`web`]). [`part`] is for making something else plugins share.
 //! - When Zeux closes, `rx` does: a second is left to say goodbye and return.
 
 use std::collections::HashMap;
@@ -58,7 +60,9 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Notify, mpsc};
 
+pub mod part;
 pub mod upload;
+pub mod web;
 
 pub use zeux_core::*;
 
@@ -138,12 +142,17 @@ pub fn serve(connector: impl Connector) -> ! {
 /// The same, but it returns when Zeux closes stdin, for a program with something of its own to
 /// end; and it answers on `out`, for one whose stdout others may write to.
 pub fn serve_to(connector: impl Connector, out: impl AsyncWrite + Unpin) -> std::io::Result<()> {
+    run(connector.protocol(), serve_on(&connector, BufReader::new(tokio::io::stdin()), out))
+}
+
+/// Runs what serves a plugin, in a runtime of its own.
+fn run(name: &str, serving: impl Future<Output = std::io::Result<()>>) -> std::io::Result<()> {
     if std::io::stdin().is_terminal() {
-        eprintln!("This is a plugin for Zeux ({}): Zeux starts it. Put its folder, with plugin.toml, in plugins/ in Zeux's folder.", connector.protocol());
+        eprintln!("This is a plugin for Zeux ({name}): Zeux starts it. Put its folder, with plugin.toml, in plugins/ in Zeux's folder.");
         std::process::exit(2);
     }
     zeux_core::memory::give_back();
-    // a panic in one account would leave it dead with nobody told: the whole plugin stops
+    // a panic in one task would leave its account dead with nobody told: the whole plugin stops
     // instead, and Zeux starts it again
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
@@ -151,7 +160,7 @@ pub fn serve_to(connector: impl Connector, out: impl AsyncWrite + Unpin) -> std:
         std::process::exit(101);
     }));
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().inspect_err(|e| eprintln!("can't start: {e}"))?;
-    let r = rt.block_on(serve_on(&connector, BufReader::new(tokio::io::stdin()), out));
+    let r = rt.block_on(serving);
     if let Err(e) = &r {
         eprintln!("the pipe to Zeux: {e}");
     }
@@ -170,6 +179,7 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
     let (say_tx, mut said) = mpsc::unbounded_channel();
     let sound = Arc::new(Wire { out: say_tx, calls: Mutex::default() });
     set_audio(sound.clone());
+    web::serve(sound.out.clone());
     let mut lines = input.lines();
     let mut workers = Workers::now();
     let mut stuck_before = false;
@@ -221,6 +231,8 @@ async fn serve_on(connector: &dyn Connector, input: impl AsyncBufRead + Unpin, m
                         out.flush().await?;
                     }
                     Ok(ToPlugin::Voice { account, call, hear }) => sound.heard(account, call, hear),
+                    Ok(ToPlugin::Peer { peer, say }) if peer == zeux_core::web::PART => web::heard(say),
+                    Ok(ToPlugin::Peer { peer, .. }) => eprintln!("{peer:?} said something, but nothing here knows it"),
                     // (not the line itself: it can have a password in it)
                     Err(e) => eprintln!("a line from Zeux wasn't understood: {e}"),
                 }
@@ -343,6 +355,7 @@ mod tests {
 
     #[tokio::test]
     async fn serves_accounts_and_ends_with_its_input() {
+        let _turn = web::tests::TURNS.lock().await;
         let (mut zeux, stdin) = tokio::io::duplex(4096);
         let (stdout, from) = tokio::io::duplex(4096);
         let served = tokio::spawn(async move { serve_on(&Parrot, BufReader::new(stdin), stdout).await });

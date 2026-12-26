@@ -11077,6 +11077,8 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "http-body",
+ "serde",
+ "serde_json",
  "tokio",
  "zeux-core",
  "zeux-voice",

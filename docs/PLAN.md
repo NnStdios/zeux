@@ -315,6 +315,15 @@ written in any language.
   would have to be made for each system.
 - The built-in three run as plugins do, each in a process of its own (§11.1, "A crash never
   takes Zeux down").
+- **Parts** are for what several platforms need and each would be too heavy to have alone (the
+  browser, §9.2): a plugin with `part = true` in its manifest, no accounts, and one process for
+  all. A platform says `needs = ["web"]`. The two talk through Zeux, which passes on what they say
+  as it is (`zeux_core::parts`): no socket is open, neither has to find the other, and a platform
+  reaches only what its manifest names. A part runs from the first thing a platform says to it
+  until none is in touch; when it crashes or hangs it's ended, whoever was in touch is told, and it
+  starts again when one of them has something new to say. Settings → Plugins shows it after the
+  platforms, and a platform whose part isn't there says which one it wants. In the SDK:
+  `zeux_plugin::part` to make one, `zeux_plugin::web` to use the browser.
 
 ### 9.2 Platforms through their web client (`crates/zeux-web`, a prototype)
 

@@ -19,6 +19,8 @@ pub fn connectors(data: Option<&Path>) -> Vec<Box<dyn Connector>> {
             program,
             args: vec!["--platform".into(), c.protocol().into(), data.to_string_lossy().into_owned()],
             dir: None,
+            needs: vec![],
+            keeps: None,
             capabilities: c.capabilities(),
             log: Some(log_path(data, c.protocol())),
             patience,

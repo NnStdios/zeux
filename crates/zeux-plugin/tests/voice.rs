@@ -25,6 +25,8 @@ fn zeux(data: &Path) -> Hub {
         program: built(),
         args: vec![],
         dir: None,
+        needs: vec![],
+        keeps: None,
         capabilities: Capabilities { voice: true, ..Default::default() },
         log: None,
         patience: PATIENCE,

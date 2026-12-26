@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
+pub use serde_json::value::RawValue;
 
 use crate::voice::{Hear, Say};
 use crate::{AccountCommand, Event, Habits, Indexing, Presence, Start};
@@ -44,6 +45,9 @@ pub enum ToPlugin {
     /// Are you there? Answered with `FromPlugin::Alive` and its number before the next line is
     /// read. Only one that has said `Alive` is asked.
     Ping(u64),
+    /// From another plugin (see [`crate::parts`]): from the part `peer` to a platform that needs
+    /// it, or from the platform `peer` to a part.
+    Peer { peer: String, say: Between },
 }
 
 /// What a plugin tells Zeux.
@@ -59,6 +63,19 @@ pub enum FromPlugin {
     Alive { ping: u64, stuck: bool },
     /// An account's `run` returned (signed out, its login failed): it gets no more commands.
     Ended { account: String },
+    /// To another plugin, as [`ToPlugin::Peer`]: `peer` is who it's for.
+    Peer { peer: String, say: Between },
+}
+
+/// What a platform and a part say to each other through Zeux ([`crate::parts`]).
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Between {
+    /// Theirs to understand.
+    Said(Box<RawValue>),
+    /// The other one isn't there (any more), and why. A platform that is told so answers with the
+    /// same, and what it says next is for the next run of the part; said by itself, it means that
+    /// it doesn't need the part any more.
+    Gone(String),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -260,6 +277,13 @@ mod tests {
         let to: ToPlugin = decode(r#"{"v":1,"m":{"Voice":{"account":"p/a","call":3,"hear":{"Frame":{"opus":"AA=="}}}}}"#).unwrap();
         assert!(matches!(to, ToPlugin::Voice { hear: Hear::Frame { opus, last: false }, .. } if opus == [0]));
         assert!(decode::<ToPlugin>(r#"{"v":1,"m":{"Voice":{"account":"p/a","call":3,"hear":{"Frame":{"opus":"not base64"}}}}}"#).is_err());
+    }
+
+    #[test]
+    fn what_plugins_say_to_each_other_is_passed_on_as_it_is() {
+        let line = r#"{"v":1,"m":{"Peer":{"peer":"web","say":{"Said":{"b": [1.0, "\u017e"], "a":null}}}}}"#;
+        let FromPlugin::Peer { peer, say } = decode(line).unwrap() else { panic!() };
+        assert_eq!(encode(&ToPlugin::Peer { peer, say }).unwrap(), line);
     }
 
     #[test]

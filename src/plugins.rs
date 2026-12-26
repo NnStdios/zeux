@@ -1,7 +1,9 @@
-//! Settings → Plugins: the platforms Zeux has (its own, then the plugins'), whether each is on,
+//! Settings → Plugins: the platforms Zeux has (its own, then the plugins', then what those share:
+//! `zeux_core::parts`), whether each is on,
 //! how its program is doing, starting it again, and what it said (its log).
 
-use crate::{App, AppWindow, PlatformEntry, backend, st};
+use crate::backend::{self, Shares};
+use crate::{App, AppWindow, PlatformEntry, st};
 use slint::{Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -72,12 +74,14 @@ pub fn show(ui: &AppWindow) {
         let mut v: Vec<PlatformEntry> = backend::platforms()
             .into_iter()
             .map(|(id, version, caps, apart)| {
+                let shares = backend::shares(id);
                 let on = !page.off.contains(id);
                 let health = page.health.get(id).cloned().unwrap_or_default();
                 let log = if page.log.as_deref() == Some(id) { Some(log_text(id)) } else { None };
-                row(id, version, &caps, apart, on, count(id), &health, log)
+                row(id, version, &caps, apart, on, count(id), &shares, &health, log)
             })
             .collect();
+        v.sort_by_key(|r| r.part);
         v.extend(backend::unusable().iter().map(|(dir, why)| PlatformEntry {
             name: dir.file_name().unwrap_or_default().to_string_lossy().as_ref().into(),
             broken: true,
@@ -105,9 +109,11 @@ pub fn show(ui: &AppWindow) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn row(id: &str, version: &str, caps: &Capabilities, apart: bool, on: bool, accounts: usize, h: &Health, log: Option<String>) -> PlatformEntry {
+fn row(id: &str, version: &str, caps: &Capabilities, apart: bool, on: bool, accounts: usize, shares: &Shares, h: &Health, log: Option<String>) -> PlatformEntry {
     let mut about = vec![if version.is_empty() { "Part of Zeux".to_string() } else { format!("Version {version}") }];
-    if on {
+    if let Some(of) = &shares.part_of {
+        about.push(if of.is_empty() { "no platform needs it".into() } else { format!("shared by {}", of.join(", ")) });
+    } else if on {
         about.push(match accounts {
             0 => "no accounts".into(),
             1 => "1 account".into(),
@@ -119,17 +125,19 @@ fn row(id: &str, version: &str, caps: &Capabilities, apart: bool, on: bool, acco
     }
     let (state, tone) = match &h.state {
         _ if !on => ("Off", 0),
+        _ if shares.missing.is_some() => ("Can't be used", 3),
         Some(ProgramState::Stopped { .. }) => ("Restarting", 2),
         Some(ProgramState::Failed { .. }) => ("Can't start", 3),
         Some(ProgramState::Running) => ("Running", 1),
         None if !apart && accounts > 0 => ("Running", 1),
         _ => ("Not in use", 0),
     };
-    let problem = match (&h.state, &h.last) {
+    let problem = match (&h.state, &h.last, shares.missing) {
         _ if !on => String::new(),
-        (Some(ProgramState::Failed { why }), _) => why.clone(),
-        (Some(ProgramState::Stopped { why, .. }), _) => format!("It stopped ({why}); starting it again at {}", time::clock(h.again_ms)),
-        (_, Some((at, why))) => {
+        (.., Some(part)) => format!("It needs the plugin “{part}” too, which isn't in the plugins folder"),
+        (Some(ProgramState::Failed { why }), ..) => why.clone(),
+        (Some(ProgramState::Stopped { why, .. }), ..) => format!("It stopped ({why}); starting it again at {}", time::clock(h.again_ms)),
+        (_, Some((at, why)), _) => {
             let times = if h.stops == 1 { "Stopped once".into() } else { format!("Stopped {} times", h.stops) };
             format!("{times} since Zeux started, last at {} ({why})", time::clock(*at))
         }
@@ -139,12 +147,13 @@ fn row(id: &str, version: &str, caps: &Capabilities, apart: bool, on: bool, acco
         id: id.into(),
         name: caps.name.as_str().into(),
         about: about.join(" · ").into(),
-        abilities: abilities(caps).into(),
+        abilities: if shares.part_of.is_some() { String::new() } else { abilities(caps) }.into(),
         state: state.into(),
         tone,
         problem: problem.into(),
         on,
         apart,
+        part: shares.part_of.is_some(),
         broken: false,
         log_open: log.is_some(),
         log: log.unwrap_or_default().into(),
@@ -276,13 +285,13 @@ mod tests {
     fn a_row_says_how_it_is() {
         let caps = Capabilities { name: "IRC".into(), replies: true, uploads: Uploads::Pictures, ..Default::default() };
         let of = |apart, on, accounts, h: &Health| {
-            let r = row("irc", "0.1.0", &caps, apart, on, accounts, h, None);
+            let r = row("irc", "0.1.0", &caps, apart, on, accounts, &Shares::default(), h, None);
             (r.state.to_string(), r.tone, r.problem.to_string())
         };
         let mut h = Health::default();
         assert_eq!(of(true, true, 0, &h).0, "Not in use");
         assert_eq!(of(false, true, 1, &h).0, "Running");
-        assert_eq!(row("irc", "0.1.0", &caps, true, true, 1, &h, None).about.as_str(), "Version 0.1.0 · 1 account");
+        assert_eq!(row("irc", "0.1.0", &caps, true, true, 1, &Shares::default(), &h, None).about.as_str(), "Version 0.1.0 · 1 account");
         assert_eq!(abilities(&caps), "Messages, replies, pictures");
         assert_eq!(abilities(&Capabilities::default()), "Text messages");
         assert_eq!(abilities(&Capabilities { read_only: true, threads: true, ..Default::default() }), "Messages (only to read), threads");
@@ -300,6 +309,18 @@ mod tests {
         assert_eq!(of(true, false, 0, &h), ("Off".into(), 0, String::new()));
         h.state = Some(ProgramState::Failed { why: "no such file".into() });
         assert_eq!(of(true, true, 1, &h), ("Can't start".into(), 3, "no such file".into()));
+    }
+
+    #[test]
+    fn what_plugins_share_has_a_row_too() {
+        let of = |shares: Shares, h: &Health| row("web", "0.1.0", &Capabilities { name: "Browser".into(), ..Default::default() }, true, true, 0, &shares, h, None);
+        let mut h = Health::default();
+        let r = of(Shares { part_of: Some(vec!["Discord (web)"]), missing: None }, &h);
+        assert!(r.part && r.about == "Version 0.1.0 · shared by Discord (web)" && r.abilities.is_empty() && r.state == "Not in use", "{r:?}");
+        // one that has all it needs but the browser
+        h.state = Some(ProgramState::Running);
+        let r = of(Shares { part_of: None, missing: Some("web") }, &h);
+        assert!(!r.part && r.state == "Can't be used" && r.tone == 3 && r.problem.contains("“web”"), "{r:?}");
     }
 
     #[test]

@@ -8,6 +8,9 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 zeux-core = { path = "../zeux-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "io-std", "io-util"] }
+# what a plugin and a part say to each other
+serde = "1.0.230"
+serde_json = { version = "1", features = ["raw_value"] }
 # a request's body that counts what went (both are reqwest's own)
 bytes = "1"
 http-body = "1"
@@ -15,8 +18,14 @@ http-body = "1"
 [dev-dependencies]
 # a call with tests/voice.rs
 zeux-voice = { path = "../zeux-voice" }
+tokio = { version = "1", features = ["test-util"] }
 
 # A whole plugin, and what tests/echo.rs runs.
 [[example]]
 name = "zeux-echo"
 path = "examples/echo/main.rs"
+
+# A page in the browser plugins share: what tests/web.rs runs.
+[[example]]
+name = "zeux-web-example"
+path = "examples/web/main.rs"

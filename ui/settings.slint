@@ -4052,7 +4052,7 @@ component PlatformRow inherits Rectangle {
                     tone: root.tint;
                 }
                 if !root.narrow && p.apart: PlatformButtons { p: p; }
-                if !p.broken: Toggle {
+                if !p.broken && !p.part: Toggle {
                     controlled: true;
                     checked: p.on;
                     toggled(on) => { AppState.platform-power(p.id, on); }

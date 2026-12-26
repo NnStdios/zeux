@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::parts::{Links, Parts};
 use crate::voice::{self, Opening, Say};
 use crate::wire::{self, FromPlugin, ToPlugin};
 use crate::{AccountCommand, BoxFuture, Capabilities, Connector, Ctx, Event, Events, ProgramState, Start, Status};
@@ -39,6 +40,10 @@ pub struct Plugin {
     pub args: Vec<String>,
     /// The folder it runs in; none: Zeux's.
     pub dir: Option<PathBuf>,
+    /// The parts it needs, by name ([`crate::parts`]).
+    pub needs: Vec<String>,
+    /// For a part: the folder it keeps its things in ([`crate::parts::folder`]).
+    pub keeps: Option<PathBuf>,
     /// What it can do.
     pub capabilities: Capabilities,
     /// Where its stderr goes; none: Zeux's own stderr.
@@ -62,6 +67,8 @@ pub struct ProcessConnector {
     protocol: &'static str,
     caps: Capabilities,
     plugin: Arc<Plugin>,
+    /// Where those it needs are.
+    parts: Arc<Parts>,
     /// The running supervisor and its mailbox, once the first account has started it.
     sup: Arc<Mutex<Option<Supervisor>>>,
 }
@@ -75,7 +82,13 @@ impl ProcessConnector {
         if caps.name.is_empty() {
             caps.name = plugin.protocol.clone();
         }
-        ProcessConnector { protocol, caps, plugin: Arc::new(plugin), sup: Arc::new(Mutex::new(None)) }
+        ProcessConnector { protocol, caps, plugin: Arc::new(plugin), parts: Arc::default(), sup: Arc::new(Mutex::new(None)) }
+    }
+
+    /// With the parts there are, for one that needs any.
+    pub fn with(mut self, parts: &Arc<Parts>) -> Self {
+        self.parts = parts.clone();
+        self
     }
 
     /// The supervisor's mailbox, starting it if it isn't running.
@@ -85,7 +98,7 @@ impl ProcessConnector {
             return tx.clone();
         }
         let (tx, rx) = mpsc::unbounded_channel();
-        let task = tokio::spawn(supervise(self.protocol, self.plugin.clone(), events.clone(), rx));
+        let task = tokio::spawn(supervise(self.protocol, self.plugin.clone(), self.parts.clone(), events.clone(), rx));
         *s = Some((tx.clone(), task));
         tx
     }
@@ -209,7 +222,7 @@ enum End {
 
 /// Whether a run of the plugin still answers.
 #[derive(Default)]
-struct Pulse {
+pub(crate) struct Pulse {
     /// The last question's number.
     asked: u64,
     /// The last one answered; none: it never said it answers, so it isn't asked.
@@ -221,18 +234,18 @@ struct Pulse {
 }
 
 impl Pulse {
-    fn missed(&self) -> u64 {
+    pub fn missed(&self) -> u64 {
         self.answered.map_or(0, |a| self.asked.saturating_sub(a))
     }
 
-    fn alive(&mut self, ping: u64, stuck: bool) {
+    pub fn alive(&mut self, ping: u64, stuck: bool) {
         self.answered = Some(ping);
         self.stuck = if stuck { self.stuck + 1 } else { 0 };
         self.unread.retain(|(n, ..)| *n > ping);
     }
 
     /// The next question, or how it hangs.
-    fn ask(&mut self, every: Duration) -> Result<Option<u64>, String> {
+    pub fn ask(&mut self, every: Duration) -> Result<Option<u64>, String> {
         let secs = (every * MISSES as u32).as_secs();
         if self.missed() >= MISSES {
             return Err(format!("no answer for {secs} s"));
@@ -254,18 +267,18 @@ impl Pulse {
     }
 }
 
-struct Running {
+pub(crate) struct Running {
     /// Lines to its stdin, by a task of their own, so a plugin that is slow to read never
     /// holds up reading what it sends.
     stdin: mpsc::UnboundedSender<String>,
     /// What it sent, read off its stdout; closed when it exits.
-    out: mpsc::UnboundedReceiver<Result<FromPlugin, String>>,
+    pub out: mpsc::UnboundedReceiver<Result<FromPlugin, String>>,
     child: tokio::process::Child,
-    since: Instant,
+    pub since: Instant,
 }
 
 impl Running {
-    fn send(&self, m: &ToPlugin) {
+    pub fn send(&self, m: &ToPlugin) {
         match wire::encode(m) {
             Ok(line) => {
                 let _ = self.stdin.send(line);
@@ -273,14 +286,42 @@ impl Running {
             Err(e) => eprintln!("zeux plugin: can't encode a message: {e}"),
         }
     }
+
+    /// Ends it: closing its stdin tells it to; a moment, then it's killed. How it exited.
+    pub async fn end(mut self) -> String {
+        drop(self.stdin);
+        match tokio::time::timeout(Duration::from_secs(3), self.child.wait()).await {
+            Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
+            Err(_) => {
+                let _ = self.child.kill().await;
+                "it closed its output".into()
+            }
+        }
+    }
+
+    /// Ends it at once.
+    pub async fn kill(&mut self) {
+        let _ = self.child.kill().await;
+    }
 }
 
-fn start(plugin: &Plugin) -> std::io::Result<Running> {
+/// When a plugin is asked whether it's there.
+pub(crate) fn pings(every: Duration) -> tokio::time::Interval {
+    let mut t = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+    // (after a sleep, or a busy moment: one question, not all that were missed)
+    t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    t
+}
+
+pub(crate) fn start(plugin: &Plugin) -> std::io::Result<Running> {
     wire::sweep();
     let mut cmd = tokio::process::Command::new(&plugin.program);
     cmd.args(&plugin.args).env("ZEUX_WIRE_DIR", wire::dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
     if let Some(d) = &plugin.dir {
         cmd.current_dir(d);
+    }
+    if let Some(d) = &plugin.keeps {
+        cmd.env(crate::parts::FOLDER, d);
     }
     // no console window of its own (CREATE_NO_WINDOW)
     #[cfg(windows)]
@@ -337,7 +378,7 @@ fn waits(cmd: &AccountCommand) -> bool {
 }
 
 /// Runs the plugin for as long as it has accounts.
-async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, mut rx: mpsc::UnboundedReceiver<Msg>) {
+async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, parts: Arc<Parts>, events: Events, mut rx: mpsc::UnboundedReceiver<Msg>) {
     let mut accounts: HashMap<String, (PathBuf, oneshot::Sender<()>)> = HashMap::new();
     let mut presence = crate::watch_presence();
     let mut indexing = crate::watch_indexing();
@@ -433,10 +474,9 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
             p.send(&ToPlugin::Command { account, cmd });
         }
         let mut calls = Calls::default();
+        let mut links = Links::new(protocol, &plugin.needs, &parts, &p.stdin, &events);
         let mut pulse = Pulse::default();
-        let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + plugin.ping, plugin.ping);
-        // (after a sleep, or a busy moment: one question, not all that were missed)
-        ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut ping = pings(plugin.ping);
         // until it exits, hangs, or has no accounts left
         let ended = loop {
             tokio::select! {
@@ -504,6 +544,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                             calls.say(account, call, say, &p, &events);
                         }
                     }
+                    Some(Ok(FromPlugin::Peer { peer, say })) => links.say(&peer, say),
                     Some(Ok(FromPlugin::Alive { ping, stuck })) => pulse.alive(ping, stuck),
                     Some(Ok(FromPlugin::Ended { account })) => {
                         calls.end(&account);
@@ -521,22 +562,16 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
             }
         };
         drop(calls);
+        drop(links);
         // one that doesn't answer isn't given time to end: it could still wake up and do what
         // it hasn't read, which the next one is told again
         let silent = pulse.missed() >= if let End::Asked = ended { 2 } else { MISSES };
         if silent && !matches!(ended, End::NoAccounts) {
-            let _ = p.child.kill().await;
+            p.kill().await;
             held.extend(pulse.unread.into_iter().map(|(_, account, cmd)| (account, cmd)).filter(|(a, _)| accounts.contains_key(a) && !signing_in.contains(a)));
         }
-        // closing its stdin tells it to end; a moment, then it's killed
-        drop(p.stdin);
-        let exit = match tokio::time::timeout(Duration::from_secs(3), p.child.wait()).await {
-            Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
-            Err(_) => {
-                let _ = p.child.kill().await;
-                "it closed its output".into()
-            }
-        };
+        let since = p.since;
+        let exit = p.end().await;
         let status = match &ended {
             End::Stopped => exit,
             End::Hung(how) => how.clone(),
@@ -549,7 +584,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 continue;
             }
         };
-        if p.since.elapsed() > Duration::from_secs(60) {
+        if since.elapsed() > Duration::from_secs(60) {
             wait = Duration::from_secs(1);
         }
         // nothing is saved for these to restore, and the password isn't sent a second time
@@ -677,6 +712,8 @@ done
             program: "sh".into(),
             args: vec!["plugin.sh".into()],
             dir: Some(base.clone()),
+            needs: vec![],
+            keeps: None,
             capabilities: Capabilities { reactions: true, voice: true, ..Default::default() },
             log: Some(log.clone()),
             patience: PATIENCE,
@@ -766,6 +803,8 @@ done
             program: "sh".into(),
             args: vec!["plugin.sh".into()],
             dir: Some(base.clone()),
+            needs: vec![],
+            keeps: None,
             capabilities: Capabilities::default(),
             log: None,
             patience: PATIENCE,
@@ -837,6 +876,8 @@ done
             program: "sh".into(),
             args: vec!["plugin.sh".into()],
             dir: Some(base.clone()),
+            needs: vec![],
+            keeps: None,
             capabilities: Capabilities::default(),
             log: None,
             patience: PATIENCE,
@@ -862,6 +903,8 @@ done
             program: "/nonexistent/zeux-plugin".into(),
             args: vec![],
             dir: None,
+            needs: vec![],
+            keeps: None,
             capabilities: Capabilities::default(),
             log: None,
             patience: PATIENCE,

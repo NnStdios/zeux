@@ -13,6 +13,8 @@
 //! color = "#7fb2ff"
 //! icon = "icon.svg"           # one shape, drawn in the colour
 //! chat_hint = "#channel or a nickname"  # what starting a chat takes, if it can
+//! needs = ["web"]             # the parts it can't do without, by their protocol
+//! part = true                 # it's no platform, but one of those (crate::parts)
 //!
 //! [capabilities]              # zeux_core::Capabilities; what's left out it can't do
 //! replies = true
@@ -62,6 +64,12 @@ pub struct Manifest {
     /// What `AccountCommand::StartChat` takes, as the new-chat box says it while it's empty.
     #[serde(default)]
     pub chat_hint: String,
+    /// The parts it needs, by their protocol ([`crate::parts`]).
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// It's a part: something platforms need, with no accounts of its own.
+    #[serde(default)]
+    pub part: bool,
     #[serde(default)]
     pub capabilities: Capabilities,
     /// What the message box lists when a message starts with `/`. They're sent as any message
@@ -153,6 +161,12 @@ impl Manifest {
         if !m.icon.is_empty() && !inside(&m.icon) {
             return Err(format!("icon {:?} isn't in its folder", m.icon));
         }
+        if let Some(n) = m.needs.iter().find(|n| !id_ok(n) || **n == m.protocol) {
+            return Err(format!("it can't need {n:?}"));
+        }
+        if m.part && !m.needs.is_empty() {
+            return Err("a part can't need another".into());
+        }
         for (i, c) in m.command.iter().enumerate() {
             if c.name.is_empty() || !c.name.bytes().all(|b| b.is_ascii_lowercase()) {
                 return Err(format!("command {:?}: only lowercase letters", c.name));
@@ -210,6 +224,8 @@ impl Manifest {
             program: self.program_path(),
             args: self.args.clone(),
             dir: Some(self.dir.clone()),
+            needs: self.needs.clone(),
+            keeps: self.part.then(|| crate::parts::folder(data_dir, &self.protocol)),
             capabilities: self.capabilities.clone(),
             log: Some(process::log_path(data_dir, &self.protocol)),
             patience: process::PATIENCE,
@@ -347,6 +363,9 @@ fields = [
             ("#7fb2ff", "blue", "color"),
             ("id = \"password\", label", "id = \"server\", label", "two fields"),
             ("name = \"IRC\"", "", "name"),
+            ("wire = 1", "wire = 1\nneeds = [\"../web\"]", "can't need"),
+            ("wire = 1", "wire = 1\nneeds = [\"irc\"]", "can't need"),
+            ("wire = 1", "wire = 1\npart = true\nneeds = [\"web\"]", "a part"),
         ] {
             let e = parse(&IRC.replacen(from, to, 1)).unwrap_err();
             assert!(e.contains(why), "{to}: {e}");

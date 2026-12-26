@@ -600,6 +600,7 @@ export struct PlatformEntry {
     problem: string,     // what went wrong with it, if anything did
     on: bool,
     apart: bool,         // a program of its own: it can be restarted, and has a log
+    part: bool,          // no platform: what plugins share, there while one needs it
     broken: bool,        // a plugin that can't be used (`problem` says why)
     log-open: bool,
     log: string,

@@ -10,7 +10,7 @@ use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, LazyLock, RwLock};
 use zeux_core::manifest::Manifest;
 use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind, RoomChange};
 
@@ -1653,7 +1653,7 @@ fn empty_profile() -> ProfileData {
             WorkspaceData { kind: "discord", name: "Discord", servers: vec![] },
         ]
         .into_iter()
-        .chain(plugins().iter().map(|m| WorkspaceData { kind: core::wire::intern(&m.protocol), name: &m.name, servers: vec![] }))
+        .chain(plugins().iter().filter(|m| !m.part).map(|m| WorkspaceData { kind: core::wire::intern(&m.protocol), name: &m.name, servers: vec![] }))
         .collect(),
         dms: vec![],
         inbox: vec![],
@@ -2053,8 +2053,32 @@ fn connectors() -> Vec<Box<dyn core::Connector>> {
     all
 }
 
+/// The parts there are: what plugins share.
+static PARTS: LazyLock<Arc<core::parts::Parts>> = LazyLock::new(Arc::default);
+
 fn connector(m: &Manifest, data: &Path) -> Box<dyn core::Connector> {
-    Box::new(core::process::ProcessConnector::new(m.plugin(data)))
+    match m.part {
+        true => PARTS.add(m.plugin(data)),
+        false => Box::new(core::process::ProcessConnector::new(m.plugin(data)).with(&PARTS)),
+    }
+}
+
+/// What a plugin has to do with parts.
+#[derive(Default)]
+pub struct Shares {
+    /// It's one itself: the names of the platforms that need it.
+    pub part_of: Option<Vec<&'static str>>,
+    /// What it needs that isn't there.
+    pub missing: Option<&'static str>,
+}
+
+pub fn shares(protocol: &str) -> Shares {
+    let Some(m) = plugin(protocol) else { return Shares::default() };
+    let needs = |m: &Manifest, part: &str| m.needs.iter().any(|n| n == part);
+    Shares {
+        part_of: m.part.then(|| plugins().iter().filter(|p| needs(p, protocol)).map(|p| p.name.as_str()).collect()),
+        missing: m.needs.iter().find(|n| !plugin(n).is_some_and(|p| p.part)).map(|n| n.as_str()),
+    }
 }
 
 /// The plugins that come with Zeux (`default-members` in Cargo.toml: built with it).
@@ -2192,7 +2216,7 @@ pub fn show_platforms(ui: &AppWindow) {
 
 /// The platforms you can add an account on: the ones that are on.
 fn show_login_platforms(ui: &AppWindow) {
-    let all = ["matrix", "mumble", "discord"].into_iter().chain(plugins().iter().map(|m| m.protocol.as_str()));
+    let all = ["matrix", "mumble", "discord"].into_iter().chain(plugins().iter().filter(|m| !m.part).map(|m| m.protocol.as_str()));
     st(ui).set_login_platforms(model(all.filter(|p| !crate::plugins::is_off(p)).map(SharedString::from).collect()));
 }
 
