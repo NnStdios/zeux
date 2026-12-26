@@ -2814,10 +2814,11 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 with_net(|n| n.talking.insert(account.clone(), (users.into_iter().collect(), me)));
                 show_talking(ui);
                 talking_in(app, &account);
+                crate::calls::show(app, ui);
             }
             Event::Voice { account, status } => {
                 voice_in(ui, &account, status);
-                show_call(app, ui);
+                crate::calls::show(app, ui);
             }
             Event::Ring { account, room, on } => ring_in(ui, account, room, on),
             Event::StreamUrl { event, url, header, .. } => {
@@ -2839,7 +2840,7 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
         open_pending(app, ui);
         crate::back::reopen(app, ui);
         show_ring(ui);
-        show_call(app, ui);
+        crate::calls::show(app, ui);
     }
 }
 
@@ -7512,7 +7513,8 @@ fn into_call(ui: &AppWindow, account: &str, room: &str, server: Option<String>) 
         voice_on(ui, account);
     }
     st(ui).set_in_voice(true);
-    st(ui).set_voice_waiting(false);
+    // (one that isn't Zeux's own says when it's there)
+    st(ui).set_voice_waiting(own_sound(account));
 }
 
 // ------------------------------------------------------------------ calls in DMs
@@ -7551,7 +7553,7 @@ fn call_dm(app: &App, ui: &AppWindow, account: &str, room: &str) {
     s.set_voice_server(c.name.as_str().into());
     s.set_voice_protocol(protocol.into());
     refresh_channel_rows(app);
-    show_call(app, ui);
+    crate::calls::show(app, ui);
 }
 
 /// The phone in an open DM's header: into its call, or out of it.
@@ -7559,23 +7561,58 @@ pub fn call_here(app: &App, ui: &AppWindow) {
     let Some((account, room)) = room_key(app) else { return };
     if direct_call().is_some_and(|k| k.0 == account && k.1 == room) {
         leave_voice(ui);
-        return show_call(app, ui);
+        return crate::calls::show(app, ui);
     }
     call_dm(app, ui, &account, &room);
 }
 
-/// What the open chat's header says of its call: you're "in" it, somebody else is ("on"), or
-/// there is none ("").
-pub fn show_call(app: &App, ui: &AppWindow) {
-    let at = room_key(app).filter(|_| app.dm.is_some()).map_or("", |(account, room)| {
-        let on = with_net(|n| n.dms.get(&account).is_some_and(|all| all.iter().any(|d| d.room == room && !d.in_call.is_empty()))).unwrap_or(false);
-        match direct_call().is_some_and(|k| k.0 == account && k.1 == room) {
-            true => "in",
-            false if on => "on",
-            false => "",
+/// Who is in the DM's call, and whom it calls. `mine`: you're in it too, and the one the DM is
+/// with has a place there also while they aren't.
+pub fn people_of_dm(ui: &AppWindow, (account, room): &(String, String), mine: bool) -> Vec<CallPerson> {
+    let s = st(ui);
+    with_net(|n| {
+        let d = n.dms.get(account)?.iter().find(|d| d.room == *room)?;
+        let talk = n.talking.get(account);
+        let person = |u: &core::VoiceUserInfo| VoiceUser {
+            name: u.name.clone().into(),
+            avatar: avatar_key(account, &u.avatar),
+            initials: initials(&u.name),
+            color: colour_of(&u.id, &u.name),
+            talking: !u.muted && talk.is_some_and(|t| t.0.contains(&u.id)),
+            muted: u.muted,
+            deafened: u.deafened,
+            streaming: u.live,
+            is_me: false,
+        };
+        let there = d.call.iter().map(|u| CallPerson { who: person(u), here: true, rings: false });
+        let mut all: Vec<CallPerson> = there.chain(d.calls.iter().map(|u| CallPerson { who: person(u), here: false, rings: true })).collect();
+        if !mine {
+            return Some(all);
         }
-    });
-    st(ui).set_chat_call(at.into());
+        // (a group's `user` is the group)
+        if all.is_empty() && d.user != d.room {
+            let who = VoiceUser { name: d.name.clone().into(), avatar: avatar_key(account, &d.avatar), initials: initials(&d.name), color: person_color(&d.user), ..Default::default() };
+            all.push(CallPerson { who, here: false, rings: false });
+        }
+        let me = n.accounts.iter().find(|a| a.id == *account)?;
+        let name = if me.display_name.is_empty() { &me.handle } else { &me.display_name };
+        let muted = s.get_mic_muted();
+        let who = VoiceUser {
+            name: name.into(),
+            avatar: avatar_key(account, &me.avatar),
+            initials: initials(name),
+            color: s.get_me_color(),
+            talking: !muted && s.get_me_talking(),
+            muted,
+            deafened: s.get_deafened(),
+            streaming: s.get_streaming(),
+            is_me: true,
+        };
+        all.push(CallPerson { who, here: true, rings: false });
+        Some(all)
+    })
+    .flatten()
+    .unwrap_or_default()
 }
 
 /// A DM calls you, or doesn't any longer.
@@ -8285,10 +8322,10 @@ pub fn share_there(ui: &AppWindow, video: bool) {
 
 /// What somebody in a call of the open server shows is watched in the site's own window.
 pub fn watch_there(app: &App, ui: &AppWindow, name: &str) {
-    let at = app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|sd| {
+    let at = room_key(app).filter(|_| app.dm.is_some()).or_else(|| app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|sd| {
         let c = sd.channels.iter().find(|c| c.users.iter().any(|u| u.streaming && u.name == name))?;
         Some((sd.server.id.split(SEP).next()?.to_string(), c.id.clone()))
-    });
+    }));
     if let Some((account, room)) = at.filter(|(account, _)| site_of(account).is_some()) {
         account_cmd(&account, AccountCommand::OwnPage { room });
         toast(ui, &format!("Join the call in the window that opens to watch {name}"));

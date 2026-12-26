@@ -41,6 +41,12 @@ pub(super) struct Call {
     looks: usize,
 }
 
+impl Call {
+    pub(super) fn room(&self) -> &str {
+        &self.room
+    }
+}
+
 fn error(error: impl Into<String>) -> VoiceStatus {
     VoiceStatus { error: error.into(), ..Default::default() }
 }
@@ -123,6 +129,7 @@ impl Account {
 
     fn hang_up(&mut self, page: Option<&Page>) {
         let Some(call) = self.call.take() else { return };
+        self.watch_rings(None);
         self.drop_call_jobs();
         if let Some(page) = page.filter(|_| call.begun) {
             page.call(false);
@@ -182,11 +189,11 @@ impl Account {
                     self.first(Job::new("", String::new(), What::Leave));
                 }
             }
-            (true, false) => self.in_call(room, (is("self_mute"), is("self_deaf"))),
+            (true, false) => self.in_call(page, room, (is("self_mute"), is("self_deaf"))),
         }
     }
 
-    fn in_call(&mut self, room: String, as_is: (bool, bool)) {
+    fn in_call(&mut self, page: &Page, room: String, as_is: (bool, bool)) {
         let path = self.st.as_ref().and_then(|st| address(st, &room)).unwrap_or_default();
         let Some(call) = self.call.as_mut() else { return };
         match call.there {
@@ -202,6 +209,7 @@ impl Account {
         let new = call.there.replace(as_is).is_none();
         if new {
             self.say_call();
+            self.watch_rings(Some(page));
         }
         // nobody hears who doesn't want to be heard
         let (mute, deaf) = self.wanted();

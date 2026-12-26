@@ -17,6 +17,7 @@
 //!   ([`zeux_plugin::web::Files`]), and from nowhere else ([`zeux_discord::cdn::allowed`]).
 
 mod call;
+mod talk;
 mod write;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -490,6 +491,8 @@ struct Account {
     session: String,
     /// The call the user is in, or on the way into.
     call: Option<Call>,
+    /// Who talks there, as the page shows it.
+    rings_seen: Option<talk::Rings>,
     /// The microphone is off in Zeux, and the sound.
     hushed: (bool, bool),
     /// The page has the microphone.
@@ -579,6 +582,7 @@ impl Account {
             no_more: None,
             session: String::new(),
             call: None,
+            rings_seen: None,
             hushed: (false, false),
             microphone: false,
             ringing: None,
@@ -688,6 +692,7 @@ impl Account {
                     s = said_in(&mut self.window) => {
                         self.window_said(s);
                     }
+                    r = talk::seen_in(&mut self.rings_seen) => self.talk(r),
                     _ = way.freed.notified() => self.settle(&page).await,
                     _ = sleep_until(call_at) => self.look(&page),
                     _ = sleep_until(flush_at) => self.flush(),

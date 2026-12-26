@@ -7,6 +7,7 @@ mod backdrop;
 mod backend;
 mod browser;
 mod caret;
+mod calls;
 mod back;
 mod commands;
 mod drafts;
@@ -917,7 +918,7 @@ fn open_dm(app: &mut App, ui: &AppWindow, i: usize) {
     features::refresh_dms(app, ui);
     set_messages(app, ui, msgs);
     backend::open_dm(app, ui);
-    backend::show_call(app, ui);
+    calls::show(app, ui);
     // who's in it, if already known (else when the account says)
     features::refresh_members(app, ui);
 }
@@ -1753,6 +1754,7 @@ pub fn run(launch: Launch) {
         with_app(|app, ui| {
             tick_voice(app);
             call_length(ui);
+            calls::show(app, ui);
         });
     });
     // timed mutes and reminders (src/later.rs)
@@ -3135,7 +3137,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_leave_voice(|| {
         with_app(|app, ui| {
             if backend::leave_voice(ui) {
-                return backend::show_call(app, ui);
+                return calls::show(app, ui);
             }
             let voice = app.voice;
             remove_me_from_voice(app);

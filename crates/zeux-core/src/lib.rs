@@ -194,8 +194,10 @@ pub struct DmInfo {
     pub status: String,
     /// The other person was invited and hasn't joined yet (a request you sent).
     pub pending: bool,
-    /// Who else is in its call now, by name (`Capabilities::dm_calls`).
-    pub in_call: Vec<String>,
+    /// Who else is in its call now (`Capabilities::dm_calls`).
+    pub call: Vec<VoiceUserInfo>,
+    /// Who is being called there, and hasn't come yet.
+    pub calls: Vec<VoiceUserInfo>,
 }
 
 /// A friend on the service you have no DM with yet (`Event::Friends`).

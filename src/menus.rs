@@ -897,6 +897,7 @@ pub fn toggle_mute(app: &mut App, ui: &AppWindow) {
 fn voice_changed(app: &mut App, ui: &AppWindow, before: (bool, bool)) {
     update_me_in_voice(app, ui);
     backend::self_state(ui);
+    crate::calls::show(app, ui);
     let s = st(ui);
     let (muted, deafened) = (s.get_mic_muted(), s.get_deafened());
     use zeux_voice::Cue;

@@ -1,0 +1,239 @@
+// Zeux: the call of the open DM, over its messages: who is in it and who talks, whom it still
+// calls, and what you can do with it.
+import { Theme, Motion } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, CallPerson } from "state.slint";
+import { Avatar, Button, Chip } from "components.slint";
+
+// One of the call: their picture (dimmed while they aren't there), and their name.
+component CallFace inherits Rectangle {
+    in property <CallPerson> p;
+    in property <length> size: 76px;
+    // it rings there: rings go out from the picture, one after the other
+    if root.p.rings && Theme.animations: Rectangle {
+        x: (root.width - root.size) / 2;
+        y: 8px;
+        width: root.size;
+        height: root.size;
+        for i in 2: Rectangle {
+            property <float> part: mod(Theme.clock / 2400ms + i / 2, 1);
+            width: root.size * (1 + 0.45 * self.part);
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: 2px;
+            border-color: Theme.success;
+            opacity: (1 - self.part) * 0.6;
+        }
+    }
+    Rectangle {
+        x: (root.width - root.size) / 2;
+        y: 8px;
+        width: root.size;
+        height: root.size;
+        Avatar {
+            size: root.size;
+            initials: root.p.who.initials;
+            tone: root.p.who.color;
+            url: root.p.who.avatar;
+            talking: root.p.who.talking;
+            opacity: root.p.here ? 1 : root.p.rings ? 0.75 : 0.4;
+            animate opacity { duration: Theme.anim; easing: Motion.ease; }
+        }
+        // muted, or without the sound
+        if root.p.who.muted || root.p.who.deafened: Rectangle {
+            x: parent.width - self.width + 3px;
+            y: parent.height - self.height + 3px;
+            width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            background: Theme.danger;
+            Image {
+                source: root.p.who.deafened ? Icons.headphones-off : Icons.mic-off;
+                width: 14px;
+                height: 14px;
+                colorize: #ffffff;
+            }
+        }
+    }
+    VerticalLayout {
+        y: 8px + root.size + 8px;
+        height: self.preferred-height;
+        spacing: 3px;
+        Text {
+            text: root.p.who.is-me ? "You" : root.p.who.name;
+            horizontal-alignment: center;
+            overflow: elide;
+            color: root.p.who.talking ? Theme.text : Theme.text-muted;
+            animate color { duration: 120ms; }
+            font-size: Theme.fs-sm;
+            font-weight: 600;
+        }
+        if root.p.who.streaming: HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: live.preferred-width;
+                height: 18px;
+                live := Chip {
+                    text: lta.has-hover && !root.p.who.is-me ? "WATCH" : "LIVE";
+                    tone: Theme.danger;
+                    solid: true;
+                    height: 18px;
+                }
+                lta := TouchArea {
+                    enabled: !root.p.who.is-me;
+                    mouse-cursor: self.enabled ? pointer : default;
+                    clicked => { AppState.watch-stream(root.p.who.name); }
+                }
+            }
+        }
+    }
+}
+
+// The call's round buttons. `off`: what it's for is turned off, in red.
+component CallButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> off;
+    in property <bool> on;
+    in property <bool> ends;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: root.ends ? (ta.has-hover ? Theme.danger.brighter(0.1) : Theme.danger)
+        : root.off ? Theme.danger.with-alpha(ta.has-hover ? 0.28 : 0.18)
+        : root.on ? Theme.accent.with-alpha(ta.has-hover ? 0.3 : 0.2)
+        : ta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: root.ends ? 0px : 1px;
+    border-color: Theme.glass-border;
+    animate background { duration: Theme.anim; easing: Motion.ease; }
+    Image {
+        source: root.icon;
+        width: 20px;
+        height: 20px;
+        colorize: root.ends ? #ffffff : root.off ? Theme.danger : root.on ? Theme.accent : Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CallPanel inherits Rectangle {
+    // (small pictures where there's little room for the messages under it)
+    property <bool> small: Theme.win-h < 640px || root.people.length > 8;
+    property <[CallPerson]> people: AppState.chat-people;
+    property <bool> mine: AppState.chat-call == "in";
+    property <length> size: root.small ? 48px : 76px;
+    property <length> cell-w: root.small ? 92px : 124px;
+    property <length> cell-h: root.size + 58px;
+    property <int> per-row: max(1, floor((root.width - 24px) / root.cell-w));
+    property <int> rows: ceil(root.people.length / root.per-row);
+    // (at most two rows are seen at once)
+    property <length> faces-h: max(1, min(2, root.rows)) * root.cell-h;
+    height: 14px + root.faces-h + 24px + 44px + 16px;
+    clip: true;
+    // (a click on it isn't also the message box's)
+    TouchArea { }
+    Flickable {
+        x: 0px;
+        y: 14px;
+        width: parent.width;
+        height: root.faces-h;
+        content-height: max(1, root.rows) * root.cell-h;
+        interactive: root.rows > 2;
+        for p[i] in root.people: CallFace {
+            property <int> line: floor(i / root.per-row);
+            property <int> in-row: min(root.per-row, root.people.length - self.line * root.per-row);
+            x: (root.width - self.in-row * root.cell-w) / 2 + mod(i, root.per-row) * root.cell-w;
+            y: self.line * root.cell-h;
+            width: root.cell-w;
+            height: root.cell-h;
+            size: root.size;
+            p: p;
+        }
+    }
+    Text {
+        y: 14px + root.faces-h;
+        width: parent.width;
+        height: 16px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: !root.mine ? "In a call" : AppState.call-note != "" ? AppState.call-note : AppState.call-time;
+        color: Theme.text-faint;
+        font-size: Theme.fs-sm;
+    }
+    HorizontalLayout {
+        y: 14px + root.faces-h + 24px;
+        width: parent.width;
+        height: 44px;
+        alignment: center;
+        spacing: 10px;
+        if root.mine: CallButton {
+            icon: AppState.mic-muted ? Icons.mic-off : Icons.mic;
+            off: AppState.mic-muted;
+            clicked => { AppState.toggle-mute(); }
+        }
+        if root.mine: CallButton {
+            icon: AppState.deafened ? Icons.headphones-off : Icons.headphones;
+            off: AppState.deafened;
+            clicked => { AppState.toggle-deafen(); }
+        }
+        if root.mine: CallButton {
+            icon: Icons.video;
+            clicked => { AppState.start-stream(-2); }
+        }
+        if root.mine: CallButton {
+            icon: Icons.screen;
+            on: AppState.streaming;
+            clicked => {
+                if (AppState.streaming) {
+                    AppState.stop-stream();
+                } else {
+                    AppState.start-stream(-1);
+                }
+            }
+        }
+        if root.mine: CallButton {
+            icon: Icons.hangup;
+            ends: true;
+            clicked => { AppState.leave-voice(); }
+        }
+        if !root.mine: Button {
+            text: "Join the call";
+            icon: Icons.phone;
+            has-icon: true;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.call-here(); }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.divider;
+    }
+}
+
+// Who is in your call, small, for its card: at most six, then how many more.
+export component CallFaces inherits Rectangle {
+    property <int> most: 6;
+    height: 26px;
+    for p[i] in AppState.call-people: Avatar {
+        x: i * 33px;
+        visible: i < root.most;
+        size: 26px;
+        initials: p.who.initials;
+        tone: p.who.color;
+        url: p.who.avatar;
+        talking: p.who.talking && !p.who.muted;
+        opacity: p.here ? 1 : 0.45;
+    }
+    if AppState.call-people.length > root.most: Text {
+        x: root.most * 33px;
+        height: parent.height;
+        text: "+\{AppState.call-people.length - root.most}";
+        color: Theme.text-muted;
+        font-size: Theme.fs-xs;
+        font-weight: 650;
+        vertical-alignment: center;
+    }
+}

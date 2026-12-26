@@ -64,6 +64,13 @@ export struct VoiceUser {
     is-me: bool,
 }
 
+// Someone of a call: in it, or somebody it still calls (`rings`), or has called.
+export struct CallPerson {
+    who: VoiceUser,
+    here: bool,
+    rings: bool,
+}
+
 export struct Server {
     id: string,
     name: string,
@@ -1019,6 +1026,12 @@ export global AppState {
     // the open DM's call: you're "in" it, somebody else is ("on"), or there's none (""); and
     // into it, or out of it
     in-out property <string> chat-call;
+    // who is in the open DM's call, and in yours; what's said of yours ("Calling…"; "": it goes
+    // on), and for how long you haven't been alone in it ("2:07")
+    in-out property <[CallPerson]> chat-people;
+    in-out property <[CallPerson]> call-people;
+    in-out property <string> call-note;
+    in-out property <string> call-time;
     callback call-here();
     // a DM calls you: who, and what you say to it
     in-out property <bool> ringing;

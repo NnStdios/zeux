@@ -2,6 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Channel, VoiceUser, DmItem, InviteItem, JoinRoom } from "state.slint";
+import { CallFaces } from "call.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, SoftScroll, SelectFlash } from "components.slint";
 
 component VoiceUserRow inherits Rectangle {
@@ -357,7 +358,7 @@ export component VoiceCard inherits Rectangle {
                 VerticalLayout {
                     spacing: 1px;
                     Text {
-                        text: AppState.voice-waiting ? "Connecting…" : AppState.streaming ? "Live · Voice connected" : "Voice connected";
+                        text: AppState.voice-waiting ? "Connecting…" : AppState.call-note == "Calling…" ? AppState.call-note : AppState.streaming ? "Live · Voice connected" : "Voice connected";
                         color: AppState.voice-waiting ? Theme.warning : Theme.success;
                         font-size: Theme.fs-sm;
                         font-weight: 700;
@@ -379,6 +380,7 @@ export component VoiceCard inherits Rectangle {
                 }
             }
         }
+        if AppState.call-people.length > 0: CallFaces { }
         HorizontalLayout {
             spacing: 6px;
             Rectangle {

@@ -590,7 +590,7 @@ fn calls(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Ask
 fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.into(), cmd });
     let rings = |z: &mut Zeux, so: bool| z.wait(|e| matches!(e, Event::Ring { room, on, .. } if room == DM && on == so).then_some(()));
-    let there = |z: &mut Zeux, who: &[&str]| z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms.iter().any(|d| d.room == DM && d.in_call == who)).then_some(()));
+    let there = |z: &mut Zeux, who: &[&str]| z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms.iter().any(|d| d.room == DM && d.call.iter().map(|u| &u.name).eq(who))).then_some(()));
     let call_her = |z: &Zeux| {
         send(z, AccountCommand::Join { channel: DM.into() });
         send(z, AccountCommand::SelfState { mute: false, deaf: false });
@@ -606,6 +606,21 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
     call(z, on);
     p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": DM, "user_id": ANA, "session_id": "hers"}));
     there(z, &["Friend One"]);
+    // who talks: she and the user, then only the user, then nobody, then someone without a picture
+    let talks = |z: &mut Zeux, who: &[&str], mine: bool| {
+        z.wait(|e| matches!(e, Event::Talking { users, me, .. } if users == who && me == mine).then_some(()));
+    };
+    let speaks = |p: &Peer, who: Value| p.ws.send(Frame::text(json!({"talking": who}).to_string())).unwrap();
+    speaks(p, json!([["201", true], ["200", true]]));
+    talks(z, &[ANA], true);
+    speaks(p, json!([["201", false], ["200", true]]));
+    talks(z, &[], true);
+    speaks(p, json!([["201", false], ["200", false]]));
+    talks(z, &[], false);
+    p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": DM, "user_id": "203", "session_id": "theirs"}));
+    speaks(p, json!([["201", false], [null, true]]));
+    talks(z, &["203"], false);
+    p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": null, "user_id": "203", "session_id": "theirs"}));
     // from there to a voice channel
     send(z, AccountCommand::Join { channel: LOUNGE.into() });
     assert_eq!([p.voice().0, p.voice().0], ["", LOUNGE]);

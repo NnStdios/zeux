@@ -5,6 +5,7 @@ import { Icons } from "icons.slint";
 import { AppState, Message, TextBlock, Embed, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory, Caps } from "state.slint";
 import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
+import { CallPanel } from "call.slint";
 
 export component ReactionChip inherits Rectangle {
     in property <Reaction> r;
@@ -3414,6 +3415,7 @@ export component ChatPanel inherits Rectangle {
                 }
             }
         }
+        if root.can-call && AppState.chat-call != "": CallPanel { }
         // timeline: also a keyboard pane (Ctrl+W k from the box, or click a message)
         Rectangle {
             vertical-stretch: 1;

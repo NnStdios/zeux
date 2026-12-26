@@ -51,6 +51,7 @@ function connect() {
     const m = JSON.parse(e.data)
     session = true
     if (m.stuck) stuck = true
+    if (m.talking) talking(m.talking)
     if ('rings' in m) { rings = m.rings; ringing() }
     if (m.channel) news[m.channel] = m
     if (m.channel && m.channel === chat) { add(m, false); last = m.id; box.scrollTop = box.scrollHeight; ack() }
@@ -235,6 +236,24 @@ async function turnOn() {
   if (!stream) front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'No microphone'))
 }
 
+// who talks has a ring round their picture: a background in the user's own part, else an image with the
+// ring beside it. One without
+// an id is of someone who has no picture of their own
+const RING = 'box-shadow: 0 0 0 0px var(--status-speaking), inset 0 0 0 3px var(--status-speaking)'
+function talking(who) {
+  document.querySelectorAll('.voices').forEach(v => v.remove())
+  const picture = id => id ? `https://cdn.discordapp.com/avatars/${id}/a1.webp?size=80` : '/assets/1f0bfc0865d324c2587920a7d80c609b.png'
+  const small = make('div', { class: 'voices' }), large = make('div', { class: 'voices' })
+  for (const [id, on] of who) {
+    const back = make('div', {}); back.style.cssText = on ? RING : ''; back.style.backgroundImage = `url("${picture(id)}")`
+    small.append(back)
+    large.append(make('div', {}, make('img', { alt: ' ' }), ...(on ? [make('div', {})] : [])))
+    large.lastChild.firstChild.setAttribute('src', picture(id))
+    if (on) large.lastChild.lastChild.style.cssText = RING
+  }
+  rtc.append(small); channels.after(large)
+}
+
 async function toggleMute() {
   if (!stream) { await turnOn(); if (stream) mute = deaf = false }
   else { mute = !deaf && !mute; if (!mute) deaf = false }
@@ -263,6 +282,7 @@ async function leave() {
   stream?.getTracks().forEach(t => t.stop())
   call = stream = null
   rtc.replaceChildren()
+  talking([])
   shown()
   tell({ guild_id: null, channel_id: null, self_mute: true, self_deaf: deaf })
   // out of a call it can't have it, nor the camera ever

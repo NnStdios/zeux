@@ -267,12 +267,14 @@ fn place(o: &mut Overlay, corner: &str, screen: &str, zeux_on: Option<winit::mon
 
 /// Who it shows, in the call's order: everyone (or only who talks), at most `MOST`.
 fn people(app: &App, ui: &AppWindow, talking_only: bool) -> Vec<OverlayPerson> {
-    let Some((p, ws, sv, ch)) = voice_spot(app, ui) else { return Vec::new() };
-    let Some(c) = app.profiles.get(p).and_then(|p| p.workspaces.get(ws)).and_then(|w| w.servers.get(sv)).and_then(|s| s.channels.get(ch)) else { return Vec::new() };
-    let keep = pick(&c.users.iter().map(|u| u.talking && !u.muted).collect::<Vec<_>>(), talking_only, MOST);
+    let users = match voice_spot(app, ui) {
+        Some((p, ws, sv, ch)) => app.profiles[p].workspaces[ws].servers[sv].channels[ch].users.clone(),
+        None => crate::calls::direct_people(),
+    };
+    let keep = pick(&users.iter().map(|u| u.talking && !u.muted).collect::<Vec<_>>(), talking_only, MOST);
     keep.into_iter()
         .map(|i| {
-            let u = &c.users[i];
+            let u = &users[i];
             let picture = backend::avatar_of(&u.avatar);
             OverlayPerson {
                 name: u.name.clone(),

@@ -3620,7 +3620,8 @@ async fn rooms_snapshot(client: &Client, notif: &NotificationSettings, seen: &Ha
                 presence: String::new(),
                 status: String::new(),
                 pending,
-                in_call: vec![],
+                call: vec![],
+                calls: vec![],
             });
             continue;
         }

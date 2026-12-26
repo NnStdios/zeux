@@ -602,6 +602,8 @@ pub struct State {
     pub dms: Vec<Dm>,
     /// Who is in the calls of DMs.
     pub dm_voice: Vec<Voice>,
+    /// Whom a DM's call still rings, by the DM.
+    dm_rings: HashMap<String, Vec<String>>,
     pub read: HashMap<String, ReadState>,
     /// Per server ("" for DMs).
     pub guild_notify: HashMap<String, Notify>,
@@ -694,6 +696,18 @@ impl State {
             return self.me.name();
         }
         self.users.get(id).map(User::name).unwrap_or_else(|| "Unknown user".into())
+    }
+
+    /// The others in a call who have no picture of their own.
+    pub fn plain_in(&self, channel: &str) -> Vec<String> {
+        let all = self.guilds.iter().flat_map(|g| &g.voice).chain(&self.dm_voice);
+        let plain = |u: &String| *u != self.me.id && self.users.get(u).is_none_or(|u| u.avatar.as_deref().unwrap_or("").is_empty());
+        all.filter(|v| v.channel == channel).map(|v| v.user.clone()).filter(plain).collect()
+    }
+
+    /// Someone of a DM's call.
+    fn caller(&self, id: &str) -> VoiceUserInfo {
+        VoiceUserInfo { id: id.to_string(), name: self.user_name(id), avatar: self.users.get(id).map(User::avatar_url).unwrap_or_default(), ..Default::default() }
     }
 
     fn presence_of(&mut self, p: &Value) {
@@ -1033,7 +1047,15 @@ impl State {
                         presence,
                         status,
                         pending: false,
-                        in_call: self.dm_voice.iter().filter(|v| v.channel == d.id && v.user != self.me.id).map(|v| self.user_name(&v.user)).collect(),
+                        call: self.dm_voice.iter().filter(|v| v.channel == d.id && v.user != self.me.id).map(|v| VoiceUserInfo { muted: v.muted, deafened: v.deafened, live: v.live, ..self.caller(&v.user) }).collect(),
+                        calls: self
+                            .dm_rings
+                            .get(&d.id)
+                            .into_iter()
+                            .flatten()
+                            .filter(|u| **u != self.me.id && !self.dm_voice.iter().any(|v| v.channel == d.id && v.user == **u))
+                            .map(|u| self.caller(u))
+                            .collect(),
                     },
                 )
             })
@@ -1957,15 +1979,20 @@ impl State {
                 ch.sidebar = true;
             }
             // (a DM's call; `Event::Ring` is the connection's)
-            "CALL_CREATE" => {
+            "CALL_CREATE" | "CALL_UPDATE" => {
                 for v in arr(d, "voice_states") {
                     ch.sidebar |= self.voice_state("", v);
+                }
+                if d.get("ringing").is_some_and(Value::is_array) {
+                    let rings: Vec<String> = arr(d, "ringing").iter().filter_map(Value::as_str).map(str::to_string).collect();
+                    ch.sidebar |= self.dm_rings.insert(id_of(d, "channel_id"), rings.clone()).unwrap_or_default() != rings;
                 }
             }
             "CALL_DELETE" => {
                 let (id, before) = (id_of(d, "channel_id"), self.dm_voice.len());
                 self.dm_voice.retain(|v| v.channel != id);
-                ch.sidebar = self.dm_voice.len() != before;
+                let rang = self.dm_rings.remove(&id).is_some_and(|r| !r.is_empty());
+                ch.sidebar = rang || self.dm_voice.len() != before;
             }
             "VOICE_STATE_UPDATE" => ch.sidebar = self.voice_state(&id_of(d, "guild_id"), d),
             // (many at once: a stage emptied, a big server's calls)
@@ -2446,9 +2473,21 @@ mod tests {
     #[test]
     fn who_is_in_a_dms_call() {
         let mut st = State::from_ready(&ready());
-        let of = |st: &State, room: &str| st.dm_list().into_iter().find(|d| d.room == room).unwrap().in_call;
+        let names = |v: Vec<VoiceUserInfo>| v.into_iter().map(|u| u.name).collect::<Vec<_>>();
+        let of = |st: &State, room: &str| names(st.dm_list().into_iter().find(|d| d.room == room).unwrap().call);
+        let rings = |st: &State| names(st.dm_list().into_iter().find(|d| d.room == "400").unwrap().calls);
+        // we call: it rings there, until it's taken or it isn't
+        assert!(st.apply("CALL_CREATE", &json!({"channel_id": "400", "ringing": ["201"], "voice_states": []})).sidebar);
+        assert_eq!((of(&st, "400"), rings(&st)), (vec![], vec!["Friend One".to_string()]));
+        assert!(!st.apply("CALL_UPDATE", &json!({"channel_id": "400", "ringing": ["201"]})).sidebar);
+        assert!(st.apply("CALL_UPDATE", &json!({"channel_id": "400", "ringing": []})).sidebar);
+        assert!(rings(&st).is_empty());
+        st.apply("CALL_UPDATE", &json!({"channel_id": "400", "ringing": ["201"]}));
+        assert!(st.apply("CALL_DELETE", &json!({"channel_id": "400"})).sidebar);
+        assert!(rings(&st).is_empty());
+        // somebody calls us: we aren't one of those it's shown to ring
         assert!(st.apply("CALL_CREATE", &json!({"channel_id": "400", "ringing": ["200"], "voice_states": [{"channel_id": "400", "user_id": "201"}]})).sidebar);
-        assert_eq!((of(&st, "400"), of(&st, "401")), (vec!["Friend One".to_string()], vec![]));
+        assert_eq!((of(&st, "400"), of(&st, "401"), rings(&st)), (vec!["Friend One".to_string()], vec![], vec![]));
         // we aren't one of the others, and the same once more is nothing new
         st.apply("VOICE_STATE_UPDATE", &json!({"guild_id": null, "channel_id": "400", "user_id": "200"}));
         assert!(!st.apply("VOICE_STATE_UPDATE", &json!({"channel_id": "400", "user_id": "201"})).sidebar);
