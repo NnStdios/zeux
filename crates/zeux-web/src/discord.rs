@@ -54,6 +54,19 @@ impl Connector for DiscordWeb {
     }
 }
 
+/// How long after the page ended it's opened again: each time later if it keeps ending.
+fn opened_again_in(ended: &str, times: u32) -> Duration {
+    // (nothing gets out of this computer: Discord doesn't see these tries, and the news should
+    // come again as soon as there's a network)
+    const NO_NETWORK: [&str; 6] = ["ERR_INTERNET_DISCONNECTED", "ERR_NAME_NOT_RESOLVED", "ERR_NETWORK_CHANGED", "ERR_NETWORK_IO_SUSPENDED", "ERR_ADDRESS_UNREACHABLE", "ERR_PROXY_CONNECTION_FAILED"];
+    if NO_NETWORK.contains(&ended) {
+        return Duration::from_secs(30);
+    }
+    // (Discord is down: not one more who keeps knocking)
+    let least = if ended.starts_with("HTTP ") { 300 } else { 0 };
+    Duration::from_secs((15u64 << times.min(6)).clamp(least, 900))
+}
+
 /// `<data>/accounts/discord-web/<account>` → `<data>`
 fn data_dir(ctx: &Ctx) -> PathBuf {
     // (put together anew: with a `/` left in it on Windows, the browser takes a profile's folder
@@ -371,6 +384,8 @@ impl Account {
                         Some(Seen::Crashed(e)) => break e,
                         // (aborted: the page itself went on to another address)
                         Some(Seen::Failed { error, .. }) if error != "ERR_ABORTED" => break error,
+                        // (Discord itself is down; a refusal, below 500, is final: `saw`)
+                        Some(Seen::Answer { url, status, .. }) if status >= 500 && url.starts_with(HOME) => break format!("HTTP {status}"),
                         Some(s) => {
                             self.saw(&page, &mut gateway, s).await;
                             if self.stopped {
@@ -398,11 +413,11 @@ impl Account {
                     }
                 }
             };
-            // the page is opened again, each time later if it keeps ending
+            // the page is opened again
             crashes = if started.elapsed() > Duration::from_secs(300) { 1 } else { crashes + 1 };
             eprintln!("{}: the page ended: {ended}", self.ctx.id);
             self.status(Status::Offline(format!("Discord's page isn't there ({ended}). Opening it again…")));
-            let until = Instant::now() + Duration::from_secs((15u64 << crashes.min(6)).min(900));
+            let until = Instant::now() + opened_again_in(&ended, crashes);
             loop {
                 tokio::select! {
                     _ = sleep_until(until) => break,
@@ -779,6 +794,16 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::io::Write;
+
+    #[test]
+    fn when_the_page_is_opened_again() {
+        let s = |e, n| opened_again_in(e, n).as_secs();
+        assert_eq!([1, 2, 3, 6, 40].map(|n| s("it crashed", n)), [30, 60, 120, 900, 900]);
+        // no network: as soon as there is one
+        assert_eq!([1, 9].map(|n| s("ERR_INTERNET_DISCONNECTED", n)), [30, 30]);
+        // Discord is down
+        assert_eq!([1, 5, 9].map(|n| s("HTTP 503", n)), [300, 480, 900]);
+    }
 
     #[test]
     fn zeux_can_use_its_manifest() {

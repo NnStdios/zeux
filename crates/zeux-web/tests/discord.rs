@@ -235,9 +235,15 @@ fn asked(seen: &Receiver<Asked>, start: &str) -> Asked {
 /// 350 MB.)
 fn installed(name: &str) -> PathBuf {
     let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
-    let dir = manifest::plugins_dir(&data).join("discord-web");
+    install(&data);
+    data
+}
+
+fn install(data: &Path) {
+    let dir = manifest::plugins_dir(data).join("discord-web");
     std::fs::create_dir_all(dir.join("locales")).unwrap();
     std::fs::write(dir.join("plugin.toml"), include_str!("../plugin.toml")).unwrap();
+    std::fs::write(dir.join("icon.svg"), include_str!("../icon.svg")).unwrap();
     let built = std::env::current_exe().unwrap().ancestors().nth(2).unwrap().to_path_buf();
     let link = |from: PathBuf, to: PathBuf| std::fs::hard_link(&from, &to).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
     for f in std::fs::read_dir(&built).unwrap().flatten() {
@@ -256,7 +262,6 @@ fn installed(name: &str) -> PathBuf {
     } else {
         link(PathBuf::from(env!("CARGO_BIN_EXE_zeux-web")), dir.join("zeux_web"));
     }
-    data
 }
 
 struct Zeux(Hub, VecDeque<Event>);
@@ -422,8 +427,24 @@ fn an_account_from_its_sign_in_to_its_end() {
     drop(z);
     drop(p);
     let mut z = Zeux::start(&data);
-    let mut p = welcome(&peers);
+    let p = welcome(&peers);
     assert_eq!(z.wait(connected), account);
+
+    // no network when Zeux starts: it says so, and tries again by itself
+    drop(z);
+    drop(p);
+    let port = std::env::var("ZEUX_WEB_FAKE").unwrap();
+    // SAFETY: only the plugins that are started from here read it, and none is being started
+    unsafe { std::env::remove_var("ZEUX_WEB_FAKE") };
+    let mut z = Zeux::start(&data);
+    z.offline("ERR_NAME_NOT_RESOLVED). Opening it again");
+    drop(z);
+    unsafe { std::env::set_var("ZEUX_WEB_FAKE", port) };
+    let mut z = Zeux::start(&data);
+    let mut p = welcome(&peers);
+    z.wait(connected);
+    p.message(DM, "1250000000000000003", "back?");
+    z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread > 0).then_some(()));
 
     // signed out from elsewhere: it says so, and leaves it at that
     p.ws.close(Some(CloseFrame { code: 4004.into(), reason: "Authentication failed.".into() })).unwrap();

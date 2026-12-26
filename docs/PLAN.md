@@ -353,6 +353,9 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **A page nobody sees keeps its time**: Chromium lets a hidden page's timers run once a minute after
   five minutes, which made Discord's heartbeat 20 s late (61 s instead of 41). That is off here
   (`IntensiveWakeUpThrottling`), so the page is as punctual as one you look at.
+- **Without a network, or with the site down**, the page is opened again by itself: every 30 s while
+  there's no network, after 5 minutes or more when the site answers with an error of its own (5xx),
+  else 30 s doubling to 15 minutes. A site that refuses (403 and the rest of 4xx) isn't asked again.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.
 - **Left**: a sign-in with a real account, and how it does over days; a build on Linux (the code is
   there, `main.rs`, but was never built or run there); the filters of an ad blocker for sites
