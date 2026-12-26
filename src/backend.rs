@@ -1756,13 +1756,16 @@ pub fn show_profiles(app: &App, ui: &AppWindow) {
     };
     let s = st(ui);
     // never past the end of the list, whichever is set first
-    s.set_active_profile(0);
-    s.set_profiles(model(rows));
+    if s.get_active_profile() as usize >= rows.len() {
+        s.set_active_profile(0);
+    }
+    s.set_profiles(crate::kept(s.get_profiles(), rows));
     s.set_active_profile(active as i32);
     s.set_own_profiles(own as i32);
     let own_rail = with_net(|n| n.profiles.list.get(n.profiles.active).is_some_and(|p| app.x.order.has_own(&p.name))).unwrap_or(false);
     s.set_own_rail(is_real(app) && own_rail);
-    s.set_hidden_servers(model(if is_real(app) { with_net(|n| hidden_servers(n).into_iter().map(|x| x.1).collect()).unwrap_or_default() } else { vec![] }));
+    let hidden = if is_real(app) { with_net(|n| hidden_servers(n).into_iter().map(|x| x.1).collect()).unwrap_or_default() } else { vec![] };
+    s.set_hidden_servers(crate::kept(s.get_hidden_servers(), hidden));
 }
 
 /// The colours of a server without a picture, by its id.
@@ -4221,7 +4224,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     }
     s.set_has_matrix(with_net(|n| n.accounts.iter().any(|a| a.protocol == "matrix")).unwrap_or(false));
     s.set_picture_accounts(with_net(|n| n.accounts.iter().filter(|a| matches!(a.protocol, "matrix" | "mumble")).count()).unwrap_or(0) as i32);
-    app.accounts.set_vec(account_rows(app));
+    crate::keep_rows(&app.accounts, account_rows(app));
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());

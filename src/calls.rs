@@ -61,8 +61,8 @@ pub fn show(app: &App, ui: &AppWindow) {
             s.set_chat_people(ModelRc::from(new.here.clone()));
             new
         });
-        set(&shown.mine, mine);
-        set(&shown.here, if at.is_empty() { vec![] } else { here });
+        crate::keep_rows(&shown.mine, mine);
+        crate::keep_rows(&shown.here, if at.is_empty() { vec![] } else { here });
         let Some(of) = of else {
             shown.going = None;
             return Default::default();
@@ -100,18 +100,6 @@ pub fn direct_people() -> Vec<VoiceUser> {
         return vec![];
     }
     SHOWN.with_borrow(|s| s.as_ref().map(|s| s.mine.iter().filter(|p| p.here).map(|p| p.who).collect())).unwrap_or_default()
-}
-
-/// The rows as they are now, and only those that changed.
-fn set(rows: &VecModel<CallPerson>, now: Vec<CallPerson>) {
-    if rows.row_count() != now.len() {
-        return rows.set_vec(now);
-    }
-    for (i, p) in now.into_iter().enumerate() {
-        if rows.row_data(i).as_ref() != Some(&p) {
-            rows.set_row_data(i, p);
-        }
-    }
 }
 
 /// What's said of the call besides who is in it; "" once it simply goes on. `first`: it's a DM's,

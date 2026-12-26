@@ -134,6 +134,31 @@ fn ui() -> AppWindow {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade())).expect("ui alive")
 }
 
+/// Puts `now` in a list a page shows, touching only the rows that differ: a list made anew is
+/// empty for a moment, and the page scrolls up to what is left.
+pub(crate) fn keep_rows<T: Clone + PartialEq + 'static>(rows: &VecModel<T>, now: Vec<T>) {
+    while rows.row_count() > now.len() {
+        rows.remove(rows.row_count() - 1);
+    }
+    for (i, x) in now.into_iter().enumerate() {
+        match rows.row_data(i) {
+            None => rows.push(x),
+            Some(was) if was != x => rows.set_row_data(i, x),
+            Some(_) => {}
+        }
+    }
+}
+
+/// The same for a list nobody holds but its property: the list to set there (`was` itself, if it
+/// can take the rows).
+pub(crate) fn kept<T: Clone + PartialEq + 'static>(was: ModelRc<T>, now: Vec<T>) -> ModelRc<T> {
+    match was.as_any().downcast_ref::<VecModel<T>>() {
+        Some(rows) => keep_rows(rows, now),
+        None => return model(now),
+    }
+    was
+}
+
 fn with_app<R>(f: impl FnOnce(&mut App, &AppWindow) -> R) -> R {
     let ui = ui();
     APP.with(|a| {
@@ -607,7 +632,7 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
     let p = app.prof();
     let me_handle = p.accounts.first().map(|a| a.handle.clone()).unwrap_or_default();
     s.set_me_handle(me_handle);
-    app.accounts.set_vec(backend::account_rows(app));
+    keep_rows(&app.accounts, backend::account_rows(app));
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     backend::show_profiles(app, ui);
     features::refresh_dms(app, ui);
