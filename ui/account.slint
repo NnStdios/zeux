@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Account } from "state.slint";
-import { Glass, Avatar, IconButton, Chip, Button, SearchField, Segmented, LineInput, SoftScroll, Dropdown } from "components.slint";
+import { Glass, Avatar, IconButton, Chip, Button, Toggle, SearchField, Segmented, LineInput, SoftScroll, Dropdown } from "components.slint";
 
 // A one-line text field; `secret` hides what is typed.
 export component SecretField inherits Rectangle {
@@ -194,8 +194,8 @@ export component AccountDialog inherits Glass {
             }
             Chip {
                 y: (parent.height - self.height) / 2;
-                text: a.status == "connected" ? "Connected" : a.status == "connecting" ? "Connecting…" : "Offline";
-                tone: a.status == "connected" ? Theme.success : a.status == "connecting" ? Theme.warning : Theme.text-faint;
+                text: a.off ? "Off" : a.status == "connected" ? "Connected" : a.status == "connecting" ? "Connecting…" : "Offline";
+                tone: a.off ? Theme.text-faint : a.status == "connected" ? Theme.success : a.status == "connecting" ? Theme.warning : Theme.text-faint;
             }
             IconButton {
                 icon: Icons.x;
@@ -206,6 +206,17 @@ export component AccountDialog inherits Glass {
         if a.status != "connected" && a.status != "connecting" && a.note != "": Line {
             text: a.note;
             color: Theme.danger;
+        }
+
+        if a.id != "": HorizontalLayout {
+            spacing: 16px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Label { text: "CONNECT"; }
+                Line { text: a.off ? "Off: it stays signed in, but nothing comes and nobody sees you there, also after a restart." : "On, in every profile. Off: it stays signed in, but nothing comes."; }
+            }
+            Toggle { controlled: true; checked: !a.off; toggled(on) => { AppState.account-action(on ? "on" : "off", ""); } }
         }
 
         // ---------------- Matrix: how others see you ----------------

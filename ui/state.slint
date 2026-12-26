@@ -528,6 +528,7 @@ export struct FavItem {
 }
 
 export struct Account {
+    id: string,           // ours (the demo's have none)
     protocol: string,
     handle: string,
     server: string,
@@ -1297,6 +1298,10 @@ export global AppState {
     callback delete-profile(int);
     // an account goes into the open profile, or out of it
     callback account-here(int, bool);
+    // `accounts` starts with those the open profile shows, this many; one of them goes to
+    // another place among them
+    in-out property <int> accounts-here;
+    callback move-account(int, int);
     callback select-workspace(int);
     callback select-server(int);
     // dragging rail row `rail-drag` (-1: nothing); `rail-drag-at`: the row under the pointer

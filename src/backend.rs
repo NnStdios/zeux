@@ -1885,12 +1885,51 @@ pub fn go_to_hidden(app: &mut App, ui: &AppWindow, account: &str, room: &str) {
     rebuild(app, ui);
 }
 
-/// Every account, with whether the open profile shows it (Settings → Accounts).
+/// Settings' list of the accounts.
+pub fn show_accounts(app: &App, ui: &AppWindow) {
+    let rows = account_rows(app);
+    st(ui).set_accounts_here(rows.iter().filter(|a| a.in_profile).count() as i32);
+    crate::keep_rows(&app.accounts, rows);
+}
+
+/// The accounts the open profile shows, in its order, each with its place in `Net::accounts`.
+fn accounts_here(n: &Net) -> Vec<(usize, &AccountInfo)> {
+    let mut v: Vec<_> = n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)).collect();
+    v.sort_by_key(|(_, a)| n.profiles.place(&a.id));
+    v
+}
+
+/// The account of a row of Settings' list.
+pub fn account_at(app: &App, i: i32) -> Option<String> {
+    app.accounts.row_data(usize::try_from(i).ok()?).map(|a| a.id.to_string()).filter(|id| !id.is_empty())
+}
+
+/// An account was dragged to another place in the open profile's list.
+pub fn move_account(app: &mut App, ui: &AppWindow, from: i32, to: i32) {
+    let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else { return };
+    if !is_real(app) {
+        return;
+    }
+    with_net(|n| {
+        let shown = accounts_here(n).into_iter().map(|(_, a)| a.id.clone()).collect();
+        n.profiles.move_here(shown, from, to);
+        crate::profiles::save(&n.profiles);
+    });
+    rebuild(app, ui);
+}
+
+/// Every account: first those the open profile shows, in its order, then the others (Settings →
+/// Accounts).
 pub fn account_rows(app: &App) -> Vec<Account> {
     if !is_real(app) {
         return app.prof().accounts.clone();
     }
-    with_net(|n| n.accounts.iter().enumerate().map(|(i, a)| Account { in_profile: n.profiles.here(&a.id), ..ui_account(i, a) }).collect()).unwrap_or_default()
+    with_net(|n| {
+        let here = accounts_here(n).into_iter().map(|(i, a)| ui_account(i, a));
+        let others = n.accounts.iter().enumerate().filter(|(_, a)| !n.profiles.here(&a.id));
+        here.chain(others.map(|(i, a)| Account { in_profile: false, ..ui_account(i, a) })).collect()
+    })
+    .unwrap_or_default()
 }
 
 /// Opens one of your profiles.
@@ -2056,16 +2095,14 @@ pub fn delete_profile(ui: &AppWindow, i: usize) {
 }
 
 /// An account goes into the open profile, or out of it.
-pub fn account_here(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
+pub fn account_here(app: &mut App, ui: &AppWindow, account: &str, on: bool) {
     if !is_real(app) {
         return;
     }
     with_net(|n| {
         let all: Vec<String> = n.accounts.iter().map(|a| a.id.clone()).collect();
-        if let Some(id) = all.get(i) {
-            n.profiles.set_here(id, on, &all);
-            crate::profiles::save(&n.profiles);
-        }
+        n.profiles.set_here(account, on, &all);
+        crate::profiles::save(&n.profiles);
     });
     rebuild(app, ui);
     show_invites(app, ui);
@@ -3145,7 +3182,7 @@ fn chat_accounts(app: &App) -> Vec<(String, core::Protocol, String)> {
     if !is_real(app) {
         return vec![];
     }
-    with_net(|n| n.accounts.iter().filter(|a| !a.off && caps(a.protocol).start_chat && n.profiles.here(&a.id)).map(|a| (a.id.clone(), a.protocol, a.handle.clone())).collect()).unwrap_or_default()
+    with_net(|n| accounts_here(n).into_iter().map(|(_, a)| a).filter(|a| !a.off && caps(a.protocol).start_chat).map(|a| (a.id.clone(), a.protocol, a.handle.clone())).collect()).unwrap_or_default()
 }
 
 /// The new-chat dialog is for the `i`th of them (-1: the open server's, else the one used last,
@@ -3255,6 +3292,7 @@ fn ui_account(i: usize, a: &AccountInfo) -> Account {
         _ => a.note.clone(),
     };
     Account {
+        id: a.id.clone().into(),
         protocol: a.protocol.into(),
         handle: a.handle.clone().into(),
         server: a.server.clone().into(),
@@ -3988,7 +4026,7 @@ fn build(n: &mut Net, old: Option<&ProfileData>, orders: &crate::rail::Order) ->
     let mut inbox: Vec<(u64, InboxItem, Target)> = Vec::new();
     let mut unread = Vec::new();
     let mut live: Vec<(LiveItem, Target)> = Vec::new();
-    for (i, acc) in n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)) {
+    for (i, acc) in accounts_here(n) {
         p.accounts.push(ui_account(i, acc));
         let Some(ws) = p.workspaces.iter().position(|w| w.kind == acc.protocol) else { continue };
         for si in n.servers.get(&acc.id).into_iter().flatten() {
@@ -4241,7 +4279,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     }
     s.set_has_matrix(with_net(|n| n.accounts.iter().any(|a| a.protocol == "matrix")).unwrap_or(false));
     s.set_picture_accounts(with_net(|n| n.accounts.iter().filter(|a| matches!(a.protocol, "matrix" | "mumble")).count()).unwrap_or(0) as i32);
-    crate::keep_rows(&app.accounts, account_rows(app));
+    show_accounts(app, ui);
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
@@ -6553,7 +6591,7 @@ pub fn show_me(app: &App, ui: &AppWindow) {
         let one_picked = (picked.len() == 1).then(|| n.accounts.iter().find(|a| a.handle == picked[0])).flatten();
         let first = || {
             let at = |a: &core::AccountInfo| platforms.iter().position(|p| *p == a.protocol).unwrap_or(usize::MAX);
-            n.accounts.iter().filter(|a| n.profiles.here(&a.id)).min_by_key(|a| (!caps(a.protocol).profile, at(a), a.id.as_str()))
+            n.accounts.iter().filter(|a| n.profiles.here(&a.id)).min_by_key(|a| (n.profiles.place(&a.id), !caps(a.protocol).profile, at(a), a.id.as_str()))
         };
         by_id.or(one_picked).or_else(first).cloned()
     })
@@ -8418,14 +8456,13 @@ pub fn watch_there(app: &App, ui: &AppWindow, name: &str) {
 }
 
 /// Settings → Accounts: a row's "⋯".
-pub fn account_open(app: &mut App, ui: &AppWindow, i: usize) {
+pub fn account_open(app: &mut App, ui: &AppWindow, account: &str) {
     let s = st(ui);
     if !is_real(app) {
         toast(ui, "That's a demo account: add a real one with + Matrix / + Mumble.");
         return;
     }
-    let Some(acc) = with_net(|n| n.accounts.get(i).cloned()).flatten() else { return };
-    let Some(row) = app.accounts.row_data(i) else { return };
+    let Some((acc, row)) = with_net(|n| n.accounts.iter().position(|a| a.id == account).map(|i| (n.accounts[i].clone(), ui_account(i, &n.accounts[i])))).flatten() else { return };
     with_net(|n| n.dialog = Some(acc.id.clone()));
     s.set_account_shown(row);
     let st0 = with_net(|n| n.e2ee.get(&acc.id).cloned()).flatten().unwrap_or_default();
@@ -8440,12 +8477,12 @@ pub fn account_open(app: &mut App, ui: &AppWindow, i: usize) {
 
 /// Settings → Accounts: an account's switch. Off: it stops connecting (Matrix stops syncing,
 /// Mumble leaves its servers), also at the next start.
-pub fn account_power(app: &mut App, ui: &AppWindow, i: usize, on: bool) {
+pub fn account_power(app: &mut App, ui: &AppWindow, account: &str, on: bool) {
     if !is_real(app) {
         toast(ui, "That's a demo account: add a real one with + Matrix / + Mumble.");
         return;
     }
-    let Some(acc) = with_net(|n| n.accounts.get(i).cloned()).flatten() else { return };
+    let Some(acc) = with_net(|n| n.accounts.iter().find(|a| a.id == account).cloned()).flatten() else { return };
     if !on && with_net(|n| n.voice.as_deref() == Some(acc.id.as_str())).unwrap_or(false) {
         leave_voice(ui);
     }
@@ -8489,18 +8526,18 @@ fn chat_lock(ui: &AppWindow) {
 
 /// The button of the bar over a chat whose account is stopped: turns it on, or shows it.
 pub fn start_account(app: &mut App, ui: &AppWindow) {
-    let Some(i) = with_net(|n| n.open.as_ref().and_then(|(a, _)| n.accounts.iter().position(|x| &x.id == a))).flatten() else { return };
+    let Some(account) = with_net(|n| n.open.as_ref().map(|(a, _)| a.clone())).flatten() else { return };
     if st(ui).get_chat_stopped() == "off" {
-        account_power(app, ui, i, true);
+        account_power(app, ui, &account, true);
     } else {
-        account_open(app, ui, i);
+        account_open(app, ui, &account);
     }
 }
 
 /// The bar's "Verify…": the open chat's account, at the verify step.
 pub fn verify_session(app: &mut App, ui: &AppWindow) {
-    let Some(i) = with_net(|n| n.open.as_ref().and_then(|(a, _)| n.accounts.iter().position(|x| &x.id == a))).flatten() else { return };
-    account_open(app, ui, i);
+    let Some(account) = with_net(|n| n.open.as_ref().map(|(a, _)| a.clone())).flatten() else { return };
+    account_open(app, ui, &account);
     st(ui).set_e2ee_step("verify".into());
 }
 
@@ -8692,6 +8729,7 @@ pub fn account_action(action: &str, text: &str) {
                 picture_everywhere(&ui, path);
             }
         }
+        "on" | "off" => with_app(|app, ui| account_power(app, ui, &id, action == "on")),
         "sign-out" => {
             s.set_show_account(false);
             account_cmd(&id, AccountCommand::Logout);
@@ -8771,7 +8809,10 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             }
         }
         "mute" => crate::menus::toggle_mute(app, ui),
-        "account" => account_open(app, ui, v.parse().unwrap_or(0)),
+        "account" => {
+            let account = account_at(app, v.parse().unwrap_or(0)).unwrap_or_default();
+            account_open(app, ui, &account);
+        }
         // a made-up invite on the first account: "dm:Name" or "room:Name"
         "fake-invite" => {
             let (dm, name) = v.split_once(':').map(|(k, n)| (k == "dm", n)).unwrap_or((true, v));

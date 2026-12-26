@@ -24,6 +24,9 @@ pub struct One {
     /// The accounts' ids; None: every account, the ones added later too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<Vec<String>>,
+    /// The accounts, as you put them in order; the ones not in here come after.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     /// The servers and rooms it doesn't show, by their id in the UI ("{account}\u{1f}{id}").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
@@ -89,6 +92,24 @@ impl Profiles {
     /// The open profile shows this account.
     pub fn here(&self, account: &str) -> bool {
         self.has(self.active, account)
+    }
+
+    /// The place of an account in the open profile's order; the ones without one come last.
+    pub fn place(&self, account: &str) -> usize {
+        self.list.get(self.active).and_then(|p| p.order.iter().position(|a| a == account)).unwrap_or(usize::MAX)
+    }
+
+    /// The open profile's accounts are `shown`, in this order; the `from`th goes to `to`.
+    pub fn move_here(&mut self, mut shown: Vec<String>, from: usize, to: usize) {
+        let Some(p) = self.list.get_mut(self.active) else { return };
+        if from >= shown.len() || to >= shown.len() {
+            return;
+        }
+        let one = shown.remove(from);
+        shown.insert(to, one);
+        // one taken out of the profile keeps its place, for when it's back
+        shown.extend(std::mem::take(&mut p.order).into_iter().filter(|a| !shown.contains(a)).collect::<Vec<_>>());
+        p.order = shown;
     }
 
     /// Profile `i` doesn't show this server or room.
@@ -172,6 +193,7 @@ impl Profiles {
             if let Some(ids) = &mut p.accounts {
                 ids.retain(|a| a != account);
             }
+            p.order.retain(|a| a != account);
             p.hidden.retain(|s| s.split(crate::backend::SEP).next() != Some(account));
             p.at.take_if(|at| at.account == account);
         }
@@ -204,6 +226,13 @@ mod tests {
         p.active = 0;
         p.set_here("a", false, &["a".into(), "b".into()]);
         assert!(!p.here("a") && p.here("b") && p.elsewhere("a") == Some(1));
+        // in an order of its own, which one that's out for now keeps its place in
+        p.move_here(vec!["b".into(), "c".into(), "d".into()], 2, 0);
+        assert_eq!(p.list[0].order, ["d", "b", "c"]);
+        p.move_here(vec!["b".into(), "c".into()], 0, 1);
+        assert_eq!((p.place("c"), p.place("b"), p.place("d"), p.place("new")), (0, 1, 2, usize::MAX));
+        p.move_here(vec!["b".into()], 0, 1);
+        assert_eq!(p.list[0].order, ["c", "b", "d"]);
         // a server of it hidden in one of them
         let server = format!("a{}!games", crate::backend::SEP);
         p.hide_here(&server, true);

@@ -646,7 +646,7 @@ fn fill_profile(app: &mut App, ui: &AppWindow) {
     let p = app.prof();
     let me_handle = p.accounts.first().map(|a| a.handle.clone()).unwrap_or_default();
     s.set_me_handle(me_handle);
-    keep_rows(&app.accounts, backend::account_rows(app));
+    backend::show_accounts(app, ui);
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     backend::show_profiles(app, ui);
     features::refresh_dms(app, ui);
@@ -2848,7 +2848,12 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_unhide_server(|i| with_app(|app, ui| backend::unhide_server(app, ui, i.max(0) as usize)));
     s.on_rename_profile(|i| with_app(|_, ui| backend::rename_profile(ui, i.max(0) as usize)));
     s.on_delete_profile(|i| with_app(|_, ui| backend::delete_profile(ui, i.max(0) as usize)));
-    s.on_account_here(|i, on| with_app(|app, ui| backend::account_here(app, ui, i.max(0) as usize, on)));
+    s.on_account_here(|i, on| with_app(|app, ui| {
+        if let Some(a) = backend::account_at(app, i) {
+            backend::account_here(app, ui, &a, on);
+        }
+    }));
+    s.on_move_account(|from, to| with_app(|app, ui| backend::move_account(app, ui, from, to)));
     s.on_select_workspace(|i| with_app(|app, ui| select_workspace(app, ui, i as usize)));
     s.on_rail_server(|n| with_app(|app, _| app.x.rail.iter().enumerate().filter(|r| r.1 .0 != features::FOLDER).nth(n.max(0) as usize).map_or(-1, |r| r.0 as i32)));
     s.on_rail_drop(|from, at| with_app(|app, ui| features::rail_drop(app, ui, from.max(0) as usize, at)));
@@ -3420,8 +3425,8 @@ fn wire_callbacks(win: &AppWindow) {
             backend::server_link(app, ui, ws, sv, &what);
         })
     });
-    s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, i as usize)));
-    s.on_account_power(|i, on| with_app(|app, ui| backend::account_power(app, ui, i as usize, on)));
+    s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, &backend::account_at(app, i).unwrap_or_default())));
+    s.on_account_power(|i, on| with_app(|app, ui| backend::account_power(app, ui, &backend::account_at(app, i).unwrap_or_default(), on)));
     s.on_account_action(|a, t| backend::account_action(&a, &t));
     s.on_start_account(|| with_app(backend::start_account));
     s.on_verify_session(|| with_app(|app, ui| backend::verify_session(app, ui)));
