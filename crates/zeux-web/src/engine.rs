@@ -16,7 +16,7 @@
 //! CEF works on the program's main thread ([`run`]); everything here can be called from any other.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -52,6 +52,10 @@ const BUSY: i64 = 5000;
 
 /// How long a page may keep the microphone once the call is over, in milliseconds.
 const LETS_GO: i64 = 8000;
+
+/// How long a page's profile stays open after it, in milliseconds: one that is opened again while
+/// the browser still puts it away never is.
+const LEFT: i64 = 3000;
 
 /// How long a page may take to answer what it's asked.
 const ANSWERS: Duration = Duration::from_secs(15);
@@ -95,6 +99,8 @@ struct Live {
 thread_local! {
     /// The pages, on the browser's thread.
     static PAGES: RefCell<HashMap<u32, Live>> = RefCell::new(HashMap::new());
+    /// The profiles of the pages that closed just now ([`LEFT`]).
+    static PROFILES: RefCell<VecDeque<RequestContext>> = const { RefCell::new(VecDeque::new()) };
 }
 
 /// What a page's handlers share.
@@ -596,10 +602,14 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
             let gone = PAGES.with_borrow_mut(|p| p.remove(&self.link.id));
+            if let Some(profile) = gone.as_ref().and_then(|l| l.browser.host()?.request_context()) {
+                PROFILES.with_borrow_mut(|p| p.push_back(profile));
+                on_ui_in(LEFT, || drop(PROFILES.with_borrow_mut(|p| p.pop_front())));
+            }
             drop(gone);
             self.link.see(Seen::Closed);
             if QUITTING.with_borrow(|q| *q) && PAGES.with_borrow(|p| p.is_empty()) {
-                quit_message_loop();
+                the_end();
             }
         }
 
@@ -998,12 +1008,18 @@ pub fn quit() {
         QUITTING.with_borrow_mut(|q| *q = true);
         let open: Vec<_> = PAGES.with_borrow(|p| p.values().filter_map(|l| l.browser.host()).collect());
         if open.is_empty() {
-            quit_message_loop();
+            the_end();
         }
         for h in open {
             h.close_browser(1);
         }
     });
+}
+
+fn the_end() {
+    let profiles = PROFILES.take();
+    drop(profiles);
+    quit_message_loop();
 }
 
 #[cfg(test)]
