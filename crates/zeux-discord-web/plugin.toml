@@ -24,6 +24,7 @@ markdown = true
 spoilers = true
 voice = true
 own_sound = true
+own_page = true
 
 [[login]]
 id = "window"

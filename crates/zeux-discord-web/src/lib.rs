@@ -9,6 +9,8 @@
 //!   that chat, as a click in its list would, and the page loads it.
 //! - Nothing is written unless the user did it just now, and turned it on (Settings → Accounts →
 //!   Write to Discord). The same goes for joining a call, which is then in the page ([`call`]).
+//! - What Zeux leaves to the user, they do on the site itself, in a window of their own
+//!   ([`Account::own_page`]). Zeux does nothing in it.
 //! - While a chat is in front of you in Zeux, the page is a page in front of you: Discord's client
 //!   marks the chat read by itself. Otherwise it's a tab in the background.
 //! - Pictures come from Discord's CDN through the browser too, without the account
@@ -50,7 +52,9 @@ const CARD_SIDE: u32 = 560;
 const TYPING_EVERY: Duration = Duration::from_millis(9_500);
 /// Chats that are marked read by visiting each; more of them are a server's, or for the app.
 const VISITS: usize = 10;
-const SIGNED_OUT: &str = "Discord signed this account out. Remove it here and add it again.";
+/// Where the user finds Discord's own window.
+const ITS_PAGE: &str = "Discord's own page (Settings → Accounts → the account's ⋯)";
+const SIGNED_OUT: &str = "Discord signed this account out. Sign in again on Discord's own page (Settings → Accounts → the account's ⋯) and close it, or remove the account here.";
 
 pub struct DiscordWeb;
 
@@ -75,6 +79,7 @@ impl Connector for DiscordWeb {
             spoilers: true,
             voice: true,
             own_sound: true,
+            own_page: true,
             ..Default::default()
         }
     }
@@ -128,8 +133,9 @@ fn opened_again_in(ended: &Ended, times: u32) -> Duration {
     Duration::from_secs((15u64 << times.min(6)).clamp(least, 900))
 }
 
-fn open(ctx: &Ctx, url: &str, shown: bool) -> (Page, mpsc::UnboundedReceiver<Seen>) {
-    Page::open(Open { profile: Profile::of(ctx).name, url: url.into(), shown, hosts: vec![HOST.into()], title: "Sign in to Discord for Zeux".into() })
+/// `window`: what its window is called, if the user is to see it.
+fn open(ctx: &Ctx, url: &str, window: Option<&str>) -> (Page, mpsc::UnboundedReceiver<Seen>) {
+    Page::open(Open { profile: Profile::of(ctx).name, url: url.into(), shown: window.is_some(), hosts: vec![HOST.into()], title: window.unwrap_or_default().into() })
 }
 
 async fn run(ctx: Ctx, start: Start, mut rx: Commands) {
@@ -195,7 +201,7 @@ fn saved(u: &model::User) -> SavedUser {
 async fn sign_in(ctx: &Ctx, rx: &mut Commands) -> Result<Option<SavedUser>, String> {
     let step = |text: &str| ctx.send(Event::LoginProgress { account: ctx.id.clone(), protocol: PROTOCOL, step: LoginStep::Waiting(text.into()) });
     step("Starting the browser…");
-    let (page, mut seen) = open(ctx, SIGN_IN, true);
+    let (page, mut seen) = open(ctx, SIGN_IN, Some("Sign in to Discord for Zeux"));
     let mut opened = false;
     let mut gateway = Gateway::default();
     let me = loop {
@@ -430,7 +436,8 @@ struct Account {
     typed: Option<(String, Instant)>,
     /// The pinned messages of chats, once asked for. false: the page has started anew since.
     pins: HashMap<String, (Vec<Value>, bool)>,
-    /// Discord wants something of the user first: nothing more is written until Zeux starts again.
+    /// Discord wants something of the user first: nothing more is written until they were on its own
+    /// page, or Zeux starts again.
     no_more: Option<String>,
     /// The page's session with Discord.
     session: String,
@@ -445,9 +452,27 @@ struct Account {
     rings: Arc<AtomicBool>,
     /// The page has to be closed, and another opened.
     anew: bool,
+    /// Discord's site in a window, while the user has it open. What they do there is theirs.
+    window: Option<(Page, mpsc::UnboundedReceiver<Seen>)>,
+}
+
+/// How [`Account::idle`] ended.
+enum Idle {
+    Removed,
+    Closing,
+    /// The user was on Discord's own page: what was wrong may be right now.
+    Again,
 }
 
 type Doing = Pin<Box<dyn Future<Output = Result<Value, Failed>> + Send>>;
+
+/// The next thing of the user's own window; nothing ever, while there's none.
+async fn said_in(window: &mut Option<(Page, mpsc::UnboundedReceiver<Seen>)>) -> Option<Seen> {
+    match window {
+        Some((_, seen)) => seen.recv().await,
+        None => std::future::pending().await,
+    }
+}
 
 /// Shows Zeux's own copy of what's being sent.
 fn copy(st: &mut State, job: &Job) {
@@ -495,15 +520,28 @@ impl Account {
             ringing: None,
             rings: Arc::default(),
             anew: false,
+            window: None,
         }
     }
 
     /// Until the account is removed (true) or Zeux closes.
     async fn work(mut self, rx: &mut Commands) -> bool {
+        let removed = self.pages(rx).await;
+        if let Some((window, mut seen)) = self.window.take() {
+            drop(window);
+            if removed {
+                Self::closed(&mut seen).await;
+            }
+        }
+        removed
+    }
+
+    async fn pages(&mut self, rx: &mut Commands) -> bool {
         self.status(Status::Connecting);
         let mut crashes = 0;
-        loop {
-            let (page, mut seen) = open(&self.ctx, HOME, false);
+        'pages: loop {
+            let (page, mut seen) = open(&self.ctx, HOME, None);
+            self.anew = false;
             self.files = Some(page.files());
             let started = Instant::now();
             let mut gateway = Gateway::default();
@@ -538,7 +576,18 @@ impl Account {
                                 self.drop_jobs();
                                 // no page that waits for nothing, and asks for new QR codes meanwhile
                                 drop(page);
-                                return self.idle(rx).await;
+                                self.ready = false;
+                                self.files = None;
+                                match self.idle(rx).await {
+                                    Idle::Removed => return true,
+                                    Idle::Closing => return false,
+                                    Idle::Again => {}
+                                }
+                                Self::closed(&mut seen).await;
+                                self.stopped = false;
+                                crashes = 0;
+                                self.status(Status::Connecting);
+                                continue 'pages;
                             }
                         }
                     },
@@ -563,6 +612,9 @@ impl Account {
                             self.called(&page, job, r);
                         }
                         self.settle(&page).await;
+                    }
+                    s = said_in(&mut self.window) => {
+                        self.window_said(s);
                     }
                     _ = way.freed.notified() => self.settle(&page).await,
                     _ = sleep_until(call_at) => self.look(&page),
@@ -595,6 +647,9 @@ impl Account {
             loop {
                 tokio::select! {
                     _ = sleep_until(until) => break,
+                    s = said_in(&mut self.window) => {
+                        self.window_said(s);
+                    }
                     cmd = rx.recv() => match cmd {
                         None => return false,
                         Some(AccountCommand::Logout) => return true,
@@ -610,18 +665,72 @@ impl Account {
         let _ = tokio::time::timeout(Duration::from_secs(5), async { while !matches!(seen.recv().await, None | Some(Seen::Closed)) {} }).await;
     }
 
-    /// Only removing the account is left. true: it was.
-    async fn idle(&self, rx: &mut Commands) -> bool {
-        while let Some(cmd) = rx.recv().await {
-            match cmd {
-                AccountCommand::Logout => return true,
-                AccountCommand::Join { .. } => {
-                    self.ctx.send(Event::Voice { account: self.ctx.id.clone(), status: VoiceStatus { error: "this Discord account isn't connected".into(), ..Default::default() } });
+    /// The user is needed: to remove the account, or to see to it on Discord's own page.
+    async fn idle(&mut self, rx: &mut Commands) -> Idle {
+        loop {
+            tokio::select! {
+                s = said_in(&mut self.window) => {
+                    if self.window_said(s) {
+                        return Idle::Again;
+                    }
                 }
-                _ => {}
+                cmd = rx.recv() => match cmd {
+                    None => return Idle::Closing,
+                    Some(AccountCommand::Logout) => return Idle::Removed,
+                    Some(AccountCommand::OwnPage { room }) => self.own_page(&room),
+                    Some(AccountCommand::Join { .. }) => {
+                        self.ctx.send(Event::Voice { account: self.ctx.id.clone(), status: VoiceStatus { error: "this Discord account isn't connected".into(), ..Default::default() } });
+                    }
+                    Some(_) => {}
+                }
             }
         }
-        false
+    }
+
+    /// Discord's site in a window, signed in as this account, at a chat if there's one: for what
+    /// Zeux leaves to the user themself.
+    fn own_page(&mut self, room: &str) {
+        // (a voice channel too: they see it, and go in themselves)
+        let path = self.st.as_ref().and_then(|st| address(st, &Self::channel_of(room)));
+        if let Some((window, _)) = &self.window {
+            let hand = window.hand();
+            hand.front(true);
+            if let Some(path) = path {
+                tokio::spawn(async move { hand.run(&write::go(&path)).await });
+            }
+            return;
+        }
+        let url = path.map_or(HOME.into(), |p| format!("https://{HOST}{p}"));
+        self.window = Some(open(&self.ctx, &url, Some("Discord")));
+    }
+
+    /// What came of that window. true: the user closed it.
+    fn window_said(&mut self, s: Option<Seen>) -> bool {
+        let trouble = match s {
+            // (theirs too: whom they call there, they speak with)
+            Some(Seen::Address(_)) => {
+                if let Some((window, _)) = &self.window {
+                    window.call(true);
+                }
+                return false;
+            }
+            Some(Seen::NoBrowser(why)) => Some(no_browser(&why)),
+            Some(Seen::Crashed(e)) => Some(format!("Discord's page crashed ({e}).")),
+            Some(Seen::Failed { error, .. }) if error != "ERR_ABORTED" => Some(format!("Discord's page couldn't be opened ({error}).")),
+            None | Some(Seen::Closed) => None,
+            Some(_) => return false,
+        };
+        self.window = None;
+        if let Some(why) = trouble {
+            self.ctx.notice(why);
+            return false;
+        }
+        // what Discord wanted of them they may have done there: it's seen at the next thing they
+        // send, in a page where it isn't asked any more
+        if self.no_more.take().is_some() {
+            self.anew = self.call.is_none();
+        }
+        true
     }
 
     fn status(&self, status: Status) {
@@ -657,7 +766,7 @@ impl Account {
                 return self.stop(SIGNED_OUT.into());
             }
             Seen::Answer { url, status, .. } if *status >= 400 && url.starts_with(HOME) => {
-                return self.stop(format!("Discord didn't let its page open here (HTTP {status}). Zeux leaves it at that: restart it to try once more."));
+                return self.stop(format!("Discord didn't let its page open here (HTTP {status}). Zeux leaves it at that. To try once more, restart it, or open {ITS_PAGE} and close it."));
             }
             Seen::Answer { id, url, status } if *status == 200 => {
                 if let Some((channel, older)) = messages_of(url) {
@@ -718,7 +827,7 @@ impl Account {
 
     async fn event(&mut self, page: &Page, t: &str, mut d: Value) {
         if let Some(action) = required_action(t, &d) {
-            return self.stop(format!("Discord wants something done on this account first ({action}). Do it in the official Discord app, then restart Zeux."));
+            return self.stop(format!("Discord wants something done on this account first ({action}). Do it on {ITS_PAGE} and close it."));
         }
         match t {
             "READY" => {
@@ -939,6 +1048,7 @@ impl Account {
                     self.settle(page).await;
                 }
             }
+            AccountCommand::OwnPage { room } => self.own_page(&room),
             AccountCommand::News { room, most } => {
                 let messages = self.st.as_ref().map(|s| s.news(&Self::channel_of(&room), most as usize)).unwrap_or_default();
                 if !messages.is_empty() {
@@ -1026,7 +1136,7 @@ impl Account {
     /// What `check` says to it, if it can be done now.
     fn check<T>(&self, check: impl FnOnce(&State) -> Result<T, String>) -> Result<T, String> {
         let st = match &self.no_more {
-            Some(why) => Err(format!("{why}. Do that in the official Discord app, then start Zeux again: until then it writes nothing on this account.")),
+            Some(why) => Err(format!("{why}. Do that on {ITS_PAGE} and close it: until then it writes nothing on this account.")),
             None => may::on(self.st.as_ref().filter(|_| self.ready)),
         };
         st.and_then(check)
@@ -1260,7 +1370,7 @@ impl Account {
             Err(Failed::Stop(why)) => {
                 eprintln!("{}: nothing more is written: {why}", self.ctx.id);
                 self.no_more = Some(why.clone());
-                self.not_done(job, &format!("{why}. Do that in the official Discord app"));
+                self.not_done(job, &format!("{why}. Do that on {ITS_PAGE} and close it"));
                 let (calls, others) = std::mem::take(&mut self.jobs).into_iter().partition(|j| j.what.of_a_call());
                 self.jobs = calls;
                 others.into_iter().for_each(|j| self.not_sent(j));

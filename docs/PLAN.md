@@ -362,7 +362,8 @@ it doesn't look like a browser; notifications always come; Linux too.
   Discord** on. It's done
   once Discord answered the page with a yes; with a no, the message stays in the chat as not sent,
   with Discord's reason, and nothing is tried again by itself. If Discord asks for a captcha or a
-  phone number, Zeux writes nothing more on that account and says why. Typing is shown to others
+  phone number, Zeux writes nothing more on that account, until you were on Discord's own page
+  (below), and says why. Typing is shown to others
   as in the client (a character in the page's box, taken out again).
   Marking as read opens the chat in the page, or uses the client's own "mark server as read".
   Left out on purpose: invites, new DMs, friend requests, settings.
@@ -377,8 +378,20 @@ it doesn't look like a browser; notifications always come; Linux too.
   by itself, nor again after a page that closed. What Zeux does to sound elsewhere doesn't apply
   there: which device (the system's default one), noise suppression, push-to-talk, each person's
   volume, the ring around who talks. Discord's own sounds for messages may be heard during a call.
-  Somebody who calls you in a direct message is only told of: answer in the Discord app. Not yet tried on
+  Somebody who calls you in a direct message is only told of: answer on Discord's own page (below), or
+  in the app. Not yet tried on Discord itself.
+- **What Zeux leaves to you, you do on the site itself** (`own_page`, `AccountCommand::OwnPage`):
+  Open discord.com, in the account's settings or a chat's menu, shows it in a window, signed in as
+  the same account, at that chat. That's where a captcha is solved, a friend request sent, a call
+  answered, a setting changed, by your own hand; Zeux does nothing in that window. You may speak
+  there; the camera, the screen, downloads and links to other sites stay off. Once you close it,
+  an account that had stopped (signed out, or Discord wanted something first) connects again, and
+  one that wrote nothing any more writes again, with the next thing you send. Not yet tried on
   Discord itself.
+- **Not in Zeux yet, so there too**: search, calls in direct messages, new threads and forum posts,
+  the text chat of a voice channel. (Search would be typed into the client's search bar. How that
+  one looks has to be seen on a signed-in page first: words that land in the message box instead
+  would be sent.)
 - **Discord is the first** (`crates/zeux-discord-web`, the platform `discord-web`): the
   gateway's events go through the same code as Zeux's own Discord (`zeux_discord::model`). A forum
   shows its posts as messages, the title over the first message, as far as the page has asked for

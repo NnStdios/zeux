@@ -285,7 +285,7 @@ impl Account {
         }
     }
 
-    /// Somebody calls: that's for the Discord app.
+    /// Somebody calls: that's for the user, on Discord's own page or in its app.
     pub(super) fn rung(&mut self, t: &str, d: &Value) {
         let id = d.get("channel_id").and_then(Value::as_str).unwrap_or("");
         let rings = d.get("ringing").and_then(Value::as_array).is_some_and(|r| r.iter().any(|u| u.as_str() == Some(&self.me.id)));
@@ -294,7 +294,7 @@ impl Account {
                 if self.ringing.as_deref() != Some(id) {
                     self.ringing = Some(id.into());
                     let who = self.st.as_ref().and_then(|st| st.dm_list().into_iter().find(|c| c.room == id)).map(|c| c.name).unwrap_or_else(|| "Somebody".into());
-                    self.ctx.notice(format!("{who} is calling you on Discord. Zeux can't take calls in direct messages yet: answer in the Discord app."));
+                    self.ctx.notice(format!("{who} is calling you on Discord. Zeux can't take calls in direct messages yet: right-click the chat → Open on discord.com, and answer there."));
                 }
             }
             "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" if self.ringing.as_deref() == Some(id) => self.ringing = None,

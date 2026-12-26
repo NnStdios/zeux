@@ -288,6 +288,7 @@ if (location.pathname === '/login') {
   })
 } else if (localStorage.token) {
   connect()
+  route()
   microphone({ audio: true })
 } else {
   signedOut()

@@ -4,7 +4,8 @@
 //! and taken up again, there after a restart, and signed out of. Nothing here ever reaches Discord: in this
 //! build every address leads to the test's own server (`fake` in Cargo.toml).
 //!
-//! `scripts/build-web.ps1 -Test` runs it. A window opens for some seconds: the sign-in's.
+//! `scripts/build-web.ps1 -Test` runs it. A window opens for some seconds: the sign-in's, and later
+//! the user's own.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -674,6 +675,70 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     send(z, text("again", None));
     notice(z, "until then it writes nothing");
     assert!(std::iter::from_fn(|| seen.recv_timeout(Duration::from_secs(2)).ok()).all(|a| !a.what.starts_with("POST")));
+
+    #[cfg(windows)]
+    in_a_window(z, p, peers, seen, account);
+}
+
+/// The user sees to it on Discord's own page, in a window; once they closed it, Zeux writes again.
+#[cfg(windows)]
+fn in_a_window(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Asked>, account: &str) {
+    let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.into(), cmd });
+    // (one the user of this computer has open isn't ours)
+    let others = windows::called("Discord (discord.com)");
+    send(z, AccountCommand::OwnPage { room: DM.into() });
+    let mut theirs = welcome(peers);
+    asked(seen, &format!("GET /api/v9/channels/{DM}/messages?"));
+    // asked for once more: the same one, at another chat
+    send(z, AccountCommand::OwnPage { room: GENERAL.into() });
+    asked(seen, &format!("GET /api/v9/channels/{GENERAL}/messages?"));
+    assert!(peers.recv_timeout(Duration::from_secs(1)).is_err());
+    let ours: Vec<_> = windows::called("Discord (discord.com)").into_iter().filter(|w| !others.contains(w)).collect();
+    assert_eq!(ours.len(), 1);
+    // it's open: still nothing is written
+    let text = |s: &str| AccountCommand::Send { room: GENERAL.into(), text: s.into(), reply_to: None };
+    send(z, text("not yet"));
+    z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("until then it writes nothing")).then_some(()));
+    windows::close(ours[0]);
+    while theirs.ws.read().is_ok() {}
+    // the page that asked is another one now
+    *p = welcome(peers);
+    z.wait(connected);
+    send(z, AccountCommand::Open { room: GENERAL.into(), read: true });
+    z.wait(|e| chat(e, GENERAL).map(|_| ()));
+    send(z, text("thank you"));
+    assert_eq!(wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/messages"))["content"], "thank you");
+    z.wait(|e| matches!(e, Event::Timeline { room, messages, .. } if room == GENERAL && messages.last().is_some_and(|m| m.text == "thank you" && !m.pending && !m.failed)).then_some(()));
+}
+
+/// The windows on this screen, as the user has them.
+#[cfg(windows)]
+mod windows {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowExW(parent: *mut c_void, after: *mut c_void, class: *const u16, title: *const u16) -> *mut c_void;
+        fn PostMessageW(window: *mut c_void, message: u32, w: usize, l: isize) -> i32;
+    }
+
+    pub fn called(title: &str) -> Vec<usize> {
+        let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+        let mut last = std::ptr::null_mut();
+        std::iter::from_fn(|| {
+            // SAFETY: the title ends with a zero, and nothing is written
+            last = unsafe { FindWindowExW(std::ptr::null_mut(), last, std::ptr::null(), title.as_ptr()) };
+            (!last.is_null()).then_some(last as usize)
+        })
+        .collect()
+    }
+
+    /// As its × does.
+    pub fn close(window: usize) {
+        const WM_CLOSE: u32 = 0x10;
+        // SAFETY: a message; if the window is gone, nothing happens
+        unsafe { PostMessageW(window as *mut c_void, WM_CLOSE, 0, 0) };
+    }
 }
 
 fn files(dir: &Path, all: &mut Vec<PathBuf>) {

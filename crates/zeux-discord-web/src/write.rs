@@ -745,7 +745,7 @@ impl Desk {
             Some("in") => {}
             Some(_) => {
                 let said = self.dialog().await?.unwrap_or_default();
-                return Err(Failed::No(format!("Discord asks something first, so join it in the Discord app: “{said}”")));
+                return Err(Failed::No(format!("Discord asks something first, so join it on discord.com (right-click the channel): “{said}”")));
             }
             None => return Err("Discord's page didn't join it".into()),
         }
