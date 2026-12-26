@@ -63,6 +63,13 @@ pub enum Ask {
     Body { page: u64, ask: u64, request: String },
     /// Runs a line of script in the page, for what the user does in Zeux.
     Run { page: u64, ask: u64, script: String },
+    /// Types a text where the page's cursor is.
+    Type { page: u64, ask: u64, text: String },
+    /// Presses a key and lets go of it, by its name on the web, with what's held down before it:
+    /// "Enter", "r", "Shift+Enter". A letter pressed is a shortcut: it isn't typed.
+    Press { page: u64, ask: u64, keys: String },
+    /// Puts files into the page's own field for them (`into`: which, as a CSS selector).
+    Put { page: u64, ask: u64, into: String, files: Vec<String> },
     /// Gets a file as the page would, but without its cookies.
     Get { page: u64, ask: u64, url: String },
 }
@@ -73,6 +80,8 @@ pub enum Answer {
     Body(#[serde(with = "crate::wire::base64")] Vec<u8>),
     /// To [`Ask::Run`]: what the script came to.
     Value(Value),
+    /// To [`Ask::Type`], [`Ask::Press`] and [`Ask::Put`].
+    Done,
     /// To [`Ask::Get`]. (Large ones: they go by file.)
     File(#[serde(with = "crate::wire::bytes")] Vec<u8>),
 }
@@ -107,6 +116,7 @@ mod tests {
             Told::Answer { ask: 3, answer: Ok(Answer::Body(b"[]".to_vec())) },
             Told::Answer { ask: 4, answer: Ok(Answer::Value(json!({"a": [1, null]}))) },
             Told::Answer { ask: 5, answer: Ok(Answer::File(vec![7; 100])) },
+            Told::Answer { ask: 7, answer: Ok(Answer::Done) },
             Told::Answer { ask: 6, answer: Err("HTTP 404".into()) },
         ] {
             assert_eq!(there(&t), t);

@@ -3,8 +3,9 @@
 //! A page is a site's own web client, signed in by the user in a window of the site itself
 //! ([`Page::open`] with `shown`). Hidden, it isn't painted at all: Zeux only listens to what the
 //! site sends it ([`Seen`]), through the browser's own DevTools, inside this process (no port is
-//! open), and shows that itself. Nothing of Zeux's stays in the page: a line of script runs in it
-//! only when the user does something in Zeux that the page has to do too ([`Reach::run`]).
+//! open), and shows that itself. Nothing of Zeux's stays in the page: a line of script runs in it, or
+//! a key is pressed, only when the user does something in Zeux that the page has to do too
+//! ([`Reach::run`], [`Reach::press`]).
 //!
 //! What the page sends is never looked at: those events are dropped by their name, unread, as the
 //! sign-in's token is in them ([`HEARD`]).
@@ -41,6 +42,11 @@ const KEPT: u32 = 24 << 20;
 /// The largest file fetched (a picture for a chat, or one to save), in bytes.
 const LARGEST: usize = 200 << 20;
 
+/// How often a hidden page may draw itself, a second: hardly ever, and as any page does for as long
+/// as something is typed or pressed in it ([`BUSY`]), since what it opens then takes a few pictures.
+const DRAWS: (i32, i32) = (1, 30);
+const BUSY: i64 = 5000;
+
 /// How long a page may take to answer what it's asked.
 const ANSWERS: Duration = Duration::from_secs(15);
 
@@ -70,6 +76,8 @@ struct Live {
     _heard: Option<Registration>,
     waiting: HashMap<i32, Answered>,
     last: i32,
+    /// How often something was typed or pressed in it.
+    touched: u64,
 }
 
 thread_local! {
@@ -178,6 +186,38 @@ impl Reach {
         }
     }
 
+    /// Types a text where the page's cursor is.
+    pub fn type_text(self, text: &str) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        on_ui(move || touched(self.page));
+        let answer = self.ask("Input.insertText", json!({ "text": text }));
+        async move { answer.await.map(drop) }
+    }
+
+    /// Presses a key and lets go of it ("Enter", "r", "Shift+Enter").
+    pub fn press(self, keys: &str) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        let pressed = Key::named(keys).map(|k| {
+            on_ui(move || touched(self.page));
+            // (both are on their way before the first is answered: nothing comes in between)
+            (self.ask("Input.dispatchKeyEvent", k.event(true)), self.ask("Input.dispatchKeyEvent", k.event(false)))
+        });
+        let keys = keys.to_string();
+        async move {
+            let (down, up) = pressed.ok_or_else(|| format!("{keys:?} is no key this browser knows"))?;
+            down.await?;
+            up.await.map(drop)
+        }
+    }
+
+    /// Puts files into the page's own field for them.
+    pub fn put(self, into: &str, files: Vec<String>) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        let field = self.ask("Runtime.evaluate", json!({ "expression": format!("document.querySelector({})", json!(into)) }));
+        async move {
+            let field = field.await?;
+            let Some(field) = field.pointer("/result/objectId").cloned() else { return Err("the page has no field for files".into()) };
+            self.ask("DOM.setFileInputFiles", json!({ "files": files, "objectId": field })).await.map(drop)
+        }
+    }
+
     fn ask(self, method: &'static str, params: Value) -> impl Future<Output = Result<Value, String>> + Send + 'static {
         let (tx, rx) = oneshot::channel();
         on_ui(move || devtools(self.page, method, params, Some(tx)));
@@ -219,6 +259,66 @@ impl Reach {
     }
 }
 
+/// A key, as the browser is told of it.
+#[derive(Debug, PartialEq)]
+struct Key {
+    key: String,
+    /// Where it is on a keyboard.
+    code: String,
+    /// Windows' number for it, which pages go by on every system.
+    number: u32,
+    /// Alt 1, Ctrl 2, Shift 8.
+    held: u32,
+    /// What it types; a letter pressed is a shortcut, and types nothing.
+    text: &'static str,
+}
+
+impl Key {
+    /// "Shift+Enter"
+    fn named(keys: &str) -> Option<Key> {
+        let (mut rest, mut held) = (keys, 0);
+        while let Some((name, more)) = rest.split_once('+').filter(|(name, _)| !name.is_empty()) {
+            held |= match name {
+                "Alt" => 1,
+                "Ctrl" => 2,
+                "Shift" => 8,
+                _ => return None,
+            };
+            rest = more;
+        }
+        let one = rest.chars().next().filter(|c| c.len_utf8() == rest.len());
+        let (code, number, text) = match (rest, one) {
+            ("Enter", _) => ("Enter".into(), 13, "\r"),
+            ("Tab", _) => ("Tab".into(), 9, ""),
+            ("Escape", _) => ("Escape".into(), 27, ""),
+            ("Backspace", _) => ("Backspace".into(), 8, ""),
+            ("Delete", _) => ("Delete".into(), 46, ""),
+            ("+", _) => ("NumpadAdd".into(), 107, ""),
+            (_, Some(c @ 'a'..='z')) => (format!("Key{}", c.to_ascii_uppercase()), u32::from(c.to_ascii_uppercase()), ""),
+            _ => return None,
+        };
+        // (as a keyboard has it: with Shift, a letter is a capital one)
+        let key = if held & 8 != 0 && one.is_some() { rest.to_uppercase() } else { rest.to_string() };
+        Some(Key { key, code, number, held, text })
+    }
+
+    /// Going down, or up again.
+    fn event(&self, down: bool) -> Value {
+        let mut v = json!({ "type": "keyUp", "key": self.key, "code": self.code, "windowsVirtualKeyCode": self.number, "modifiers": self.held });
+        if down {
+            v["type"] = if self.text.is_empty() { "rawKeyDown" } else { "keyDown" }.into();
+            if !self.text.is_empty() {
+                v["text"] = self.text.into();
+            }
+            // (what the system's own shortcut for it does, which no system sees here)
+            if self.held == 2 && self.key == "a" {
+                v["commands"] = json!(["selectAll"]);
+            }
+        }
+        v
+    }
+}
+
 // ---- the browser's thread ----
 
 type Job = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
@@ -241,6 +341,29 @@ wrap_task! {
 fn on_ui(job: impl FnOnce() + Send + 'static) {
     let mut t = UiJob::new(Arc::new(Mutex::new(Some(Box::new(job)))));
     post_task(ThreadId::UI, Some(&mut t));
+}
+
+fn on_ui_in(ms: i64, job: impl FnOnce() + Send + 'static) {
+    let mut t = UiJob::new(Arc::new(Mutex::new(Some(Box::new(job)))));
+    post_delayed_task(ThreadId::UI, Some(&mut t), ms);
+}
+
+/// Something is typed or pressed in a page: it draws itself as it should for a while.
+fn touched(page: u32) {
+    let now = PAGES.with_borrow_mut(|p| {
+        p.get_mut(&page).map(|l| {
+            l.touched += 1;
+            (l.touched, l.browser.host())
+        })
+    });
+    let Some((now, Some(host))) = now else { return };
+    host.set_windowless_frame_rate(DRAWS.1);
+    on_ui_in(BUSY, move || {
+        let host = PAGES.with_borrow(|p| p.get(&page).filter(|l| l.touched == now).and_then(|l| l.browser.host()));
+        if let Some(h) = host {
+            h.set_windowless_frame_rate(DRAWS.0);
+        }
+    });
 }
 
 type Got = Arc<Mutex<(Vec<u8>, Option<oneshot::Sender<Result<Vec<u8>, String>>>)>>;
@@ -340,7 +463,7 @@ fn create_in(link: &Arc<Link>, context: Option<&mut RequestContext>) -> bool {
     } else {
         let window = WindowInfo { windowless_rendering_enabled: 1, runtime_style: RuntimeStyle::ALLOY, ..Default::default() };
         // nothing of it is seen, so its pictures aren't loaded
-        let settings = BrowserSettings { windowless_frame_rate: 1, image_loading: State::DISABLED, ..Default::default() };
+        let settings = BrowserSettings { windowless_frame_rate: DRAWS.0, image_loading: State::DISABLED, ..Default::default() };
         browser_host_create_browser(Some(&window), Some(&mut client), Some(&blank), Some(&settings), None, context) != 0
     }
 }
@@ -402,7 +525,7 @@ wrap_life_span_handler! {
                 host.was_hidden(1);
             }
             let id = self.link.id;
-            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0 }));
+            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, touched: 0 }));
             // (the first message: its answer opens the site)
             devtools(id, "Network.enable", json!({ "maxTotalBufferSize": KEPT, "maxResourceBufferSize": KEPT / 2, "maxPostDataSize": 0 }), None);
         }
@@ -819,6 +942,24 @@ mod tests {
     #[test]
     fn only_what_the_page_receives_is_read() {
         assert!(HEARD.iter().all(|m| !m.contains("Sent") && !m.contains("WillBe") && !m.contains("ExtraInfo")));
+    }
+
+    #[test]
+    fn keys_by_their_names() {
+        let k = |keys: &str| Key::named(keys).map(|k| (k.key, k.code, k.number, k.held, k.text));
+        assert_eq!(k("Enter"), Some(("Enter".into(), "Enter".into(), 13, 0, "\r")));
+        assert_eq!(k("Shift+Enter"), Some(("Enter".into(), "Enter".into(), 13, 8, "\r")));
+        assert_eq!(k("r"), Some(("r".into(), "KeyR".into(), 82, 0, "")));
+        assert_eq!(k("Ctrl+Shift+m"), Some(("M".into(), "KeyM".into(), 77, 10, "")));
+        assert_eq!(k("+").map(|k| (k.0, k.3)), Some(("+".into(), 0)));
+        assert_eq!(k("Shift++").map(|k| (k.0, k.3)), Some(("+".into(), 8)));
+        for no in ["", "Meta+a", "Shift+", "F5", "ab", "é"] {
+            assert_eq!(k(no), None, "{no:?}");
+        }
+        // a letter that's pressed isn't typed
+        let down = Key::named("r").unwrap().event(true);
+        assert!(down["type"] == "rawKeyDown" && down.get("text").is_none());
+        assert_eq!(Key::named("Enter").unwrap().event(false)["type"], "keyUp");
     }
 
     #[test]

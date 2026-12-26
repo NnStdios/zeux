@@ -3,7 +3,8 @@
 //! ["web"]` in the manifest. It starts with the first page and ends some seconds after the last.
 //!
 //! The user signs in on the site, in a window ([`Open::shown`]); then the page is never on screen,
-//! and the plugin shows in Zeux what the page receives ([`Seen`]).
+//! and the plugin shows in Zeux what the page receives ([`Seen`]). What the user does in Zeux it does
+//! in the page ([`Hand`]).
 //!
 //! ```no_run
 //! # use zeux_plugin::{Ctx, web::*};
@@ -168,33 +169,26 @@ impl Page {
 
     /// What a request was answered with ([`Seen::Answer`]).
     pub async fn body(&self, request: &str) -> Result<Vec<u8>, String> {
-        let (page, request) = (self.id, request.to_string());
-        match ask(page, |ask| Ask::Body { page, ask, request }).await? {
-            Answer::Body(b) => Ok(b),
-            _ => Err("not an answer to that".into()),
-        }
+        self.hand().body(request).await
     }
 
     /// Runs a line of script in the page, for what the user does in Zeux. (What it comes to.)
     pub async fn run(&self, script: &str) -> Result<Value, String> {
-        let (page, script) = (self.id, script.to_string());
-        match ask(page, |ask| Ask::Run { page, ask, script }).await? {
-            Answer::Value(v) => Ok(v),
-            _ => Err("not an answer to that".into()),
-        }
+        self.hand().run(script).await
     }
 
     /// Whether the page is in front of the user: what Zeux shows of it is. Otherwise it's a tab in
     /// the background, which draws nothing.
     pub fn front(&self, front: bool) {
-        let b = browser();
-        if b.pages.contains_key(&self.id) {
-            b.ask(&Ask::Front { page: self.id, front });
-        }
+        self.hand().front(front);
     }
 
     pub fn files(&self) -> Files {
         Files { page: self.id }
+    }
+
+    pub fn hand(&self) -> Hand {
+        Hand { page: self.id }
     }
 }
 
@@ -204,6 +198,68 @@ impl Drop for Page {
         if b.pages.contains_key(&self.id) {
             b.ask(&Ask::Close { page: self.id });
         }
+    }
+}
+
+/// The user's hand in a page: does there what they do in Zeux, with the page's own fields, buttons
+/// and shortcuts. It can go along with a task, and outlive the page: then all it does fails.
+#[derive(Clone, Copy)]
+pub struct Hand {
+    page: u64,
+}
+
+impl Hand {
+    /// As [`Page::front`].
+    pub fn front(self, front: bool) {
+        let b = browser();
+        if b.pages.contains_key(&self.page) {
+            b.ask(&Ask::Front { page: self.page, front });
+        }
+    }
+
+    /// As [`Page::body`].
+    pub async fn body(self, request: &str) -> Result<Vec<u8>, String> {
+        let (page, request) = (self.page, request.to_string());
+        match ask(page, |ask| Ask::Body { page, ask, request }).await? {
+            Answer::Body(b) => Ok(b),
+            _ => Err("not an answer to that".into()),
+        }
+    }
+
+    /// As [`Page::run`].
+    pub async fn run(self, script: &str) -> Result<Value, String> {
+        let (page, script) = (self.page, script.to_string());
+        match ask(page, |ask| Ask::Run { page, ask, script }).await? {
+            Answer::Value(v) => Ok(v),
+            _ => Err("not an answer to that".into()),
+        }
+    }
+
+    /// Types a text where the page's cursor is, as one piece. (The page has to be in front.)
+    pub async fn type_text(self, text: &str) -> Result<(), String> {
+        let (page, text) = (self.page, text.to_string());
+        done(ask(page, |ask| Ask::Type { page, ask, text }).await)
+    }
+
+    /// Presses a key and lets go of it, by its name on the web, with what's held down before it:
+    /// "Enter", "r", "Shift+Enter". A letter pressed is a shortcut: it isn't typed. (The page has to
+    /// be in front.)
+    pub async fn press(self, keys: &str) -> Result<(), String> {
+        let (page, keys) = (self.page, keys.to_string());
+        done(ask(page, |ask| Ask::Press { page, ask, keys }).await)
+    }
+
+    /// Puts files into the page's own field for them (`into`: which, as a CSS selector).
+    pub async fn put(self, into: &str, files: Vec<String>) -> Result<(), String> {
+        let (page, into) = (self.page, into.to_string());
+        done(ask(page, |ask| Ask::Put { page, ask, into, files }).await)
+    }
+}
+
+fn done(a: Result<Answer, String>) -> Result<(), String> {
+    match a? {
+        Answer::Done => Ok(()),
+        _ => Err("not an answer to that".into()),
     }
 }
 
@@ -339,6 +395,22 @@ pub(crate) mod tests {
         };
         tokio::join!(b, answers);
         assert_eq!(a.await.unwrap(), Err("HTTP 404".into()));
+
+        // the user's hand, in a task of its own
+        let hand = page.hand();
+        let typing = tokio::spawn(async move {
+            hand.type_text("hi").await?;
+            hand.press("Enter").await
+        });
+        tokio::task::yield_now().await;
+        let Some(Ask::Type { ask, text, .. }) = next(&mut rx) else { panic!() };
+        assert_eq!(text, "hi");
+        told(&Told::Answer { ask, answer: Ok(Answer::Done) });
+        tokio::task::yield_now().await;
+        let Some(Ask::Press { ask, keys, .. }) = next(&mut rx) else { panic!() };
+        assert_eq!(keys, "Enter");
+        told(&Told::Answer { ask, answer: Err("no such key".into()) });
+        assert_eq!(typing.await.unwrap(), Err("no such key".into()));
 
         // it stops: whoever waits is told, and the next page is for the next one
         let waiting = tokio::spawn(page.files().get("https://example.org/b.png"));
