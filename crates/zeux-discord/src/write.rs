@@ -275,7 +275,7 @@ mod tests {
         // (they may only look)
         assert!(text(&state(VIEW_CHANNEL | READ_MESSAGE_HISTORY), "110", "hi", None).unwrap_err().contains("can't send"));
         let mut st = state(VIEW_CHANNEL | READ_MESSAGE_HISTORY | SEND_MESSAGES);
-        st.add_page("110", &[msg("1002", "201", "theirs"), msg("1001", "200", "mine")], false, 50);
+        st.add_page("110", &[msg("1002", "201", "theirs"), msg("1001", "200", "mine")], false, true);
         assert_eq!(text(&st, "110", "hi\n", None), Ok((None, vec!["hi".to_string()])));
         assert_eq!(text(&st, "110", "hi", Some("1002")), Ok((Some("1002".into()), vec!["hi".to_string()])));
         assert_eq!(text(&st, "110", " \n", None), Err(String::new()));
@@ -303,7 +303,7 @@ mod tests {
         assert!(pin(&st, "110", "1002", true).unwrap_err().contains("can't pin"));
         assert_eq!(pin(&st, "110", "1002", false), Err(String::new()));
         let mut may = state(VIEW_CHANNEL | PIN_MESSAGES);
-        may.add_page("110", &[msg("1002", "201", "theirs")], false, 50);
+        may.add_page("110", &[msg("1002", "201", "theirs")], false, true);
         assert_eq!(pin(&may, "110", "1002", true), Ok(()));
 
         // one of ours that's still on its way

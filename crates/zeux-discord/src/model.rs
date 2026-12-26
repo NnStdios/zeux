@@ -1101,9 +1101,8 @@ impl State {
     }
 
     /// A page of a channel's messages as the API gives it, newest first: its latest ones, or
-    /// (`older`) those before the ones that are there. Less than `size`: that's all there are.
-    pub fn add_page(&mut self, channel: &str, raw: &[Value], older: bool, size: usize) {
-        let at_start = raw.len() < size;
+    /// (`older`) those before the ones that are there. `at_start`: there's nothing before them.
+    pub fn add_page(&mut self, channel: &str, raw: &[Value], older: bool, at_start: bool) {
         let mut page: Vec<Msg> = raw.iter().rev().map(|m| self.message(m)).collect();
         let arrived: Vec<String> = raw.iter().filter_map(nonce_of).collect();
         let tl = self.timelines.entry(channel.to_string()).or_default();
@@ -1127,6 +1126,23 @@ impl State {
                 c.last = c.last.max(newest);
             }
         }
+    }
+
+    /// The channel has no messages, or none that can be had: it's shown so. false: it's known what
+    /// it has.
+    pub fn nothing_in(&mut self, channel: &str) -> bool {
+        let new = !self.timelines.contains_key(channel);
+        if new {
+            self.timelines.insert(channel.to_string(), Timeline { at_start: true, ..Default::default() });
+        }
+        new
+    }
+
+    /// Nobody ever wrote there, by what Discord says of it, or what was written isn't for us. (A
+    /// thread has at least what it began with.)
+    pub fn is_empty(&self, channel: &str) -> bool {
+        let thread = self.chan(channel).is_some_and(|(_, c)| c.is_thread());
+        (!thread && self.last_of(channel) == 0) || self.chan(channel).is_some() && self.perms(channel) & READ_MESSAGE_HISTORY == 0
     }
 
     /// A message of the channel's loaded timeline.
@@ -2737,11 +2753,11 @@ mod tests {
         // the channel's messages again: what never went, or is on its way, is still there
         st.pending("110", "1300000000000000020", "on its way", "", None);
         let theirs = json!({"id": "1300000000000000012", "channel_id": "110", "type": 0, "content": "hi", "author": {"id": "202", "username": "two"}});
-        st.add_page("110", &[theirs, m.clone()], false, 2);
+        st.add_page("110", &[theirs, m.clone()], false, false);
         let ids: Vec<&str> = st.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
         assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000012", "1300000000000000020"]);
         // so is one that came after Discord put the page together
-        st.add_page("110", &[m.clone()], false, 1);
+        st.add_page("110", &[m.clone()], false, false);
         let ids: Vec<&str> = st.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
         assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000012", "1300000000000000020"]);
         // from another connection: only what never went, and what came since, stays beside Discord's page
@@ -2751,7 +2767,7 @@ mod tests {
         assert!(later.timelines.len() == 1 && later.timelines["110"].before == 1300000000000000012);
         let new = json!({"id": "1300000000000000030", "channel_id": "110", "guild_id": "100", "type": 0, "content": "new", "author": {"id": "202", "username": "two"}});
         later.apply("MESSAGE_CREATE", &new);
-        later.add_page("110", &[m.clone()], false, 1);
+        later.add_page("110", &[m.clone()], false, false);
         let ids: Vec<&str> = later.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
         assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000020", "1300000000000000030"]);
         let mut st = later;

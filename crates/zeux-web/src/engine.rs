@@ -793,14 +793,18 @@ wrap_command_handler! {
     }
 }
 
-// Where a hidden page would be painted. It thinks it has a window's size.
+/// The size of a hidden page: a tall window's. A chat's page asks for as many messages as fill it, so
+/// that what the user sees of a chat comes at once.
+const SIZE: (i32, i32) = (1280, 2720);
+
+// Where a hidden page would be painted.
 wrap_render_handler! {
     struct Unseen;
 
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(r) = rect {
-                *r = Rect { x: 0, y: 0, width: 1280, height: 720 };
+                *r = Rect { x: 0, y: 0, width: SIZE.0, height: SIZE.1 };
             }
         }
     }

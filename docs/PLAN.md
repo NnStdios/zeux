@@ -410,6 +410,13 @@ it doesn't look like a browser; notifications always come; Linux too.
   newest ones, in the account's folder (`chats.dat`, sealed for this user on Windows). A chat you
   opened before is on screen at once, also after a restart; the page's own answer takes its place.
   Zeux asks for nothing ahead of time, so chats you never opened still have to load.
+- **No chat stays loading**: one where nobody ever wrote, whose history you may not read, or that
+  the page isn't taken to, is empty at once; one whose messages Discord refuses is empty as soon as it says no;
+  and where the page asks for nothing or isn't answered, after 8 s (the log has it, and if the page
+  does show messages, Zeux says where they are). The page asks for as many messages as fill its window,
+  so the hidden one is tall (1280x2720): 30 at once instead of 10. A post or thread opened for the
+  first time comes from its start, as the client has it, and Zeux has the page go on to its end. How
+  long a chat took, and how much of it was the page getting there, is in `plugin-discord-web.log`.
 - **A page nobody sees keeps its time**: Chromium lets a hidden page's timers run once a minute after
   five minutes, which made Discord's heartbeat 20 s late (61 s instead of 41). That is off here
   (`IntensiveWakeUpThrottling`), so the page is as punctual as one you look at.

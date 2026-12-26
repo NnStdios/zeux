@@ -33,6 +33,11 @@ const DM: &str = "400";
 const FORUM: &str = "140";
 /// Two of its posts: an old one, which only the forum's own list has, and one that's going on.
 const POSTS: [&str; 2] = ["1240000000000000000", "1241000000000000000"];
+/// A channel nobody wrote in, one whose messages Discord doesn't give out, and one where the page
+/// doesn't even ask for them.
+const EMPTY: &str = "105";
+const CLOSED: &str = "141";
+const SILENT: &str = "142";
 /// Two voice channels.
 const LOUNGE: &str = "130";
 const DEN: &str = "131";
@@ -77,19 +82,46 @@ fn post(id: &str, name: &str, count: u32, archived: bool) -> Value {
         "thread_metadata": {"archived": archived, "locked": false}})
 }
 
-/// 60 messages in #general, one in the DM, one in a post.
-fn messages(path: &str) -> Value {
-    if let Some(p) = POSTS.iter().find(|p| path.contains(&format!("/channels/{p}/"))) {
-        return json!([msg(p, p, "it won't start")]);
+/// An answer in the post that's going on.
+fn reply(n: u32) -> String {
+    format!("12410000000000{n:05}")
+}
+
+/// What was written in a chat, the oldest first: 60 messages in #general, one in the DM, one in the
+/// old post, and 80 answers in the other.
+fn written(channel: &str) -> Vec<(String, String)> {
+    match channel {
+        GENERAL => (1..=60).map(|n| (id(n), format!("message {n}"))).collect(),
+        DM => vec![("1250000000000000000".into(), "psst".into())],
+        _ if channel == POSTS[0] => vec![(channel.into(), "how do I?".into())],
+        _ if channel == POSTS[1] => std::iter::once((channel.into(), "it won't start".into())).chain((1..=80).map(|n| (reply(n), format!("answer {n}")))).collect(),
+        _ => vec![],
     }
-    if path.contains(&format!("/channels/{DM}/")) {
-        return json!([msg(DM, "1250000000000000000", "psst")]);
+}
+
+/// A page of them, the newest first, as Discord gives it: the last ones, those before a message, or
+/// those about one (half of them from before it).
+fn messages(path: &str) -> (u16, Value) {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let channel = path.split('/').nth(4).unwrap_or("");
+    if channel == CLOSED {
+        return (403, json!({"message": "Missing Access", "code": 50001}));
     }
-    if path.contains("around=") {
-        return (11..=60).rev().map(|n| msg(GENERAL, &id(n), &format!("message {n}"))).collect();
-    }
-    let before = (1..=61).find(|n| path.contains(&format!("before={}&", id(*n)))).unwrap_or(61);
-    (1..before).rev().take(50).map(|n| msg(GENERAL, &id(n), &format!("message {n}"))).collect()
+    let get = |k: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == k).map(|p| p.1.to_string());
+    let limit: usize = get("limit").unwrap().parse().unwrap();
+    let all = written(channel);
+    let (from, to) = match (get("before"), get("around")) {
+        (Some(b), _) => {
+            let to = all.partition_point(|m| m.0 < b);
+            (to.saturating_sub(limit), to)
+        }
+        (_, Some(a)) => {
+            let at = all.partition_point(|m| m.0 < a);
+            (at.saturating_sub(limit / 2), (at + limit / 2).min(all.len()))
+        }
+        _ => (all.len().saturating_sub(limit), all.len()),
+    };
+    (200, all[from..to].iter().rev().map(|(id, text)| msg(channel, id, text)).collect())
 }
 
 /// A message of our own, as Discord has it once it's sent there.
@@ -178,7 +210,10 @@ fn answer(mut s: Tls, host: &str, site: &Site, seen: &Sender<Asked>) {
             let data = json!({"threads": {POSTS[1]: {"owner": null, "first_message": msg(POSTS[1], POSTS[1], "it won't start")}}});
             (200, "application/json", data.to_string().into_bytes())
         }
-        p if p.starts_with("/api/") && p.contains("/messages?") => (200, "application/json", messages(p).to_string().into_bytes()),
+        p if p.starts_with("/api/") && p.contains("/messages?") => {
+            let (status, said) = messages(p);
+            (status, "application/json", said.to_string().into_bytes())
+        }
         p if p.starts_with("/api/") => (204, "application/json", Vec::new()),
         "/login" => (200, "text/html", html),
         p if p.starts_with("/channels/") && site.shut.load(SeqCst) => (403, "text/html", b"no".to_vec()),
@@ -267,10 +302,14 @@ fn welcome(peers: &Receiver<Peer>) -> Peer {
     let mut ready: Value = serde_json::from_str(include_str!("../../zeux-discord/tests/ready.json")).unwrap();
     ready["guilds"][0]["channels"][4]["last_message_id"] = json!(id(60));
     ready["guilds"][0]["channels"].as_array_mut().unwrap().push(json!({"id": FORUM, "type": 15, "name": "help", "position": 9, "parent_id": "120", "permission_overwrites": []}));
+    for (channel, name) in [(CLOSED, "closed"), (SILENT, "silent")] {
+        ready["guilds"][0]["channels"].as_array_mut().unwrap().push(json!({"id": channel, "type": 0, "name": name, "position": 9, "parent_id": "120", "last_message_id": id(9), "permission_overwrites": []}));
+    }
     ready["guilds"][0]["channels"].as_array_mut().unwrap().push(json!({"id": DEN, "type": 2, "name": "Den", "position": 9, "parent_id": "121"}));
     // see, read back, write, attach, react, delete or pin anyone's, join and speak
     ready["guilds"][0]["roles"][0]["permissions"] = json!((1u64 << 10 | 1 << 16 | 1 << 11 | 1 << 15 | 1 << 6 | 1 << 13 | 1 << 20 | 1 << 21).to_string());
-    ready["guilds"][0]["threads"] = json!([post(POSTS[1], "Broken", 0, false)]);
+    ready["guilds"][0]["threads"] = json!([post(POSTS[1], "Broken", 80, false)]);
+    ready["guilds"][0]["threads"][0]["last_message_id"] = json!(reply(80));
     p.event("READY", ready);
     p.ws.send(Frame::text("{}")).unwrap();
     p
@@ -911,10 +950,12 @@ fn an_account_from_its_sign_in_to_its_end() {
     // a chat is opened: the page goes there, and marks it read as it's in front of the user
     send(&z, AccountCommand::Open { room: GENERAL.into(), read: true });
     let since = Instant::now();
-    z.wait(|e| chat(e, GENERAL).and_then(is(50, "message 11", "message 60", false)));
+    z.wait(|e| chat(e, GENERAL).and_then(is(30, "message 31", "message 60", false)));
     println!("a chat is there after {:?}", since.elapsed());
     asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(60)));
-    // scrolled up in Zeux
+    // scrolled up in Zeux, until there's nothing more
+    send(&z, AccountCommand::LoadOlder { room: GENERAL.into() });
+    z.wait(|e| chat(e, GENERAL).and_then(is(60, "message 1", "message 60", false)));
     send(&z, AccountCommand::LoadOlder { room: GENERAL.into() });
     z.wait(|e| chat(e, GENERAL).and_then(is(60, "message 1", "message 60", true)));
     p.message(GENERAL, &id(61), "hello");
@@ -942,7 +983,25 @@ fn an_account_from_its_sign_in_to_its_end() {
     z.wait(|e| chat(e, FORUM).and_then(is(2, "## Old question\nhow do I?", "## Broken\nit won't start", true)));
     let thread = format!("{FORUM}{THREAD}{}", POSTS[1]);
     send(&z, AccountCommand::Open { room: thread.clone(), read: true });
-    z.wait(|e| chat(e, &thread).and_then(is(1, "it won't start", "it won't start", true)));
+    // (the page shows a post from its start the first time; Zeux has it go on to the end)
+    asked(&seen, &format!("GET /api/v9/channels/{}/messages?around={}", POSTS[1], POSTS[1]));
+    asked(&seen, &format!("GET /api/v9/channels/{}/messages?around={}", POSTS[1], reply(80)));
+    z.wait(|e| chat(e, &thread).filter(|c| c.2 == "answer 80" && !c.3));
+    send(&z, AccountCommand::LoadOlder { room: thread.clone() });
+    z.wait(|e| chat(e, &thread).filter(|c| c.0 > 40 && c.2 == "answer 80"));
+    let old = format!("{FORUM}{THREAD}{}", POSTS[0]);
+    send(&z, AccountCommand::Open { room: old.clone(), read: true });
+    z.wait(|e| chat(e, &old).and_then(is(1, "how do I?", "how do I?", true)));
+
+    // chats without messages don't stay loading, whatever the reason: these are empty at once
+    let nothing = |e: Event, r: &str| matches!(e, Event::Timeline { room, messages, at_start: true, .. } if room == r && messages.is_empty()).then_some(());
+    for (room, most) in [(EMPTY, 1000), (LOUNGE, 1000), (CLOSED, 4000), (SILENT, 12_000)] {
+        let since = Instant::now();
+        send(&z, AccountCommand::Open { room: room.into(), read: true });
+        z.wait(|e| nothing(e, room));
+        println!("{room} is known to be empty after {:?}", since.elapsed());
+        assert!(since.elapsed() < Duration::from_millis(most));
+    }
     send(&z, AccountCommand::Open { room: DM.into(), read: true });
     z.wait(|e| chat(e, DM).filter(|c| c.1 == "psst"));
 
@@ -987,7 +1046,7 @@ fn an_account_from_its_sign_in_to_its_end() {
     let kept = z.wait(|e| chat(e, GENERAL));
     println!("a chat of last time is there after {:?}", since.elapsed());
     assert_ne!(kept.2, "message 60");
-    z.wait(|e| chat(e, GENERAL).and_then(is(50, "message 11", "message 60", false)));
+    z.wait(|e| chat(e, GENERAL).and_then(is(30, "message 31", "message 60", false)));
     asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(60)));
     // the browser is gone for a while: what the user does meanwhile, the next page is told
     z.0.send(Command::Platform { protocol: "web".into(), change: PlatformChange::Restart });

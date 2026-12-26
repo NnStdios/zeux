@@ -25,7 +25,7 @@ const box = document.getElementById('chat'), list = box.firstChild
 // (the header says that the page asked, not something beside it)
 const api = (path, method = 'GET', body) => fetch('/api/v9' + path, { method, body: body && JSON.stringify(body), headers: { authorization: localStorage.token, 'x-page': '1' } })
 let ws, session = false, beats = []
-let chat = null, first = null, last = null, busy = false
+let chat = null, first = null, last = null, busy = false, loaded = false
 const news = {}
 
 function signedOut() {
@@ -75,22 +75,44 @@ function add(m, before) {
 }
 
 // a forum has no messages: its posts are asked for, then the first messages of those without one
-const FORUM = '140'
+const FORUM = '140', THREADS = ['1240000000000000000', '1241000000000000000']
 async function posts() {
   await api(`/channels/${FORUM}/threads/search?archived=true&sort_by=last_message_time&sort_order=desc&limit=25&offset=0`)
   await api(`/channels/${FORUM}/post-data`, 'POST')
 }
 
+// (as many messages as fill its window, twice that further up; a thread that was never opened here is
+// shown from its start: around the message it began with)
+const most = () => Math.max(10, Math.min(30, Math.ceil(1.05 * Math.ceil(Math.max(innerHeight - 145, 400) / 91))))
+const seen = JSON.parse(localStorage.threads ?? '[]')
 async function load(before, around) {
   busy = true
-  const got = await (await api(`/channels/${chat}/messages?${before ? `before=${before}&` : around ? `around=${around}&` : ''}limit=50`)).json()
+  const to = chat, limit = before ? Math.min(30, 2 * most()) : most()
+  if (!before && !around && THREADS.includes(chat) && !seen.includes(chat)) {
+    around = chat
+    seen.push(chat)
+    localStorage.threads = JSON.stringify(seen)
+  }
+  if (chat === '142') return
+  const answer = await api(`/channels/${chat}/messages?${before ? `before=${before}&` : around ? `around=${around}&` : ''}limit=${limit}`)
+  if (chat !== to) return
+  if (!answer.ok) { busy = false; return }
+  const got = await answer.json()
+  if (chat !== to) return
   for (const m of got) add(m, true)
   // (it keeps only so many: further up, the last ones go)
   while (before && list.children.length > 55) list.lastChild.remove()
-  if (around) { first = last = null; busy = false; return }
-  first = got.length === 50 ? got[49].id : null
+  if (around) {
+    // (what's before it, if there may be more; the end isn't looked at, so nothing is read)
+    first = got.filter(m => BigInt(m.id) < BigInt(around)).length >= Math.floor(limit / 2) ? got.at(-1).id : null
+    loaded = true
+    busy = false
+    return
+  }
+  first = got.length === limit ? got.at(-1).id : null
   const later = news[chat]
   if (!before && later && !(got[0]?.id >= later.id)) { add(later, false); got.unshift(later) }
+  loaded = true
   if (!before) { last = got[0]?.id; box.scrollTop = box.scrollHeight; ack() }
   busy = false
 }
@@ -112,8 +134,8 @@ function route() {
   const [, , , c, message] = location.pathname.split('/')
   ringing()
   // (a call's channel is only looked at, until somebody goes in)
-  if (!c || VOICE[c] || c === chat && !message && last) return
-  chat = c; first = last = null
+  if (!c || VOICE[c] || c === chat && !message && loaded) return
+  chat = c; first = last = null; loaded = false
   list.replaceChildren()
   drop()
   c === FORUM ? posts() : load(null, message)

@@ -45,8 +45,8 @@ pub const PROTOCOL: &str = "discord-web";
 const HOST: &str = "discord.com";
 const HOME: &str = "https://discord.com/channels/@me";
 const SIGN_IN: &str = "https://discord.com/login";
-/// Messages in a page, as Discord's client asks for them.
-const PAGE: usize = 50;
+/// How long the page may take to have a chat's messages, before Zeux says that there are none.
+const COMES: Duration = Duration::from_secs(8);
 /// A link card's picture, at most this wide or tall.
 const CARD_SIDE: u32 = 560;
 /// How long after a chat changed its last messages are saved, with whatever changed since.
@@ -378,16 +378,48 @@ fn is_gateway(url: &str) -> bool {
     url.starts_with("wss://") && host_of(url).is_some_and(|h| h.strip_suffix(".discord.gg").is_some_and(|sub| sub.starts_with("gateway")))
 }
 
-/// A page of messages that was asked for: the channel, and whether it's older ones.
-fn messages_of(url: &str) -> Option<(String, bool)> {
+/// A page of messages that was asked for.
+#[derive(Debug, PartialEq)]
+struct Asked {
+    channel: String,
+    which: Which,
+    /// At most so many: it depends on the size of the page's window.
+    limit: usize,
+}
+
+#[derive(Debug, PartialEq)]
+enum Which {
+    Latest,
+    /// Those before the ones that are there.
+    Older,
+    /// The ones about a message: a thread opened for the first time is shown from its start, one with
+    /// news from what was read last.
+    Around(u64),
+}
+
+/// Of an answer around a message, newest first: whether it begins where the chat does, and whether it
+/// goes up to its end (`last`: the chat's last message). Discord gives half of them from before it.
+fn reach_of(ids: &[u64], around: u64, limit: usize, last: u64) -> (bool, bool) {
+    let before = ids.iter().filter(|i| **i < around).count();
+    let after = ids.iter().filter(|i| **i > around).count();
+    (before + 1 < limit.div_ceil(2), after + 1 < limit / 2 || ids.first().is_some_and(|newest| *newest >= last && last != 0))
+}
+
+fn messages_of(url: &str) -> Option<Asked> {
     let rest = url.strip_prefix("https://discord.com/api/")?;
     let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut parts = path.split('/').skip(1);
     let (Some("channels"), Some(channel), Some("messages"), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return None };
-    let has = |k: &str| query.split('&').any(|p| p.split('=').next() == Some(k));
-    // (around a message, or after one: not a piece that fits what's there; without a number, it's
-    // the page sending one)
-    (has("limit") && !has("around") && !has("after")).then(|| (channel.to_string(), has("before")))
+    let get = |k: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == k).map(|p| p.1);
+    // (without a number, it's the page sending one; after a message: not a piece that fits)
+    let limit = get("limit")?.parse().ok()?;
+    let which = match (get("before"), get("around"), get("after")) {
+        (None, None, None) => Which::Latest,
+        (Some(_), None, None) => Which::Older,
+        (None, Some(m), None) => Which::Around(m.parse().ok()?),
+        _ => return None,
+    };
+    Some(Asked { channel: channel.to_string(), which, limit })
 }
 
 /// The page told Discord that a chat is read: the chat, and up to which message.
@@ -442,6 +474,11 @@ struct Account {
     unsent: HashMap<String, Job>,
     /// Older messages of the open chat are wanted, once the page is free.
     older: bool,
+    /// The chat on screen has no messages yet: since when the user waits, and since when the page is
+    /// there.
+    waits: Option<(Instant, Option<Instant>)>,
+    /// The page shows the start of a chat, and is to go to its end: the chat and its last message.
+    to_end: Option<(String, u64)>,
     /// The chat others were told we type in, and when.
     typed: Option<(String, Instant)>,
     /// The pinned messages of chats, once asked for. false: the page has started anew since.
@@ -535,6 +572,8 @@ impl Account {
             aside: None,
             unsent: HashMap::new(),
             older: false,
+            waits: None,
+            to_end: None,
             typed: None,
             pins: HashMap::new(),
             no_more: None,
@@ -590,6 +629,7 @@ impl Account {
                 let (way, call_at) = (self.way.clone(), self.call_at());
                 let flush_at = self.flush_at.unwrap_or_else(far);
                 let save_at = self.save_at.unwrap_or_else(far);
+                let comes_at = self.waits.and_then(|w| w.1).map_or_else(far, |at| at + COMES);
                 let typing_at = self.typing.values().min().copied().unwrap_or_else(far);
                 tokio::select! {
                     s = seen.recv() => match s {
@@ -652,6 +692,7 @@ impl Account {
                     _ = sleep_until(call_at) => self.look(&page),
                     _ = sleep_until(flush_at) => self.flush(),
                     _ = sleep_until(save_at) => drop(self.keep()),
+                    _ = sleep_until(comes_at) => self.nothing_came(&page).await,
                     _ = sleep_until(typing_at) => {
                         let now = Instant::now();
                         self.typing.retain(|_, t| *t > now);
@@ -813,9 +854,13 @@ impl Account {
                 return self.stop(format!("Discord didn't let its page open here (HTTP {status}). Zeux leaves it at that. To try once more, restart it, or open {ITS_PAGE} and close it."));
             }
             Seen::Answer { id, url, status } if *status == 200 => {
-                if let Some((channel, older)) = messages_of(url) {
+                if let Some(asked) = messages_of(url) {
                     match page.body(id).await {
-                        Ok(b) => self.page_of(&channel, older, &b),
+                        Ok(b) => {
+                            if self.page_of(&asked, &b) {
+                                self.settle(page).await;
+                            }
+                        }
                         Err(e) => eprintln!("{}: a page of messages couldn't be read: {e}", self.ctx.id),
                     }
                 } else if let Some(forum) = posts_of(url) {
@@ -831,6 +876,14 @@ impl Account {
                 }
                 return;
             }
+            // (not let in there, or it's gone: what the page shows then is an empty chat)
+            Seen::Answer { url, status, .. } => {
+                if let Some(asked) = messages_of(url).filter(|a| a.which != Which::Older) {
+                    eprintln!("{}: Discord didn't give a chat's messages (HTTP {status})", self.ctx.id);
+                    self.nothing_in(&asked.channel);
+                }
+                return;
+            }
             _ => {}
         }
         match gateway.hear(s) {
@@ -842,13 +895,58 @@ impl Account {
         }
     }
 
-    fn page_of(&mut self, channel: &str, older: bool, body: &[u8]) {
-        let (Some(st), Ok(Value::Array(raw))) = (self.st.as_mut(), serde_json::from_slice::<Value>(body)) else { return };
-        // (older ones of a chat whose latest weren't seen would leave a hole)
-        if older && !st.timelines.contains_key(channel) {
-            return;
+    /// The chat is empty, as far as anyone can tell, unless its messages are known.
+    fn nothing_in(&mut self, channel: &str) {
+        if self.st.as_mut().is_some_and(|st| st.nothing_in(channel)) && self.open.as_deref() == Some(channel) {
+            self.send_timeline(channel);
         }
-        st.add_page(channel, &raw, older, PAGE);
+    }
+
+    /// The page is at a chat, and asked for nothing that Zeux saw, or it isn't answered.
+    async fn nothing_came(&mut self, page: &Page) {
+        self.waits = None;
+        let Some(room) = self.open.clone() else { return };
+        let there = page.run("document.querySelectorAll('li[id^=\"chat-messages-\"]').length").await.ok().and_then(|n| n.as_u64()).unwrap_or(0);
+        eprintln!("{}: no messages came for a chat; the page shows {there}", self.ctx.id);
+        if there > 0 {
+            self.ctx.notice(format!("Zeux couldn't get this chat's messages. They're on {ITS_PAGE}."));
+        }
+        self.nothing_in(&room);
+    }
+
+    /// true: the page has to go on to the chat's end, which this one doesn't reach.
+    fn page_of(&mut self, asked: &Asked, body: &[u8]) -> bool {
+        let channel = asked.channel.as_str();
+        let (Some(st), Ok(Value::Array(raw))) = (self.st.as_mut(), serde_json::from_slice::<Value>(body)) else { return false };
+        let is_open = self.open.as_deref() == Some(channel);
+        let there = st.timelines.get(channel);
+        let mut go_on = false;
+        let at_start = match asked.which {
+            // (older ones of a chat whose latest weren't seen would leave a hole)
+            Which::Older if there.is_none() => return false,
+            Which::Latest | Which::Older => raw.len() < asked.limit,
+            Which::Around(message) => {
+                let last = st.last_of(channel);
+                let ids: Vec<u64> = raw.iter().filter_map(|m| m.get("id")?.as_str()?.parse().ok()).collect();
+                let (at_start, at_end) = reach_of(&ids, message, asked.limit, last);
+                let to_end = self.to_end.take_if(|t| t.0 == channel).is_some();
+                // (where the user is taken to an old message, the latest ones stay)
+                if there.is_some_and(|tl| !to_end && (tl.before == 0 || !at_end)) {
+                    return false;
+                }
+                // (once: whatever comes then is what there is)
+                if !at_end && !to_end && is_open && last != 0 {
+                    self.to_end = Some((channel.to_string(), last));
+                    go_on = true;
+                }
+                at_start
+            }
+        };
+        st.add_page(channel, &raw, asked.which == Which::Older, at_start);
+        if let Some((since, there)) = self.waits.take_if(|_| is_open) {
+            let page = there.map_or(0, |t| (t - since).as_millis());
+            eprintln!("{}: a chat's {} messages came after {} ms ({page} to go there)", self.ctx.id, raw.len(), since.elapsed().as_millis());
+        }
         // (the ones that weren't sent, where the page was opened again since)
         let mut lost: Vec<&Job> = self.unsent.values().filter(|j| j.room == channel && j.nonce().is_some_and(|n| st.msg(channel, n).is_none())).collect();
         lost.sort_by(|a, b| a.nonce().cmp(&b.nonce()));
@@ -873,6 +971,7 @@ impl Account {
                 self.late.push((room, p));
             }
         }
+        go_on
     }
 
     /// The posts of the forum on screen, if there is one.
@@ -911,7 +1010,8 @@ impl Account {
                 if !order.is_empty() {
                     self.ctx.send(Event::ServerOrder { account: self.ctx.id.clone(), items: order });
                 }
-                if self.open.is_some() {
+                if let Some(room) = self.open.clone() {
+                    self.wait_for(&room);
                     // (it may be another page than the one the chat was opened in)
                     self.settle(page).await;
                     self.lay_out_posts();
@@ -1010,7 +1110,8 @@ impl Account {
     }
 
     fn send_timeline(&self, room: &str) {
-        let Some(tl) = self.st.as_ref().and_then(|s| s.timelines.get(room)) else { return };
+        // (those of last time, until Discord is there)
+        let Some(tl) = self.st.as_ref().map_or(&self.chats, |s| &s.timelines).get(room) else { return };
         self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: self.key_of(room), messages: tl.msgs.iter().map(|m| m.info.clone()).collect(), at_start: tl.at_start });
     }
 
@@ -1061,7 +1162,10 @@ impl Account {
 
     /// Takes the page to a chat, as a click in its list does.
     async fn go(&self, page: &Page, room: &str) {
-        let Some(path) = self.st.as_ref().and_then(|st| path_of(st, room)) else { return };
+        let Some(mut path) = self.st.as_ref().and_then(|st| path_of(st, room)) else { return };
+        if let Some((_, last)) = self.to_end.as_ref().filter(|t| t.0 == room) {
+            path = format!("{path}/{last}");
+        }
         if let Err(e) = page.run(&write::go(&path)).await {
             eprintln!("{}: the page couldn't go to a chat: {e}", self.ctx.id);
         }
@@ -1076,14 +1180,35 @@ impl Account {
         }
         self.open = Some(room.clone());
         self.front = read;
+        self.to_end = None;
         self.send_members(&room);
         if let Some(st) = self.st.as_mut() {
             st.lay_out_posts(&room);
         }
         self.send_timeline(&room);
+        self.wait_for(&room);
         if let Some(page) = page {
             self.settle(page).await;
         }
+    }
+
+    /// The chat on screen has no messages yet. Where there are none, nobody waits for them: neither
+    /// where nobody ever wrote, nor where the page isn't taken to.
+    fn wait_for(&mut self, room: &str) {
+        self.waits = None;
+        let Some(st) = &self.st else { return };
+        if st.timelines.contains_key(room) {
+            return;
+        }
+        if path_of(st, room).is_none() {
+            return self.nothing_in(room);
+        }
+        if st.is_empty(room) {
+            // (the page asks all the same, and what comes takes this one's place)
+            let (account, room) = (self.ctx.id.clone(), self.key_of(room));
+            return self.ctx.send(Event::Timeline { account, room, messages: Vec::new(), at_start: true });
+        }
+        self.waits = Some((Instant::now(), None));
     }
 
     /// The page shows the chat on screen, as far in front of the user as that one is. Not while
@@ -1096,6 +1221,9 @@ impl Account {
         page.front(self.front);
         let Some(room) = self.open.clone() else { return };
         self.go(page, &room).await;
+        if let Some((_, there @ None)) = &mut self.waits {
+            *there = Some(Instant::now());
+        }
         if std::mem::take(&mut self.older) {
             self.load_older(page, &room).await;
         }
@@ -1662,15 +1790,30 @@ mod tests {
     #[test]
     fn which_answers_are_messages() {
         let m = |u: &str| messages_of(&format!("https://discord.com/api/v9/{u}"));
-        assert_eq!(m("channels/12/messages?limit=50"), Some(("12".into(), false)));
-        assert_eq!(m("channels/12/messages?before=99&limit=50"), Some(("12".into(), true)));
-        assert_eq!(m("channels/12/messages?limit=50&around=99"), None);
+        let asked = |which, limit| Some(Asked { channel: "12".into(), which, limit });
+        assert_eq!(m("channels/12/messages?limit=10"), asked(Which::Latest, 10));
+        assert_eq!(m("channels/12/messages?before=99&limit=30"), asked(Which::Older, 30));
+        assert_eq!(m("channels/12/messages?limit=50&around=99"), asked(Which::Around(99), 50));
         assert_eq!(m("channels/12/messages"), None);
         assert_eq!(m("channels/12/messages?after=99&limit=50"), None);
         assert_eq!(m("channels/12/messages/pins?limit=50"), None);
         assert_eq!(m("channels/12/pins"), None);
         assert_eq!(m("users/@me"), None);
         assert_eq!(messages_of("https://discord.com.example/api/v9/channels/12/messages"), None);
+    }
+
+    #[test]
+    fn how_far_an_answer_around_a_message_goes() {
+        let ids = |r: std::ops::RangeInclusive<u64>| r.rev().collect::<Vec<_>>();
+        // a thread's start, with more after it
+        assert_eq!(reach_of(&ids(1..=16), 1, 30, 90), (true, false));
+        // all of a short one
+        assert_eq!(reach_of(&ids(1..=5), 1, 30, 5), (true, true));
+        assert_eq!(reach_of(&ids(1..=5), 1, 30, 0), (true, true));
+        // in the middle, and at the end
+        assert_eq!(reach_of(&ids(35..=64), 50, 30, 90), (false, false));
+        assert_eq!(reach_of(&ids(75..=90), 90, 30, 90), (false, true));
+        assert_eq!(reach_of(&[], 90, 30, 90), (true, true));
     }
 
     fn frames(g: &mut Gateway, query: &str, packed: Vec<Vec<u8>>) -> Vec<Heard> {
