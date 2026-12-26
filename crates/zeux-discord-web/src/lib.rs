@@ -77,6 +77,7 @@ impl Connector for DiscordWeb {
             uploads: Uploads::Any,
             markdown: true,
             spoilers: true,
+            mentions_only: true,
             voice: true,
             own_sound: true,
             own_page: true,
@@ -417,6 +418,8 @@ struct Account {
     typing: HashMap<String, Instant>,
     /// Links Zeux asked a card for before Discord sent one.
     asked: HashSet<String>,
+    /// The user knows that a mute in Zeux is only for Zeux.
+    told_mute: bool,
     fetches: Arc<Semaphore>,
     /// It's offline until the user does something about it (signed out, or it can't be read).
     stopped: bool,
@@ -503,6 +506,7 @@ impl Account {
             flush_at: None,
             typing: HashMap::new(),
             asked: HashSet::new(),
+            told_mute: false,
             fetches: Arc::new(Semaphore::new(4)),
             stopped: false,
             ready: false,
@@ -834,6 +838,7 @@ impl Account {
         match t {
             "READY" => {
                 let mut st = State::from_ready(&d);
+                st.own_notify = zeux_discord::notify::load(&self.ctx.dir);
                 // (what the page has already it doesn't ask for again)
                 if let Some(old) = self.st.take() {
                     st.keep_posts(old);
@@ -1114,6 +1119,8 @@ impl Account {
             AccountCommand::Pins { room } => self.show_pins(&Self::channel_of(&room)),
             AccountCommand::Typing { room, typing } => self.type_in(Self::channel_of(&room), typing),
             AccountCommand::MarkRead { rooms } => self.mark_read(rooms),
+            AccountCommand::Mute { rooms, muted } => self.set_notify(&rooms, muted, None),
+            AccountCommand::Notify { rooms, mentions_only } => self.set_notify(&rooms, false, Some(mentions_only)),
             AccountCommand::Join { channel } => self.join(page, channel),
             AccountCommand::Voice { on } => self.call_on(page, on),
             AccountCommand::SelfState { mute, deaf } => self.hush(mute, deaf),
@@ -1287,6 +1294,16 @@ impl Account {
             self.ctx.notice(format!("Zeux marks {VISITS} chats at a time as read here; {left} are left."));
         }
         jobs.into_iter().for_each(|j| self.add(j));
+    }
+
+    /// How these chats notify in Zeux. (Discord isn't told, nor is its page asked for anything.)
+    fn set_notify(&mut self, rooms: &[String], muted: bool, mentions_only: Option<bool>) {
+        let channels: Vec<String> = rooms.iter().map(|r| Self::channel_of(r)).collect();
+        match &mut self.st {
+            Some(st) => zeux_discord::notify::set(&self.ctx, st, &channels, muted, mentions_only, &mut self.told_mute),
+            None => self.ctx.notice("Discord isn't connected yet: try that again in a moment."),
+        }
+        self.dirty();
     }
 
     /// The pinned messages of a chat: the page asks Discord for them once, then they change with

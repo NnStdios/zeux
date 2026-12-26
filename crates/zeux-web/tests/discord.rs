@@ -665,6 +665,16 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     asked(seen, &format!("POST /api/v9/channels/{DM}/messages/"));
     z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread == 0).then_some(()));
 
+    // it's muted in Zeux, and Discord isn't told (the page is back at the chat on screen first)
+    asked(seen, &format!("POST /api/v9/channels/{GENERAL}/messages/"));
+    send(z, AccountCommand::Mute { rooms: vec![DM.into()], muted: true });
+    notice(z, "Muted in Zeux");
+    z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].muted).then_some(()));
+    send(z, AccountCommand::Mute { rooms: vec![DM.into()], muted: false });
+    z.wait(|e| matches!(e, Event::Servers { dms, .. } if !dms[0].muted).then_some(()));
+    let told: Vec<String> = seen.try_iter().map(|a| a.what).filter(|a| !a.starts_with("GET")).collect();
+    assert!(told.is_empty(), "{told:?}");
+
     calls(z, p, peers, seen, account);
 
     // Discord wants the user themself: nothing more is written

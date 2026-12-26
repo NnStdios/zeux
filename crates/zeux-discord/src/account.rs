@@ -77,6 +77,8 @@ struct Online {
     /// Links the app asked a card for before Discord sent one (it unfurls a link a moment
     /// after the message): the card goes out when it comes.
     asked: HashSet<String>,
+    /// The user knows that a mute in Zeux is only for Zeux.
+    told_mute: bool,
     /// The thread on screen: its channel and the app's key for it ("{room}\u{1e}{thread}").
     thread_key: Option<(String, String)>,
     /// The friends without a DM, as the app has them.
@@ -121,6 +123,7 @@ pub async fn run(ctx: Ctx, rest: Arc<Rest>, token: Secret, me: SavedUser, mut rx
         typed: None,
         sends: HashMap::new(),
         asked: HashSet::new(),
+        told_mute: false,
         thread_key: None,
         friends: None,
     };
@@ -331,7 +334,8 @@ impl Online {
     async fn dispatch(&mut self, t: &str, d: Value) {
         match t {
             "READY" => {
-                let st = State::from_ready(&d);
+                let mut st = State::from_ready(&d);
+                st.own_notify = crate::notify::load(&self.ctx.dir);
                 // a new token for the next calls (AUTH_TOKEN_REFRESH)
                 if let Some(new) = d.get("auth_token").and_then(Value::as_str).filter(|t| !t.is_empty() && *t != self.token.0) {
                     let new = Secret(new.to_string());
@@ -783,10 +787,21 @@ impl Online {
             AccountCommand::Redact { room, event } => self.delete(&room, &event),
             AccountCommand::Forward { .. } | AccountCommand::Pin { .. } => self.ctx.notice("Forwarding and pinning open in Discord for now (low-risk mode)."),
             AccountCommand::StartChat { .. } | AccountCommand::AnswerInvite { .. } => self.ctx.notice("New conversations and invites open in Discord (low-risk mode)."),
-            AccountCommand::Mute { .. } | AccountCommand::Notify { .. } => self.ctx.notice("Change notifications in the Discord app for now (low-risk mode)."),
+            AccountCommand::Mute { rooms, muted } => self.set_notify(&rooms, muted, None),
+            AccountCommand::Notify { rooms, mentions_only } => self.set_notify(&rooms, false, Some(mentions_only)),
             _ => {}
         }
         true
+    }
+
+    /// How these chats notify in Zeux. (Discord isn't told.)
+    fn set_notify(&mut self, rooms: &[String], muted: bool, mentions_only: Option<bool>) {
+        let channels: Vec<String> = rooms.iter().map(|r| Self::channel_of(r)).collect();
+        match &mut self.st {
+            Some(st) => crate::notify::set(&self.ctx, st, &channels, muted, mentions_only, &mut self.told_mute),
+            None => self.ctx.notice("Discord isn't connected yet: try that again in a moment."),
+        }
+        self.dirty();
     }
 
     /// The app's room keys made channel ids (a thread's key names its own channel).

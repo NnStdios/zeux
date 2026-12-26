@@ -422,6 +422,10 @@ it doesn't look like a browser; notifications always come; Linux too.
   and says why, a message can't be forwarded there, and a voice channel isn't offered to join. Both
   Discords only read until Write to Discord is on (`reads_first`), and the box says that; joining a
   call there says it too.
+- **How a chat notifies is set in Zeux only** (`zeux_discord::notify`, on Zeux's own Discord too): muted,
+  only mentions, or everything again although it's muted on Discord. It's kept in the account's
+  folder (`notify.json`); the user's settings on Discord aren't changed, and where nothing is set in
+  Zeux it goes by them.
 - **To find a message, or for a search of the whole chat, Zeux loads four older pages at a time at
   most** (`few_pages`), as on Zeux's own Discord: nobody scrolls through sixty of them in a row.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.

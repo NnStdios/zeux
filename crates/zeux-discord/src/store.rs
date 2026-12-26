@@ -89,7 +89,7 @@ pub fn delete_token(dir: &Path) {
 }
 
 /// Through a temporary file, so a crash leaves the old file or the new one, never half.
-fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = dir.join(format!("{name}.tmp"));
     {
         let mut o = std::fs::OpenOptions::new();

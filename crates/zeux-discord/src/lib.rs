@@ -32,6 +32,7 @@ pub mod cdn;
 pub mod gateway;
 pub mod http;
 pub mod model;
+pub mod notify;
 pub mod profile;
 pub mod remote_auth;
 pub mod rest;

@@ -589,6 +589,8 @@ pub struct State {
     /// Per server ("" for DMs).
     pub guild_notify: HashMap<String, Notify>,
     pub chan_notify: HashMap<String, Notify>,
+    /// What the user set in Zeux instead.
+    pub own_notify: crate::notify::All,
     pub friends: HashSet<String>,
     /// User id → (status, custom status text).
     pub presence: HashMap<String, (String, String)>,
@@ -796,8 +798,38 @@ impl State {
         true
     }
 
-    /// The channel's mute and "only mentions", as the client works them out.
-    fn notify(&self, g: &Guild, ch: &Chan) -> (bool, bool) {
+    /// Whether the chat is muted, and notifies only for mentions: `there`, on Discord, but for what
+    /// the user set in Zeux.
+    fn notify(&self, channel: &str, there: (bool, bool)) -> (bool, bool) {
+        let own = self.own_notify.get(channel).copied().unwrap_or_default();
+        (own.muted.unwrap_or(there.0), own.mentions_only.unwrap_or(there.1))
+    }
+
+    /// The user sets that in Zeux (`mentions_only`: None leaves it as it is). What Discord says too
+    /// isn't kept: it follows what they change there. (In a DM every message is a mention.)
+    pub fn set_notify(&mut self, channel: &str, muted: bool, mentions_only: Option<bool>) {
+        let there = match (self.chan(channel), self.dm(channel)) {
+            (Some((g, c)), _) => self.notify_there(g, c),
+            (None, Some(_)) => (self.dm_muted_there(channel), false),
+            _ => return,
+        };
+        let dm = self.dm(channel).is_some();
+        let mut own = self.own_notify.remove(channel).unwrap_or_default();
+        own.muted = (muted != there.0).then_some(muted);
+        if let Some(on) = mentions_only.filter(|_| !dm) {
+            own.mentions_only = (on != there.1).then_some(on);
+        }
+        if own != Default::default() {
+            self.own_notify.insert(channel.into(), own);
+        }
+    }
+
+    fn dm_muted_there(&self, dm: &str) -> bool {
+        self.chan_notify.get(dm).is_some_and(|n| n.muted)
+    }
+
+    /// The channel's mute and "only mentions" on Discord, as the client works them out.
+    fn notify_there(&self, g: &Guild, ch: &Chan) -> (bool, bool) {
         let gn = self.guild_notify.get(&g.id).copied().unwrap_or_default();
         let cn = self.chan_notify.get(&ch.id).copied().unwrap_or_default();
         let pn = ch.parent.as_ref().and_then(|p| self.chan_notify.get(p)).copied().unwrap_or_default();
@@ -822,9 +854,9 @@ impl State {
         }
     }
 
-    /// The server's channels with something new, other than the muted ones.
+    /// The server's channels with something new, other than those muted on Discord.
     pub fn unread_of(&self, g: &Guild) -> Vec<String> {
-        g.channels.iter().filter(|c| !c.is_thread() && !c.is_voice() && g.can_view(&self.me.id, c) && !self.notify(g, c).0 && self.is_unread(&c.id)).map(|c| c.id.clone()).collect()
+        g.channels.iter().filter(|c| !c.is_thread() && !c.is_voice() && g.can_view(&self.me.id, c) && !self.notify_there(g, c).0 && self.is_unread(&c.id)).map(|c| c.id.clone()).collect()
     }
 
     /// The servers for the sidebar, with the channels you can see in the client's order.
@@ -869,7 +901,7 @@ impl State {
     }
 
     fn channel_info(&self, g: &Guild, c: &Chan) -> ChannelInfo {
-        let (muted, mentions_only) = self.notify(g, c);
+        let (muted, mentions_only) = self.notify(&c.id, self.notify_there(g, c));
         let voice = c.is_voice();
         ChannelInfo {
             id: c.id.clone(),
@@ -938,7 +970,7 @@ impl State {
                     Some(r) if d.last > r.last_read => r.mentions.max(1),
                     _ => 0,
                 };
-                let muted = self.chan_notify.get(&d.id).is_some_and(|n| n.muted);
+                let (muted, _) = self.notify(&d.id, (self.dm_muted_there(&d.id), false));
                 let last = if d.last != 0 { d.last } else { sf_str(&d.id) };
                 (
                     last,
@@ -2220,6 +2252,35 @@ mod tests {
         st.apply("MESSAGE_CREATE", &json!({"id": "1260000000000000000", "channel_id": "410", "type": 0, "content": "hi",
             "timestamp": "2026-12-20T12:00:00.000000+00:00", "author": {"id": "200", "username": "me"}}));
         assert!(!st.dm("410").unwrap().unstarted());
+    }
+
+    #[test]
+    fn how_chats_notify_can_be_set_in_zeux() {
+        let mut st = State::from_ready(&ready());
+        let of = |st: &State, id: &str| st.servers()[0].channels.iter().find(|c| c.id == id).map(|c| (c.muted, c.mentions_only)).unwrap();
+        // (general as it is on Discord, memes muted there)
+        assert_eq!((of(&st, "110"), of(&st, "111").0), ((false, false), true));
+        st.set_notify("110", true, None);
+        st.set_notify("111", false, None);
+        assert_eq!((of(&st, "110").0, of(&st, "111").0), (true, false));
+        // what Discord itself marks as read with its server goes by its own mutes
+        assert_eq!(st.unread_of(&st.guilds[0]), ["110"]);
+        // only mentions: heard again, and for those
+        st.set_notify("110", false, Some(true));
+        assert_eq!(of(&st, "110"), (false, true));
+        // as on Discord again: nothing to keep
+        st.set_notify("110", false, Some(false));
+        st.set_notify("111", true, None);
+        assert_eq!(st.own_notify, Default::default());
+        // a DM: everything or nothing
+        let dm = |st: &State| st.dm_list().iter().find(|d| d.room == "400").map(|d| (d.muted, d.mentions_only)).unwrap();
+        st.set_notify("400", true, None);
+        assert_eq!(dm(&st), (true, false));
+        st.set_notify("400", false, Some(true));
+        assert_eq!((dm(&st), st.own_notify.len()), ((false, false), 0));
+        // a chat that isn't there
+        st.set_notify("999", true, None);
+        assert_eq!(st.own_notify.len(), 0);
     }
 
     #[test]

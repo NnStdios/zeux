@@ -22,6 +22,7 @@ threads = true
 uploads = "Any"
 markdown = true
 spoilers = true
+mentions_only = true
 voice = true
 own_sound = true
 own_page = true
