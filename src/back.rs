@@ -159,6 +159,7 @@ pub fn log(text: &str) {
 }
 
 /// The watcher (Linux) leaves Zeux closed: said where it can still be seen.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn gave_up(crashed: &Crashed) {
     log(&format!("Zeux ended by {}, {} times in a row; it stays closed", crashed.why(), crashed.times));
     eprintln!("zeux: it keeps crashing ({}); see logs/crash.log in its folder", crashed.why());
