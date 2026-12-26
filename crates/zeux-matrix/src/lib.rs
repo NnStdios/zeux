@@ -420,7 +420,6 @@ struct Account {
     /// just signed in: walk the user through encryption after the first sync
     onboarding: bool,
     verify: Option<mpsc::UnboundedSender<e2ee::VerifyCmd>>,
-    incoming: Option<matrix_sdk::encryption::verification::VerificationRequest>,
     /// Pictures fetched at once (the rest wait their turn).
     fetches: Arc<tokio::sync::Semaphore>,
     /// The last message or file handed to the send queue: the next one waits for it, so they
@@ -470,7 +469,7 @@ impl Account {
     fn new(ctx: Ctx, client: Client) -> Self {
         let me = client.user_id().map(|u| u.to_owned()).expect("signed in");
         let device = client.device_id().map(|d| d.to_string()).unwrap_or_default();
-        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, incoming: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
+        Account { ctx, client, name: me.localpart().to_string(), avatar: String::new(), me, note: format!("E2EE · device {device}"), status: Status::Connecting, open: None, last_servers: None, last_order: None, dm_checked: HashSet::new(), starting: Starting::default(), last_invites: None, blocked: HashSet::new(), onboarding: false, verify: None, fetches: Arc::new(tokio::sync::Semaphore::new(4)), sends: None, notif: None, off: false, followed: HashSet::new(), last_msg: HashMap::new(), watched: HashMap::new(), newsing: Arc::new(tokio::sync::Semaphore::new(3)), search: None, index: index::Shared::default() }
     }
 
     /// A place in the send order: wait on the first until the one before is queued, drop the
@@ -714,10 +713,8 @@ impl Account {
                 Some(_) = recovery_st.next() => self.keys_changed().await,
                 Some(Ok(_)) = backup_st.next() => self.keys_changed().await,
                 Some(req) = req_rx.recv() => {
-                    let dev = req.other_user_id().to_string();
-                    let text = if req.is_self_verification() { "Another of your sessions wants to verify this one.".to_string() } else { format!("{dev} wants to verify you.") };
-                    self.incoming = Some(req);
-                    e2ee::send(&self.client, &self.ctx.events, &self.ctx.id, E2eeStep::Incoming(text)).await;
+                    // (it waits for the user's yes)
+                    self.start_flow(req);
                 }
                 u = room_info.recv(), if room_info_open => {
                     let again = match u {
@@ -1593,8 +1590,8 @@ impl Account {
                 }
             }
             E2eeAction::AcceptIncoming => {
-                if let Some(req) = self.incoming.take() {
-                    self.start_flow(req);
+                if let Some(tx) = &self.verify {
+                    let _ = tx.send(e2ee::VerifyCmd::Accept);
                 }
             }
             E2eeAction::SasConfirm => {
@@ -1610,9 +1607,6 @@ impl Account {
             E2eeAction::Cancel => {
                 if let Some(tx) = self.verify.take() {
                     let _ = tx.send(e2ee::VerifyCmd::Cancel);
-                }
-                if let Some(req) = self.incoming.take() {
-                    let _ = req.cancel().await;
                 }
             }
             E2eeAction::ExportKeys { path, passphrase } => {

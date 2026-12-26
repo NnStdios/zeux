@@ -8591,6 +8591,7 @@ fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2e
         E2eeStep::Verify => ("verify", String::new(), vec![]),
         E2eeStep::Key(k) => ("key", k, vec![]),
         E2eeStep::Incoming(t) => ("incoming", t, vec![]),
+        E2eeStep::Waiting(t) if s.get_e2ee_step() == "confirmed" => ("confirmed", t, vec![]),
         E2eeStep::Waiting(t) => ("waiting", t, vec![]),
         E2eeStep::Sas(e) => ("sas", String::new(), e.into_iter().map(SharedString::from).collect()),
         E2eeStep::Done(t) => ("done", t, vec![]),
@@ -8627,6 +8628,9 @@ pub fn pick_file(save: bool, name: &str) -> String {
 pub fn account_action(action: &str, text: &str) {
     let ui = ui();
     let s = st(&ui);
+    if action == "close" {
+        s.set_show_account(false);
+    }
     let Some(id) = with_net(|n| n.dialog.clone()).flatten() else { return };
     let e2ee = |a: E2eeAction| account_cmd(&id, AccountCommand::E2ee(a));
     match action {
@@ -8677,7 +8681,18 @@ pub fn account_action(action: &str, text: &str) {
         }
         "verify-device" => e2ee(E2eeAction::VerifyWithDevice),
         "accept" => e2ee(E2eeAction::AcceptIncoming),
-        "confirm" => e2ee(E2eeAction::SasConfirm),
+        "confirm" => {
+            e2ee(E2eeAction::SasConfirm);
+            s.set_e2ee_step("confirmed".into());
+            s.set_e2ee_text("Waiting for the other session to confirm…".into());
+        }
+        // a check nobody looks at any longer ends on the other side too, unless our part is done
+        "close" => {
+            if matches!(s.get_e2ee_step().as_str(), "incoming" | "waiting" | "sas") {
+                e2ee(E2eeAction::Cancel);
+            }
+            s.set_e2ee_step("idle".into());
+        }
         "mismatch" => e2ee(E2eeAction::SasMismatch),
         "cancel" => {
             e2ee(E2eeAction::Cancel);

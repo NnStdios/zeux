@@ -200,7 +200,7 @@ export component AccountDialog inherits Glass {
             IconButton {
                 icon: Icons.x;
                 y: (parent.height - self.height) / 2;
-                clicked => { AppState.show-account = false; }
+                clicked => { AppState.account-action("close", ""); }
             }
         }
         if a.status != "connected" && a.status != "connecting" && a.note != "": Line {
@@ -332,7 +332,7 @@ export component AccountDialog inherits Glass {
                 }
             }
 
-            if step == "waiting": VerticalLayout {
+            if step == "waiting" || step == "confirmed": VerticalLayout {
                 spacing: 10px;
                 Line { text: AppState.e2ee-text; }
                 HorizontalLayout {

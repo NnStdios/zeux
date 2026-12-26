@@ -304,7 +304,7 @@ export component AppWindow inherits Window {
                 if (AppState.show-threads) { AppState.show-threads = false; return accept; }
                 if (AppState.show-forward) { AppState.show-forward = false; return accept; }
                 if (AppState.show-switcher) { AppState.show-switcher = false; return accept; }
-                if (AppState.show-account) { AppState.show-account = false; return accept; }
+                if (AppState.show-account) { AppState.account-action("close", ""); return accept; }
                 if (AppState.show-prompt) { AppState.show-prompt = false; return accept; }
                 if (AppState.show-text-edit) { AppState.leave-text-edit(); return accept; }
                 if (AppState.show-new-room) { AppState.show-new-room = false; return accept; }
@@ -702,7 +702,7 @@ export component AppWindow inherits Window {
             y: (parent.height - self.height) / 2;
         }
         if AppState.show-account: Scrim {
-            dismiss => { AppState.show-account = false; }
+            dismiss => { AppState.account-action("close", ""); }
         }
         if AppState.show-account: AccountDialog {
             x: (parent.width - self.width) / 2;
