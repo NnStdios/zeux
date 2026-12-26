@@ -106,6 +106,14 @@ async fn work(gate: Gate, root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedRece
                 let r = locked(&pages).get(&page).map(|p| p.reach().run(&script));
                 answer(&peer, ask, r, Answer::Value);
             }
+            Ask::Sound { page, ask, sound } => {
+                let r = locked(&pages).get(&page).map(|p| p.reach().sound(sound));
+                answer(&peer, ask, r, |()| Answer::Done);
+            }
+            Ask::RunWithSound { page, ask, script } => {
+                let r = locked(&pages).get(&page).map(|p| p.reach().run_with_sound(&script));
+                answer(&peer, ask, r, Answer::Value);
+            }
             Ask::Type { page, ask, text } => {
                 let r = locked(&pages).get(&page).map(|p| p.reach().type_text(&text));
                 answer(&peer, ask, r, |()| Answer::Done);

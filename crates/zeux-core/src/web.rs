@@ -56,6 +56,18 @@ pub struct Open {
     pub title: String,
 }
 
+/// Which of the computer's sound goes along with a shared screen. A program is its number in the
+/// system, and what it started is of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sound {
+    #[default]
+    None,
+    /// What this program plays.
+    Of(u32),
+    /// What all the others play: this one is Zeux, as the others in the call would hear themselves.
+    Without(u32),
+}
+
 /// What a platform tells the browser. Its pages and questions have numbers it gives them, each
 /// used once, also by the runs of the platform's program before it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,8 +81,15 @@ pub enum Ask {
     /// is it heard; one that keeps the microphone after it is closed.
     Call { page: u64, on: bool },
     /// The user picked something of their screen to share in the page's call: the page may begin to
-    /// capture it once, now. Only the picture: what the computer plays has the others in it.
+    /// capture it once, now. Only the picture: its sound is asked for with [`Ask::Sound`].
     Share { page: u64 },
+    /// What the computer plays is to go along with it: a track of that sound is made in the page's
+    /// call, for [`Ask::RunWithSound`], and lasts until the page stops it, the call ends, or this is
+    /// asked again. (No page can ask for it itself: what a browser has is everything at once, with
+    /// the others in the call.)
+    Sound { page: u64, ask: u64, sound: Sound },
+    /// As [`Ask::Run`], but it's a function, which gets that track.
+    RunWithSound { page: u64, ask: u64, script: String },
     /// What a request was answered with ([`Seen::Answer`]).
     Body { page: u64, ask: u64, request: String },
     /// Runs a line of script in the page, for what the user does in Zeux.
@@ -90,9 +109,9 @@ pub enum Ask {
 pub enum Answer {
     /// To [`Ask::Body`].
     Body(#[serde(with = "crate::wire::base64")] Vec<u8>),
-    /// To [`Ask::Run`]: what the script came to.
+    /// To [`Ask::Run`] and [`Ask::RunWithSound`]: what the script came to.
     Value(Value),
-    /// To [`Ask::Type`], [`Ask::Press`] and [`Ask::Put`].
+    /// To [`Ask::Type`], [`Ask::Press`], [`Ask::Put`] and [`Ask::Sound`].
     Done,
     /// To [`Ask::Get`]. (Large ones: they go by file.)
     File(#[serde(with = "crate::wire::bytes")] Vec<u8>),

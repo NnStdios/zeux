@@ -36,7 +36,7 @@ use zeux_core::Ctx;
 use zeux_core::web::{Answer, Ask, PART, Told};
 use zeux_core::wire::{Between, FromPlugin};
 
-pub use zeux_core::web::{Open, Seen, host_of};
+pub use zeux_core::web::{Open, Seen, Sound, host_of};
 
 /// How long the browser may take to show any sign of a new page. (It may have to start first,
 /// which on a slow disk takes a while.)
@@ -237,6 +237,22 @@ impl Hand {
         let b = browser();
         if b.pages.contains_key(&self.page) {
             b.ask(&Ask::Share { page: self.page });
+        }
+    }
+
+    /// What the computer plays goes along with it, from now on ([`Hand::run_with_sound`]): `None`
+    /// ends it. An error says why it can't.
+    pub async fn sound(self, sound: Sound) -> Result<(), String> {
+        let page = self.page;
+        done(ask(page, |ask| Ask::Sound { page, ask, sound }).await)
+    }
+
+    /// As [`Hand::run`], but a function, which gets the track of that sound.
+    pub async fn run_with_sound(self, script: &str) -> Result<Value, String> {
+        let (page, script) = (self.page, script.to_string());
+        match ask(page, |ask| Ask::RunWithSound { page, ask, script }).await? {
+            Answer::Value(v) => Ok(v),
+            _ => Err("not an answer to that".into()),
         }
     }
 

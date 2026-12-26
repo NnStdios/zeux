@@ -19,7 +19,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,9 @@ use base64::Engine as _;
 use cef::*;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
-use zeux_core::web::{Seen, host_of};
+use zeux_core::web::{Seen, Sound, host_of};
+
+use crate::sound;
 
 /// The DevTools events that are read: only what the page receives. All others are dropped by their
 /// name, not parsed: `Network.webSocketFrameSent` and `Network.requestWillBeSent*` hold the token.
@@ -99,6 +101,22 @@ struct Live {
     holds: bool,
     /// Until then it may begin to capture the screen, once.
     share: Option<Instant>,
+    /// What the computer plays, on its way into its call.
+    sound: Option<Sounding>,
+    /// How often that was asked for, or ended.
+    sounds: u64,
+}
+
+/// The computer's sound in a page: what makes it a track, as long as it's wanted.
+struct Sounding {
+    object: String,
+    wanted: Arc<AtomicBool>,
+}
+
+impl Drop for Sounding {
+    fn drop(&mut self) {
+        self.wanted.store(false, Ordering::Relaxed);
+    }
 }
 
 thread_local! {
@@ -169,6 +187,7 @@ impl Page {
             let host = PAGES.with_borrow_mut(|p| {
                 let l = p.get_mut(&id)?;
                 (l.call, l.calls, l.share) = (on, l.calls + 1, None);
+                (l.sound, l.sounds) = (None, l.sounds + 1);
                 l.browser.host()
             });
             if let Some(h) = host {
@@ -243,13 +262,69 @@ impl Reach {
     /// Runs a line of script in the page, for what the user does in Zeux.
     pub fn run(self, script: &str) -> impl Future<Output = Result<Value, String>> + Send + 'static {
         let answer = self.ask("Runtime.evaluate", json!({ "expression": script, "returnByValue": true, "awaitPromise": true }));
+        async move { came_to(&answer.await?) }
+    }
+
+    /// As [`Self::run`], but a function, which gets the track of the computer's sound.
+    pub fn run_with_sound(self, script: &str) -> impl Future<Output = Result<Value, String>> + Send + 'static {
+        let script = format!("function() {{ return ({script})(this.track) }}");
         async move {
-            let v = answer.await?;
-            if let Some(e) = v.get("exceptionDetails") {
-                return Err(e.pointer("/exception/description").or_else(|| e.get("text")).and_then(Value::as_str).unwrap_or("failed").to_string());
-            }
-            Ok(v.pointer("/result/value").cloned().unwrap_or(Value::Null))
+            let object = self.live(|l| l.sound.as_ref().map(|s| s.object.clone())).await.flatten().ok_or("there is no sound for it")?;
+            came_to(&self.call_on(&object, &script, vec![]).await?)
         }
+    }
+
+    /// The computer's sound comes into the page's call from now on, as a track that only
+    /// [`Self::run_with_sound`] gives to the page. It ends with the call, when the page stops the
+    /// track, and when this is asked again (`None`: only that).
+    pub fn sound(self, sound: Sound) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        let begins = self.live(move |l| {
+            (l.sound, l.sounds) = (None, l.sounds + 1);
+            (l.call, l.sounds)
+        });
+        async move {
+            let (call, begun) = begins.await.ok_or("the page is gone")?;
+            if sound == Sound::None {
+                return Ok(());
+            }
+            if !call {
+                return Err("there's no call in the page".into());
+            }
+            let v = self.ask("Runtime.evaluate", json!({ "expression": TRACK })).await?;
+            let Some(object) = v.pointer("/result/objectId").and_then(Value::as_str).map(str::to_string) else {
+                return Err(came_to(&v).err().unwrap_or_else(|| "the page has no such track".into()));
+            };
+            let wanted = Arc::new(AtomicBool::new(true));
+            let into = Feed { reach: self, object: object.clone(), wanted: wanted.clone(), behind: Arc::default(), runtime: tokio::runtime::Handle::current() };
+            // (it waits until the system gives it)
+            tokio::task::spawn_blocking(move || sound::hear(sound, move |piece| into.give(piece))).await.map_err(|e| e.to_string())??;
+            let made = Sounding { object, wanted };
+            // (what isn't kept ends there)
+            let kept = self.live(move |l| {
+                let still = l.sounds == begun;
+                if still {
+                    l.sound = Some(made);
+                }
+                still
+            });
+            if kept.await == Some(true) { Ok(()) } else { Err("the call is over".into()) }
+        }
+    }
+
+    /// Something of the page's, on the browser's thread. None: it's gone.
+    fn live<T: Send + 'static>(self, f: impl FnOnce(&mut Live) -> T + Send + 'static) -> impl Future<Output = Option<T>> + Send + 'static {
+        let (tx, rx) = oneshot::channel();
+        on_ui(move || {
+            let r = PAGES.with_borrow_mut(|p| p.get_mut(&self.page).map(f));
+            let _ = tx.send(r);
+        });
+        async move { rx.await.ok().flatten() }
+    }
+
+    /// Runs a function of something in the page (its number there), which is `this` in it.
+    fn call_on(self, object: &str, function: &str, with: Vec<Value>) -> impl Future<Output = Result<Value, String>> + Send + 'static {
+        let with: Vec<Value> = with.into_iter().map(|v| json!({ "value": v })).collect();
+        self.ask("Runtime.callFunctionOn", json!({ "objectId": object, "functionDeclaration": function, "arguments": with, "returnByValue": true, "awaitPromise": true }))
     }
 
     /// Types a text where the page's cursor is.
@@ -320,6 +395,72 @@ impl Reach {
             Ok(r) => r.unwrap_or_else(|_| Err("the browser stopped".into())),
             Err(_) => Err("it took too long".into()),
         }
+    }
+}
+
+/// What a script came to, or why it failed.
+fn came_to(v: &Value) -> Result<Value, String> {
+    if let Some(e) = v.get("exceptionDetails") {
+        return Err(e.pointer("/exception/description").or_else(|| e.get("text")).and_then(Value::as_str).unwrap_or("failed").to_string());
+    }
+    Ok(v.pointer("/result/value").cloned().unwrap_or(Value::Null))
+}
+
+/// Makes a track of the sound that is given to it, 20 ms at a time (`sound::PIECE`), base64 or
+/// nothing for silence. False: nobody has the track any more. The page itself sees nothing of it.
+const TRACK: &str = "(() => {
+  const track = new MediaStreamTrackGenerator({ kind: 'audio' }), to = track.writable.getWriter()
+  let timestamp = 0
+  to.closed.catch(() => {})
+  return { track, give(piece) {
+    if (track.readyState === 'ended') return false
+    const data = new Int16Array(1920), bytes = new Uint8Array(data.buffer), s = piece ? atob(piece) : ''
+    for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i)
+    to.write(new AudioData({ format: 's16', sampleRate: 48000, numberOfFrames: 960, numberOfChannels: 2, timestamp, data })).catch(() => {})
+    timestamp += 20000
+    return true
+  } }
+})()";
+
+/// More pieces than this aren't on their way at once: a page that's busy so long misses some.
+const BEHIND: usize = 25;
+
+/// Where the computer's sound goes: into a page's track, which ends with this.
+struct Feed {
+    reach: Reach,
+    object: String,
+    wanted: Arc<AtomicBool>,
+    behind: Arc<AtomicUsize>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Feed {
+    fn give(&self, piece: Option<Vec<u8>>) -> bool {
+        if !self.wanted.load(Ordering::Relaxed) {
+            return false;
+        }
+        if self.behind.load(Ordering::Relaxed) >= BEHIND {
+            return true;
+        }
+        self.behind.fetch_add(1, Ordering::Relaxed);
+        let piece = piece.map(|p| base64::engine::general_purpose::STANDARD.encode(p));
+        let taken = self.reach.call_on(&self.object, "function(piece) { return this.give(piece) }", vec![json!(piece)]);
+        let (wanted, behind) = (self.wanted.clone(), self.behind.clone());
+        self.runtime.spawn(async move {
+            if taken.await.ok().and_then(|v| came_to(&v).ok()) != Some(Value::Bool(true)) {
+                wanted.store(false, Ordering::Relaxed);
+            }
+            behind.fetch_sub(1, Ordering::Relaxed);
+        });
+        true
+    }
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        // (sent as they're made: nobody waits for the answers)
+        drop(self.reach.call_on(&self.object, "function() { this.track.stop() }", vec![]));
+        drop(self.reach.ask("Runtime.releaseObject", json!({ "objectId": self.object })));
     }
 }
 
@@ -563,7 +704,8 @@ fn its_site(url: &str, hosts: &[String]) -> bool {
 /// and only in the user's own window.)
 const MICROPHONE: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32;
 
-/// Once the user picked what to share: the screen, and never what the computer plays.
+/// Once the user picked what to share: the screen, and never what the computer plays, which has the
+/// others in the call in it (that comes as [`Reach::sound`]).
 const SCREEN: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE as u32;
 const ITS_SOUND: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE as u32;
 
@@ -634,7 +776,7 @@ wrap_life_span_handler! {
                 host.was_hidden(1);
             }
             let id = self.link.id;
-            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, call: false, calls: 0, holds: false, share: None }));
+            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, call: false, calls: 0, holds: false, share: None, sound: None, sounds: 0 }));
             // (the first message: its answer opens the site)
             devtools(id, "Network.enable", json!({ "maxTotalBufferSize": KEPT, "maxResourceBufferSize": KEPT / 2, "maxPostDataSize": 0 }), None);
         }

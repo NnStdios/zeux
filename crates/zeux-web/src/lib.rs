@@ -4,6 +4,7 @@
 //! - [`engine`]: the browser (Chromium through CEF) and its pages.
 //! - [`gate`]: starts it when a page is wanted.
 //! - [`service`]: does what the plugins ask.
+//! - [`sound`]: what the computer plays, for a shared screen.
 //! - [`probe`]: a page opened from the command line, to try a site.
 //!
 //! On Windows this is a library that CEF's own program loads (`zeux_web.exe` is a copy of CEF's
@@ -16,6 +17,7 @@ pub mod gate;
 mod linux;
 pub mod probe;
 pub mod service;
+pub mod sound;
 
 use engine::Started;
 
