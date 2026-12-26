@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zeux_core::process::ProcessConnector;
-use zeux_core::{AccountCommand, Command, Event, Hub, ProgramState, Status, manifest};
+#[cfg(unix)]
+use zeux_core::ProgramState;
+use zeux_core::{AccountCommand, Command, Event, Hub, Status, manifest};
 
 /// Cargo builds the examples for the tests, beside them.
 fn built() -> PathBuf {
