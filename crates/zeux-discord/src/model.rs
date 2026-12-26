@@ -900,7 +900,22 @@ impl State {
             .collect()
     }
 
+    /// What a chat's last message says ("Who: what", except the other's in a chat of two), and its
+    /// ID, if it came by: Discord's lists don't have it.
+    fn preview(&self, channel: &str, two: bool) -> (String, String) {
+        let kept = self.timelines.get(channel).and_then(|tl| tl.msgs.iter().rev().map(|m| &m.info).find(|m| !m.pending && !m.failed));
+        let heard = self.heard.get(channel).and_then(|h| h.last());
+        let Some(m) = kept.into_iter().chain(heard).max_by_key(|m| sf_str(&m.id)) else { return Default::default() };
+        // (a newer one that Zeux wasn't told of: this one isn't its text)
+        if sf_str(&m.id) < self.last_of(channel) {
+            return Default::default();
+        }
+        let who = m.kind != MsgKind::System && (!two || m.own);
+        (if who { format!("{}: {}", if m.own { "You" } else { &m.sender }, m.said()) } else { m.said() }, m.id.clone())
+    }
+
     fn channel_info(&self, g: &Guild, c: &Chan) -> ChannelInfo {
+        let (preview, last_event) = self.preview(&c.id, false);
         let (muted, mentions_only) = self.notify(&c.id, self.notify_there(g, c));
         let voice = c.is_voice();
         ChannelInfo {
@@ -912,8 +927,8 @@ impl State {
             unread: !voice && self.unread(c, g.joined_ms),
             count: 0,
             mentions: self.read.get(&c.id).map(|r| r.mentions).unwrap_or(0),
-            preview: String::new(),
-            last_event: String::new(),
+            preview,
+            last_event,
             ts_ms: ts_of(c.last),
             muted,
             mentions_only,
@@ -972,6 +987,7 @@ impl State {
                 };
                 let (muted, _) = self.notify(&d.id, (self.dm_muted_there(&d.id), false));
                 let last = if d.last != 0 { d.last } else { sf_str(&d.id) };
+                let (preview, last_event) = self.preview(&d.id, d.kind == DM);
                 (
                     last,
                     DmInfo {
@@ -982,8 +998,8 @@ impl State {
                             (DM, Some(u)) => u.username.clone(),
                             _ => d.id.clone(),
                         },
-                        preview: String::new(),
-                        last_event: String::new(),
+                        preview,
+                        last_event,
                         ts_ms: ts_of(last),
                         unread,
                         mentions: 0,
@@ -2575,6 +2591,13 @@ mod tests {
         assert_eq!(info.media.as_ref().unwrap().kind, MediaKind::Image);
         assert_eq!(info.reactions[0].count, 2);
         assert_eq!(st.read["110"].mentions, 3);
+        // the lists say it, for the notification
+        let line = |st: &State| st.servers()[0].channels.iter().find(|c| c.id == "110").map(|c| (c.preview.clone(), c.last_event.clone())).unwrap();
+        assert!(line(&st).0.starts_with("F1: hi @Tester see #memes") && line(&st).1 == "1300000000000000000");
+        st.apply("CHANNEL_CREATE", &json!({"id": "410", "type": 1, "recipient_ids": ["202"], "last_message_id": null}));
+        st.apply("MESSAGE_CREATE", &json!({"id": "1300000000000000001", "channel_id": "410", "type": 0, "content": "psst", "author": {"id": "202", "username": "friend2"}}));
+        let dm = st.dm_list().into_iter().find(|d| d.room == "410").unwrap();
+        assert_eq!((dm.preview.as_str(), dm.last_event.as_str()), ("psst", "1300000000000000001"));
         st.apply("MESSAGE_REACTION_ADD", &json!({"channel_id": "110", "message_id": "1300000000000000000", "user_id": "202", "emoji": {"id": null, "name": "👍"}}));
         assert_eq!(st.timelines["110"].msgs[0].info.reactions[0].count, 3);
         st.apply("MESSAGE_ACK", &json!({"channel_id": "110", "message_id": "1300000000000000000", "mention_count": 0}));
