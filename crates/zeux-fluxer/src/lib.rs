@@ -974,13 +974,6 @@ fn invite(s: &str, places: &[&str]) -> Option<String> {
     (!code.is_empty() && !code.contains('/')).then_some(code)
 }
 
-fn open_file(path: &str) -> Result<(), String> {
-    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    // (nothing of its on the wire, which is our stdout)
-    let run = std::process::Command::new(program).arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn();
-    run.map(|_| ()).map_err(|e| e.to_string())
-}
-
 // ------------------------------------------------------------------ an account
 
 /// A code that is shown, to be taken back when the sign-in is given up.

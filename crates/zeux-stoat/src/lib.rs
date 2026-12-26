@@ -995,13 +995,6 @@ fn phrase(words: &[String]) -> String {
     if out.is_empty() { words.first().map(|w| w.replace('"', "").chars().take(64).collect()).unwrap_or_default() } else { out }
 }
 
-fn open_file(path: &str) -> Result<(), String> {
-    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    // (nothing of its on the wire, which is our stdout)
-    let run = std::process::Command::new(program).arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn();
-    run.map(|_| ()).map_err(|e| e.to_string())
-}
-
 // ------------------------------------------------------------------ an account
 
 /// The session a sign-in gives.

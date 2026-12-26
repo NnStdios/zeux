@@ -825,11 +825,14 @@ impl Account {
                 }
                 Err(e) => Err(e),
             };
-            // (opening it is for Zeux's own Discord platform so far: here it's saved)
-            let (text, then) = match r {
-                Ok(()) if matches!(then, AfterSave::Toast | AfterSave::Open) => (format!("Saved to {path}"), AfterSave::Toast),
-                Ok(()) => (String::new(), then),
-                Err(e) => (format!("Couldn't download it: {e}"), AfterSave::Toast),
+            let (text, then) = match (r, then) {
+                (Ok(()), AfterSave::Toast) => (format!("Saved to {path}"), AfterSave::Toast),
+                (Ok(()), AfterSave::Open) => match zeux_plugin::open_file(&path) {
+                    Ok(()) => (String::new(), AfterSave::Open),
+                    Err(e) => (format!("Saved to {path}, but couldn't open it: {e}"), AfterSave::Toast),
+                },
+                (Ok(()), then) => (String::new(), then),
+                (Err(e), _) => (format!("Couldn't download it: {e}"), AfterSave::Toast),
             };
             ctx.send(Event::Saved { account: ctx.id.clone(), text, path, then });
         });

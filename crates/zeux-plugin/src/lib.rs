@@ -133,6 +133,14 @@ impl Workers {
     }
 }
 
+/// Opens a file with the app the system has for it.
+pub fn open_file(path: &str) -> Result<(), String> {
+    let program = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    // (nothing of its on the wire, which is our stdout)
+    let run = std::process::Command::new(program).arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn();
+    run.map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Runs the plugin: call it from `main`. It ends the program when Zeux closes its stdin.
 pub fn serve(connector: impl Connector) -> ! {
     let r = serve_to(connector, tokio::io::stdout());
