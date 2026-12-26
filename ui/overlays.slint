@@ -207,10 +207,15 @@ export component AddAccountModal inherits Glass {
                 }
             }
         }
-        HorizontalLayout {
-            spacing: 10px;
-            for pr in AppState.login-platforms: Rectangle {
-                horizontal-stretch: 1;
+        // four in a row at most: the names have to fit
+        tiles := Rectangle {
+            property <int> across: min(4, max(1, AppState.login-platforms.length));
+            property <length> tile: (self.width - (self.across - 1) * 10px) / self.across;
+            height: ceil(AppState.login-platforms.length / self.across) * 84px - 10px;
+            for pr[i] in AppState.login-platforms: Rectangle {
+                x: mod(i, tiles.across) * (tiles.tile + 10px);
+                y: floor(i / tiles.across) * 84px;
+                width: tiles.tile;
                 height: 74px;
                 border-radius: Theme.r-md;
                 background: root.p == pr ? Theme.proto(pr).with-alpha(0.16) : (pta.has-hover ? Theme.hover-strong : Theme.hover);
@@ -219,6 +224,8 @@ export component AddAccountModal inherits Glass {
                 VerticalLayout {
                     alignment: center;
                     spacing: 6px;
+                    padding-left: 6px;
+                    padding-right: 6px;
                     HorizontalLayout {
                         alignment: center;
                         Image {
@@ -231,6 +238,7 @@ export component AddAccountModal inherits Glass {
                     Text {
                         text: Theme.proto-name(pr);
                         color: Theme.text;
+                        font-size: Theme.fs-sm;
                         font-weight: 650;
                         horizontal-alignment: center;
                         overflow: elide;

@@ -505,7 +505,7 @@ export component HomeDashboard inherits Glass {
                         font-weight: 700;
                     }
                     Text {
-                        text: "Sign in to a Matrix account or connect to a Mumble server." + (AppState.platforms-off != "" ? " Turned off in Settings → Plugins, with their accounts: \{AppState.platforms-off}." : "");
+                        text: (AppState.login-platforms.length > 2 ? "Sign in to a Matrix account, connect to a Mumble server, or pick another platform." : "Sign in to a Matrix account or connect to a Mumble server.") + (AppState.platforms-off != "" ? " Turned off in Settings → Plugins, with their accounts: \{AppState.platforms-off}." : "");
                         color: Theme.text-muted;
                         font-size: Theme.fs-sm;
                         wrap: word-wrap;
@@ -530,6 +530,14 @@ export component HomeDashboard inherits Glass {
                             icon: Icons.proto-mumble;
                             clicked => {
                                 AppState.add-account-protocol = "mumble";
+                                AppState.show-add-account = true;
+                            }
+                        }
+                        if AppState.login-platforms.length > 2: Button {
+                            text: "More platforms";
+                            kind: "secondary";
+                            clicked => {
+                                AppState.add-account-protocol = AppState.login-platforms[2];
                                 AppState.show-add-account = true;
                             }
                         }

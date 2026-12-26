@@ -456,16 +456,14 @@ component AccountsPage inherits VerticalLayout {
             horizontal-stretch: 1;
             vertical-alignment: center;
         }
-        HorizontalLayout {
-            spacing: 8px;
-            for pr in AppState.login-platforms: Button {
-                text: "+ " + Theme.proto-name(pr);
-                kind: "secondary";
-                height: 30px;
-                clicked => {
-                    AppState.add-account-protocol = pr;
-                    AppState.show-add-account = true;
-                }
+        // (which platform is picked in the dialog: a button for each doesn't fit any more)
+        if AppState.login-platforms.length > 0: Button {
+            text: "+ Add account";
+            kind: "secondary";
+            height: 30px;
+            clicked => {
+                AppState.add-account-protocol = AppState.login-platforms[0];
+                AppState.show-add-account = true;
             }
         }
     }
@@ -475,7 +473,12 @@ component AccountsPage inherits VerticalLayout {
         font-size: Theme.fs-xs;
         wrap: word-wrap;
     }
-    Card {
+    if AppState.accounts.length == 0: Text {
+        text: "None yet.";
+        color: Theme.text-faint;
+        font-size: Theme.fs-xs;
+    }
+    if AppState.accounts.length > 0: Card {
         height: al.preferred-height;
         al := VerticalLayout {
             padding: 8px;
@@ -3982,9 +3985,6 @@ component PluginCard inherits Rectangle {
     }
 }
 
-// A platform: what it is and how it's doing, and under it its log.
-component PlatformRow inherits Rectangle {
-    in property <PlatformEntry> p;
 // Its log, and starting it again.
 component PlatformButtons inherits HorizontalLayout {
     in property <PlatformEntry> p;
@@ -4007,12 +4007,15 @@ component PlatformButtons inherits HorizontalLayout {
     }
 }
 
+// A platform: what it is and how it's doing, and under it its log.
+component PlatformRow inherits Rectangle {
+    in property <PlatformEntry> p;
     property <color> tint: p.tone == 1 ? Theme.success : p.tone == 2 ? Theme.warning : p.tone == 3 ? Theme.danger : Theme.text-faint;
+    // a small window: the buttons go under the text, not beside it
+    property <bool> narrow: self.width < 560px;
     height: prl.preferred-height;
     border-radius: Theme.r-md;
     background: pta.has-hover ? Theme.hover : transparent;
-    // a small window: the buttons go under the text, not beside it
-    property <bool> narrow: self.width < 560px;
     // under the row's buttons
     pta := TouchArea { }
     prl := VerticalLayout {
@@ -4153,11 +4156,11 @@ component PluginsPage inherits VerticalLayout {
             color: Theme.text-faint;
             font-size: Theme.fs-xs;
             vertical-alignment: center;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
         }
     }
     // the demo's
-            horizontal-stretch: 1;
-            wrap: word-wrap;
     if AppState.demo: Segmented {
         width: 300px;
         options: ["Installed", "Plugin store"];
