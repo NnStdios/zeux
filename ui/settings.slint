@@ -4178,7 +4178,7 @@ component AboutPage inherits VerticalLayout {
                 font-weight: 800;
             }
             Text {
-                text: "Version " + AppState.version + (AppState.demo ? " · demo with made-up data" : " · in development");
+                text: "Version " + AppState.version + (AppState.demo ? " · demo with made-up data" : " · in development" + (AppState.built != "" ? ", built " + AppState.built : ""));
                 color: Theme.text-muted;
                 font-size: Theme.fs-sm;
             }

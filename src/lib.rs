@@ -1611,6 +1611,7 @@ pub fn run(launch: Launch) {
     s.set_themes_dir(theme::user_dir().map(|p| p.display().to_string()).unwrap_or_default().into());
     s.set_version(env!("CARGO_PKG_VERSION").into());
     s.set_system_blur_supported(blur);
+    s.set_built(built().unwrap_or_default().into());
     s.set_system_titlebar(system_titlebar);
     material::set_custom_frame(ui.window(), !system_titlebar);
 
@@ -3746,6 +3747,15 @@ fn settings_go(ui: &AppWindow, i: usize) {
 }
 
 fn open_settings(ui: &AppWindow, page: i32) {
+/// When this program was built ("26 Dec, 01:33"): its file's time.
+fn built() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    // (on Windows the app is in the library, main.rs)
+    let file = if cfg!(windows) { exe.with_file_name("zeux_ui.dll") } else { exe };
+    let t = std::fs::metadata(file).ok()?.modified().ok()?;
+    Some(zeux_core::time::brief(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64))
+}
+
     let s = st(ui);
     s.set_settings_page(page);
     // (a search from the last time is over)
