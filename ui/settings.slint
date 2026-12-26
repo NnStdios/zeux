@@ -3985,47 +3985,90 @@ component PluginCard inherits Rectangle {
 // A platform: what it is and how it's doing, and under it its log.
 component PlatformRow inherits Rectangle {
     in property <PlatformEntry> p;
+// Its log, and starting it again.
+component PlatformButtons inherits HorizontalLayout {
+    in property <PlatformEntry> p;
+    spacing: 8px;
+    Button {
+        y: (parent.height - self.height) / 2;
+        height: 26px;
+        text: p.log-open ? "Hide log" : "Log";
+        kind: "secondary";
+        clicked => { AppState.platform-log(p.id); }
+    }
+    if p.on: Button {
+        y: (parent.height - self.height) / 2;
+        height: 26px;
+        text: "Restart";
+        kind: "secondary";
+        // nothing runs without an account
+        enabled: p.state != "Not in use";
+        clicked => { AppState.platform-restart(p.id); }
+    }
+}
+
     property <color> tint: p.tone == 1 ? Theme.success : p.tone == 2 ? Theme.warning : p.tone == 3 ? Theme.danger : Theme.text-faint;
     height: prl.preferred-height;
     border-radius: Theme.r-md;
     background: pta.has-hover ? Theme.hover : transparent;
+    // a small window: the buttons go under the text, not beside it
+    property <bool> narrow: self.width < 560px;
     // under the row's buttons
     pta := TouchArea { }
     prl := VerticalLayout {
         padding: 10px;
         spacing: 10px;
-        HorizontalLayout {
-            spacing: 12px;
-            Rectangle {
-                width: 38px;
-                height: 38px;
-                y: (parent.height - self.height) / 2;
-                border-radius: Theme.r-sm;
-                background: (p.broken ? Theme.text-faint : Theme.proto(p.id)).with-alpha(0.16);
-                Image {
-                    source: p.broken ? Icons.puzzle : Icons.proto(p.id);
-                    width: 20px;
-                    height: 20px;
-                    colorize: p.broken ? Theme.text-faint : Theme.proto(p.id);
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.r-sm;
+                    background: (p.broken ? Theme.text-faint : Theme.proto(p.id)).with-alpha(0.16);
+                    Image {
+                        source: p.broken ? Icons.puzzle : Icons.proto(p.id);
+                        width: 20px;
+                        height: 20px;
+                        colorize: p.broken ? Theme.text-faint : Theme.proto(p.id);
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: p.name;
+                        color: Theme.text;
+                        font-weight: 650;
+                        font-size: Theme.fs-sm;
+                        overflow: elide;
+                    }
+                    if p.about != "": Text {
+                        text: p.about;
+                        color: Theme.text-muted;
+                        font-size: Theme.fs-xs;
+                        wrap: word-wrap;
+                    }
+                }
+                Chip {
+                    y: (parent.height - self.height) / 2;
+                    text: p.state;
+                    tone: root.tint;
+                }
+                if !root.narrow && p.apart: PlatformButtons { p: p; }
+                if !p.broken: Toggle {
+                    controlled: true;
+                    checked: p.on;
+                    toggled(on) => { AppState.platform-power(p.id, on); }
                 }
             }
             VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
+                // under the name, past the icon
+                padding-left: 50px;
                 spacing: 2px;
-                Text {
-                    text: p.name;
-                    color: Theme.text;
-                    font-weight: 650;
-                    font-size: Theme.fs-sm;
-                    overflow: elide;
-                }
-                if p.about != "": Text {
-                    text: p.about;
-                    color: Theme.text-muted;
-                    font-size: Theme.fs-xs;
-                    wrap: word-wrap;
-                }
                 if p.abilities != "": Text {
                     text: p.abilities;
                     color: Theme.text-faint;
@@ -4038,32 +4081,11 @@ component PlatformRow inherits Rectangle {
                     font-size: Theme.fs-xs;
                     wrap: word-wrap;
                 }
-            }
-            Chip {
-                y: (parent.height - self.height) / 2;
-                text: p.state;
-                tone: root.tint;
-            }
-            if p.apart: Button {
-                y: (parent.height - self.height) / 2;
-                height: 26px;
-                text: p.log-open ? "Hide log" : "Log";
-                kind: "secondary";
-                clicked => { AppState.platform-log(p.id); }
-            }
-            if p.apart && p.on: Button {
-                y: (parent.height - self.height) / 2;
-                height: 26px;
-                text: "Restart";
-                kind: "secondary";
-                // nothing runs without an account
-                enabled: p.state != "Not in use";
-                clicked => { AppState.platform-restart(p.id); }
-            }
-            if !p.broken: Toggle {
-                controlled: true;
-                checked: p.on;
-                toggled(on) => { AppState.platform-power(p.id, on); }
+                if root.narrow && p.apart: HorizontalLayout {
+                    alignment: start;
+                    padding-top: 6px;
+                    PlatformButtons { p: p; }
+                }
             }
         }
         if p.log-open: Rectangle {
@@ -4117,7 +4139,6 @@ component PluginsPage inherits VerticalLayout {
         }
     }
     HorizontalLayout {
-        alignment: start;
         spacing: 12px;
         Button {
             text: "Open plugins folder";
@@ -4135,6 +4156,8 @@ component PluginsPage inherits VerticalLayout {
         }
     }
     // the demo's
+            horizontal-stretch: 1;
+            wrap: word-wrap;
     if AppState.demo: Segmented {
         width: 300px;
         options: ["Installed", "Plugin store"];
