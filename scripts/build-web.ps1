@@ -2,13 +2,39 @@
 # in target\web\dist\discord-web: the folder that goes to plugins\ in Zeux's folder. -Install
 # puts it there too, for the Zeux of whoever runs this. CEF comes from CEF_PATH, or is downloaded
 # by the build (~170 MB). -Test runs its tests instead: with a Discord made up on this computer,
-# in a build of its own (target\web-fake) that can't reach any other.
+# in a build of its own (target\web-fake) that can't reach any other. -Linux builds it for Linux
+# instead, into dist\zeux-web-linux-x86_64.tar.gz: with zig, as scripts\build-linux.ps1 (what that
+# needs, this does too).
 # On Windows its program is CEF's own bootstrapc.exe, which loads zeux_web.dll: only so do the
 # browser's processes run in Chromium's sandbox.
-param([switch]$Test, [switch]$Install)
+param([switch]$Test, [switch]$Install, [switch]$Linux)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $crate = Join-Path $root 'crates\zeux-web'
+
+if ($Linux) {
+    # (cargo says how far it is on stderr: no error)
+    $ErrorActionPreference = 'Continue'
+    $before = $env:CARGO_TARGET_DIR, $env:CEF_PATH
+    $env:CARGO_TARGET_DIR = Join-Path $root 'target\web-linux'
+    $env:CEF_PATH = Join-Path $root 'target\cef-linux'
+    . (Join-Path $PSScriptRoot 'zig\linux-env.ps1')
+    Push-Location $crate
+    cargo build --release --target x86_64-unknown-linux-gnu --bin zeux-web
+    $failed = $LASTEXITCODE
+    Pop-Location
+    $env:CARGO_TARGET_DIR, $env:CEF_PATH = $before
+    if ($failed) { throw 'cargo build failed' }
+    $out = Join-Path $root 'target\web-linux\x86_64-unknown-linux-gnu\release'
+    $libcef = Join-Path $root 'target\web-linux\libcef.so'
+    & (Join-Path $env:LIBCLANG_PATH 'llvm-strip.exe') --strip-all -o $libcef (Join-Path $out 'libcef.so')
+    if ($LASTEXITCODE) { throw 'llvm-strip failed' }
+    New-Item -ItemType Directory -Force (Join-Path $root 'dist') | Out-Null
+    python -I (Join-Path $PSScriptRoot 'package-web-linux.py') $out $libcef $crate (Join-Path $root 'dist\zeux-web-linux-x86_64.tar.gz')
+    if ($LASTEXITCODE) { throw 'packing failed' }
+    exit 0
+}
+
 # (put back at the end: they'd stay in the shell this was started from)
 $before = $env:CARGO_TARGET_DIR, $env:CEF_PATH, $env:CARGO_PROFILE_RELEASE_PANIC
 $env:CARGO_TARGET_DIR = Join-Path $root $(if ($Test) { 'target\web-fake' } else { 'target\web' })

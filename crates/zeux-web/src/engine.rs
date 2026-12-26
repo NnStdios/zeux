@@ -785,6 +785,8 @@ fn only_this_computer() -> [(String, String); 2] {
 /// Starts the browser and works until [`quit`]. On the program's main thread. `root`: the folder
 /// all profiles are in. `ready` is called once pages can be opened.
 pub fn run(s: &Started, root: &Path, switches: Vec<(String, String)>, ready: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    crate::linux::sandbox()?;
     #[cfg(feature = "fake")]
     let switches = switches.into_iter().chain(only_this_computer()).collect();
     let mut app = WebApp::new(Arc::new(Mutex::new(Some(Box::new(ready)))), switches);

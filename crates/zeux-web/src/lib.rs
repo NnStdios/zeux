@@ -13,6 +13,8 @@
 pub mod discord;
 pub mod engine;
 pub mod gate;
+#[cfg(target_os = "linux")]
+mod linux;
 pub mod probe;
 
 use engine::Started;
