@@ -15,6 +15,7 @@
 //! - [`model`]: READY and the events after it → servers, channels, DMs, messages.
 //! - [`cdn`]: avatars, server icons and attachments from Discord's CDN.
 //! - [`account`]: a signed-in account at work: the gateway and the user's commands.
+//! - [`write`]: what may be written, checked before it's sent.
 //!
 //! Signing in (only with the QR code, which gives Zeux a sign-in of its own: a token copied
 //! from another client looks stolen to Discord) and out, reading (phases 1–3), and
@@ -36,6 +37,7 @@ pub mod remote_auth;
 pub mod rest;
 pub mod safety;
 pub mod store;
+pub mod write;
 
 use profile::{Build, Host, ORIGIN, Profile};
 use rest::Rest;

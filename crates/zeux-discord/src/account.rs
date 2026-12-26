@@ -14,11 +14,12 @@
 
 use crate::cdn;
 use crate::gateway::{ConnectError, Ended, Gateway, Incoming, REVOKED, after_close, required_action, subscribe};
-use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, READ_MESSAGE_HISTORY, State, Timeline, days_since_epoch};
+use crate::model::{self, READ_MESSAGE_HISTORY, State, Timeline, days_since_epoch};
 use crate::profile::ORIGIN;
 use crate::rest::{Rest, RestError, jitter_ms};
 use crate::safety::SafetyLog;
 use crate::store::{self, SavedUser};
+use crate::write::{self, nonce, span};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -26,7 +27,6 @@ use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 use crate::gateway::Message;
-use zeux_core::split::{Limit, split};
 use zeux_core::{AccountCommand, AfterSave, Ctx, Event, Secret, Status};
 
 /// Messages per page, as the client asks.
@@ -45,10 +45,6 @@ enum Done {
     Pins { channel: String, room: String, result: Result<Value, RestError> },
 }
 
-/// Discord's limit for a message's text without Nitro.
-const MAX_TEXT: usize = 2000;
-/// The upload limit without Nitro (bigger files: the Discord app).
-const MAX_FILE: u64 = 10 * 1024 * 1024;
 /// A link card's picture, at most this wide or tall (the card is 532 px at most).
 const CARD_SIDE: u32 = 560;
 /// How often the client repeats "typing" while you type.
@@ -93,16 +89,6 @@ const STABLE: Duration = Duration::from_secs(60);
 fn backoff(failures: u32) -> Duration {
     let base = 1u64 << failures.min(8);
     Duration::from_millis((base * 1000).min(300_000) + jitter_ms(2000))
-}
-
-/// Seconds for the user: "45 s", "12 min", "3 h".
-fn span(secs: u64) -> String {
-    match secs {
-        0..=99 => format!("{secs} s"),
-        100..=5999 => format!("{} min", secs.div_ceil(60)),
-        6000..=172_799 => format!("{} h", secs.div_ceil(3600)),
-        _ => format!("{} days", secs.div_ceil(86_400)),
-    }
 }
 
 fn far() -> Instant {
@@ -923,66 +909,17 @@ impl Online {
 
 /// Writing (Phase 4).
 impl Online {
-    /// Writing is on (Settings) and the account is up. Else tells the user why not.
-    fn may_write(&self) -> bool {
-        if !zeux_core::discord_writing() {
-            self.ctx.notice("Zeux only reads Discord until you turn on Settings → Accounts → Write to Discord (after a few days of reading without trouble). Write in the Discord app meanwhile.");
-            return false;
-        }
-        if self.st.is_none() {
-            self.ctx.notice("Discord isn't connected yet");
-            return false;
-        }
-        true
-    }
-
-    /// We may send in the channel (`also`: another permission that's needed).
-    fn can_send(&self, room: &str, also: u64) -> bool {
-        let Some(st) = &self.st else { return false };
-        if let Some((_, c)) = st.chan(room) {
-            if c.is_voice() || matches!(c.kind, model::GUILD_FORUM | model::GUILD_MEDIA | model::GUILD_CATEGORY) {
-                self.ctx.notice("Send to this channel in the Discord app");
-                return false;
-            }
-        } else {
-            let Some(d) = st.dm(room) else { return false };
-            if d.unstarted() {
-                self.ctx.notice("Send this person the first message in the Discord app: Discord may take one from Zeux for spam");
-                return false;
+    /// What `write` says to it, if writing is on. Else the user is told why not.
+    fn may<T>(&self, check: impl FnOnce(&State) -> Result<T, String>) -> Option<T> {
+        match write::on(self.st.as_ref()).and_then(check) {
+            Ok(t) => Some(t),
+            Err(why) => {
+                if !why.is_empty() {
+                    self.ctx.notice(&why);
+                }
+                None
             }
         }
-        if let Some((_, c)) = st.chan(room).filter(|(_, c)| c.is_thread()) {
-            if c.archived || c.locked {
-                self.ctx.notice("This thread is archived or locked: write in the Discord app");
-                return false;
-            }
-        }
-        if let Some(left) = st.timeout_left(room) {
-            self.ctx.notice(&format!("You're timed out on this server for {} more", span(left)));
-            return false;
-        }
-        let need = st.send_perm(room) | also;
-        if st.perms(room) & need != need {
-            self.ctx.notice("You can't send that in this channel");
-            return false;
-        }
-        true
-    }
-
-    /// A message we can act on: Discord's, not our copy still sending.
-    fn sent_msg(&self, room: &str, event: &str) -> Option<&model::Msg> {
-        let st = self.st.as_ref()?;
-        let m = st.msg(room, event)?;
-        // (a forum's posts are in their threads, not in the forum)
-        if st.chan(room).is_some_and(|(_, c)| c.is_forum()) {
-            self.ctx.notice("Open the post first");
-            return None;
-        }
-        if m.info.pending || m.info.failed {
-            self.ctx.notice("That message isn't on Discord yet");
-            return None;
-        }
-        Some(m)
     }
 
     fn typing_now(&mut self, room: &str, typing: bool) {
@@ -993,12 +930,7 @@ impl Online {
         if self.typed.as_ref().is_some_and(|(r, at)| r == room && at.elapsed() < TYPING_EVERY) {
             return;
         }
-        let st = self.st.as_ref().unwrap();
-        let ok = match st.chan(room) {
-            Some((_, c)) => !c.is_voice() && !c.archived && st.perms(room) & st.send_perm(room) != 0,
-            None => st.dm(room).is_some_and(|d| !d.unstarted()),
-        };
-        if !ok {
+        if !self.st.as_ref().is_some_and(|st| write::typing(st, room)) {
             return;
         }
         self.typed = Some((room.to_string(), Instant::now()));
@@ -1011,39 +943,13 @@ impl Online {
     }
 
     fn send_text(&mut self, room: &str, text: &str, reply_to: Option<&str>) {
-        let text = text.trim_end();
-        if text.trim().is_empty() || !self.may_write() || !self.can_send(room, 0) {
-            return;
+        let Some((mut reply, parts)) = self.may(|st| write::text(st, room, text, reply_to)) else { return };
+        for p in parts {
+            self.send_part(room, &p, reply.take());
         }
-        // too long: as several (its mentions and emoji are longer as Discord writes them)
-        let encoded = |t: &str| self.st.as_ref().map_or(t.chars().count(), |s| s.encode(room, t, "").chars().count());
-        if encoded(text) > MAX_TEXT {
-            let mut most = MAX_TEXT;
-            let mut parts = split(text, Limit { chars: most, bytes: 0 });
-            while most > 200 && parts.iter().any(|p| encoded(p) > MAX_TEXT) {
-                most -= 100;
-                parts = split(text, Limit { chars: most, bytes: 0 });
-            }
-            if parts.len() < 2 || parts.iter().any(|p| encoded(p) > MAX_TEXT) {
-                self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
-                return;
-            }
-            let mut reply_to = reply_to;
-            for p in parts {
-                self.send_text(room, &p, reply_to.take());
-            }
-            return;
-        }
-        // a reply to a thread's first message is the thread itself: it goes without the
-        // reference (that message lives in the thread's channel)
-        let reply_to = reply_to.filter(|r| *r != room);
-        let reply = match reply_to {
-            Some(r) => match self.sent_msg(room, r) {
-                Some(_) => Some(r.to_string()),
-                None => return,
-            },
-            None => None,
-        };
+    }
+
+    fn send_part(&mut self, room: &str, text: &str, reply: Option<String>) {
         let nonce = nonce();
         let content = self.st.as_ref().map(|s| s.encode(room, text, "")).unwrap_or_else(|| text.to_string());
         let mut body = json!({"mobile_network_type": "unknown", "content": content, "nonce": nonce, "tts": false});
@@ -1111,34 +1017,7 @@ impl Online {
     }
 
     fn send_file(&mut self, room: &str, path: &str, reply_to: Option<&str>) {
-        if !self.may_write() || !self.can_send(room, ATTACH_FILES) {
-            return;
-        }
-        if let Some(left) = self.slow_left(room) {
-            self.ctx.notice(&format!("Slow mode: you can send here again in {}", span(left)));
-            return;
-        }
-        let file = std::path::Path::new(path);
-        let size = match std::fs::metadata(file) {
-            Ok(m) if m.is_file() => m.len(),
-            _ => {
-                self.ctx.notice("Couldn't read that file");
-                return;
-            }
-        };
-        if size == 0 || size > MAX_FILE {
-            self.ctx.notice(&format!("Discord takes files up to {} MB here; send bigger ones in the Discord app", MAX_FILE / 1024 / 1024));
-            return;
-        }
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-        let reply_to = reply_to.filter(|r| *r != room);
-        let reply = match reply_to {
-            Some(r) => match self.sent_msg(room, r) {
-                Some(_) => Some(r.to_string()),
-                None => return,
-            },
-            None => None,
-        };
+        let Some((reply, name)) = self.may(|st| write::file(st, room, path, reply_to)) else { return };
         let nonce = nonce();
         // the client's body for a message with uploaded files
         let mut body = json!({"mobile_network_type": "unknown", "content": "", "nonce": nonce, "channel_id": room, "type": 0, "sticker_ids": []});
@@ -1150,31 +1029,7 @@ impl Online {
     }
 
     fn edit(&mut self, room: &str, event: &str, text: &str) {
-        let text = text.trim_end();
-        if !self.may_write() {
-            return;
-        }
-        let Some(m) = self.sent_msg(room, event) else { return };
-        if !m.info.own {
-            return;
-        }
-        if text.trim().is_empty() && m.attach.is_none() {
-            self.ctx.notice("An empty message can't be saved; delete it instead");
-            return;
-        }
-        if text.chars().count() > MAX_TEXT {
-            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
-            return;
-        }
-        if m.info.text == text {
-            return;
-        }
-        // its mentions, channels and emoji go back as tags where they're still written
-        let content = self.st.as_ref().map(|s| s.encode(room, text, &m.raw)).unwrap_or_else(|| text.to_string());
-        if content.chars().count() > MAX_TEXT {
-            self.ctx.notice(&format!("Discord takes up to {MAX_TEXT} characters in a message"));
-            return;
-        }
+        let Some(content) = self.may(|st| write::edit(st, room, event, text)) else { return };
         let body = json!({"content": content});
         let (path, referer, tx) = (format!("/channels/{room}/messages/{event}"), self.referer(room), self.done_tx.clone());
         self.spawn_rest(|rest| {
@@ -1195,15 +1050,7 @@ impl Online {
                 return;
             }
         }
-        if !self.may_write() {
-            return;
-        }
-        let Some(m) = self.sent_msg(room, event) else { return };
-        let st = self.st.as_ref().unwrap();
-        if !m.info.own && st.perms(room) & MANAGE_MESSAGES == 0 {
-            self.ctx.notice("You can only delete your own messages here");
-            return;
-        }
+        let Some(()) = self.may(|st| write::delete(st, room, event)) else { return };
         let (path, referer, tx) = (format!("/channels/{room}/messages/{event}"), self.referer(room), self.done_tx.clone());
         self.spawn_rest(|rest| {
             tokio::spawn(async move {
@@ -1214,38 +1061,12 @@ impl Online {
 
     /// Adds our reaction, or takes it back if it's there.
     fn react(&mut self, room: &str, event: &str, key: &str) {
-        if key.is_empty() || !self.may_write() {
-            return;
-        }
-        let Some(m) = self.sent_msg(room, event) else { return };
-        let st = self.st.as_ref().unwrap();
-        let existing = m.info.reactions.iter().find(|r| r.key == key);
-        let mine = existing.is_some_and(|r| r.mine);
-        // a custom emoji goes as name:id; one Zeux hasn't seen can't be named
-        let api = if key.starts_with(':') && key.ends_with(':') && key.len() > 2 {
-            match st.emoji_ids.get(key) {
-                Some(a) => a.clone(),
-                None => {
-                    self.ctx.notice("React with that emoji in the Discord app");
-                    return;
-                }
-            }
-        } else {
-            key.to_string()
-        };
-        if !mine && existing.is_none() && st.perms(room) & ADD_REACTIONS == 0 {
-            self.ctx.notice("You can't add new reactions in this channel");
-            return;
-        }
-        if !mine && existing.is_none() && m.info.reactions.len() >= 20 {
-            self.ctx.notice("This message has as many different reactions as Discord allows");
-            return;
-        }
-        let e = percent_encode(&api);
-        let (method, path) = if mine {
+        let Some(r) = self.may(|st| write::react(st, room, event, key)) else { return };
+        let e = percent_encode(&r.emoji);
+        let (method, path) = if r.mine {
             (wreq::Method::DELETE, format!("/channels/{room}/messages/{event}/reactions/{e}/0/@me?location=Message&burst=false"))
         } else {
-            let location = if existing.is_some() { "Message" } else { "Message%20Reaction%20Picker" };
+            let location = if r.there { "Message" } else { "Message%20Reaction%20Picker" };
             (wreq::Method::PUT, format!("/channels/{room}/messages/{event}/reactions/{e}/@me?location={location}&type=0"))
         };
         let (referer, tx) = (self.referer(room), self.done_tx.clone());
@@ -1345,12 +1166,6 @@ fn mime_of(name: &str) -> &'static str {
     }
 }
 
-/// A nonce as the client makes one: a snowflake of now.
-fn nonce() -> String {
-    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    (now.saturating_sub(model::EPOCH_MS) << 22).to_string()
-}
-
 /// An emoji for a reaction's path (encodeURIComponent).
 fn percent_encode(s: &str) -> String {
     let mut out = String::new();
@@ -1388,7 +1203,5 @@ mod tests {
         assert!(!upload_allowed("https://example.com/x"));
         assert_eq!(mime_of("Cat.PNG"), "image/png");
         assert_eq!(mime_of("notes"), "application/octet-stream");
-        let n: u64 = nonce().parse().unwrap();
-        assert!(model::ts_of(n) > 1_700_000_000_000);
     }
 }
