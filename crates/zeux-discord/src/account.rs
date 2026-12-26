@@ -564,7 +564,7 @@ impl Online {
             let st = self.st.as_mut().unwrap();
             // (a forum: the posts that are known, with nothing asked for)
             if !st.lay_out_posts(room) {
-                st.timelines.entry(room.to_string()).or_insert(Timeline { msgs: Vec::new(), at_start: true });
+                st.timelines.entry(room.to_string()).or_insert(Timeline { at_start: true, ..Default::default() });
             }
             self.send_timeline(room);
             return;

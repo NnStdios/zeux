@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 use zeux_discord::cdn;
+use zeux_discord::kept;
 use zeux_discord::gateway::{Inflater, required_action};
 use zeux_discord::model::{self, State};
 use zeux_discord::store::{self, SavedUser};
@@ -48,6 +49,8 @@ const SIGN_IN: &str = "https://discord.com/login";
 const PAGE: usize = 50;
 /// A link card's picture, at most this wide or tall.
 const CARD_SIDE: u32 = 560;
+/// How long after a chat changed its last messages are saved, with whatever changed since.
+const SAVES: Duration = Duration::from_secs(20);
 /// Others are told that we type at most this often, as the client does it.
 const TYPING_EVERY: Duration = Duration::from_millis(9_500);
 /// Chats that are marked read by visiting each; more of them are a server's, or for the app.
@@ -457,8 +460,21 @@ struct Account {
     rings: Arc<AtomicBool>,
     /// The page has to be closed, and another opened.
     anew: bool,
+    /// The chats of last time, until the page is there.
+    chats: kept::Chats,
+    save_at: Option<Instant>,
+    /// Pictures whose addresses ran out while Zeux wasn't connected: the room and what was asked. The
+    /// page's messages have new ones.
+    late: Vec<(String, Picture)>,
     /// Discord's site in a window, while the user has it open. What they do there is theirs.
     window: Option<(Page, mpsc::UnboundedReceiver<Seen>)>,
+}
+
+/// A message's picture that Zeux wants.
+struct Picture {
+    event: String,
+    full: bool,
+    side: u32,
 }
 
 /// How [`Account::idle`] ended.
@@ -495,6 +511,7 @@ fn far() -> Instant {
 
 impl Account {
     fn new(ctx: Ctx, me: SavedUser) -> Account {
+        let chats = kept::load(&ctx.dir);
         Account {
             ctx,
             me,
@@ -526,6 +543,9 @@ impl Account {
             ringing: None,
             rings: Arc::default(),
             anew: false,
+            chats,
+            save_at: None,
+            late: Vec::new(),
             window: None,
         }
     }
@@ -533,6 +553,9 @@ impl Account {
     /// Until the account is removed (true) or Zeux closes.
     async fn work(mut self, rx: &mut Commands) -> bool {
         let removed = self.pages(rx).await;
+        if !removed && self.save_at.is_some() {
+            let _ = self.keep().await;
+        }
         if let Some((window, mut seen)) = self.window.take() {
             drop(window);
             if removed {
@@ -564,6 +587,7 @@ impl Account {
                 }
                 let (way, call_at) = (self.way.clone(), self.call_at());
                 let flush_at = self.flush_at.unwrap_or_else(far);
+                let save_at = self.save_at.unwrap_or_else(far);
                 let typing_at = self.typing.values().min().copied().unwrap_or_else(far);
                 tokio::select! {
                     s = seen.recv() => match s {
@@ -625,6 +649,7 @@ impl Account {
                     _ = way.freed.notified() => self.settle(&page).await,
                     _ = sleep_until(call_at) => self.look(&page),
                     _ = sleep_until(flush_at) => self.flush(),
+                    _ = sleep_until(save_at) => drop(self.keep()),
                     _ = sleep_until(typing_at) => {
                         let now = Instant::now();
                         self.typing.retain(|_, t| *t > now);
@@ -739,6 +764,17 @@ impl Account {
         true
     }
 
+    /// The chats' last messages are kept, for the next time.
+    fn keep(&mut self) -> tokio::task::JoinHandle<()> {
+        self.save_at = None;
+        let (chats, ctx) = (self.st.as_ref().map(|st| kept::worth(&st.timelines)).unwrap_or_default(), self.ctx.clone());
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = kept::save(&ctx.dir, &chats) {
+                eprintln!("{}: the last messages couldn't be kept: {e}", ctx.id);
+            }
+        })
+    }
+
     fn status(&self, status: Status) {
         self.ctx.send(Event::Account(info(&self.ctx, Some(&self.me), status)));
     }
@@ -818,8 +854,22 @@ impl Account {
             copy(st, job);
             st.failed(channel, job.nonce().unwrap_or_default());
         }
+        self.save_at.get_or_insert_with(|| Instant::now() + SAVES);
         if self.open.as_deref() == Some(channel) {
             self.send_timeline(channel);
+        }
+        // what was asked for of the messages from before
+        let cards: Vec<String> = self.asked.iter().filter(|u| self.st.as_ref().is_some_and(|st| st.embeds.contains_key(*u))).cloned().collect();
+        for url in cards {
+            self.asked.remove(&url);
+            self.send_card(url);
+        }
+        for (room, p) in std::mem::take(&mut self.late) {
+            if Self::channel_of(&room) == channel {
+                self.media(&room, p);
+            } else {
+                self.late.push((room, p));
+            }
         }
     }
 
@@ -840,7 +890,9 @@ impl Account {
                 let mut st = State::from_ready(&d);
                 st.own_notify = zeux_discord::notify::load(&self.ctx.dir);
                 // (what the page has already it doesn't ask for again)
-                if let Some(old) = self.st.take() {
+                st.keep_chats(std::mem::take(&mut self.chats));
+                if let Some(mut old) = self.st.take() {
+                    st.keep_chats(std::mem::take(&mut old.timelines));
                     st.keep_posts(old);
                 }
                 eprintln!("{}: ready ({} servers, {} chats)", self.ctx.id, st.guilds.len(), st.dms.len());
@@ -892,6 +944,9 @@ impl Account {
                 }
                 for v in voices {
                     self.my_voice(page, &v);
+                }
+                if c.timeline.is_some() {
+                    self.save_at.get_or_insert_with(|| Instant::now() + SAVES);
                 }
                 if let Some(ch) = c.timeline.filter(|c| self.open.as_deref() == Some(c.as_str())) {
                     self.send_timeline(&ch);
@@ -1083,7 +1138,7 @@ impl Account {
                     ctx.send(Event::Avatar { account: ctx.id.clone(), url, picture, animation });
                 });
             }
-            AccountCommand::Media { room, event, full, max_side } => self.media(&room, event, full, max_side),
+            AccountCommand::Media { room, event, full, max_side } => self.media(&room, Picture { event, full, side: max_side }),
             AccountCommand::SaveMedia { room, event, path, then } => match self.attachment(&room, &event) {
                 Some(a) => self.save(a.url, path, then),
                 None => self.ctx.notice("Open the channel again to save that"),
@@ -1488,7 +1543,12 @@ impl Account {
         }
     }
 
-    fn media(&self, room: &str, event: String, full: bool, max_side: u32) {
+    fn media(&mut self, room: &str, p: Picture) {
+        // (the page is about to bring it anew)
+        if self.attachment(room, &p.event).is_some_and(|a| cdn::expired(&a.url, model::now_ms())) && self.st.as_ref().and_then(|st| st.timelines.get(&Self::channel_of(room))).is_some_and(|t| t.before > 0) {
+            return self.late.push((room.to_string(), p));
+        }
+        let Picture { event, full, side: max_side } = p;
         let Some(a) = self.attachment(room, &event) else {
             self.ctx.send(Event::Media { account: self.ctx.id.clone(), event, full, picture: None, animation: None, more: false, error: "not in the open channel".into() });
             return;

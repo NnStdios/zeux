@@ -107,7 +107,7 @@ pub(crate) fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Res
 }
 
 #[cfg(windows)]
-fn seal(data: &[u8]) -> std::io::Result<Vec<u8>> {
+pub(crate) fn seal(data: &[u8]) -> std::io::Result<Vec<u8>> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData};
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
@@ -122,7 +122,7 @@ fn seal(data: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn unseal(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unseal(data: &[u8]) -> Option<Vec<u8>> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData};
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
@@ -137,12 +137,12 @@ fn unseal(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(windows))]
-fn seal(data: &[u8]) -> std::io::Result<Vec<u8>> {
+pub(crate) fn seal(data: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(data.to_vec())
 }
 
 #[cfg(not(windows))]
-fn unseal(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unseal(data: &[u8]) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 

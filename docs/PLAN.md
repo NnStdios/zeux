@@ -416,6 +416,10 @@ it doesn't look like a browser; notifications always come; Linux too.
   memory, and Windows doesn't put it behind other programs. A message for the chat you look at
   is typed at once, as the cursor is in its box already. On the made-up Discord a chat opens in 30 ms, and a
   message is at Discord 10 ms after Enter (what the real one's network takes comes on top).
+- **The last messages of a chat are kept** (`zeux_discord::kept`): 50 each of the 60 chats with the
+  newest ones, in the account's folder (`chats.dat`, sealed for this user on Windows). A chat you
+  opened before is on screen at once, also after a restart; the page's own answer takes its place.
+  Zeux asks for nothing ahead of time, so chats you never opened still have to load.
 - **A page nobody sees keeps its time**: Chromium lets a hidden page's timers run once a minute after
   five minutes, which made Discord's heartbeat 20 s late (61 s instead of 41). That is off here
   (`IntensiveWakeUpThrottling`), so the page is as punctual as one you look at.

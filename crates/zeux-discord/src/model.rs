@@ -5,6 +5,7 @@
 //! Nothing here touches the network. READY's fields come in two shapes depending on the
 //! capabilities (docs.discord.food, Gateway Capabilities); both are read.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use zeux_core::{ChannelInfo, ChannelKind, DmInfo, FriendInfo, MediaInfo, MediaKind, MemberInfo, MessageInfo, MsgKind, OrderItem, ReactionInfo, ServerInfo, VoiceUserInfo};
@@ -473,7 +474,7 @@ fn notify_of(v: &Value) -> Notify {
 }
 
 /// An attachment of a message, to fetch its picture when the timeline asks.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Attach {
     pub url: String,
     pub proxy_url: String,
@@ -481,7 +482,7 @@ pub struct Attach {
     pub height: u32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Msg {
     pub info: MessageInfo,
     pub attach: Option<Attach>,
@@ -492,11 +493,22 @@ pub struct Msg {
     pub raw: String,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Timeline {
     pub msgs: Vec<Msg>,
     /// Nothing older to load.
     pub at_start: bool,
+    /// Up to this message it's from an earlier connection (0: none): what happened to those
+    /// meanwhile Zeux wasn't told, so Discord's next page takes their place.
+    #[serde(skip)]
+    pub before: u64,
+}
+
+impl Timeline {
+    /// The ID of the last message that Discord has.
+    pub fn newest(&self) -> u64 {
+        self.msgs.iter().rev().find(|m| !m.info.pending && !m.info.failed).map_or(0, |m| sf_str(&m.info.id))
+    }
 }
 
 /// A member list row (GUILD_MEMBER_LIST_UPDATE): a group header or a member.
@@ -1090,12 +1102,12 @@ impl State {
         } else {
             // (what's still on its way, or couldn't be sent, is only here; what's newer than the
             // page came while it was being fetched)
-            let newest = page.last().map_or(0, |m| sf_str(&m.info.id));
+            let newest = page.last().map_or(0, |m| sf_str(&m.info.id)).max(tl.before);
             for m in tl.msgs.drain(..).filter(|m| if m.info.pending || m.info.failed { !arrived.contains(&m.info.id) } else { sf_str(&m.info.id) > newest }) {
                 let at = page.partition_point(|x| sf_str(&x.info.id) <= sf_str(&m.info.id));
                 page.insert(at, m);
             }
-            *tl = Timeline { msgs: page, at_start };
+            *tl = Timeline { msgs: page, at_start, before: 0 };
         }
         if let Some(newest) = tl.msgs.last().map(|m| m.info.id.parse::<u64>().unwrap_or(0)) {
             if let Some(c) = self.guilds.iter_mut().find_map(|g| g.channels.iter_mut().find(|c| c.id == channel)) {
@@ -1152,7 +1164,7 @@ impl State {
                 m
             })
             .collect();
-        self.timelines.insert(forum.to_string(), Timeline { msgs, at_start: true });
+        self.timelines.insert(forum.to_string(), Timeline { msgs, at_start: true, before: 0 });
         true
     }
 
@@ -1188,6 +1200,17 @@ impl State {
             }
         }
         self.firsts = old.firsts;
+    }
+
+    /// The messages of chats from an earlier connection, or from the last time Zeux ran, for those that
+    /// are still there: they're on screen at once, until Discord's come.
+    pub fn keep_chats(&mut self, chats: HashMap<String, Timeline>) {
+        for (id, mut tl) in chats {
+            if !self.timelines.contains_key(&id) && (self.chan(&id).is_some() || self.dm(&id).is_some()) {
+                tl.before = tl.newest();
+                self.timelines.insert(id, tl);
+            }
+        }
     }
 
     /// A post's first message, which has the post's own id.
@@ -2680,6 +2703,17 @@ mod tests {
         st.add_page("110", &[m.clone()], false, 1);
         let ids: Vec<&str> = st.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
         assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000012", "1300000000000000020"]);
+        // from another connection: only what never went, and what came since, stays beside Discord's page
+        let mut later = State::from_ready(&ready());
+        later.keep_chats(std::mem::take(&mut st.timelines));
+        later.keep_chats([("999".to_string(), Timeline::default())].into());
+        assert!(later.timelines.len() == 1 && later.timelines["110"].before == 1300000000000000012);
+        let new = json!({"id": "1300000000000000030", "channel_id": "110", "guild_id": "100", "type": 0, "content": "new", "author": {"id": "202", "username": "two"}});
+        later.apply("MESSAGE_CREATE", &new);
+        later.add_page("110", &[m.clone()], false, 1);
+        let ids: Vec<&str> = later.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
+        assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000020", "1300000000000000030"]);
+        let mut st = later;
         // custom emoji seen on reactions can be named for the API
         st.apply("MESSAGE_REACTION_ADD", &json!({"channel_id": "110", "message_id": "1300000000000000005", "user_id": "202", "emoji": {"id": "77", "name": "blob"}}));
         assert_eq!(st.emoji_ids[":blob:"], "blob:77");

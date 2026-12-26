@@ -13,6 +13,7 @@
 //! - [`safety`]: the local safety log in the account folder.
 //! - [`gateway`]: the gateway connection (zlib stream, Identify/Resume, heartbeats).
 //! - [`model`]: READY and the events after it → servers, channels, DMs, messages.
+//! - [`kept`]: the last messages of chats, for the next time they're opened.
 //! - [`cdn`]: avatars, server icons and attachments from Discord's CDN.
 //! - [`account`]: a signed-in account at work: the gateway and the user's commands.
 //! - [`write`]: what may be written, checked before it's sent.
@@ -31,6 +32,7 @@ pub mod build_number;
 pub mod cdn;
 pub mod gateway;
 pub mod http;
+pub mod kept;
 pub mod model;
 pub mod notify;
 pub mod profile;

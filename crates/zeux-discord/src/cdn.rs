@@ -18,6 +18,12 @@ pub fn allowed(url: &str) -> bool {
     ext || matches!(host, "cdn.discordapp.com" | "media.discordapp.net")
 }
 
+/// Whether an attachment's address (they are signed, for a day or so) isn't good any more.
+pub fn expired(url: &str, now_ms: u64) -> bool {
+    let until = url.split(['?', '&']).find_map(|p| p.strip_prefix("ex=")).and_then(|h| u64::from_str_radix(h, 16).ok());
+    until.is_some_and(|t| t * 1000 < now_ms)
+}
+
 /// A thumbnail address for an attachment's picture (the media proxy scales it, as the client
 /// asks for the size it shows).
 pub fn thumbnail(proxy_url: &str, width: u32, height: u32, max_side: u32) -> String {
@@ -77,6 +83,14 @@ mod tests {
         assert!(!allowed("https://images-ext-.discordapp.net/x"));
         assert!(!allowed("https://images-ext-1x.discordapp.net/x"));
         assert!(!allowed("https://images-ext-1.discordapp.net.evil.example/x"));
+    }
+
+    #[test]
+    fn addresses_that_ran_out() {
+        let at = |url: &str| expired(url, 0x6950_0000 * 1000);
+        assert!(at("https://cdn.discordapp.com/attachments/1/2/x.png?ex=694fffff&is=1&hm=2&"));
+        assert!(!at("https://cdn.discordapp.com/attachments/1/2/x.png?ex=69500001&is=1&hm=2&"));
+        assert!(!at("https://cdn.discordapp.com/avatars/1/a.webp?size=80"));
     }
 
     #[test]

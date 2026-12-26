@@ -410,7 +410,7 @@ impl Zeux {
     #[track_caller]
     fn wait<T>(&mut self, mut f: impl FnMut(Event) -> Option<T>) -> T {
         let mut seen = Vec::new();
-        for _ in 0..1600 {
+        for _ in 0..8000 {
             self.1.extend(self.0.drain());
             while let Some(e) = self.1.pop_front() {
                 let mut said = format!("{e:?}");
@@ -422,7 +422,7 @@ impl Zeux {
                     return t;
                 }
             }
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(5));
         }
         panic!("it didn't come; there was {seen:#?}");
     }
@@ -552,7 +552,11 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     };
     let notice = |z: &mut Zeux, has: &str| z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains(has)).then_some(()));
     send(z, AccountCommand::Open { room: GENERAL.into(), read: true });
-    let (before, _) = last(z, &|_| true);
+    // (first as it was with the page before, all sixty; then as this page has it)
+    let before = z.wait(|e| match e {
+        Event::Timeline { room, messages, .. } if room == GENERAL && messages.first().is_some_and(|m| m.text != "message 1") => Some(messages.len()),
+        _ => None,
+    });
 
     // not before the user turned it on
     send(z, text("too early", None));
@@ -583,6 +587,29 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     send(z, text("two", None));
     assert_eq!([wrote(seen, &format!("POST {to}"))["content"].clone(), wrote(seen, &format!("POST {to}"))["content"].clone()], ["one", "two"]);
     assert_eq!(last(z, &|m| !m.pending && m.id == sent(4)).0, before + 4);
+
+    // no waiting about: it's with Discord as soon as it's sent, also right after we were seen typing
+    let mut slowest = Duration::ZERO;
+    for n in 5..=9u32 {
+        if n % 2 == 0 {
+            send(z, AccountCommand::Typing { room: GENERAL.into(), typing: true });
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        let since = Instant::now();
+        send(z, text(&format!("quick {n}, see https://example.org/"), None));
+        wrote(seen, &format!("POST {to}"));
+        let there = since.elapsed();
+        assert_eq!(last(z, &|m| !m.pending && m.id == sent(n)).0, before + n as usize);
+        println!("a message is with Discord after {there:?}, and shown so after {:?}", since.elapsed());
+        slowest = slowest.max(there);
+    }
+    assert!(slowest < Duration::from_millis(500), "{slowest:?}");
+    for n in 5..=9 {
+        send(z, AccountCommand::Redact { room: GENERAL.into(), event: sent(n) });
+        wrote(seen, &format!("DELETE {to}/{}", sent(n)));
+        p.event("MESSAGE_DELETE", json!({"id": sent(n), "channel_id": GENERAL, "guild_id": "100"}));
+    }
+    last(z, &|m| m.id == sent(4));
 
     // changed, reacted to, the reaction taken back, pinned, deleted
     let mine = sent(4);
@@ -622,7 +649,7 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     send(z, AccountCommand::SendFile { room: GENERAL.into(), path: file.to_string_lossy().into(), reply_to: None });
     let name = file.file_name().unwrap().to_str().unwrap();
     assert_eq!(wrote(seen, &format!("POST {to}"))["attachments"][0]["filename"], name);
-    last(z, &|m| !m.pending && m.id == sent(5) && m.file_name == name);
+    last(z, &|m| !m.pending && m.id == sent(10) && m.file_name == name);
     let _ = std::fs::remove_file(&file);
     // one that Discord doesn't take isn't left in the page's box
     let file = std::env::temp_dir().join(format!("zeux too big {}.txt", std::process::id()));
@@ -634,7 +661,7 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     send(z, text("without it", None));
     let body = wrote(seen, &format!("POST {to}"));
     assert!(body["content"] == "without it" && body["attachments"].is_null(), "{body}");
-    last(z, &|m| !m.pending && m.id == sent(6));
+    last(z, &|m| !m.pending && m.id == sent(11));
     let _ = std::fs::remove_file(&file);
 
     // the pinned messages, asked for once
@@ -656,7 +683,7 @@ fn writes(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<As
     asked(seen, &format!("POST {to}"));
     let failed = last(z, &|m| m.failed).1;
     send(z, AccountCommand::Redact { room: GENERAL.into(), event: failed.id });
-    last(z, &|m| m.id == sent(6));
+    last(z, &|m| m.id == sent(11));
 
     // another chat's news are marked read, by going there; this one stays on screen
     p.message(DM, "1250000000000000009", "look");
@@ -816,7 +843,9 @@ fn an_account_from_its_sign_in_to_its_end() {
 
     // a chat is opened: the page goes there, and marks it read as it's in front of the user
     send(&z, AccountCommand::Open { room: GENERAL.into(), read: true });
+    let since = Instant::now();
     z.wait(|e| chat(e, GENERAL).and_then(is(50, "message 11", "message 60", false)));
+    println!("a chat is there after {:?}", since.elapsed());
     asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(60)));
     // scrolled up in Zeux
     send(&z, AccountCommand::LoadOlder { room: GENERAL.into() });
@@ -885,10 +914,15 @@ fn an_account_from_its_sign_in_to_its_end() {
     assert_eq!(z.wait(connected), account);
     let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.clone(), cmd });
 
-    // the browser is gone for a while: what the user does meanwhile, the next page is told
+    // a chat of last time is there before Discord answers, then as Discord has it now
+    let since = Instant::now();
     send(&z, AccountCommand::Open { room: GENERAL.into(), read: true });
+    let kept = z.wait(|e| chat(e, GENERAL));
+    println!("a chat of last time is there after {:?}", since.elapsed());
+    assert_ne!(kept.2, "message 60");
     z.wait(|e| chat(e, GENERAL).and_then(is(50, "message 11", "message 60", false)));
     asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(60)));
+    // the browser is gone for a while: what the user does meanwhile, the next page is told
     z.0.send(Command::Platform { protocol: "web".into(), change: PlatformChange::Restart });
     z.offline("Opening it again");
     drop(p);
