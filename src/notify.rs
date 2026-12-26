@@ -810,10 +810,22 @@ pub fn seen(ui: &crate::AppWindow, account: &str, room: &str) {
     }
 }
 
+/// Zeux's own picture as a file, for the desktop's notifications.
+fn logo() -> Option<std::path::PathBuf> {
+    let dir = crate::prefs::config_dir()?.join("cache").join("notify");
+    let path = dir.join("zeux.png");
+    if !path.exists() {
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::write(&path, include_bytes!("../ui/icons/zeux.png")).ok()?;
+    }
+    Some(path)
+}
+
 /// Shows them (off the UI thread: the desktop's notification service can take a moment).
 /// A click on one opens its chat and brings the window up; one whose message is known has
 /// `reactions` as actions too (dunst lists them in its context menu), each putting that
 /// reaction on it. Each waits for that on a thread of its own, until it's used or goes away.
+#[cfg(not(windows))]
 pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
     if notes.is_empty() {
         return;
@@ -821,20 +833,23 @@ pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
     // (actions are Linux's and the BSDs' only)
     let _ = &reactions;
     std::thread::spawn(move || {
+        let logo = logo().and_then(|p| Some(p.to_str()?.to_string())).unwrap_or_else(|| "zeux".into());
         for n in notes {
             let mut x = notify_rust::Notification::new();
             x.appname("Zeux").summary(&n.title).body(&n.body);
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(not(target_os = "macos"))]
             // the sound is the app's own (Settings → Notifications → Sound), not the desktop's
-            x.icon("zeux").hint(notify_rust::Hint::Category("im.received".into())).hint(notify_rust::Hint::SuppressSound(true));
-            #[cfg(all(unix, not(target_os = "macos")))]
+            x.icon(&logo).hint(notify_rust::Hint::Category("im.received".into())).hint(notify_rust::Hint::SuppressSound(true));
+            #[cfg(target_os = "macos")]
+            let _ = &logo;
+            #[cfg(not(target_os = "macos"))]
             if let Some(p) = n.picture.as_ref().and_then(|p| p.to_str()) {
                 // a file:// URI, as the notification spec asks
                 x.image_path(&format!("file://{p}"));
             }
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(not(target_os = "macos"))]
             x.action("default", "Open");
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(not(target_os = "macos"))]
             if !n.event.is_empty() {
                 for k in &reactions {
                     x.action(&format!("react:{k}"), k);
@@ -847,7 +862,7 @@ pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
                     return;
                 }
             };
-            #[cfg(all(unix, not(target_os = "macos")))]
+            #[cfg(not(target_os = "macos"))]
             {
                 let (account, room, event) = (n.account, n.room, n.event);
                 std::thread::spawn(move || {
@@ -862,15 +877,78 @@ pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
                     });
                 });
             }
-            #[cfg(not(all(unix, not(target_os = "macos"))))]
+            #[cfg(target_os = "macos")]
             let _ = shown;
         }
     });
 }
 
+/// Shows them (off the UI thread: Windows can take a moment). A click on one opens its chat and
+/// brings the window up.
+#[cfg(windows)]
+pub fn show(notes: Vec<Note>, _reactions: Vec<String>) {
+    use tauri_winrt_notification::{IconCrop, Toast};
+    if notes.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        static KNOWN: std::sync::Once = std::sync::Once::new();
+        KNOWN.call_once(introduce);
+        for n in notes {
+            let (account, room) = (n.account, n.room);
+            // (the sound is the app's own: Settings → Notifications → Sound)
+            let mut t = Toast::new(WINDOWS_ID).title(&plain(&n.title)).text1(&plain(&n.body)).sound(None).on_activated(move |_| {
+                let (account, room) = (account.clone(), room.clone());
+                let _ = slint::invoke_from_event_loop(move || crate::open_room(&account, &room));
+                Ok(())
+            });
+            if let Some(p) = &n.picture {
+                t = t.icon(p, IconCrop::Circular, &plain(&n.name));
+            }
+            if let Err(e) = t.show() {
+                eprintln!("zeux: couldn't show a notification: {e}");
+                return;
+            }
+        }
+    });
+}
+
+/// Who Zeux is to Windows' notifications.
+#[cfg(windows)]
+const WINDOWS_ID: &str = "Zeux";
+
+/// Windows shows a notification only from a program it knows, by the name and with the picture
+/// that are written down here (there's no installer that would have done it).
+#[cfg(windows)]
+fn introduce() {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(&format!("Software\\Classes\\AppUserModelId\\{WINDOWS_ID}"));
+    let logo = logo().map(|p| p.display().to_string()).unwrap_or_default();
+    for (name, value) in [("DisplayName", "Zeux"), ("IconUri", logo.as_str())] {
+        let (name, value) = (wide(name), wide(value));
+        // SAFETY: the strings end with a zero, and the length is the value's in bytes
+        let r = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, value.as_ptr().cast(), (value.len() * 2) as u32) };
+        if r != 0 {
+            eprintln!("zeux: Windows didn't take who its notifications are from (error {r})");
+        }
+    }
+}
+
+/// A text without what XML can't have (control characters: Windows would show nothing at all).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn plain(t: &str) -> String {
+    t.chars().filter(|c| !c.is_control() || *c == '\n').collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_windows_takes() {
+        assert_eq!(plain("hi\u{1f} there\nyou\0 & <b>"), "hi there\nyou & <b>");
+    }
     use zeux_core::{ChannelInfo, ChannelKind};
 
     fn dm(room: &str, unread: u32, muted: bool) -> DmInfo {

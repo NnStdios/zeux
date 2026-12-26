@@ -1178,7 +1178,7 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
     if focused {
         return;
     }
-    let mut pops: Vec<crate::notify::Note> = notes.into_iter().filter(|n| n.popup && n.late.is_none()).collect();
+    let pops: Vec<crate::notify::Note> = notes.into_iter().filter(|n| n.popup && n.late.is_none()).collect();
     crate::overlay::notes(ui, &pops);
     // the pop-up and the sound each have their own setting
     if !pops.is_empty() && s.get_notify_sound() {
@@ -1190,14 +1190,32 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
         ui.window().with_winit_window(|w| w.request_user_attention(Some(UserAttentionType::Informational)));
     }
     if s.get_notify_popups() {
-        for n in pops.iter_mut() {
-            n.picture = note_picture(&n.account, &n.avatar);
-        }
         // your first few recent reactions, as its actions (the desktop's menu of them)
         let n = s.get_quick_reactions().clamp(0, 4) as usize;
         let keys: Vec<String> = s.get_recent_reactions().iter().take(n).map(|k| k.to_string()).collect();
-        crate::notify::show(pops, keys);
+        with_pictures(pops, keys, PICTURE_WAITS);
     }
+}
+
+/// How often it's looked whether a notification's picture came, and how long between.
+const PICTURE_WAITS: u32 = 8;
+const PICTURE_WAIT: Duration = Duration::from_millis(150);
+
+/// The desktop's pop-ups, each with its picture: one that isn't here yet is asked for, and
+/// waited for a moment.
+fn with_pictures(mut pops: Vec<crate::notify::Note>, keys: Vec<String>, waits: u32) {
+    let mut missing = false;
+    for n in pops.iter_mut().filter(|n| n.picture.is_none() && !n.avatar.is_empty()) {
+        n.picture = note_picture(&n.account, &n.avatar);
+        if n.picture.is_none() {
+            avatar_of(&avatar_key(&n.account, &n.avatar));
+            missing = true;
+        }
+    }
+    if missing && waits > 0 {
+        return Timer::single_shot(PICTURE_WAIT, move || with_pictures(pops, keys, waits - 1));
+    }
+    crate::notify::show(pops, keys);
 }
 
 /// Do not disturb is on, or it's the quiet hours: no notifications.

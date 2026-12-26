@@ -43,8 +43,6 @@ miniz_oxide = "0.9"
 # the clipboard itself, not through XWayland, which a Wayland window often never sees updated.
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 png = "0.18"
-# desktop notifications (4.11: on the zbus 5 the file dialogs already use)
-notify-rust = "=4.11.7"
 # the bundled font without its emoji glyphs (src/fonts.rs)
 write-fonts = { version = "0.50", features = ["read"] }
 # Vim search patterns (src/vimre.rs); already in the tree.
@@ -78,7 +76,13 @@ fontique = { version = "0.12", default-features = false, features = ["fontconfig
 # The watcher that opens Zeux again after a crash (src/watch.rs); already in the tree.
 libc = "0.2"
 
+# desktop notifications (4.11: on the zbus 5 the file dialogs already use)
+[target.'cfg(not(windows))'.dependencies]
+notify-rust = "=4.11.7"
+
 [target.'cfg(windows)'.dependencies]
+# the same (what notify-rust uses on Windows, without what it leaves out: a round picture, a click)
+tauri-winrt-notification = "0.7"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
