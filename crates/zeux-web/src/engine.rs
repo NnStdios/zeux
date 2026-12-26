@@ -423,6 +423,10 @@ fn devtools(page: u32, method: &str, params: Value, back: Option<Answered>) {
     });
 }
 
+/// What a profile doesn't do: remember what's typed into forms, passwords too, or ask Google about
+/// either.
+const KEEPS_NOTHING: [&str; 5] = ["credentials_enable_service", "credentials_enable_autosignin", "profile.password_manager_leak_detection", "autofill.profile_enabled", "autofill.credit_card_enabled"];
+
 fn create(link: Arc<Link>, profile: &Path) {
     let settings = RequestContextSettings { cache_path: path(profile), ..Default::default() };
     // (the page waits for its profile: a window can't have one that isn't there yet)
@@ -439,6 +443,16 @@ wrap_request_context_handler! {
 
     impl RequestContextHandler {
         fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
+            let mut context = context;
+            if let Some(context) = context.as_deref_mut() {
+                for name in KEEPS_NOTHING {
+                    let (name, Some(mut off)) = (CefString::from(name), value_create()) else { continue };
+                    off.set_bool(0);
+                    if context.set_preference(Some(&name), Some(&mut off), None) == 0 {
+                        eprintln!("the browser didn't take the setting {name}");
+                    }
+                }
+            }
             if !create_in(&self.link, context) {
                 self.link.see(Seen::Failed { url: self.link.url.clone(), error: "the browser couldn't open a page".into() });
                 self.link.see(Seen::Closed);
@@ -807,10 +821,11 @@ pub const SWITCHES: [(&str, &str); 6] = [
     ("renderer-process-limit", "1"),
     // (the waking up: after five minutes out of sight a page's timers would run once a minute, and
     // its connection's signs of life come late. From the time on: what Chromium asks Google for by
-    // itself, every start)
+    // itself, every start, and about every form it sees)
     (
         "disable-features",
         "Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,IntensiveWakeUpThrottling,NetworkTimeServiceQuerying,\
+         AutofillServerCommunication,\
          TranslateRankerQuery,TranslateRankerEnforcement,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,\
          AimServerRequestOnIdentityChangeEnabled,PreconnectToSearch,PreconnectFromKeyedService",
     ),
