@@ -1650,8 +1650,15 @@ pub trait Connector: Send + Sync + 'static {
 /// to say goodbye.
 pub const CLOSING: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// What the hub's thread is told.
+enum Told {
+    Command(Command),
+    /// A platform that wasn't there when it started.
+    New(Box<dyn Connector>),
+}
+
 pub struct Hub {
-    tx: mpsc::UnboundedSender<Command>,
+    tx: mpsc::UnboundedSender<Told>,
     events: Events,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -1682,7 +1689,13 @@ impl Hub {
     }
 
     pub fn send(&self, cmd: Command) {
-        let _ = self.tx.send(cmd);
+        let _ = self.tx.send(Told::Command(cmd));
+    }
+
+    /// One more platform, as if it had been there from the start: its saved accounts start,
+    /// unless it's off. Nothing happens if there is one with its protocol.
+    pub fn add(&self, c: Box<dyn Connector>) {
+        let _ = self.tx.send(Told::New(c));
     }
 
     pub fn drain(&self) -> Vec<Event> {
@@ -1778,13 +1791,25 @@ impl Accounts {
     }
 }
 
-async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>, off: Vec<String>, events: Events, mut rx: mpsc::UnboundedReceiver<Command>) {
+async fn dispatch(data_dir: Option<PathBuf>, mut connectors: Vec<Box<dyn Connector>>, off: Vec<String>, events: Events, mut rx: mpsc::UnboundedReceiver<Told>) {
     let mut off: std::collections::HashSet<String> = off.into_iter().collect();
     let mut accounts = Accounts { events: events.clone(), data_dir: data_dir.clone(), running: Default::default(), ending: Default::default() };
     for c in connectors.iter().filter(|c| !off.contains(c.protocol())) {
         accounts.restore(c.as_ref());
     }
-    while let Some(cmd) = rx.recv().await {
+    while let Some(told) = rx.recv().await {
+        let cmd = match told {
+            Told::Command(cmd) => cmd,
+            Told::New(c) => {
+                if !connectors.iter().any(|o| o.protocol() == c.protocol()) {
+                    if !off.contains(c.protocol()) {
+                        accounts.restore(c.as_ref());
+                    }
+                    connectors.push(c);
+                }
+                continue;
+            }
+        };
         match cmd {
             Command::Login(req) => {
                 let protocol = req.protocol();
@@ -2015,6 +2040,41 @@ mod tests {
         set(PlatformChange::Off);
         set(PlatformChange::On);
         assert_eq!(until(4)[1..], ["start", "end", "start"]);
+        // one there is already isn't added again
+        hub.add(Box::new(Slow));
+        set(PlatformChange::Restart);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(until(4).len(), 4);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_platform_comes_later() {
+        let data = std::env::temp_dir().join(format!("zeux-later-test-{}", std::process::id()));
+        std::fs::create_dir_all(accounts_dir(&data).join("slow/a1")).unwrap();
+        let heard = |hub: &Hub| {
+            for _ in 0..100 {
+                if let Some(e) = hub.drain().into_iter().next() {
+                    return format!("{e:?}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            String::new()
+        };
+        let login = || Command::Login(LoginRequest::Plugin { protocol: "slow", method: String::new(), fields: Default::default() });
+        let hub = Hub::start(Some(data.clone()), vec![], vec![], || {});
+        hub.send(login());
+        assert!(heard(&hub).contains("not supported yet"));
+        // its account from before starts by itself
+        hub.add(Box::new(Slow));
+        assert!(heard(&hub).contains("start"));
+        drop(hub);
+        // off: it stays so
+        let hub = Hub::start(Some(data.clone()), vec![], vec!["slow".into()], || {});
+        hub.add(Box::new(Slow));
+        hub.send(login());
+        assert!(heard(&hub).contains("turned off"));
         drop(hub);
         let _ = std::fs::remove_dir_all(&data);
     }

@@ -186,6 +186,7 @@ export component AddAccountModal inherits Glass {
     init => {
         AppState.login-error = "";
         AppState.login-protocol(root.p);
+        AppState.look-for-plugins();
     }
     changed p => { AppState.login-protocol(root.p); }
     ml := VerticalLayout {

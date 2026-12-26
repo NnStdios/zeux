@@ -47,5 +47,5 @@ if ($Install) {
     }
     New-Item -ItemType Directory -Force $there | Out-Null
     Copy-Item (Join-Path $dist '*') $there -Recurse -Force
-    "Installed in $there. Zeux finds it when it starts."
+    "Installed in $there. Zeux shows it in Settings -> Plugins (a newer version than the one it had: once Zeux starts again)."
 }

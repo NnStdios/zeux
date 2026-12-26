@@ -191,6 +191,12 @@ pub fn power(app: &mut App, ui: &AppWindow, protocol: &str, on: bool) {
     show(ui);
 }
 
+/// Where a new plugin would be seen, Settings → Plugins or Add account, was opened or come back
+/// to: looks for one, a moment later (this may come from the middle of drawing that page).
+pub fn look() {
+    slint::Timer::single_shot(std::time::Duration::ZERO, || crate::with_app(backend::find_new_plugins));
+}
+
 pub fn restart(protocol: &str) {
     backend::platform_change(protocol, PlatformChange::Restart);
 }

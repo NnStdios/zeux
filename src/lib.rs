@@ -1917,6 +1917,8 @@ pub fn run(launch: Launch) {
                     set_focused(&ui, *f);
                     if !*f {
                         voicemsg::held_away(&ui);
+                    } else if st(&ui).get_show_add_account() || (st(&ui).get_show_settings() && st(&ui).get_settings_page() == 5) {
+                        plugins::look();
                     }
                 }
                 // the open chat is read as messages come only while Zeux is in front
@@ -3340,6 +3342,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_platform_restart(|p| plugins::restart(&p));
     s.on_platform_log(|p| plugins::log(&ui(), &p));
     s.on_open_plugins_folder(|| plugins::open_folder(false));
+    s.on_look_for_plugins(plugins::look);
     s.on_open_logs_folder(|| plugins::open_folder(true));
     s.on_toggle_plugin(|i| {
         with_app(|app, _| {

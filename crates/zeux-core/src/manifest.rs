@@ -198,6 +198,11 @@ impl Manifest {
         }
     }
 
+    /// Its program is in its folder (while a plugin is being copied there, not yet).
+    pub fn is_whole(&self) -> bool {
+        self.program_path().is_file()
+    }
+
     /// How to start it (`data_dir`: Zeux's folder, for its log).
     pub fn plugin(&self, data_dir: &Path) -> Plugin {
         Plugin {
@@ -258,7 +263,7 @@ pub fn bundled(all: &[Bundled], beside: &Path, found: &[Manifest]) -> Vec<Manife
         .filter_map(|b| {
             let mut m = Manifest::parse(b.manifest, beside).map_err(|e| eprintln!("zeux: a plugin of Zeux's own: {e}")).ok()?;
             m.icon_svg = b.icon;
-            (m.program_path().is_file() && !found.iter().any(|f| f.protocol == m.protocol)).then_some(m)
+            (m.is_whole() && !found.iter().any(|f| f.protocol == m.protocol)).then_some(m)
         })
         .collect()
 }
@@ -361,8 +366,10 @@ fields = [
         }
         // the program in its folder is the one that starts
         let exe = plugins_dir(&data).join("a").join(format!("zeux-irc{}", std::env::consts::EXE_SUFFIX));
+        assert!(!find(&data).0[0].is_whole());
         std::fs::write(&exe, "").unwrap();
         let (found, bad) = find(&data);
+        assert!(found[0].is_whole());
         // one that comes with Zeux: there when its program is, unless there's one like it
         let ours = [Bundled { manifest: IRC, icon: "<svg/>" }];
         let beside = plugins_dir(&data).join("a");

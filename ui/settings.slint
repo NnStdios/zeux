@@ -4128,6 +4128,7 @@ component PlatformRow inherits Rectangle {
 
 component PluginsPage inherits VerticalLayout {
     spacing: 16px;
+    init => { AppState.look-for-plugins(); }
     PageTitle {
         title: "Plugins";
         subtitle: "The platforms Zeux can talk to. One that is off isn't started; its accounts stay signed in and come back when you turn it on.";
@@ -4152,7 +4153,7 @@ component PluginsPage inherits VerticalLayout {
             clicked => { AppState.open-plugins-folder(); }
         }
         Text {
-            text: "For plugins that don't come with Zeux, each in a folder of its own. New ones show up when Zeux starts again.";
+            text: "For plugins that don't come with Zeux, each in a folder of its own. A new one shows up here at once; a new version of one, when Zeux starts again.";
             color: Theme.text-faint;
             font-size: Theme.fs-xs;
             vertical-alignment: center;

@@ -2055,6 +2055,8 @@ export global AppState {
     callback platform-restart(string);
     callback platform-log(string);
     callback open-plugins-folder();
+    // a page that lists the platforms is open: plugins put in the folder meanwhile
+    callback look-for-plugins();
     callback open-logs-folder();
     callback add-account(string, string);
     callback emoji-picked(string);

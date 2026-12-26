@@ -9,7 +9,8 @@
 use crate::mock::{self, ProfileData, ServerData, Target, WorkspaceData};
 use crate::*;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 use zeux_core::manifest::Manifest;
 use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind, RoomChange};
 
@@ -2047,9 +2048,13 @@ fn connectors() -> Vec<Box<dyn core::Connector>> {
     let data = crate::prefs::config_dir();
     let mut all = crate::platforms::connectors(data.as_deref());
     if let Some(data) = data {
-        all.extend(plugins().iter().map(|m| Box::new(core::process::ProcessConnector::new(m.plugin(&data))) as Box<dyn core::Connector>));
+        all.extend(plugins().iter().map(|m| connector(m, &data)));
     }
     all
+}
+
+fn connector(m: &Manifest, data: &Path) -> Box<dyn core::Connector> {
+    Box::new(core::process::ProcessConnector::new(m.plugin(data)))
 }
 
 /// The plugins that come with Zeux (`default-members` in Cargo.toml: built with it).
@@ -2059,20 +2064,25 @@ const BUNDLED: [core::manifest::Bundled; 3] = [
     core::manifest::Bundled { manifest: include_str!("../crates/zeux-fluxer/plugin.toml"), icon: include_str!("../crates/zeux-fluxer/icon.svg") },
 ];
 
-/// The protocol plugins in Zeux's folder (`plugins/`) and those that come with it, as they were
-/// when it started, and those that can't be used, with why.
-fn found() -> &'static (Vec<Manifest>, Vec<(PathBuf, String)>) {
-    static FOUND: std::sync::OnceLock<(Vec<Manifest>, Vec<(PathBuf, String)>)> = std::sync::OnceLock::new();
-    FOUND.get_or_init(|| {
-        let mut all = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
-        if let Some(beside) = std::env::current_exe().ok().as_deref().and_then(|p| p.parent()) {
-            all.0.extend(core::manifest::bundled(&BUNDLED, beside, &all.0));
-        }
-        for (dir, why) in &all.1 {
-            eprintln!("zeux: the plugin in {} can't be used: {why}", dir.display());
-        }
-        all
-    })
+type Found = (Vec<Manifest>, Vec<(PathBuf, String)>);
+
+/// What [`found`] says. (Kept for good, each one there was: a new one is rare, and small.)
+static FOUND: RwLock<Option<&'static Found>> = RwLock::new(None);
+
+/// The protocol plugins in Zeux's folder (`plugins/`) and those that come with it, and those
+/// that can't be used, with why.
+fn found() -> &'static Found {
+    if let Some(f) = *FOUND.read().unwrap() {
+        return f;
+    }
+    let mut all = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
+    if let Some(beside) = std::env::current_exe().ok().as_deref().and_then(|p| p.parent()) {
+        all.0.extend(core::manifest::bundled(&BUNDLED, beside, &all.0));
+    }
+    for (dir, why) in &all.1 {
+        eprintln!("zeux: the plugin in {} can't be used: {why}", dir.display());
+    }
+    *FOUND.write().unwrap().insert(Box::leak(Box::new(all)))
 }
 
 fn plugins() -> &'static [Manifest] {
@@ -2081,6 +2091,30 @@ fn plugins() -> &'static [Manifest] {
 
 pub fn unusable() -> &'static [(PathBuf, String)] {
     &found().1
+}
+
+/// The plugins put in Zeux's folder since it started work from now on. One it had goes on as it
+/// was: what changed in it, or that it's gone, counts from the next start.
+pub fn find_new_plugins(app: &mut App, ui: &AppWindow) {
+    let Some(data) = crate::prefs::config_dir().filter(|_| !DEMO) else { return };
+    let (had, had_bad) = found();
+    let (now, bad) = core::manifest::find(&data);
+    let new: Vec<Manifest> = now.into_iter().filter(|m| m.is_whole() && !had.iter().any(|h| h.protocol == m.protocol)).collect();
+    if new.is_empty() && bad == *had_bad {
+        return;
+    }
+    let all: Vec<Manifest> = had.iter().chain(&new).cloned().collect();
+    *FOUND.write().unwrap() = Some(Box::leak(Box::new((all, bad))));
+    let more: Vec<_> = new.iter().map(|m| connector(m, &data)).collect();
+    if !more.is_empty() {
+        let known: Vec<Known> = known().iter().cloned().chain(more.iter().map(|c| known_of(c.as_ref()))).collect();
+        *KNOWN.write().unwrap() = Box::leak(known.into_boxed_slice());
+    }
+    show_platforms(ui);
+    for c in more {
+        with_net(|n| n.hub.add(c));
+    }
+    rebuild(app, ui);
 }
 
 /// Every platform there is: its protocol, version ("": it's Zeux's own), what it can do, and
@@ -2168,10 +2202,26 @@ pub fn caps(protocol: &str) -> core::Capabilities {
     known().iter().find(|(p, ..)| *p == protocol).map(|(_, c, _)| c.clone()).unwrap_or_default()
 }
 
-/// Every connector's protocol, what it can do, and whether it runs as a program of its own.
-fn known() -> &'static [(&'static str, core::Capabilities, bool)] {
-    static KNOWN: std::sync::OnceLock<Vec<(&'static str, core::Capabilities, bool)>> = std::sync::OnceLock::new();
-    KNOWN.get_or_init(|| connectors().iter().map(|c| (c.protocol(), c.capabilities(), c.apart())).collect())
+/// A connector's protocol, what it can do, and whether it runs as a program of its own.
+type Known = (&'static str, core::Capabilities, bool);
+
+fn known_of(c: &dyn core::Connector) -> Known {
+    (c.protocol(), c.capabilities(), c.apart())
+}
+
+/// What [`known`] says (kept for good, as [`FOUND`]).
+static KNOWN: RwLock<&'static [Known]> = RwLock::new(&[]);
+
+/// Every connector there is.
+fn known() -> &'static [Known] {
+    let k = *KNOWN.read().unwrap();
+    if !k.is_empty() {
+        return k;
+    }
+    let all: Vec<Known> = connectors().iter().map(|c| known_of(c.as_ref())).collect();
+    let all: &'static [Known] = Box::leak(all.into_boxed_slice());
+    *KNOWN.write().unwrap() = all;
+    all
 }
 
 /// What the open chat's protocol can do.
