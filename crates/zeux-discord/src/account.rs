@@ -793,16 +793,15 @@ impl Online {
     fn to_channels(&self, cmd: AccountCommand) -> AccountCommand {
         use AccountCommand as C;
         let ch = |r: String| Self::channel_of(&r);
-        // the message a thread started from lives in the thread's channel: what's done to it
-        // goes there
-        let parent = |room: String, event: &str| {
+        // (what's done to the message a thread started from goes to that one's channel)
+        let home = |room: String, event: &str| {
             let c = Self::channel_of(&room);
-            self.st.as_ref().and_then(|s| s.chan(&c)).filter(|(_, t)| t.is_thread() && t.id == event).and_then(|(_, t)| t.parent.clone()).unwrap_or(c)
+            self.st.as_ref().map(|s| s.home_of(&c, event)).unwrap_or(c)
         };
         match cmd {
-            C::React { room, event, key } => C::React { room: parent(room, &event), event, key },
-            C::Edit { room, event, text } => C::Edit { room: parent(room, &event), event, text },
-            C::Redact { room, event } => C::Redact { room: parent(room, &event), event },
+            C::React { room, event, key } => C::React { room: home(room, &event), event, key },
+            C::Edit { room, event, text } => C::Edit { room: home(room, &event), event, text },
+            C::Redact { room, event } => C::Redact { room: home(room, &event), event },
             C::LoadOlder { room } => C::LoadOlder { room: ch(room) },
             C::Media { room, event, full, max_side } => C::Media { room: ch(room), event, full, max_side },
             C::SaveMedia { room, event, path, then } => C::SaveMedia { room: ch(room), event, path, then },
@@ -881,7 +880,7 @@ impl Online {
         let Some(st) = self.st.as_mut() else { return };
         let mut states = Vec::new();
         for room in rooms {
-            let last = st.chan(&room).map(|(_, c)| c.last).or_else(|| st.dm(&room).map(|d| d.last)).unwrap_or(0);
+            let last = st.last_of(&room);
             let r = st.read.entry(room.clone()).or_default();
             if last == 0 || last <= r.last_read && r.mentions == 0 {
                 continue;
@@ -1042,13 +1041,9 @@ impl Online {
     fn delete(&mut self, room: &str, event: &str) {
         // our copy of a message that never went: only here
         let Some(st) = self.st.as_mut() else { return };
-        if let Some(tl) = st.timelines.get_mut(room) {
-            let before = tl.msgs.len();
-            tl.msgs.retain(|m| !(m.info.id == event && m.info.failed));
-            if tl.msgs.len() != before {
-                self.send_timeline(room);
-                return;
-            }
+        if st.msg(room, event).is_some_and(|m| m.info.failed) && st.forget_sending(room, event) {
+            self.send_timeline(room);
+            return;
         }
         let Some(()) = self.may(|st| write::delete(st, room, event)) else { return };
         let (path, referer, tx) = (format!("/channels/{room}/messages/{event}"), self.referer(room), self.done_tx.clone());

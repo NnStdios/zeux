@@ -4,7 +4,7 @@
 //!
 //! An error is for the user to read; an empty one: there's nothing to say, and nothing to do.
 
-use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, Msg, State};
+use crate::model::{self, ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, Msg, PIN_MESSAGES, State};
 use zeux_core::split::{Limit, split};
 
 /// Discord's limit for a message's text without Nitro.
@@ -22,10 +22,14 @@ pub fn span(secs: u64) -> String {
     }
 }
 
-/// A nonce as the client makes one: a snowflake of now.
+/// A nonce as the client makes one: a snowflake of now. (Two in the same millisecond, as the parts
+/// of a long text are, still differ.)
 pub fn nonce() -> String {
-    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
-    (now.saturating_sub(model::EPOCH_MS) << 22).to_string()
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = (chrono::Utc::now().timestamp_millis().max(0) as u64).saturating_sub(model::EPOCH_MS);
+    let last = LAST.try_update(Relaxed, Relaxed, |last| Some(now.max(last + 1))).unwrap_or(0);
+    (now.max(last + 1) << 22).to_string()
 }
 
 /// Writing is on (Settings) and the account is up.
@@ -150,7 +154,7 @@ pub fn delete(st: &State, room: &str, event: &str) -> Result<(), String> {
 }
 
 /// A reaction that is added, or taken back.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Reaction {
     /// The emoji itself, or one of a server's as `name:id`.
     pub emoji: String,
@@ -180,6 +184,18 @@ pub fn react(st: &State, room: &str, event: &str, key: &str) -> Result<Reaction,
         return Err("This message has as many different reactions as Discord allows".into());
     }
     Ok(Reaction { emoji, mine, there: existing.is_some() })
+}
+
+/// Whether a message can be pinned (`pin`), or unpinned.
+pub fn pin(st: &State, room: &str, event: &str, pin: bool) -> Result<(), String> {
+    if there(st, room, event)?.info.pinned == pin {
+        return Err(String::new());
+    }
+    // (in a DM anyone may)
+    if st.chan(room).is_some() && st.perms(room) & (MANAGE_MESSAGES | PIN_MESSAGES) == 0 {
+        return Err("You can't pin messages in this channel".into());
+    }
+    Ok(())
 }
 
 /// Whether others can be told that we type in the channel.
@@ -237,9 +253,16 @@ mod tests {
         // (no new ones here)
         assert!(r("👍").unwrap_err().contains("new reactions"));
 
+        assert!(pin(&st, "110", "1002", true).unwrap_err().contains("can't pin"));
+        assert_eq!(pin(&st, "110", "1002", false), Err(String::new()));
+        let mut may = state(VIEW_CHANNEL | PIN_MESSAGES);
+        may.add_page("110", &[msg("1002", "201", "theirs")], false, 50);
+        assert_eq!(pin(&may, "110", "1002", true), Ok(()));
+
         // one of ours that's still on its way
         st.pending("110", "9", "soon", "", None);
         assert!(delete(&st, "110", "9").unwrap_err().contains("isn't on Discord yet"));
-        assert!(model::ts_of(nonce().parse().unwrap()) > 1_700_000_000_000);
+        let (a, b): (u64, u64) = (nonce().parse().unwrap(), nonce().parse().unwrap());
+        assert!(model::ts_of(a) > 1_700_000_000_000 && b > a);
     }
 }

@@ -24,6 +24,8 @@ pub const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
 /// Writing without a channel's slow mode (its own permission since Feb 2026; before, Manage
 /// Messages and Manage Channels had it).
 pub const BYPASS_SLOWMODE: u64 = 1 << 52;
+/// Pinning, its own permission (before, Manage Messages had it).
+pub const PIN_MESSAGES: u64 = 1 << 51;
 /// `@everyone`, `@here` and every role notify (else only the mentionable roles).
 pub const MENTION_EVERYONE: u64 = 1 << 17;
 
@@ -744,6 +746,18 @@ impl State {
         self.guilds.iter_mut().find_map(|g| g.channels.iter_mut().find(|c| c.id == channel))
     }
 
+    /// The channel's latest message.
+    pub fn last_of(&self, channel: &str) -> u64 {
+        self.chan(channel).map(|(_, c)| c.last).or_else(|| self.dm(channel).map(|d| d.last)).unwrap_or(0)
+    }
+
+    /// The channel a message shown in `channel` is in: the one a thread started from is in the
+    /// channel above it (a post's is in the post).
+    pub fn home_of(&self, channel: &str, event: &str) -> String {
+        let above = self.chan(channel).filter(|(_, c)| c.is_thread() && c.id == event && !self.is_post(channel)).and_then(|(_, c)| c.parent.clone());
+        above.unwrap_or_else(|| channel.to_string())
+    }
+
     fn set_last(&mut self, channel: &str, id: u64) {
         if let Some(c) = self.chan_mut(channel) {
             c.last = c.last.max(id);
@@ -789,6 +803,21 @@ impl State {
             Some(r) => ch.last > r.last_read,
             None => ch.last != 0 && ts_of(ch.last) > joined_ms,
         }
+    }
+
+    /// Whether there's something new in the channel.
+    pub fn is_unread(&self, channel: &str) -> bool {
+        let read = self.read.get(channel);
+        match (self.chan(channel), self.dm(channel)) {
+            (Some((g, c)), _) => self.unread(c, g.joined_ms) || read.is_some_and(|r| r.mentions > 0),
+            (None, Some(d)) => read.is_some_and(|r| d.last > r.last_read),
+            _ => false,
+        }
+    }
+
+    /// The server's channels with something new, other than the muted ones.
+    pub fn unread_of(&self, g: &Guild) -> Vec<String> {
+        g.channels.iter().filter(|c| !c.is_thread() && !c.is_voice() && g.can_view(&self.me.id, c) && !self.notify(g, c).0 && self.is_unread(&c.id)).map(|c| c.id.clone()).collect()
     }
 
     /// The servers for the sidebar, with the channels you can see in the client's order.
@@ -975,11 +1004,28 @@ impl State {
         true
     }
 
+    /// One that failed is sent again.
+    pub fn again(&mut self, channel: &str, nonce: &str) -> bool {
+        let Some(m) = self.timelines.get_mut(channel).and_then(|tl| tl.msgs.iter_mut().find(|m| m.info.id == nonce && m.info.failed)) else { return false };
+        m.info.pending = true;
+        m.info.failed = false;
+        true
+    }
+
+    /// Our copy of one that isn't on Discord goes. false: there's none.
+    pub fn forget_sending(&mut self, channel: &str, nonce: &str) -> bool {
+        let Some(tl) = self.timelines.get_mut(channel) else { return false };
+        let before = tl.msgs.len();
+        tl.msgs.retain(|m| m.info.id != nonce || !(m.info.pending || m.info.failed));
+        tl.msgs.len() != before
+    }
+
     /// A page of a channel's messages as the API gives it, newest first: its latest ones, or
     /// (`older`) those before the ones that are there. Less than `size`: that's all there are.
     pub fn add_page(&mut self, channel: &str, raw: &[Value], older: bool, size: usize) {
         let at_start = raw.len() < size;
         let mut page: Vec<Msg> = raw.iter().rev().map(|m| self.message(m)).collect();
+        let arrived: Vec<String> = raw.iter().filter_map(nonce_of).collect();
         let tl = self.timelines.entry(channel.to_string()).or_default();
         if older {
             page.retain(|m| !tl.msgs.iter().any(|x| x.info.id == m.info.id));
@@ -987,6 +1033,11 @@ impl State {
             tl.msgs = page;
             tl.at_start = at_start;
         } else {
+            // (what's still on its way, or couldn't be sent, is only here)
+            for m in tl.msgs.drain(..).filter(|m| (m.info.pending || m.info.failed) && !arrived.contains(&m.info.id)) {
+                let at = page.partition_point(|x| sf_str(&x.info.id) <= sf_str(&m.info.id));
+                page.insert(at, m);
+            }
             *tl = Timeline { msgs: page, at_start };
         }
         if let Some(newest) = tl.msgs.last().map(|m| m.info.id.parse::<u64>().unwrap_or(0)) {
@@ -1495,11 +1546,13 @@ impl State {
         let mut ch = Changed::default();
         let me = self.me.id.clone();
         match t {
+            // (ours comes twice: with the answer to sending it, and as an event)
             "MESSAGE_CREATE" => {
                 let channel = id_of(d, "channel_id");
                 let msg = self.message(d);
                 let msg_id = msg.info.id.clone();
                 let id = sf_str(&msg_id);
+                let new = self.last_of(&channel) < id;
                 let msg_ts = msg.info.ts_ms;
                 self.set_last(&channel, id);
                 let is_dm = self.dm(&channel).is_some();
@@ -1510,7 +1563,7 @@ impl State {
                 }
                 if let Some(tl) = self.timelines.get_mut(&channel) {
                     // our own message: it takes the place of the copy shown while it was sending
-                    if let Some(nonce) = d.get("nonce").and_then(|n| n.as_str().map(str::to_string).or_else(|| n.as_u64().map(|x| x.to_string()))) {
+                    if let Some(nonce) = nonce_of(d) {
                         if msg.info.own {
                             tl.msgs.retain(|m| !(m.info.pending || m.info.failed) || m.info.id != nonce);
                         }
@@ -1521,6 +1574,7 @@ impl State {
                     ch.timeline = Some(channel.clone());
                 } else {
                     let h = self.heard.entry(channel.clone()).or_default();
+                    h.retain(|m| m.id != msg.info.id);
                     h.push(msg.info);
                     if h.len() > 10 {
                         h.remove(0);
@@ -1534,7 +1588,7 @@ impl State {
                     self.note_first(&channel, d);
                     ch.posts = true;
                 }
-                if let Some(parent) = self.chan_mut(&channel).filter(|c| c.is_thread() && !starts_it).map(|c| {
+                if let Some(parent) = self.chan_mut(&channel).filter(|c| c.is_thread() && new && !starts_it).map(|c| {
                     c.count += 1;
                     c.parent.clone().unwrap_or_default()
                 }) {
@@ -1970,6 +2024,11 @@ fn encode_part(text: &str, pairs: &[(String, String)]) -> String {
     out
 }
 
+/// What whoever sent the message called it until it had an id.
+fn nonce_of(m: &Value) -> Option<String> {
+    m.get("nonce").and_then(|n| n.as_str().map(str::to_string).or_else(|| n.as_u64().map(|x| x.to_string())))
+}
+
 fn sf_str(id: &str) -> u64 {
     id.parse().unwrap_or(0)
 }
@@ -2169,6 +2228,8 @@ mod tests {
         assert_eq!(s.channels[s.default_channel].name, "rules");
         let general = s.channels.iter().find(|c| c.name == "general").unwrap();
         assert!(general.unread);
+        assert!(st.is_unread("110") && !st.is_unread("111") && st.is_unread("400") && !st.is_unread("401"));
+        assert_eq!(st.unread_of(&st.guilds[0]), ["110"]);
         assert_eq!(general.mentions, 2);
         let memes = s.channels.iter().find(|c| c.name == "memes").unwrap();
         assert!(!memes.unread);
@@ -2334,6 +2395,14 @@ mod tests {
         assert_eq!(c.timeline.as_deref(), Some("110"));
         assert_eq!(st.timelines["110"].msgs[0].info.thread_count, 4);
         assert_eq!(st.chan("1250000000000000000").unwrap().1.count, 4);
+        // (the same one again: once is enough)
+        st.apply("MESSAGE_CREATE", &json!({"id": "1280000000000000000", "channel_id": "1250000000000000000", "guild_id": "100", "type": 0,
+            "content": "reply", "author": {"id": "202", "username": "friend2"}}));
+        assert_eq!((st.chan("1250000000000000000").unwrap().1.count, st.heard["1250000000000000000"].len()), (4, 1));
+        // what's done to the message it started from is done in the channel
+        assert_eq!(st.home_of("1250000000000000000", "1250000000000000000"), "110");
+        assert_eq!(st.home_of("1250000000000000000", "1280000000000000000"), "1250000000000000000");
+        assert_eq!(st.home_of("110", "1250000000000000000"), "110");
         // a sync of the channel's active threads: the one missing was archived
         st.apply("THREAD_LIST_SYNC", &json!({"guild_id": "100", "channel_ids": ["110"], "threads": [t("1250000000000000000", "110", "1280000000000000000")]}));
         assert_eq!(st.threads_of("110").len(), 1);
@@ -2505,6 +2574,15 @@ mod tests {
         st.pending("110", "1300000000000000009", "again", "", None);
         assert!(st.failed("110", "1300000000000000009"));
         assert!(st.timelines["110"].msgs[1].info.failed);
+        assert!(st.again("110", "1300000000000000009") && !st.again("110", "1300000000000000009"));
+        assert!(st.timelines["110"].msgs[1].info.pending && st.failed("110", "1300000000000000009"));
+        assert!(!st.forget_sending("110", "1300000000000000005"));
+        // the channel's messages again: what never went, or is on its way, is still there
+        st.pending("110", "1300000000000000020", "on its way", "", None);
+        let theirs = json!({"id": "1300000000000000012", "channel_id": "110", "type": 0, "content": "hi", "author": {"id": "202", "username": "two"}});
+        st.add_page("110", &[theirs, m.clone()], false, 2);
+        let ids: Vec<&str> = st.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
+        assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000012", "1300000000000000020"]);
         // custom emoji seen on reactions can be named for the API
         st.apply("MESSAGE_REACTION_ADD", &json!({"channel_id": "110", "message_id": "1300000000000000005", "user_id": "202", "emoji": {"id": "77", "name": "blob"}}));
         assert_eq!(st.emoji_ids[":blob:"], "blob:77");

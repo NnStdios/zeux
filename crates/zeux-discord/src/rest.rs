@@ -306,6 +306,16 @@ fn captcha_text() -> String {
     "Discord asked for a captcha. Zeux never solves captchas: it stopped this account. Open the official Discord app, do what it asks there, then remove and add the account again.".into()
 }
 
+/// What Discord wants of the user themself before it does more, from the body of a refusal: never
+/// something to try again, or to get round.
+pub fn wants_the_user(body: &serde_json::Value) -> Option<String> {
+    if body.get("captcha_key").is_some() || body.get("captcha_sitekey").is_some() {
+        return Some("Discord asked for a captcha, and Zeux never solves captchas".into());
+    }
+    let code = body.get("code").and_then(|c| c.as_u64())?;
+    STOP_CODES.iter().find(|(c, _)| *c == code).map(|(_, why)| format!("{why} (error {code})"))
+}
+
 fn header<'a>(h: &'a wreq::header::HeaderMap, name: &str) -> Option<&'a str> {
     h.get(name).and_then(|v| v.to_str().ok())
 }
