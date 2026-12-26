@@ -492,7 +492,7 @@ async fn supervise(protocol: &'static str, plugin: Arc<Plugin>, events: Events, 
                 }
                 m = p.out.recv() => match m {
                     // Zeux's own to say
-                    Some(Ok(FromPlugin::Event(Event::Platform { .. } | Event::Restarted { .. }))) => {}
+                    Some(Ok(FromPlugin::Event(Event::Platform { .. } | Event::Restarted { .. } | Event::LoginStarted { .. }))) => {}
                     Some(Ok(FromPlugin::Event(e))) => {
                         if let Event::LoggedIn { account } = &e {
                             signing_in.remove(account);

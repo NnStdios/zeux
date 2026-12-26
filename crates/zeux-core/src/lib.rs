@@ -814,12 +814,15 @@ pub enum Event {
     Account(AccountInfo),
     /// Signed out or its login failed: forget it.
     AccountGone(String),
+    /// A sign-in began, as this account: signing out of it (`AccountCommand::Logout`) gives the
+    /// sign-in up. The hub says it, for every platform.
+    LoginStarted { account: String },
     LoginFailed {
         #[serde(deserialize_with = "wire::protocol")]
         protocol: Protocol,
         error: String,
     },
-    /// A login that takes steps moved on (`account`: where to send its cancel).
+    /// A login that takes steps moved on.
     LoginProgress {
         account: String,
         #[serde(deserialize_with = "wire::protocol")]
@@ -1043,8 +1046,7 @@ pub enum LoginRequest {
     Mumble { host: String, port: u16, user: String, password: String, cert: String, cert_password: String },
     /// Discord, signed in with the Discord mobile app: Zeux shows a QR code, the user scans it
     /// and confirms on the phone (remote auth; the password never reaches Zeux). The account
-    /// reports each step with `Event::LoginProgress`, then `LoggedIn` or `LoginFailed`; to
-    /// cancel, send `AccountCommand::Logout` to the account those steps name.
+    /// reports each step with `Event::LoginProgress`, then `LoggedIn` or `LoginFailed`.
     DiscordQr,
     /// A plugin's protocol: the way to sign in that was picked and what was filled in, both by
     /// their ids in its manifest (`manifest::LoginMethod`).
@@ -1803,6 +1805,8 @@ async fn dispatch(data_dir: Option<PathBuf>, connectors: Vec<Box<dyn Connector>>
                     continue;
                 }
                 let id = format!("{protocol}/{}", dir.file_name().unwrap_or_default().to_string_lossy());
+                // (first: whatever the account itself says comes after it)
+                events.send(Event::LoginStarted { account: id.clone() });
                 accounts.spawn(c.as_ref(), id, dir, Start::Login(req));
             }
             Command::Account { account, cmd } => {
@@ -2009,6 +2013,50 @@ mod tests {
         set(PlatformChange::Off);
         set(PlatformChange::On);
         assert_eq!(until(4)[1..], ["start", "end", "start"]);
+        drop(hub);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A platform that only connects, for as long as it's let.
+    struct Silent;
+
+    impl Connector for Silent {
+        fn protocol(&self) -> &'static str {
+            "silent"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        fn run(&self, ctx: Ctx, _: Start, mut rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture {
+            Box::pin(async move {
+                while let Some(cmd) = rx.recv().await {
+                    if let AccountCommand::Logout = cmd {
+                        return ctx.forget();
+                    }
+                }
+            })
+        }
+    }
+
+    #[test]
+    fn a_sign_in_can_be_given_up_before_it_says_anything() {
+        let data = std::env::temp_dir().join(format!("zeux-give-up-test-{}", std::process::id()));
+        let hub = Hub::start(Some(data.clone()), vec![Box::new(Silent)], Vec::new(), || {});
+        let next = || {
+            for _ in 0..100 {
+                if let Some(e) = hub.drain().into_iter().next() {
+                    return e;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            panic!("nothing came");
+        };
+        hub.send(Command::Login(LoginRequest::Plugin { protocol: "silent", method: String::new(), fields: Default::default() }));
+        let Event::LoginStarted { account } = next() else { panic!("not told which account it is") };
+        assert_eq!(saved_accounts(&data, "silent").len(), 1);
+        hub.send(Command::Account { account: account.clone(), cmd: AccountCommand::Logout });
+        assert!(matches!(next(), Event::AccountGone(a) if a == account));
+        assert!(saved_accounts(&data, "silent").is_empty());
         drop(hub);
         let _ = std::fs::remove_dir_all(&data);
     }

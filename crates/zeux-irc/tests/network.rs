@@ -121,6 +121,19 @@ fn on_a_network() {
     wait(&mut z, |e| matches!(e, Event::AccountGone(_)).then_some(()));
     assert!(saved_accounts(&data, "irc").is_empty());
 
+    // nor does one given up while the server says nothing
+    z.0.send(login());
+    let mut p = next(&peers);
+    p.hear("NICK nn");
+    let account = wait(&mut z, |e| if let Event::LoginStarted { account } = e { Some(account) } else { None });
+    z.0.send(Command::Account { account: account.clone(), cmd: AccountCommand::Logout });
+    wait(&mut z, |e| match e {
+        Event::LoggedIn { .. } | Event::Account(_) => panic!("it went on: {e:?}"),
+        Event::AccountGone(a) => (a == account).then_some(()),
+        _ => None,
+    });
+    assert!(saved_accounts(&data, "irc").is_empty());
+
     z.0.send(login());
     let mut p = next(&peers);
     p.welcome();

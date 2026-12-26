@@ -2114,7 +2114,6 @@ pub fn platform_power(app: &mut App, ui: &AppWindow, protocol: &str, on: bool) {
     let s = st(ui);
     if s.get_login_busy() && s.get_add_account_protocol() == protocol {
         cancel_login();
-        s.set_login_busy(false);
     }
     platform_change(protocol, core::PlatformChange::Off);
     let ids: Vec<String> = with_net(|n| n.accounts.iter().filter(|a| of(&a.id)).map(|a| a.id.clone()).collect()).unwrap_or_default();
@@ -2281,6 +2280,8 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
             continue;
         }
         match e {
+            // (it's signed out in a moment)
+            Event::Account(info) if given_up(&info.id) => {}
             Event::Account(info) => {
                 // (said once, when it happens: at a start too)
                 let before = with_net(|n| n.accounts.iter().any(|a| a.id == info.id && signed_out(a))).unwrap_or(false);
@@ -2294,6 +2295,9 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 rebuild_needed = true;
             }
             Event::AccountGone(id) => {
+                if let Some(error) = SIGN_IN.with_borrow_mut(|l| l.gone(&id)) {
+                    login_failed(&st(ui), id.split('/').next().unwrap_or(""), &error);
+                }
                 with_net(|n| {
                     n.profiles.forget(&id);
                     crate::profiles::save(&n.profiles);
@@ -2302,25 +2306,30 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 rebuild_needed = true;
             }
             Event::LoginFailed { protocol, error } => {
-                let s = st(ui);
-                s.set_login_busy(false);
-                s.set_login_error(format!("{}: {error}", caps(protocol).name).into());
-                with_net(|n| n.switch_on_login = false);
-                if in_steps(protocol) {
-                    discord_login_done(&s);
+                if let Some(error) = SIGN_IN.with_borrow_mut(|l| l.failed(protocol, error)) {
+                    login_failed(&st(ui), protocol, &error);
+                }
+            }
+            Event::LoginStarted { account } => {
+                if SIGN_IN.with_borrow_mut(|l| l.started(&account)) {
+                    send(Command::Account { account, cmd: AccountCommand::Logout });
                 }
             }
             // a QR code's steps (Discord's, a plugin's), for the add-account dialog
-            Event::LoginProgress { account, protocol, step } => discord_login_step(&st(ui), account, protocol, step),
+            Event::LoginProgress { account, protocol, step } => {
+                if !given_up(&account) {
+                    login_step(&st(ui), protocol, step);
+                }
+            }
+            // (it got through just before it was told to stop)
+            Event::LoggedIn { account } if given_up(&account) => {}
             Event::LoggedIn { account } => {
                 let s = st(ui);
-                s.set_login_busy(false);
+                SIGN_IN.with_borrow_mut(|l| l.done());
+                login_over(&s);
                 s.set_login_error("".into());
-                if in_steps(account.split('/').next().unwrap_or("")) {
-                    discord_login_done(&s);
-                    // what was typed (a password) isn't kept
-                    s.set_login_fields(Default::default());
-                }
+                // what was typed (a password) isn't kept
+                s.set_login_fields(Default::default());
                 // signed in from this profile: it shows it
                 with_net(|n| {
                     if !n.profiles.here(&account) {
@@ -7597,7 +7606,6 @@ pub fn connect(protocol: &str, server: &str, user: &str, password: &str, extra: 
         // only with the QR code: a sign-in of Zeux's own
         "discord" => {
             s.set_discord_step("waiting".into());
-            DISCORD_CANCEL.set(false);
             s.set_discord_text("Connecting to Discord…".into());
             LoginRequest::DiscordQr
         }
@@ -7614,6 +7622,7 @@ fn sign_in(s: &AppState, req: LoginRequest) {
     }
     s.set_login_error("".into());
     s.set_login_busy(true);
+    SIGN_IN.with_borrow_mut(|l| l.begin(req.protocol()));
     with_net(|n| n.switch_on_login = true);
     send(Command::Login(req));
 }
@@ -7625,10 +7634,7 @@ pub fn connect_platform(protocol: &str) {
     let Some(m) = plugin(protocol).filter(|_| !s.get_login_busy()) else { return };
     let values: Vec<String> = s.get_login_fields().iter().map(|f| f.value.to_string()).collect();
     match m.login(s.get_login_method().max(0) as usize, &values) {
-        Ok(req) => {
-            DISCORD_CANCEL.set(false);
-            sign_in(&s, req);
-        }
+        Ok(req) => sign_in(&s, req),
         Err(why) => s.set_login_error(why.into()),
     }
 }
@@ -7646,26 +7652,17 @@ pub fn pick_login_method(protocol: &str, i: usize) {
     s.set_login_error("".into());
 }
 
-/// Its sign-in can go in steps (`Event::LoginProgress`).
-fn in_steps(protocol: &str) -> bool {
-    protocol == "discord" || plugin(protocol).is_some()
+thread_local! {
+    static SIGN_IN: std::cell::RefCell<crate::signin::SignIn> = Default::default();
 }
 
-thread_local! {
-    /// The add-account dialog closed before Discord's sign-in, or a plugin's, said which account
-    /// it is: stop it as soon as it does.
-    static DISCORD_CANCEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// A sign-in the user gave up, that hasn't stopped yet.
+fn given_up(account: &str) -> bool {
+    SIGN_IN.with_borrow(|l| l.is_given_up(account))
 }
 
 /// A step of Discord's QR sign-in, or a plugin's: into the add-account dialog.
-fn discord_login_step(s: &AppState, account: String, protocol: &str, step: LoginStep) {
-    if DISCORD_CANCEL.replace(false) {
-        send(Command::Account { account, cmd: AccountCommand::Logout });
-        s.set_login_busy(false);
-        with_net(|n| n.switch_on_login = false);
-        return;
-    }
-    s.set_discord_login_account(account.into());
+fn login_step(s: &AppState, protocol: &str, step: LoginStep) {
     match step {
         LoginStep::Waiting(text) => {
             s.set_discord_step("waiting".into());
@@ -7690,40 +7687,32 @@ fn discord_login_step(s: &AppState, account: String, protocol: &str, step: Login
     }
 }
 
-fn discord_login_done(s: &AppState) {
-    DISCORD_CANCEL.set(false);
-    s.set_discord_login_account("".into());
+/// The dialog waits for no sign-in any more.
+fn login_over(s: &AppState) {
+    s.set_login_busy(false);
     s.set_discord_step("".into());
     s.set_discord_text("".into());
     s.set_discord_qr(slint::Image::default());
 }
 
-/// The add-account dialog closed: a Discord sign-in in progress stops (its QR code is no
-/// good any more).
+fn login_failed(s: &AppState, protocol: &str, error: &str) {
+    login_over(s);
+    s.set_login_error(format!("{}: {error}", caps(protocol).name).into());
+    with_net(|n| n.switch_on_login = false);
+}
+
+/// The add-account dialog closed: a sign-in in progress stops, on any platform.
 pub fn cancel_login() {
     let ui = ui();
     let s = st(&ui);
     s.set_login_fields(Default::default());
-    if s.get_discord_step().is_empty() {
-        // (a plugin's that hasn't said a step yet, as when its program is still starting: it
-        // stops at the first one)
-        if s.get_login_busy() && plugin(&s.get_add_account_protocol()).is_some() {
-            DISCORD_CANCEL.set(true);
-        }
-        return;
+    if s.get_login_busy() {
+        with_net(|n| n.switch_on_login = false);
     }
-    let account = s.get_discord_login_account().to_string();
-    if account.is_empty() {
-        DISCORD_CANCEL.set(true);
-    } else {
+    login_over(&s);
+    if let Some(account) = SIGN_IN.with_borrow_mut(|l| l.give_up()) {
         send(Command::Account { account, cmd: AccountCommand::Logout });
     }
-    s.set_login_busy(false);
-    with_net(|n| n.switch_on_login = false);
-    s.set_discord_login_account("".into());
-    s.set_discord_step("".into());
-    s.set_discord_text("".into());
-    s.set_discord_qr(slint::Image::default());
 }
 
 /// `text` as a QR code, black on white with a quiet zone, a few pixels a module (the dialog
@@ -8355,7 +8344,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             s.set_add_account_protocol(v.into());
             s.set_show_add_account(true);
             pick_login_method(v, 0);
-            discord_login_step(&s, String::new(), v, LoginStep::Code { code: "ABCDEF123456".into(), about: "Sign in at https://example.org/login and enter this code there.".into() });
+            login_step(&s, v, LoginStep::Code { code: "ABCDEF123456".into(), about: "Sign in at https://example.org/login and enter this code there.".into() });
         }
         // Discord's sign-in dialog at a step, offline: `fake-discord:qr` or `fake-discord:scanned`
         "fake-discord" => {
@@ -8365,7 +8354,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
                 "scanned" => LoginStep::Scanned { name: "tester".into(), avatar: String::new() },
                 _ => LoginStep::Qr("https://discord.com/ra/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE".into()),
             };
-            discord_login_step(&s, String::new(), "discord", step);
+            login_step(&s, "discord", step);
         }
         "action" => {
             let (a, t) = v.split_once('=').unwrap_or((v, ""));

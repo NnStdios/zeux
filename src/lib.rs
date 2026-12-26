@@ -45,6 +45,7 @@ mod recent;
 mod rich;
 mod saved;
 mod setfind;
+mod signin;
 mod splash;
 mod sysfont;
 mod palette;
