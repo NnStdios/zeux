@@ -740,6 +740,29 @@ impl State {
         }
     }
 
+    /// A server's member, as an event about something else brings them: their name there.
+    fn met(&mut self, guild: &str, member: &Value) {
+        let user = member_user(member);
+        if let Some(u) = member.get("user").and_then(User::from_json) {
+            self.users.entry(u.id.clone()).or_insert(u);
+        }
+        if let (Some(g), Some(n)) = (self.guilds.iter_mut().find(|g| g.id == guild), s(member, "nick")) {
+            g.nicks.insert(user, n);
+        }
+    }
+
+    /// Where someone is in a server's voice channels now. Whether it's a server that's there.
+    fn voice_state(&mut self, guild: &str, v: &Value) -> bool {
+        let user = id_of(v, "user_id");
+        if let Some(m) = v.get("member") {
+            self.met(guild, m);
+        }
+        let Some(g) = self.guilds.iter_mut().find(|g| g.id == guild) else { return false };
+        g.voice.retain(|v| v.user != user);
+        g.voice.extend(voice_of(v));
+        true
+    }
+
     /// The channel's mute and "only mentions", as the client works them out.
     fn notify(&self, g: &Guild, ch: &Chan) -> (bool, bool) {
         let gn = self.guild_notify.get(&g.id).copied().unwrap_or_default();
@@ -1671,25 +1694,51 @@ impl State {
                 self.guild_settings(d);
                 ch.sidebar = true;
             }
-            "VOICE_STATE_UPDATE" => {
+            "VOICE_STATE_UPDATE" => ch.sidebar = self.voice_state(&id_of(d, "guild_id"), d),
+            // (many at once: a stage emptied, a big server's calls)
+            "VOICE_STATE_UPDATE_BATCH" => {
+                for v in arr(d, "voice_states") {
+                    ch.sidebar |= self.voice_state(&id_of(v, "guild_id"), v);
+                }
+            }
+            // what happened in a server that isn't on screen, summed up: the messages themselves
+            // needn't come for those (a mention always does)
+            "PASSIVE_UPDATE_V2" => {
                 let gid = id_of(d, "guild_id");
-                let user = id_of(d, "user_id");
-                if let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) {
-                    if let Some(n) = d.pointer("/member/nick").and_then(Value::as_str) {
-                        g.nicks.insert(user.clone(), n.to_string());
-                    }
-                    if let Some(u) = d.pointer("/member/user") {
-                        if let Some(u) = User::from_json(u) {
-                            self.users.entry(u.id.clone()).or_insert(u);
-                        }
-                    }
-                    let Some(g) = self.guilds.iter_mut().find(|x| x.id == gid) else { return ch };
-                    g.voice.retain(|v| v.user != user);
-                    if let Some(v) = voice_of(d) {
-                        g.voice.push(v);
+                for c in arr(d, "updated_channels") {
+                    self.set_last(&id_of(c, "id"), sf(c.get("last_message_id")));
+                }
+                for m in arr(d, "updated_members") {
+                    self.met(&gid, m);
+                }
+                for v in arr(d, "updated_voice_states") {
+                    self.voice_state(&gid, v);
+                }
+                if let Some(g) = self.guilds.iter_mut().find(|g| g.id == gid) {
+                    let left = arr(d, "removed_voice_states");
+                    g.voice.retain(|v| !left.iter().any(|u| u.as_str() == Some(v.user.as_str())));
+                }
+                ch.sidebar = true;
+            }
+            "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
+                let user = d.get("user").map(|u| id_of(u, "id")).unwrap_or_default();
+                if let Some(u) = d.get("user") {
+                    self.add_user(u);
+                }
+                if let Some(dm) = self.dms.iter_mut().find(|x| x.id == id_of(d, "channel_id")).filter(|_| !user.is_empty()) {
+                    dm.recipients.retain(|r| *r != user);
+                    // (a group's list is of the others)
+                    if t == "CHANNEL_RECIPIENT_ADD" && user != me {
+                        dm.recipients.push(user);
                     }
                     ch.sidebar = true;
                 }
+            }
+            "PRESENCES_REPLACE" => {
+                for p in d.as_array().into_iter().flatten() {
+                    self.presence_of(p);
+                }
+                ch.sidebar = true;
             }
             "USER_UPDATE" => {
                 if let Some(u) = User::from_json(d).filter(|u| u.id == me) {
@@ -2045,6 +2094,67 @@ mod tests {
         st.supplemental(&json!({"merged_presences": {"friends": [{"user_id": "201", "status": "idle", "activities": [{"type": 4, "state": "brb"}]}]}}));
         let dm = &st.dm_list()[0];
         assert_eq!((dm.presence.as_str(), dm.status.as_str()), ("idle", "brb"));
+    }
+
+    #[test]
+    fn a_server_off_screen_is_summed_up() {
+        let mut st = State::from_ready(&ready());
+        let find = |st: &State, name: &str| st.servers()[0].channels.iter().find(|c| c.name == name).cloned().unwrap();
+        st.apply("MESSAGE_ACK", &json!({"channel_id": "110", "message_id": "1300000000000000000", "mention_count": 0}));
+        assert!(!find(&st, "general").unread);
+        let lounge = find(&st, "Lounge").id;
+        // one came into the call, the one who was there left, and there's something new to read
+        let c = st.apply("PASSIVE_UPDATE_V2", &json!({"guild_id": "100",
+            "updated_channels": [{"id": "110", "last_message_id": "1310000000000000000", "last_pin_timestamp": null}],
+            "updated_members": [{"user": {"id": "203", "username": "three"}, "nick": "Three!", "roles": []}],
+            "updated_voice_states": [{"channel_id": lounge, "user_id": "203", "self_mute": true, "mute": false, "deaf": false, "suppress": false, "session_id": "x"}],
+            "removed_voice_states": ["201"]}));
+        assert!(c.sidebar);
+        let general = find(&st, "general");
+        assert!(general.unread && general.mentions == 0);
+        let there: Vec<(String, bool)> = find(&st, "Lounge").users.iter().map(|u| (u.name.clone(), u.muted)).collect();
+        assert_eq!(there, [("Three!".to_string(), true)]);
+        // another server's, and one that says nothing: no harm
+        st.apply("PASSIVE_UPDATE_V2", &json!({"guild_id": "999", "updated_channels": [], "updated_voice_states": [{"channel_id": "1", "user_id": "2"}]}));
+        st.apply("PASSIVE_UPDATE_V2", &json!({"guild_id": "100"}));
+        assert_eq!(find(&st, "Lounge").users.len(), 1);
+    }
+
+    #[test]
+    fn many_come_and_go_at_once() {
+        let mut st = State::from_ready(&ready());
+        let users = |st: &State| st.servers()[0].channels.iter().find(|c| c.name == "Lounge").unwrap().users.iter().map(|u| u.name.clone()).collect::<Vec<_>>();
+        let lounge = st.servers()[0].channels.iter().find(|c| c.name == "Lounge").unwrap().id.clone();
+        let c = st.apply("VOICE_STATE_UPDATE_BATCH", &json!({"voice_states": [
+            {"guild_id": "100", "channel_id": null, "user_id": "201"},
+            {"guild_id": "100", "channel_id": lounge, "user_id": "202", "member": {"nick": "Two", "user": {"id": "202", "username": "two"}}}]}));
+        assert!(c.sidebar);
+        assert_eq!(users(&st), ["Two"]);
+        assert!(!st.apply("VOICE_STATE_UPDATE", &json!({"guild_id": "999", "channel_id": "1", "user_id": "202"})).sidebar);
+        assert_eq!(users(&st), ["Two"]);
+    }
+
+    #[test]
+    fn a_group_gains_and_loses_people() {
+        let mut st = State::from_ready(&ready());
+        st.apply("CHANNEL_CREATE", &json!({"id": "411", "type": 3, "recipient_ids": ["201"], "last_message_id": null}));
+        let name = |st: &State| st.dm_list().into_iter().find(|d| d.room == "411").unwrap().name;
+        assert_eq!(name(&st), "Friend One");
+        st.apply("CHANNEL_RECIPIENT_ADD", &json!({"channel_id": "411", "user": {"id": "204", "username": "four", "global_name": "Four"}}));
+        st.apply("CHANNEL_RECIPIENT_ADD", &json!({"channel_id": "411", "user": {"id": "204", "username": "four", "global_name": "Four"}}));
+        st.apply("CHANNEL_RECIPIENT_ADD", &json!({"channel_id": "411", "user": {"id": "200", "username": "tester"}}));
+        assert_eq!(name(&st), "Friend One, Four");
+        st.apply("CHANNEL_RECIPIENT_REMOVE", &json!({"channel_id": "411", "user": {"id": "201", "username": "friend1"}}));
+        assert_eq!(name(&st), "Four");
+        // (one that isn't there)
+        assert!(!st.apply("CHANNEL_RECIPIENT_REMOVE", &json!({"channel_id": "9", "user": {"id": "201"}})).sidebar);
+    }
+
+    #[test]
+    fn all_presences_at_once() {
+        let mut st = State::from_ready(&ready());
+        st.apply("PRESENCES_REPLACE", &json!([{"user": {"id": "201"}, "status": "dnd", "activities": []}]));
+        assert_eq!(st.dm_list()[0].presence, "dnd");
     }
 
     #[test]
