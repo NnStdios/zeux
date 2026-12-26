@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, RwLock};
 use crate::screens::{Program, Source};
 use zeux_core::manifest::Manifest;
-use zeux_core::web::Sound;
 use zeux_core::{self as core, AccountCommand, AccountInfo, AfterSave, Command, E2eeAction, E2eeStep, Event, LoginRequest, LoginStep, MediaKind, MsgKind, RoomChange};
 
 /// Separates the account id from the server id in `Server.id`.
@@ -1459,7 +1458,7 @@ fn anim_frames(a: &core::media::Animation) -> (u32, Vec<Image>) {
     (tick, order.into_iter().filter_map(|i| pics.get(i).cloned()).collect())
 }
 
-fn to_image(p: &core::media::Picture) -> Image {
+pub fn to_image(p: &core::media::Picture) -> Image {
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&p.rgba, p.width, p.height);
     Image::from_rgba8(buf)
 }
@@ -7818,6 +7817,11 @@ pub fn leave_voice(ui: &AppWindow) -> bool {
     true
 }
 
+/// The account your call is of.
+pub fn call_account() -> Option<String> {
+    with_net(|n| n.voice.clone()).flatten()
+}
+
 /// The server a real call is on (its id in the profile).
 pub fn voice_server() -> Option<String> {
     with_net(|n| n.voice_server.clone()).flatten()
@@ -8387,7 +8391,7 @@ pub fn own_page(ui: &AppWindow, account: &str, room: &str) {
 /// call along).
 pub fn share(ui: &AppWindow, video: bool) {
     if !video && let Some(c) = with_net(|n| n.voice.clone()).flatten().and_then(|a| a.split('/').next().map(caps)).filter(|c| c.shares_screen) {
-        return pick_screen(ui, c.picks_screen, c.shares_sound);
+        return crate::share::pick(ui, c.picks_screen, c.shares_sound);
     }
     let what = if video { "turn your camera on" } else { "share your screen" };
     let at = with_net(|n| n.voice.clone().zip(n.voice_room.clone())).flatten();
@@ -8397,85 +8401,6 @@ pub fn share(ui: &AppWindow, video: bool) {
             toast(ui, &format!("Join the call in the window that opens, then {what} there"));
         }
         None => toast(ui, if video { "Video calls aren't built yet" } else { "Sharing the screen isn't built yet" }),
-    }
-}
-
-/// Zeux's own picker (ui/share.slint), with what's there to share as soon as it's looked at.
-fn pick_screen(ui: &AppWindow, picks: bool, sound: bool) {
-    if cfg!(not(windows)) && !sound {
-        // the system asks for it itself
-        return share_what(String::new(), Sound::None);
-    }
-    let s = st(ui);
-    s.set_stream_sources(Default::default());
-    s.set_stream_screens(0);
-    s.set_stream_sounds(Default::default());
-    s.set_stream_looking(true);
-    s.set_show_stream_picker(true);
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        let found = crate::screens::all(picks);
-        let programs = if sound { crate::screens::programs() } else { None };
-        let _ = weak.upgrade_in_event_loop(move |ui| to_pick(&ui, found, programs));
-    });
-}
-
-/// What was found is in the picker, unless it's closed by now.
-fn to_pick(ui: &AppWindow, found: Vec<Source>, programs: Option<Vec<Program>>) {
-    let s = st(ui);
-    s.set_stream_looking(false);
-    if !s.get_show_stream_picker() {
-        return;
-    }
-    // what can be heard: all but Zeux, nothing, or a program (`SOUNDS` has which is which)
-    let mut sounds: Vec<(SharedString, Sound)> = vec![];
-    if let Some(programs) = programs {
-        sounds.push(("The whole computer".into(), Sound::Without(std::process::id())));
-        sounds.push(("No sound".into(), Sound::None));
-        sounds.extend(programs.into_iter().map(|p| (p.name.into(), Sound::Of(p.id))));
-    }
-    // a window comes with its program's sound
-    let heard = |f: &Source| if f.window { sounds.iter().position(|(_, s)| *s == Sound::Of(f.program)).unwrap_or(1) as i32 } else { 0 };
-    let row = |f: &Source| StreamSource {
-        name: f.name.as_str().into(),
-        kind: if f.window { "window" } else { "screen" }.into(),
-        id: f.id.as_str().into(),
-        picture: f.picture.as_ref().map(to_image).unwrap_or_default(),
-        sound: heard(f),
-        ..Default::default()
-    };
-    s.set_stream_screens(found.iter().filter(|f| !f.window).count() as i32);
-    s.set_stream_sources(model(found.iter().map(row).collect()));
-    s.set_stream_sounds(model(sounds.iter().map(|(name, _)| name.clone()).collect()));
-    SOUNDS.replace(sounds.into_iter().map(|(_, s)| s).collect());
-}
-
-/// One was picked.
-pub fn share_this(ui: &AppWindow, i: usize) {
-    let s = st(ui);
-    if let Some(x) = s.get_stream_sources().row_data(i) {
-        let sound = SOUNDS.with_borrow(|v| v.get(s.get_stream_sound().max(0) as usize).copied()).unwrap_or_default();
-        share_what(x.id.into(), sound);
-    }
-    // (their pictures aren't kept)
-    s.set_stream_sources(Default::default());
-}
-
-thread_local! {
-    /// What can be heard with it, as the picker lists it.
-    static SOUNDS: RefCell<Vec<Sound>> = const { RefCell::new(Vec::new()) };
-}
-
-fn share_what(what: String, sound: Sound) {
-    if let Some(account) = with_net(|n| n.voice.clone()).flatten() {
-        account_cmd(&account, AccountCommand::Share { what: Some(what), sound });
-    }
-}
-
-/// Nothing is shared any longer. (That it isn't, the platform says: `VoiceStatus::sharing`.)
-pub fn unshare() {
-    if let Some(account) = with_net(|n| n.voice.clone()).flatten() {
-        account_cmd(&account, AccountCommand::Share { what: None, sound: Sound::None });
     }
 }
 
@@ -8923,7 +8848,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             let one = |i: u32, id: &str, name: &str, program| Source { id: id.into(), name: name.into(), window: program > 0, picture: Some(picture(i)), program };
             let found = vec![one(0, "screen:0:0", "Screen 1 · 2560 × 1440", 0), one(1, "screen:1:0", "Screen 2 · 1920 × 1080", 0), one(2, "window:1:0", "A film", 7), one(3, "window:2:0", "Some game with a name that is far too long for its tile", 8)];
             let programs = ["mpv", "Some game", "Firefox"].iter().zip(7..).map(|(n, id)| Program { id, name: n.to_string() }).chain((20..40).map(|id| Program { id, name: format!("Program {id}") }));
-            to_pick(ui, found, Some(programs.collect()));
+            crate::share::to_pick(ui, found, Some(programs.collect()));
         }
         "startchat" => start_chat(app, ui, v),
         // a message shown in the open chat only (nothing is sent); `\n` for a line break

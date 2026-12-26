@@ -712,9 +712,16 @@ export struct StreamSource {
     kind: string,         // screen | window
     id: string,           // what's shared of it (src/screens.rs)
     picture: image,       // it now
-    sound: int,           // what is heard with it unless something else is picked (in stream-sounds)
+    program: string,      // whose sound a window's is ("": not known, or a screen)
+    mark: int,            // that program: as a StreamProgram
     c1: color,            // (the demo's, for a picture)
     c2: color,
+}
+
+// a program that can be heard with what's shared
+export struct StreamProgram {
+    name: string,
+    mark: int,            // 1: it was picked to be heard, 2: it's left out, 0: neither
 }
 
 export struct Keybind {
@@ -1002,9 +1009,13 @@ export global AppState {
     // how many of them are screens (they come first), and that they're still looked for
     in property <int> stream-screens;
     in property <bool> stream-looking;
-    // what can be heard with it (none where the platform shares no sound), and which was picked
-    in property <[string]> stream-sounds;
-    in-out property <int> stream-sound;
+    in property <int> stream-picked;
+    // whether what the computer plays can go along; the programs that play or could, what is heard
+    // now, in words, and whether that's everything (0), nothing (1) or some of them (-1)
+    in property <bool> stream-sound;
+    in property <[StreamProgram]> stream-programs;
+    in property <string> stream-heard;
+    in-out property <int> stream-all;
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
     // the sidebar's rows: what's left unsent in a room (its id, its name) or a DM (its index),
@@ -1382,6 +1393,11 @@ export global AppState {
     callback toggle-deafen();
     callback start-stream(int);
     callback stop-stream();
+    // in the picker: one is picked; everything is heard, or nothing; a program is heard, or left out
+    // (its place, or a window's of it)
+    callback stream-pick(int);
+    callback stream-hear-all(bool);
+    callback stream-mark(int, bool, bool);
     callback watch-stream(string);
     callback close-stream();
     callback switcher-query(string);

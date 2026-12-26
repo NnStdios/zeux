@@ -48,6 +48,7 @@ mod rich;
 mod saved;
 mod screens;
 mod setfind;
+mod share;
 mod signin;
 mod splash;
 mod status;
@@ -2215,7 +2216,7 @@ fn memtest(file: String, again: bool) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "rclick" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
+                "click" | "rclick" | "ctrl" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -2503,7 +2504,7 @@ fn right_press_after(weak: slint::Weak<AppWindow>) {
 }
 
 /// A ZEUX_MEMSTEPS input step: `click:x,y` `rclick:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
-/// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `snap:file.png`, `active` (as if the window
+/// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `ctrl:1` `ctrl:0` (held), `snap:file.png`, `active` (as if the window
 /// had the focus), `blur` (nothing has the keyboard).
 fn test_input(ui: &AppWindow, k: &str, v: &str) {
     use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -2562,6 +2563,11 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             if k == "click" {
                 left_release_after(ui.as_weak(), position.y * w.scale_factor());
             }
+        }
+        // Ctrl is held from now on (`ctrl:1`), or let go of
+        "ctrl" => {
+            let text = Key::Control.into();
+            w.dispatch_event(if v == "1" { WindowEvent::KeyPressed { text } } else { WindowEvent::KeyReleased { text } });
         }
         // `wheel:dy` in the middle of the window, `wheel:dy@x,y` at a place
         "wheel" => {
@@ -3254,7 +3260,7 @@ fn wire_callbacks(win: &AppWindow) {
             let s = st(ui);
             s.set_show_stream_picker(false);
             if !DEMO {
-                return if src < 0 { backend::share(ui, src == -2) } else { backend::share_this(ui, src as usize) };
+                return if src < 0 { backend::share(ui, src == -2) } else { share::this(ui, src as usize) };
             }
             if !s.get_in_voice() {
                 return;
@@ -3271,11 +3277,14 @@ fn wire_callbacks(win: &AppWindow) {
             s.set_viewing_stream(true);
         })
     });
+    s.on_stream_pick(|i| with_app(|_, ui| share::picked(ui, i)));
+    s.on_stream_hear_all(|all| with_app(|_, ui| share::hear_all(ui, all)));
+    s.on_stream_mark(|i, window, hear| with_app(|_, ui| share::mark(ui, i, window, hear)));
     s.on_stop_stream(|| {
         with_app(|app, ui| {
             let s = st(ui);
             if !DEMO {
-                return backend::unshare();
+                return share::end();
             }
             s.set_streaming(false);
             if s.get_stream_user() == s.get_me_name() {

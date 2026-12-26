@@ -389,6 +389,22 @@ it doesn't look like a browser; notifications always come; Linux too.
   page (`Ask::Sound`) that only the stand-in gives to Discord's page; it ends with the sharing or the
   call. If it can't be had, the picture goes alone, and Zeux says so. Not yet tried on Discord itself,
   nor on Linux.
+- **Several programs heard, or left out** (nn, Dec 27: include and exclude them with Ctrl and the left
+  or right button, and say so in a tooltip): in the picker Ctrl + click on a window, or a click on a
+  program, has it heard; Ctrl + right-click leaves it out (`src/share.rs`). Of everything, leaving out
+  gives "everything but these"; hearing one gives "only these"; with the last of those taken away
+  nothing is heard, never everything. On Windows one program, or all but one, is what the system
+  gives; for more, `zeux-web`'s sound.rs hears each by itself and mixes them. Checked with three
+  tones here. A program can be left out of the sound, not out of the picture of a screen: Windows
+  lets a window hide itself, not another's.
+- **Discord takes the picture only as H.264, and Zeux's browser can't make it** (seen Dec 27: the
+  others get "Stream failed to start", error 2012, and half a minute later Discord's page
+  crashes). CEF's ready-made builds are without H.264 for sending (it needs `proprietary_codecs` and
+  Chrome's ffmpeg at build time; no switch turns it on; the graphics card's encoder isn't used for
+  calls either). So the page is asked first, and where it can't, Zeux says so and shares nothing.
+  It goes by itself with a browser that can: CEF 158 built by ourselves (100 GB and hours, and again
+  for each of Chromium's updates), or OBS's builds (ready, both systems, but an older Chromium). Not
+  decided. H.264 has patents, which whoever gives out such a build has to look at.
 - **The camera is shared in Discord's own window** (nn, Dec 26). Video in a call opens
   it at the same call; joined there, Discord takes the call along, and Zeux's hidden page leaves it.
   Chromium itself asks which screen or window, and whether the site may have the camera, in its own

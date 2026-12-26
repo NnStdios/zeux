@@ -293,9 +293,7 @@ mod windows {
         let screens = screens();
         if !picks {
             let name = if screens.len() > 1 { "All your screens" } else { "Your screen" };
-            let at = |i| unsafe { GetSystemMetrics(i) };
-            let whole = (at(SM_XVIRTUALSCREEN), at(SM_YVIRTUALSCREEN), at(SM_CXVIRTUALSCREEN), at(SM_CYVIRTUALSCREEN));
-            return vec![Source { id: String::new(), name: name.into(), window: false, picture: of_screen(whole), program: 0 }];
+            return vec![Source { id: String::new(), name: name.into(), window: false, picture: of_screen(whole()), program: 0 }];
         }
         let screens = screens.into_iter().enumerate().map(|(i, (id, at))| Source {
             id: format!("screen:{id}:0"),
@@ -306,6 +304,12 @@ mod windows {
         });
         let windows = windows().into_iter().map(|(w, name)| Source { id: format!("window:{}:0", w as usize), name, window: true, picture: of_window(w), program: super::programs::of(process(w)) });
         screens.chain(windows).collect()
+    }
+
+    /// Where all the screens are, together.
+    fn whole() -> (i32, i32, i32, i32) {
+        let at = |i| unsafe { GetSystemMetrics(i) };
+        (at(SM_XVIRTUALSCREEN), at(SM_YVIRTUALSCREEN), at(SM_CXVIRTUALSCREEN), at(SM_CYVIRTUALSCREEN))
     }
 
     /// The screens in use: their numbers (the browser's too) and where they are.

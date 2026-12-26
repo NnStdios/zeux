@@ -58,14 +58,14 @@ pub struct Open {
 
 /// Which of the computer's sound goes along with a shared screen. A program is its number in the
 /// system, and what it started is of it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sound {
     #[default]
     None,
-    /// What this program plays.
-    Of(u32),
-    /// What all the others play: this one is Zeux, as the others in the call would hear themselves.
-    Without(u32),
+    /// What these programs play.
+    Of(Vec<u32>),
+    /// What all the others play: one of these is Zeux, as the others in the call would hear themselves.
+    Without(Vec<u32>),
 }
 
 /// What a platform tells the browser. Its pages and questions have numbers it gives them, each

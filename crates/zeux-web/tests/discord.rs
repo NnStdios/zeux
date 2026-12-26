@@ -715,7 +715,7 @@ fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
 
     // what the computer plays goes along (a tone, for the tests), and the others hear it as it is
     for what in ["screen:0:0", ""] {
-        share_with(z, Some(what), Sound::Of(1));
+        share_with(z, Some(what), Sound::Of(vec![1]));
         let line = got(seen);
         assert!(line.ends_with("/1/true/false"), "{line}");
         p.voice();
@@ -729,7 +729,7 @@ fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
         shared(z, false);
     }
     // it can't be had: then only the picture
-    share_with(z, Some("screen:0:0"), Sound::Of(2));
+    share_with(z, Some("screen:0:0"), Sound::Of(vec![2]));
     assert!(got(seen).ends_with("/0/true/false"));
     p.voice();
     z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("without its sound")).then_some(()));

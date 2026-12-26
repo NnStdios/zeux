@@ -309,7 +309,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Join { mute, deaf } => desk.join(*mute, *deaf).await,
         What::Hush { mute, deaf } => desk.hush(*mute, *deaf).await,
         What::Leave => desk.leave(Duration::from_millis(800)).await,
-        What::Share { source, sound } => desk.share(source, *sound).await,
+        What::Share { source, sound } => desk.share(source, sound.clone()).await,
         What::Unshare => desk.unshare().await,
         What::Decline => desk.decline().await,
     };
@@ -954,8 +954,9 @@ impl Desk {
             return Err("Discord takes it only as H.264 video, which Zeux's browser can't make yet. The call goes on".into());
         }
         // (the picture goes without it too)
+        let with = sound != Sound::None;
         let silent = self.hand.sound(sound).await.err();
-        let heard = sound != Sound::None && silent.is_none();
+        let heard = with && silent.is_none();
         self.hand.share();
         let (hand, script) = (self.hand, picks(source));
         let picked = async {

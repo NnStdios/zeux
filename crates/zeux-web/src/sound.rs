@@ -1,9 +1,12 @@
-//! What the computer plays, for a shared screen: one program's sound, or all but Zeux's own. The
-//! browser itself has only all there is, with the others in the call in it, who'd hear themselves.
+//! What the computer plays, for a shared screen: some programs' sound, or all but Zeux's own and that
+//! of others left out. The browser itself has only all there is, with the others in the call in it,
+//! who'd hear themselves.
 //!
-//! On Windows it's the system's own "process loopback" (Windows 10 2004 and later); on Linux each
-//! stream is recorded by PulseAudio's `parec` (PipeWire has it too).
+//! On Windows it's the system's own "process loopback" (Windows 10 2004 and later), which gives one
+//! program or all but one: for more, each is heard by itself, and mixed here. On Linux each stream is
+//! recorded by PulseAudio's `parec` (PipeWire has it too).
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use zeux_core::web::Sound;
@@ -25,15 +28,15 @@ pub fn hear(sound: Sound, to: impl FnMut(Option<Vec<u8>>) -> bool + Send + 'stat
         .spawn(move || {
             let begun = |r| drop(tx.send(r));
             #[cfg(feature = "fake")]
-            match sound {
-                Sound::Of(1) => {
+            match &sound {
+                Sound::Of(v) if v[..] == [1] => {
                     begun(Ok(()));
                     return tone(Pieces::new(to));
                 }
-                Sound::Of(2) => return begun(Err("it's a made-up one".into())),
+                Sound::Of(v) if v[..] == [2] => return begun(Err("it's a made-up one".into())),
                 _ => {}
             }
-            system::hear(sound, begun, Pieces::new(to));
+            system::hear(&sound, begun, Pieces::new(to));
         })
         .map_err(|e| e.to_string())?;
     rx.recv().unwrap_or_else(|_| Err("it couldn't be begun".into()))
@@ -91,6 +94,61 @@ impl<T: FnMut(Option<Vec<u8>>) -> bool> Pieces<T> {
     }
 }
 
+/// How often it's looked at what plays, where several are heard: a program makes a new stream with
+/// each song.
+const LOOKS: Duration = Duration::from_secs(1);
+
+/// What came of one of several, until it's mixed.
+#[derive(Default)]
+struct Line {
+    came: VecDeque<i16>,
+    goes: bool,
+}
+
+impl Line {
+    /// More than this isn't kept (in samples): it'd only be heard late.
+    const KEPT: usize = RATE / 5 * 2;
+
+    fn add(&mut self, samples: impl Iterator<Item = i16>) {
+        self.came.extend(samples);
+        self.came.drain(..self.came.len().saturating_sub(Self::KEPT));
+    }
+
+    /// The next piece of it goes into the sum. It begins once there are two: what comes unevenly
+    /// has no holes then.
+    fn give(&mut self, sum: &mut [i32]) {
+        if !self.goes && self.came.len() < sum.len() * 2 {
+            return;
+        }
+        let n = self.came.len().min(sum.len());
+        self.goes = n == sum.len();
+        self.came.drain(..n).zip(sum).for_each(|(a, s)| *s += i32::from(a));
+    }
+}
+
+/// Several as one, a piece at a time as time goes by.
+struct Mixer {
+    began: Instant,
+    pieces: u32,
+}
+
+impl Mixer {
+    fn new() -> Self {
+        Mixer { began: Instant::now(), pieces: 0 }
+    }
+
+    /// The pieces that are due; `each` adds every line's to the sum.
+    fn mix<T: FnMut(Option<Vec<u8>>) -> bool>(&mut self, to: &mut Pieces<T>, mut each: impl FnMut(&mut [i32])) {
+        while self.began.elapsed() > Duration::from_millis(20) * self.pieces {
+            self.pieces += 1;
+            let mut sum = [0i32; PIECE * 2];
+            each(&mut sum);
+            let bytes: Vec<u8> = sum.iter().flat_map(|s| (*s).clamp(i16::MIN.into(), i16::MAX.into()).to_le_bytes().into_iter().take(2)).collect();
+            to.add(&bytes);
+        }
+    }
+}
+
 /// For the tests: 440 Hz.
 #[cfg(feature = "fake")]
 fn tone<T: FnMut(Option<Vec<u8>>) -> bool>(mut pieces: Pieces<T>) {
@@ -108,41 +166,228 @@ fn tone<T: FnMut(Option<Vec<u8>>) -> bool>(mut pieces: Pieces<T>) {
 
 #[cfg(windows)]
 mod system {
+    use std::collections::{HashMap, HashSet};
     use std::mem::ManuallyDrop;
     use std::sync::mpsc::{Sender, channel};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{CloseHandle, E_FAIL, HANDLE};
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-    use windows::Win32::System::Com::{BLOB, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
     use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
     use windows::Win32::System::Variant::VT_BLOB;
     use windows::core::{Interface, Ref, Result, implement};
 
-    use super::{Pieces, RATE, Sound};
+    use super::{LOOKS, Line, Mixer, Pieces, RATE, Sound};
 
-    pub fn hear<T: FnMut(Option<Vec<u8>>) -> bool>(sound: Sound, begun: impl FnOnce(std::result::Result<(), String>), mut pieces: Pieces<T>) {
-        let (id, mode) = match sound {
+    pub fn hear<T: FnMut(Option<Vec<u8>>) -> bool>(sound: &Sound, begun: impl FnOnce(std::result::Result<(), String>), mut pieces: Pieces<T>) {
+        let one = match sound {
+            Sound::Of(v) | Sound::Without(v) if v.is_empty() => return begun(Err("nothing was picked".into())),
             Sound::None => return begun(Err("nothing was picked".into())),
-            Sound::Of(id) => (id, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE),
-            Sound::Without(id) => (id, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE),
+            Sound::Of(v) => v.first().filter(|_| v.len() == 1).map(|id| (*id, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)),
+            Sound::Without(v) => v.first().filter(|_| v.len() == 1).map(|id| (*id, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)),
         };
-        // SAFETY: COM for this thread, let go of at its end, after all that's of it (in `Ear`)
+        // SAFETY: COM for this thread, let go of at its end, after all that's of it (the `Ear`s)
         unsafe {
             if let Err(e) = CoInitializeEx(None, COINIT_MULTITHREADED).ok() {
                 return begun(Err(e.message()));
             }
-            match Ear::new(id, mode) {
-                Ok(ear) => {
+            let no = |e| format!("Windows doesn't give it ({e})");
+            match one.map(|(id, mode)| Ear::new(id, mode)) {
+                Some(Ok(ear)) => {
                     begun(Ok(()));
                     if let Err(e) = ear.hear(&mut pieces) {
                         eprintln!("the computer's sound isn't heard any more: {e}");
                     }
                 }
-                Err(e) => begun(Err(format!("Windows doesn't give it ({e})"))),
+                Some(Err(e)) => begun(Err(no(e))),
+                None => {
+                    let mut several = Several::new(sound);
+                    match several.look() {
+                        Some(e) if several.heard.is_empty() => begun(Err(no(e))),
+                        _ => {
+                            begun(Ok(()));
+                            several.hear(&mut pieces);
+                        }
+                    }
+                }
             }
             CoUninitialize();
+        }
+    }
+
+    /// Several programs, each with an ear of its own.
+    struct Several<'a> {
+        sound: &'a Sound,
+        /// What those left out are called: one that's started anew is left out, too. (Not what ran
+        /// already, which the user saw, and could leave out: two of a kind are two.)
+        names: Vec<String>,
+        ran: HashSet<u32>,
+        heard: HashMap<u32, (Ear, Line)>,
+        looked: Instant,
+    }
+
+    impl Several<'_> {
+        fn new(sound: &Sound) -> Several<'_> {
+            let running = Running::now();
+            let names = match sound {
+                Sound::Without(v) => v.iter().filter_map(|id| running.0.get(id)).map(|(_, name)| name.clone()).collect(),
+                _ => vec![],
+            };
+            Several { sound, names, ran: running.0.into_keys().collect(), heard: HashMap::new(), looked: Instant::now() }
+        }
+
+        /// Hears what is to be heard now, and no more what isn't. Why not, if one can't be.
+        unsafe fn look(&mut self) -> Option<windows::core::Error> {
+            self.looked = Instant::now();
+            let playing = match self.sound {
+                Sound::Without(_) => match unsafe { sessions() } {
+                    Ok(v) => v,
+                    Err(e) => return Some(e),
+                },
+                _ => vec![],
+            };
+            let wanted = Running::now().wanted(self.sound, (&self.names, &self.ran), &playing);
+            self.heard.retain(|id, _| wanted.contains(id));
+            let mut why = None;
+            for id in wanted {
+                if !self.heard.contains_key(&id) {
+                    match unsafe { Ear::new(id, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE) } {
+                        Ok(ear) => drop(self.heard.insert(id, (ear, Line::default()))),
+                        Err(e) => why = Some(e),
+                    }
+                }
+            }
+            why
+        }
+
+        unsafe fn hear<T: FnMut(Option<Vec<u8>>) -> bool>(&mut self, pieces: &mut Pieces<T>) {
+            let mut mixer = Mixer::new();
+            while pieces.give() {
+                if self.looked.elapsed() > LOOKS {
+                    unsafe { self.look() };
+                }
+                self.heard.retain(|_, (ear, line)| {
+                    let to = |sound: Option<&[u8]>, frames: usize| match sound {
+                        Some(b) => line.add(b.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]))),
+                        None => line.add(std::iter::repeat_n(0, frames * 2)),
+                    };
+                    unsafe { ear.take(to) }.is_ok()
+                });
+                mixer.mix(pieces, |sum| self.heard.values_mut().for_each(|(_, line)| line.give(sum)));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    /// The processes that have something to be heard with, playing or not.
+    unsafe fn sessions() -> Result<Vec<u32>> {
+        let mut v = vec![];
+        unsafe {
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let devices = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for i in 0..devices.GetCount()? {
+                let sessions: IAudioSessionManager2 = devices.Item(i)?.Activate(CLSCTX_ALL, None)?;
+                let sessions = sessions.GetSessionEnumerator()?;
+                for i in 0..sessions.GetCount()? {
+                    let s: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
+                    if s.GetState()? != AudioSessionStateExpired {
+                        v.push(s.GetProcessId().unwrap_or(0));
+                    }
+                }
+            }
+        }
+        Ok(v)
+    }
+
+    /// What runs: each process with who started it, and what its file is called.
+    struct Running(HashMap<u32, (u32, String)>);
+
+    impl Running {
+        fn now() -> Running {
+            let mut v = HashMap::new();
+            // SAFETY: a list of the system's, closed again
+            unsafe {
+                if let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                    let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                    let mut more = Process32FirstW(all, &mut p).is_ok();
+                    while more {
+                        let name = &p.szExeFile[..p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len())];
+                        v.insert(p.th32ProcessID, (p.th32ParentProcessID, String::from_utf16_lossy(name).to_lowercase()));
+                        more = Process32NextW(all, &mut p).is_ok();
+                    }
+                    let _ = CloseHandle(all);
+                }
+            }
+            Running(v)
+        }
+
+        /// The process, who started it, who started that…
+        fn line(&self, id: u32) -> impl Iterator<Item = (u32, &str)> {
+            let mut at = Some(id);
+            std::iter::from_fn(move || {
+                let id = at.take()?;
+                let (by, name) = self.0.get(&id)?;
+                at = Some(*by).filter(|by| *by != id);
+                Some((id, name.as_str()))
+            })
+            .take(32)
+        }
+
+        /// The processes to hear, each with all it started; `playing`: those that have a sound.
+        /// None is in another's: it'd be heard twice.
+        fn wanted(&self, sound: &Sound, (names, ran): (&[String], &HashSet<u32>), playing: &[u32]) -> Vec<u32> {
+            let mut v: Vec<u32> = match sound {
+                Sound::None => vec![],
+                Sound::Of(ids) => ids.clone(),
+                Sound::Without(ids) => {
+                    let out = |id: u32| self.line(id).any(|(i, name)| ids.contains(&i) || !ran.contains(&i) && names.iter().any(|n| n == name));
+                    // (one that started one left out can't be had without it)
+                    let above: Vec<u32> = self.0.keys().filter(|id| out(**id)).flat_map(|id| self.line(*id).map(|(i, _)| i)).collect();
+                    // (0 is the system's own sounds)
+                    playing.iter().copied().filter(|id| *id != 0 && !out(*id) && !above.contains(id)).collect()
+                }
+            };
+            v.retain(|id| self.0.contains_key(id));
+            v.sort_unstable();
+            v.dedup();
+            let all = v.clone();
+            v.retain(|id| !self.line(*id).skip(1).any(|(i, _)| all.contains(&i)));
+            v
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn whom_to_hear() {
+            let p = |id: u32, by: u32, name: &str| (id, (by, name.to_string()));
+            // (4 is gone: nobody knows who started 40)
+            let r = Running(HashMap::from([
+                p(1, 0, "explorer.exe"),
+                p(10, 1, "firefox.exe"),
+                p(11, 10, "firefox.exe"),
+                p(20, 1, "steam.exe"),
+                p(21, 20, "game.exe"),
+                p(30, 20, "zeux.exe"),
+                p(31, 30, "zeux_web.exe"),
+                p(40, 4, "mpv.exe"),
+            ]));
+            let ran = HashSet::from([10]);
+            let none = (&[][..], &ran);
+            assert_eq!(r.wanted(&Sound::Of(vec![40, 10, 11, 99]), none, &[]), [10, 40]);
+            // all but Zeux: not Steam either, as Zeux was started by it, but the game it started
+            let playing = [0, 1, 11, 20, 21, 31, 40, 40];
+            assert_eq!(r.wanted(&Sound::Without(vec![30, 77]), none, &playing), [11, 21, 40]);
+            assert_eq!(r.wanted(&Sound::Without(vec![30, 10]), none, &playing), [21, 40]);
+            // it was started anew, and has another number; one that ran already is another one
+            let names = ["firefox.exe".to_string(), "mpv.exe".to_string()];
+            assert_eq!(r.wanted(&Sound::Without(vec![30, 9]), (&names, &HashSet::from([10, 11, 40])), &playing), [11, 21, 40]);
+            assert_eq!(r.wanted(&Sound::Without(vec![30, 9]), (&names, &HashSet::from([40])), &playing), [21, 40]);
         }
     }
 
@@ -191,16 +436,24 @@ mod system {
             unsafe {
                 while pieces.give() {
                     WaitForSingleObject(self.more, 20);
-                    while self.capture.GetNextPacketSize()? > 0 {
-                        let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0, 0);
-                        self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-                        if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
-                            pieces.add_silence(frames as usize);
-                        } else {
-                            pieces.add(std::slice::from_raw_parts(data, frames as usize * 4));
-                        }
-                        self.capture.ReleaseBuffer(frames)?;
-                    }
+                    self.take(|sound, frames| match sound {
+                        Some(b) => pieces.add(b),
+                        None => pieces.add_silence(frames),
+                    })?;
+                }
+                Ok(())
+            }
+        }
+
+        /// What came: its bytes (none: silence), and how many frames that is.
+        unsafe fn take(&self, mut to: impl FnMut(Option<&[u8]>, usize)) -> Result<()> {
+            unsafe {
+                while self.capture.GetNextPacketSize()? > 0 {
+                    let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0, 0);
+                    self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                    let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null();
+                    to((!silent).then(|| std::slice::from_raw_parts(data, frames as usize * 4)), frames as usize);
+                    self.capture.ReleaseBuffer(frames)?;
                 }
                 Ok(())
             }
@@ -236,7 +489,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use std::collections::{HashMap, VecDeque};
+    use std::collections::HashMap;
     use std::io::Read;
     use std::process::{Child, Command, Stdio};
     use std::sync::{Arc, Mutex};
@@ -244,17 +497,12 @@ mod system {
 
     use serde_json::Value;
 
-    use super::{PIECE, Pieces, RATE, Sound};
-
-    /// How often it's looked at what plays: a program makes a new stream with each song.
-    const LOOKS: Duration = Duration::from_secs(1);
-    /// More than this isn't kept of a stream (in samples): it'd only be heard late.
-    const KEPT: usize = RATE / 5 * 2;
+    use super::{LOOKS, Line, Mixer, Pieces, Sound};
 
     /// A stream that's recorded.
     struct Heard {
         parec: Child,
-        came: Arc<Mutex<VecDeque<i16>>>,
+        came: Arc<Mutex<Line>>,
     }
 
     impl Drop for Heard {
@@ -264,18 +512,23 @@ mod system {
         }
     }
 
-    pub fn hear<T: FnMut(Option<Vec<u8>>) -> bool>(sound: Sound, begun: impl FnOnce(Result<(), String>), mut pieces: Pieces<T>) {
+    pub fn hear<T: FnMut(Option<Vec<u8>>) -> bool>(sound: &Sound, begun: impl FnOnce(Result<(), String>), mut pieces: Pieces<T>) {
         if let Err(e) = playing().and_then(|_| Command::new("parec").arg("--version").output().map(drop).map_err(|e| format!("parec: {e}"))) {
             return begun(Err(format!("{e} (it needs pactl and parec, of PulseAudio's tools)")));
         }
         begun(Ok(()));
         let mut heard: HashMap<u64, Heard> = HashMap::new();
-        let (mut looked, began, mut mixed) = (None::<Instant>, Instant::now(), 0);
+        let (mut looked, mut mixer) = (None::<Instant>, Mixer::new());
+        // (what those left out are called: one that's started anew is left out, too)
+        let names: Vec<String> = match sound {
+            Sound::Without(v) => v.iter().filter_map(|id| called(*id)).collect(),
+            _ => vec![],
+        };
         while pieces.give() {
             if looked.is_none_or(|t| t.elapsed() > LOOKS) {
                 looked = Some(Instant::now());
                 if let Ok(v) = playing() {
-                    let wanted: Vec<u64> = v.into_iter().filter(|s| is_of(sound, s)).map(|s| s.n).collect();
+                    let wanted: Vec<u64> = v.into_iter().filter(|s| is_of(sound, &names, s)).map(|s| s.n).collect();
                     heard.retain(|n, h| wanted.contains(n) && matches!(h.parec.try_wait(), Ok(None)));
                     for n in wanted {
                         if !heard.contains_key(&n) && let Some(h) = record(n) {
@@ -284,17 +537,7 @@ mod system {
                     }
                 }
             }
-            while began.elapsed() > Duration::from_millis(20 * mixed) {
-                mixed += 1;
-                let mut sum = [0i32; PIECE * 2];
-                for h in heard.values() {
-                    let mut came = h.came.lock().unwrap_or_else(|e| e.into_inner());
-                    let n = came.len().min(sum.len());
-                    came.drain(..n).zip(&mut sum).for_each(|(a, s)| *s += i32::from(a));
-                }
-                let bytes: Vec<u8> = sum.iter().flat_map(|s| (*s).clamp(i16::MIN.into(), i16::MAX.into()).to_le_bytes()[..2].to_vec()).collect();
-                pieces.add(&bytes);
-            }
+            mixer.mix(&mut pieces, |sum| heard.values().for_each(|h| h.came.lock().unwrap_or_else(|e| e.into_inner()).give(sum)));
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -308,7 +551,7 @@ mod system {
             .spawn()
             .ok()?;
         let mut out = parec.stdout.take()?;
-        let came = Arc::new(Mutex::new(VecDeque::new()));
+        let came = Arc::new(Mutex::new(Line::default()));
         let to = came.clone();
         std::thread::spawn(move || {
             let (mut buf, mut have) = ([0u8; 4096], 0);
@@ -318,11 +561,7 @@ mod system {
                 }
                 // (whole frames, so left stays left)
                 let whole = n / 4 * 4;
-                let mut to = to.lock().unwrap_or_else(|e| e.into_inner());
-                to.extend(buf[..whole].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
-                let over = to.len().saturating_sub(KEPT);
-                to.drain(..over);
-                drop(to);
+                to.lock().unwrap_or_else(|e| e.into_inner()).add(buf[..whole].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
                 buf.copy_within(whole..n, 0);
                 have = n - whole;
             }
@@ -356,13 +595,18 @@ mod system {
         Some(v.iter().filter_map(of).collect())
     }
 
-    fn is_of(sound: Sound, s: &Stream) -> bool {
+    fn is_of(sound: &Sound, names: &[String], s: &Stream) -> bool {
+        let one_of = |v: &[u32]| s.id.is_some_and(|i| v.iter().any(|of| begun_by(i, *of)));
         match sound {
             Sound::None => false,
-            Sound::Of(of) => s.id.is_some_and(|i| begun_by(i, of)),
-            // (by its name too: in a sandbox its number may be another)
-            Sound::Without(of) => !s.zeux && !s.id.is_some_and(|i| begun_by(i, of)),
+            Sound::Of(v) => one_of(v),
+            // (Zeux by its name too: in a sandbox its number may be another)
+            Sound::Without(v) => !s.zeux && !one_of(v) && !s.id.and_then(called).is_some_and(|n| names.contains(&n)),
         }
+    }
+
+    fn called(id: u32) -> Option<String> {
+        std::fs::read_to_string(format!("/proc/{id}/comm")).ok().map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
     }
 
     /// The program is that one, or was started by it.
@@ -393,9 +637,13 @@ mod system {
             assert_eq!(v, Some(vec![one(41, Some(812), false), one(42, None, false), one(43, Some(7), true)]));
             let us = std::process::id();
             let (ours, unknown) = (one(1, Some(us), false), one(2, None, false));
-            assert!(is_of(Sound::Of(us), &ours) && !is_of(Sound::Without(us), &ours));
-            assert!(!is_of(Sound::Of(us), &unknown) && is_of(Sound::Without(us), &unknown));
-            assert!(!is_of(Sound::Without(us), &one(3, Some(7), true)));
+            let (of, without) = (Sound::Of(vec![1 << 30, us]), Sound::Without(vec![1 << 30, us]));
+            assert!(is_of(&of, &[], &ours) && !is_of(&without, &[], &ours));
+            assert!(!is_of(&of, &[], &unknown) && is_of(&without, &[], &unknown));
+            assert!(!is_of(&without, &[], &one(3, Some(7), true)));
+            // one of the same name
+            let other = Sound::Without(vec![1 << 30]);
+            assert!(is_of(&other, &[], &ours) && !is_of(&other, &[called(us).unwrap()], &ours));
             let started_us = std::os::unix::process::parent_id();
             assert!(begun_by(us, started_us) && !begun_by(started_us, us));
         }
@@ -423,25 +671,57 @@ mod tests {
         assert_eq!(got, [Some(BYTES), Some(BYTES), None, None, None, None, None, None]);
     }
 
-    /// By hand: `ZEUX_HEAR=of:1234 cargo test hears_a_program -- --ignored --nocapture`, with
+    #[test]
+    fn several_are_one() {
+        let (mut a, mut b, mut sum) = (Line::default(), Line::default(), [0i32; 4]);
+        a.add([1, 2, 3, 4, 5].into_iter());
+        a.give(&mut sum);
+        assert_eq!(sum, [0; 4], "it waits for a second piece");
+        a.add([6, 7, 8, 9].into_iter());
+        b.add([10; 8].into_iter());
+        a.give(&mut sum);
+        b.give(&mut sum);
+        assert_eq!(sum, [11, 12, 13, 14]);
+        sum = [0; 4];
+        a.give(&mut sum);
+        assert_eq!(sum, [5, 6, 7, 8]);
+        // (it ran out, and begins again with two)
+        sum = [0; 4];
+        a.give(&mut sum);
+        a.add([1, 1, 1].into_iter());
+        a.give(&mut sum);
+        assert_eq!(sum, [9, 0, 0, 0]);
+        a.add(std::iter::repeat_n(0, Line::KEPT * 2));
+        assert_eq!(a.came.len(), Line::KEPT);
+    }
+
+    /// By hand, one or several (`of:12,34`): `ZEUX_HEAR=of:1234 cargo test hears_a_program -- --ignored --nocapture`, with
     /// something playing in it.
     #[test]
     #[ignore]
     fn hears_a_program() {
         let Ok(which) = std::env::var("ZEUX_HEAR") else { return };
         let (how, id) = which.split_once(':').unwrap();
-        let id = id.parse().unwrap();
+        let id = id.split(',').map(|i| i.parse().unwrap()).collect();
         let (tx, rx) = std::sync::mpsc::channel();
         hear(if how == "of" { Sound::Of(id) } else { Sound::Without(id) }, move |p| tx.send(p).is_ok()).unwrap();
+        let mut heard = vec![];
         let (mut loud, mut sounds, mut all, end) = (0, 0, 0, Instant::now() + Duration::from_secs(2));
         while Instant::now() < end {
             let p = rx.recv_timeout(Duration::from_secs(1)).unwrap();
             all += 1;
             if let Some(p) = p {
+                heard.extend_from_slice(&p);
                 sounds += 1;
                 loud = loud.max(p.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs()).max().unwrap_or(0));
             }
         }
         println!("{which}: {all} pieces, {sounds} with sound, {loud} at the loudest");
+        // how loud each of these is in it: ZEUX_TONES=440,1000
+        let left: Vec<f64> = heard.chunks_exact(4).map(|b| f64::from(i16::from_le_bytes([b[0], b[1]]))).collect();
+        for hz in std::env::var("ZEUX_TONES").iter().flat_map(|t| t.split(',')).filter_map(|t| t.parse::<f64>().ok()) {
+            let at = |f: fn(f64) -> f64| left.iter().enumerate().map(|(n, v)| v * f(n as f64 / RATE as f64 * hz * std::f64::consts::TAU)).sum::<f64>();
+            println!("{hz} Hz: {:.0}", at(f64::sin).hypot(at(f64::cos)) * 2.0 / left.len().max(1) as f64);
+        }
     }
 }
