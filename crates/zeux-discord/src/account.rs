@@ -405,6 +405,11 @@ impl Online {
                         self.want_ack();
                     }
                 }
+                if let Some(room) = self.open.clone().filter(|_| c.posts) {
+                    if self.st.as_mut().is_some_and(|st| st.lay_out_posts(&room)) {
+                        self.send_timeline(&room);
+                    }
+                }
                 if c.members {
                     if let Some(room) = self.open.clone() {
                         self.send_members(&room);
@@ -567,11 +572,11 @@ impl Online {
         self.send_members(room);
         if matches!(kind, model::GUILD_VOICE | model::GUILD_STAGE | model::GUILD_FORUM | model::GUILD_MEDIA) || !can_read {
             let st = self.st.as_mut().unwrap();
-            st.timelines.entry(room.to_string()).or_insert(Timeline { msgs: Vec::new(), at_start: true });
-            self.send_timeline(room);
-            if matches!(kind, model::GUILD_FORUM | model::GUILD_MEDIA) && changed {
-                self.ctx.notice("Forum channels open in Discord for now.");
+            // (a forum: the posts that are known, with nothing asked for)
+            if !st.lay_out_posts(room) {
+                st.timelines.entry(room.to_string()).or_insert(Timeline { msgs: Vec::new(), at_start: true });
             }
+            self.send_timeline(room);
             return;
         }
         // the cached messages when they're up to date, else the latest page
@@ -590,6 +595,9 @@ impl Online {
     fn want_ack(&mut self) {
         let (Some(room), true) = (&self.open, self.focused) else { return };
         let Some(st) = &self.st else { return };
+        if st.chan(room).is_some_and(|(_, c)| c.is_forum()) {
+            return;
+        }
         let newest = st.timelines.get(room).and_then(|tl| tl.msgs.last()).map(|m| m.info.id.parse::<u64>().unwrap_or(0)).unwrap_or(0);
         let read = st.read.get(room).map(|r| r.last_read).unwrap_or(0);
         if newest > read && self.ack_at.is_none() {
@@ -963,7 +971,13 @@ impl Online {
 
     /// A message we can act on: Discord's, not our copy still sending.
     fn sent_msg(&self, room: &str, event: &str) -> Option<&model::Msg> {
-        let m = self.st.as_ref()?.msg(room, event)?;
+        let st = self.st.as_ref()?;
+        let m = st.msg(room, event)?;
+        // (a forum's posts are in their threads, not in the forum)
+        if st.chan(room).is_some_and(|(_, c)| c.is_forum()) {
+            self.ctx.notice("Open the post first");
+            return None;
+        }
         if m.info.pending || m.info.failed {
             self.ctx.notice("That message isn't on Discord yet");
             return None;

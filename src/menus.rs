@@ -428,9 +428,9 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
         v.push(icon(item("msg:forward", "Forward"), "forward"));
     }
     // its thread (threads don't nest: none inside one)
-    let threads = caps.threads && (caps.new_threads || m.thread_count > 0);
+    let threads = caps.threads && (caps.new_threads || crate::threads::has_one(&m));
     if threads && !m.pending && !m.system && crate::threads::current(app).is_none() {
-        v.push(icon(item("msg:thread", if m.thread_count > 0 { "Open thread" } else { "Create thread" }), "thread"));
+        v.push(icon(item("msg:thread", if crate::threads::has_one(&m) { "Open thread" } else { "Create thread" }), "thread"));
     }
     if !v.is_empty() {
         v.push(divider());

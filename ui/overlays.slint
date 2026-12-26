@@ -1908,7 +1908,7 @@ export component ThreadsPanel inherits Glass {
                             HorizontalLayout {
                                 spacing: 6px;
                                 Text {
-                                    text: t.thread-count == 1 ? "1 reply" : t.thread-count + " replies";
+                                    text: t.thread-count == 0 ? "No replies yet" : t.thread-count == 1 ? "1 reply" : t.thread-count + " replies";
                                     color: Theme.accent;
                                     font-weight: 650;
                                     font-size: Theme.fs-xs;
@@ -1922,7 +1922,7 @@ export component ThreadsPanel inherits Glass {
                                     horizontal-stretch: 1;
                                     overflow: elide;
                                 }
-                                if t.thread-time != "": Text {
+                                if t.thread-time != "" && t.thread-count > 0: Text {
                                     text: t.thread-time;
                                     color: Theme.text-faint;
                                     font-size: Theme.fs-xs;

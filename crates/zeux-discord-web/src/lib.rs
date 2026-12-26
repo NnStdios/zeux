@@ -336,6 +336,14 @@ fn messages_of(url: &str) -> Option<(String, bool)> {
     (!has("around") && !has("after")).then(|| (channel.to_string(), has("before")))
 }
 
+/// A forum's posts that were asked for: the forum.
+fn posts_of(url: &str) -> Option<String> {
+    let path = url.strip_prefix("https://discord.com/api/")?.split('?').next()?;
+    let mut parts = path.split('/').skip(1);
+    let (Some("channels"), Some(forum), Some(what), more, None) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { return None };
+    matches!((what, more), ("threads", Some("search")) | ("post-data", None)).then(|| forum.to_string())
+}
+
 // ---- an account at work ----
 
 struct Account {
@@ -474,6 +482,16 @@ impl Account {
                         Ok(b) => self.page_of(&channel, older, &b),
                         Err(e) => eprintln!("{}: a page of messages couldn't be read: {e}", self.ctx.id),
                     }
+                } else if let Some(forum) = posts_of(url) {
+                    match page.body(id).await {
+                        Ok(b) => {
+                            if let (Some(st), Ok(d)) = (self.st.as_mut(), serde_json::from_slice(&b)) {
+                                st.note_posts(&forum, &d);
+                                self.lay_out_posts();
+                            }
+                        }
+                        Err(e) => eprintln!("{}: a forum's posts couldn't be read: {e}", self.ctx.id),
+                    }
                 }
                 return;
             }
@@ -500,13 +518,25 @@ impl Account {
         }
     }
 
+    /// The posts of the forum on screen, if there is one.
+    fn lay_out_posts(&mut self) {
+        let Some(room) = self.open.clone() else { return };
+        if self.st.as_mut().is_some_and(|st| st.lay_out_posts(&room)) {
+            self.send_timeline(&room);
+        }
+    }
+
     async fn event(&mut self, page: &Page, t: &str, d: Value) {
         if let Some(action) = required_action(t, &d) {
             return self.stop(format!("Discord wants something done on this account first ({action}). Do it in the official Discord app, then restart Zeux."));
         }
         match t {
             "READY" => {
-                let st = State::from_ready(&d);
+                let mut st = State::from_ready(&d);
+                // (what the page has already it doesn't ask for again)
+                if let Some(old) = self.st.take() {
+                    st.keep_posts(old);
+                }
                 eprintln!("{}: ready ({} servers, {} chats)", self.ctx.id, st.guilds.len(), st.dms.len());
                 self.set_me(&st.me);
                 let order = st.order.clone();
@@ -520,6 +550,7 @@ impl Account {
                     // (it may be another page than the one the chat was opened in)
                     page.front(self.front);
                     self.go(page, &room).await;
+                    self.lay_out_posts();
                 }
             }
             "RESUMED" => {
@@ -544,6 +575,9 @@ impl Account {
                 }
                 if let Some(ch) = c.timeline.filter(|c| self.open.as_deref() == Some(c.as_str())) {
                     self.send_timeline(&ch);
+                }
+                if c.posts {
+                    self.lay_out_posts();
                 }
                 if let Some(room) = self.open.clone().filter(|_| c.members) {
                     self.send_members(&room);
@@ -668,6 +702,9 @@ impl Account {
         self.open = Some(room.clone());
         self.front = read;
         self.send_members(&room);
+        if let Some(st) = self.st.as_mut() {
+            st.lay_out_posts(&room);
+        }
         self.send_timeline(&room);
         if let Some(page) = page {
             page.front(read);
@@ -826,6 +863,17 @@ mod tests {
         // reading only: nothing Zeux would offer a button for
         let c = &m.capabilities;
         assert!(c.read_only && !c.reactions && !c.edits && !c.replies);
+    }
+
+    #[test]
+    fn what_a_forum_was_asked_for() {
+        let p = |u: &str| posts_of(&format!("https://discord.com/api/v9/{u}"));
+        assert_eq!(p("channels/12/threads/search?archived=true&sort_by=last_message_time&limit=25&offset=0").as_deref(), Some("12"));
+        assert_eq!(p("channels/12/post-data").as_deref(), Some("12"));
+        for other in ["channels/12/messages?limit=50", "channels/12/threads", "channels/12/post-data/1", "guilds/12/threads/search", "channels/12/threads/search/x"] {
+            assert_eq!(p(other), None, "{other}");
+        }
+        assert_eq!(posts_of("https://discord.com.example/api/v9/channels/12/post-data"), None);
     }
 
     #[test]

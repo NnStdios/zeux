@@ -1604,8 +1604,9 @@ component MessageRow inherits Rectangle {
                             }
                         }
                     }
-                    // the start of a thread: how many replies, the latest, a click away
-                    if m.thread-count > 0 && AppState.thread-root == "": HorizontalLayout {
+                    // the start of a thread: how many replies, the latest, a click away (a forum's
+                    // post is one before anybody answered)
+                    if (m.thread-count > 0 || m.thread-time != "") && AppState.thread-root == "": HorizontalLayout {
                         alignment: start;
                         padding-top: 4px;
                         // its own width, or the message's in a narrow chat (the latest reply elides)
@@ -1629,7 +1630,7 @@ component MessageRow inherits Rectangle {
                                     colorize: Theme.accent;
                                 }
                                 Text {
-                                    text: m.thread-count == 1 ? "1 reply" : m.thread-count + " replies";
+                                    text: m.thread-count == 0 ? "No replies yet" : m.thread-count == 1 ? "1 reply" : m.thread-count + " replies";
                                     color: Theme.accent;
                                     font-weight: 650;
                                     font-size: Theme.fs-sm;
@@ -1643,7 +1644,7 @@ component MessageRow inherits Rectangle {
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
-                                if m.thread-time != "": Text {
+                                if m.thread-time != "" && m.thread-count > 0: Text {
                                     text: m.thread-time;
                                     color: Theme.text-faint;
                                     font-size: Theme.fs-xs;
@@ -1733,7 +1734,7 @@ component MessageRow inherits Rectangle {
                         clicked => { AppState.reply(root.index); }
                     }
                     // its thread (threads don't nest: none inside one)
-                    if root.caps.threads && (root.caps.new-threads || m.thread-count > 0) && AppState.thread-root == "" && !m.pending: IconButton {
+                    if root.caps.threads && (root.caps.new-threads || m.thread-count > 0 || m.thread-time != "") && AppState.thread-root == "" && !m.pending: IconButton {
                         icon: Icons.thread;
                         size: 30px;
                         icon-size: 16px;

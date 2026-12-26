@@ -47,6 +47,13 @@ function add(id, before) {
   before ? list.prepend(li) : list.append(li)
 }
 
+// a forum has no messages: its posts are asked for, then the first messages of those without one
+const FORUM = '140'
+async function posts() {
+  await api(`/channels/${FORUM}/threads/search?archived=true&sort_by=last_message_time&sort_order=desc&limit=25&offset=0`)
+  await api(`/channels/${FORUM}/post-data`, 'POST')
+}
+
 async function load(before) {
   busy = true
   const got = await (await api(`/channels/${chat}/messages?${before ? `before=${before}&` : ''}limit=50`)).json()
@@ -74,7 +81,7 @@ function route() {
   if (!c || c === chat) return
   chat = c; first = last = null
   list.replaceChildren()
-  load()
+  c === FORUM ? posts() : load()
 }
 addEventListener('popstate', route)
 

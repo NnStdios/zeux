@@ -206,6 +206,11 @@ impl Chan {
         matches!(self.kind, GUILD_VOICE | GUILD_STAGE)
     }
 
+    /// Its threads are its posts, and it has no messages of its own.
+    pub fn is_forum(&self) -> bool {
+        matches!(self.kind, GUILD_FORUM | GUILD_MEDIA)
+    }
+
     /// Shown in the channel list.
     fn listed(&self) -> bool {
         matches!(self.kind, GUILD_TEXT | GUILD_VOICE | GUILD_CATEGORY | GUILD_NEWS | GUILD_STAGE | GUILD_FORUM | GUILD_MEDIA)
@@ -505,6 +510,8 @@ pub struct Changed {
     pub me: bool,
     /// Links whose card (embed) came in or changed.
     pub embeds: Vec<String>,
+    /// A server's threads changed, or a post's first message ([`State::lay_out_posts`]).
+    pub posts: bool,
 }
 
 /// A link's card from the message's own embed: Discord unfurls links itself and sends what it
@@ -521,6 +528,9 @@ pub struct Embed {
 /// Past this many cards kept, the oldest go (all of them: the open chat's come back as its
 /// messages are read again).
 const MAX_EMBEDS: usize = 2000;
+
+/// How many posts' first messages are kept.
+const MAX_FIRSTS: usize = 2000;
 
 fn clip(t: &str, n: usize) -> String {
     let t = t.trim();
@@ -585,6 +595,8 @@ pub struct State {
     pub embeds: HashMap<String, Embed>,
     /// Channel → when our latest message there went out (Unix ms), for its slow mode.
     pub sent_ms: HashMap<String, u64>,
+    /// A forum post (its thread) → its first message, as far as they came.
+    pub firsts: HashMap<String, Msg>,
 }
 
 impl State {
@@ -1014,6 +1026,75 @@ impl State {
         }
     }
 
+    /// Puts a forum's posts where another channel has its messages: each as its first message under
+    /// its title, in the order they were written. What was answered is the post's thread. false:
+    /// that's no forum.
+    pub fn lay_out_posts(&mut self, forum: &str) -> bool {
+        let Some((g, _)) = self.chan(forum).filter(|(_, c)| c.is_forum()) else { return false };
+        let mut posts: Vec<&Chan> = g.channels.iter().filter(|c| c.is_thread() && c.parent.as_deref() == Some(forum) && g.can_view(&self.me.id, c)).collect();
+        posts.sort_by_key(|c| sf_str(&c.id));
+        let msgs = posts
+            .into_iter()
+            .map(|c| {
+                let row = self.thread_row(c);
+                let mut m = self.firsts.get(&c.id).cloned().unwrap_or_else(|| Msg { info: row.clone(), ..Default::default() });
+                let said = if self.firsts.contains_key(&c.id) { m.info.text.as_str() } else { "" };
+                m.info.text = format!("## {}\n{said}", row.text.replace('\n', " ")).trim_end().to_string();
+                (m.info.thread_count, m.info.thread_ts_ms) = (row.thread_count, row.thread_ts_ms);
+                m
+            })
+            .collect();
+        self.timelines.insert(forum.to_string(), Timeline { msgs, at_start: true });
+        true
+    }
+
+    /// What Discord's client was told of a forum's posts: a page of its list (`threads/search`:
+    /// archived ones too, with their first messages), or the first messages of some of them
+    /// (`post-data`).
+    pub fn note_posts(&mut self, forum: &str, d: &Value) {
+        let threads: Vec<Chan> = arr(d, "threads").iter().map(Chan::from_json).filter(|c| c.parent.as_deref() == Some(forum)).collect();
+        if let Some(g) = self.guilds.iter_mut().find(|g| g.channels.iter().any(|c| c.id == forum)) {
+            threads.into_iter().for_each(|t| g.upsert_thread(t));
+        }
+        let mut firsts: Vec<&Value> = arr(d, "first_messages").iter().collect();
+        for (_, post) in d.get("threads").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(u) = post.pointer("/owner/user") {
+                self.add_user(u);
+            }
+            firsts.extend(post.get("first_message"));
+        }
+        for m in firsts.into_iter().filter(|m| m.is_object()) {
+            self.note_first(&id_of(m, "channel_id"), m);
+        }
+    }
+
+    /// What `old` knew of forum posts and a new READY doesn't tell: the archived ones, and first
+    /// messages.
+    pub fn keep_posts(&mut self, old: State) {
+        for g in old.guilds {
+            let Some(new) = self.guilds.iter_mut().find(|n| n.id == g.id) else { continue };
+            for c in g.channels.into_iter().filter(|c| c.archived) {
+                if !new.channels.iter().any(|n| n.id == c.id) {
+                    new.upsert_thread(c);
+                }
+            }
+        }
+        self.firsts = old.firsts;
+    }
+
+    /// A post's first message, which has the post's own id.
+    fn note_first(&mut self, post: &str, m: &Value) {
+        let msg = self.message(m);
+        if self.firsts.len() >= MAX_FIRSTS {
+            self.firsts.clear();
+        }
+        self.firsts.insert(post.to_string(), msg);
+    }
+
+    fn is_post(&self, thread: &str) -> bool {
+        self.chan(thread).and_then(|(g, c)| c.parent.as_ref().and_then(|p| g.channels.iter().find(|x| x.id == *p))).is_some_and(Chan::is_forum)
+    }
+
     /// The permission sending needs: in a thread, Send Messages in Threads.
     pub fn send_perm(&self, channel: &str) -> u64 {
         match self.chan(channel) {
@@ -1417,7 +1498,8 @@ impl State {
             "MESSAGE_CREATE" => {
                 let channel = id_of(d, "channel_id");
                 let msg = self.message(d);
-                let id = sf_str(&msg.info.id);
+                let msg_id = msg.info.id.clone();
+                let id = sf_str(&msg_id);
                 let msg_ts = msg.info.ts_ms;
                 self.set_last(&channel, id);
                 let is_dm = self.dm(&channel).is_some();
@@ -1445,8 +1527,14 @@ impl State {
                     }
                 }
                 // a thread's message: its count, and the line under the message that started it
+                // (which has the thread's own id, and doesn't count)
                 let ts = msg_ts;
-                if let Some(parent) = self.chan_mut(&channel).filter(|c| c.is_thread()).map(|c| {
+                let starts_it = msg_id == channel;
+                if starts_it && self.is_post(&channel) {
+                    self.note_first(&channel, d);
+                    ch.posts = true;
+                }
+                if let Some(parent) = self.chan_mut(&channel).filter(|c| c.is_thread() && !starts_it).map(|c| {
                     c.count += 1;
                     c.parent.clone().unwrap_or_default()
                 }) {
@@ -1464,6 +1552,7 @@ impl State {
                 let gid = id_of(d, "guild_id");
                 if let Some(g) = self.guilds.iter_mut().find(|g| g.id == gid) {
                     g.upsert_thread(Chan::from_json(d));
+                    ch.posts = true;
                 }
             }
             "THREAD_DELETE" => {
@@ -1471,6 +1560,8 @@ impl State {
                 for g in self.guilds.iter_mut() {
                     g.channels.retain(|c| !(c.is_thread() && c.id == id));
                 }
+                self.firsts.remove(&id);
+                ch.posts = true;
             }
             "THREAD_LIST_SYNC" => {
                 // all active threads of these channels (of the server when none are named):
@@ -1488,11 +1579,16 @@ impl State {
                     for t in threads {
                         g.upsert_thread(t);
                     }
+                    ch.posts = true;
                 }
             }
             "MESSAGE_UPDATE" => {
                 let channel = id_of(d, "channel_id");
                 let id = id_of(d, "id");
+                if id == channel && d.get("author").is_some() && self.firsts.contains_key(&id) {
+                    self.note_first(&id, d);
+                    ch.posts = true;
+                }
                 let links = self.timelines.get(&channel).and_then(|tl| tl.msgs.iter().find(|m| m.info.id == id)).map(|m| zeux_core::preview_links(&m.info.text));
                 if d.get("author").is_some() && links.is_some() {
                     let msg = self.message(d);
@@ -1511,6 +1607,9 @@ impl State {
                 let ids: Vec<String> = if t == "MESSAGE_DELETE" { vec![id_of(d, "id")] } else { arr(d, "ids").iter().filter_map(|i| i.as_str().map(str::to_string)).collect() };
                 if let Some(h) = self.heard.get_mut(&channel) {
                     h.retain(|m| !ids.contains(&m.id));
+                }
+                if ids.contains(&channel) && self.firsts.remove(&channel).is_some() {
+                    ch.posts = true;
                 }
                 if let Some(tl) = self.timelines.get_mut(&channel) {
                     let before = tl.msgs.len();
@@ -2155,6 +2254,56 @@ mod tests {
         let mut st = State::from_ready(&ready());
         st.apply("PRESENCES_REPLACE", &json!([{"user": {"id": "201"}, "status": "dnd", "activities": []}]));
         assert_eq!(st.dm_list()[0].presence, "dnd");
+    }
+
+    #[test]
+    fn a_forum_shows_its_posts() {
+        let mut st = State::from_ready(&ready());
+        let forum = json!({"id": "140", "guild_id": "100", "type": 15, "name": "help", "position": 7, "parent_id": "120"});
+        st.guilds[0].channels.push(Chan::from_json(&forum));
+        let post = |id: &str, count: u32, archived: bool| json!({"id": id, "guild_id": "100", "parent_id": "140", "owner_id": "201", "type": 11,
+            "name": format!("post {id}"), "message_count": count, "last_message_id": id, "thread_metadata": {"archived": archived, "locked": false}});
+        let first = |id: &str, text: &str| json!({"id": id, "channel_id": id, "type": 0, "content": text, "timestamp": "2026-12-20T12:00:00+00:00",
+            "author": {"id": "201", "username": "friend1", "global_name": "Friend One"}, "attachments": [], "embeds": [], "mentions": []});
+        let rows = |st: &mut State| {
+            assert!(st.lay_out_posts("140"));
+            st.timelines["140"].msgs.iter().map(|m| (m.info.id.clone(), m.info.text.clone(), m.info.thread_count)).collect::<Vec<_>>()
+        };
+        assert!(!st.lay_out_posts("110"), "no forum");
+        assert!(rows(&mut st).is_empty());
+        // (the channels' own list doesn't grow)
+        let listed = st.servers()[0].channels.len();
+        let (a, b, c) = ("1250000000000000000", "1251000000000000000", "1252000000000000000");
+        assert!(st.apply("THREAD_LIST_SYNC", &json!({"guild_id": "100", "threads": [post(b, 2, false)]})).posts);
+        assert_eq!(rows(&mut st), [(b.to_string(), format!("## post {b}"), 2)]);
+        // what the page was answered: an archived one too, and first messages; in the order they were written
+        st.note_posts("140", &json!({"threads": [post(a, 5, true)], "members": [], "has_more": false, "first_messages": [first(a, "how do I …?")]}));
+        st.note_posts("140", &json!({"threads": {b: {"owner": {"user": {"id": "201", "username": "friend1"}}, "first_message": first(b, "**it** breaks")}, c: {"owner": null, "first_message": null}}}));
+        assert_eq!(rows(&mut st), [(a.to_string(), format!("## post {a}\nhow do I …?"), 5), (b.to_string(), format!("## post {b}\n**it** breaks"), 2)]);
+        assert_eq!(st.servers()[0].channels.len(), listed);
+        // connected anew: what isn't told again is still there
+        let mut again = State::from_ready(&ready());
+        again.guilds[0].channels.push(Chan::from_json(&forum));
+        again.keep_posts(st);
+        st = again;
+        assert_eq!(rows(&mut st), [(a.to_string(), format!("## post {a}\nhow do I …?"), 5)]);
+        st.apply("THREAD_LIST_SYNC", &json!({"guild_id": "100", "threads": [post(b, 2, false)]}));
+        // a new one: its first message is no answer, the next one is
+        assert!(st.apply("THREAD_CREATE", &post(c, 0, false)).posts);
+        assert!(st.apply("MESSAGE_CREATE", &first(c, "me too")).posts);
+        assert_eq!(rows(&mut st)[2], (c.to_string(), format!("## post {c}\nme too"), 0));
+        let mut answer = first("1253000000000000000", "same here");
+        answer["channel_id"] = json!(c);
+        assert_eq!(st.apply("MESSAGE_CREATE", &answer).timeline.as_deref(), Some("140"));
+        assert_eq!(st.timelines["140"].msgs[2].info.thread_count, 1);
+        assert_eq!(rows(&mut st)[2].2, 1);
+        // edited, deleted, and then the whole post
+        assert!(st.apply("MESSAGE_UPDATE", &first(c, "me too!")).posts);
+        assert_eq!(rows(&mut st)[2].1, format!("## post {c}\nme too!"));
+        assert!(st.apply("MESSAGE_DELETE", &json!({"id": c, "channel_id": c, "guild_id": "100"})).posts);
+        assert_eq!(rows(&mut st)[2].1, format!("## post {c}"));
+        assert!(st.apply("THREAD_DELETE", &json!({"id": c, "guild_id": "100", "parent_id": "140", "type": 11})).posts);
+        assert_eq!(rows(&mut st).len(), 2);
     }
 
     #[test]

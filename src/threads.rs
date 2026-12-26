@@ -28,6 +28,11 @@ pub fn leave(app: &mut App, ui: &AppWindow) {
     s.set_show_threads(false);
 }
 
+/// It has a thread, even one where nobody answered yet (a forum's post).
+pub fn has_one(m: &Message) -> bool {
+    m.thread_count > 0 || !m.thread_time.is_empty()
+}
+
 /// Message `mi` of the chat: its thread opens (a new one, for a message that has none).
 pub fn open(app: &mut App, ui: &AppWindow, mi: usize) {
     let Some(m) = app.messages.row_data(mi) else { return };
@@ -39,7 +44,7 @@ pub fn open(app: &mut App, ui: &AppWindow, mi: usize) {
         features::toast(ui, &format!("{} has no threads", caps.name));
         return;
     }
-    if !caps.new_threads && m.thread_count == 0 {
+    if !caps.new_threads && !has_one(&m) {
         features::toast(ui, &format!("Start threads in the {} app for now", caps.name));
         return;
     }
@@ -59,7 +64,7 @@ pub fn close(app: &mut App, ui: &AppWindow) {
 
 /// What the header calls a thread: its first message's first line.
 fn title_of(m: &Message) -> String {
-    let line = m.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let line = m.text.lines().map(str::trim).map(|l| l.trim_start_matches('#').strip_prefix(' ').unwrap_or(l)).find(|l| !l.is_empty()).unwrap_or("");
     let t = if !line.is_empty() {
         line.to_string()
     } else if !m.file_name.is_empty() {

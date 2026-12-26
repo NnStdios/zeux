@@ -29,6 +29,9 @@ const TOKEN: &str = "made.up.t0ken";
 const ANA: &str = "201";
 const GENERAL: &str = "110";
 const DM: &str = "400";
+const FORUM: &str = "140";
+/// Two of its posts: an old one, which only the forum's own list has, and one that's going on.
+const POSTS: [&str; 2] = ["1240000000000000000", "1241000000000000000"];
 const PICTURE: &str = "https://cdn.discordapp.com/avatars/201/abc.png?size=80";
 
 /// An 8 × 8 PNG.
@@ -62,8 +65,16 @@ fn msg(channel: &str, id: &str, text: &str) -> Value {
         "author": {"id": ANA, "username": "friend1", "global_name": "Friend One", "avatar": "abc", "discriminator": "0"}, "attachments": [], "embeds": [], "mentions": [], "mention_roles": [], "pinned": false})
 }
 
-/// 60 messages in #general, one in the DM.
+fn post(id: &str, name: &str, count: u32, archived: bool) -> Value {
+    json!({"id": id, "guild_id": "100", "parent_id": FORUM, "owner_id": ANA, "type": 11, "name": name, "message_count": count, "last_message_id": id,
+        "thread_metadata": {"archived": archived, "locked": false}})
+}
+
+/// 60 messages in #general, one in the DM, one in a post.
 fn messages(path: &str) -> Value {
+    if let Some(p) = POSTS.iter().find(|p| path.contains(&format!("/channels/{p}/"))) {
+        return json!([msg(p, p, "it won't start")]);
+    }
     if path.contains(&format!("/channels/{DM}/")) {
         return json!([msg(DM, "1250000000000000000", "psst")]);
     }
@@ -93,6 +104,14 @@ fn answer(mut s: Tls, host: &str, site: &Site, seen: &Sender<Asked>) {
                 std::thread::sleep(Duration::from_millis(50));
             }
             (200, "text/plain", TOKEN.into())
+        }
+        p if p.contains(&format!("/channels/{FORUM}/threads/search?")) => {
+            let found = json!({"threads": [post(POSTS[0], "Old question", 4, true)], "members": [], "has_more": false, "total_results": 1, "first_messages": [msg(POSTS[0], POSTS[0], "how do I?")]});
+            (200, "application/json", found.to_string().into_bytes())
+        }
+        p if p.ends_with(&format!("/channels/{FORUM}/post-data")) => {
+            let data = json!({"threads": {POSTS[1]: {"owner": null, "first_message": msg(POSTS[1], POSTS[1], "it won't start")}}});
+            (200, "application/json", data.to_string().into_bytes())
         }
         p if p.starts_with("/api/") && p.contains("/messages?") => (200, "application/json", messages(p).to_string().into_bytes()),
         p if p.starts_with("/api/") => (204, "application/json", Vec::new()),
@@ -160,6 +179,8 @@ fn welcome(peers: &Receiver<Peer>) -> Peer {
     assert_eq!(p.told(2)["token"], TOKEN);
     let mut ready: Value = serde_json::from_str(include_str!("../../zeux-discord/tests/ready.json")).unwrap();
     ready["guilds"][0]["channels"][4]["last_message_id"] = json!(id(60));
+    ready["guilds"][0]["channels"].as_array_mut().unwrap().push(json!({"id": FORUM, "type": 15, "name": "help", "position": 9, "parent_id": "120", "permission_overwrites": []}));
+    ready["guilds"][0]["threads"] = json!([post(POSTS[1], "Broken", 0, false)]);
     p.event("READY", ready);
     p.ws.send(Frame::text("{}")).unwrap();
     p
@@ -428,6 +449,15 @@ fn an_account_from_its_sign_in_to_its_end() {
     send(&z, AccountCommand::Open { room: GENERAL.into(), read: true });
     asked(&seen, &format!("POST /api/v9/channels/{GENERAL}/messages/{}/ack", id(62)));
 
+    send(&z, AccountCommand::Open { room: DM.into(), read: true });
+    z.wait(|e| chat(e, DM).filter(|c| c.1 == "psst"));
+
+    // a forum: its posts, as the page was told of them, and one of them opened
+    send(&z, AccountCommand::Open { room: FORUM.into(), read: true });
+    z.wait(|e| chat(e, FORUM).and_then(is(2, "## Old question\nhow do I?", "## Broken\nit won't start", true)));
+    let thread = format!("{FORUM}{THREAD}{}", POSTS[1]);
+    send(&z, AccountCommand::Open { room: thread.clone(), read: true });
+    z.wait(|e| chat(e, &thread).and_then(is(1, "it won't start", "it won't start", true)));
     send(&z, AccountCommand::Open { room: DM.into(), read: true });
     z.wait(|e| chat(e, DM).filter(|c| c.1 == "psst"));
 
