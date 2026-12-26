@@ -1033,8 +1033,10 @@ impl State {
             tl.msgs = page;
             tl.at_start = at_start;
         } else {
-            // (what's still on its way, or couldn't be sent, is only here)
-            for m in tl.msgs.drain(..).filter(|m| (m.info.pending || m.info.failed) && !arrived.contains(&m.info.id)) {
+            // (what's still on its way, or couldn't be sent, is only here; what's newer than the
+            // page came while it was being fetched)
+            let newest = page.last().map_or(0, |m| sf_str(&m.info.id));
+            for m in tl.msgs.drain(..).filter(|m| if m.info.pending || m.info.failed { !arrived.contains(&m.info.id) } else { sf_str(&m.info.id) > newest }) {
                 let at = page.partition_point(|x| sf_str(&x.info.id) <= sf_str(&m.info.id));
                 page.insert(at, m);
             }
@@ -2581,6 +2583,10 @@ mod tests {
         st.pending("110", "1300000000000000020", "on its way", "", None);
         let theirs = json!({"id": "1300000000000000012", "channel_id": "110", "type": 0, "content": "hi", "author": {"id": "202", "username": "two"}});
         st.add_page("110", &[theirs, m.clone()], false, 2);
+        let ids: Vec<&str> = st.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
+        assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000012", "1300000000000000020"]);
+        // so is one that came after Discord put the page together
+        st.add_page("110", &[m.clone()], false, 1);
         let ids: Vec<&str> = st.timelines["110"].msgs.iter().map(|m| m.info.id.as_str()).collect();
         assert_eq!(ids, ["1300000000000000005", "1300000000000000009", "1300000000000000012", "1300000000000000020"]);
         // custom emoji seen on reactions can be named for the API
