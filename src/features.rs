@@ -3374,10 +3374,12 @@ mod tests {
 
     #[test]
     fn where_files_are_saved() {
-        let t = "# made by xdg\nXDG_DOWNLOAD_DIR=\"$HOME/dl\"\nXDG_PICTURES_DIR=\"/mnt/pics\"\nXDG_MUSIC_DIR=\"$HOME/\"\n";
-        let f = |k| folder_in(t, k, Path::new("/home/x"));
+        // (a whole path, on Windows, has its drive)
+        let pics = if cfg!(windows) { "C:/mnt/pics" } else { "/mnt/pics" };
+        let t = format!("# made by xdg\nXDG_DOWNLOAD_DIR=\"$HOME/dl\"\nXDG_PICTURES_DIR=\"{pics}\"\nXDG_MUSIC_DIR=\"$HOME/\"\n");
+        let f = |k| folder_in(&t, k, Path::new("/home/x"));
         assert_eq!(f("XDG_DOWNLOAD_DIR").unwrap(), Path::new("/home/x/dl"));
-        assert_eq!(f("XDG_PICTURES_DIR").unwrap(), Path::new("/mnt/pics"));
+        assert_eq!(f("XDG_PICTURES_DIR").unwrap(), Path::new(pics));
         assert_eq!((f("XDG_MUSIC_DIR"), f("XDG_VIDEOS_DIR")), (None, None));
 
         let d = std::env::temp_dir().join(format!("zeux-save-{}", std::process::id()));
