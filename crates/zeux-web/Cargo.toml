@@ -2,13 +2,8 @@
 name = "zeux-web"
 version = "0.1.0"
 edition = "2024"
-description = "Zeux: the hidden browser (CEF) that platforms without an API of their own share."
+description = "Zeux: the hidden browser that platforms without an API of their own share."
 license = "MIT OR Apache-2.0"
-
-[lib]
-name = "zeux_web"
-# (cdylib: what CEF's bootstrap program loads on Windows)
-crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "zeux-web"
@@ -26,18 +21,18 @@ required-features = ["fake"]
 fake = []
 
 [dependencies]
-# Chromium. Its version and the browser's go together: `=`, and raised often (Chromium's security
-# fixes). Building downloads CEF itself (~170 MB) unless CEF_PATH has it.
-cef = { version = "=158.1.1", default-features = false, features = ["sandbox", "resources"] }
 zeux-core = { path = "../zeux-core" }
 zeux-plugin = { path = "../zeux-plugin" }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "process", "io-util", "io-std"] }
 serde_json = "1"
 base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Pipes"] }
+getrandom = "0.3"
 # (COM, for the sound of a program: src/sound.rs)
 windows = { version = "0.62", features = [
     "Win32_Media_Audio",
@@ -62,4 +57,5 @@ panic = "abort"
 strip = true
 
 # Not a member of Zeux's workspace: a plain build of Zeux, and its tests, do without the browser.
+# (Electron isn't Cargo's: scripts/electron.py gets it.)
 [workspace]

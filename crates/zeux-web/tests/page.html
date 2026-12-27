@@ -216,12 +216,12 @@ const VOICE = { 130: 'Lounge', 131: 'Den' }
 const channels = document.getElementById('channels'), rtc = document.getElementById('rtc'), switches = document.querySelectorAll('section [role=switch]')
 let tell, stuck = false, rings = null, call = null, stream = null, mute = false, deaf = false, screen = null, others = false
 
-// (the browser of the tests makes no H.264: here it says that it does, unless it's told not to)
+// (whether the browser makes H.264 it says itself, unless it's told not to)
 let h264 = true
 const makes = RTCRtpSender.getCapabilities.bind(RTCRtpSender)
 RTCRtpSender.getCapabilities = kind => {
   const c = makes(kind)
-  if (kind === 'video') c.codecs = [...c.codecs.filter(c => c.mimeType !== 'video/H264'), ...h264 ? [{ mimeType: 'video/H264', clockRate: 90000 }] : []]
+  if (kind === 'video' && !h264) c.codecs = c.codecs.filter(c => c.mimeType !== 'video/H264')
   return c
 }
 

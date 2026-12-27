@@ -10,11 +10,9 @@ use zeux_plugin::part::{Part, Peer};
 use zeux_plugin::wire::RawValue;
 use zeux_core::web::{Answer, Ask, Open, PART, Seen, Told};
 
-use crate::engine::{Options, Page};
-use crate::gate::Gate;
+use crate::engine::{self, Options, Page};
 
 pub struct Browser {
-    gate: Gate,
     /// The folder all profiles are in.
     root: PathBuf,
     /// The platforms in touch, by name: what they ask is done in turn, once the browser runs.
@@ -28,8 +26,8 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Browser {
-    pub fn new(gate: Gate, root: PathBuf) -> Browser {
-        Browser { gate, root, peers: Mutex::default() }
+    pub fn new(root: PathBuf) -> Browser {
+        Browser { root, peers: Mutex::default() }
     }
 }
 
@@ -46,7 +44,7 @@ impl Part for Browser {
         let mut peers = locked(&self.peers);
         let tx = peers.entry(from.name().to_string()).or_insert_with(|| {
             let (tx, rx) = mpsc::unbounded_channel();
-            tokio::spawn(work(self.gate.clone(), self.root.clone(), from.clone(), rx));
+            tokio::spawn(work(self.root.clone(), from.clone(), rx));
             tx
         });
         let _ = tx.send(ask);
@@ -59,7 +57,7 @@ impl Part for Browser {
 }
 
 /// Does what a platform asks, until it's gone.
-async fn work(gate: Gate, root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedReceiver<Ask>) {
+async fn work(root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedReceiver<Ask>) {
     let pages = Pages::default();
     while let Some(ask) = rx.recv().await {
         match ask {
@@ -69,7 +67,7 @@ async fn work(gate: Gate, root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedRece
                     told(Seen::NoBrowser(format!("{:?} is no profile of its own", open.profile)));
                     continue;
                 }
-                if let Err(e) = gate.start(&root).await {
+                if let Err(e) = engine::start(&root, &[]).await {
                     told(Seen::NoBrowser(e));
                     continue;
                 }
@@ -82,6 +80,10 @@ async fn work(gate: Gate, root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedRece
             Ask::Close { page } => {
                 let page = locked(&pages).remove(&page);
                 drop(page);
+            }
+            Ask::Forget { ask, profile } => {
+                let (root, own) = (root.clone(), profile_ok(peer.name(), &profile));
+                answer(&peer, ask, own.then_some(async move { engine::forget(&root, &profile).await }), |()| Answer::Done);
             }
             Ask::Front { page, front } => {
                 if let Some(p) = locked(&pages).get(&page) {

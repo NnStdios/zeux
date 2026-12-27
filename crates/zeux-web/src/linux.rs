@@ -7,10 +7,9 @@ use std::path::Path;
 /// Whether Chromium's sandbox can work here, asked as Chromium itself asks: it would end the
 /// whole program with a line in the log, and this says what to do about it. The sandbox takes a
 /// namespace of its own, which some systems let no program make (Ubuntu since 23.10), or the
-/// helper beside this program, once root has given it its rights.
-pub fn sandbox() -> Result<(), String> {
-    let helper = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("chrome-sandbox");
-    if own_namespace() || has_rights(&helper) {
+/// helper beside the browser, once root has given it its rights.
+pub fn sandbox(helper: &Path) -> Result<(), String> {
+    if own_namespace() || has_rights(helper) {
         return Ok(());
     }
     let h = helper.display();

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use zeux_core::web::{Seen, host_of};
 
-use crate::engine::{self, Options, Page, Started};
+use crate::engine::{self, Options, Page};
 
 pub struct Probe {
     url: String,
@@ -58,19 +58,17 @@ fn plain(url: &str) -> &str {
     url.split(['?', '#']).next().unwrap_or(url)
 }
 
-pub fn run(p: Probe, s: &Started) -> i32 {
+pub fn run(p: Probe) -> i32 {
     let root: PathBuf = std::env::temp_dir().join(format!("zeux-web-probe-{}", p.keep.clone().unwrap_or_else(|| std::process::id().to_string())));
     let keep = p.keep.is_some();
-    let mut switches: Vec<_> = engine::SWITCHES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-    switches.extend(p.switches.clone());
-    let profile = root.join("page");
-    let r = engine::run(s, &root, switches, move || {
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
-            rt.block_on(watch(p, profile));
-            engine::quit();
-        });
+    let (switches, profile) = (p.switches.clone(), root.join("page"));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let r = rt.block_on(async {
+        engine::start(&root, &switches).await?;
+        watch(p, profile).await;
+        Ok::<_, String>(())
     });
+    engine::quit();
     // (its processes let go of the files a moment later)
     for _ in 0..if keep { 0 } else { 20 } {
         if std::fs::remove_dir_all(&root).is_ok() || !root.exists() {

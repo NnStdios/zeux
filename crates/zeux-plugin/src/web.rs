@@ -45,6 +45,9 @@ const SLOWEST: Duration = Duration::from_secs(90);
 /// How long the browser stays once there's no page any more: the next one may come right after.
 const LINGERS: Duration = Duration::from_secs(10);
 
+/// How long it may take to delete a profile.
+const FORGETS: Duration = Duration::from_secs(20);
+
 /// What this plugin has in the browser.
 #[derive(Default)]
 struct Browser {
@@ -91,6 +94,11 @@ impl Browser {
         if let Some(p) = self.pages.remove(&page) {
             let _ = p.tx.send(last);
         }
+        self.done();
+    }
+
+    /// Without a page, the browser isn't needed much longer.
+    fn done(&self) {
         if self.pages.is_empty() {
             let then = self.last;
             tokio::spawn(async move {
@@ -361,19 +369,28 @@ impl Profile {
         self.dir.join("Preferences").exists() || self.dir.join("Network").exists()
     }
 
-    /// Deletes it, with the sign-in. Its pages are closed.
+    /// Deletes it, with the sign-in. Its pages are closed. (The browser does it, which may have its
+    /// files open; if there's no browser, they're only files.)
     pub async fn forget(&self) -> Result<(), String> {
-        let mut why = String::new();
-        // (the browser lets go of its files a moment after the page closed)
-        for _ in 0..40 {
-            match std::fs::remove_dir_all(&self.dir) {
-                Ok(()) => return Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(e) => why = e.to_string(),
+        let asked = {
+            let mut b = browser();
+            let (tx, rx) = oneshot::channel();
+            let n = b.next();
+            if self.dir.exists() && b.out.is_some() {
+                b.asked.insert(n, tx);
+                b.ask(&Ask::Forget { ask: n, profile: self.name.clone() });
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            rx
+        };
+        let done = tokio::time::timeout(FORGETS, asked).await;
+        browser().done();
+        if matches!(done, Ok(Ok(Ok(Answer::Done)))) {
+            return Ok(());
         }
-        Err(format!("{}: {why}", self.dir.display()))
+        match std::fs::remove_dir_all(&self.dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", self.dir.display())),
+            _ => Ok(()),
+        }
     }
 }
 

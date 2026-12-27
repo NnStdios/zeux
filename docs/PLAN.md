@@ -311,14 +311,23 @@ client of one's own. Their web clients work in any browser. nn, Dec 25: a hidden
 as a plugin of its own, only for those who turn it on; what it gets is shown by Zeux itself, so
 it doesn't look like a browser; notifications always come; Linux too.
 
-- **The browser is Chromium through CEF** (`cef` 158), as it is: it says it's Chrome 158 because
-  it is, nothing about it is disguised, and if a site doesn't want it, that's that. Not
-  WebKitGTK (no WebRTC, WhatsApp turns it away), not Qt WebEngine (an older Chromium with Qt on
-  top), not a Chromium of our own (100 GB to build, a security release every two weeks).
+- **The browser is Chromium as Electron has it** (nn, Dec 27: "like Equibop's, if that's possible";
+  45.8, Chromium 156; until then CEF 158, whose ready-made builds can't send H.264). It's downloaded
+  as the Electron project gives it out and checked against its hash (`scripts/electron.py`), without
+  what a page that's never looked at doesn't need (3D, languages, Node's switches). Measured on
+  Discord's own sign-in page: 384 MB of memory where CEF took 509, since it draws without the
+  graphics card. Not WebKitGTK (no WebRTC, WhatsApp turns it away), not Qt WebEngine (an older
+  Chromium with Qt on top), not a Chromium of our own (100 GB to build, a security release every
+  two weeks). Electron's come as often: `VERSION` in that script is to be raised with them.
+- **It's a program of its own** (`browser/zeux-browser`), which `zeux_web` starts with the first page
+  and ends. A small script in it (`crates/zeux-web/app/main.js`) opens the pages and says what they
+  may do; it and `zeux_web` talk over a pipe with a random name that only takes the process just
+  started (on Linux a pair of sockets). No port is open, and a page has nothing of Zeux's or Node's
+  in it.
 - **The user signs in themselves**, in a window of the site itself whose title says whose page it
   is. Then the page goes on hidden, never painted, its pictures not loaded.
 - **Zeux listens to what the page receives** (its WebSocket's messages, the answers with a chat's
-  history) through DevTools inside the process: no port is open. What the page *sends* is dropped
+  history) through DevTools, from inside the browser. What the page *sends* is dropped
   by its name, unread: the token is in there. The sign-in stays in the browser's own profile,
   `parts/web/<protocol>-<account>/` in Zeux's data folder, deleted with the account.
 - **Zeux asks the site for nothing by itself.** A chat opened in Zeux is opened in the page, which
@@ -329,8 +338,8 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **It's a plugin of its own, a part** (§9.1): platforms ask it for pages (`zeux_core::web`), and
   get what each page receives; a platform reaches only its own pages. It starts with the first page
   and ends some seconds after the last, one browser for all platforms and accounts. In Chromium's
-  sandbox on Windows too (that's why the program there is CEF's own `bootstrapc.exe`, which loads
-  `zeux_web.dll`).
+  sandbox on both systems. (A removed account's folder can't go while the browser runs, which has it
+  open: it's emptied at once, and deleted when the browser ends.)
 - **What you write in Zeux is written in that page** (nn, Dec 26; `zeux_discord_web::write`), as
   somebody at its keyboard would: the text goes into the page's own message box and Enter sends it,
   a reply, an edit, a reaction, a pin and a deletion go by the client's own shortcuts on the
@@ -400,20 +409,15 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **A small picture of what you share** (nn, Dec 27) is in the call's card, or over the DM's messages,
   while it goes on. Zeux takes it here once a second, so it says what is being captured, not that the
   others get it. Not on Linux, where only the system knows what was picked.
-- **Discord takes the picture only as H.264, and Zeux's browser can't make it** (seen Dec 27: the
-  others get "Stream failed to start", error 2012, and half a minute later Discord's page
-  crashes). CEF's ready-made builds are without H.264 for sending (it needs `proprietary_codecs` and
-  Chrome's ffmpeg at build time; no switch turns it on; the graphics card's encoder isn't used for
-  calls either). So the page is asked first, and where it can't, Zeux says so and shares nothing.
-  It goes by itself with a browser that can: CEF 158 built by ourselves (100 GB and hours, and again
-  for each of Chromium's updates), or OBS's builds (ready, both systems, but an older Chromium). Not
-  decided. H.264 has patents, which whoever gives out such a build has to look at.
+- **Discord takes the picture only as H.264**, which Electron's Chromium makes itself (OpenH264, by the
+  processor: 1.4 ms for a picture of 960 × 540, measured here). CEF's ready-made builds can't: until
+  Dec 27 the others got "Stream failed to start", error 2012. The page is still asked first, and
+  where it can't, Zeux says so and shares nothing. H.264 has patents, which whoever gives out the
+  browser has to look at.
 - **The camera is shared in Discord's own window** (nn, Dec 26). Video in a call opens
   it at the same call; joined there, Discord takes the call along, and Zeux's hidden page leaves it.
-  Chromium itself asks which screen or window, and whether the site may have the camera, in its own
-  dialogs, which no page and not Zeux can answer for you. For that the window is of Chrome's own kind
-  (`Open::own`, CEF's Chrome style, without a toolbar): the only Chrome commands in it are those for
-  text and the page's size. Who shares has **LIVE** in the list; a click on it opens that window at
+  In that window (`Open::own`) you're asked whether the site may have the camera, and which screen or
+  window it gets, by the browser itself, which no page and not Zeux can answer for you. Who shares has **LIVE** in the list; a click on it opens that window at
   their channel, to watch there. In Zeux itself neither is shown yet.
 - **Not in Zeux yet, so there too**: search, new threads and forum posts,
   the text chat of a voice channel. (Search would be typed into the client's search bar. How that
@@ -426,10 +430,10 @@ it doesn't look like a browser; notifications always come; Linux too.
   messages of ten or so of the active posts and for 25 of the older ones: the other active ones
   have only their title, and there's no scrolling further back yet.
 - **Building it**: `scripts/build-web.ps1` (Windows). The browser isn't in the workspace, as it needs
-  CEF (a 173 MB download) and CMake. The folders it makes in `target/web/dist`, `web` (the browser,
-  340 MB, most of it `libcef.dll`) and `discord-web` (4 MB), go to `plugins/` in Zeux's folder;
-  `-Install` puts them there. `-Linux` builds them
-  for Linux from Windows, with zig as Zeux's own Linux build, into
+  Electron (a 140 MB download); that is only laid out, not built, so a build from nothing takes a
+  minute. The folders it makes in `target/web/dist`, `web` (the browser, 290 MB, most of it Chromium)
+  and `discord-web` (4 MB), go to `plugins/` in Zeux's folder; `-Install` puts them there. `-Linux`
+  builds them for Linux from Windows, with zig as Zeux's own Linux build, into
   `dist/zeux-web-linux-x86_64.tar.gz`, to unpack in `~/.config/zeux/plugins/`. Built, but not yet run
   on Linux.
 - **Testing it**: `scripts/build-web.ps1 -Test` takes the real plugins and the real browser through

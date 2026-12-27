@@ -1,12 +1,11 @@
 # Builds the hidden browser some platforms share (crates\zeux-web), with everything it runs on, and
 # the platforms that need it (zeux-discord-web), into target\web\dist: a folder each, which go to
-# plugins\ in Zeux's folder. -Install puts them there too, for the Zeux of whoever runs this. CEF
-# comes from CEF_PATH, or is downloaded by the build (~170 MB). -Test runs the tests instead: with a
-# Discord made up on this computer, in a build of its own (target\web-fake) that can't reach any
-# other. -Linux builds them for Linux instead, into dist\zeux-web-linux-x86_64.tar.gz: with zig, as
-# scripts\build-linux.ps1 (what that needs, this does too).
-# On Windows its program is CEF's own bootstrapc.exe, which loads zeux_web.dll: only so do the
-# browser's processes run in Chromium's sandbox.
+# plugins\ in Zeux's folder. -Install puts them there too, for the Zeux of whoever runs this. The
+# browser itself is Electron, as its project gives it out (scripts\electron.py downloads it, 140 MB,
+# once, with Python). -Test runs the tests instead: with a Discord made up on this computer, in a
+# build of its own (target\web-fake) that can't reach any other. -Linux builds them for Linux
+# instead, into dist\zeux-web-linux-x86_64.tar.gz: with zig, as scripts\build-linux.ps1 (what that
+# needs, this does too).
 param([switch]$Test, [switch]$Install, [switch]$Linux)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -14,18 +13,25 @@ $crate = Join-Path $root 'crates\zeux-web'
 # (where the platforms' programs are: they're built as Zeux is)
 $built = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 
+# (the browser, laid out as the plugin has it)
+function Get-Electron($platform) {
+    $there = Join-Path $root "target\electron-$platform"
+    python -I (Join-Path $PSScriptRoot 'electron.py') $platform $there | Out-Host
+    if ($LASTEXITCODE) { throw 'Electron could not be had' }
+    $there
+}
+
 if ($Linux) {
     # (cargo says how far it is on stderr: no error)
     $ErrorActionPreference = 'Continue'
-    $before = $env:CARGO_TARGET_DIR, $env:CEF_PATH
+    $before = $env:CARGO_TARGET_DIR
     $env:CARGO_TARGET_DIR = Join-Path $root 'target\web-linux'
-    $env:CEF_PATH = Join-Path $root 'target\cef-linux'
     . (Join-Path $PSScriptRoot 'zig\linux-env.ps1')
     Push-Location $crate
     cargo build --release --target x86_64-unknown-linux-gnu --bin zeux-web
     $failed = $LASTEXITCODE
     Pop-Location
-    $env:CARGO_TARGET_DIR, $env:CEF_PATH = $before
+    $env:CARGO_TARGET_DIR = $before
     if (-not $failed) {
         Push-Location $root
         cargo build --release --locked --target x86_64-unknown-linux-gnu -p zeux-discord-web
@@ -34,22 +40,19 @@ if ($Linux) {
     }
     if ($failed) { throw 'cargo build failed' }
     $out = Join-Path $root 'target\web-linux\x86_64-unknown-linux-gnu\release'
-    $libcef = Join-Path $root 'target\web-linux\libcef.so'
-    & (Join-Path $env:LIBCLANG_PATH 'llvm-strip.exe') --strip-all -o $libcef (Join-Path $out 'libcef.so')
-    if ($LASTEXITCODE) { throw 'llvm-strip failed' }
+    $browser = Get-Electron 'linux-x64'
     New-Item -ItemType Directory -Force (Join-Path $root 'dist') | Out-Null
-    python -I (Join-Path $PSScriptRoot 'package-web-linux.py') $out $libcef (Join-Path $built 'x86_64-unknown-linux-gnu\release\zeux-discord-web') (Join-Path $root 'crates') (Join-Path $root 'dist\zeux-web-linux-x86_64.tar.gz')
+    python -I (Join-Path $PSScriptRoot 'package-web-linux.py') (Join-Path $out 'zeux-web') $browser (Join-Path $built 'x86_64-unknown-linux-gnu\release\zeux-discord-web') (Join-Path $root 'crates') (Join-Path $root 'dist\zeux-web-linux-x86_64.tar.gz')
     if ($LASTEXITCODE) { throw 'packing failed' }
     exit 0
 }
 
 # (put back at the end: they'd stay in the shell this was started from)
-$before = $env:CARGO_TARGET_DIR, $env:CEF_PATH, $env:CARGO_PROFILE_RELEASE_PANIC
+$before = $env:CARGO_TARGET_DIR, $env:ZEUX_ELECTRON
 $env:CARGO_TARGET_DIR = Join-Path $root $(if ($Test) { 'target\web-fake' } else { 'target\web' })
-if (-not $env:CEF_PATH) { $env:CEF_PATH = Join-Path $root 'target\cef' }
-$cef = $env:CEF_PATH
-# (tests unwind, a program doesn't: Cargo would make zeux_web.dll twice at once, in one place)
-if ($Test) { $env:CARGO_PROFILE_RELEASE_PANIC = 'unwind' }
+$browser = Get-Electron 'win32-x64'
+# (for the tests)
+$env:ZEUX_ELECTRON = $browser
 
 Push-Location $crate
 try {
@@ -57,11 +60,11 @@ try {
         # (the plugin the tests use the browser with)
         cargo build --release --features fake --example zeux-discord-web
         if (-not $LASTEXITCODE) { cargo test --release --features fake --lib --test discord }
-    } else { cargo build --release --lib }
+    } else { cargo build --release }
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Pop-Location
-    $env:CARGO_TARGET_DIR, $env:CEF_PATH, $env:CARGO_PROFILE_RELEASE_PANIC = $before
+    $env:CARGO_TARGET_DIR, $env:ZEUX_ELECTRON = $before
 }
 if ($Test) { exit 0 }
 Push-Location $root
@@ -75,15 +78,11 @@ if (Test-Path $dists) { Remove-Item $dists -Recurse -Force }
 $discord = Join-Path $dists 'discord-web'
 New-Item -ItemType Directory -Force $discord | Out-Null
 Copy-Item (Join-Path $built 'release\zeux-discord-web.exe'), (Join-Path $root 'crates\zeux-discord-web\plugin.toml'), (Join-Path $root 'crates\zeux-discord-web\icon.svg') $discord
-$out = Join-Path $root 'target\web\release'
 $dist = Join-Path $dists 'web'
-New-Item -ItemType Directory -Force (Join-Path $dist 'locales') | Out-Null
-# what a page without 3D and Vulkan does without: dxcompiler, d3dcompiler, vulkan, swiftshader
-$files = 'chrome_elf.dll', 'libcef.dll', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'chrome_100_percent.pak', 'chrome_200_percent.pak', 'zeux_web.dll'
-foreach ($f in $files) { Copy-Item (Join-Path $out $f) $dist -Force }
-Copy-Item (Join-Path $out 'locales\en-US.pak') (Join-Path $dist 'locales') -Force
-Copy-Item (Join-Path $out 'bootstrapc.exe') (Join-Path $dist 'zeux_web.exe') -Force
-Copy-Item (Join-Path $crate 'plugin.toml'), (Join-Path $crate 'icon.svg'), (Join-Path $cef '158.0.7\cef_windows_x86_64\CREDITS.html') $dist -Force
+New-Item -ItemType Directory -Force $dist | Out-Null
+Copy-Item (Join-Path $root 'target\web\release\zeux-web.exe') (Join-Path $dist 'zeux_web.exe')
+Copy-Item (Join-Path $crate 'plugin.toml'), (Join-Path $crate 'icon.svg') $dist
+Copy-Item $browser (Join-Path $dist 'browser') -Recurse
 foreach ($d in Get-ChildItem $dists -Directory) {
     '{0}: {1:N1} MB' -f $d.FullName, ((Get-ChildItem $d.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
 }
@@ -91,7 +90,7 @@ foreach ($d in Get-ChildItem $dists -Directory) {
 if ($Install) {
     $plugins = Join-Path $env:LOCALAPPDATA 'Zeux\plugins'
     # (a program that runs can't be written over)
-    if (Get-Process zeux_web, zeux-discord-web -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$plugins\*" }) {
+    if (Get-Process zeux_web, zeux-browser, zeux-discord-web -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$plugins\*" }) {
         throw 'The plugins are running: close Zeux, then run this again.'
     }
     New-Item -ItemType Directory -Force $plugins | Out-Null

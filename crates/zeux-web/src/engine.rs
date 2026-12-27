@@ -1,33 +1,37 @@
-//! The hidden browser: Chromium through CEF, one for every page.
+//! The hidden browser: Chromium as Electron has it, one for every page.
 //!
 //! A page is a site's own web client, signed in by the user in a window of the site itself
 //! ([`Page::open`] with `shown`). Hidden, it isn't painted at all: Zeux only listens to what the
-//! site sends it ([`Seen`]), through the browser's own DevTools, inside this process (no port is
-//! open), and shows that itself. Nothing of Zeux's stays in the page: a line of script runs in it, or
-//! a key is pressed, only when the user does something in Zeux that the page has to do too
-//! ([`Reach::run`], [`Reach::press`]).
+//! site sends it ([`Seen`]), through the browser's own DevTools (no port is open), and shows that
+//! itself. Nothing of Zeux's stays in the page: a line of script runs in it, or a key is pressed,
+//! only when the user does something in Zeux that the page has to do too ([`Reach::run`],
+//! [`Reach::press`]).
 //!
 //! What the page sends is never looked at: those events are dropped by their name, unread, as the
 //! sign-in's token is in them ([`HEARD`]).
 //!
 //! A page has the microphone, and is heard, only while the user is in a call in it, which they joined
-//! in Zeux, or while it's theirs, in a window ([`Page::call`]). A hidden one never has the camera or
-//! the screen; in the user's own window the browser itself asks them for those ([`Options::own`]).
+//! in Zeux, or while it's theirs, in a window ([`Page::call`]). A hidden one never has the camera, and
+//! the screen only once each time the user picked what to share ([`Page::share`]); in the user's own
+//! window they are asked for those ([`Options::own`]).
 //!
-//! CEF works on the program's main thread ([`run`]); everything here can be called from any other.
+//! The browser is a program of its own, which this one starts ([`start`]) and ends ([`quit`]). What it
+//! does there, and what a page may, is in `app/main.js`: the two talk over a pipe only they have, a
+//! line of JSON each.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::Duration;
 
 use base64::Engine as _;
-use cef::*;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
-use zeux_core::web::{Seen, Sound, host_of};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{OnceCell, mpsc, oneshot};
+use zeux_core::web::{Seen, Sound};
 
 use crate::sound;
 
@@ -42,27 +46,12 @@ const HEARD: [&str; 6] = [
     "Network.loadingFailed",
 ];
 
-/// How much of the answers the browser keeps for [`Reach::body`], in bytes.
-const KEPT: u32 = 24 << 20;
-
-/// The largest file fetched (a picture for a chat, or one to save), in bytes.
-const LARGEST: usize = 200 << 20;
-
-/// How often a hidden page may draw itself, a second: hardly ever, and as any page does while it's in
-/// front ([`Page::front`]). Nobody sees it, but what a page opens takes a few pictures to be there.
-const DRAWS: (i32, i32) = (1, 60);
-
-/// How long a page may keep the microphone once the call is over, in milliseconds.
-const LETS_GO: i64 = 8000;
-
-/// How long a page's profile stays open after it, in milliseconds: one that is opened again while
-/// the browser still puts it away never is.
-const LEFT: i64 = 3000;
-
 /// How long a page may take to answer what it's asked.
 const ANSWERS: Duration = Duration::from_secs(15);
-/// How long after the user picked what to share a page may begin to capture it.
-const SHARES: Duration = Duration::from_secs(15);
+
+/// How long the browser may take to start, and to end once it's told to.
+const STARTS: Duration = Duration::from_secs(60);
+const ENDS: Duration = Duration::from_secs(8);
 
 pub struct Options {
     /// The page's profile (cookies, storage): a folder right under the engine's root, not deeper.
@@ -70,8 +59,8 @@ pub struct Options {
     pub url: String,
     /// A window, for signing in. Otherwise the page is never on screen.
     pub shown: bool,
-    /// A window that is Chrome's in all but its toolbar: the camera and the screen are there for
-    /// the user to give, in Chrome's own dialogs.
+    /// A window that is the user's own: the camera and the screen are there for them to give, when
+    /// the page wants them.
     pub own: bool,
     /// The sites the page itself may go to, with what's under them ("discord.com").
     pub hosts: Vec<String>,
@@ -84,27 +73,23 @@ pub struct Page {
     id: u32,
 }
 
-type Answered = oneshot::Sender<Result<Value, String>>;
-
-/// A page on the browser's thread.
+/// What is there of a page on this side.
 struct Live {
-    browser: Browser,
-    window: Option<Window>,
-    _heard: Option<Registration>,
-    waiting: HashMap<i32, Answered>,
-    last: i32,
+    tx: mpsc::UnboundedSender<Seen>,
+    /// The answers that have begun: the request, its address and status.
+    begun: HashMap<String, (String, u16)>,
     /// The user is in a call in it.
     call: bool,
-    /// How often that changed.
-    calls: u64,
-    /// It has the microphone.
-    holds: bool,
-    /// Until then it may begin to capture the screen, once.
-    share: Option<Instant>,
     /// What the computer plays, on its way into its call.
     sound: Option<Sounding>,
     /// How often that was asked for, or ended.
     sounds: u64,
+}
+
+impl Live {
+    fn see(&self, s: Seen) {
+        let _ = self.tx.send(s);
+    }
 }
 
 /// The computer's sound in a page: what makes it a track, as long as it's wanted.
@@ -119,97 +104,95 @@ impl Drop for Sounding {
     }
 }
 
-thread_local! {
-    /// The pages, on the browser's thread.
-    static PAGES: RefCell<HashMap<u32, Live>> = RefCell::new(HashMap::new());
-    /// The profiles of the pages that closed just now ([`LEFT`]).
-    static PROFILES: RefCell<VecDeque<RequestContext>> = const { RefCell::new(VecDeque::new()) };
+/// What it comes to, and the file if it's one.
+type Answered = Result<(Value, Vec<u8>), String>;
+
+/// A question on its way.
+struct Asked {
+    page: u32,
+    back: oneshot::Sender<Answered>,
+    /// The pieces of a file so far.
+    file: Vec<u8>,
 }
 
-/// What a page's handlers share.
-struct Link {
-    id: u32,
-    url: String,
-    shown: bool,
-    own: bool,
-    hosts: Vec<String>,
-    title: String,
-    tx: mpsc::UnboundedSender<Seen>,
-    /// The answers that have begun: the request, its address and status.
-    begun: Mutex<HashMap<String, (String, u16)>>,
+#[derive(Default)]
+struct World {
+    /// To the browser. None: there is none.
+    to: Option<mpsc::UnboundedSender<String>>,
+    pages: HashMap<u32, Live>,
+    asked: HashMap<u64, Asked>,
+    last: u64,
+    /// It's to end.
+    quitting: bool,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
-impl Link {
-    fn see(&self, s: Seen) {
-        let _ = self.tx.send(s);
+fn world() -> MutexGuard<'static, World> {
+    static WORLD: LazyLock<Mutex<World>> = LazyLock::new(Mutex::default);
+    WORLD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl World {
+    fn say(&self, v: Value) {
+        if let Some(to) = &self.to {
+            let _ = to.send(v.to_string());
+        }
+    }
+
+    /// Asks the browser something about a page (0: about none); `v` is what, without the number.
+    fn ask(&mut self, page: u32, mut v: Value) -> oneshot::Receiver<Answered> {
+        let (back, rx) = oneshot::channel();
+        if self.to.is_some() && (page == 0 || self.pages.contains_key(&page)) {
+            self.last += 1;
+            v["ask"] = self.last.into();
+            v["page"] = page.into();
+            self.asked.insert(self.last, Asked { page, back, file: Vec::new() });
+            self.say(v);
+        }
+        rx
     }
 }
 
 impl Page {
+    /// Opens a page, once the browser runs ([`start`]).
     pub fn open(o: Options) -> (Page, mpsc::UnboundedReceiver<Seen>) {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let id = LAST.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::unbounded_channel();
-        let link = Arc::new(Link { id, url: o.url, shown: o.shown, own: o.shown && o.own, hosts: o.hosts, title: o.title, tx, begun: Mutex::default() });
-        let profile = o.profile;
-        on_ui(move || create(link, &profile));
+        let live = Live { tx, begun: HashMap::new(), call: false, sound: None, sounds: 0 };
+        let mut w = world();
+        if w.to.is_none() || w.quitting {
+            live.see(Seen::Failed { url: o.url, error: "the browser isn't there".into() });
+            live.see(Seen::Closed);
+            return (Page { id }, rx);
+        }
+        w.pages.insert(id, live);
+        w.say(json!({ "do": "open", "page": id, "profile": o.profile, "url": o.url, "shown": o.shown, "own": o.shown && o.own, "hosts": o.hosts, "title": o.title, "heard": HEARD }));
         (Page { id }, rx)
     }
 
     /// Whether the page is in front of the user: what Zeux shows of it is. Otherwise it's a tab in
     /// the background, which draws nothing. One in a window comes before the others.
     pub fn front(&self, front: bool) {
-        let id = self.id;
-        on_ui(move || {
-            let (host, window) = PAGES.with_borrow(|p| p.get(&id).map_or((None, None), |l| (l.browser.host(), l.window.clone())));
-            if let Some(w) = window {
-                if front {
-                    if w.is_minimized() != 0 {
-                        w.restore();
-                    }
-                    w.activate();
-                }
-                return;
-            }
-            if let Some(h) = host {
-                h.set_windowless_frame_rate(if front { DRAWS.1 } else { DRAWS.0 });
-                h.was_hidden(i32::from(!front));
-                h.set_focus(i32::from(front));
-            }
-        });
+        world().say(json!({ "do": "front", "page": self.id, "front": front }));
     }
 
     /// The user is in a call in this page, or left it. Only that long may it have the microphone,
     /// and is it heard; one that keeps the microphone after it is closed.
     pub fn call(&self, on: bool) {
-        let id = self.id;
-        on_ui(move || {
-            let host = PAGES.with_borrow_mut(|p| {
-                let l = p.get_mut(&id)?;
-                (l.call, l.calls, l.share) = (on, l.calls + 1, None);
-                (l.sound, l.sounds) = (None, l.sounds + 1);
-                l.browser.host()
-            });
-            if let Some(h) = host {
-                h.set_audio_muted(i32::from(!on));
-            }
-            if !on {
-                lets_go(id);
-            }
+        let mut w = world();
+        w.say(json!({ "do": "call", "page": self.id, "on": on }));
+        let was = w.pages.get_mut(&self.id).and_then(|l| {
+            (l.call, l.sounds) = (on, l.sounds + 1);
+            l.sound.take()
         });
+        drop((w, was));
     }
 
     /// The user picked something of their screen to share in this page's call: it may begin to
     /// capture that once, now.
     pub fn share(&self) {
-        let id = self.id;
-        on_ui(move || {
-            PAGES.with_borrow_mut(|p| {
-                if let Some(l) = p.get_mut(&id).filter(|l| l.call) {
-                    l.share = Some(Instant::now() + SHARES);
-                }
-            });
-        });
+        world().say(json!({ "do": "share", "page": self.id }));
     }
 
     pub fn reach(&self) -> Reach {
@@ -219,21 +202,7 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
-        let id = self.id;
-        on_ui(move || {
-            // (not while PAGES is borrowed: closing calls back here)
-            let found = PAGES.with_borrow(|p| p.get(&id).map(|l| (l.browser.clone(), l.window.clone())));
-            if let Some((browser, window)) = found {
-                match window {
-                    Some(w) => w.close(),
-                    None => {
-                        if let Some(h) = browser.host() {
-                            h.close_browser(1);
-                        }
-                    }
-                }
-            }
-        });
+        world().say(json!({ "do": "close", "page": self.id }));
     }
 }
 
@@ -269,7 +238,7 @@ impl Reach {
     pub fn run_with_sound(self, script: &str) -> impl Future<Output = Result<Value, String>> + Send + 'static {
         let script = format!("function() {{ return ({script})(this.track) }}");
         async move {
-            let object = self.live(|l| l.sound.as_ref().map(|s| s.object.clone())).await.flatten().ok_or("there is no sound for it")?;
+            let object = self.live(|l| l.sound.as_ref().map(|s| s.object.clone())).flatten().ok_or("there is no sound for it")?;
             came_to(&self.call_on(&object, &script, vec![]).await?)
         }
     }
@@ -278,12 +247,13 @@ impl Reach {
     /// [`Self::run_with_sound`] gives to the page. It ends with the call, when the page stops the
     /// track, and when this is asked again (`None`: only that).
     pub fn sound(self, sound: Sound) -> impl Future<Output = Result<(), String>> + Send + 'static {
-        let begins = self.live(move |l| {
-            (l.sound, l.sounds) = (None, l.sounds + 1);
-            (l.call, l.sounds)
+        let begins = self.live(|l| {
+            l.sounds += 1;
+            (l.call, l.sounds, l.sound.take())
         });
         async move {
-            let (call, begun) = begins.await.ok_or("the page is gone")?;
+            let (call, begun, before) = begins.ok_or("the page is gone")?;
+            drop(before);
             if sound == Sound::None {
                 return Ok(());
             }
@@ -300,25 +270,19 @@ impl Reach {
             tokio::task::spawn_blocking(move || sound::hear(sound, move |piece| into.give(piece))).await.map_err(|e| e.to_string())??;
             let made = Sounding { object, wanted };
             // (what isn't kept ends there)
-            let kept = self.live(move |l| {
-                let still = l.sounds == begun;
-                if still {
-                    l.sound = Some(made);
+            let mut made = Some(made);
+            self.live(|l| {
+                if l.sounds == begun {
+                    l.sound = made.take();
                 }
-                still
             });
-            if kept.await == Some(true) { Ok(()) } else { Err("the call is over".into()) }
+            if made.is_none() { Ok(()) } else { Err("the call is over".into()) }
         }
     }
 
-    /// Something of the page's, on the browser's thread. None: it's gone.
-    fn live<T: Send + 'static>(self, f: impl FnOnce(&mut Live) -> T + Send + 'static) -> impl Future<Output = Option<T>> + Send + 'static {
-        let (tx, rx) = oneshot::channel();
-        on_ui(move || {
-            let r = PAGES.with_borrow_mut(|p| p.get_mut(&self.page).map(f));
-            let _ = tx.send(r);
-        });
-        async move { rx.await.ok().flatten() }
+    /// Something of the page's. None: it's gone.
+    fn live<T>(self, f: impl FnOnce(&mut Live) -> T) -> Option<T> {
+        world().pages.get_mut(&self.page).map(f)
     }
 
     /// Runs a function of something in the page (its number there), which is `this` in it.
@@ -358,12 +322,11 @@ impl Reach {
     }
 
     fn ask(self, method: &'static str, params: Value) -> impl Future<Output = Result<Value, String>> + Send + 'static {
-        let (tx, rx) = oneshot::channel();
-        on_ui(move || devtools(self.page, method, params, Some(tx)));
+        let rx = world().ask(self.page, json!({ "do": "tools", "method": method, "params": params }));
         async move {
             // (a page whose process just crashed may never answer)
             match tokio::time::timeout(ANSWERS, rx).await {
-                Ok(r) => r.unwrap_or_else(|_| Err("the page is gone".into())),
+                Ok(r) => r.unwrap_or_else(|_| Err("the page is gone".into())).map(|r| r.0),
                 Err(_) => Err("the page didn't answer".into()),
             }
         }
@@ -372,28 +335,13 @@ impl Reach {
     /// Gets a file for the page (its pictures, which it doesn't load itself), through the browser:
     /// the site sees no other program. Without the page's cookies. The caller says which addresses
     /// are fine; one that sends elsewhere isn't followed.
-    pub async fn get(self, url: String) -> Result<Vec<u8>, String> {
-        // (asked for while the page is still opening)
-        let mut there = false;
-        for _ in 0..60 {
-            let (tx, rx) = oneshot::channel();
-            on_ui(move || {
-                let _ = tx.send(PAGES.with_borrow(|p| p.contains_key(&self.page)));
-            });
-            there = rx.await.unwrap_or(false);
-            if there {
-                break;
+    pub fn get(self, url: String) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'static {
+        let rx = world().ask(self.page, json!({ "do": "get", "url": url }));
+        async move {
+            match tokio::time::timeout(Duration::from_secs(120), rx).await {
+                Ok(r) => r.unwrap_or_else(|_| Err("the page is gone".into())).map(|r| r.1),
+                Err(_) => Err("it took too long".into()),
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        if !there {
-            return Err("the page is gone".into());
-        }
-        let (tx, rx) = oneshot::channel();
-        on_ui(move || fetch(self.page, &url, tx));
-        match tokio::time::timeout(Duration::from_secs(120), rx).await {
-            Ok(r) => r.unwrap_or_else(|_| Err("the browser stopped".into())),
-            Err(_) => Err("it took too long".into()),
         }
     }
 }
@@ -525,567 +473,10 @@ impl Key {
     }
 }
 
-// ---- the browser's thread ----
-
-type Job = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
-
-wrap_task! {
-    struct UiJob {
-        job: Job,
-    }
-
-    impl Task {
-        fn execute(&self) {
-            let job = self.job.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some(job) = job {
-                job();
-            }
-        }
-    }
-}
-
-fn on_ui(job: impl FnOnce() + Send + 'static) {
-    let mut t = UiJob::new(Arc::new(Mutex::new(Some(Box::new(job)))));
-    post_task(ThreadId::UI, Some(&mut t));
-}
-
-fn on_ui_in(ms: i64, job: impl FnOnce() + Send + 'static) {
-    let mut t = UiJob::new(Arc::new(Mutex::new(Some(Box::new(job)))));
-    post_delayed_task(ThreadId::UI, Some(&mut t), ms);
-}
-
-/// The page is in no call: one that has the microphone a while from now all the same is closed.
-fn lets_go(page: u32) {
-    let Some(then) = PAGES.with_borrow(|p| p.get(&page).map(|l| l.calls)) else { return };
-    on_ui_in(LETS_GO, move || {
-        let kept = PAGES.with_borrow(|p| p.get(&page).filter(|l| l.holds && !l.call && l.calls == then).and_then(|l| l.browser.host()));
-        if let Some(h) = kept {
-            eprintln!("a page kept the microphone after its call: it's closed");
-            h.close_browser(1);
-        }
-    });
-}
-
-type Got = Arc<Mutex<(Vec<u8>, Option<oneshot::Sender<Result<Vec<u8>, String>>>)>>;
-
-fn fetch(page: u32, url: &str, tx: oneshot::Sender<Result<Vec<u8>, String>>) {
-    let context = PAGES.with_borrow(|p| p.get(&page).and_then(|l| l.browser.host())).and_then(|h| h.request_context());
-    let (Some(mut context), Some(mut request)) = (context, request_create()) else { return };
-    request.set_url(Some(&CefString::from(url)));
-    request.set_flags(sys::cef_urlrequest_flags_t::UR_FLAG_STOP_ON_REDIRECT.0 as i32);
-    urlrequest_create(Some(&mut request), Some(&mut Fetched::new(Arc::new(Mutex::new((Vec::new(), Some(tx)))))), Some(&mut context));
-}
-
-wrap_urlrequest_client! {
-    struct Fetched {
-        got: Got,
-    }
-
-    impl UrlrequestClient {
-        fn on_download_data(&self, request: Option<&mut Urlrequest>, data: *const u8, data_length: usize) {
-            let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
-            if got.0.len() + data_length > LARGEST {
-                drop(got);
-                if let Some(r) = request {
-                    r.cancel();
-                }
-            } else if !data.is_null() {
-                // SAFETY: CEF gives `data_length` bytes there, for as long as this call
-                got.0.extend_from_slice(unsafe { std::slice::from_raw_parts(data, data_length) });
-            }
-        }
-        fn on_request_complete(&self, request: Option<&mut Urlrequest>) {
-            let mut got = self.got.lock().unwrap_or_else(|e| e.into_inner());
-            let (Some(tx), Some(r)) = (got.1.take(), request) else { return };
-            let status = r.response().map_or(0, |a| a.status());
-            let data = std::mem::take(&mut got.0);
-            let _ = tx.send(match r.request_status() {
-                UrlrequestStatus::SUCCESS if (200..300).contains(&status) => Ok(data),
-                UrlrequestStatus::SUCCESS => Err(format!("HTTP {status}")),
-                UrlrequestStatus::CANCELED if status < 300 => Err("too large".into()),
-                _ => Err(if status >= 300 { format!("HTTP {status}") } else { "no connection".into() }),
-            });
-        }
-    }
-}
-
-fn devtools(page: u32, method: &str, params: Value, back: Option<Answered>) {
-    PAGES.with_borrow_mut(|pages| {
-        let Some(l) = pages.get_mut(&page) else { return };
-        l.last += 1;
-        let msg = json!({ "id": l.last, "method": method, "params": params }).to_string();
-        if let Some(back) = back {
-            l.waiting.insert(l.last, back);
-        }
-        if let Some(h) = l.browser.host() {
-            h.send_dev_tools_message(Some(msg.as_bytes()));
-        }
-    });
-}
-
-/// What a profile doesn't do: remember what's typed into forms, passwords too, or ask Google about
-/// either.
-const KEEPS_NOTHING: [&str; 5] = ["credentials_enable_service", "credentials_enable_autosignin", "profile.password_manager_leak_detection", "autofill.profile_enabled", "autofill.credit_card_enabled"];
-
-fn create(link: Arc<Link>, profile: &Path) {
-    let settings = RequestContextSettings { cache_path: path(profile), ..Default::default() };
-    // (the page waits for its profile: a window can't have one that isn't there yet)
-    if request_context_create_context(Some(&settings), Some(&mut ProfileReady::new(link.clone()))).is_none() {
-        link.see(Seen::Failed { url: link.url.clone(), error: "no browser profile".into() });
-        link.see(Seen::Closed);
-    }
-}
-
-wrap_request_context_handler! {
-    struct ProfileReady {
-        link: Arc<Link>,
-    }
-
-    impl RequestContextHandler {
-        fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
-            let mut context = context;
-            if let Some(context) = context.as_deref_mut() {
-                for name in KEEPS_NOTHING {
-                    let (name, Some(mut off)) = (CefString::from(name), value_create()) else { continue };
-                    off.set_bool(0);
-                    // (where it would say why: without it, it takes no setting at all)
-                    let mut why = CefString::from("no reason given");
-                    if context.set_preference(Some(&name), Some(&mut off), Some(&mut why)) == 0 {
-                        eprintln!("the browser didn't take the setting {name}: {why}");
-                    }
-                }
-            }
-            if !create_in(&self.link, context) {
-                self.link.see(Seen::Failed { url: self.link.url.clone(), error: "the browser couldn't open a page".into() });
-                self.link.see(Seen::Closed);
-            }
-        }
-    }
-}
-
-/// Opens the page in its profile. False: it couldn't.
-fn create_in(link: &Arc<Link>, context: Option<&mut RequestContext>) -> bool {
-    if QUITTING.with_borrow(|q| *q) {
-        return false;
-    }
-    let mut client = PageClient::new(link.clone());
-    // it starts empty, and goes to the site once it's listened to: the first frame of a
-    // compressed WebSocket is needed to read the ones after it
-    let blank = CefString::from("about:blank");
-    if link.shown {
-        let mut look = ViewLook::new(link.own);
-        let view = browser_view_create(Some(&mut client), Some(&blank), Some(&BrowserSettings::default()), None, context, Some(&mut look));
-        view.is_some() && window_create_top_level(Some(&mut SignInWindow::new(RefCell::new(view), link.clone()))).is_some()
-    } else {
-        let window = WindowInfo { windowless_rendering_enabled: 1, runtime_style: RuntimeStyle::ALLOY, ..Default::default() };
-        // nothing of it is seen, so its pictures aren't loaded
-        let settings = BrowserSettings { windowless_frame_rate: DRAWS.0, image_loading: State::DISABLED, ..Default::default() };
-        browser_host_create_browser(Some(&window), Some(&mut client), Some(&blank), Some(&settings), None, context) != 0
-    }
-}
-
-fn path(p: &Path) -> CefString {
-    CefString::from(p.to_string_lossy().as_ref())
-}
-
-fn text(s: Option<&CefString>) -> String {
-    s.map(|s| s.to_string()).unwrap_or_default()
-}
-
-fn allowed(url: &str, hosts: &[String]) -> bool {
-    url == "about:blank" || its_site(url, hosts)
-}
-
-fn its_site(url: &str, hosts: &[String]) -> bool {
-    url.starts_with("https://") && host_of(url).is_some_and(|h| hosts.iter().any(|a| h == a || h.strip_suffix(a.as_str()).is_some_and(|sub| sub.ends_with('.'))))
-}
-
-/// What a page may have in a call: the microphone. (The camera is asked for by the browser itself,
-/// and only in the user's own window.)
-const MICROPHONE: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE as u32;
-
-/// Once the user picked what to share: the screen, and never what the computer plays, which has the
-/// others in the call in it (that comes as [`Reach::sound`]).
-const SCREEN: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CAPTURE as u32;
-const ITS_SOUND: u32 = sys::cef_media_access_permission_types_t::CEF_MEDIA_PERMISSION_DESKTOP_AUDIO_CAPTURE as u32;
-
-/// What the browser's own question may be about there.
-const ASKS_FOR: u32 = {
-    use sys::cef_permission_request_types_t as p;
-    p::CEF_PERMISSION_TYPE_CAMERA_STREAM as u32 | p::CEF_PERMISSION_TYPE_MIC_STREAM as u32
-};
-
-/// Chrome's commands that its window without a toolbar still has: what's done with a text, and how
-/// big the page is. No other windows, tabs, tools, settings or saved files.
-const COMMANDS: [i32; 13] = {
-    use sys::*;
-    [
-        IDC_CUT, IDC_COPY, IDC_PASTE, IDC_ZOOM_PLUS, IDC_ZOOM_NORMAL, IDC_ZOOM_MINUS, IDC_CONTENT_CONTEXT_COPY, IDC_CONTENT_CONTEXT_CUT, IDC_CONTENT_CONTEXT_PASTE,
-        IDC_CONTENT_CONTEXT_UNDO, IDC_CONTENT_CONTEXT_REDO, IDC_CONTENT_CONTEXT_SELECTALL, IDC_CONTENT_CONTEXT_COPYLINKLOCATION,
-    ]
-};
-
-wrap_client! {
-    struct PageClient {
-        link: Arc<Link>,
-    }
-
-    impl Client {
-        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(Life::new(self.link.clone()))
-        }
-        fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(Display::new(self.link.clone()))
-        }
-        fn load_handler(&self) -> Option<LoadHandler> {
-            Some(Load::new(self.link.clone()))
-        }
-        fn request_handler(&self) -> Option<RequestHandler> {
-            Some(Requests::new(self.link.clone()))
-        }
-        fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(Permissions::new(self.link.clone()))
-        }
-        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
-            Some(NoGoodbyes::new())
-        }
-        fn command_handler(&self) -> Option<CommandHandler> {
-            Some(FewCommands::new())
-        }
-        fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(NoDownloads::new())
-        }
-        fn render_handler(&self) -> Option<RenderHandler> {
-            (!self.link.shown).then(Unseen::new)
-        }
-    }
-}
-
-wrap_life_span_handler! {
-    struct Life {
-        link: Arc<Link>,
-    }
-
-    impl LifeSpanHandler {
-        fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser else { return };
-            let Some(host) = browser.host() else { return };
-            let heard = host.add_dev_tools_message_observer(Some(&mut Ear::new(self.link.clone())));
-            if !self.link.shown {
-                host.set_audio_muted(1);
-                host.was_hidden(1);
-            }
-            let id = self.link.id;
-            PAGES.with_borrow_mut(|p| p.insert(id, Live { browser: browser.clone(), window: None, _heard: heard, waiting: HashMap::new(), last: 0, call: false, calls: 0, holds: false, share: None, sound: None, sounds: 0 }));
-            // (the first message: its answer opens the site)
-            devtools(id, "Network.enable", json!({ "maxTotalBufferSize": KEPT, "maxResourceBufferSize": KEPT / 2, "maxPostDataSize": 0 }), None);
-        }
-
-        fn on_before_close(&self, _browser: Option<&mut Browser>) {
-            let gone = PAGES.with_borrow_mut(|p| p.remove(&self.link.id));
-            if let Some(profile) = gone.as_ref().and_then(|l| l.browser.host()?.request_context()) {
-                PROFILES.with_borrow_mut(|p| p.push_back(profile));
-                on_ui_in(LEFT, || drop(PROFILES.with_borrow_mut(|p| p.pop_front())));
-            }
-            drop(gone);
-            self.link.see(Seen::Closed);
-            if QUITTING.with_borrow(|q| *q) && PAGES.with_borrow(|p| p.is_empty()) {
-                the_end();
-            }
-        }
-
-        // no other windows: a link that wants one does nothing
-        fn on_before_popup(
-            &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
-            _popup_id: i32,
-            _target_url: Option<&CefString>,
-            _target_frame_name: Option<&CefString>,
-            _target_disposition: WindowOpenDisposition,
-            _user_gesture: i32,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
-            _client: Option<&mut Option<Client>>,
-            _settings: Option<&mut BrowserSettings>,
-            _extra_info: Option<&mut Option<DictionaryValue>>,
-            _no_javascript_access: Option<&mut i32>,
-        ) -> i32 {
-            1
-        }
-    }
-}
-
-wrap_display_handler! {
-    struct Display {
-        link: Arc<Link>,
-    }
-
-    impl DisplayHandler {
-        fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
-            if frame.is_some_and(|f| f.is_main() != 0) {
-                let url = text(url);
-                // whose page it is stays in sight while a password is typed
-                let window = PAGES.with_borrow(|p| p.get(&self.link.id).and_then(|l| l.window.clone()));
-                if let (Some(w), Some(host)) = (window, host_of(&url)) {
-                    w.set_title(Some(&CefString::from(format!("{} ({host})", self.link.title).as_str())));
-                }
-                self.link.see(Seen::Address(url));
-            }
-        }
-        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
-            self.link.see(Seen::Title(text(title)));
-        }
-        fn on_media_access_change(&self, _browser: Option<&mut Browser>, _camera: i32, microphone: i32) {
-            let (id, holds) = (self.link.id, microphone != 0);
-            let changed = PAGES.with_borrow_mut(|p| p.get_mut(&id).filter(|l| l.holds != holds).map(|l| {
-                l.holds = holds;
-                l.call
-            }));
-            let Some(call) = changed else { return };
-            if holds && !call {
-                lets_go(id);
-            }
-            self.link.see(Seen::Microphone(holds));
-        }
-        // the page's own console stays out of our log
-        fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, _message: Option<&CefString>, _source: Option<&CefString>, _line: i32) -> i32 {
-            1
-        }
-    }
-}
-
-wrap_load_handler! {
-    struct Load {
-        link: Arc<Link>,
-    }
-
-    impl LoadHandler {
-        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _code: Errorcode, error: Option<&CefString>, url: Option<&CefString>) {
-            if frame.is_some_and(|f| f.is_main() != 0) {
-                self.link.see(Seen::Failed { url: text(url), error: text(error) });
-            }
-        }
-    }
-}
-
-wrap_request_handler! {
-    struct Requests {
-        link: Arc<Link>,
-    }
-
-    impl RequestHandler {
-        // the page stays at its site
-        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: i32, _is_redirect: i32) -> i32 {
-            let main = frame.is_none_or(|f| f.is_main() != 0);
-            let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
-            i32::from(main && !allowed(&url, &self.link.hosts))
-        }
-        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, code: i32, error: Option<&CefString>) {
-            self.link.see(Seen::Crashed(format!("{} ({code})", text(error))));
-        }
-    }
-}
-
-wrap_permission_handler! {
-    struct Permissions {
-        link: Arc<Link>,
-    }
-
-    impl PermissionHandler {
-        // nothing a page may ask for but the microphone, in a call, and there once the screen, each time
-        // the user picked what to share; the rest is the user's to give, in their own window
-        fn on_request_media_access_permission(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, origin: Option<&CefString>, wanted: u32, callback: Option<&mut MediaAccessCallback>) -> i32 {
-            let Some(c) = callback else { return 1 };
-            let call = PAGES.with_borrow(|p| p.get(&self.link.id).is_some_and(|l| l.call));
-            if !call || frame.is_none_or(|f| f.is_main() == 0) || !its_site(&text(origin), &self.link.hosts) {
-                c.cancel();
-            } else if wanted == MICROPHONE {
-                c.cont(MICROPHONE);
-            } else if self.link.own {
-                return 0;
-            } else if wanted & !ITS_SOUND == SCREEN && PAGES.with_borrow_mut(|p| p.get_mut(&self.link.id).and_then(|l| l.share.take())).is_some_and(|t| Instant::now() < t) {
-                c.cont(SCREEN);
-            } else {
-                c.cancel();
-            }
-            1
-        }
-        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _id: u64, origin: Option<&CefString>, wanted: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
-            if self.link.own && wanted != 0 && wanted & !ASKS_FOR == 0 && its_site(&text(origin), &self.link.hosts) {
-                return 0;
-            }
-            if let Some(c) = callback {
-                c.cont(PermissionRequestResult::DENY);
-            }
-            1
-        }
-    }
-}
-
-// A page that is closed is closed: one that asks first ("Leave site?", in a call) would stay, with the
-// microphone, after Zeux is gone.
-wrap_jsdialog_handler! {
-    struct NoGoodbyes;
-
-    impl JsdialogHandler {
-        fn on_before_unload_dialog(&self, _browser: Option<&mut Browser>, _message: Option<&CefString>, _is_reload: i32, callback: Option<&mut JsdialogCallback>) -> i32 {
-            if let Some(c) = callback {
-                c.cont(1, None);
-            }
-            1
-        }
-    }
-}
-
-wrap_download_handler! {
-    struct NoDownloads;
-
-    impl DownloadHandler {
-        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> i32 {
-            0
-        }
-    }
-}
-
-wrap_command_handler! {
-    struct FewCommands;
-
-    impl CommandHandler {
-        fn on_chrome_command(&self, _browser: Option<&mut Browser>, command: i32, _disposition: WindowOpenDisposition) -> i32 {
-            i32::from(!COMMANDS.contains(&command))
-        }
-    }
-}
-
-/// The size of a hidden page: a tall window's. A chat's page asks for as many messages as fill it, so
-/// that what the user sees of a chat comes at once.
-const SIZE: (i32, i32) = (1280, 2720);
-
-// Where a hidden page would be painted.
-wrap_render_handler! {
-    struct Unseen;
-
-    impl RenderHandler {
-        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
-            if let Some(r) = rect {
-                *r = Rect { x: 0, y: 0, width: SIZE.0, height: SIZE.1 };
-            }
-        }
-    }
-}
-
-/// Only Chrome's own kind of window can ask for the camera and the screen.
-fn style(own: bool) -> RuntimeStyle {
-    if own { RuntimeStyle::CHROME } else { RuntimeStyle::ALLOY }
-}
-
-wrap_browser_view_delegate! {
-    struct ViewLook {
-        own: bool,
-    }
-
-    impl ViewDelegate {}
-
-    impl BrowserViewDelegate {
-        fn browser_runtime_style(&self) -> RuntimeStyle {
-            style(self.own)
-        }
-        fn chrome_toolbar_type(&self, _view: Option<&mut BrowserView>) -> ChromeToolbarType {
-            ChromeToolbarType::NONE
-        }
-    }
-}
-
-wrap_window_delegate! {
-    struct SignInWindow {
-        view: RefCell<Option<BrowserView>>,
-        link: Arc<Link>,
-    }
-
-    impl ViewDelegate {
-        fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            Size { width: 980, height: 720 }
-        }
-    }
-
-    impl PanelDelegate {}
-
-    impl WindowDelegate {
-        fn on_window_created(&self, window: Option<&mut Window>) {
-            let view = self.view.borrow();
-            let (Some(window), Some(view)) = (window, view.as_ref()) else { return };
-            window.set_title(Some(&CefString::from(self.link.title.as_str())));
-            window.add_child_view(Some(&mut View::from(view)));
-            // (adding the view made the browser: it's in PAGES)
-            PAGES.with_borrow_mut(|p| {
-                if let Some(l) = p.get_mut(&self.link.id) {
-                    l.window = Some(window.clone());
-                }
-            });
-            window.center_window(Some(&Size { width: 980, height: 720 }));
-            window.show();
-            window.activate();
-        }
-        fn on_window_destroyed(&self, _window: Option<&mut Window>) {
-            *self.view.borrow_mut() = None;
-        }
-        fn can_close(&self, _window: Option<&mut Window>) -> i32 {
-            let host = self.view.borrow().as_ref().and_then(|v| v.browser()).and_then(|b| b.host());
-            host.map_or(1, |h| h.try_close_browser())
-        }
-        fn window_runtime_style(&self) -> RuntimeStyle {
-            style(self.link.own)
-        }
-    }
-}
-
-// Listens to what the page receives.
-wrap_dev_tools_message_observer! {
-    struct Ear {
-        link: Arc<Link>,
-    }
-
-    impl DevToolsMessageObserver {
-        fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, id: i32, success: i32, result: Option<&[u8]>) {
-            // it's listened to from now on, so the page can go to its site: one that connects as
-            // soon as it's there would do so unheard otherwise, and never be understood
-            if id == 1 {
-                if success == 0 {
-                    return self.link.see(Seen::Failed { url: self.link.url.clone(), error: "the browser can't be listened to".into() });
-                }
-                let link = self.link.clone();
-                // (not from in here: going somewhere is an event too, and one can't come in another)
-                return on_ui(move || {
-                    if let Some(f) = PAGES.with_borrow(|p| p.get(&link.id).and_then(|l| l.browser.main_frame())) {
-                        f.load_url(Some(&CefString::from(link.url.as_str())));
-                    }
-                });
-            }
-            let back = PAGES.with_borrow_mut(|p| p.get_mut(&self.link.id).and_then(|l| l.waiting.remove(&id)));
-            let Some(back) = back else { return };
-            let v: Value = result.and_then(|r| serde_json::from_slice(r).ok()).unwrap_or(Value::Null);
-            let _ = back.send(if success != 0 { Ok(v) } else { Err(v.get("message").and_then(Value::as_str).unwrap_or("refused").to_string()) });
-        }
-
-        fn on_dev_tools_event(&self, _browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
-            let method = text(method);
-            if !HEARD.contains(&method.as_str()) {
-                return;
-            }
-            let Some(p) = params.and_then(|p| serde_json::from_slice::<Value>(p).ok()) else { return };
-            if let Some(s) = heard(&method, &p, &self.link.begun) {
-                self.link.see(s);
-            }
-        }
-    }
-}
-
 /// What a DevTools event says.
-fn heard(method: &str, p: &Value, begun: &Mutex<HashMap<String, (String, u16)>>) -> Option<Seen> {
+fn heard(method: &str, p: &Value, begun: &mut HashMap<String, (String, u16)>) -> Option<Seen> {
     let s = |k: &str| p.pointer(k).and_then(Value::as_str).unwrap_or_default().to_string();
     let id = s("/requestId");
-    let mut begun = begun.lock().unwrap_or_else(|e| e.into_inner());
     match method {
         "Network.webSocketCreated" => Some(Seen::Socket { id, url: s("/url") }),
         "Network.webSocketFrameReceived" => {
@@ -1100,7 +491,13 @@ fn heard(method: &str, p: &Value, begun: &Mutex<HashMap<String, (String, u16)>>)
         "Network.webSocketClosed" => Some(Seen::SocketClosed { id }),
         "Network.responseReceived" => {
             let status = p.pointer("/response/status").and_then(Value::as_u64).unwrap_or(0) as u16;
-            begun.insert(id, (s("/response/url"), status));
+            let url = s("/response/url");
+            // (nothing comes after that one; a page that doesn't look whether something does is said to
+            // have broken it off)
+            if status == 204 {
+                return Some(Seen::Answer { id, url, status });
+            }
+            begun.insert(id, (url, status));
             None
         }
         "Network.loadingFinished" => begun.remove(&id).map(|(url, status)| Seen::Answer { id, url, status }),
@@ -1115,169 +512,342 @@ fn heard(method: &str, p: &Value, begun: &Mutex<HashMap<String, (String, u16)>>)
 
 // ---- the program ----
 
-thread_local! {
-    static QUITTING: RefCell<bool> = const { RefCell::new(false) };
-}
-
-/// The browser's switches, beside CEF's own: what a page that is never looked at doesn't need.
+/// The browser's switches: what a page that is never looked at doesn't need.
 pub const SWITCHES: [(&str, &str); 7] = [
     ("disable-extensions", ""),
     ("disable-component-update", ""),
     ("disable-background-networking", ""),
-    ("disable-spell-checking", ""),
+    // (3D without a graphics card would be drawn by the processor)
+    ("disable-software-rasterizer", ""),
     // (out of sight is all it ever is: put behind everything else for that, a chat opens late)
     ("disable-renderer-backgrounding", ""),
     // one process for a site's pages, however many accounts
     ("renderer-process-limit", "1"),
     // (the waking up: after five minutes out of sight a page's timers would run once a minute, and
     // its connection's signs of life come late. From the time on: what Chromium asks Google for by
-    // itself, every start, and about every form it sees)
+    // itself)
     (
         "disable-features",
         "Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,IntensiveWakeUpThrottling,NetworkTimeServiceQuerying,\
-         AutofillServerCommunication,\
-         TranslateRankerQuery,TranslateRankerEnforcement,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,\
-         AimServerRequestOnIdentityChangeEnabled,PreconnectToSearch,PreconnectFromKeyedService",
+         AutofillServerCommunication,PreconnectToSearch,PreconnectFromKeyedService",
     ),
 ];
-
-wrap_app! {
-    struct WebApp {
-        ready: Job,
-        switches: Vec<(String, String)>,
-    }
-
-    impl App {
-        fn on_before_command_line_processing(&self, kind: Option<&CefString>, line: Option<&mut CommandLine>) {
-            // (empty: the browser's own process, which passes on what the others need)
-            let (true, Some(line)) = (text(kind).is_empty(), line) else { return };
-            for (name, value) in &self.switches {
-                let name = CefString::from(name.as_str());
-                if value.is_empty() {
-                    line.append_switch(Some(&name));
-                    continue;
-                }
-                // (CEF switches some features off itself, and a second list would take the first
-                // one's place: Chrome's own kind of window breaks with those on)
-                let there = CefString::from(&line.switch_value(Some(&name))).to_string();
-                let value = if there.is_empty() || !name.to_string().ends_with("-features") { value.clone() } else { format!("{there},{value}") };
-                line.append_switch_with_value(Some(&name), Some(&CefString::from(value.as_str())));
-            }
-        }
-        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(Ready::new(self.ready.clone()))
-        }
-    }
-}
-
-wrap_browser_process_handler! {
-    struct Ready {
-        ready: Job,
-    }
-
-    impl BrowserProcessHandler {
-        fn on_context_initialized(&self) {
-            let job = self.ready.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some(job) = job {
-                job();
-            }
-        }
-    }
-}
-
-/// What the program was started with, for CEF. On Windows `sandbox` comes from CEF's bootstrap
-/// program, which loads this one as a library.
-pub struct Started {
-    pub args: args::Args,
-    pub sandbox: *mut u8,
-}
-
-/// If this is one of the browser's other processes (a page, the network…), runs it to its end.
-pub fn child(s: &Started) -> Option<i32> {
-    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
-    let code = execute_process(Some(s.args.as_main_args()), None, s.sandbox);
-    (code >= 0).then_some(code)
-}
 
 /// The browser gets nowhere but to the test's server, whatever address it wants (with no port
 /// given, nowhere at all).
 #[cfg(feature = "fake")]
-fn only_this_computer() -> [(String, String); 3] {
+fn only_this_computer() -> [String; 3] {
     let port = std::env::var("ZEUX_WEB_FAKE").ok().and_then(|p| p.parse::<u16>().ok());
     let rule = port.map_or("MAP * ~NOTFOUND".into(), |p| format!("MAP * 127.0.0.1:{p}"));
     // (nor does it have a real microphone: a made-up one beeps)
-    [("host-resolver-rules".into(), rule), ("ignore-certificate-errors".into(), String::new()), ("use-fake-device-for-media-stream".into(), String::new())]
+    [format!("--host-resolver-rules={rule}"), "--ignore-certificate-errors".into(), "--use-fake-device-for-media-stream".into()]
 }
 
-/// Starts the browser and works until [`quit`]. On the program's main thread. `root`: the folder
-/// all profiles are in. `ready` is called once pages can be opened.
-pub fn run(s: &Started, root: &Path, switches: Vec<(String, String)>, ready: impl FnOnce() + Send + 'static) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    crate::linux::sandbox()?;
-    // (on Linux the key for the cookies would be in the system's keyring, and with that one locked
-    // the first page waits, blank, for a password nobody is asked for. The folder is the user's
-    // alone, as the other accounts' are)
-    let own_key = cfg!(target_os = "linux").then(|| ("password-store".to_string(), "basic".to_string()));
-    let switches = switches.into_iter().chain(own_key);
-    #[cfg(feature = "fake")]
-    let switches = switches.chain(only_this_computer());
-    let switches = switches.collect();
-    let mut app = WebApp::new(Arc::new(Mutex::new(Some(Box::new(ready)))), switches);
-    let settings = Settings {
-        root_cache_path: path(root),
-        cache_path: path(&root.join("shared")),
-        log_file: path(&root.join("browser.log")),
-        log_severity: LogSeverity::ERROR,
-        windowless_rendering_enabled: 1,
-        // nobody else's switches: a debugging port would let any program in
-        command_line_args_disabled: 1,
-        disable_signal_handlers: 1,
-        ..Default::default()
-    };
-    if initialize(Some(s.args.as_main_args()), Some(&settings), Some(&mut app), s.sandbox) == 0 {
-        return Err(format!("the browser couldn't start (code {})", get_exit_code()));
+/// Where the browser is: `browser/` beside this program.
+fn program() -> Result<PathBuf, String> {
+    let us = std::env::current_exe().map_err(|e| e.to_string())?;
+    let p = us.with_file_name("browser").join(format!("zeux-browser{}", std::env::consts::EXE_SUFFIX));
+    if p.is_file() { Ok(p) } else { Err(format!("{} isn't there: the plugin isn't whole", p.display())) }
+}
+
+/// A profile that is to go with this in it: the browser had it open.
+const FORGOTTEN: &str = "forgotten";
+
+/// Deletes the profiles that are to go, before the browser starts and once it ended.
+fn sweep(root: &Path) {
+    for f in std::fs::read_dir(root).into_iter().flatten().flatten().filter(|f| f.path().join(FORGOTTEN).is_file()) {
+        // (the mark goes last, or the rest of it would stay)
+        let (dir, mark) = (f.path(), f.path().join(FORGOTTEN));
+        let rest = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| *p != mark);
+        let gone = rest.map(|p| if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }).fold(Ok(()), |a, b| a.and(b));
+        if let Err(e) = gone.and_then(|_| std::fs::remove_dir_all(&dir)) {
+            eprintln!("a removed account's browser profile is still there: {e}");
+        }
     }
-    run_message_loop();
-    shutdown();
+}
+
+/// Until December 2026 the browser was another one, CEF, whose profiles this one can't take over
+/// (they were of a newer Chromium, their cookies sealed with a key of its own). They go, sign-ins and
+/// all.
+fn clear_out(root: &Path) {
+    if root.join("browser").exists() || !root.join("shared").exists() || !root.join("Local State").exists() {
+        return;
+    }
+    for f in std::fs::read_dir(root).into_iter().flatten().flatten().map(|f| f.path()) {
+        let r = if f.is_dir() { std::fs::remove_dir_all(&f) } else { std::fs::remove_file(&f) };
+        if let Err(e) = r {
+            eprintln!("something of the browser there was before stays: {e}");
+        }
+    }
+}
+
+/// A folder only the user can look into: the sign-ins are in it.
+fn own_folder(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     Ok(())
 }
 
-/// Closes the pages, then ends [`run`], which writes what they saved to the disk.
-pub fn quit() {
-    on_ui(|| {
-        QUITTING.with_borrow_mut(|q| *q = true);
-        let open: Vec<_> = PAGES.with_borrow(|p| p.values().filter_map(|l| l.browser.host()).collect());
-        if open.is_empty() {
-            the_end();
-        }
-        for h in open {
-            h.close_browser(1);
-        }
-    });
+/// Starts the browser, unless it runs, with these switches beside [`SWITCHES`]; pages can be opened
+/// once this returns. `root`: the folder all profiles are in (the first asked for counts: there is
+/// one browser). One that didn't start isn't tried again.
+pub async fn start(root: &Path, more: &[(String, String)]) -> Result<(), String> {
+    static STARTED: OnceCell<Result<(), String>> = OnceCell::const_new();
+    let begin = || async {
+        let (up, is) = oneshot::channel();
+        let (root, more) = (root.to_path_buf(), more.to_vec());
+        // (a thread of its own, so that it's there until the browser ended, whoever wants it)
+        let thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+            rt.block_on(run(&root, &more, up));
+            sweep(&root);
+        });
+        world().thread = Some(thread);
+        is.await.unwrap_or_else(|_| Err("the browser stopped".into()))
+    };
+    STARTED.get_or_init(begin).await.clone()
 }
 
-fn the_end() {
-    let profiles = PROFILES.take();
-    drop(profiles);
-    quit_message_loop();
+/// Whether there is one.
+pub fn runs() -> bool {
+    world().to.is_some()
+}
+
+/// Closes the pages and ends the browser, which writes what they saved to the disk.
+pub fn quit() {
+    let mut w = world();
+    w.quitting = true;
+    w.say(json!({ "do": "quit" }));
+    let thread = w.thread.take();
+    drop(w);
+    if let Some(t) = thread {
+        let _ = t.join();
+    }
+}
+
+/// Deletes a profile whose pages are closed, with the sign-in. While the browser runs it's emptied,
+/// and its folder goes once it ended.
+pub async fn forget(root: &Path, profile: &str) -> Result<(), String> {
+    let dir = root.join(profile);
+    if !dir.exists() {
+        return Ok(());
+    }
+    std::fs::write(dir.join(FORGOTTEN), "").map_err(|e| e.to_string())?;
+    if !runs() {
+        sweep(root);
+        return if dir.exists() { Err("its folder can't be deleted".into()) } else { Ok(()) };
+    }
+    let emptied = world().ask(0, json!({ "do": "forget", "profile": dir }));
+    match tokio::time::timeout(ANSWERS, emptied).await {
+        Ok(Ok(r)) => r.map(drop),
+        _ => Err("the browser didn't answer".into()),
+    }
+}
+
+/// The browser from its start to its end.
+async fn run(root: &Path, more: &[(String, String)], up: oneshot::Sender<Result<(), String>>) {
+    let (mut child, pipe) = match tokio::time::timeout(STARTS, begin(root, more)).await {
+        Ok(Ok(b)) => b,
+        Ok(Err(e)) => return drop(up.send(Err(e))),
+        Err(_) => return drop(up.send(Err("the browser didn't start".into()))),
+    };
+    let (from, mut into) = tokio::io::split(pipe);
+    let (mut from, mut line) = (BufReader::new(from), Vec::new());
+    let (to, mut said) = mpsc::unbounded_channel::<String>();
+    let (mut up, mut to) = (Some(up), Some(to));
+    // (at once with the reading: neither side waits for the other to read first)
+    let writes = async {
+        while let Some(mut l) = said.recv().await {
+            l.push('\n');
+            if into.write_all(l.as_bytes()).await.is_err() || into.flush().await.is_err() {
+                break;
+            }
+        }
+        std::future::pending::<()>().await
+    };
+    let reads = async {
+        while from.read_until(b'\n', &mut line).await.is_ok_and(|n| n > 0) {
+            match serde_json::from_slice::<Value>(&line) {
+                Ok(v) if v.get("up").is_some() => {
+                    world().to = to.take();
+                    if let Some(up) = up.take() {
+                        let _ = up.send(Ok(()));
+                    }
+                }
+                Ok(v) => heard_from(v),
+                // (not more of it: there may be a piece of a message in the error)
+                Err(e) => eprintln!("what the browser said wasn't understood ({:?} at {})", e.classify(), e.column()),
+            }
+            line.clear();
+        }
+    };
+    tokio::select! { _ = writes => {}, _ = reads => {} }
+    let mut w = world();
+    let quitting = w.quitting;
+    w.to = None;
+    w.asked.clear();
+    for (_, l) in w.pages.drain() {
+        l.see(Seen::Closed);
+    }
+    drop(w);
+    let code = tokio::time::timeout(ENDS, child.wait()).await;
+    if code.is_err() {
+        let _ = child.kill().await;
+    }
+    if let Some(up) = up {
+        let _ = up.send(Err(format!("the browser ended right away ({})", code.map_or("it hung".into(), |c| c.map_or_else(|e| e.to_string(), |c| c.to_string())))));
+    } else if !quitting {
+        // (Zeux starts this part again, and tells the platforms)
+        eprintln!("the browser ended by itself");
+        std::process::exit(1);
+    }
+}
+
+async fn begin(root: &Path, more: &[(String, String)]) -> Result<(Child, imp::Pipe), String> {
+    let program = program()?;
+    #[cfg(target_os = "linux")]
+    crate::linux::sandbox(&program.with_file_name("chrome-sandbox"))?;
+    clear_out(root);
+    own_folder(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    sweep(root);
+    let mut c = Command::new(program);
+    c.args(SWITCHES.iter().map(|(n, v)| (n.to_string(), v.to_string())).chain(more.iter().cloned()).map(|(n, v)| if v.is_empty() { format!("--{n}") } else { format!("--{n}={v}") }));
+    // (on Linux the key for the cookies would be in the system's keyring, and with that one locked
+    // the first page waits, blank, for a password nobody is asked for. The folder is the user's
+    // alone, as the other accounts' are)
+    #[cfg(target_os = "linux")]
+    c.arg("--password-store=basic");
+    #[cfg(feature = "fake")]
+    c.args(only_this_computer());
+    c.arg("--enable-logging=file").arg("--log-level=2").arg(format!("--log-file={}", root.join("browser.log").display()));
+    // (what would make it another program, or let one in)
+    for (name, _) in std::env::vars_os().filter(|(n, _)| ["ELECTRON_", "NODE_"].iter().any(|p| n.to_string_lossy().starts_with(p))) {
+        c.env_remove(name);
+    }
+    // (it says nothing on stdout, but drivers of virtual cameras do)
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).kill_on_drop(true);
+    imp::started(c, root).await
+}
+
+/// Something the browser says.
+fn heard_from(v: Value) {
+    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let mut w = world();
+    if let Some(n) = v.get("piece").and_then(Value::as_u64) {
+        if let (Some(a), Some(Ok(d))) = (w.asked.get_mut(&n), s("data").map(|d| base64::engine::general_purpose::STANDARD.decode(d))) {
+            a.file.extend(d);
+        }
+        return;
+    }
+    if let Some(n) = v.get("answer").and_then(Value::as_u64) {
+        if let Some(a) = w.asked.remove(&n) {
+            let _ = a.back.send(match s("error") {
+                Some(e) => Err(e),
+                None => Ok((v.get("ok").cloned().unwrap_or(Value::Null), a.file)),
+            });
+        }
+        return;
+    }
+    let Some(page) = v.get("page").and_then(Value::as_u64).map(|p| p as u32) else { return };
+    if v.get("closed").is_some() {
+        w.asked.retain(|_, a| a.page != page);
+        let gone = w.pages.remove(&page);
+        drop(w);
+        if let Some(l) = gone {
+            l.see(Seen::Closed);
+        }
+        return;
+    }
+    let Some(l) = w.pages.get_mut(&page) else { return };
+    let seen = if let Some(method) = v.get("event").and_then(Value::as_str) {
+        v.get("params").and_then(|p| heard(method, p, &mut l.begun))
+    } else if let Some(on) = v.get("microphone").and_then(Value::as_bool) {
+        Some(Seen::Microphone(on))
+    } else if let Some(f) = v.get("failed") {
+        let s = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        Some(Seen::Failed { url: s("url"), error: s("error") })
+    } else {
+        s("address").map(Seen::Address).or_else(|| s("title").map(Seen::Title)).or_else(|| s("crashed").map(Seen::Crashed))
+    };
+    if let Some(seen) = seen {
+        l.see(seen);
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    //! A pipe with a name nobody can guess, which only the browser just started may use. (Electron
+    //! can't read its stdin on Windows.)
+
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+
+    use serde_json::json;
+    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+    use tokio::process::{Child, Command};
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+
+    pub type Pipe = NamedPipeServer;
+
+    pub async fn started(mut c: Command, root: &Path) -> Result<(Child, Pipe), String> {
+        let mut n = [0u8; 16];
+        getrandom::fill(&mut n).map_err(|e| e.to_string())?;
+        let name = format!(r"\\.\pipe\zeux-{:032x}", u128::from_ne_bytes(n));
+        let pipe = ServerOptions::new().first_pipe_instance(true).max_instances(1).reject_remote_clients(true).in_buffer_size(1 << 20).out_buffer_size(1 << 20).create(&name).map_err(|e| format!("no pipe: {e}"))?;
+        c.env("ZEUX_BROWSER", json!({ "pipe": name, "root": root }).to_string());
+        let mut child = c.spawn().map_err(|e| format!("the browser couldn't start: {e}"))?;
+        tokio::select! {
+            r = pipe.connect() => r.map_err(|e| format!("no pipe: {e}"))?,
+            r = child.wait() => return Err(format!("the browser ended right away ({})", r.map_or_else(|e| e.to_string(), |c| c.to_string()))),
+        }
+        let mut who = 0;
+        // SAFETY: the pipe is open, and `who` is there for the call
+        let known = unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut who) } != 0;
+        if !known || child.id() != Some(who) {
+            return Err("another program is at the browser's pipe".into());
+        }
+        Ok((child, pipe))
+    }
+}
+
+#[cfg(unix)]
+mod imp {
+    //! A pair of sockets, one of which the browser is started with, as its file 3.
+
+    use std::os::fd::AsRawFd;
+    use std::path::Path;
+
+    use serde_json::json;
+    use tokio::net::UnixStream;
+    use tokio::process::{Child, Command};
+
+    pub type Pipe = UnixStream;
+
+    pub async fn started(mut c: Command, root: &Path) -> Result<(Child, Pipe), String> {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
+        c.env("ZEUX_BROWSER", json!({ "root": root }).to_string());
+        let fd = theirs.as_raw_fd();
+        // SAFETY: plain calls, in the child: the socket is open there, and as file 3 it stays so
+        unsafe {
+            c.pre_exec(move || {
+                let r = if fd == 3 { libc::fcntl(3, libc::F_SETFD, 0) } else { libc::dup2(fd, 3) };
+                if r < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+            });
+        }
+        let child = c.spawn().map_err(|e| format!("the browser couldn't start: {e}"))?;
+        drop(theirs);
+        ours.set_nonblocking(true).map_err(|e| e.to_string())?;
+        Ok((child, UnixStream::from_std(ours).map_err(|e| e.to_string())?))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_page_stays_at_its_site() {
-        let hosts = ["discord.com".to_string()];
-        assert!(allowed("https://discord.com/login", &hosts));
-        assert!(allowed("https://ptb.discord.com/app", &hosts));
-        assert!(allowed("about:blank", &hosts));
-        assert!(!allowed("http://discord.com/login", &hosts));
-        assert!(!allowed("https://discord.com.example/login", &hosts));
-        assert!(!allowed("https://notdiscord.com/", &hosts));
-        assert!(!allowed("https://discord.com@example.org/", &hosts));
-        assert!(!allowed("file:///etc/passwd", &hosts));
-    }
 
     #[test]
     fn only_what_the_page_receives_is_read() {
@@ -1305,17 +875,20 @@ mod tests {
 
     #[test]
     fn events_become_what_was_seen() {
-        let begun = Mutex::default();
-        let see = |m: &str, p: Value| heard(m, &p, &begun);
+        let mut begun = HashMap::new();
+        let mut see = |m: &str, p: Value| heard(m, &p, &mut begun);
         assert!(matches!(see("Network.webSocketFrameReceived", json!({"requestId": "1.2", "response": {"opcode": 2, "payloadData": "AQID"}})), Some(Seen::Frame { data, .. }) if data == [1, 2, 3]));
         assert!(matches!(see("Network.webSocketFrameReceived", json!({"requestId": "1.2", "response": {"opcode": 1, "payloadData": "{}"}})), Some(Seen::Frame { data, .. }) if data == b"{}"));
         // an answer is told once it's all there
         assert!(see("Network.responseReceived", json!({"requestId": "7", "response": {"url": "https://discord.com/api/v9/x", "status": 200}})).is_none());
         assert!(matches!(see("Network.loadingFinished", json!({"requestId": "7"})), Some(Seen::Answer { url, status: 200, .. }) if url.ends_with("/x")));
         assert!(see("Network.loadingFinished", json!({"requestId": "7"})).is_none());
+        // with nothing in it, there's nothing more to wait for
+        assert!(matches!(see("Network.responseReceived", json!({"requestId": "9", "response": {"url": "https://discord.com/api/v9/y", "status": 204}})), Some(Seen::Answer { status: 204, .. })));
+        assert!(see("Network.loadingFailed", json!({"requestId": "9", "canceled": true})).is_none());
         // one that broke off isn't kept
         see("Network.responseReceived", json!({"requestId": "8", "response": {"url": "https://discord.com/api/v9/x", "status": 200}}));
         see("Network.loadingFailed", json!({"requestId": "8"}));
-        assert!(begun.lock().unwrap().is_empty());
+        assert!(begun.is_empty());
     }
 }

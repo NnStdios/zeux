@@ -425,23 +425,16 @@ fn install(data: &Path) {
     let program = format!("zeux-discord-web{}", std::env::consts::EXE_SUFFIX);
     link(built.join("examples").join(&program), dir.join(program));
     let dir = folder("web", include_str!("../plugin.toml"), include_str!("../icon.svg"));
-    std::fs::create_dir(dir.join("locales")).unwrap();
-    for f in std::fs::read_dir(&built).unwrap().flatten() {
-        let (path, name) = (f.path(), f.file_name());
-        // (what the packaging script leaves out isn't there either)
-        let left_out = ["zeux_web", "dxcompiler", "d3dcompiler", "vulkan", "vk_"].iter().any(|n| name.to_string_lossy().starts_with(n));
-        if path.is_file() && !left_out && path.extension().is_some_and(|e| ["pak", "dat", "bin", "so", "dll"].iter().any(|x| e == *x)) {
-            link(path, dir.join(name));
-        }
+    // (as scripts/electron.py laid it out)
+    let electron = PathBuf::from(std::env::var("ZEUX_ELECTRON").expect("scripts/build-web.ps1 -Test runs this"));
+    let mut all = Vec::new();
+    files(&electron, &mut all);
+    for f in all {
+        let to = dir.join("browser").join(f.strip_prefix(&electron).unwrap());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        link(f, to);
     }
-    link(built.join("locales/en-US.pak"), dir.join("locales/en-US.pak"));
-    if cfg!(windows) {
-        link(built.join("bootstrapc.exe"), dir.join("zeux_web.exe"));
-        // (a copy: the next build writes over the file itself)
-        std::fs::copy(built.join("deps/zeux_web.dll"), dir.join("zeux_web.dll")).unwrap();
-    } else {
-        link(PathBuf::from(env!("CARGO_BIN_EXE_zeux-web")), dir.join("zeux_web"));
-    }
+    link(PathBuf::from(env!("CARGO_BIN_EXE_zeux-web")), dir.join(format!("zeux_web{}", std::env::consts::EXE_SUFFIX)));
 }
 
 struct Zeux(Hub, VecDeque<Event>);
@@ -1203,6 +1196,13 @@ fn an_account_from_its_sign_in_to_its_end() {
     z.0.send(Command::Account { account: account.clone(), cmd: AccountCommand::Logout });
     z.wait(|e| matches!(e, Event::AccountGone(_)).then_some(()));
     assert!(!folder.exists());
+    // (emptied at once, and gone when the browser is, which ends when nobody has a page any more)
+    let since = Instant::now();
+    while profiles(&data) > 0 {
+        assert!(since.elapsed() < Duration::from_secs(60), "the browser profile is still there");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    eprintln!("the browser profile is gone after {:?}", since.elapsed());
     drop(z);
 
     // it never tripped over itself
@@ -1213,7 +1213,6 @@ fn an_account_from_its_sign_in_to_its_end() {
     assert!(others.is_empty(), "the browser went elsewhere too: {others:#?}");
     let mut all = Vec::new();
     files(&data, &mut all);
-    assert_eq!(profiles(&data), 0);
     // (the programs are links to what was built)
     for f in all.iter().filter(|f| !f.starts_with(manifest::plugins_dir(&data))) {
         let b = std::fs::read(f).unwrap_or_default();

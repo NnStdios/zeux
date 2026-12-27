@@ -103,6 +103,8 @@ pub enum Ask {
     Put { page: u64, ask: u64, into: String, files: Vec<String> },
     /// Gets a file as the page would, but without its cookies.
     Get { page: u64, ask: u64, url: String },
+    /// Deletes a profile, with the sign-in. Its pages are closed.
+    Forget { ask: u64, profile: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -111,7 +113,7 @@ pub enum Answer {
     Body(#[serde(with = "crate::wire::base64")] Vec<u8>),
     /// To [`Ask::Run`] and [`Ask::RunWithSound`]: what the script came to.
     Value(Value),
-    /// To [`Ask::Type`], [`Ask::Press`], [`Ask::Put`] and [`Ask::Sound`].
+    /// To [`Ask::Type`], [`Ask::Press`], [`Ask::Put`], [`Ask::Sound`] and [`Ask::Forget`].
     Done,
     /// To [`Ask::Get`]. (Large ones: they go by file.)
     File(#[serde(with = "crate::wire::bytes")] Vec<u8>),

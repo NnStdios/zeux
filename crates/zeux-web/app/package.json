@@ -1,0 +1,6 @@
+{
+  "name": "zeux",
+  "version": "0.1.0",
+  "description": "Zeux's hidden browser (docs/PLAN.md §9.2)",
+  "main": "main.js"
+}
