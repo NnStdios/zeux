@@ -47,6 +47,13 @@ pub fn records(program: u32) -> Option<bool> {
     system::records(program).inspect_err(|e| eprintln!("whether the microphone is on can't be told: {e}")).ok()
 }
 
+/// Whatever this program, or one it started, records with a microphone is silence from now on, or what
+/// it hears again. An error: it can't be done, so it does hear. (With no microphone open there's
+/// nothing to do: once it opens one, this is to be said again.)
+pub fn silence(program: u32, on: bool) -> Result<(), String> {
+    system::silence(program, on).inspect_err(|e| eprintln!("the microphone can't be kept from the browser ({on}): {e}"))
+}
+
 /// What came, cut to pieces of one length, with silence where nothing did: who listens gets it as
 /// steady as a microphone's.
 struct Pieces<T> {
@@ -299,9 +306,33 @@ mod system {
         }
     }
 
+    pub fn silence(program: u32, on: bool) -> std::result::Result<(), String> {
+        let running = Running::now();
+        // SAFETY: COM for this thread, let go of again
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(|e| e.message())?;
+            let r = (|| -> Result<()> {
+                for (id, s) in all_sessions(eCapture)? {
+                    if running.line(id).any(|(i, _)| i == program) {
+                        s.cast::<ISimpleAudioVolume>()?.SetMute(on, std::ptr::null())?;
+                    }
+                }
+                Ok(())
+            })();
+            CoUninitialize();
+            r.map_err(|e| e.message())
+        }
+    }
+
     /// The processes that have something to be heard with, or to record with; `now`: only those that
     /// do so at the moment.
     unsafe fn sessions(which: EDataFlow, now: bool) -> Result<Vec<u32>> {
+        let all = unsafe { all_sessions(which)? };
+        let is = |s: &IAudioSessionControl2| unsafe { s.GetState() }.is_ok_and(|s| s == AudioSessionStateActive || !now && s == AudioSessionStateInactive);
+        Ok(all.into_iter().filter(|(_, s)| is(s)).map(|(id, _)| id).collect())
+    }
+
+    unsafe fn all_sessions(which: EDataFlow) -> Result<Vec<(u32, IAudioSessionControl2)>> {
         let mut v = vec![];
         unsafe {
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -311,10 +342,7 @@ mod system {
                 let sessions = sessions.GetSessionEnumerator()?;
                 for i in 0..sessions.GetCount()? {
                     let s: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
-                    let state = s.GetState()?;
-                    if state == AudioSessionStateActive || !now && state == AudioSessionStateInactive {
-                        v.push(s.GetProcessId().unwrap_or(0));
-                    }
+                    v.push((s.GetProcessId().unwrap_or(0), s));
                 }
             }
         }
@@ -598,8 +626,23 @@ mod system {
     }
 
     pub fn records(program: u32) -> Result<bool, String> {
+        Ok(!recorded(program)?.is_empty())
+    }
+
+    /// What it records, by the numbers the sound server has for it.
+    fn recorded(program: u32) -> Result<Vec<u64>, String> {
         // (Zeux's browser by its name too: in a sandbox its number may be another)
-        Ok(listed("source-outputs")?.iter().any(|s| s.zeux || s.id.is_some_and(|id| begun_by(id, program))))
+        Ok(listed("source-outputs")?.iter().filter(|s| s.zeux || s.id.is_some_and(|id| begun_by(id, program))).map(|s| s.n).collect())
+    }
+
+    pub fn silence(program: u32, on: bool) -> Result<(), String> {
+        for n in recorded(program)? {
+            let done = Command::new("pactl").args(["set-source-output-mute", &n.to_string(), if on { "1" } else { "0" }]).stdin(Stdio::null()).status();
+            if !done.is_ok_and(|s| s.success()) {
+                return Err("pactl doesn't do it".into());
+            }
+        }
+        Ok(())
     }
 
     fn playing() -> Result<Vec<Stream>, String> {
@@ -759,5 +802,16 @@ mod tests {
             let at = |f: fn(f64) -> f64| left.iter().enumerate().map(|(n, v)| v * f(n as f64 / RATE as f64 * hz * std::f64::consts::TAU)).sum::<f64>();
             println!("{hz} Hz: {:.0}", at(f64::sin).hypot(at(f64::cos)) * 2.0 / left.len().max(1) as f64);
         }
+    }
+
+    /// With `ZEUX_PROGRAM` in it, which records: it hears nothing for four seconds.
+    #[test]
+    #[ignore = "needs a program that records"]
+    fn keeps_the_microphone_from_a_program() {
+        let program = std::env::var("ZEUX_PROGRAM").unwrap().parse().unwrap();
+        assert_eq!(records(program), Some(true));
+        silence(program, true).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        silence(program, false).unwrap();
     }
 }

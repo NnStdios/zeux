@@ -112,6 +112,10 @@ async fn work(root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedReceiver<Ask>) {
                 let r = locked(&pages).get(&page).map(|p| p.reach().sound(sound));
                 answer(&peer, ask, r, |()| Answer::Done);
             }
+            Ask::Silence { page, ask, microphone, sound } => {
+                let r = locked(&pages).get(&page).map(|p| p.reach().silence(microphone, sound));
+                answer(&peer, ask, r, |()| Answer::Done);
+            }
             Ask::RunWithSound { page, ask, script } => {
                 let r = locked(&pages).get(&page).map(|p| p.reach().run_with_sound(&script));
                 answer(&peer, ask, r, Answer::Value);

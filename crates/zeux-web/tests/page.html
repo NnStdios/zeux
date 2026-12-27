@@ -51,6 +51,7 @@ function connect() {
     const m = JSON.parse(e.data)
     session = true
     if (m.stuck) stuck = true
+    if ('numb' in m) numb = m.numb
     if (m.talking) talking(m.talking)
     if ('others' in m) others = m.others
     if ('h264' in m) h264 = m.h264
@@ -214,7 +215,8 @@ picks.onchange = () => {
 
 const VOICE = { 130: 'Lounge', 131: 'Den' }
 const channels = document.getElementById('channels'), rtc = document.getElementById('rtc'), switches = document.querySelectorAll('section [role=switch]')
-let tell, stuck = false, rings = null, call = null, stream = null, mute = false, deaf = false, screen = null, others = false
+// (`numb`: 1, it doesn't take the shortcuts for the microphone and the sound; 2, nor their switches)
+let tell, stuck = false, numb = 0, rings = null, call = null, stream = null, mute = false, deaf = false, screen = null, others = false
 
 // (whether the browser makes H.264 it says itself, unless it's told not to)
 let h264 = true
@@ -230,6 +232,9 @@ for (const [id, name] of Object.entries(VOICE)) {
   a.onkeydown = e => { if (e.isTrusted && e.key === 'Enter') enter(id) }
   channels.append(make('li', {}, a))
 }
+
+switches.forEach((s, i) => s.onclick = e => { if (e.isTrusted && numb < 2) i ? toggleDeaf() : toggleMute() })
+const toggleDeaf = () => { deaf = !deaf; shown() }
 
 function shown() {
   // (without one that's on, the microphone is always shown off)
@@ -386,8 +391,8 @@ document.addEventListener('keydown', e => {
     e.preventDefault()
     return api(`/channels/${chat}/messages/pins?limit=50`)
   }
-  if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') { e.preventDefault(); return toggleMute() }
-  if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); deaf = !deaf; return shown() }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') { e.preventDefault(); return numb || toggleMute() }
+  if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); return numb || toggleDeaf() }
   if (e.ctrlKey && e.key === 'Backspace' && e.target.closest?.('#files')) { picks.value = ''; return files.replaceChildren() }
   if (e.ctrlKey && e.key === "'" && e.code === 'Quote') {
     // the call in this chat: the one there is, or a new one

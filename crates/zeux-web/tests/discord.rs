@@ -535,6 +535,24 @@ fn calls(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Ask
     hush(z, false, false);
     assert_eq!([p.voice(), p.voice()], [is(LOUNGE, true, false), is(LOUNGE, false, false)]);
 
+    // the page doesn't take the shortcut: it has a switch for it too
+    let numb = |p: &mut Peer, n: u8| p.ws.send(Frame::text(json!({"numb": n}).to_string())).unwrap();
+    numb(p, 1);
+    hush(z, true, false);
+    assert_eq!(p.voice(), is(LOUNGE, true, false));
+    // nor that: the call goes on all the same, and the user is told
+    numb(p, 0);
+    hush(z, false, false);
+    assert_eq!(p.voice(), is(LOUNGE, false, false));
+    numb(p, 2);
+    hush(z, true, false);
+    z.wait(|e| {
+        assert!(!matches!(&e, Event::Voice { status, .. } if !status.on), "the call was left");
+        matches!(e, Event::Notice { text, .. } if text.contains("Nobody hears you")).then_some(())
+    });
+    numb(p, 0);
+    hush(z, false, false);
+
     // meanwhile everything else goes on
     send(z, AccountCommand::Send { room: GENERAL.into(), text: "from a call".into(), reply_to: None });
     assert_eq!(wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/messages"))["content"], "from a call");

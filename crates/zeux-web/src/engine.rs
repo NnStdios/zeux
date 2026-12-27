@@ -84,6 +84,8 @@ struct Live {
     sound: Option<Sounding>,
     /// How often that was asked for, or ended.
     sounds: u64,
+    /// The system keeps the microphone from its call ([`Reach::silence`]).
+    silent: bool,
 }
 
 impl Live {
@@ -161,7 +163,7 @@ impl Page {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let id = LAST.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::unbounded_channel();
-        let live = Live { tx, begun: HashMap::new(), call: false, sound: None, sounds: 0 };
+        let live = Live { tx, begun: HashMap::new(), call: false, sound: None, sounds: 0, silent: false };
         let mut w = world();
         if w.to.is_none() || w.quitting {
             live.see(Seen::Failed { url: o.url, error: "the browser isn't there".into() });
@@ -184,11 +186,16 @@ impl Page {
     pub fn call(&self, on: bool) {
         let mut w = world();
         w.say(json!({ "do": "call", "page": self.id, "on": on }));
-        let was = w.pages.get_mut(&self.id).and_then(|l| {
+        let was = w.pages.get_mut(&self.id).map(|l| {
             (l.call, l.sounds) = (on, l.sounds + 1);
-            l.sound.take()
+            (l.sound.take(), std::mem::take(&mut l.silent))
         });
-        drop((w, was));
+        let browser = w.process;
+        drop(w);
+        if was.is_some_and(|(_, silent)| silent) {
+            // (Windows keeps it, for the browser's next call too)
+            std::thread::spawn(move || sound::silence(browser, false));
+        }
     }
 
     /// The user picked something of their screen to share in this page's call: it may begin to
@@ -279,6 +286,23 @@ impl Reach {
                 }
             });
             if made.is_none() { Ok(()) } else { Err("the call is over".into()) }
+        }
+    }
+
+    /// The page's call has no microphone, or isn't heard, whatever the page does about it: the system
+    /// gives the browser silence.
+    pub fn silence(self, microphone: bool, sound: bool) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        let mut w = world();
+        w.say(json!({ "do": "deafen", "page": self.page, "on": sound }));
+        let browser = w.process;
+        let was = w.pages.get_mut(&self.page).filter(|l| l.call).map(|l| std::mem::replace(&mut l.silent, microphone));
+        drop(w);
+        async move {
+            match was {
+                None => Err("there's no call in the page".into()),
+                Some(was) if was == microphone => Ok(()),
+                Some(_) => tokio::task::spawn_blocking(move || sound::silence(browser, microphone)).await.map_err(|e| e.to_string())?,
+            }
         }
     }
 
@@ -769,10 +793,16 @@ fn heard_from(v: Value) {
     }
     let Some(page) = v.get("page").and_then(Value::as_u64).map(|p| p as u32) else { return };
     if let Some(look) = v.get("look").and_then(Value::as_u64) {
-        let on = records(page, w.process);
+        let (on, browser) = (records(page, w.process), w.process);
+        let silent = w.pages.get(&page).is_some_and(|l| l.silent);
         drop(w);
         tokio::spawn(async move {
             let on = on.await;
+            // (a microphone it has anew is as it's to be; and one that was kept from it when Zeux
+            // was last ended in the middle of a call isn't any longer)
+            if on == Some(true) {
+                let _ = tokio::task::spawn_blocking(move || sound::silence(browser, silent)).await;
+            }
             world().say(json!({ "do": "listens", "look": look, "on": on }));
         });
         return;

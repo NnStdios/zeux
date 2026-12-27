@@ -5,8 +5,8 @@
 //! - The page has the microphone, and is heard, only from the user's click until they leave
 //!   ([`zeux_plugin::web::Page::call`]). Zeux never joins by itself, nor again after a call that broke.
 //! - Whether we're in it is what Discord says of us (our own voice state), not what the page shows.
-//! - Someone who turned the microphone off is never heard: where the page doesn't turn it off, Zeux
-//!   leaves the call and says so.
+//! - Someone who turned the microphone off is never heard: where the page doesn't turn it off, the
+//!   system keeps it from the browser, and the call goes on ([`zeux_plugin::web::Hand::silence`]).
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
@@ -41,6 +41,8 @@ pub(super) struct Call {
     /// Then it's looked at, after so many looks.
     look: Option<Instant>,
     looks: usize,
+    /// The user knows that the page doesn't turn the microphone off itself.
+    told: bool,
 }
 
 impl Call {
@@ -82,7 +84,7 @@ impl Account {
         }
         match self.check(|st| may::join(st, &room).and_then(|_| address(st, &room).ok_or_else(|| "That voice channel isn't there any more".into()))) {
             Ok(path) => {
-                self.call = Some(Call { room, path, begun: false, there: None, shares: false, until: None, look: None, looks: 0 });
+                self.call = Some(Call { room, path, begun: false, there: None, shares: false, until: None, look: None, looks: 0, told: false });
                 if on {
                     self.enter(page);
                 }
@@ -296,6 +298,12 @@ impl Account {
             eprintln!("{}: the screen is shared without the sound: {why}", self.ctx.id);
             self.ctx.notice(format!("Your screen is shared without its sound: {why}."));
         }
+        if let (What::Hush { .. }, Ok(Value::String(why)), Some(call)) = (&job.what, &r, &mut self.call) {
+            eprintln!("{}: the system keeps the microphone from the page, which doesn't turn it off: {why}", self.ctx.id);
+            if !std::mem::replace(&mut call.told, true) {
+                self.ctx.notice("Discord's page didn't turn your microphone off, so Zeux keeps it from Discord. Nobody hears you, but the others may see you as not muted.");
+            }
+        }
         let why = match r {
             Ok(_) => None,
             Err(Failed::No(why) | Failed::Stop(why)) => Some(why),
@@ -316,8 +324,9 @@ impl Account {
             }
             // a page that doesn't leave the call is closed, and with it the call
             (What::Leave, Some(_)) if self.call.is_none() => self.anew = true,
+            // (neither the page nor the system: only then)
             (What::Hush { mute, deaf }, Some(_)) if (mute || deaf) && self.call.is_some() => {
-                self.over(Some(page), "your microphone couldn't be turned off in Discord's page, so Zeux left the call".into());
+                self.over(Some(page), "your microphone couldn't be turned off, neither in Discord's page nor in the system, so Zeux left the call".into());
             }
             (What::Share { .. }, Some(why)) if self.call.is_some() => {
                 self.ctx.notice(format!("Your screen isn't shared: {why}."));

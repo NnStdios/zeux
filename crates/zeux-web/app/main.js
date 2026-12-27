@@ -94,8 +94,15 @@ const does = {
   call({ on }, p) {
     if (!p) return
     Object.assign(p, { call: on, calls: p.calls + 1, share: 0, granted: null })
+    p.deaf = false
     p.wc.setAudioMuted(!on)
     if (!on) letsGo(p)
+  },
+
+  /// The call isn't heard, though the page would play it.
+  deafen({ on }, p) {
+    if (!p?.call) return
+    p.wc.setAudioMuted(p.deaf = on)
   },
 
   /// The user picked something of their screen: the page may begin to capture that once, now.

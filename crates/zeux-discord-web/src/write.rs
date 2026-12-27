@@ -33,6 +33,8 @@ const LOOKS: Duration = Duration::from_millis(15);
 const PICKER: Duration = Duration::from_secs(6);
 /// So may a microphone, until it's on.
 const MICROPHONE: Duration = Duration::from_secs(6);
+/// In a call it's there already, so its switch shows at once what became of it.
+const SWITCH: Duration = Duration::from_millis(1500);
 /// And a call, until the page says it's in one.
 const CALL: Duration = Duration::from_secs(12);
 /// And sharing the screen, until the page shows that it does, or doesn't any longer.
@@ -884,11 +886,24 @@ impl Desk {
         Err("it still rings there".into())
     }
 
+    /// What comes back isn't null if the page didn't do it, and why: then the system keeps the
+    /// microphone from it, or it isn't heard.
     async fn hush(&mut self, mute: bool, deaf: bool) -> Result<Value, Failed> {
-        if self.js("return !!call").await? == true {
-            self.switch(mute, deaf, false).await?;
+        if self.js("return !!call").await? != true {
+            return Ok(Value::Null);
         }
-        Ok(Value::Null)
+        // (a page in the background may not take a key)
+        self.hand.front(true);
+        if let Err(Failed::No(why)) = self.clear().await {
+            eprintln!("the microphone: {why}");
+        }
+        let r = self.switch(mute, deaf, false).await;
+        let done = r.is_ok();
+        self.hand.silence(!done && (mute || deaf), !done && deaf).await?;
+        match r {
+            Err(Failed::No(why)) if mute || deaf => Ok(Value::String(why)),
+            r => r.map(|()| Value::Null),
+        }
     }
 
     /// The switches of the microphone and the sound. `anew`: whatever they show, as before a call
@@ -920,13 +935,19 @@ impl Desk {
         }
     }
 
-    /// With the client's shortcut for it, and as its switch then shows.
+    /// With the client's shortcut for it, and as its switch then shows; else with the switch itself.
     async fn turn(&self, which: usize, off: bool) -> Result<(), Failed> {
         if self.is_off(which).await? == off {
             return Ok(());
         }
+        let became = format!("return off({which}) === {off} ? 'done' : dialog ? 'says' : null");
         self.press(if which == NO_SOUND { "Ctrl+Shift+d" } else { "Ctrl+Shift+m" }).await?;
-        let now = self.until(MICROPHONE, &format!("return off({which}) === {off} ? 'done' : dialog ? 'says' : null")).await?;
+        let mut now = self.until(if off { SWITCH } else { MICROPHONE }, &became).await?;
+        if now.is_none() {
+            eprintln!("the page didn't take the shortcut for its switch {which}");
+            self.press_on(&format!("area?.querySelectorAll('[role=\"switch\"][aria-checked]')[{which}]")).await?;
+            now = self.until(SWITCH, &became).await?;
+        }
         match now.as_ref().and_then(Value::as_str) {
             Some("done") => Ok(()),
             Some(_) => Err(Failed::No(format!("Discord says: “{}”", self.dialog().await?.unwrap_or_default()))),
@@ -941,6 +962,7 @@ impl Desk {
     /// The browser alone would give all there is, every screen at once. A page can't say which one the
     /// user picked, so for this one time it's put to the browser for it ([`picks`]).
     async fn share(&mut self, source: &str, sound: Sound) -> Result<Value, Failed> {
+        self.hand.front(true);
         self.clear().await?;
         match self.until(Duration::from_secs(3), "return !picture ? null : picture.disabled || picture.ariaDisabled === 'true' ? 'no' : picture.ariaPressed === 'true' ? 'on' : 'yes'").await?.as_ref().and_then(Value::as_str) {
             Some("yes") => {}
@@ -1013,6 +1035,7 @@ impl Desk {
         if self.js("return picture?.ariaPressed === 'true'").await? != true {
             return Ok(Value::Null);
         }
+        self.hand.front(true);
         self.clear().await?;
         self.press_on("picture").await?;
         match self.until(Duration::from_secs(3), "return picture?.ariaPressed !== 'true' ? 'off' : streams('stop-streaming') ? 'menu' : null").await?.as_ref().and_then(Value::as_str) {

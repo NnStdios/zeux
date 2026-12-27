@@ -366,7 +366,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   camera and the screen always are in the hidden page, and a page that keeps the microphone for 8 s after a call is
   closed. Whether it does, the system says (`sound::records`): looking for it among the page's own
   objects (`Runtime.queryObjects`) crashed Discord's page as soon as a call began (Dec 27). Mute and deafen use the client's own shortcuts, and its switches are read to see that it
-  took them; if you muted and it didn't, Zeux leaves the call and says so. Zeux never joins
+  took them; if the shortcut doesn't, the switch itself is pressed; and if that doesn't either, the
+  system gives the browser silence (`sound::silence`) and Zeux says so. Only when nothing of it works
+  does Zeux leave the call. Zeux never joins
   by itself, nor again after a page that closed. What Zeux does to sound elsewhere doesn't apply
   there: which device (the system's default one), noise suppression, push-to-talk, each person's
   volume, the ring around who talks. Discord's own sounds for messages may be heard during a call.

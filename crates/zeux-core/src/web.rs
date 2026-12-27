@@ -88,6 +88,10 @@ pub enum Ask {
     /// asked again. (No page can ask for it itself: what a browser has is everything at once, with
     /// the others in the call.)
     Sound { page: u64, ask: u64, sound: Sound },
+    /// The page's call has no microphone, or isn't heard, whatever the page itself does: the system
+    /// keeps it from the browser. For where a page doesn't do it. Lifted by asking for neither, and
+    /// when the call ends.
+    Silence { page: u64, ask: u64, microphone: bool, sound: bool },
     /// As [`Ask::Run`], but it's a function, which gets that track.
     RunWithSound { page: u64, ask: u64, script: String },
     /// What a request was answered with ([`Seen::Answer`]).
@@ -113,7 +117,7 @@ pub enum Answer {
     Body(#[serde(with = "crate::wire::base64")] Vec<u8>),
     /// To [`Ask::Run`] and [`Ask::RunWithSound`]: what the script came to.
     Value(Value),
-    /// To [`Ask::Type`], [`Ask::Press`], [`Ask::Put`], [`Ask::Sound`] and [`Ask::Forget`].
+    /// To [`Ask::Type`], [`Ask::Press`], [`Ask::Put`], [`Ask::Sound`], [`Ask::Silence`] and [`Ask::Forget`].
     Done,
     /// To [`Ask::Get`]. (Large ones: they go by file.)
     File(#[serde(with = "crate::wire::bytes")] Vec<u8>),

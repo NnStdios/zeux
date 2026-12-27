@@ -255,6 +255,13 @@ impl Hand {
         done(ask(page, |ask| Ask::Sound { page, ask, sound }).await)
     }
 
+    /// The page's call has no microphone, or isn't heard, whatever the page itself does
+    /// ([`Ask::Silence`]).
+    pub async fn silence(self, microphone: bool, sound: bool) -> Result<(), String> {
+        let page = self.page;
+        done(ask(page, |ask| Ask::Silence { page, ask, microphone, sound }).await)
+    }
+
     /// As [`Hand::run`], but a function, which gets the track of that sound.
     pub async fn run_with_sound(self, script: &str) -> Result<Value, String> {
         let (page, script) = (self.page, script.to_string());
