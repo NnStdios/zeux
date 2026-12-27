@@ -122,6 +122,8 @@ struct World {
     pages: HashMap<u32, Live>,
     asked: HashMap<u64, Asked>,
     last: u64,
+    /// The browser's process.
+    process: u32,
     /// It's to end.
     quitting: bool,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -655,6 +657,7 @@ async fn run(root: &Path, more: &[(String, String)], up: oneshot::Sender<Result<
         Ok(Err(e)) => return drop(up.send(Err(e))),
         Err(_) => return drop(up.send(Err("the browser didn't start".into()))),
     };
+    world().process = child.id().unwrap_or(0);
     let (from, mut into) = tokio::io::split(pipe);
     let (mut from, mut line) = (BufReader::new(from), Vec::new());
     let (to, mut said) = mpsc::unbounded_channel::<String>();
@@ -733,6 +736,18 @@ async fn begin(root: &Path, more: &[(String, String)]) -> Result<(Child, imp::Pi
     imp::started(c, root).await
 }
 
+/// Whether the browser has the microphone. (Not which page: only one in a call was given it.)
+#[cfg(not(feature = "fake"))]
+fn records(_page: u32, browser: u32) -> impl Future<Output = Option<bool>> + Send + 'static {
+    async move { tokio::task::spawn_blocking(move || sound::records(browser)).await.ok().flatten() }
+}
+
+/// (The tests' made-up microphone is none of the system's: their page says it.)
+#[cfg(feature = "fake")]
+fn records(page: u32, _browser: u32) -> impl Future<Output = Option<bool>> + Send + 'static {
+    async move { Reach { page }.run("globalThis.madeUpMicrophone?.() ?? null").await.ok()?.as_bool() }
+}
+
 /// Something the browser says.
 fn heard_from(v: Value) {
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
@@ -753,6 +768,15 @@ fn heard_from(v: Value) {
         return;
     }
     let Some(page) = v.get("page").and_then(Value::as_u64).map(|p| p as u32) else { return };
+    if let Some(look) = v.get("look").and_then(Value::as_u64) {
+        let on = records(page, w.process);
+        drop(w);
+        tokio::spawn(async move {
+            let on = on.await;
+            world().say(json!({ "do": "listens", "look": look, "on": on }));
+        });
+        return;
+    }
     if v.get("closed").is_some() {
         w.asked.retain(|_, a| a.page != page);
         let gone = w.pages.remove(&page);

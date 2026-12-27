@@ -242,6 +242,9 @@ async function microphone(want) {
   try { return await navigator.mediaDevices.getUserMedia(want) } catch (e) { fetch(`/made-up/refused/${Object.keys(want).join('+')}/${e.name}`) }
 }
 
+// (what the system would say)
+globalThis.madeUpMicrophone = () => !!stream?.getTracks().some(t => t.readyState === 'live')
+
 async function turnOn() {
   stream = await microphone({ audio: true })
   if (!stream) front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'No microphone'))

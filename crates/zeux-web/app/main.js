@@ -103,6 +103,12 @@ const does = {
     if (p?.call) p.share = Date.now() + SHARES
   },
 
+  /// What Zeux saw when it looked whether the microphone is on.
+  listens({ look, on }) {
+    looks.get(look)?.(on)
+    looks.delete(look)
+  },
+
   /// Something for the browser's own tools (DevTools' protocol), which work from outside of the page.
   tools({ ask, method, params }, p) {
     if (!p) throw new Error('the page is gone')
@@ -249,7 +255,8 @@ function guard(ses) {
 
 async function may(p, kind, what) {
   if (kind === 'media' && what.join() === 'audio') {
-    for (const ms of [500, 2500]) setTimeout(() => listens(p), ms)
+    // (one that's wireless takes a while)
+    for (const ms of [500, 2500, 6000]) setTimeout(tells, ms, p)
     return true
   }
   if (kind === 'media' && p.own) return p.camera ||= await agrees(p)
@@ -278,30 +285,36 @@ async function picks(p) {
   })
 }
 
-/// Whether the page has the microphone: a live track of one is somewhere in it. (Electron doesn't
-/// tell, and nothing is put in the page for it.)
-async function listens(p) {
-  if (!pages.has(p.page)) return
-  const objectGroup = 'zeux-listens', ask = (method, params) => p.wc.debugger.sendCommand(method, params)
-  try {
-    const kind = await ask('Runtime.evaluate', { expression: 'MediaStreamTrack.prototype', objectGroup })
-    const all = await ask('Runtime.queryObjects', { prototypeObjectId: kind.result.objectId, objectGroup })
-    // (only a microphone's has that setting: the others in the call come as tracks too)
-    const live = 'function() { return this.some(t => { try { return t.kind === "audio" && t.readyState === "live" && "echoCancellation" in t.getSettings() } catch { return false } }) }'
-    const { result } = await ask('Runtime.callFunctionOn', { objectId: all.objects.objectId, functionDeclaration: live, returnByValue: true })
-    if (result.value !== p.holds) say({ page: p.page, microphone: p.holds = result.value })
-  } finally {
-    ask('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {})
-  }
+/// Whether the browser records with a microphone now, as the system says; null: it can't be told. Zeux
+/// looks (src/sound.rs). Nothing is asked of the page: looking through its objects for a live track
+/// (`Runtime.queryObjects`) crashes Discord's at once.
+function listens(p) {
+  return new Promise(done => {
+    looks.set(++looked, done)
+    setTimeout(look => does.listens({ look, on: null }), 5000, looked)
+    say({ page: p.page, look: looked })
+  })
+}
+const looks = new Map()
+let looked = 0
+
+/// Tells Zeux whether the page has the microphone it was given in its call.
+async function tells(p) {
+  const on = await listens(p) ?? true
+  if (pages.has(p.page) && p.call && on !== p.holds) say({ page: p.page, microphone: p.holds = on })
 }
 
 /// The page is in no call: one that has the microphone a while from now all the same is closed, and
-/// so is one that doesn't say.
+/// so is one of which that can't be told.
 function letsGo(p) {
   const then = p.calls
   setTimeout(async () => {
-    const sure = await Promise.race([listens(p).then(() => true, () => false), new Promise(r => setTimeout(r, 5000, false))])
-    if (!pages.has(p.page) || p.call || p.calls !== then || sure && !p.holds) return
+    const on = await listens(p)
+    if (!pages.has(p.page) || p.call || p.calls !== then) return
+    if (on === false) {
+      if (p.holds) say({ page: p.page, microphone: p.holds = false })
+      return
+    }
     console.error('a page kept the microphone after its call: it is closed')
     p.win.destroy()
   }, LETS_GO)

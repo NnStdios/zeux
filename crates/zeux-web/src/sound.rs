@@ -42,6 +42,11 @@ pub fn hear(sound: Sound, to: impl FnMut(Option<Vec<u8>>) -> bool + Send + 'stat
     rx.recv().unwrap_or_else(|_| Err("it couldn't be begun".into()))
 }
 
+/// Whether this program, or one it started, records with a microphone now. None: it can't be told.
+pub fn records(program: u32) -> Option<bool> {
+    system::records(program).inspect_err(|e| eprintln!("whether the microphone is on can't be told: {e}")).ok()
+}
+
 /// What came, cut to pieces of one length, with silence where nothing did: who listens gets it as
 /// steady as a microphone's.
 struct Pieces<T> {
@@ -244,7 +249,7 @@ mod system {
         unsafe fn look(&mut self) -> Option<windows::core::Error> {
             self.looked = Instant::now();
             let playing = match self.sound {
-                Sound::Without(_) => match unsafe { sessions() } {
+                Sound::Without(_) => match unsafe { sessions(eRender, false) } {
                     Ok(v) => v,
                     Err(e) => return Some(e),
                 },
@@ -283,18 +288,31 @@ mod system {
         }
     }
 
-    /// The processes that have something to be heard with, playing or not.
-    unsafe fn sessions() -> Result<Vec<u32>> {
+    pub fn records(program: u32) -> std::result::Result<bool, String> {
+        // SAFETY: COM for this thread, let go of again
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(|e| e.message())?;
+            let who = sessions(eCapture, true);
+            CoUninitialize();
+            let running = Running::now();
+            Ok(who.map_err(|e| e.message())?.into_iter().any(|id| running.line(id).any(|(i, _)| i == program)))
+        }
+    }
+
+    /// The processes that have something to be heard with, or to record with; `now`: only those that
+    /// do so at the moment.
+    unsafe fn sessions(which: EDataFlow, now: bool) -> Result<Vec<u32>> {
         let mut v = vec![];
         unsafe {
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let devices = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            let devices = devices.EnumAudioEndpoints(which, DEVICE_STATE_ACTIVE)?;
             for i in 0..devices.GetCount()? {
                 let sessions: IAudioSessionManager2 = devices.Item(i)?.Activate(CLSCTX_ALL, None)?;
                 let sessions = sessions.GetSessionEnumerator()?;
                 for i in 0..sessions.GetCount()? {
                     let s: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
-                    if s.GetState()? != AudioSessionStateExpired {
+                    let state = s.GetState()?;
+                    if state == AudioSessionStateActive || !now && state == AudioSessionStateInactive {
                         v.push(s.GetProcessId().unwrap_or(0));
                     }
                 }
@@ -570,7 +588,7 @@ mod system {
         Some(Heard { parec, came })
     }
 
-    /// A stream that plays, and the program it's of, where that's known.
+    /// A stream that plays or records, and the program it's of, where that's known.
     #[derive(Debug, PartialEq)]
     struct Stream {
         n: u64,
@@ -579,10 +597,19 @@ mod system {
         zeux: bool,
     }
 
+    pub fn records(program: u32) -> Result<bool, String> {
+        // (Zeux's browser by its name too: in a sandbox its number may be another)
+        Ok(listed("source-outputs")?.iter().any(|s| s.zeux || s.id.is_some_and(|id| begun_by(id, program))))
+    }
+
     fn playing() -> Result<Vec<Stream>, String> {
-        let out = Command::new("pactl").args(["-f", "json", "list", "sink-inputs"]).stdin(Stdio::null()).output().map_err(|e| format!("pactl: {e}"))?;
+        listed("sink-inputs")
+    }
+
+    fn listed(what: &str) -> Result<Vec<Stream>, String> {
+        let out = Command::new("pactl").args(["-f", "json", "list", what]).stdin(Stdio::null()).output().map_err(|e| format!("pactl: {e}"))?;
         if !out.status.success() {
-            return Err("pactl doesn't say what plays".into());
+            return Err(format!("pactl doesn't list the {what}"));
         }
         streams(&out.stdout).ok_or_else(|| "pactl says something else".into())
     }
@@ -694,6 +721,14 @@ mod tests {
         assert_eq!(sum, [9, 0, 0, 0]);
         a.add(std::iter::repeat_n(0, Line::KEPT * 2));
         assert_eq!(a.came.len(), Line::KEPT);
+    }
+
+    /// By hand: `ZEUX_RECORDS=1234 cargo test who_records -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn who_records() {
+        let Some(id) = std::env::var("ZEUX_RECORDS").ok().and_then(|i| i.parse().ok()) else { return };
+        println!("{id} records: {:?}", records(id));
     }
 
     /// By hand, one or several (`of:12,34`): `ZEUX_HEAR=of:1234 cargo test hears_a_program -- --ignored --nocapture`, with

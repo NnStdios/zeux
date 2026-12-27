@@ -364,7 +364,8 @@ it doesn't look like a browser; notifications always come; Linux too.
   the people in a call (DAVE) is done by Discord's client itself. The page may have the microphone, and is
   heard, only from your click until you leave: outside a call a request for it is refused, the
   camera and the screen always are in the hidden page, and a page that keeps the microphone for 8 s after a call is
-  closed. Mute and deafen use the client's own shortcuts, and its switches are read to see that it
+  closed. Whether it does, the system says (`sound::records`): looking for it among the page's own
+  objects (`Runtime.queryObjects`) crashed Discord's page as soon as a call began (Dec 27). Mute and deafen use the client's own shortcuts, and its switches are read to see that it
   took them; if you muted and it didn't, Zeux leaves the call and says so. Zeux never joins
   by itself, nor again after a page that closed. What Zeux does to sound elsewhere doesn't apply
   there: which device (the system's default one), noise suppression, push-to-talk, each person's
