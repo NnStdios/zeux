@@ -10,6 +10,10 @@ const { once } = require('events')
 const net = require('net')
 const path = require('path')
 
+// (Electron would show the user a window with the error, over whatever they're doing: it goes to the
+// log instead, and the browser runs on, as it does with that window)
+process.on('uncaughtException', e => console.error('failed:', e?.stack ?? e))
+
 const { pipe, root } = JSON.parse(process.env.ZEUX_BROWSER)
 
 /// The size of a hidden page: a tall window's. A chat's page asks for as many messages as fill it, so
