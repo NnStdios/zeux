@@ -53,6 +53,12 @@ struct MpvEventEndFile {
 }
 
 #[repr(C)]
+struct MpvEventHook {
+    name: *const c_char,
+    id: u64,
+}
+
+#[repr(C)]
 struct RenderParam {
     kind: c_int,
     data: *mut c_void,
@@ -63,6 +69,7 @@ const EVENT_LOG_MESSAGE: c_int = 2;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
 const EVENT_PROPERTY_CHANGE: c_int = 22;
+const EVENT_HOOK: c_int = 25;
 const END_FILE_REASON_ERROR: c_int = 4;
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
@@ -89,6 +96,8 @@ struct Api {
     request_log_messages: unsafe extern "C" fn(Handle, *const c_char) -> c_int,
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent,
+    hook_add: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
+    hook_continue: unsafe extern "C" fn(Handle, u64) -> c_int,
     free: unsafe extern "C" fn(*mut c_void),
     render_create: unsafe extern "C" fn(*mut *mut c_void, Handle, *mut RenderParam) -> c_int,
     render_set_update: unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void),
@@ -164,6 +173,8 @@ fn api() -> Option<&'static Api> {
                 request_log_messages: sym!("mpv_request_log_messages"),
                 error_string: sym!("mpv_error_string"),
                 wait_event: sym!("mpv_wait_event"),
+                hook_add: sym!("mpv_hook_add"),
+                hook_continue: sym!("mpv_hook_continue"),
                 free: sym!("mpv_free"),
                 render_create: sym!("mpv_render_context_create"),
                 render_set_update: sym!("mpv_render_context_set_update_callback"),
@@ -210,6 +221,45 @@ impl H {
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         unsafe { (a.command)(self.0, ptrs.as_mut_ptr()) >= 0 }
+    }
+}
+
+// ------------------------------------------------------------------ a picture that lies on its side
+
+// A phone's upright video is stored lying on its side, with a note to turn it. mpv's software
+// renderer doesn't turn, and reads past the picture's end where the note says a quarter turn: Zeux
+// ended with it. So a filter turns it before that, and another takes the note off.
+
+const NO_NOTE: &str = "@zeux-note:format=rotate=0";
+const TURN: &str = "@zeux-turn";
+
+/// The filter that turns a picture by so many degrees clockwise. (mpv's own window does other
+/// angles only with a graphics card's renderer.)
+fn turned(degrees: i64) -> Option<&'static str> {
+    match degrees.rem_euclid(360) {
+        90 => Some("transpose=clock"),
+        180 => Some("hflip,vflip"),
+        270 => Some("transpose=cclock"),
+        _ => None,
+    }
+}
+
+fn turn(a: &Api, h: H, degrees: i64) {
+    match turned(degrees) {
+        Some(f) => h.cmd(a, &["vf", "add", &format!("{TURN}:lavfi=[{f}]")]),
+        // (mpv warns when there's none to take out)
+        None => h.get(a, "vf").contains(&TURN[1..]) && h.cmd(a, &["vf", "remove", TURN]),
+    };
+}
+
+/// How the video of the file that's about to play is to be turned: what it says itself, and what the
+/// user's config adds.
+fn turn_of(a: &Api, h: H) -> i64 {
+    let int = |k: &str| h.get(a, k).parse::<i64>().unwrap_or(0);
+    let video = (0..int("track-list/count")).find(|i| h.get(a, &format!("track-list/{i}/type")) == "video");
+    match h.get(a, "video-rotate").as_str() {
+        "no" => 0,
+        r => r.parse::<i64>().unwrap_or(0) + video.map_or(0, |i| int(&format!("track-list/{i}/demux-rotation"))),
     }
 }
 
@@ -264,6 +314,8 @@ struct Shared {
     has_video: AtomicBool,
     /// the frame handed over is such a see-through one
     frame_canvas: AtomicBool,
+    /// its picture isn't turned yet: mpv's renderer would read past its end
+    on_its_side: AtomicBool,
     quit: AtomicBool,
 }
 
@@ -502,6 +554,9 @@ fn render_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
             break;
         }
         let flags = unsafe { (a.render_update)(ctx) };
+        if shared.on_its_side.load(Ordering::Acquire) {
+            continue;
+        }
         let (mut vw, mut vh) = unpack(shared.video.load(Ordering::Acquire));
         let (aw, ah) = unpack(shared.area.load(Ordering::Acquire));
         // no video (a sound without a cover): mpv's window at the view's size
@@ -582,12 +637,22 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
         ("paused-for-cache", FORMAT_FLAG),
         ("demuxer-cache-time", FORMAT_DOUBLE),
         ("eof-reached", FORMAT_FLAG),
+        // as it's decoded, and as it comes to the renderer
+        ("video-params/rotate", FORMAT_INT64),
+        ("video-out-params/rotate", FORMAT_INT64),
     ];
     for (i, (name, fmt)) in props.iter().enumerate() {
         unsafe { (a.observe_property)(h.0, i as u64, cs(name).as_ptr(), *fmt) };
     }
+    // (before its first picture is there)
+    unsafe { (a.hook_add)(h.0, 0, cs("on_preloaded").as_ptr(), 0) };
     loop {
         let ev = unsafe { &*(a.wait_event)(h.0, 1.0) };
+        if ev.event_id == EVENT_HOOK && !ev.data.is_null() {
+            turn(a, h, turn_of(a, h));
+            unsafe { (a.hook_continue)(h.0, (*(ev.data as *const MpvEventHook)).id) };
+            continue;
+        }
         if shared.quit.load(Ordering::Acquire) && ev.event_id == EVENT_SHUTDOWN {
             return;
         }
@@ -686,6 +751,15 @@ fn event_thread(a: &'static Api, h: H, shared: Arc<Shared>) {
                         s.ended = flag();
                         s.dirty |= D_END;
                     }
+                    // (turned while it plays, by a key of the user's)
+                    "video-params/rotate" if p.format == FORMAT_INT64 => {
+                        let degrees = int();
+                        drop(s);
+                        turn(a, h, degrees);
+                        continue;
+                    }
+                    // (the user's config took Zeux's filters out)
+                    "video-out-params/rotate" => shared.on_its_side.store(int().rem_euclid(180) != 0, Ordering::Release),
                     "dwidth" | "dheight" => {
                         let (mut w, mut hh) = unpack(shared.video.load(Ordering::Acquire));
                         let v = int().max(0) as u32;
@@ -1078,6 +1152,7 @@ fn start_with(ui: &AppWindow, src: Source) -> bool {
     ] {
         h.set(a, k, v);
     }
+    h.cmd(a, &["vf", "add", NO_NOTE]);
     // a web page: at most 1080p unless the user's config picks (yt-dlp takes the largest,
     // 4K AV1 at 60 fps on YouTube, which only costs time and CPU in a player this size)
     if ytdl && h.get(a, "ytdl-format").is_empty() {
@@ -1715,6 +1790,11 @@ pub fn open_with_system(path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_on_their_side() {
+        assert_eq!([0, 90, 180, 270, 360, -90, 45].map(turned), [None, Some("transpose=clock"), Some("hflip,vflip"), Some("transpose=cclock"), None, Some("transpose=cclock"), None]);
+    }
 
     #[test]
     fn keys_by_mpv_name() {
