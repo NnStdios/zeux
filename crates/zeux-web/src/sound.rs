@@ -61,6 +61,7 @@ impl<T: FnMut(Option<Vec<u8>>) -> bool> Pieces<T> {
         self.left.extend_from_slice(sound);
     }
 
+    #[cfg(any(windows, test))]
     fn add_silence(&mut self, frames: usize) {
         self.left.resize(self.left.len() + frames * 4, 0);
     }
