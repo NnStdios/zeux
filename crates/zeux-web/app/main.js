@@ -35,8 +35,8 @@ const KEPT = 24 << 20
 const pages = new Map()
 
 app.setPath('userData', path.join(root, 'browser'))
-// (nothing to draw that needs it, and it takes 100 MB)
-app.disableHardwareAcceleration()
+// (The graphics card stays on: it makes the video of a shared screen, which the processor does worse and
+// too slowly beside a game, and then the site sends a smaller picture. It takes some 30 MB)
 // (what it says it is: the Chromium it is, without the names of Zeux and Electron after it, as nn
 // chose on Dec 27. Nothing else about it is changed)
 app.userAgentFallback = app.userAgentFallback.replace(/ (?:zeux|Electron)\/\S+/g, '')
