@@ -10,6 +10,7 @@ mod caret;
 mod calls;
 mod back;
 mod commands;
+mod compose;
 mod drafts;
 mod easing;
 mod emoji;
@@ -3280,6 +3281,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_stream_pick(|i| with_app(|_, ui| share::picked(ui, i)));
     s.on_stream_hear_all(|all| with_app(|_, ui| share::hear_all(ui, all)));
     s.on_stream_mark(|i, window, hear| with_app(|_, ui| share::mark(ui, i, window, hear)));
+    s.on_stream_view(|i, see| with_app(|_, ui| share::view(ui, i, see)));
+    s.on_stream_view_all(|| with_app(|_, ui| share::view_all(ui)));
     s.on_stop_stream(|| {
         with_app(|app, ui| {
             let s = st(ui);

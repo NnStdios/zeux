@@ -97,12 +97,14 @@ component ShareTile inherits Rectangle {
     }
 }
 
-// A program that can be heard. (Here Ctrl isn't needed: there's nothing else a click could mean.)
+// A program that can be seen or heard. (Here Ctrl isn't needed: there's nothing else a click could
+// mean.)
 component ProgramTile inherits Rectangle {
     in property <string> name;
     in property <int> mark;
+    in property <bool> seen;
     out property <bool> hovered: ta.has-hover;
-    callback heard(bool);
+    callback picked(bool);
     height: 32px;
     border-radius: Theme.r-md;
     background: root.mark == 2 ? Theme.danger.with-alpha(ta.has-hover ? 0.24 : 0.14)
@@ -112,14 +114,14 @@ component ProgramTile inherits Rectangle {
     border-color: root.mark == 2 ? Theme.danger.with-alpha(0.5) : root.mark == 1 ? Theme.accent.with-alpha(0.5) : Theme.glass-border;
     animate background { duration: Theme.anim; easing: Motion.ease; }
     accessible-role: button;
-    accessible-label: root.name + (root.mark == 1 ? ", heard" : root.mark == 2 ? ", left out" : "");
-    accessible-action-default => { root.heard(root.mark != 1); }
+    accessible-label: root.name + (root.mark == 1 ? (root.seen ? ", seen" : ", heard") : root.mark == 2 ? ", left out" : "");
+    accessible-action-default => { root.picked(root.mark != 1); }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
         spacing: 7px;
         if root.mark != 0: Image {
-            source: root.mark == 2 ? Icons.volume-x : Icons.volume;
+            source: root.seen ? (root.mark == 2 ? Icons.eye-off : Icons.eye) : root.mark == 2 ? Icons.volume-x : Icons.volume;
             width: 14px;
             height: 14px;
             y: (parent.height - self.height) / 2;
@@ -138,12 +140,36 @@ component ProgramTile inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.heard(true); }
+        clicked => { root.picked(true); }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
-                root.heard(false);
+                root.picked(false);
             }
         }
+    }
+}
+
+// Programs, four beside each other: which of them are seen, or heard. More than fit scroll.
+component Programs inherits SoftScroll {
+    in property <[StreamProgram]> programs;
+    in property <bool> seen;
+    in property <int> rows: 3;
+    callback picked(int, bool);
+    // (the pointer is over one: its name, and where)
+    callback hover(bool, string, length, length);
+    property <int> count: ceil(root.programs.length / 4);
+    property <length> each: (root.width - 3 * 8px) / 4;
+    height: min(root.rows, max(1, root.count)) * 40px - 8px;
+    content-height: root.count * 40px - 8px;
+    for p[i] in root.programs: ProgramTile {
+        x: Math.mod(i, 4) * (root.each + 8px);
+        y: floor(i / 4) * 40px;
+        width: root.each;
+        name: p.name;
+        mark: p.mark;
+        seen: root.seen;
+        picked(on) => { root.picked(i, on); }
+        changed hovered => { root.hover(self.hovered, p.name, self.absolute-position.x + self.width / 2, self.absolute-position.y); }
     }
 }
 
@@ -163,19 +189,21 @@ export component SharePicker inherits Glass {
     property <int> count: root.windows ? root.all - root.screens : root.screens;
     property <length> gap: 10px;
     property <bool> heard: AppState.stream-sound && !AppState.stream-looking;
-    // the programs, four beside each other; more than three rows scroll
-    property <int> programs: AppState.stream-programs.length;
-    property <length> program-w: (list.width - 3 * 8px) / 4;
+    // a screen can be shared with only some programs in the picture
+    property <bool> seen: !root.windows && AppState.stream-views.length > 0 && !AppState.stream-looking;
+    property <int> rows: root.seen && root.heard ? 2 : 3;
     // what's under the pointer, and what Ctrl does there
     property <string> tip;
+    property <bool> tip-seen;
     property <length> tip-x;
     property <length> tip-y;
-    function hover(on: bool, name: string, x: length, y: length) {
-        if (on && name != "" && root.heard) {
+    function hover(on: bool, name: string, seen: bool, x: length, y: length) {
+        if (on && name != "" && (seen || root.heard)) {
             root.tip = name;
+            root.tip-seen = seen;
             root.tip-x = x - root.absolute-position.x;
             root.tip-y = y - root.absolute-position.y;
-        } else if (!on && root.tip == name) {
+        } else if (!on && root.tip == name && root.tip-seen == seen) {
             root.tip = "";
         }
     }
@@ -220,7 +248,7 @@ export component SharePicker inherits Glass {
             }
         }
         list := SoftScroll {
-            height: root.across == 1 ? 310px : max(150px, min(310px, Theme.win-h - 420px));
+            height: root.across == 1 ? 310px : max(150px, min(310px, Theme.win-h - (root.seen ? 540px : 420px)));
             content-height: ceil(root.count / root.across) * (root.tile-h + root.gap) - root.gap;
             for s[i] in AppState.stream-sources: ShareTile {
                 property <int> n: i - root.first;
@@ -234,7 +262,39 @@ export component SharePicker inherits Glass {
                 clicked => { AppState.stream-pick(i); }
                 taken => { root.share(i); }
                 heard(on) => { AppState.stream-mark(i, true, on); }
-                changed hovered => { root.hover(self.hovered, s.program, self.absolute-position.x + self.width / 2, self.absolute-position.y); }
+                changed hovered => { root.hover(self.hovered, s.program, false, self.absolute-position.x + self.width / 2, self.absolute-position.y); }
+            }
+        }
+        if root.seen: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                SectionLabel {
+                    text: "PICTURE";
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: AppState.stream-seen;
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    min-width: 0px;
+                }
+                Button {
+                    text: "Whole screen";
+                    kind: "ghost";
+                    enabled: AppState.stream-whole != 0;
+                    clicked => { AppState.stream-view-all(); }
+                }
+            }
+            Programs {
+                programs: AppState.stream-views;
+                seen: true;
+                rows: root.rows;
+                picked(i, on) => { AppState.stream-view(i, on); }
+                hover(on, name, x, y) => { root.hover(on, name, true, x, y); }
             }
         }
         if root.heard: VerticalLayout {
@@ -261,21 +321,15 @@ export component SharePicker inherits Glass {
                     picked(i) => { AppState.stream-hear-all(i == 0); }
                 }
             }
-            SoftScroll {
-                height: min(3, max(1, ceil(root.programs / 4))) * 40px - 8px;
-                content-height: ceil(root.programs / 4) * 40px - 8px;
-                for p[i] in AppState.stream-programs: ProgramTile {
-                    x: Math.mod(i, 4) * (root.program-w + 8px);
-                    y: floor(i / 4) * 40px;
-                    width: root.program-w;
-                    name: p.name;
-                    mark: p.mark;
-                    heard(on) => { AppState.stream-mark(i, false, on); }
-                    changed hovered => { root.hover(self.hovered, p.name, self.absolute-position.x + self.width / 2, self.absolute-position.y); }
-                }
+            Programs {
+                programs: AppState.stream-programs;
+                rows: root.rows;
+                picked(i, on) => { AppState.stream-mark(i, false, on); }
+                hover(on, name, x, y) => { root.hover(on, name, false, x, y); }
             }
             Text {
-                text: "Ctrl + click a window or a program: it's heard. Ctrl + right-click: it isn't.";
+                text: root.seen ? "Ctrl + click a program: only what you click. Ctrl + right-click: all but it."
+                    : "Ctrl + click a window or a program: it's heard. Ctrl + right-click: it isn't.";
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
                 overflow: elide;
@@ -302,9 +356,9 @@ export component SharePicker inherits Glass {
                 text: "Share";
                 icon: Icons.screen;
                 has-icon: true;
-                enabled: root.all > 0;
+                enabled: root.all > 0 && !(root.seen && AppState.stream-whole == 1);
                 clicked => {
-                    if (root.all > 0) {
+                    if (self.enabled) {
                         root.share(root.picked);
                     }
                 }
@@ -336,7 +390,7 @@ export component SharePicker inherits Glass {
                 overflow: elide;
             }
             Text {
-                text: "Ctrl + click: the others hear it";
+                text: root.tip-seen ? "Ctrl + click: the others see it" : "Ctrl + click: the others hear it";
                 color: Theme.text-muted;
                 font-size: Theme.fs-xs;
             }

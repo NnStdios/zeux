@@ -8848,7 +8848,8 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             let one = |i: u32, id: &str, name: &str, program| Source { id: id.into(), name: name.into(), window: program > 0, picture: Some(picture(i)), program };
             let found = vec![one(0, "screen:0:0", "Screen 1 · 2560 × 1440", 0), one(1, "screen:1:0", "Screen 2 · 1920 × 1080", 0), one(2, "window:1:0", "A film", 7), one(3, "window:2:0", "Some game with a name that is far too long for its tile", 8)];
             let programs = ["mpv", "Some game", "Firefox"].iter().zip(7..).map(|(n, id)| Program { id, name: n.to_string() }).chain((20..40).map(|id| Program { id, name: format!("Program {id}") }));
-            crate::share::to_pick(ui, found, Some(programs.collect()));
+            let views = [("Firefox", 9), ("Notes", 10), ("Zeux", 11), ("Some game", 8)].map(|(n, id)| Program { id, name: n.into() });
+            crate::share::to_pick(ui, found, Some(programs.collect()), views.into());
         }
         // a call you're in that shares a made-up picture
         "fake-sharing" => {

@@ -55,6 +55,22 @@ pub fn programs() -> Option<Vec<Program>> {
     pulse::all()
 }
 
+/// The programs with a window, Zeux too: the ones that can be in the picture of a screen, or left out
+/// of it (`crate::compose`). Not for the UI's thread.
+pub fn seen() -> Vec<Program> {
+    #[cfg(windows)]
+    return programs::seen();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+#[cfg(windows)]
+pub use programs::Owners;
+#[cfg(all(windows, test))]
+pub use programs::of as owner;
+#[cfg(windows)]
+pub use windows::screen_at;
+
 /// Each once, and no two called the same.
 fn tidy(found: Vec<Program>) -> Vec<Program> {
     let mut v: Vec<Program> = Vec::new();
@@ -122,7 +138,7 @@ mod programs {
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::*;
     use windows::core::Interface;
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
@@ -133,15 +149,61 @@ mod programs {
         let running = Running::now();
         let (playing, quiet) = sessions();
         // (a player may have no window at all, or a small one)
-        let mut windows: Vec<Program> = super::windows::programs().into_iter().filter_map(|id| running.program(id)).collect();
-        windows.sort_by_key(|p| p.name.to_lowercase());
+        let windows = with_a_window(&running).into_iter().filter_map(|id| running.program(id));
         let with_sound = playing.into_iter().chain(quiet).filter_map(|id| running.program(id));
-        tidy(with_sound.chain(windows).collect())
+        tidy(with_sound.chain(by_name(windows.collect())).collect())
+    }
+
+    pub fn seen() -> Vec<Program> {
+        let running = Running::now();
+        let zeux = |id| running.0.get(&id).filter(|p| p.1 == "zeux.exe").map(|_| Program { id, name: "Zeux".into() });
+        tidy(by_name(with_a_window(&running).into_iter().filter_map(|id| zeux(id).or_else(|| running.program(id))).collect()))
+    }
+
+    fn with_a_window(running: &Running) -> Vec<u32> {
+        super::windows::programs().into_iter().map(|id| running.first(id)).collect()
+    }
+
+    fn by_name(mut v: Vec<Program>) -> Vec<Program> {
+        v.sort_by_key(|p| p.name.to_lowercase());
+        v
     }
 
     /// The program a window's or a sound's process is of.
     pub fn of(id: u32) -> u32 {
         Running::now().first(id)
+    }
+
+    /// Whose a window is.
+    pub struct Owner {
+        pub id: u32,
+        /// What the program's file is called, in small letters.
+        pub file: String,
+    }
+
+    /// Whose the windows are, looked up once for each.
+    #[derive(Default)]
+    pub struct Owners(HashMap<usize, Owner>);
+
+    impl Owners {
+        /// These are there now, and no others.
+        pub fn now(&mut self, all: &[HWND]) {
+            self.0.retain(|w, _| all.contains(&(*w as HWND)));
+            let mut running = None;
+            for w in all.iter().filter(|w| !self.0.contains_key(&(**w as usize))).collect::<Vec<_>>() {
+                let Some(id) = super::windows::process_in(*w) else { continue };
+                let running = running.get_or_insert_with(Running::now);
+                // (one that isn't in the list ran after it, or is gone)
+                if let Some((_, file)) = running.0.get(&id) {
+                    self.0.insert(*w as usize, Owner { id: running.first(id), file: file.clone() });
+                }
+            }
+        }
+
+        /// None: that isn't known (yet).
+        pub fn of(&self, w: HWND) -> Option<&Owner> {
+            self.0.get(&(w as usize))
+        }
     }
 
     /// What runs: each process with who started it, and what its file is called.
@@ -344,6 +406,11 @@ mod windows {
         (at(SM_XVIRTUALSCREEN), at(SM_YVIRTUALSCREEN), at(SM_CXVIRTUALSCREEN), at(SM_CYVIRTUALSCREEN))
     }
 
+    /// Where a screen is (its left and top, width and height), by its number.
+    pub fn screen_at(n: u32) -> Option<(i32, i32, i32, i32)> {
+        screens().into_iter().find(|(id, _)| *id == n).map(|(_, at)| at)
+    }
+
     /// The screens in use: their numbers (the browser's too) and where they are.
     fn screens() -> Vec<(u32, (i32, i32, i32, i32))> {
         let mut v = Vec::new();
@@ -402,9 +469,7 @@ mod windows {
             }
             let mut hidden = 0u32;
             DwmGetWindowAttribute(w, DWMWA_CLOAKED as u32, (&raw mut hidden).cast(), 4);
-            let mut class = [0u16; 32];
-            let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
-            if hidden != 0 || String::from_utf16_lossy(&class[..n]) == "Progman" {
+            if hidden != 0 || class(w) == "Progman" {
                 return None;
             }
             let mut title = [0u16; 256];
@@ -429,8 +494,22 @@ mod windows {
         v
     }
 
-    /// Whose a window is. (A Store app's is the system's, with the app's own in it.)
     fn process(w: HWND) -> u32 {
+        let (outer, inner) = processes(w);
+        inner.unwrap_or(outer)
+    }
+
+    /// Whose a window is. None: it's of a Store app that isn't in it yet.
+    pub fn process_in(w: HWND) -> Option<u32> {
+        let (outer, inner) = processes(w);
+        inner.or((class(w) != STORE_APP).then_some(outer))
+    }
+
+    /// A Store app's window is the system's, with the app's own in it.
+    const STORE_APP: &str = "ApplicationFrameWindow";
+
+    /// Whose a window is, and whose the one in it, if it's a Store app's.
+    fn processes(w: HWND) -> (u32, Option<u32>) {
         unsafe extern "system" fn each(w: HWND, to: LPARAM) -> i32 {
             let (outer, inner) = unsafe { &mut *(to as *mut (u32, u32)) };
             let mut id = 0;
@@ -441,15 +520,19 @@ mod windows {
             (*inner == 0) as i32
         }
         unsafe {
-            let mut class = [0u16; 32];
-            let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
             let mut of = (0, 0);
             GetWindowThreadProcessId(w, &mut of.0);
-            if String::from_utf16_lossy(&class[..n]) == "ApplicationFrameWindow" {
+            if class(w) == STORE_APP {
                 EnumChildWindows(w, Some(each), &mut of as *mut _ as LPARAM);
             }
-            if of.1 != 0 { of.1 } else { of.0 }
+            (of.0, Some(of.1).filter(|i| *i != 0))
         }
+    }
+
+    fn class(w: HWND) -> String {
+        let mut class = [0u16; 32];
+        let n = unsafe { GetClassNameW(w, class.as_mut_ptr(), class.len() as i32) }.max(0) as usize;
+        String::from_utf16_lossy(&class[..n])
     }
 
     fn of_screen((x, y, w, h): (i32, i32, i32, i32)) -> Option<Picture> {

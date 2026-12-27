@@ -404,8 +404,18 @@ it doesn't look like a browser; notifications always come; Linux too.
   gives "everything but these"; hearing one gives "only these"; with the last of those taken away
   nothing is heard, never everything. On Windows one program, or all but one, is what the system
   gives; for more, `zeux-web`'s sound.rs hears each by itself and mixes them. Checked with three
-  tones here. A program can be left out of the sound, not out of the picture of a screen: Windows
-  lets a window hide itself, not another's.
+  tones here.
+- **A screen with only some programs in the picture, or without some** (nn, Dec 27: "the same as for the
+  sound"; Windows): under Picture in the picker, a click on a program (with Ctrl or not) shows only
+  it, and others clicked so; a right-click leaves it out; what is heard goes along until you say
+  something else. Windows has no way to leave another program's window out of a captured screen, so
+  the picture is put together here (`src/compose.rs`): a window of Zeux's, out of sight, in which the
+  system itself draws the other windows where they are, live (the thumbnails the taskbar has,
+  `DwmRegisterThumbnail`), and that window is what's shared. What is left out is never in it. With
+  everything but some, the desktop and the taskbar stay, but not the small pictures the taskbar and
+  Alt+Tab have of every window, nor the notifications, which may be of what is left out. A program
+  that takes the screen for itself alone (some old games) may stay black: share that one as a window.
+  On Linux the system asks for the picture itself and gives a screen or a window, no more.
 - **A small picture of what you share** (nn, Dec 27) is in the call's card, or over the DM's messages,
   while it goes on. Zeux takes it here once a second, so it says what is being captured, not that the
   others get it. Not on Linux, where only the system knows what was picked.

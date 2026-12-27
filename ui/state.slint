@@ -718,10 +718,10 @@ export struct StreamSource {
     c2: color,
 }
 
-// a program that can be heard with what's shared
+// a program that can be heard with what's shared, or seen on a screen that is
 export struct StreamProgram {
     name: string,
-    mark: int,            // 1: it was picked to be heard, 2: it's left out, 0: neither
+    mark: int,            // 1: it was picked, 2: it's left out, 0: neither
 }
 
 export struct Keybind {
@@ -1016,6 +1016,11 @@ export global AppState {
     in property <[StreamProgram]> stream-programs;
     in property <string> stream-heard;
     in-out property <int> stream-all;
+    // the programs a screen can be shared with only some of (none: it can't), what is seen in
+    // words, and whether that's all of it (0), nothing (1) or something else (-1)
+    in property <[StreamProgram]> stream-views;
+    in property <string> stream-seen;
+    in-out property <int> stream-whole;
     // what you share, small, while you do
     in property <image> share-picture;
     in-out property <[Keybind]> keybinds;
@@ -1400,6 +1405,9 @@ export global AppState {
     callback stream-pick(int);
     callback stream-hear-all(bool);
     callback stream-mark(int, bool, bool);
+    // a program is seen on the shared screen, or isn't; all of it is
+    callback stream-view(int, bool);
+    callback stream-view-all();
     callback watch-stream(string);
     callback close-stream();
     callback switcher-query(string);
