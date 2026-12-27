@@ -2247,6 +2247,12 @@ export global AppState {
     // "out" (its server ended the session).
     in-out property <string> chat-stopped;
     callback start-account();
+    // the accounts (here) whose server ended the session: nothing comes until you sign in again
+    in property <[Account]> signed-out;
+    // one of them, by its id: its site's window, or the account itself
+    callback sign-in-again(string);
+    // the open chat's account signs in again on its own site
+    in-out property <bool> stopped-site;
     // the open chat's messages are encrypted from one end to the other
     in-out property <bool> chat-e2ee;
     callback verify-session();

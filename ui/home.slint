@@ -395,6 +395,60 @@ component ActivitySection inherits VerticalLayout {
     }
 }
 
+// The accounts a server signed out: why nothing comes from them, and the way back.
+component SignedOut inherits Rectangle {
+    height: rows.preferred-height;
+    border-radius: Theme.r-lg;
+    background: Theme.glass;
+    border-width: 1px;
+    border-color: Theme.warning.with-alpha(0.55);
+    rows := VerticalLayout {
+        padding: 6px;
+        for a in AppState.signed-out: HorizontalLayout {
+            padding: 8px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Avatar {
+                    size: 32px;
+                    initials: a.initials;
+                    tone: a.color;
+                    protocol: a.protocol;
+                    url: a.avatar;
+                    ring: Theme.popup;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: "\{Theme.proto-name(a.protocol)} signed \{a.handle == "" ? "you" : a.handle} out";
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    font-weight: 650;
+                    overflow: elide;
+                }
+                Text {
+                    text: a.own-page ? "Nothing comes in until you sign in again, on \{a.server} itself. Zeux goes on once you're in."
+                        : "Nothing comes in. Sign out here too, then add it again.";
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-xs;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    height: 32px;
+                    text: a.own-page ? "Sign in…" : "Account…";
+                    clicked => { AppState.sign-in-again(a.id); }
+                }
+            }
+        }
+    }
+}
+
 component FavoritesSection inherits VerticalLayout {
     spacing: 8px;
     alignment: start;
@@ -544,6 +598,7 @@ export component HomeDashboard inherits Glass {
                     }
                 }
             }
+            if AppState.signed-out.length > 0: SignedOut { }
             hrow := HorizontalLayout {
                 spacing: 22px;
                 // inbox

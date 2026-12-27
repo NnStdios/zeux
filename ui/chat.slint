@@ -3916,13 +3916,14 @@ export component ChatPanel inherits Rectangle {
                         horizontal-stretch: 1;
                         vertical-alignment: center;
                         text: AppState.chat-stopped == "off" ? "This account is turned off. Nothing new comes in, and nothing goes out."
+                            : AppState.stopped-site ? "This account was signed out. Nothing new comes in until you sign in again."
                             : "Signed out by the server. Sign out here too, then add it again.";
                         color: Theme.text;
                         font-size: Theme.fs-sm;
                         overflow: elide;
                     }
                     Button {
-                        text: AppState.chat-stopped == "off" ? "Turn on" : "Account…";
+                        text: AppState.chat-stopped == "off" ? "Turn on" : AppState.stopped-site ? "Sign in…" : "Account…";
                         height: 32px;
                         y: (parent.height - self.height) / 2;
                         clicked => { AppState.start-account(); }

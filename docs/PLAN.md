@@ -385,6 +385,10 @@ it doesn't look like a browser; notifications always come; Linux too.
   an account that had stopped (signed out, or Discord wanted something first) connects again, and
   one that wrote nothing any more writes again, with the next thing you send. Not yet tried on
   Discord itself.
+- **Signed out by Discord, it's said where you look** (nn, Dec 27: an empty Zeux with no word why):
+  Home gets a card above the inbox, "Discord signed X out", with Sign in…, and the account's chats a
+  bar with the same button. It opens Discord's own sign-in page; once you're in, the window closes by
+  itself and the hidden page connects.
 - **The screen is shared from Zeux** (nn, Dec 26: "built into the UI, and only passed on to Discord",
   and "as on Discord: which screen, which app is heard, and the sound too"): Share in a call opens
   Zeux's own picker (`src/screens.rs`, `ui/share.slint`) with the screens, the windows and what is

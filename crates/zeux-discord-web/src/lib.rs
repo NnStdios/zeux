@@ -46,6 +46,7 @@ pub const PROTOCOL: &str = "discord-web";
 const HOST: &str = "discord.com";
 const HOME: &str = "https://discord.com/channels/@me";
 const SIGN_IN: &str = "https://discord.com/login";
+const SIGN_IN_TITLE: &str = "Sign in to Discord for Zeux";
 /// How long the page may take to have a chat's messages, before Zeux says that there are none.
 const COMES: Duration = Duration::from_secs(8);
 /// A link card's picture, at most this wide or tall.
@@ -58,7 +59,7 @@ const TYPING_EVERY: Duration = Duration::from_millis(9_500);
 const VISITS: usize = 10;
 /// Where the user finds Discord's own window.
 const ITS_PAGE: &str = "Discord's own page (Settings → Accounts → the account's ⋯)";
-const SIGNED_OUT: &str = "Discord signed this account out. Sign in again on Discord's own page (Settings → Accounts → the account's ⋯) and close it, or remove the account here.";
+const SIGNED_OUT: &str = "signed out by Discord. Sign in again on Discord's own page (Settings → Accounts → the account's ⋯ → Open discord.com), or remove the account here.";
 
 pub struct DiscordWeb;
 
@@ -213,7 +214,7 @@ fn saved(u: &model::User) -> SavedUser {
 async fn sign_in(ctx: &Ctx, rx: &mut Commands) -> Result<Option<SavedUser>, String> {
     let step = |text: &str| ctx.send(Event::LoginProgress { account: ctx.id.clone(), protocol: PROTOCOL, step: LoginStep::Waiting(text.into()) });
     step("Starting the browser…");
-    let (page, mut seen) = open(ctx, SIGN_IN, Some("Sign in to Discord for Zeux"));
+    let (page, mut seen) = open(ctx, SIGN_IN, Some(SIGN_IN_TITLE));
     let mut opened = false;
     let mut gateway = Gateway::default();
     let me = loop {
@@ -464,6 +465,8 @@ struct Account {
     fetches: Arc<Semaphore>,
     /// It's offline until the user does something about it (signed out, or it can't be read).
     stopped: bool,
+    /// It stopped because nobody is signed in on Discord's page.
+    signed_out: bool,
     /// The page is there, signed in and connected.
     ready: bool,
     /// What the user did that's still to be done in the page, in order.
@@ -573,6 +576,7 @@ impl Account {
             told_mute: false,
             fetches: Arc::new(Semaphore::new(4)),
             stopped: false,
+            signed_out: false,
             ready: false,
             jobs: VecDeque::new(),
             doing: None,
@@ -666,7 +670,7 @@ impl Account {
                                     Idle::Again => {}
                                 }
                                 Self::closed(&mut seen).await;
-                                self.stopped = false;
+                                (self.stopped, self.signed_out) = (false, false);
                                 crashes = 0;
                                 self.status(Status::Connecting);
                                 continue 'pages;
@@ -752,13 +756,26 @@ impl Account {
 
     /// The user is needed: to remove the account, or to see to it on Discord's own page.
     async fn idle(&mut self, rx: &mut Commands) -> Idle {
+        let mut gateway = Gateway::default();
         loop {
             tokio::select! {
-                s = said_in(&mut self.window) => {
-                    if self.window_said(s) {
+                s = said_in(&mut self.window) => match s {
+                    // they signed in again: as at the first time, the page has a moment to write
+                    // that down, and its window goes
+                    Some(s @ (Seen::Socket { .. } | Seen::Frame { .. } | Seen::SocketClosed { .. })) if self.signed_out => {
+                        if matches!(gateway.hear(s), Some(Heard::Event(t, _)) if t == "READY") {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            if let Some((window, mut seen)) = self.window.take() {
+                                drop(window);
+                                Self::closed(&mut seen).await;
+                            }
+                            return Idle::Again;
+                        }
+                    }
+                    s => if self.window_said(s) {
                         return Idle::Again;
                     }
-                }
+                },
                 cmd = rx.recv() => match cmd {
                     None => return Idle::Closing,
                     Some(AccountCommand::Logout) => return Idle::Removed,
@@ -786,7 +803,7 @@ impl Account {
             return;
         }
         let url = path.map_or(HOME.into(), |p| format!("https://{HOST}{p}"));
-        self.window = Some(open(&self.ctx, &url, Some("Discord")));
+        self.window = Some(if self.signed_out { open(&self.ctx, SIGN_IN, Some(SIGN_IN_TITLE)) } else { open(&self.ctx, &url, Some("Discord")) });
     }
 
     /// What came of that window. true: the user closed it.
@@ -859,6 +876,7 @@ impl Account {
         match &s {
             // the page asks for a sign-in: it was ended from another device, or by Discord
             Seen::Address(url) if host_of(url) == Some("discord.com") && url.split(['?', '#']).next().is_some_and(|u| u.ends_with("/login")) => {
+                self.signed_out = true;
                 return self.stop(SIGNED_OUT.into());
             }
             Seen::Answer { url, status, .. } if *status >= 400 && url.starts_with(HOME) => {

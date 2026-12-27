@@ -1176,10 +1176,21 @@ fn an_account_from_its_sign_in_to_its_end() {
     z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms[0].unread > 0).then_some(()));
 
     // signed out from elsewhere: it says so, and leaves it at that
-    p.ws.close(Some(CloseFrame { code: 4004.into(), reason: "Authentication failed.".into() })).unwrap();
-    let _ = p.ws.flush();
-    z.offline("signed this account out");
+    let sign_out = |p: &mut Peer| {
+        p.ws.close(Some(CloseFrame { code: 4004.into(), reason: "Authentication failed.".into() })).unwrap();
+        let _ = p.ws.flush();
+    };
+    sign_out(&mut p);
+    z.offline("signed out by Discord");
     assert!(peers.recv_timeout(Duration::from_secs(4)).is_err());
+    // the user signs in again, in a window that goes by itself then
+    z.0.send(Command::Account { account: account.clone(), cmd: AccountCommand::OwnPage { room: String::new() } });
+    let mut in_the_window = welcome(&peers);
+    let mut p = welcome(&peers);
+    while in_the_window.ws.read().is_ok() {}
+    z.wait(connected);
+    sign_out(&mut p);
+    z.offline("signed out by Discord");
     drop(z);
 
     // it isn't let in at all: once is enough

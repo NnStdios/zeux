@@ -3440,6 +3440,7 @@ fn wire_callbacks(win: &AppWindow) {
             backend::server_link(app, ui, ws, sv, &what);
         })
     });
+    s.on_sign_in_again(|id| with_app(|app, ui| backend::sign_in_again(app, ui, &id)));
     s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, &backend::account_at(app, i).unwrap_or_default())));
     s.on_account_power(|i, on| with_app(|app, ui| backend::account_power(app, ui, &backend::account_at(app, i).unwrap_or_default(), on)));
     s.on_account_action(|a, t| backend::account_action(&a, &t));

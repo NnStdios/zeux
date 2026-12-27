@@ -1900,6 +1900,12 @@ pub fn show_accounts(app: &App, ui: &AppWindow) {
     crate::keep_rows(&app.accounts, rows);
 }
 
+/// Home's block of the accounts that wait for a sign-in.
+fn show_signed_out(ui: &AppWindow) {
+    let v = with_net(|n| accounts_here(n).into_iter().filter(|(_, a)| !a.off && signed_out(a)).map(|(i, a)| ui_account(i, a)).collect::<Vec<_>>());
+    st(ui).set_signed_out(ModelRc::new(VecModel::from(v.unwrap_or_default())));
+}
+
 /// The accounts the open profile shows, in its order, each with its place in `Net::accounts`.
 fn accounts_here(n: &Net) -> Vec<(usize, &AccountInfo)> {
     let mut v: Vec<_> = n.accounts.iter().enumerate().filter(|(_, a)| n.profiles.here(&a.id)).collect();
@@ -4291,6 +4297,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
     s.set_picture_accounts(pictures(false));
     s.set_picture_accounts_here(pictures(true));
     show_accounts(app, ui);
+    show_signed_out(ui);
     s.set_accounts(ModelRc::from(app.accounts.clone()));
     // the DM that was open
     app.dm = here_dm.and_then(|k| with_net(|n| n.dm_keys.iter().position(|x| *x == k)).flatten());
@@ -6687,7 +6694,7 @@ pub fn typing(app: &mut App, ui: &AppWindow) {
     }
 }
 
-/// Its server ended the session: nothing works until it's added again.
+/// Its server ended the session: nothing works until it's added again, or signed in on its site.
 fn signed_out(a: &core::AccountInfo) -> bool {
     matches!(&a.status, core::Status::Offline(why) if why.starts_with("signed out"))
 }
@@ -8480,9 +8487,11 @@ fn chat_lock(ui: &AppWindow) {
     let stopped = with_net(|n| {
         let (account, _) = n.open.as_ref()?;
         let a = n.accounts.iter().find(|a| a.id == *account)?;
-        Some(if a.off { "off" } else if signed_out(a) { "out" } else { "" })
+        Some((if a.off { "off" } else if signed_out(a) { "out" } else { "" }, caps(a.protocol).own_page))
     });
-    st(ui).set_chat_stopped(stopped.flatten().unwrap_or_default().into());
+    let (stopped, site) = stopped.flatten().unwrap_or_default();
+    st(ui).set_stopped_site(site);
+    st(ui).set_chat_stopped(stopped.into());
 }
 
 /// The button of the bar over a chat whose account is stopped: turns it on, or shows it.
@@ -8491,7 +8500,17 @@ pub fn start_account(app: &mut App, ui: &AppWindow) {
     if st(ui).get_chat_stopped() == "off" {
         account_power(app, ui, &account, true);
     } else {
-        account_open(app, ui, &account);
+        sign_in_again(app, ui, &account);
+    }
+}
+
+/// An account its server signed out: where it's signed in on its own site, that opens. Else the
+/// account is shown, to be removed and added again.
+pub fn sign_in_again(app: &mut App, ui: &AppWindow, account: &str) {
+    if site_of(account).is_some() {
+        own_page(ui, account, "");
+    } else {
+        account_open(app, ui, account);
     }
 }
 
@@ -8826,7 +8845,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             with_net(|n| {
                 n.accounts.push(core::AccountInfo {
                     id: id.clone(),
-                    protocol: "discord",
+                    protocol: "discord-web",
                     handle: "tester".into(),
                     display_name: "Tester".into(),
                     avatar: String::new(),
@@ -8840,6 +8859,11 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             });
             rebuild(app, ui);
             Timer::single_shot(Duration::ZERO, || with_app(|_, ui| st(ui).set_home_page("friends".into())));
+        }
+        // the first account, signed out by its server
+        "fake-out" => {
+            with_net(|n| n.accounts[0].status = core::Status::Offline("signed out by the server".into()));
+            rebuild(app, ui);
         }
         // the picker of what to share, with made-up screens and windows
         "fake-share" => {
