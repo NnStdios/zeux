@@ -1425,6 +1425,8 @@ impl Account {
             | AccountCommand::SelfState { .. }
             | AccountCommand::Decline { .. }
             | AccountCommand::Share { .. }
+            | AccountCommand::Camera { .. }
+            | AccountCommand::See { .. }
             | AccountCommand::Ptt(_)
             | AccountCommand::VoiceConfig(_) => {}
             AccountCommand::MarkRead { rooms } => {
@@ -3004,7 +3006,7 @@ async fn call_of(room: &Room) -> Vec<VoiceUserInfo> {
             Ok(Some(m)) => (m.name().to_string(), m.avatar_url().map(|u| u.to_string()).unwrap_or_default()),
             _ => (uid.localpart().to_string(), String::new()),
         };
-        v.push(VoiceUserInfo { id: uid.to_string(), name, avatar, muted: false, deafened: false, live: false, is_me: uid == me });
+        v.push(VoiceUserInfo { id: uid.to_string(), name, avatar, muted: false, deafened: false, live: false, camera: false, is_me: uid == me });
     }
     v
 }

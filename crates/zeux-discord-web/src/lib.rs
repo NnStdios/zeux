@@ -9,8 +9,10 @@
 //!   that chat, as a click in its list would, and the page loads it.
 //! - Nothing is written unless the user did it just now, and turned it on (Settings → Accounts →
 //!   Write to Discord). The same goes for joining a call, which is then in the page ([`call`]).
-//! - What Zeux leaves to the user, they do on the site itself, in a window of their own
-//!   ([`Account::own_page`]). Zeux does nothing in it.
+//! - What others in a call show, and the user's own camera, are the hidden page's too, and Zeux draws
+//!   their pictures ([`watch`]).
+//! - What Zeux leaves to the user, they do on the site itself, in a window of their own, which only
+//!   they open ([`Account::own_page`]). Zeux does nothing in it.
 //! - While a chat is in front of you in Zeux, the page is a page in front of you: Discord's client
 //!   marks the chat read by itself. Otherwise it's a tab in the background.
 //! - Pictures come from Discord's CDN through the browser too, without the account
@@ -18,6 +20,7 @@
 
 mod call;
 mod talk;
+mod watch;
 mod write;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -89,6 +92,8 @@ impl Connector for DiscordWeb {
             shares_screen: true,
             picks_screen: true,
             shares_sound: true,
+            watches: true,
+            camera: true,
             own_page: true,
             reads_first: true,
             few_pages: true,
@@ -501,6 +506,11 @@ struct Account {
     call: Option<Call>,
     /// Who talks there, as the page shows it.
     rings_seen: Option<talk::Rings>,
+    /// What somebody there shows, on screen in Zeux; our own camera, while it's on; and when the page
+    /// goes back to the call for either.
+    shown: Option<watch::Shown>,
+    mirror: Option<watch::Frames>,
+    back_at: Option<Instant>,
     /// The microphone is off in Zeux, and the sound.
     hushed: (bool, bool),
     /// The page has the microphone.
@@ -593,6 +603,9 @@ impl Account {
             session: String::new(),
             call: None,
             rings_seen: None,
+            shown: None,
+            mirror: None,
+            back_at: None,
             hushed: (false, false),
             microphone: false,
             ringing: None,
@@ -641,6 +654,7 @@ impl Account {
                     aside = self.begin_aside(&page);
                 }
                 let (way, call_at) = (self.way.clone(), self.call_at());
+                let back_at = self.back_at();
                 let flush_at = self.flush_at.unwrap_or_else(far);
                 let save_at = self.save_at.unwrap_or_else(far);
                 let comes_at = self.waits.and_then(|w| w.1).map_or_else(far, |at| at + COMES);
@@ -705,6 +719,7 @@ impl Account {
                     r = talk::seen_in(&mut self.rings_seen) => self.talk(r),
                     _ = way.freed.notified() => self.settle(&page).await,
                     _ = sleep_until(call_at) => self.look(&page),
+                    _ = sleep_until(back_at) => self.go_back(&page),
                     _ = sleep_until(flush_at) => self.flush(),
                     _ = sleep_until(save_at) => drop(self.keep()),
                     _ = sleep_until(comes_at) => self.nothing_came(&page).await,
@@ -1077,8 +1092,11 @@ impl Account {
                     self.set_me(&me);
                     self.status(Status::Connected);
                 }
-                for v in voices {
-                    self.my_voice(page, &v);
+                for v in &voices {
+                    self.my_voice(page, v);
+                }
+                if !voices.is_empty() {
+                    self.still_shown();
                 }
                 if c.timeline.is_some() {
                     self.save_at.get_or_insert_with(|| Instant::now() + SAVES);
@@ -1261,6 +1279,7 @@ impl Account {
         if std::mem::take(&mut self.older) {
             self.load_older(page, &room).await;
         }
+        self.goes_back();
     }
 
     /// Does what the user asks; `page`: if there is one just now.
@@ -1344,6 +1363,8 @@ impl Account {
             AccountCommand::SelfState { mute, deaf } => self.hush(mute, deaf),
             AccountCommand::Decline { room } => self.decline(room),
             AccountCommand::Share { what, sound } => self.share(what, sound),
+            AccountCommand::Camera { on } => self.camera(on),
+            AccountCommand::See { user, camera, on } => self.watch(user, camera, on),
             _ => {}
         }
     }
@@ -1682,7 +1703,7 @@ impl Account {
             }
             What::Read | What::ReadServer { .. } | What::Typing => return,
             // (what becomes of the call is said: `drop_call`)
-            What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare => return,
+            What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } => return,
         };
         match what {
             Some(what) => self.ctx.notice(format!("Couldn't {what} on Discord: {why}.")),

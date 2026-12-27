@@ -105,8 +105,9 @@ pub struct VoiceUserInfo {
     pub avatar: String,
     pub muted: bool,
     pub deafened: bool,
-    /// They share their screen or their camera (watched where `Capabilities::own_page` is).
+    /// They share their screen; their camera is on (`Capabilities::watches`).
     pub live: bool,
+    pub camera: bool,
     pub is_me: bool,
 }
 
@@ -892,7 +893,7 @@ pub enum Event {
     CertChanged { account: String, server: String, old: String, new: String },
     /// `AccountCommand::LoadNewer` came to the latest message.
     AtLatest { account: String, room: String },
-    /// Messages followed for a notification (`AccountCommand::Watch`): as they are now (their
+    /// Messages followed for a notification (`AccountCommand::See`): as they are now (their
     /// reactions), sent again as they change. Only those found.
     Watched { account: String, room: String, messages: Vec<MessageInfo> },
     /// The account's program stopped and is running again (`process`): it knows nothing of what
@@ -945,6 +946,16 @@ pub enum Event {
     /// Somebody calls the user in a DM (`on`), or doesn't any longer: they gave up, or it was
     /// answered or declined, here or elsewhere (`Capabilities::dm_calls`).
     Ring { account: String, room: String, on: bool },
+    /// The next picture (a JPEG) of what somebody in the call shows, their screen or their camera
+    /// (`AccountCommand::See`), or of our own camera while it's on (`user` is empty
+    /// then). An empty picture: it's over.
+    Video {
+        account: String,
+        user: String,
+        camera: bool,
+        #[serde(with = "wire::base64")]
+        picture: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -961,6 +972,8 @@ pub struct VoiceStatus {
     pub waiting: bool,
     /// We share a screen or a window in the call (`AccountCommand::Share`).
     pub sharing: bool,
+    /// Our camera is on in it (`AccountCommand::Camera`).
+    pub camera: bool,
 }
 
 /// How voice behaves; the same for every account.
@@ -1262,6 +1275,11 @@ pub enum AccountCommand {
         #[serde(default)]
         sound: web::Sound,
     },
+    /// Voice: our camera, on or off in the call (`Capabilities::camera`).
+    Camera { on: bool },
+    /// Voice: what somebody in the call shows is on screen now, or no longer (`Event::Video`,
+    /// `Capabilities::watches`). One at a time: another takes the place of the one before.
+    See { user: String, camera: bool, on: bool },
     /// Voice: the push-to-talk key went down or up. This and `VoiceConfig` stay in Zeux, which
     /// has the microphone (`voice`; but see `Capabilities::own_sound`): an account isn't sent them.
     Ptt(bool),
@@ -1327,7 +1345,13 @@ impl Events {
     }
 
     pub fn send(&self, e: Event) {
-        self.shared.queue.lock().unwrap().push(e);
+        let mut queue = self.shared.queue.lock().unwrap();
+        // (thirty a second, and large: they don't pile up while Zeux is busy)
+        if let Event::Video { account, user, camera, .. } = &e {
+            queue.retain(|q| !matches!(q, Event::Video { account: a, user: u, camera: c, .. } if (a, u, c) == (account, user, camera)));
+        }
+        queue.push(e);
+        drop(queue);
         if !self.shared.pending.swap(true, Ordering::AcqRel) {
             (self.shared.wake)();
         }
@@ -1355,6 +1379,7 @@ fn coalesce(v: Vec<Event>) -> Vec<Event> {
             Event::Voice { account, .. } => Some((5, account.clone(), String::new())),
             Event::Ring { account, room, .. } => Some((7, account.clone(), room.clone())),
             Event::Typing { account, room, .. } => Some((6, account.clone(), room.clone())),
+            Event::Video { account, user, camera, .. } => Some((8 + u8::from(*camera), account.clone(), user.clone())),
             _ => None,
         };
         if let Some(k) = key {
@@ -1665,6 +1690,11 @@ pub struct Capabilities {
     pub picks_screen: bool,
     /// And what the computer plays goes along, all or one program's.
     pub shares_sound: bool,
+    /// What others in its calls show, their screens and cameras, can be watched
+    /// (`AccountCommand::See`).
+    pub watches: bool,
+    /// And our camera can be on there (`AccountCommand::Camera`).
+    pub camera: bool,
     /// Its own site can be opened in a window, signed in as the account, for what Zeux doesn't do
     /// itself (`AccountCommand::OwnPage`).
     pub own_page: bool,

@@ -2,7 +2,7 @@
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState, Channel, VoiceUser, DmItem, InviteItem, JoinRoom } from "state.slint";
-import { CallFaces, SharePreview } from "call.slint";
+import { CallFaces, OwnPreview, CameraMark } from "call.slint";
 import { Glass, Avatar, IconButton, Badge, Chip, SectionLabel, Divider, NavItem, SoftScroll, SelectFlash } from "components.slint";
 
 component VoiceUserRow inherits Rectangle {
@@ -47,15 +47,20 @@ component VoiceUserRow inherits Rectangle {
             height: 16px;
             y: (parent.height - self.height) / 2;
             live := Chip {
-                text: lta.has-hover ? "WATCH" : "LIVE";
+                text: lta.has-hover && !u.is-me ? "WATCH" : "LIVE";
                 tone: Theme.danger;
                 solid: true;
                 height: 16px;
             }
             lta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { AppState.watch-stream(u.name); }
+                enabled: !u.is-me;
+                mouse-cursor: self.enabled ? pointer : default;
+                clicked => { AppState.watch-stream(u.id, false); }
             }
+        }
+        if u.camera: Rectangle {
+            width: 24px;
+            CameraMark { who: u; }
         }
         if u.muted: Image {
             source: Icons.mic-off;
@@ -382,8 +387,12 @@ export component VoiceCard inherits Rectangle {
         }
         if AppState.call-people.length > 0: CallFaces { }
         // (over the open DM's messages when the call is there)
-        if AppState.streaming && AppState.share-picture.width > 0 && AppState.chat-call != "in": SharePreview {
-            height: min(130px, self.width * AppState.share-picture.height / AppState.share-picture.width);
+        if AppState.streaming && AppState.share-picture.width > 0 && AppState.chat-call != "in": OwnPreview {
+            height: min(130px, self.width / self.shape);
+        }
+        if AppState.camera-on && AppState.camera-picture.width > 0 && AppState.chat-call != "in": OwnPreview {
+            camera: true;
+            height: min(130px, self.width / self.shape);
         }
         HorizontalLayout {
             spacing: 6px;
@@ -427,6 +436,7 @@ export component VoiceCard inherits Rectangle {
             IconButton {
                 icon: Icons.video;
                 size: 32px;
+                active: AppState.camera-on;
                 clicked => {
                     if (!AppState.demo) {
                         AppState.start-stream(-2);

@@ -9,6 +9,7 @@ import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
 import { HomeDashboard, FriendsPage } from "home.slint";
 import { ServerHome } from "space.slint";
 import { StreamViewer, StreamPicker } from "stream.slint";
+import { CallViewer } from "watch.slint";
 import { SharePicker } from "share.slint";
 import { SettingsView } from "settings.slint";
 import { QuickSwitcher, AddAccountModal, UserProfileCard, UserMenu, ContextMenu, ImageViewer, Toast, RingCard, UploadPreview, PlayerView, PinsPanel, ThreadsPanel, ForwardDialog, KeysDialog } from "overlays.slint";
@@ -314,6 +315,7 @@ export component AppWindow inherits Window {
                 if (AppState.show-add-account) { AppState.cancel-login(); AppState.show-add-account = false; return accept; }
                 if (AppState.show-stream-picker) { AppState.show-stream-picker = false; return accept; }
                 if (AppState.show-settings) { AppState.show-settings = false; return accept; }
+                if (AppState.viewing-stream && AppState.stream-full) { AppState.stream-fullscreen(false); return accept; }
                 if (AppState.viewing-stream) { AppState.close-stream(); return accept; }
                 if (AppState.show-emoji || AppState.show-gif) {
                     AppState.show-emoji = false;
@@ -652,7 +654,13 @@ export component AppWindow inherits Window {
         if root.hole: XrayFrame { }
 
         // ---- overlays ----
-        if AppState.viewing-stream: StreamViewer {
+        if AppState.viewing-stream && !AppState.demo: CallViewer {
+            x: AppState.stream-full ? 0px : 94px;
+            y: AppState.stream-full ? 0px : 50px;
+            width: parent.width - (AppState.stream-full ? 0px : 104px);
+            height: parent.height - (AppState.stream-full ? 0px : 60px);
+        }
+        if AppState.viewing-stream && AppState.demo: StreamViewer {
             x: 94px;
             y: 50px;
             width: parent.width - 104px;

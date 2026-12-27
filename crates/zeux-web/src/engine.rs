@@ -11,9 +11,9 @@
 //! sign-in's token is in them ([`HEARD`]).
 //!
 //! A page has the microphone, and is heard, only while the user is in a call in it, which they joined
-//! in Zeux, or while it's theirs, in a window ([`Page::call`]). A hidden one never has the camera, and
-//! the screen only once each time the user picked what to share ([`Page::share`]); in the user's own
-//! window they are asked for those ([`Options::own`]).
+//! in Zeux, or while it's theirs, in a window ([`Page::call`]). There a hidden one has the camera while
+//! the user has it on ([`Page::camera`]), and the screen only once each time they picked what to share
+//! ([`Page::share`]); in the user's own window they are asked for those ([`Options::own`]).
 //!
 //! The browser is a program of its own, which this one starts ([`start`]) and ends ([`quit`]). What it
 //! does there, and what a page may, is in `app/main.js`: the two talk over a pipe only they have, a
@@ -86,6 +86,8 @@ struct Live {
     sounds: u64,
     /// The system keeps the microphone from its call ([`Reach::silence`]).
     silent: bool,
+    /// The videos in it that are looked at ([`Reach::view`]): what does it there, by its number.
+    views: HashMap<u32, String>,
 }
 
 impl Live {
@@ -163,7 +165,7 @@ impl Page {
         static LAST: AtomicU32 = AtomicU32::new(0);
         let id = LAST.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::unbounded_channel();
-        let live = Live { tx, begun: HashMap::new(), call: false, sound: None, sounds: 0, silent: false };
+        let live = Live { tx, begun: HashMap::new(), call: false, sound: None, sounds: 0, silent: false, views: HashMap::new() };
         let mut w = world();
         if w.to.is_none() || w.quitting {
             live.see(Seen::Failed { url: o.url, error: "the browser isn't there".into() });
@@ -202,6 +204,11 @@ impl Page {
     /// capture that once, now.
     pub fn share(&self) {
         world().say(json!({ "do": "share", "page": self.id }));
+    }
+
+    /// The user turned their camera on in this page's call, or off: only that long may it have it.
+    pub fn camera(&self, on: bool) {
+        world().say(json!({ "do": "camera", "page": self.id, "on": on }));
     }
 
     pub fn reach(&self) -> Reach {
@@ -312,7 +319,7 @@ impl Reach {
     }
 
     /// Runs a function of something in the page (its number there), which is `this` in it.
-    fn call_on(self, object: &str, function: &str, with: Vec<Value>) -> impl Future<Output = Result<Value, String>> + Send + 'static {
+    fn call_on(self, object: &str, function: &str, with: Vec<Value>) -> impl Future<Output = Result<Value, String>> + Send + use<> {
         let with: Vec<Value> = with.into_iter().map(|v| json!({ "value": v })).collect();
         self.ask("Runtime.callFunctionOn", json!({ "objectId": object, "functionDeclaration": function, "arguments": with, "returnByValue": true, "awaitPromise": true }))
     }
@@ -334,6 +341,53 @@ impl Reach {
             let (down, up) = pressed.ok_or_else(|| format!("{keys:?} is no key this browser knows"))?;
             down.await?;
             up.await.map(drop)
+        }
+    }
+
+    /// Clicks there, as a mouse does.
+    pub fn click(self, x: f64, y: f64) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        let event = |kind: &str, buttons: u8| json!({ "type": kind, "x": x, "y": y, "button": if buttons == 0 && kind == "mouseMoved" { "none" } else { "left" }, "buttons": buttons, "clickCount": u8::from(kind != "mouseMoved") });
+        let all = [event("mouseMoved", 0), event("mousePressed", 1), event("mouseReleased", 0)].map(|e| self.ask("Input.dispatchMouseEvent", e));
+        async move {
+            for one in all {
+                one.await?;
+            }
+            Ok(())
+        }
+    }
+
+    /// A video in the page is looked at from now on, or no longer. `which`: a function, which gives
+    /// the `<video>`, or null while there is none. The page itself sees nothing of it.
+    pub fn view(self, view: u32, which: Option<String>) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        if let Some(old) = self.live(|l| l.views.remove(&view)).flatten() {
+            self.look_away(&old);
+        }
+        let made = which.map(|w| self.ask("Runtime.evaluate", json!({ "expression": format!("({VIEW})({w})") })));
+        async move {
+            let Some(made) = made else { return Ok(()) };
+            let v = made.await?;
+            let Some(object) = v.pointer("/result/objectId").and_then(Value::as_str).map(str::to_string) else {
+                return Err(came_to(&v).err().unwrap_or_else(|| "the page has no such video".into()));
+            };
+            if let Some(old) = self.live(|l| l.views.insert(view, object)).ok_or("the page is gone")? {
+                self.look_away(&old);
+            }
+            Ok(())
+        }
+    }
+
+    /// (Sent as it's made: nobody waits for the answer.)
+    fn look_away(self, object: &str) {
+        drop(self.call_on(object, "function() { this.end() }", vec![]));
+        drop(self.ask("Runtime.releaseObject", json!({ "objectId": object })));
+    }
+
+    /// The next picture of it, a JPEG no larger than `width`. Empty: there's none just now.
+    pub fn picture(self, view: u32, width: u32) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'static {
+        let made = self.live(|l| l.views.get(&view).cloned()).flatten().map(|o| self.call_on(&o, "function(width) { return this.next(width) }", vec![json!(width)]));
+        async move {
+            let v = came_to(&made.ok_or("that isn't looked at")?.await?)?;
+            base64::engine::general_purpose::STANDARD.decode(v.as_str().unwrap_or_default()).map_err(|e| e.to_string())
         }
     }
 
@@ -395,6 +449,66 @@ const TRACK: &str = "(() => {
     return true
   } }
 })()";
+
+/// Looks at a video of the page's: `next` waits for its next picture and gives it as a JPEG, in base64,
+/// or nothing if none comes in a second (a screen where nothing moves). What was missed is missed: it's
+/// always the newest. The track itself is read, so it goes on where the page doesn't draw the video, or
+/// shows it elsewhere meanwhile; it isn't copied, as a copy of a camera's would keep that on.
+const VIEW: &str = "(which => {
+  let track = null, reader = null, read = null, before = Promise.resolve(), some = false, over = false
+  const canvases = []
+  const none = new Promise(() => {})
+  const wait = ms => new Promise(done => setTimeout(done, ms))
+  const away = () => { reader?.cancel().catch(() => {}); reader = read = null }
+  const look = () => {
+    const now = which()?.srcObject?.getVideoTracks?.()[0]
+    if (!now || now === track || now.readyState !== 'live') return
+    away()
+    track = now
+    reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader()
+  }
+  const take = async () => {
+    const late = wait(1000)
+    while (!over) {
+      look()
+      if (reader) read ??= reader.read().then(r => r.value ?? null, () => null)
+      const got = await Promise.race([read ?? none, wait(250), late.then(() => 'late')])
+      if (got === 'late') break
+      if (got === undefined) continue
+      read = null
+      if (got) return got
+      // (it ended: there may be another one)
+      reader = null
+      await wait(100)
+    }
+    // (nothing moved since it's looked at: what the page shows of it)
+    const e = some || over ? null : which()
+    return e?.readyState >= 2 && e.videoWidth ? new VideoFrame(e, { timestamp: 0 }) : null
+  }
+  const draw = async (frame, width) => {
+    const [w, h] = [frame.displayWidth, frame.displayHeight], by = Math.min(1, width / w)
+    const c = canvases.pop() ?? new OffscreenCanvas(1, 1), size = [w, h].map(n => Math.max(1, Math.round(n * by)))
+    if (c.width !== size[0] || c.height !== size[1]) [c.width, c.height] = size
+    c.getContext('2d', { alpha: false, willReadFrequently: true }).drawImage(frame, 0, 0, ...size)
+    frame.close()
+    const jpeg = await c.convertToBlob({ type: 'image/jpeg', quality: 0.88 })
+    canvases.push(c)
+    return new Uint8Array(await jpeg.arrayBuffer()).toBase64()
+  }
+  look()
+  return {
+    // (asked for two at once: the one is made while the other is waited for)
+    async next(width) {
+      const frame = before.then(take)
+      before = frame.catch(() => {})
+      const f = await frame
+      if (!f) return ''
+      some = true
+      return draw(f, width)
+    },
+    end() { over = true; away() },
+  }
+})";
 
 /// More pieces than this aren't on their way at once: a page that's busy so long misses some.
 const BEHIND: usize = 25;

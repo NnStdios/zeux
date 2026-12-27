@@ -315,8 +315,8 @@ it doesn't look like a browser; notifications always come; Linux too.
   45.8, Chromium 156; until then CEF 158, whose ready-made builds can't send H.264). It's downloaded
   as the Electron project gives it out and checked against its hash (`scripts/electron.py`), without
   what a page that's never looked at doesn't need (3D, languages, Node's switches). Measured on
-  Discord's own sign-in page: 384 MB of memory where CEF took 509, since it draws without the
-  graphics card. Its name for sites is Chromium's own, `Chrome/156…`, without "zeux" and "Electron"
+  Discord's own sign-in page: 384 MB of memory where CEF took 509, without the graphics card, which
+  is some 30 MB more and needed for a shared screen (below). Its name for sites is Chromium's own, `Chrome/156…`, without "zeux" and "Electron"
   after it (nn's choice, Dec 27; CEF's said the same); nothing else about it is changed, and if a site
   doesn't want it, that's that. Not WebKitGTK (no WebRTC, WhatsApp turns it away), not Qt WebEngine (an older
   Chromium with Qt on top), not a Chromium of our own (100 GB to build, a security release every
@@ -363,7 +363,7 @@ it doesn't look like a browser; notifications always come; Linux too.
   what Discord says; the sound is the page's own (`own_sound`), so Discord's encryption between
   the people in a call (DAVE) is done by Discord's client itself. The page may have the microphone, and is
   heard, only from your click until you leave: outside a call a request for it is refused, the
-  camera and the screen always are in the hidden page, and a page that keeps the microphone for 8 s after a call is
+  camera and the screen are unless you just turned them on in Zeux, and a page that keeps the microphone for 8 s after a call is
   closed. Whether it does, the system says (`sound::records`): looking for it among the page's own
   objects (`Runtime.queryObjects`) crashed Discord's page as soon as a call began (Dec 27). Mute and deafen use the client's own shortcuts, and its switches are read to see that it
   took them; if the shortcut doesn't, the switch itself is pressed; and if that doesn't either, the
@@ -381,7 +381,7 @@ it doesn't look like a browser; notifications always come; Linux too.
   nobody ever wrote in isn't called from Zeux.
 - **What Zeux leaves to you, you do on the site itself** (`own_page`, `AccountCommand::OwnPage`):
   Open discord.com, in the account's settings or a chat's menu, shows it in a window, signed in as
-  the same account, at that chat. That's where a captcha is solved, a friend request sent,
+  the same account, at that chat. Besides signing in, nothing else opens it. That's where a captcha is solved, a friend request sent,
   a setting changed, by your own hand; Zeux does nothing in that window. You may speak
   there; downloads and links to other sites stay off. Once you close it,
   an account that had stopped (signed out, or Discord wanted something first) connects again, and
@@ -428,16 +428,29 @@ it doesn't look like a browser; notifications always come; Linux too.
 - **A small picture of what you share** (nn, Dec 27) is in the call's card, or over the DM's messages,
   while it goes on. Zeux takes it here once a second, so it says what is being captured, not that the
   others get it. Not on Linux, where only the system knows what was picked.
-- **Discord takes the picture only as H.264**, which Electron's Chromium makes itself (OpenH264, by the
-  processor: 1.4 ms for a picture of 960 × 540, measured here). CEF's ready-made builds can't: until
+- **Discord takes the picture only as H.264**, which Electron's Chromium has the graphics card make
+  (nn, Dec 27: the picture was poor; the processor was too slow for it beside a game, and then
+  Discord's client sends a smaller one). It asks for 1280 × 720 at 30 without Nitro, and Zeux gives it
+  what it asks for. CEF's ready-made builds can't: until
   Dec 27 the others got "Stream failed to start", error 2012. The page is still asked first, and
   where it can't, Zeux says so and shares nothing. H.264 has patents, which whoever gives out the
   browser has to look at.
-- **The camera is shared in Discord's own window** (nn, Dec 26). Video in a call opens
-  it at the same call; joined there, Discord takes the call along, and Zeux's hidden page leaves it.
-  In that window (`Open::own`) you're asked whether the site may have the camera, and which screen or
-  window it gets, by the browser itself, which no page and not Zeux can answer for you. Who shares has **LIVE** in the list; a click on it opens that window at
-  their channel, to watch there. In Zeux itself neither is shown yet.
+- **What others show is watched in Zeux** (nn, Dec 27: Discord isn't to be seen at any moment). Who
+  shares has **LIVE** in the list and in the call, who has their camera on a small camera; a click
+  shows it over the app (`src/callview.rs`, `ui/watch.slint`), a double click over the whole screen,
+  and below it is everything else there is to watch in the call. The hidden page is what watches: it's
+  asked for the screen as with a click of its own, and the pictures it plays are taken from its
+  `<video>` one by one (`Ask::View`, `Ask::Picture`; `zeux_discord_web::watch`), at most 1920 wide,
+  as JPEGs, only while they're on screen; the page itself sees nothing of that. One at a time, as the
+  viewer has room for one. The sound is the page's own.
+- **The camera is turned on from Zeux too**, with the call's camera button: the hidden page may have
+  it from that click until it's off again or the call is over, and never otherwise. Your own picture is
+  in the call, small. The page asks first which camera, with a preview, as Discord does; Zeux takes the
+  one that's picked there and says yes. Cameras come only where the page shows the call, so while one is
+  watched or yours is on, the page goes back to the call 3 s after anything else is done in it; new
+  messages of the open chat may stay unread on Discord until you open it again. All of this was tried
+  on a made-up Discord; how Discord's own dialog for the camera is built isn't known yet: when Zeux
+  doesn't find its way in it, it says what the dialog says and leaves the camera off.
 - **Not in Zeux yet, so there too**: search, new threads and forum posts,
   the text chat of a voice channel. (Search would be typed into the client's search bar. How that
   one looks has to be seen on a signed-in page first: words that land in the message box instead

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use slint::{Model, ModelRc, VecModel};
 
-use crate::{App, AppWindow, CallPerson, VoiceUser, backend, me_user, st, voice_spot};
+use crate::{App, AppWindow, CallPerson, VoiceUser, backend, callview, me_user, st, voice_spot};
 
 /// So long nobody is said not to answer: the other side may not have said yet that it rings there.
 const RINGS_SOON: Duration = Duration::from_secs(5);
@@ -54,6 +54,7 @@ pub fn show(app: &App, ui: &AppWindow) {
     let of = s.get_in_voice().then(|| direct.clone().or_else(backend::call_place).unwrap_or_default());
     let others = mine.iter().filter(|p| p.here && !p.who.is_me).count();
     let rings = mine.iter().any(|p| p.rings);
+    s.set_call_views(crate::kept(s.get_call_views(), callview::views(&mine)));
     let (note, time) = SHOWN.with_borrow_mut(|shown| {
         let shown = shown.get_or_insert_with(|| {
             let new = Shown { mine: Rc::default(), here: Rc::default(), going: None };
@@ -92,6 +93,11 @@ pub fn show(app: &App, ui: &AppWindow) {
 
 fn there(who: VoiceUser) -> CallPerson {
     CallPerson { who, here: true, rings: false }
+}
+
+/// The others in the call you're in.
+pub fn others() -> Vec<VoiceUser> {
+    SHOWN.with_borrow(|s| s.as_ref().map(|s| s.mine.iter().filter(|p| p.here && !p.who.is_me).map(|p| p.who).collect())).unwrap_or_default()
 }
 
 /// Who's in the DM's call you're in; none while it isn't one. (For the call's own window.)

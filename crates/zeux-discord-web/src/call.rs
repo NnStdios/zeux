@@ -36,6 +36,8 @@ pub(super) struct Call {
     there: Option<(bool, bool)>,
     /// We share our screen in it, as Discord has it.
     shares: bool,
+    /// And our camera is on.
+    camera: bool,
     /// Then it's given up.
     until: Option<Instant>,
     /// Then it's looked at, after so many looks.
@@ -48,6 +50,14 @@ pub(super) struct Call {
 impl Call {
     pub(super) fn room(&self) -> &str {
         &self.room
+    }
+
+    pub(super) fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub(super) fn is_there(&self) -> bool {
+        self.there.is_some()
     }
 }
 
@@ -84,7 +94,7 @@ impl Account {
         }
         match self.check(|st| may::join(st, &room).and_then(|_| address(st, &room).ok_or_else(|| "That voice channel isn't there any more".into()))) {
             Ok(path) => {
-                self.call = Some(Call { room, path, begun: false, there: None, shares: false, until: None, look: None, looks: 0, told: false });
+                self.call = Some(Call { room, path, begun: false, there: None, shares: false, camera: false, until: None, look: None, looks: 0, told: false });
                 if on {
                     self.enter(page);
                 }
@@ -105,10 +115,10 @@ impl Account {
     }
 
     /// Zeux is told how it stands with the call.
-    fn say_call(&self) {
+    pub(super) fn say_call(&self) {
         let there = self.call.as_ref().is_some_and(|c| c.there.is_some());
-        let sharing = self.call.as_ref().is_some_and(|c| c.shares);
-        self.voice(VoiceStatus { on: there, udp: there, waiting: !there, sharing, ..Default::default() });
+        let (sharing, camera) = self.call.as_ref().map_or((false, false), |c| (c.shares, c.camera));
+        self.voice(VoiceStatus { on: there, udp: there, waiting: !there, sharing, camera, ..Default::default() });
     }
 
     fn enter(&mut self, page: Option<&Page>) {
@@ -126,10 +136,20 @@ impl Account {
     fn drop_call_jobs(&mut self) {
         self.jobs.retain(|j| !j.what.of_a_call());
         for (job, way) in self.doing.iter().map(|(j, _)| (j, &self.way)).chain(self.aside.iter().map(|(j, w)| (j, w))) {
-            if matches!(job.what, What::Join { .. }) {
+            if matches!(job.what, What::Join { .. } | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. }) {
                 way.hurry.notify_one();
             }
         }
+    }
+
+    /// Something in the call the user is in.
+    pub(super) fn call_job(&mut self, what: What) {
+        let Some(call) = &self.call else { return };
+        let job = Job::new(call.room.clone(), call.path.clone(), what);
+        // (after what was to be done for it already)
+        let at = self.jobs.iter().take_while(|j| j.what.of_a_call()).count();
+        self.jobs.insert(at, job);
+        self.make_way();
     }
 
     /// Before everything else that waits.
@@ -141,6 +161,7 @@ impl Account {
     fn hang_up(&mut self, page: Option<&Page>) {
         let Some(call) = self.call.take() else { return };
         self.watch_rings(None);
+        self.nothing_shown();
         self.drop_call_jobs();
         if let Some(page) = page.filter(|_| call.begun) {
             page.call(false);
@@ -200,11 +221,11 @@ impl Account {
                     self.first(Job::new("", String::new(), What::Leave));
                 }
             }
-            (true, false) => self.in_call(page, room, (is("self_mute"), is("self_deaf")), is("self_stream")),
+            (true, false) => self.in_call(page, room, (is("self_mute"), is("self_deaf")), (is("self_stream"), is("self_video"))),
         }
     }
 
-    fn in_call(&mut self, page: &Page, room: String, as_is: (bool, bool), shares: bool) {
+    fn in_call(&mut self, page: &Page, room: String, as_is: (bool, bool), shows: (bool, bool)) {
         let path = self.st.as_ref().and_then(|st| address(st, &room)).unwrap_or_default();
         let Some(call) = self.call.as_mut() else { return };
         match call.there {
@@ -218,11 +239,16 @@ impl Account {
             Some(_) => {}
         }
         let new = call.there.replace(as_is).is_none();
-        let shared = std::mem::replace(&mut call.shares, shares);
-        if shared != shares || new {
+        let (shared, filmed) = (std::mem::replace(&mut call.shares, shows.0), std::mem::replace(&mut call.camera, shows.1));
+        if (shared, filmed) != shows || new {
             self.say_call();
         }
-        if shared && !shares {
+        if filmed && !shows.1 {
+            // (Discord may turn it off itself)
+            page.hand().camera(false);
+            self.no_camera();
+        }
+        if shared && !shows.0 {
             // (the page stops what it had of it; this ends it for sure)
             let hand = page.hand();
             tokio::spawn(async move { hand.sound(Sound::None).await });
@@ -304,10 +330,7 @@ impl Account {
                 self.ctx.notice("Discord's page didn't turn your microphone off, so Zeux keeps it from Discord. Nobody hears you, but the others may see you as not muted.");
             }
         }
-        let why = match r {
-            Ok(_) => None,
-            Err(Failed::No(why) | Failed::Stop(why)) => Some(why),
-        };
+        let why = Self::why(&r).err();
         if let Some(why) = why.as_ref().filter(|w| !w.is_empty()) {
             eprintln!("{}: {} didn't work: {why}", self.ctx.id, job.what.name());
         }
@@ -321,6 +344,14 @@ impl Account {
                     None if call.there.is_none() => call.until = Some(Instant::now() + LET_IN),
                     None => {}
                 }
+            }
+            // (called off with the call)
+            (What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. }, Some(why)) if why.is_empty() => {}
+            (What::Watch { user, camera, .. }, why) => self.looked(page, user, camera, why.map_or(Ok(()), Err)),
+            (What::Camera { on, .. }, why) if self.call.is_some() => self.turned(page, on, why.map_or(Ok(()), Err)),
+            (What::Unwatch { user }, Some(_)) if self.call.is_some() => {
+                let name = self.st.as_ref().map(|st| st.user_name(&user)).unwrap_or_default();
+                self.ctx.notice(format!("Discord's page still has {name}'s screen, which Zeux doesn't show any longer. It ends with the call."));
             }
             // a page that doesn't leave the call is closed, and with it the call
             (What::Leave, Some(_)) if self.call.is_none() => self.anew = true,

@@ -1,0 +1,175 @@
+// Zeux: what somebody in your call shows, their screen or their camera, over the app or over the
+// whole screen. (The demo's own is StreamViewer in stream.slint.)
+import { Theme, Motion } from "theme.slint";
+import { Icons } from "icons.slint";
+import { AppState, CallView } from "state.slint";
+import { Glass, Avatar, IconButton, Chip } from "components.slint";
+
+// One of the call's screens and cameras: a click shows it instead.
+component ViewTile inherits Rectangle {
+    in property <CallView> v;
+    width: row.preferred-width;
+    height: 36px;
+    border-radius: Theme.r-md;
+    background: ta.has-hover ? Theme.hover-strong : Theme.hover;
+    border-width: 1px;
+    border-color: root.v.here ? Theme.accent : Theme.glass-border;
+    animate background { duration: Theme.anim; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.v.camera ? "\{root.v.name}'s camera" : "\{root.v.name}'s screen";
+    accessible-action-default => { AppState.watch-stream(root.v.user, root.v.camera); }
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 12px;
+        spacing: 8px;
+        Avatar {
+            size: 22px;
+            y: (parent.height - self.height) / 2;
+            initials: root.v.initials;
+            tone: root.v.color;
+            url: root.v.avatar;
+        }
+        Text {
+            text: root.v.name;
+            color: root.v.here ? Theme.text : Theme.text-muted;
+            font-size: Theme.fs-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            max-width: 160px;
+            overflow: elide;
+        }
+        Image {
+            source: root.v.camera ? Icons.video : Icons.screen;
+            width: 15px;
+            height: 15px;
+            y: (parent.height - self.height) / 2;
+            colorize: root.v.here ? Theme.accent : Theme.text-faint;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.watch-stream(root.v.user, root.v.camera); }
+    }
+}
+
+export component CallViewer inherits Rectangle {
+    property <bool> full: AppState.stream-full;
+    property <length> pad: root.full ? 0px : 14px;
+    property <length> head: 38px;
+    property <length> foot: AppState.call-views.length > 1 && !root.full ? 36px : 0px;
+    Glass {
+        visible: !root.full;
+        popup: true;
+        background: Theme.popup.with-alpha(0.985);
+    }
+    // (nothing under it is clicked)
+    TouchArea { }
+    if !root.full: HorizontalLayout {
+        x: root.pad;
+        y: root.pad;
+        width: parent.width - 2 * root.pad;
+        height: root.head;
+        spacing: 10px;
+        Avatar {
+            size: 34px;
+            y: (parent.height - self.height) / 2;
+            initials: AppState.stream-initials;
+            tone: AppState.stream-color;
+            url: AppState.stream-avatar;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: AppState.stream-user + (AppState.stream-camera ? "'s camera" : "'s screen");
+                color: Theme.text;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: AppState.stream-title;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                overflow: elide;
+            }
+        }
+        if !AppState.stream-camera: Chip {
+            text: "LIVE";
+            tone: Theme.danger;
+            solid: true;
+            y: (parent.height - self.height) / 2;
+        }
+        IconButton {
+            icon: Icons.fullscreen;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.stream-fullscreen(true); }
+        }
+        IconButton {
+            icon: Icons.x;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.close-stream(); }
+        }
+    }
+    Rectangle {
+        x: root.pad;
+        y: root.full ? 0px : root.pad + root.head + 12px;
+        width: parent.width - 2 * root.pad;
+        height: parent.height - self.y - root.pad - (root.foot > 0px ? root.foot + 12px : 0px);
+        border-radius: root.full ? 0px : Theme.r-md;
+        background: #000000;
+        clip: true;
+        Image {
+            width: 100%;
+            height: 100%;
+            source: AppState.stream-picture;
+            image-fit: contain;
+            image-rendering: smooth;
+        }
+        if AppState.stream-picture.width == 0: Text {
+            text: "Loading…";
+            color: #ffffffb0;
+            font-size: Theme.fs-md;
+        }
+        over := TouchArea {
+            double-clicked => { AppState.stream-fullscreen(!root.full); }
+        }
+        // (over the whole screen: the way back, while the pointer is at the top)
+        if root.full: Rectangle {
+            x: parent.width - self.width - 14px;
+            y: 14px;
+            width: 80px;
+            height: 40px;
+            border-radius: Theme.r-md;
+            background: #000000a0;
+            opacity: out.hovered || end.hovered || (over.has-hover && over.mouse-y < 120px) ? 1 : 0;
+            animate opacity { duration: Theme.anim; easing: Motion.ease; }
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 8px;
+                out := IconButton {
+                    icon: Icons.fullscreen-exit;
+                    tint: #ffffff;
+                    clicked => { AppState.stream-fullscreen(false); }
+                }
+                end := IconButton {
+                    icon: Icons.x;
+                    tint: #ffffff;
+                    clicked => { AppState.close-stream(); }
+                }
+            }
+        }
+    }
+    if root.foot > 0px: Flickable {
+        x: root.pad;
+        y: parent.height - root.pad - root.foot;
+        width: parent.width - 2 * root.pad;
+        height: root.foot;
+        content-width: max(self.width, tiles.preferred-width);
+        interactive: tiles.preferred-width > self.width;
+        tiles := HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            for v in AppState.call-views: ViewTile { v: v; }
+        }
+    }
+}

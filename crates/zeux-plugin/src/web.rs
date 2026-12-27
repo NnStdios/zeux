@@ -248,6 +248,14 @@ impl Hand {
         }
     }
 
+    /// The user turned their camera on in the page's call, or off: only that long may it have it.
+    pub fn camera(self, on: bool) {
+        let b = browser();
+        if b.pages.contains_key(&self.page) {
+            b.ask(&Ask::Camera { page: self.page, on });
+        }
+    }
+
     /// What the computer plays goes along with it, from now on ([`Hand::run_with_sound`]): `None`
     /// ends it. An error says why it can't.
     pub async fn sound(self, sound: Sound) -> Result<(), String> {
@@ -301,6 +309,31 @@ impl Hand {
     pub async fn press(self, keys: &str) -> Result<(), String> {
         let (page, keys) = (self.page, keys.to_string());
         done(ask(page, |ask| Ask::Press { page, ask, keys }).await)
+    }
+
+    /// Clicks there, in the page's own pixels from its corner. (The page has to be in front.)
+    pub async fn click(self, x: f64, y: f64) -> Result<(), String> {
+        let page = self.page;
+        done(ask(page, |ask| Ask::Click { page, ask, x, y }).await)
+    }
+
+    /// A video in the page is looked at from now on, or no longer (`None`): [`Ask::View`].
+    pub async fn view(self, view: u32, which: Option<&str>) -> Result<(), String> {
+        let (page, which) = (self.page, which.map(str::to_string));
+        done(ask(page, |ask| Ask::View { page, ask, view, which }).await)
+    }
+
+    /// The next picture of it, a JPEG no larger than `width`; empty: there's none just now. (Asked for
+    /// at once, also before it's waited for.)
+    pub fn picture(self, view: u32, width: u32) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'static {
+        let page = self.page;
+        let answer = ask(page, move |ask| Ask::Picture { page, ask, view, width });
+        async move {
+            match answer.await? {
+                Answer::Body(b) => Ok(b),
+                _ => Err("not an answer to that".into()),
+            }
+        }
     }
 
     /// Puts files into the page's own field for them (`into`: which, as a CSS selector).

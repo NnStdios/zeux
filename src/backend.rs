@@ -2435,6 +2435,7 @@ fn from_off(e: &Event) -> bool {
         | Event::SearchIndex { account, .. }
         | Event::Talking { account, .. }
         | Event::Ring { account, .. }
+        | Event::Video { account, .. }
         | Event::Notice { account, .. } => account,
         _ => return false,
     };
@@ -2888,6 +2889,7 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 crate::calls::show(app, ui);
             }
             Event::Ring { account, room, on } => ring_in(ui, account, room, on),
+            Event::Video { account, user, camera, picture } => crate::callview::comes(ui, account, user, camera, picture),
             Event::StreamUrl { event, url, header, .. } => {
                 let Some((id, mi)) = with_net(|n| n.to_play.clone()).flatten() else { continue };
                 if id != event {
@@ -3349,6 +3351,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                     .users
                     .iter()
                     .map(|u| VoiceUser {
+                        id: u.id.clone().into(),
                         name: u.name.clone().into(),
                         avatar: avatar_key(&acc.id, &u.avatar),
                         initials: initials(&u.name),
@@ -3357,6 +3360,7 @@ fn server_data(n: &Net, acc_i: usize, acc: &AccountInfo, si: &core::ServerInfo, 
                         muted: u.muted,
                         deafened: u.deafened,
                         streaming: u.live,
+                        camera: u.camera,
                         is_me: u.is_me,
                     })
                     .collect(),
@@ -7650,6 +7654,7 @@ pub fn people_of_dm(ui: &AppWindow, (account, room): &(String, String), mine: bo
         let d = n.dms.get(account)?.iter().find(|d| d.room == *room)?;
         let talk = n.talking.get(account);
         let person = |u: &core::VoiceUserInfo| VoiceUser {
+            id: u.id.clone().into(),
             name: u.name.clone().into(),
             avatar: avatar_key(account, &u.avatar),
             initials: initials(&u.name),
@@ -7658,6 +7663,7 @@ pub fn people_of_dm(ui: &AppWindow, (account, room): &(String, String), mine: bo
             muted: u.muted,
             deafened: u.deafened,
             streaming: u.live,
+            camera: u.camera,
             is_me: false,
         };
         let there = d.call.iter().map(|u| CallPerson { who: person(u), here: true, rings: false });
@@ -7674,6 +7680,7 @@ pub fn people_of_dm(ui: &AppWindow, (account, room): &(String, String), mine: bo
         let name = if me.display_name.is_empty() { &me.handle } else { &me.display_name };
         let muted = s.get_mic_muted();
         let who = VoiceUser {
+            id: SharedString::default(),
             name: name.into(),
             avatar: avatar_key(account, &me.avatar),
             initials: initials(name),
@@ -7682,6 +7689,7 @@ pub fn people_of_dm(ui: &AppWindow, (account, room): &(String, String), mine: bo
             muted,
             deafened: s.get_deafened(),
             streaming: s.get_streaming(),
+            camera: s.get_camera_on(),
             is_me: true,
         };
         all.push(CallPerson { who, here: true, rings: false });
@@ -7786,6 +7794,7 @@ fn call_over(ui: &AppWindow, account: &str) {
         let s = st(ui);
         s.set_in_voice(false);
         crate::share::shown(ui, false);
+        crate::callview::over(ui);
         s.set_show_stream_picker(false);
     }
 }
@@ -7820,6 +7829,7 @@ pub fn leave_voice(ui: &AppWindow) -> bool {
     let s = st(ui);
     s.set_in_voice(false);
     crate::share::shown(ui, false);
+    crate::callview::over(ui);
     s.set_show_stream_picker(false);
     true
 }
@@ -7949,6 +7959,7 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
     s.set_voice_waiting(status.waiting);
     s.set_ping(status.ping_ms as i32);
     crate::share::shown(ui, status.sharing);
+    crate::callview::filmed(ui, status.camera);
 }
 
 /// The ring on your own picture.
@@ -8393,34 +8404,29 @@ pub fn own_page(ui: &AppWindow, account: &str, room: &str) {
     account_cmd(account, AccountCommand::OwnPage { room: room.to_string() });
 }
 
-/// Share and Video in your call. The screen: the user picks what to share here, where the platform
-/// can take that. Else the site's own window at that call, which has both (joining it there takes the
-/// call along).
+/// Share and Video in your call, where the platform can take that: what to share is picked here, and
+/// the camera is only turned on.
 pub fn share(ui: &AppWindow, video: bool) {
-    if !video && let Some(c) = with_net(|n| n.voice.clone()).flatten().and_then(|a| a.split('/').next().map(caps)).filter(|c| c.shares_screen) {
-        return crate::share::pick(ui, c.picks_screen, c.shares_sound);
+    if video {
+        return crate::callview::camera(ui);
     }
-    let what = if video { "turn your camera on" } else { "share your screen" };
-    let at = with_net(|n| n.voice.clone().zip(n.voice_room.clone())).flatten();
-    match at.filter(|(account, _)| site_of(account).is_some()) {
-        Some((account, room)) => {
-            account_cmd(&account, AccountCommand::OwnPage { room });
-            toast(ui, &format!("Join the call in the window that opens, then {what} there"));
-        }
-        None => toast(ui, if video { "Video calls aren't built yet" } else { "Sharing the screen isn't built yet" }),
+    match call_account().and_then(|a| a.split('/').next().map(caps)).filter(|c| c.shares_screen) {
+        Some(c) => crate::share::pick(ui, c.picks_screen, c.shares_sound),
+        None => toast(ui, "Sharing the screen isn't built yet"),
     }
 }
 
-/// What somebody in a call of the open server shows is watched in the site's own window.
-pub fn watch_there(app: &App, ui: &AppWindow, name: &str) {
-    let at = room_key(app).filter(|_| app.dm.is_some()).or_else(|| app.prof().workspaces.get(app.ws).and_then(|w| w.servers.get(app.server)).and_then(|sd| {
-        let c = sd.channels.iter().find(|c| c.users.iter().any(|u| u.streaming && u.name == name))?;
-        Some((sd.server.id.split(SEP).next()?.to_string(), c.id.clone()))
-    }));
-    if let Some((account, room)) = at.filter(|(account, _)| site_of(account).is_some()) {
-        account_cmd(&account, AccountCommand::OwnPage { room });
-        toast(ui, &format!("Join the call in the window that opens to watch {name}"));
+/// Where your call is, in words: "Voice · Some server", or the DM's name.
+pub fn call_name(app: &App, ui: &AppWindow) -> String {
+    if let Some((account, room)) = direct_call() {
+        return with_net(|n| n.dms.get(&account)?.iter().find(|d| d.room == room).map(|d| d.name.clone())).flatten().unwrap_or_default();
     }
+    crate::voice_spot(app, ui)
+        .map(|(p, ws, sv, ch)| {
+            let sd = &app.profiles[p].workspaces[ws].servers[sv];
+            format!("{} · {}", sd.channels[ch].name, sd.server.name)
+        })
+        .unwrap_or_default()
 }
 
 /// Settings → Accounts: a row's "⋯".
@@ -8888,6 +8894,30 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
                 crate::calls::show(app, ui);
             }
             s.set_share_picture(to_image(&core::media::Picture { width: 320, height: 180, rgba: (0..320 * 180).flat_map(|n| [60, (n % 320 / 2) as u8, (n / 320) as u8, 255]).collect::<Vec<u8>>().into() }));
+        }
+        // a call in the open DM with people who show things, and one of them on screen (`camera`:
+        // that; `full`: over the whole window; `loads`: nothing has come yet; `call`: none is)
+        "fake-watch" => {
+            let Some((account, room)) = room_key(app) else { return };
+            with_net(|n| {
+                (n.voice, n.voice_server, n.voice_room) = (Some(account.clone()), None, Some(room.clone()));
+                if let Some(d) = n.dms.get_mut(&account).and_then(|d| d.iter_mut().find(|d| d.room == room)) {
+                    let one = |i: usize, name: &str, live, camera| core::VoiceUserInfo { id: i.to_string(), name: name.into(), live, camera, ..Default::default() };
+                    d.call = vec![one(1, "Ana", true, true), one(2, "Somebody with a rather long name", true, false), one(3, "Marko", false, true), one(4, "Luka", false, false)];
+                }
+            });
+            s.set_in_voice(true);
+            s.set_camera_on(true);
+            let mut c = s.get_server_caps();
+            c.calls = true;
+            s.set_server_caps(c);
+            let picture = |w: u32, h: u32| to_image(&core::media::Picture { width: w, height: h, rgba: (0..w * h).flat_map(|n| [60, (n % w * 200 / w) as u8, (n / w * 200 / h) as u8, 255]).collect::<Vec<u8>>().into() });
+            s.set_camera_picture(picture(480, 270));
+            crate::calls::show(app, ui);
+            if v != "call" {
+                crate::callview::pretend(app, ui, &account, "1", v == "camera", (v != "loads").then(|| picture(1280, 720)));
+                s.set_stream_full(v == "full");
+            }
         }
         "startchat" => start_chat(app, ui, v),
         // a message shown in the open chat only (nothing is sent); `\n` for a line break

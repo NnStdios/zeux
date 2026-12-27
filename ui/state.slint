@@ -53,6 +53,7 @@ export struct MiniIcon {
 }
 
 export struct VoiceUser {
+    id: string,           // the account's own for them ("": us)
     name: string,
     avatar: string,       // its picture (AppState.avatar-of)
     initials: string,
@@ -61,7 +62,19 @@ export struct VoiceUser {
     muted: bool,
     deafened: bool,
     streaming: bool,
+    camera: bool,         // theirs is on
     is-me: bool,
+}
+
+// Something a call shows that can be watched: somebody's screen or camera.
+export struct CallView {
+    user: string,
+    name: string,
+    avatar: string,
+    initials: string,
+    color: color,
+    camera: bool,
+    here: bool,           // it's the one on screen
 }
 
 // Someone of a call: in it, or somebody it still calls (`rings`), or has called.
@@ -1023,6 +1036,9 @@ export global AppState {
     in-out property <int> stream-whole;
     // what you share, small, while you do
     in property <image> share-picture;
+    // your camera is on in the call, and what it sees, small
+    in-out property <bool> camera-on;
+    in property <image> camera-picture;
     in-out property <[Keybind]> keybinds;
     in-out property <string> draft;
     // the sidebar's rows: what's left unsent in a room (its id, its name) or a DM (its index),
@@ -1075,6 +1091,7 @@ export global AppState {
     in-out property <bool> viewing-stream;
     in-out property <string> stream-user;
     in-out property <string> stream-initials;
+    in property <string> stream-avatar;
     in-out property <string> stream-title;
     in-out property <color> stream-color: #8b7bff;
     in-out property <int> stream-fps: 120;
@@ -1084,6 +1101,12 @@ export global AppState {
     in-out property <string> stream-codec: "AV1";
     in-out property <string> stream-encoder: "NVENC";
     in-out property <int> stream-viewers: 4;
+    // it's a camera, not a screen; its picture now (none yet: it's on its way), over the whole
+    // screen; and all there is to watch in the call
+    in property <bool> stream-camera;
+    in property <image> stream-picture;
+    in-out property <bool> stream-full;
+    in-out property <[CallView]> call-views;
 
     // ---- overlays / UI ----
     in-out property <bool> show-members: true;
@@ -1408,7 +1431,9 @@ export global AppState {
     // a program is seen on the shared screen, or isn't; all of it is
     callback stream-view(int, bool);
     callback stream-view-all();
-    callback watch-stream(string);
+    // somebody's screen, or their camera (true)
+    callback watch-stream(string, bool);
+    callback stream-fullscreen(bool);
     callback close-stream();
     callback switcher-query(string);
     callback switcher-pick(int);

@@ -2,8 +2,31 @@
 // calls, and what you can do with it.
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, CallPerson } from "state.slint";
+import { AppState, CallPerson, VoiceUser } from "state.slint";
 import { Avatar, Button, Chip } from "components.slint";
+
+// Their camera is on: a click watches it.
+export component CameraMark inherits Rectangle {
+    in property <VoiceUser> who;
+    width: 24px;
+    height: 18px;
+    border-radius: 9px;
+    background: Theme.accent.with-alpha(ta.has-hover ? 0.36 : 0.18);
+    Image {
+        source: Icons.video;
+        width: 13px;
+        height: 13px;
+        colorize: Theme.accent;
+    }
+    ta := TouchArea {
+        enabled: !root.who.is-me;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { AppState.watch-stream(root.who.id, true); }
+        accessible-role: button;
+        accessible-label: "Watch \{root.who.name}'s camera";
+        accessible-action-default => { AppState.watch-stream(root.who.id, true); }
+    }
+}
 
 // One of the call: their picture (dimmed while they aren't there), and their name.
 component CallFace inherits Rectangle {
@@ -68,9 +91,10 @@ component CallFace inherits Rectangle {
             font-size: Theme.fs-sm;
             font-weight: 600;
         }
-        if root.p.who.streaming: HorizontalLayout {
+        if root.p.who.streaming || root.p.who.camera: HorizontalLayout {
             alignment: center;
-            Rectangle {
+            spacing: 4px;
+            if root.p.who.streaming: Rectangle {
                 width: live.preferred-width;
                 height: 18px;
                 live := Chip {
@@ -82,9 +106,10 @@ component CallFace inherits Rectangle {
                 lta := TouchArea {
                     enabled: !root.p.who.is-me;
                     mouse-cursor: self.enabled ? pointer : default;
-                    clicked => { AppState.watch-stream(root.p.who.name); }
+                    clicked => { AppState.watch-stream(root.p.who.id, false); }
                 }
             }
+            if root.p.who.camera: CameraMark { who: root.p.who; }
         }
     }
 }
@@ -118,8 +143,12 @@ component CallButton inherits Rectangle {
     }
 }
 
-// What you share now, small, as it is on your own screen.
-export component SharePreview inherits Rectangle {
+// What the others see of you now, small: what you share, or your camera.
+export component OwnPreview inherits Rectangle {
+    in property <bool> camera;
+    in property <image> picture: root.camera ? AppState.camera-picture : AppState.share-picture;
+    // how wide it is for how high
+    out property <float> shape: root.picture.width / max(1, root.picture.height);
     border-radius: Theme.r-md;
     background: Theme.hover;
     border-width: 1px;
@@ -130,7 +159,7 @@ export component SharePreview inherits Rectangle {
         y: 1px;
         width: root.width - 2px;
         height: root.height - 2px;
-        source: AppState.share-picture;
+        source: root.picture;
         image-fit: contain;
         image-rendering: smooth;
     }
@@ -140,7 +169,7 @@ export component SharePreview inherits Rectangle {
         width: what.preferred-width;
         height: 18px;
         what := Chip {
-            text: "You share this";
+            text: root.camera ? "Your camera" : "You share this";
             tone: Theme.danger;
             solid: true;
             height: 18px;
@@ -160,19 +189,27 @@ export component CallPanel inherits Rectangle {
     property <int> rows: ceil(root.people.length / root.per-row);
     // (at most two rows are seen at once)
     property <length> faces-h: max(1, min(2, root.rows)) * root.cell-h;
-    // what you share, over the faces
+    // what you share and your camera, over the faces
     property <bool> shares: root.mine && AppState.streaming && AppState.share-picture.width > 0;
+    property <bool> films: root.mine && AppState.camera-on && AppState.camera-picture.width > 0;
     property <length> share-h: Theme.win-h < 640px ? 90px : 150px;
-    property <length> top: 14px + (root.shares ? root.share-h + 6px : 0px);
+    property <length> top: 14px + (root.shares || root.films ? root.share-h + 6px : 0px);
     height: root.top + root.faces-h + 24px + 44px + 16px;
     clip: true;
     // (a click on it isn't also the message box's)
     TouchArea { }
-    if root.shares: SharePreview {
-        x: (root.width - self.width) / 2;
+    if root.shares || root.films: HorizontalLayout {
         y: 14px;
+        width: parent.width;
         height: root.share-h;
-        width: min(root.width - 28px, root.share-h * AppState.share-picture.width / AppState.share-picture.height);
+        alignment: center;
+        spacing: 8px;
+        property <length> most: (root.width - 36px) / (root.shares && root.films ? 2 : 1);
+        if root.shares: OwnPreview { width: min(parent.most, root.share-h * self.shape); }
+        if root.films: OwnPreview {
+            camera: true;
+            width: min(parent.most, root.share-h * self.shape);
+        }
     }
     Flickable {
         x: 0px;
@@ -220,6 +257,7 @@ export component CallPanel inherits Rectangle {
         }
         if root.mine: CallButton {
             icon: Icons.video;
+            on: AppState.camera-on;
             clicked => { AppState.start-stream(-2); }
         }
         if root.mine: CallButton {

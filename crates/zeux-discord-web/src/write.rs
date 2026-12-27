@@ -39,6 +39,8 @@ const SWITCH: Duration = Duration::from_millis(1500);
 const CALL: Duration = Duration::from_secs(12);
 /// And sharing the screen, until the page shows that it does, or doesn't any longer.
 const SHARE: Duration = Duration::from_secs(10);
+/// And a camera or somebody's screen, until its picture is there.
+const VIDEO: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -68,6 +70,12 @@ pub enum What {
     /// with it.
     Share { source: String, sound: Sound },
     Unshare,
+    /// The camera in the page's call, on or off. `view`: the number its own picture is looked at by.
+    Camera { on: bool, me: String, view: u32 },
+    /// What somebody in the page's call shows, their screen or their camera, is looked at (`view`).
+    Watch { user: String, camera: bool, view: u32 },
+    /// Their screen isn't any longer.
+    Unwatch { user: String },
     /// The call that rings isn't taken.
     Decline,
 }
@@ -101,12 +109,15 @@ impl What {
             What::Leave => "leaving a call",
             What::Share { .. } => "sharing the screen",
             What::Unshare => "ending the sharing of the screen",
+            What::Camera { .. } => "turning the camera on or off",
+            What::Watch { .. } => "watching somebody",
+            What::Unwatch { .. } => "no longer watching somebody",
             What::Decline => "declining a call",
         }
     }
 
     pub fn of_a_call(&self) -> bool {
-        matches!(self, What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare)
+        matches!(self, What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. })
     }
 }
 
@@ -270,14 +281,25 @@ const same = s => (s ?? '').replaceAll('\uFE0F', '')
 const area = [...document.querySelectorAll('section')].find(s => s.querySelectorAll('[role="switch"][aria-checked]').length > 1) ?? null
 const off = i => { const s = area?.querySelectorAll('[role="switch"][aria-checked]')[i]; return s ? s.getAttribute('aria-checked') === 'true' : null }
 const call = area?.querySelector('a[href^="/channels/"]') ?? null
-const picture = (() => { const p = [...(call ? area.querySelectorAll('button[aria-pressed]') : [])]
-  for (let i = 0; i + 1 < p.length; i++) { let e = p[i].parentElement; while (!e.contains(p[i + 1])) e = e.parentElement; if (!e.contains(call)) return p[i + 1] }
-  return null })()
+const [camera, picture] = (() => { const p = [...(call ? area.querySelectorAll('button[aria-pressed]') : [])]
+  for (let i = 0; i + 1 < p.length; i++) { let e = p[i].parentElement; while (!e.contains(p[i + 1])) e = e.parentElement; if (!e.contains(call)) return [p[i], p[i + 1]] }
+  return [null, null] })()
 const streams = which => document.querySelector(`[role="menuitem"][id="manage-streams-${which}"]`)
+const tile = (who, cam) => [...document.querySelectorAll(`[data-call-tile][data-selenium-video-tile="${who}"]`)].at(cam ? -1 : 0) ?? null
+const plays = e => [...e?.querySelectorAll('video') ?? []].find(v => v.readyState >= 2 && v.srcObject?.getVideoTracks?.().some(t => t.readyState === 'live')) ?? null
 "#;
 // (`picture`: beside the call's name there's a row of buttons of its own, the camera's and then the
 // screen's, which show whether they're on; with something shared there already, by whomever, the
-// screen's opens a menu, `streams`)
+// screen's opens a menu, `streams`. `tile`: somebody's place in the call's own view. One who shares
+// their screen has two there, the screen's and then their own, where their camera is)
+
+/// A function for [`Hand::view`]: the video in such a place, while the call's own view is what the page
+/// shows. (Elsewhere the page may show a small one, of whomever it likes.)
+fn video_of(path: &str, user: &str, camera: bool) -> String {
+    let (path, which) = (json!(path), json!(format!("[data-call-tile][data-selenium-video-tile=\"{user}\"]")));
+    let at = if camera { -1 } else { 0 };
+    format!("() => location.pathname === {path} ? [...document.querySelectorAll({which})].at({at})?.querySelector('video') ?? null : null")
+}
 
 /// The user's own part of the page has two switches: the microphone is off, the sound is off.
 const NO_MICROPHONE: usize = 0;
@@ -313,6 +335,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Leave => desk.leave(Duration::from_millis(800)).await,
         What::Share { source, sound } => desk.share(source, sound.clone()).await,
         What::Unshare => desk.unshare().await,
+        What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } => desk.video(&job.what).await,
         What::Decline => desk.decline().await,
     };
     let r = match r {
@@ -1047,6 +1070,144 @@ impl Desk {
             Some(_) => Ok(Value::Null),
             None => Err("Discord's page still shares it".into()),
         }
+    }
+
+    /// Unless the call ends meanwhile.
+    async fn video(&mut self, what: &What) -> Result<Value, Failed> {
+        let way = self.way.clone();
+        let does = async {
+            match what {
+                What::Camera { on, me, view } => self.camera(*on, me, *view).await,
+                What::Watch { user, camera, view } => self.watch(user, *camera, *view).await,
+                What::Unwatch { user } => self.unwatch(user).await,
+                _ => Ok(Value::Null),
+            }
+        };
+        tokio::select! {
+            r = does => r,
+            _ = way.hurry.notified() => Err("".into()),
+        }
+    }
+
+    /// The call's own button for it. Discord may show the user first how they look, in a dialog, which
+    /// is answered with a yes: they pressed Zeux's button for it.
+    async fn camera(&mut self, on: bool, me: &str, view: u32) -> Result<Value, Failed> {
+        self.hand.front(true);
+        self.clear().await?;
+        match self.until(Duration::from_secs(3), "return !camera ? null : camera.ariaPressed === 'true' ? 'on' : camera.disabled || camera.ariaDisabled === 'true' ? 'no' : 'off'").await?.as_ref().and_then(Value::as_str) {
+            Some("on") if on => {}
+            Some("no" | "off") if !on => return Ok(Value::Null),
+            Some("no") => return Err("Discord doesn't let you turn it on in this channel, or finds no camera".into()),
+            Some(_) if !on => {
+                self.press_on("camera").await?;
+                return match self.until(SHARE, "return camera?.ariaPressed !== 'true'").await? {
+                    Some(_) => Ok(Value::Null),
+                    None => Err("Discord's page still has it on".into()),
+                };
+            }
+            Some(_) => {
+                self.hand.camera(true);
+                self.press_on("camera").await?;
+                self.camera_comes().await?;
+            }
+            None => return Err("Discord's page doesn't show its button for it".into()),
+        }
+        // (their own picture, for Zeux: it's on without that too)
+        self.go(&self.path).await?;
+        if self.until(VIDEO, &format!("return !!plays(tile({}, true))", json!(me))).await?.is_some() {
+            self.hand.view(view, Some(&video_of(&self.path, me, true))).await?;
+        }
+        Ok(Value::Null)
+    }
+
+    async fn camera_comes(&self) -> Result<(), Failed> {
+        // (in the dialog's last row of buttons, the one on the right is the yes)
+        const YES: &str = "(() => { const b = [...dialog.querySelectorAll('button')].filter(b => !b.disabled && b.innerText.trim() && b.getClientRects().length).map(e => [e, e.getBoundingClientRect()]); const low = Math.max(...b.map(([, r]) => r.bottom)); return b.filter(([, r]) => r.bottom > low - 24).sort(([, a], [, b]) => b.right - a.right)[0]?.[0] ?? null })()";
+        let end = Instant::now() + VIDEO;
+        let mut answered = false;
+        loop {
+            let look = format!("return camera?.ariaPressed === 'true' ? 'on' : dialog && !{answered} && dialog.querySelector('video, canvas') && {YES} ? 'asks' : null");
+            match self.until(Duration::from_secs(4), &look).await?.as_ref().and_then(Value::as_str) {
+                Some("on") => return Ok(()),
+                Some(_) => {
+                    answered = true;
+                    self.press_on(YES).await?;
+                }
+                None => {
+                    if let Some(said) = self.dialog().await? {
+                        return Err(Failed::No(format!("Discord says: “{said}”")));
+                    }
+                    if Instant::now() >= end {
+                        return Err("Discord's page didn't turn it on. Does another program use it, and may apps (on Windows: Settings → Privacy & security → Camera)?".into());
+                    }
+                }
+            }
+        }
+    }
+
+    /// What somebody shows, in the call's own view: a camera is there by itself, a screen once it's
+    /// clicked. Then it's looked at from outside ([`Hand::view`]), and the page may go elsewhere.
+    async fn watch(&mut self, user: &str, camera: bool, view: u32) -> Result<Value, Failed> {
+        self.hand.front(true);
+        self.clear().await?;
+        self.go(&self.path).await?;
+        let tile = format!("tile({}, {camera})", json!(user));
+        if self.until(SHARE, &format!("return !!{tile}")).await?.is_none() {
+            return Err("Discord's page doesn't show it in the call".into());
+        }
+        // (one that's there already is clicked away)
+        if !camera && self.until(Duration::from_millis(300), &format!("return !!plays({tile})")).await?.is_none() {
+            self.click_on(&tile).await?;
+        }
+        match self.until(VIDEO, &format!("return plays({tile}) ? 'on' : dialog ? 'says' : null")).await?.as_ref().and_then(Value::as_str) {
+            Some("on") => {}
+            Some(_) => return Err(Failed::No(format!("Discord says: “{}”", self.dialog().await?.unwrap_or_default()))),
+            None => return Err("no picture of it came to Discord's page".into()),
+        }
+        self.hand.view(view, Some(&video_of(&self.path, user, camera))).await?;
+        Ok(Value::Null)
+    }
+
+    /// The menu of the screen's button has what's watched, but not the only one while it's what the call's
+    /// view shows large: a click there makes it one among the others.
+    async fn unwatch(&mut self, user: &str) -> Result<Value, Failed> {
+        let who = json!(user);
+        let tile = format!("tile({who}, false)");
+        self.hand.front(true);
+        self.clear().await?;
+        for large in [true, false] {
+            self.press_on("picture").await?;
+            let menu = self.until(Duration::from_secs(3), &format!("return streams({who}) ? 'there' : document.getElementById('manage-streams') ? 'not' : dialog ? 'says' : null")).await?;
+            if menu.as_ref().and_then(Value::as_str) == Some("there") {
+                self.press_on(&format!("streams({who})")).await?;
+                return match self.until(Duration::from_secs(3), &format!("return !streams({who})")).await? {
+                    Some(_) => Ok(Value::Null),
+                    None => Err("Discord's page didn't take it".into()),
+                };
+            }
+            self.press("Escape").await?;
+            if !large {
+                break;
+            }
+            self.go(&self.path).await?;
+            // (it isn't watched any longer: a click would begin it again)
+            if self.until(Duration::from_secs(2), &format!("return !!plays({tile})")).await?.is_none() {
+                return Ok(Value::Null);
+            }
+            self.click_on(&tile).await?;
+            sleep(Duration::from_millis(300)).await;
+        }
+        Err("Discord's page didn't take it".into())
+    }
+
+    /// A click in the middle of something of the page's (`which`, in a script), if nothing is over it.
+    async fn click_on(&self, which: &str) -> Result<(), Failed> {
+        let at = format!("const e = {which}; if (!e) return null; e.scrollIntoView({{ block: 'nearest' }}); const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return e.contains(document.elementFromPoint(x, y)) ? [x, y] : null");
+        let at = self.until(Duration::from_secs(2), &at).await?;
+        let Some((x, y)) = at.as_ref().and_then(|v| Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?))) else {
+            return Err("something is in front of it in Discord's page".into());
+        };
+        self.hand.click(x, y).await.map_err(|e| Failed::No(format!("Discord's page didn't take a click ({e})")))
     }
 
     /// Enter on something of the page's (`which`, in a script).

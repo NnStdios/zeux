@@ -265,13 +265,13 @@ impl Peer {
     fn voice(&mut self) -> (String, bool, bool) {
         let d = self.told(4);
         let (room, mute, deaf) = (d["channel_id"].as_str().unwrap_or("").to_string(), d["self_mute"] == true, d["self_deaf"] == true);
-        self.we_are(&room, mute, deaf, d["self_stream"] == true);
+        self.we_are(&room, mute, deaf, d["self_stream"] == true, d["self_video"] == true);
         (room, mute, deaf)
     }
 
-    fn we_are(&mut self, room: &str, mute: bool, deaf: bool, shares: bool) {
+    fn we_are(&mut self, room: &str, mute: bool, deaf: bool, shares: bool, films: bool) {
         let (guild, room) = (Some("100").filter(|_| room != DM), Some(room).filter(|r| !r.is_empty()));
-        self.event("VOICE_STATE_UPDATE", json!({"guild_id": guild, "channel_id": room, "user_id": "200", "session_id": "made-up-session", "self_mute": mute, "self_deaf": deaf, "self_stream": shares, "mute": false, "deaf": false}));
+        self.event("VOICE_STATE_UPDATE", json!({"guild_id": guild, "channel_id": room, "user_id": "200", "session_id": "made-up-session", "self_mute": mute, "self_deaf": deaf, "self_stream": shares, "self_video": films, "mute": false, "deaf": false}));
     }
 
     /// Ana calls, or doesn't any longer: `t` is what Discord calls that.
@@ -562,8 +562,8 @@ fn calls(z: &mut Zeux, p: &mut Peer, peers: &Receiver<Peer>, seen: &Receiver<Ask
     assert_eq!([p.voice().0, p.voice().0], ["", DEN]);
     call(z, on);
     // somebody moves us back, and somebody puts us out
-    p.we_are(LOUNGE, false, false, false);
-    p.we_are("", false, false, false);
+    p.we_are(LOUNGE, false, false, false, false);
+    p.we_are("", false, false, false, false);
     call(z, |s| s.error.contains("Discord ended it"));
     assert_eq!(p.voice(), out);
     // out of the call the page can't have the microphone (nor could it before the first)
@@ -645,6 +645,7 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
     talks(z, &["203"], false);
     p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": null, "user_id": "203", "session_id": "theirs"}));
     shares(z, p, seen, account);
+    shown(z, p, seen, account);
     // from there to a voice channel
     send(z, AccountCommand::Join { channel: LOUNGE.into() });
     assert_eq!([p.voice().0, p.voice().0], ["", LOUNGE]);
@@ -759,6 +760,96 @@ fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     share(z, Some("window:1:0"));
     assert!(asked_like(seen, "GET /made-up/screen/").ends_with("Error"));
     z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("isn't shared")).then_some(()));
+}
+
+/// A JPEG's width and height, as its header has them.
+fn size_of(jpeg: &[u8]) -> (u16, u16) {
+    let mut i = 2;
+    while jpeg[i] == 0xff {
+        let at = |n: usize| u16::from_be_bytes([jpeg[i + n], jpeg[i + n + 1]]);
+        if (0xc0..=0xc2).contains(&jpeg[i + 1]) {
+            return (at(7), at(5));
+        }
+        i += 2 + usize::from(at(2));
+    }
+    panic!("not a JPEG")
+}
+
+/// What Ana shows in the call, and our own camera: in Zeux, whichever chat the page is at.
+fn shown(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
+    let send = |z: &Zeux, cmd| z.0.send(Command::Account { account: account.into(), cmd });
+    let watch = |z: &Zeux, camera, on| send(z, AccountCommand::See { user: ANA.into(), camera, on });
+    let she = |p: &mut Peer, screen: bool, camera: bool| {
+        p.ws.send(Frame::text(json!({"shows": {"screen": screen, "camera": camera}, "others": screen}).to_string())).unwrap();
+        p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": DM, "user_id": ANA, "session_id": "hers", "self_stream": screen, "self_video": camera}));
+    };
+    // so many pictures of it, one after the other, of this size
+    let come = |z: &mut Zeux, who: &str, cam: bool, size: (u16, u16), n: usize| {
+        let mut all: Vec<Vec<u8>> = vec![];
+        z.wait(|e| {
+            if let Event::Video { user, camera, picture, .. } = e
+                && user == who
+                && camera == cam
+            {
+                assert!(!picture.is_empty(), "it ended");
+                assert_eq!(size_of(&picture), size);
+                all.push(picture);
+            }
+            (all.len() == n).then_some(())
+        });
+        assert_ne!(all[0], all[n - 1], "nothing moves");
+    };
+    let over = |z: &mut Zeux, who: &str, cam: bool| z.wait(|e| matches!(e, Event::Video { user, camera, picture, .. } if user == who && camera == cam && picture.is_empty()).then_some(()));
+    let there = |z: &mut Zeux, screen: bool, cam: bool| z.wait(|e| matches!(e, Event::Servers { dms, .. } if dms.iter().any(|d| d.room == DM && d.call.iter().any(|u| u.id == ANA && u.live == screen && u.camera == cam))).then_some(()));
+    let filmed = |z: &mut Zeux, so: bool| call(z, |s| s.on && s.camera == so);
+
+    // nothing to see there
+    watch(z, false, true);
+    over(z, ANA, false);
+    she(p, true, true);
+    there(z, true, true);
+    // her screen; it goes on while the page is at another chat, and something is written there
+    watch(z, false, true);
+    asked(seen, "GET /made-up/watched");
+    let from = Instant::now();
+    come(z, ANA, false, (1280, 720), 20);
+    eprintln!("20 pictures of a screen in {:?}", from.elapsed());
+    send(z, AccountCommand::Send { room: GENERAL.into(), text: "I see it".into(), reply_to: None });
+    assert_eq!(wrote(seen, &format!("POST /api/v9/channels/{GENERAL}/messages"))["content"], "I see it");
+    come(z, ANA, false, (1280, 720), 20);
+    // her camera instead: the page doesn't watch the screen any longer
+    watch(z, true, true);
+    over(z, ANA, false);
+    asked(seen, "GET /made-up/unwatched");
+    come(z, ANA, true, (640, 360), 20);
+    watch(z, true, false);
+    over(z, ANA, true);
+    // the screen once more, until she ends it
+    watch(z, false, true);
+    asked(seen, "GET /made-up/watched");
+    come(z, ANA, false, (1280, 720), 5);
+    she(p, false, true);
+    over(z, ANA, false);
+    there(z, false, true);
+
+    // ours: the page asks first, and Zeux has a small picture of it
+    send(z, AccountCommand::Camera { on: true });
+    asked(seen, "GET /made-up/camera/on");
+    p.voice();
+    filmed(z, true);
+    come(z, "", true, (480, 270), 10);
+    // both
+    watch(z, true, true);
+    come(z, ANA, true, (640, 360), 10);
+    come(z, "", true, (480, 270), 10);
+    send(z, AccountCommand::Camera { on: false });
+    p.voice();
+    filmed(z, false);
+    over(z, "", true);
+    // she leaves the call
+    p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": null, "user_id": ANA, "session_id": "hers"}));
+    over(z, ANA, true);
+    p.ws.send(Frame::text(json!({"shows": {}, "others": false}).to_string())).unwrap();
 }
 
 /// Writing, all of it: done by the page itself, which is asked with keys, and shown as it goes.
@@ -1329,7 +1420,7 @@ fn to_look_at() {
                     Ok(Frame::Text(t)) if t.contains("\"op\":4,") => {
                         let v: Value = serde_json::from_str(&t).unwrap();
                         let room = v["d"]["channel_id"].as_str().unwrap_or("").to_string();
-                        p.we_are(&room, v["d"]["self_mute"] == true, v["d"]["self_deaf"] == true, v["d"]["self_stream"] == true);
+                        p.we_are(&room, v["d"]["self_mute"] == true, v["d"]["self_deaf"] == true, v["d"]["self_stream"] == true, v["d"]["self_video"] == true);
                         if room == DM {
                             p.ana_calls("CALL_CREATE", false);
                             p.ws.send(Frame::text(json!({"talking": [["201", true], ["200", true]]}).to_string())).unwrap();

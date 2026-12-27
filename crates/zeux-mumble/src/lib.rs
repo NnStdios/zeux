@@ -556,6 +556,7 @@ impl World {
                     muted: u.mute || u.self_mute || u.suppress,
                     deafened: u.deaf || u.self_deaf,
                     live: false,
+                    camera: false,
                     is_me: Some(*s) == self.me,
                 })
                 .collect();
@@ -2255,6 +2256,8 @@ async fn session(
                     | AccountCommand::OwnPage { .. }
                     | AccountCommand::Decline { .. }
                     | AccountCommand::Share { .. }
+                    | AccountCommand::Camera { .. }
+                    | AccountCommand::See { .. }
                     | AccountCommand::Logout
                     // (these stay in Zeux)
                     | AccountCommand::Ptt(_)

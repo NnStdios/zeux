@@ -83,6 +83,8 @@ pub enum Ask {
     /// The user picked something of their screen to share in the page's call: the page may begin to
     /// capture it once, now. Only the picture: its sound is asked for with [`Ask::Sound`].
     Share { page: u64 },
+    /// The user turned their camera on in the page's call, or off: only that long may it have it.
+    Camera { page: u64, on: bool },
     /// What the computer plays is to go along with it: a track of that sound is made in the page's
     /// call, for [`Ask::RunWithSound`], and lasts until the page stops it, the call ends, or this is
     /// asked again. (No page can ask for it itself: what a browser has is everything at once, with
@@ -103,6 +105,15 @@ pub enum Ask {
     /// Presses a key and lets go of it, by its name on the web, with what's held down before it:
     /// "Enter", "r", "Shift+Enter". A letter pressed is a shortcut: it isn't typed.
     Press { page: u64, ask: u64, keys: String },
+    /// Clicks there, in the page's own pixels from its corner.
+    Click { page: u64, ask: u64, x: f64, y: f64 },
+    /// A video in the page is looked at from now on, for [`Ask::Picture`], or no longer (`None`).
+    /// `which`: a function, which gives the `<video>`, or null while there is none; a new one
+    /// takes the place of the one before. `view`: a number of the asker's, for each looked at.
+    View { page: u64, ask: u64, view: u32, which: Option<String> },
+    /// The next picture of it, a JPEG no larger than `width`; empty: there's none just now. (They're
+    /// asked for one by one, so that no more come than can be shown.)
+    Picture { page: u64, ask: u64, view: u32, width: u32 },
     /// Puts files into the page's own field for them (`into`: which, as a CSS selector).
     Put { page: u64, ask: u64, into: String, files: Vec<String> },
     /// Gets a file as the page would, but without its cookies.
@@ -113,11 +124,12 @@ pub enum Ask {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Answer {
-    /// To [`Ask::Body`].
+    /// To [`Ask::Body`] and [`Ask::Picture`].
     Body(#[serde(with = "crate::wire::base64")] Vec<u8>),
     /// To [`Ask::Run`] and [`Ask::RunWithSound`]: what the script came to.
     Value(Value),
-    /// To [`Ask::Type`], [`Ask::Press`], [`Ask::Put`], [`Ask::Sound`], [`Ask::Silence`] and [`Ask::Forget`].
+    /// To [`Ask::Type`], [`Ask::Press`], [`Ask::Click`], [`Ask::View`], [`Ask::Put`], [`Ask::Sound`],
+    /// [`Ask::Silence`] and [`Ask::Forget`].
     Done,
     /// To [`Ask::Get`]. (Large ones: they go by file.)
     File(#[serde(with = "crate::wire::bytes")] Vec<u8>),

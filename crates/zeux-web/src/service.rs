@@ -100,6 +100,11 @@ async fn work(root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedReceiver<Ask>) {
                     p.share();
                 }
             }
+            Ask::Camera { page, on } => {
+                if let Some(p) = locked(&pages).get(&page) {
+                    p.camera(on);
+                }
+            }
             Ask::Body { page, ask, request } => {
                 let r = locked(&pages).get(&page).map(|p| p.reach().body(&request));
                 answer(&peer, ask, r, Answer::Body);
@@ -127,6 +132,18 @@ async fn work(root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedReceiver<Ask>) {
             Ask::Press { page, ask, keys } => {
                 let r = locked(&pages).get(&page).map(|p| p.reach().press(&keys));
                 answer(&peer, ask, r, |()| Answer::Done);
+            }
+            Ask::Click { page, ask, x, y } => {
+                let r = locked(&pages).get(&page).map(|p| p.reach().click(x, y));
+                answer(&peer, ask, r, |()| Answer::Done);
+            }
+            Ask::View { page, ask, view, which } => {
+                let r = locked(&pages).get(&page).map(|p| p.reach().view(view, which));
+                answer(&peer, ask, r, |()| Answer::Done);
+            }
+            Ask::Picture { page, ask, view, width } => {
+                let r = locked(&pages).get(&page).map(|p| p.reach().picture(view, width));
+                answer(&peer, ask, r, Answer::Body);
             }
             Ask::Put { page, ask, into, files } => {
                 let r = locked(&pages).get(&page).map(|p| p.reach().put(&into, files));

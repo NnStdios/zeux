@@ -10,6 +10,7 @@ mod caret;
 mod calls;
 mod back;
 mod commands;
+mod callview;
 mod compose;
 mod drafts;
 mod easing;
@@ -1354,6 +1355,7 @@ fn remove_me_from_voice(app: &mut App) {
 fn me_user(ui: &AppWindow) -> VoiceUser {
     let s = st(ui);
     VoiceUser {
+        id: Default::default(),
         name: s.get_me_name(),
         avatar: s.get_me_avatar(),
         initials: s.get_me_initials(),
@@ -1362,6 +1364,7 @@ fn me_user(ui: &AppWindow) -> VoiceUser {
         muted: s.get_mic_muted(),
         deafened: s.get_deafened(),
         streaming: s.get_streaming(),
+        camera: s.get_camera_on(),
         is_me: true,
     }
 }
@@ -1804,7 +1807,7 @@ pub fn run(launch: Launch) {
     stats_timer.start(TimerMode::Repeated, Duration::from_millis(700), || {
         with_app(|app, ui| {
             let s = st(ui);
-            if !s.get_viewing_stream() {
+            if !DEMO || !s.get_viewing_stream() {
                 return;
             }
             let target = [30, 60, 120, 144][s.get_stream_fps_choice().clamp(0, 3) as usize];
@@ -3296,8 +3299,9 @@ fn wire_callbacks(win: &AppWindow) {
             update_me_in_voice(app, ui);
         })
     });
-    s.on_watch_stream(|name| with_app(|app, ui| if backend::is_real(app) { backend::watch_there(app, ui, &name) } else { watch_stream(ui, &name) }));
-    s.on_close_stream(|| with_app(|_, ui| st(ui).set_viewing_stream(false)));
+    s.on_watch_stream(|user, camera| with_app(|app, ui| if DEMO { watch_stream(ui, &user) } else { callview::watch(app, ui, &user, camera) }));
+    s.on_stream_fullscreen(|on| with_app(|_, ui| callview::full(ui, on)));
+    s.on_close_stream(|| with_app(|_, ui| if DEMO { st(ui).set_viewing_stream(false) } else { callview::close(ui) }));
 
     s.on_switcher_query(|q| with_app(|app, ui| switcher_query(app, ui, &q)));
     s.on_switcher_pick(|i| {

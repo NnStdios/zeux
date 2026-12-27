@@ -54,6 +54,7 @@ function connect() {
     if ('numb' in m) numb = m.numb
     if (m.talking) talking(m.talking)
     if ('others' in m) others = m.others
+    if (m.shows) { shows = m.shows; tiles() }
     if ('h264' in m) h264 = m.h264
     if ('rings' in m) { rings = m.rings; ringing() }
     if (m.channel) news[m.channel] = m
@@ -137,6 +138,7 @@ document.addEventListener('visibilitychange', ack)
 function route() {
   const [, , , c, message] = location.pathname.split('/')
   ringing()
+  tiles()
   // (a call's channel is only looked at, until somebody goes in)
   if (!c || VOICE[c] || c === chat && !message && loaded) return
   chat = c; first = last = null; loaded = false
@@ -217,6 +219,8 @@ const VOICE = { 130: 'Lounge', 131: 'Den' }
 const channels = document.getElementById('channels'), rtc = document.getElementById('rtc'), switches = document.querySelectorAll('section [role=switch]')
 // (`numb`: 1, it doesn't take the shortcuts for the microphone and the sound; 2, nor their switches)
 let tell, stuck = false, numb = 0, rings = null, call = null, stream = null, mute = false, deaf = false, screen = null, others = false
+// (our camera, what Ana shows, and whose screen is watched, which may be the large one of the call's)
+let film = null, shows = {}, watched = null, large = false
 
 // (whether the browser makes H.264 it says itself, unless it's told not to)
 let h264 = true
@@ -240,7 +244,7 @@ function shown() {
   // (without one that's on, the microphone is always shown off)
   switches[0].ariaChecked = String(!stream || mute || deaf)
   switches[1].ariaChecked = String(deaf)
-  if (call) tell({ guild_id: VOICE[call] ? '100' : null, channel_id: call, self_mute: !stream || mute || deaf, self_deaf: deaf, self_stream: !!screen })
+  if (call) tell({ guild_id: VOICE[call] ? '100' : null, channel_id: call, self_mute: !stream || mute || deaf, self_deaf: deaf, self_stream: !!screen, self_video: !!film })
 }
 
 async function microphone(want) {
@@ -287,7 +291,8 @@ async function enter(id) {
   out.onclick = () => { if (!stuck) leave() }
   noise.ariaPressed = 'true'
   const camera = make('button', { type: 'button', 'aria-pressed': 'false' }, 'Camera'), share = make('button', { type: 'button', 'aria-pressed': 'false', id: 'share' }, 'Screen')
-  camera.onclick = () => fetch('/made-up/wrong-button')
+  camera.id = 'camera'
+  camera.onclick = e => { if (e.isTrusted) film ? noFilm() : preview() }
   share.onclick = e => { if (e.isTrusted) screen || others ? menu() : begin() }
   rtc.replaceChildren(make('div', {}, make('div', {}, make('div', {}, 'Voice connected'), link), make('div', {}, noise, out)), make('div', {}, make('div', {}, camera), make('div', {}, share), make('button', { type: 'button' }, 'Activities')))
   if (!stream) await turnOn()
@@ -360,7 +365,75 @@ function end() {
   shown()
 }
 
+// the camera: a dialog shows first how one looks
+async function preview() {
+  const s = await navigator.mediaDevices.getUserMedia({ video: true }).catch(e => fetch(`/made-up/camera/${e.name}`) && null)
+  if (!s) return
+  const button = (name, f) => { const b = make('button', { type: 'button' }, name); b.onclick = f; return b }
+  const close = () => { front.replaceChildren(); s.getTracks().forEach(t => t.stop()) }
+  const yes = async () => {
+    close()
+    film = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
+    document.getElementById('camera').ariaPressed = 'true'
+    fetch('/made-up/camera/on')
+    shown()
+    tiles()
+  }
+  const last = make('div', {}, button('Cancel', () => { fetch('/made-up/wrong-button'); close() }), button('Turn on', yes))
+  front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, button('x', close), make('video', {}), last))
+}
+
+function noFilm() {
+  film?.getTracks().forEach(t => t.stop())
+  film = null
+  const b = document.getElementById('camera')
+  if (b) b.ariaPressed = 'false'
+  shown()
+  tiles()
+}
+
+// something that moves
+function moves(width, height) {
+  const c = make('canvas', { width, height }), x = c.getContext('2d')
+  let n = 0
+  setInterval(() => { x.fillStyle = `rgb(${n++ % 256} 90 ${width % 256})`; x.fillRect(0, 0, width, height) }, 40)
+  return c.captureStream(25)
+}
+const hers = {}
+
+// the call's own view: a place for everybody in it, and one for each screen. A screen is watched once
+// it's clicked, and then the large one; with another click it's one among the others
+function tiles() {
+  document.getElementById('tiles')?.remove()
+  if (!shows.screen) watched = null
+  if (!call || location.pathname.split('/')[3] !== call) return
+  const tile = (who, s) => {
+    const e = make('div', { 'data-call-tile': '', 'data-selenium-video-tile': who }), v = make('video', {})
+    e.style.cssText = 'width: 300px; height: 170px; display: inline-block'
+    if (s) { v.srcObject = s; v.muted = true; v.width = 300; v.play().catch(() => {}); e.append(v) }
+    return e
+  }
+  const all = make('div', { id: 'tiles' })
+  if (shows.screen) {
+    const e = tile('201', watched && (hers.screen ??= moves(1280, 720)))
+    e.onclick = e => {
+      if (!e.isTrusted) return
+      if (watched) large = !large
+      else { fetch('/made-up/watched'); watched = '201'; large = true; setTimeout(tiles, 300) }
+    }
+    all.append(e)
+  }
+  all.append(tile('201', shows.camera && (hers.camera ??= moves(640, 360))), tile('200', film))
+  document.body.prepend(all)
+}
+
 function menu() {
+  // (not the one that's large)
+  if (watched && !large) {
+    const item = make('div', { role: 'menuitem', id: `manage-streams-${watched}`, tabindex: -1 }, 'Stop watching')
+    item.onkeydown = e => { if (e.isTrusted && e.key === 'Enter') { e.stopPropagation(); front.replaceChildren(); watched = null; fetch('/made-up/unwatched'); tiles() } }
+    return front.replaceChildren(make('div', { role: 'menu', id: 'manage-streams' }, item))
+  }
   const [id, act] = screen ? ['stop-streaming', end] : ['share-your-screen', begin]
   const item = make('div', { role: 'menuitem', id: `manage-streams-${id}`, tabindex: -1 }, id)
   item.onkeydown = e => { if (e.isTrusted && e.key === 'Enter') { e.stopPropagation(); front.replaceChildren(); act() } }
@@ -370,14 +443,17 @@ function menu() {
 async function leave() {
   stream?.getTracks().forEach(t => t.stop())
   screen?.getTracks().forEach(t => t.stop())
-  screen = null
+  film?.getTracks().forEach(t => t.stop())
+  screen = film = watched = null
   call = stream = null
   rtc.replaceChildren()
+  tiles()
   talking([])
   shown()
   tell({ guild_id: null, channel_id: null, self_mute: true, self_deaf: deaf })
-  // out of a call it can't have it, nor the camera ever
+  // out of a call it can't have it, nor the camera
   setTimeout(() => microphone({ audio: true }), 1000)
+  setTimeout(() => microphone({ video: true }), 1000)
   // (nor the screen; without a click it isn't even asked for)
 }
 

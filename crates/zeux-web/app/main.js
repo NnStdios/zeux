@@ -97,7 +97,7 @@ const does = {
   /// The user is in a call in this page, or left it.
   call({ on }, p) {
     if (!p) return
-    Object.assign(p, { call: on, calls: p.calls + 1, share: 0, granted: null })
+    Object.assign(p, { call: on, calls: p.calls + 1, share: 0, granted: null, camera: p.own && p.camera })
     p.deaf = false
     p.wc.setAudioMuted(!on)
     if (!on) letsGo(p)
@@ -112,6 +112,11 @@ const does = {
   /// The user picked something of their screen: the page may begin to capture that once, now.
   share(_, p) {
     if (p?.call) p.share = Date.now() + SHARES
+  },
+
+  /// The user turned their camera on in the page's call, or off.
+  camera({ on }, p) {
+    if (p?.call) p.camera = on
   },
 
   /// What Zeux saw when it looked whether the microphone is on.
@@ -237,8 +242,9 @@ function byHand({ win, wc }) {
 const guarded = new WeakSet()
 const of = wc => wc && [...pages.values()].find(p => p.wc === wc)
 
-/// Nothing a page may ask for but the microphone, in a call, and there once the screen, each time the
-/// user picked what to share; in the user's own window, the camera and the screen if they say so.
+/// Nothing a page may ask for but the microphone, in a call, and there the camera while the user has
+/// it on, and once the screen, each time they picked what to share; in the user's own window, the
+/// camera and the screen if they say so.
 function guard(ses) {
   if (guarded.has(ses)) return
   guarded.add(ses)
@@ -270,7 +276,7 @@ async function may(p, kind, what) {
     for (const ms of [500, 2500, 6000]) setTimeout(tells, ms, p)
     return true
   }
-  if (kind === 'media' && p.own) return p.camera ||= await agrees(p)
+  if (kind === 'media') return p.camera ||= p.own && await agrees(p)
   if (kind !== 'display-capture') return false
   if (p.own) return !!(p.granted = await picks(p))
   if (p.share < Date.now()) return false

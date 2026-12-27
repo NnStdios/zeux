@@ -234,8 +234,9 @@ pub struct Voice {
     pub channel: String,
     pub muted: bool,
     pub deafened: bool,
-    /// Their screen or their camera can be watched.
+    /// They share their screen; their camera is on.
     pub live: bool,
+    pub camera: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -423,7 +424,8 @@ fn voice_of(v: &Value) -> Option<Voice> {
         channel,
         muted: v.get("self_mute").and_then(Value::as_bool).unwrap_or(false) || v.get("mute").and_then(Value::as_bool).unwrap_or(false),
         deafened: v.get("self_deaf").and_then(Value::as_bool).unwrap_or(false) || v.get("deaf").and_then(Value::as_bool).unwrap_or(false),
-        live: ["self_stream", "self_video"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)),
+        live: v.get("self_stream").and_then(Value::as_bool).unwrap_or(false),
+        camera: v.get("self_video").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -697,6 +699,11 @@ impl State {
             return self.me.name();
         }
         self.users.get(id).map(User::name).unwrap_or_else(|| "Unknown user".into())
+    }
+
+    /// Somebody in the call of a channel, as they are there.
+    pub fn voice_in(&self, channel: &str, user: &str) -> Option<&Voice> {
+        self.guilds.iter().flat_map(|g| &g.voice).chain(&self.dm_voice).find(|v| v.channel == channel && v.user == user)
     }
 
     /// The others in a call who have no picture of their own.
@@ -1005,7 +1012,7 @@ impl State {
                 .voice
                 .iter()
                 .filter(|v| v.channel == c.id)
-                .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), avatar: String::new(), muted: v.muted, deafened: v.deafened, live: v.live, is_me: v.user == self.me.id })
+                .map(|v| VoiceUserInfo { id: v.user.clone(), name: g.nicks.get(&v.user).cloned().unwrap_or_else(|| self.user_name(&v.user)), avatar: String::new(), muted: v.muted, deafened: v.deafened, live: v.live, camera: v.camera, is_me: v.user == self.me.id })
                 .collect(),
         }
     }
@@ -1076,7 +1083,7 @@ impl State {
                         presence,
                         status,
                         pending: false,
-                        call: self.dm_voice.iter().filter(|v| v.channel == d.id && v.user != self.me.id).map(|v| VoiceUserInfo { muted: v.muted, deafened: v.deafened, live: v.live, ..self.caller(&v.user) }).collect(),
+                        call: self.dm_voice.iter().filter(|v| v.channel == d.id && v.user != self.me.id).map(|v| VoiceUserInfo { muted: v.muted, deafened: v.deafened, live: v.live, camera: v.camera, ..self.caller(&v.user) }).collect(),
                         calls: self
                             .dm_rings
                             .get(&d.id)
