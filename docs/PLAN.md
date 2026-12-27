@@ -316,7 +316,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   as the Electron project gives it out and checked against its hash (`scripts/electron.py`), without
   what a page that's never looked at doesn't need (3D, languages, Node's switches). Measured on
   Discord's own sign-in page: 384 MB of memory where CEF took 509, since it draws without the
-  graphics card. Not WebKitGTK (no WebRTC, WhatsApp turns it away), not Qt WebEngine (an older
+  graphics card. Its name for sites is Chromium's own, `Chrome/156…`, without "zeux" and "Electron"
+  after it (nn's choice, Dec 27; CEF's said the same); nothing else about it is changed, and if a site
+  doesn't want it, that's that. Not WebKitGTK (no WebRTC, WhatsApp turns it away), not Qt WebEngine (an older
   Chromium with Qt on top), not a Chromium of our own (100 GB to build, a security release every
   two weeks). Electron's come as often: `VERSION` in that script is to be raised with them.
 - **It's a program of its own** (`browser/zeux-browser`), which `zeux_web` starts with the first page

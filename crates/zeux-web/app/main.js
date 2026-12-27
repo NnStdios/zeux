@@ -33,6 +33,9 @@ const pages = new Map()
 app.setPath('userData', path.join(root, 'browser'))
 // (nothing to draw that needs it, and it takes 100 MB)
 app.disableHardwareAcceleration()
+// (what it says it is: the Chromium it is, without the names of Zeux and Electron after it, as nn
+// chose on Dec 27. Nothing else about it is changed)
+app.userAgentFallback = app.userAgentFallback.replace(/ (?:zeux|Electron)\/\S+/g, '')
 Menu.setApplicationMenu(null)
 app.on('window-all-closed', () => {})
 
