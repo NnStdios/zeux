@@ -8854,9 +8854,13 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
         "fake-sharing" => {
             s.set_in_voice(true);
             s.set_streaming(true);
-            // (`dm`: over the open DM's messages)
-            if v == "dm" {
-                s.set_chat_call("in".into());
+            // (`dm`: in the call of the open DM, over its messages)
+            if let Some((account, room)) = room_key(app).filter(|_| v == "dm") {
+                with_net(|n| (n.voice, n.voice_server, n.voice_room) = (Some(account), None, Some(room)));
+                let mut c = s.get_server_caps();
+                c.calls = true;
+                s.set_server_caps(c);
+                crate::calls::show(app, ui);
             }
             s.set_share_picture(to_image(&core::media::Picture { width: 320, height: 180, rgba: (0..320 * 180).flat_map(|n| [60, (n % 320 / 2) as u8, (n / 320) as u8, 255]).collect::<Vec<u8>>().into() }));
         }
