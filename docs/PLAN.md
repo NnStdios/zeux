@@ -333,7 +333,9 @@ it doesn't look like a browser; notifications always come; Linux too.
   by its name, unread: the token is in there. The sign-in stays in the browser's own profile,
   `parts/web/<protocol>-<account>/` in Zeux's data folder, deleted with the account.
 - **Zeux asks the site for nothing by itself.** A chat opened in Zeux is opened in the page, which
-  loads it as it would for a click; scrolling up in Zeux scrolls the page. A chat in front of you
+  loads it as it would for a click; scrolling up in Zeux scrolls the page, and so does the member
+  list. Where the page has no chat to scroll, or doesn't mind that it's scrolled, it's taken to the
+  oldest message Zeux has, as with a link to it, and gives those around it (`older.rs`). A chat in front of you
   is in front of you for the page too, so the site's client marks it read, as it does.
 - **Pictures** come through the browser too, without the page's cookies and only from the site's own
   picture hosts, so the site has one program to deal with, a browser, and none of Zeux's own.
@@ -370,8 +372,10 @@ it doesn't look like a browser; notifications always come; Linux too.
   system gives the browser silence (`sound::silence`) and Zeux says so. Only when nothing of it works
   does Zeux leave the call. Zeux never joins
   by itself, nor again after a page that closed. What Zeux does to sound elsewhere doesn't apply
-  there: which device (the system's default one), noise suppression, push-to-talk, each person's
-  volume, the ring around who talks. Discord's own sounds for messages may be heard during a call.
+  there: which device (the system's default one), noise suppression, push-to-talk.
+  How loud somebody is, and that you don't hear them, is set in the page's own menu of theirs, while
+  you're in a call with them (`Desk::loud`); Discord keeps it for your account, so it's the same on
+  your other devices. Discord's own sounds for messages may be heard during a call.
   Not yet tried on Discord itself.
 - **Calls in direct messages too**: the phone in the chat's header calls, or joins the call that's
   on (the client's own Ctrl+'). Somebody who calls you rings in Zeux: a card with Answer and
@@ -502,9 +506,12 @@ it doesn't look like a browser; notifications always come; Linux too.
   Discord only reads until Write to Discord is on (`reads_first`), and the box says that; joining a
   call there says it too.
 - **How a chat notifies is set in Zeux only** (`zeux_discord::notify`): muted,
-  only mentions, or everything again although it's muted on Discord. It's kept in the account's
+  only mentions, or everything again although it's muted on Discord; a whole server muted or not, too. It's kept in the account's
   folder (`notify.json`); the user's settings on Discord aren't changed, and where nothing is set in
   Zeux it goes by them.
+- **Member lists** (`zeux_discord::people`): the page is told about the lists it shows, by server and by
+  the list's own number, piece by piece (100 lines each). Zeux keeps the last 40 of them as they come,
+  with the gaps they have, and shows the one beside the open channel, at most twice a second.
 - **To find a message, or for a search of the whole chat, Zeux loads four older pages at a time at
   most** (`few_pages`): nobody scrolls through sixty of them in a row.
 - **Memory** (Discord's sign-in page, hidden): 229 MB in 9 processes. Signed in: to be measured.
@@ -813,6 +820,16 @@ Seen in the running app with a made-up homeserver, not with real accounts.
 Seen in the running app with a made-up homeserver, not with real accounts.
 - ~~**PgUp / PgDn did nothing in insert mode**~~ (Vim keys on): done. The text field got them before the keymap. The walk that said it worked had Vim off (`view:vim` turns it on, not `vim:on`); tried now with real key presses.
 - ~~**A mention shows the person's picture**~~: done, in place of the `@`, in messages, the message box and the list after an `@`; their initials without one (`src/pfp.rs`, drawn by the vendored core's `textlayout/sharedparley/pictures.rs`). A name two people share shows none while it's typed bare: it doesn't say whom.
+
+### Round 34 (nn, Dec 29)
+Seen on a made-up Discord (the test runs on Linux now, see the last point) and in Zeux on a hidden screen; none of it on the real Discord, as no real account was at hand. The hidden browser changed too, so both plugins are to be built again (`scripts/build-web.ps1`).
+- ~~**No mute server option for Discord**~~: done. The menu only muted the channels a server had at that moment, one by one; now it's "Mute server", for the server and what's added to it later. Only in Zeux, as with chats. Unmuting the server also takes back the mutes its channels got in Zeux (for review: it could leave those).
+- **Can't load past yesterday on Discord**: done in code, the cause is a guess. Zeux scrolled the first thing around the messages that was taller than its window, which needn't be what Discord scrolls, took that for done, and had nothing else to try. Now it finds what scrolls by its style and looks whether older ones come; if not in 2.5 s, the page jumps to the oldest message Zeux has, and what's around it is put in. After three tries that bring nothing Zeux says so, and `plugin-discord-web.log` has why.
+- **Member list is not loading on a large Discord server**: done, one step is unsure. Zeux kept one list for the whole account: another server's update wiped the open one's, and each new piece of a long list cut off the rest. Now every list is kept by itself, and scrolling down in Zeux loads what's next. If the page shows no list at all (put away in its own window), Zeux presses its Ctrl+U once; whether the real page takes that isn't known.
+- ~~**Some platforms don't show up in pfp changing**~~: done. Matrix and Mumble were written into three places by name; now it goes by what a platform can do (Stoat and Fluxer show too). Discord's picture is changed on Discord's own page and IRC has none: Settings says so.
+- **Settings opened seconds late in a Discord server with voice on**: improved, to be seen on the PC. Not reproduced to that degree, so there may be more to it. Every small thing from Discord (a member's status, a message anywhere, somebody talking) made every server, channel, chat and inbox row anew, and a large server's member list came each time it changed. Now only rows that say something new are drawn again (`src/rows.rs`), nothing is sent or rebuilt when nothing changed, a member list comes twice a second at most, and the list of microphones is asked for beside the window instead of holding it. With a made-up account (60 servers of 80 channels, 4000 members, 8 people talking; no graphics card): Zeux's window thread at about 10 % of a core instead of 36 % with no chat open, 34 % instead of 43 % with one open, and it's held up for 50–60 ms at a time instead of 80–95. Opening Settings itself takes 0.1–0.2 s there, before and after. If it still hangs: does it with the call's pictures closed, and is it Zeux or the browser that's busy then (`top`)?
+- **Mute/unmute Discord users, change volume**: done while you're in a call with them, from their menu, as on Mumble (0 to 200 %). It uses the page's own slider and switch, found by their names in Discord's client, which may have changed: Zeux says so if they aren't there. Left: muting somebody for everybody (a moderator's), and setting it before you're in a call.
+- **Found on the way**: on Linux a sign-in in the first seconds after the window opens fails with "the browser couldn't save the sign-in" (`Profile::is_kept` looks for `Preferences` or `Network`, and Chromium writes neither there right away; `Cookies` or `Local Storage` would do). Not changed. With that, and with stand-ins for `pactl` and `parec`, `an_account_from_its_sign_in_to_its_end` runs on Linux as a user other than root, up to sharing a whole screen (it names it as Windows does) and its last look at what else the browser asked for: both fail there without these changes too.
 
 ### Next for the web agent (logic and tests; no running app needed)
 - ~~**Link previews from code and quotes**~~: done in round 11 (`preview_link` in `crates/zeux-core/src/lib.rs`, used by Matrix and Discord: no preview for a link inside a fenced block, also one left open, an inline code span or a `>` quote line; Copy link in the menu still takes the first link anywhere). Tests: `previews_skip_code_and_quotes`. It was: a URL inside a code block or inline code got a preview card under the message.
