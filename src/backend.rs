@@ -1903,7 +1903,7 @@ pub fn show_accounts(app: &App, ui: &AppWindow) {
 /// Home's block of the accounts that wait for a sign-in.
 fn show_signed_out(ui: &AppWindow) {
     let v = with_net(|n| accounts_here(n).into_iter().filter(|(_, a)| !a.off && signed_out(a)).map(|(i, a)| ui_account(i, a)).collect::<Vec<_>>());
-    st(ui).set_signed_out(ModelRc::new(VecModel::from(v.unwrap_or_default())));
+    st(ui).set_signed_out(crate::kept(st(ui).get_signed_out(), v.unwrap_or_default()));
 }
 
 /// The accounts the open profile shows, in its order, each with its place in `Net::accounts`.
@@ -2582,10 +2582,15 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                             d.mentions = 0;
                         }
                     }
+                    // (nothing new in them: an account says all of it for the least change, and
+                    // what changed may not be shown anywhere)
+                    if n.servers.get(&account) == Some(&servers) && n.dms.get(&account) == Some(&dms) {
+                        return;
+                    }
                     n.servers.insert(account.clone(), servers);
                     n.dms.insert(account, dms);
+                    rebuild_needed = true;
                 });
-                rebuild_needed = true;
             }
             Event::Friends { account, friends } => {
                 with_net(|n| n.friends.insert(account, friends));
@@ -3030,7 +3035,7 @@ pub fn show_joinable(app: &App, ui: &AppWindow) {
     let s = st(ui);
     let Some(key) = open_space(app) else {
         let demo = DEMO && !is_real(app) && s.get_server_protocol() == "matrix";
-        s.set_joinable(model(if demo { mock::joinable() } else { vec![] }));
+        s.set_joinable(crate::kept(s.get_joinable(), if demo { mock::joinable() } else { vec![] }));
         return;
     };
     let now = std::time::Instant::now();
@@ -3054,7 +3059,7 @@ pub fn show_joinable(app: &App, ui: &AppWindow) {
         let rooms = n.joinable.get(&key).map(|e| e.0.as_slice()).unwrap_or_default();
         rooms.iter().filter(|r| !mine.contains(r.id.as_str())).map(|r| join_row(&key.0, r, n.joining.contains(&(key.0.clone(), r.id.clone())))).collect::<Vec<_>>()
     });
-    s.set_joinable(model(rows.unwrap_or_default()));
+    s.set_joinable(crate::kept(s.get_joinable(), rows.unwrap_or_default()));
 }
 
 fn join_row(account: &str, r: &core::JoinableRoom, busy: bool) -> crate::JoinRoom {
@@ -6538,9 +6543,15 @@ fn members_in(app: &mut App, ui: &AppWindow, account: &str, room: &str, mut memb
             }
         })
         .collect();
-    with_net(|n| n.members.insert((account.to_string(), room.to_string()), v.clone()));
+    let was = with_net(|n| n.members.insert((account.to_string(), room.to_string()), v.clone())).flatten();
+    let here = room_key(app).is_some_and(|k| k.0 == account && k.1 == room);
+    // the same list again (a busy server says it often): what shows it is as it was
+    let shown = !here || app.ws == 0 || app.profiles[0].workspaces[app.ws].servers[app.server].members == v;
+    if shown && was.as_ref() == Some(&v) {
+        return;
+    }
     st(ui).set_members_rev(st(ui).get_members_rev() + 1);
-    if room_key(app).as_ref().map(|k| (k.0.as_str(), k.1.as_str())) != Some((account, room)) {
+    if !here {
         return;
     }
     if app.ws == 0 {
@@ -8002,11 +8013,18 @@ pub fn voice_settings_changed(app: &mut App, ui: &AppWindow) {
     crate::features::store_prefs(app, ui);
 }
 
+/// The microphones and speakers, for the settings: asked for beside the window, as the system can
+/// take its time to say (it's a program of its own on Linux). Those of last time show meanwhile.
 pub fn list_devices(ui: &AppWindow) {
-    let (ins, outs) = zeux_voice::device_names();
-    let s = st(ui);
-    s.set_input_devices(model(ins.into_iter().map(SharedString::from).collect()));
-    s.set_output_devices(model(outs.into_iter().map(SharedString::from).collect()));
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let (ins, outs) = zeux_voice::device_names();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let s = st(&ui);
+            s.set_input_devices(crate::kept(s.get_input_devices(), ins.into_iter().map(SharedString::from).collect()));
+            s.set_output_devices(crate::kept(s.get_output_devices(), outs.into_iter().map(SharedString::from).collect()));
+        });
+    });
 }
 
 fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
@@ -8035,29 +8053,43 @@ fn show_talking(ui: &AppWindow) {
 
 /// Who talks changed on an account: light up their rows without rebuilding everything.
 fn talking_in(app: &mut App, account: &str) {
-    let Some((t, servers)) = with_net(|n| (n.talking.get(account).cloned().unwrap_or_default(), n.servers.get(account).cloned().unwrap_or_default())) else { return };
-    let mut touched = false;
-    for ws in app.profiles[0].workspaces.iter_mut() {
-        for sd in ws.servers.iter_mut() {
-            let mut parts = sd.server.id.split(SEP);
-            if parts.next() != Some(account) {
-                continue;
-            }
-            let sid = parts.next().unwrap_or("").to_string();
-            let Some(si) = servers.iter().find(|s| s.id == sid) else { continue };
-            for (ch, cc) in sd.channels.iter_mut().zip(si.channels.iter()) {
-                for (u, cu) in ch.users.iter_mut().zip(cc.users.iter()) {
-                    let on = if cu.is_me { t.1 } else { t.0.contains(&cu.id) };
-                    if u.talking != on {
-                        u.talking = on;
-                        touched = true;
+    // the rooms where somebody's ring went on or off (workspace, server, room)
+    let mut touched: Vec<(usize, usize, usize)> = Vec::new();
+    with_net(|n| {
+        let none = Default::default();
+        let t = n.talking.get(account).unwrap_or(&none);
+        let Some(servers) = n.servers.get(account) else { return };
+        for (w, ws) in app.profiles[0].workspaces.iter_mut().enumerate() {
+            for (s, sd) in ws.servers.iter_mut().enumerate() {
+                let mut parts = sd.server.id.split(SEP);
+                if parts.next() != Some(account) {
+                    continue;
+                }
+                let sid = parts.next().unwrap_or("");
+                let Some(si) = servers.iter().find(|s| s.id == sid) else { continue };
+                for (c, (ch, cc)) in sd.channels.iter_mut().zip(si.channels.iter()).enumerate() {
+                    for (u, cu) in ch.users.iter_mut().zip(cc.users.iter()) {
+                        let on = if cu.is_me { t.1 } else { t.0.contains(&cu.id) };
+                        if u.talking != on {
+                            u.talking = on;
+                            touched.push((w, s, c));
+                        }
                     }
                 }
             }
         }
+    });
+    touched.dedup();
+    touched.retain(|t| (t.0, t.1) == (app.ws, app.server));
+    if touched.is_empty() || !is_real(app) {
+        return;
     }
-    if touched && is_real(app) {
-        refresh_channel_rows(app);
+    // (only those rows: the sidebar of a big server is long, and people talk all the time)
+    let sd = &app.profiles[0].workspaces[app.ws].servers[app.server];
+    for (_, _, c) in touched {
+        if let Some(row) = app.visible.iter().position(|&r| r == c) {
+            crate::rows::put_row(&app.channels, row, sd.channels[c].to_ui());
+        }
     }
 }
 

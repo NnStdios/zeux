@@ -337,13 +337,13 @@ pub fn refresh_rail(app: &mut App, ui: &AppWindow) {
     app.x.rail_rows = rows;
     app.x.rail_shown = listed;
     let p = &app.profiles[app.p];
-    app.servers.set_vec(v);
+    crate::rows::put(&app.servers, v);
     let s = st(ui);
     s.set_servers(ModelRc::from(app.servers.clone()));
     // Home, then the platforms you have an account on
     let ws: Vec<i32> = (0..p.workspaces.len()).filter(|&i| i == 0 || connected(app, p.workspaces[i].kind)).map(|i| i as i32).collect();
     s.set_filtering(app.x.filters.iter().any(|f| connected(app, f)));
-    s.set_rail_ws(model(ws));
+    s.set_rail_ws(crate::kept(s.get_rail_ws(), ws));
     let (picked, listed) = (picked_accounts(app).len(), listed_accounts(app).len());
     s.set_account_filter_label(if picked > 0 { format!("{picked} of {listed} accounts shown").into() } else { "".into() });
     set_active_rail(app, ui);
@@ -476,10 +476,10 @@ pub fn refresh_home(app: &mut App, ui: &AppWindow) {
             slot
         })
         .collect();
-    s.set_inbox_rows(model(slots));
-    s.set_inbox(model(inbox));
-    s.set_live(model(live));
-    s.set_favorites(model(p.favorites.iter().map(|(f, _)| f.clone()).collect()));
+    s.set_inbox_rows(crate::kept(s.get_inbox_rows(), slots));
+    s.set_inbox(crate::rows::onto(s.get_inbox(), inbox));
+    s.set_live(crate::rows::onto(s.get_live(), live));
+    s.set_favorites(crate::kept(s.get_favorites(), p.favorites.iter().map(|(f, _)| f.clone()).collect()));
 }
 
 /// A bridge's stand-in for someone on another network (mautrix and most bridges name them
@@ -619,7 +619,7 @@ pub fn refresh_friends(app: &App, ui: &AppWindow) {
         }
     }
     s.set_friends_pending(pending);
-    s.set_friends(model(v.into_iter().map(|x| x.3).collect()));
+    s.set_friends(crate::rows::onto(s.get_friends(), v.into_iter().map(|x| x.3).collect()));
 }
 
 fn open_friends(app: &mut App, ui: &AppWindow) {
@@ -1072,22 +1072,15 @@ pub fn refresh_dms(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     let dms = &app.profiles[app.p].dms;
     let rows: Vec<usize> = (0..dms.len()).filter(|&i| shown(app, &dms[i].item.protocol, &dms[i].account)).collect();
-    s.set_dms(model(rows.iter().map(|&i| dms[i].item.clone()).collect()));
+    s.set_dms(crate::rows::onto(s.get_dms(), rows.iter().map(|&i| dms[i].item.clone()).collect()));
     s.set_active_dm(app.dm.and_then(|d| rows.iter().position(|&r| r == d)).map_or(-1, |p| p as i32));
     app.x.dm_rows = rows;
     // under Home in the rail: the DMs with something unread (not muted, nor the open one), in
     // the list's order (the latest first), whatever the filters show
     let dms = &app.profiles[app.p].dms;
     let rail: Vec<usize> = (0..dms.len()).filter(|&i| (dms[i].item.unread > 0 || dms[i].mentions > 0) && !dms[i].item.muted && app.dm != Some(i)).take(5).collect();
-    s.set_rail_dms(model(
-        rail.iter()
-            .map(|&i| {
-                let mut d = dms[i].item.clone();
-                d.unread = d.unread.max(dms[i].mentions);
-                d
-            })
-            .collect(),
-    ));
+    let unread = |&i: &usize| crate::DmItem { unread: dms[i].item.unread.max(dms[i].mentions), ..dms[i].item.clone() };
+    s.set_rail_dms(crate::rows::onto(s.get_rail_dms(), rail.iter().map(unread).collect()));
     app.x.rail_dms = rail;
     refresh_friends(app, ui);
 }
@@ -1106,7 +1099,11 @@ pub fn refresh_members(app: &App, ui: &AppWindow) {
     };
     let q = s.get_member_filter().to_lowercase();
     if q.is_empty() {
-        s.set_members(model(all.clone()));
+        // (the same people in the same order: only the rows that say something new are drawn
+        // again. Any other list is a new one: what names somebody follows it, `pfp`)
+        let was = s.get_members();
+        let same = was.row_count() == all.len() && was.iter().zip(all).all(|(a, b)| a.id == b.id && a.name == b.name && a.avatar == b.avatar);
+        s.set_members(if same { crate::kept(was, all.clone()) } else { model(all.clone()) });
         return;
     }
     // the names as typed first, then those in another alphabet (or without accents)

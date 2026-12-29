@@ -47,6 +47,7 @@ mod ptt;
 mod rail;
 mod recent;
 mod rich;
+mod rows;
 mod saved;
 mod screens;
 mod setfind;
@@ -507,7 +508,7 @@ fn server_ui(sd: &mock::ServerData) -> Server {
 const RAIL_VOICE: usize = 8;
 
 fn refresh_workspaces(app: &App, ui: &AppWindow) {
-    st(ui).set_workspaces(model(workspaces_ui(app)));
+    st(ui).set_workspaces(kept(st(ui).get_workspaces(), workspaces_ui(app)));
 }
 
 /// The rail (see features::refresh_rail): it doesn't depend on where you are.
@@ -559,10 +560,10 @@ fn refresh_channels(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     let home = s.get_server_home();
     if home {
-        s.set_server_rooms(model(server_rooms(sd)));
+        s.set_server_rooms(kept(s.get_server_rooms(), server_rooms(sd)));
     }
     app.visible = visible;
-    app.channels.set_vec(v);
+    rows::put(&app.channels, v);
     s.set_channels(ModelRc::from(app.channels.clone()));
     s.set_active_channel(if home { -1 } else { app.visible.iter().position(|&r| r == app.channel).map(|x| x as i32).unwrap_or(-1) });
     s.set_server_offline(sd.offline.clone().into());
@@ -578,7 +579,7 @@ fn refresh_channel_rows(app: &App) {
     let Some(sd) = app.profiles.get(app.p).and_then(|p| p.workspaces.get(app.ws)).and_then(|w| w.servers.get(app.server)) else { return };
     for (vi, &ri) in app.visible.iter().enumerate() {
         if let Some(ch) = sd.channels.get(ri) {
-            app.channels.set_row_data(vi, ch.to_ui());
+            rows::put_row(&app.channels, vi, ch.to_ui());
         }
     }
 }

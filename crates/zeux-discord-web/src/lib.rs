@@ -42,7 +42,7 @@ use zeux_discord::model::{self, State};
 use zeux_discord::store::{self, SavedUser};
 use zeux_discord::write as may;
 use zeux_plugin::web::{Files, Open, Page, Profile, Seen, host_of};
-use zeux_plugin::{AccountCommand, AccountInfo, AfterSave, BoxFuture, Capabilities, Commands, Connector, Ctx, Event, LoginStep, Start, Status, Uploads, VoiceStatus};
+use zeux_plugin::{AccountCommand, AccountInfo, AfterSave, BoxFuture, Capabilities, Commands, Connector, Ctx, DmInfo, Event, LoginStep, ServerInfo, Start, Status, Uploads, VoiceStatus};
 
 use call::Call;
 use write::{Answered, Failed, Job, Way, What};
@@ -472,6 +472,8 @@ struct Account {
     /// The chat is in front of the user.
     front: bool,
     flush_at: Option<Instant>,
+    /// The servers and direct chats as Zeux was told them last.
+    told: Option<(Vec<ServerInfo>, Vec<DmInfo>)>,
     /// Its member list changed; what Zeux has of it.
     members: members::Beside,
     typing: HashMap<String, Instant>,
@@ -595,6 +597,7 @@ impl Account {
             thread_key: None,
             front: false,
             flush_at: None,
+            told: None,
             members: Default::default(),
             typing: HashMap::new(),
             asked: HashSet::new(),
@@ -1178,7 +1181,12 @@ impl Account {
     fn flush(&mut self) {
         self.flush_at = None;
         if let Some(st) = &self.st {
-            self.ctx.send(Event::Servers { account: self.ctx.id.clone(), servers: st.servers(), dms: st.dm_list() });
+            // (not the same again: every server's rooms are in it, and Zeux shows all of it anew)
+            let now = (st.servers(), st.dm_list());
+            if self.told.as_ref() != Some(&now) {
+                self.ctx.send(Event::Servers { account: self.ctx.id.clone(), servers: now.0.clone(), dms: now.1.clone() });
+                self.told = Some(now);
+            }
         }
     }
 
