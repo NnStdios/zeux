@@ -855,7 +855,7 @@ impl State {
     /// isn't kept: it follows what they change there. (In a DM every message is a mention.)
     pub fn set_notify(&mut self, channel: &str, muted: bool, mentions_only: Option<bool>) {
         let there = match (self.chan(channel), self.dm(channel)) {
-            (Some((g, c)), _) => self.notify_there(g, c),
+            (Some((g, c)), _) => self.notify_but_for(g, c),
             (None, Some(_)) => (self.dm_muted_there(channel), false),
             _ => return,
         };
@@ -870,17 +870,52 @@ impl State {
         }
     }
 
+    /// The user mutes a whole server in Zeux, or hears of it again. A channel of it they hear of all
+    /// the same, or don't, can be set after that.
+    pub fn mute_server(&mut self, guild: &str, muted: bool) {
+        let Some(g) = self.guilds.iter().find(|g| g.id == guild) else { return };
+        let there = self.guild_notify.get(guild).is_some_and(|n| n.muted);
+        let channels: Vec<String> = g.channels.iter().map(|c| c.id.clone()).collect();
+        let key = crate::notify::server(guild);
+        self.own_notify.remove(&key);
+        if muted != there {
+            self.own_notify.insert(key, crate::notify::Own { muted: Some(muted), mentions_only: None });
+        }
+        // those that were set the other way go along
+        for c in channels {
+            if let Some(own) = self.own_notify.get_mut(&c).filter(|o| o.muted == Some(!muted)) {
+                own.muted = None;
+                if *own == Default::default() {
+                    self.own_notify.remove(&c);
+                }
+            }
+        }
+    }
+
     fn dm_muted_there(&self, dm: &str) -> bool {
         self.chan_notify.get(dm).is_some_and(|n| n.muted)
     }
 
     /// The channel's mute and "only mentions" on Discord, as the client works them out.
     fn notify_there(&self, g: &Guild, ch: &Chan) -> (bool, bool) {
+        self.notify_in(g, ch, self.guild_notify.get(&g.id).is_some_and(|n| n.muted))
+    }
+
+    /// The same in Zeux, before what's set for the channel itself: its server may be muted here, or
+    /// heard although it's muted there.
+    fn notify_but_for(&self, g: &Guild, ch: &Chan) -> (bool, bool) {
+        match self.own_notify.get(&crate::notify::server(&g.id)).and_then(|o| o.muted) {
+            Some(muted) => self.notify_in(g, ch, muted),
+            None => self.notify_there(g, ch),
+        }
+    }
+
+    fn notify_in(&self, g: &Guild, ch: &Chan, server_muted: bool) -> (bool, bool) {
         let gn = self.guild_notify.get(&g.id).copied().unwrap_or_default();
         let cn = self.chan_notify.get(&ch.id).copied().unwrap_or_default();
         let pn = ch.parent.as_ref().and_then(|p| self.chan_notify.get(p)).copied().unwrap_or_default();
         let level = [cn.level, pn.level, gn.level].into_iter().find(|l| *l != 3).unwrap_or(if g.default_mentions_only { 1 } else { 0 });
-        (gn.muted || cn.muted || pn.muted || level == 2, level == 1)
+        (server_muted || cn.muted || pn.muted || level == 2, level == 1)
     }
 
     fn unread(&self, ch: &Chan, joined_ms: u64) -> bool {
@@ -905,7 +940,7 @@ impl State {
     pub fn unread_of(&self, g: &Guild) -> Vec<String> {
         g.channels
             .iter()
-            .filter(|c| c.listed() && !c.is_voice() && g.can_view(&self.me.id, c) && !self.notify_there(g, c).0 && !self.notify(&c.id, (false, false)).0 && self.is_unread(&c.id))
+            .filter(|c| c.listed() && !c.is_voice() && g.can_view(&self.me.id, c) && !self.notify_there(g, c).0 && !self.notify(&c.id, self.notify_but_for(g, c)).0 && self.is_unread(&c.id))
             .map(|c| c.id.clone())
             .collect()
     }
@@ -990,7 +1025,7 @@ impl State {
 
     fn channel_info(&self, g: &Guild, c: &Chan) -> ChannelInfo {
         let (preview, last_event) = self.preview(&c.id, false);
-        let (muted, mentions_only) = self.notify(&c.id, self.notify_there(g, c));
+        let (muted, mentions_only) = self.notify(&c.id, self.notify_but_for(g, c));
         let voice = c.is_voice();
         ChannelInfo {
             id: c.id.clone(),
@@ -2424,6 +2459,39 @@ mod tests {
         // a chat that isn't there
         st.set_notify("999", true, None);
         assert_eq!(st.own_notify.len(), 0);
+    }
+
+    #[test]
+    fn a_whole_server_can_be_muted() {
+        let mut st = State::from_ready(&ready());
+        let muted = |st: &State| st.servers()[0].channels.iter().filter(|c| c.kind != ChannelKind::Category).map(|c| (c.id.clone(), c.muted)).collect::<HashMap<_, _>>();
+        let before = muted(&st);
+        assert!(!before["110"] && before["111"]);
+        st.mute_server("100", true);
+        assert!(muted(&st).values().all(|m| *m));
+        // one that comes later too
+        st.apply("CHANNEL_CREATE", &json!({"id": "119", "guild_id": "100", "type": 0, "name": "new"}));
+        assert!(muted(&st)["119"]);
+        // one of them is heard all the same, until the server is muted again
+        st.set_notify("110", false, None);
+        assert!(!muted(&st)["110"] && muted(&st)["119"]);
+        st.mute_server("100", true);
+        assert!(muted(&st)["110"]);
+        // heard again: also those that were muted one by one here, but not what Discord mutes
+        st.mute_server("100", false);
+        st.set_notify("119", true, None);
+        st.mute_server("100", false);
+        assert_eq!((muted(&st)["119"], muted(&st)["111"]), (false, true));
+        // muted on Discord, heard here: that is kept
+        st.apply("USER_GUILD_SETTINGS_UPDATE", &json!({"guild_id": "100", "muted": true, "message_notifications": 3, "channel_overrides": []}));
+        assert!(muted(&st)["110"]);
+        st.mute_server("100", false);
+        assert!(!muted(&st)["110"]);
+        assert_eq!(st.own_notify[&crate::notify::server("100")].muted, Some(false));
+        st.mute_server("100", true);
+        assert_eq!(st.own_notify, Default::default());
+        st.mute_server("999", true);
+        assert_eq!(st.own_notify, Default::default());
     }
 
     #[test]

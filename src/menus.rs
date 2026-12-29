@@ -772,7 +772,11 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
                 // muted is the chat's notifications (the person's voice: the volume line's button)
                 if what != "workspace" {
                     let muted = c.iter().all(|&c| is_muted(app, c));
+                    // (Discord mutes the server itself, so what is added to it later is quiet too)
+                    let whole = server_id(app, at).is_some_and(|id| backend::mutes_servers(&id));
                     let label = match (what, muted) {
+                        ("server" | "this-server", false) if whole => "Mute server",
+                        ("server" | "this-server", true) if whole => "Unmute server",
                         ("server" | "this-server", false) => "Mute every room",
                         ("server" | "this-server", true) => "Unmute every room",
                         (_, false) => "Mute chat",
@@ -1006,14 +1010,17 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         _ if id.starts_with("mute-for:") => {
-            set_muted(app, ui, &chats, true);
+            set_muted(app, ui, &chats, None, true);
             if let (Some((account, room)), Ok(hours)) = (backend::one_chat(&keys_of(app, &chats)), id[9..].parse()) {
                 crate::later::unmute_in(&account, &room, hours);
             }
         }
         "unread" => mark_unread(app, ui, &chats),
-        "mute" | "unmute" => set_muted(app, ui, &chats, id == "mute"),
-        "notify:mute" => set_muted(app, ui, &chats, true),
+        "mute" | "unmute" => {
+            let server = matches!(what.as_str(), "server" | "this-server").then(|| server_id(app, OPEN_SERVER.with(|o| o.get()))).flatten();
+            set_muted(app, ui, &chats, server.as_deref(), id == "mute");
+        }
+        "notify:mute" => set_muted(app, ui, &chats, None, true),
         "notify:all" | "notify:mentions" => set_notify(app, ui, &chats, id == "notify:mentions"),
         "profile" => {
             let (x, y) = (s.get_ctx_menu_x(), s.get_ctx_menu_y());
@@ -1288,7 +1295,14 @@ fn mark_read(app: &mut App, ui: &AppWindow, chats: &[Chat]) {
     refresh_after(app, ui);
 }
 
-fn set_muted(app: &mut App, ui: &AppWindow, chats: &[Chat], muted: bool) {
+/// A server's key in the app, on the real accounts.
+fn server_id(app: &App, at: Option<(usize, usize)>) -> Option<String> {
+    let (ws, sv) = at.filter(|_| backend::is_real(app))?;
+    Some(app.prof().workspaces.get(ws)?.servers.get(sv)?.server.id.to_string())
+}
+
+/// `server`: the chats are all of that one's.
+fn set_muted(app: &mut App, ui: &AppWindow, chats: &[Chat], server: Option<&str>, muted: bool) {
     let mut rooms = Vec::new();
     {
         let p = app.prof_mut();
@@ -1322,7 +1336,7 @@ fn set_muted(app: &mut App, ui: &AppWindow, chats: &[Chat], muted: bool) {
             }
         }
     }
-    backend::set_muted(app, &rooms, muted);
+    backend::set_muted(app, &rooms, server, muted);
     refresh_after(app, ui);
 }
 

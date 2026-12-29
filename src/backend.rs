@@ -7911,14 +7911,25 @@ pub fn set_notify(app: &App, rooms: &[(String, String, Option<usize>)], mentions
     }
 }
 
-pub fn set_muted(app: &App, rooms: &[(String, String, Option<usize>)], muted: bool) {
+/// `server`: these are all the rooms of that one (its key in the app).
+pub fn set_muted(app: &App, rooms: &[(String, String, Option<usize>)], server: Option<&str>, muted: bool) {
     if !is_real(app) {
         return;
     }
+    let whole = server.and_then(|s| s.split_once(SEP)).filter(|(acc, _)| mutes_servers(acc));
     for (acc, rooms) in rooms_by_account(rooms) {
         crate::later::forget_mutes(&acc, &rooms);
+        if let Some((_, server)) = whole.filter(|w| w.0 == acc) {
+            account_cmd(&acc, AccountCommand::MuteServer { server: server.into(), muted });
+            continue;
+        }
         account_cmd(&acc, AccountCommand::Mute { rooms, muted });
     }
+}
+
+/// The account can mute a server whole, not only the rooms it has now.
+pub fn mutes_servers(account: &str) -> bool {
+    account.split('/').next().is_some_and(|p| caps(p).server_mutes)
 }
 
 /// The account's calls have the microphone themselves, not Zeux ([`core::Capabilities::own_sound`]).

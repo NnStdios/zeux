@@ -86,6 +86,7 @@ impl Connector for DiscordWeb {
             markdown: true,
             spoilers: true,
             mentions_only: true,
+            server_mutes: true,
             voice: true,
             own_sound: true,
             dm_calls: true,
@@ -1357,6 +1358,13 @@ impl Account {
             AccountCommand::Typing { room, typing } => self.type_in(Self::channel_of(&room), typing),
             AccountCommand::MarkRead { rooms } => self.mark_read(rooms),
             AccountCommand::Mute { rooms, muted } => self.set_notify(&rooms, muted, None),
+            AccountCommand::MuteServer { server, muted } => {
+                match &mut self.st {
+                    Some(st) => zeux_discord::notify::set_server(&self.ctx, st, &server, muted, &mut self.told_mute),
+                    None => self.ctx.notice("Discord isn't connected yet: try that again in a moment."),
+                }
+                self.dirty();
+            }
             AccountCommand::Notify { rooms, mentions_only } => self.set_notify(&rooms, false, Some(mentions_only)),
             AccountCommand::Join { channel } => self.join(page, channel),
             AccountCommand::Voice { on } => self.call_on(page, on),

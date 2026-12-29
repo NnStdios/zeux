@@ -1290,6 +1290,9 @@ pub enum AccountCommand {
     MarkUnread { rooms: Vec<String> },
     /// Mute or unmute rooms (Matrix: a push rule, so every client sees it).
     Mute { rooms: Vec<String>, muted: bool },
+    /// Mute or unmute a server (`ServerInfo::id`) whole, with what is added to it later
+    /// (`Capabilities::server_mutes`; elsewhere each of its rooms is muted).
+    MuteServer { server: String, muted: bool },
     /// Notify for every message in these rooms, or only for mentions (Matrix: the room's push
     /// rule; either one replaces a mute).
     Notify { rooms: Vec<String>, mentions_only: bool },
@@ -1674,6 +1677,8 @@ pub struct Capabilities {
     pub moderation: bool,
     /// Notifications can be only for mentions (else all or nothing).
     pub mentions_only: bool,
+    /// A server can be muted whole (`MuteServer`), not only the rooms it has now.
+    pub server_mutes: bool,
     /// A chat with someone, or a room, can be started from its address (`StartChat`).
     pub start_chat: bool,
     /// Voice in Zeux's own calls (`AccountCommand::Voice`, `Ctx::call`).
