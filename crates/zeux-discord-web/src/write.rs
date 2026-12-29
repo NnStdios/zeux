@@ -76,6 +76,8 @@ pub enum What {
     Watch { user: String, camera: bool, view: u32 },
     /// Their screen isn't any longer.
     Unwatch { user: String },
+    /// Somebody in the page's call is so loud for the user, or isn't heard.
+    Loud { user: String, percent: u32, muted: bool },
     /// The call that rings isn't taken.
     Decline,
 }
@@ -112,12 +114,13 @@ impl What {
             What::Camera { .. } => "turning the camera on or off",
             What::Watch { .. } => "watching somebody",
             What::Unwatch { .. } => "no longer watching somebody",
+            What::Loud { .. } => "setting how loud somebody is",
             What::Decline => "declining a call",
         }
     }
 
     pub fn of_a_call(&self) -> bool {
-        matches!(self, What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. })
+        matches!(self, What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } | What::Loud { .. })
     }
 }
 
@@ -286,12 +289,16 @@ const [camera, picture] = (() => { const p = [...(call ? area.querySelectorAll('
   return [null, null] })()
 const streams = which => document.querySelector(`[role="menuitem"][id="manage-streams-${which}"]`)
 const tile = (who, cam) => [...document.querySelectorAll(`[data-call-tile][data-selenium-video-tile="${who}"]`)].at(cam ? -1 : 0) ?? null
+const theirs = [...document.querySelectorAll('[role="menu"]')].find(m => m.querySelector('[role="menuitemcheckbox"][id$="context-mute"]')) ?? null
+const quiet = theirs?.querySelector('[role="menuitemcheckbox"][id$="context-mute"]') ?? null
+const loudness = theirs?.querySelector('[id$="user-volume"] [role="slider"]') ?? (s => s?.length === 1 ? s[0] : null)(theirs?.querySelectorAll('[role="slider"]'))
 const plays = e => [...e?.querySelectorAll('video') ?? []].find(v => v.readyState >= 2 && v.srcObject?.getVideoTracks?.().some(t => t.readyState === 'live')) ?? null
 "#;
 // (`picture`: beside the call's name there's a row of buttons of its own, the camera's and then the
 // screen's, which show whether they're on; with something shared there already, by whomever, the
 // screen's opens a menu, `streams`. `tile`: somebody's place in the call's own view. One who shares
-// their screen has two there, the screen's and then their own, where their camera is)
+// their screen has two there, the screen's and then their own, where their camera is. `theirs`: the menu
+// of somebody in the call, with a switch that mutes them for the user and a slider for how loud they are)
 
 /// A function for [`Hand::view`]: the video in such a place, while the call's own view is what the page
 /// shows. (Elsewhere the page may show a small one, of whomever it likes.)
@@ -335,7 +342,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Leave => desk.leave(Duration::from_millis(800)).await,
         What::Share { source, sound } => desk.share(source, sound.clone()).await,
         What::Unshare => desk.unshare().await,
-        What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } => desk.video(&job.what).await,
+        What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } | What::Loud { .. } => desk.video(&job.what).await,
         What::Decline => desk.decline().await,
     };
     let r = match r {
@@ -1080,6 +1087,14 @@ impl Desk {
                 What::Camera { on, me, view } => self.camera(*on, me, *view).await,
                 What::Watch { user, camera, view } => self.watch(user, *camera, *view).await,
                 What::Unwatch { user } => self.unwatch(user).await,
+                What::Loud { user, percent, muted } => {
+                    let r = self.loud(user, *percent, *muted).await;
+                    // (its menu goes, however that went)
+                    if self.js("return !!theirs").await? == true {
+                        self.press("Escape").await?;
+                    }
+                    r
+                }
                 _ => Ok(Value::Null),
             }
         };
@@ -1168,6 +1183,71 @@ impl Desk {
         Ok(Value::Null)
     }
 
+    /// In the menu of their place in the call's own view, as the user would do it there. Discord keeps it,
+    /// for the account's other devices too.
+    async fn loud(&mut self, user: &str, percent: u32, muted: bool) -> Result<Value, Failed> {
+        self.hand.front(true);
+        self.clear().await?;
+        self.go(&self.path).await?;
+        let tile = format!("tile({}, true)", json!(user));
+        if self.until(SHARE, &format!("return !!{tile}")).await?.is_none() {
+            return Err("Discord's page doesn't show them in the call".into());
+        }
+        let (x, y) = self.middle_of(&tile).await?;
+        self.hand.click_menu(x, y).await.map_err(|e| Failed::No(format!("Discord's page didn't take a click ({e})")))?;
+        if self.until(Duration::from_secs(3), "return !!theirs").await?.is_none() {
+            return Err("Discord's page doesn't have that in their menu".into());
+        }
+        if !muted {
+            self.slide(percent).await?;
+        }
+        let is = format!("return !quiet ? 'gone' : quiet.ariaChecked === '{muted}' ? 'done' : null");
+        if self.js(&is).await?.is_null() {
+            self.click_on("quiet").await?;
+            // (a menu that closes with it has done it)
+            if self.until(Duration::from_secs(2), &is).await?.is_none() {
+                return Err("Discord's page didn't take it".into());
+            }
+        }
+        Ok(Value::Null)
+    }
+
+    /// The slider in that menu goes there, with the arrow keys: how far one of them takes it, it shows
+    /// itself. (It may end before 200 %.)
+    async fn slide(&self, percent: u32) -> Result<(), Failed> {
+        let at = || async {
+            let v = self.js("return loudness && [+loudness.ariaValueNow, +(loudness.ariaValueMax ?? 200)]").await?;
+            v.get(0).and_then(Value::as_f64).zip(v.get(1).and_then(Value::as_f64)).ok_or(Failed::from("Discord's page doesn't show how loud they are"))
+        };
+        let (mut now, most) = at().await?;
+        let to = f64::from(percent).min(if most > 0.0 { most } else { 200.0 });
+        if (now - to).abs() < 1.0 {
+            return Ok(());
+        }
+        if self.until(Duration::from_secs(1), "loudness?.focus(); return !!loudness && (document.activeElement === loudness || loudness.contains(document.activeElement))").await?.is_none() {
+            return Err("Discord's slider doesn't take the keyboard".into());
+        }
+        let mut step = 0.0;
+        for _ in 0..24 {
+            let left = to - now;
+            // (as near as it gets)
+            if left.abs() < 1.0 || step > 0.0 && left.abs() <= step / 2.0 {
+                return Ok(());
+            }
+            let times = if step > 0.0 { (left.abs() / step).round().clamp(1.0, 200.0) } else { 1.0 };
+            for _ in 0..times as u32 {
+                self.press(if left > 0.0 { "ArrowRight" } else { "ArrowLeft" }).await?;
+            }
+            sleep(Duration::from_millis(60)).await;
+            let then = at().await?.0;
+            if then == now {
+                break;
+            }
+            (step, now) = ((then - now).abs() / times, then);
+        }
+        Err("Discord's slider didn't go there".into())
+    }
+
     /// The menu of the screen's button has what's watched, but not the only one while it's what the call's
     /// view shows large: a click there makes it one among the others.
     async fn unwatch(&mut self, user: &str) -> Result<Value, Failed> {
@@ -1202,12 +1282,14 @@ impl Desk {
 
     /// A click in the middle of something of the page's (`which`, in a script), if nothing is over it.
     async fn click_on(&self, which: &str) -> Result<(), Failed> {
+        let (x, y) = self.middle_of(which).await?;
+        self.hand.click(x, y).await.map_err(|e| Failed::No(format!("Discord's page didn't take a click ({e})")))
+    }
+
+    async fn middle_of(&self, which: &str) -> Result<(f64, f64), Failed> {
         let at = format!("const e = {which}; if (!e) return null; e.scrollIntoView({{ block: 'nearest' }}); const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return e.contains(document.elementFromPoint(x, y)) ? [x, y] : null");
         let at = self.until(Duration::from_secs(2), &at).await?;
-        let Some((x, y)) = at.as_ref().and_then(|v| Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?))) else {
-            return Err("something is in front of it in Discord's page".into());
-        };
-        self.hand.click(x, y).await.map_err(|e| Failed::No(format!("Discord's page didn't take a click ({e})")))
+        at.as_ref().and_then(|v| Some((v.get(0)?.as_f64()?, v.get(1)?.as_f64()?))).ok_or_else(|| "something is in front of it in Discord's page".into())
     }
 
     /// Enter on something of the page's (`which`, in a script).

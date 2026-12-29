@@ -7576,6 +7576,31 @@ pub fn call_place() -> Option<(String, String)> {
     with_net(|n| n.voice.as_ref().and_then(|_| Some((n.voice_server.clone()?, n.voice_room.clone()?)))).flatten()
 }
 
+/// Who goes by that name in the call you're in, where the platform has its sound itself and can still
+/// make one of them louder or quieter: the account, and their id. (Of two with one name, neither.)
+pub fn in_call_with(name: &str) -> Option<(String, String)> {
+    with_net(|n| {
+        let (account, room) = (n.voice.as_ref()?, n.voice_room.as_ref()?);
+        let c = caps(account.split('/').next()?);
+        if !c.own_sound || !c.person_volumes {
+            return None;
+        }
+        let there = n.servers.get(account).into_iter().flatten().flat_map(|s| &s.channels).filter(|c| c.id == *room).flat_map(|c| &c.users);
+        let called = n.dms.get(account).into_iter().flatten().filter(|d| d.room == *room).flat_map(|d| &d.call);
+        let mut named = there.chain(called).filter(|u| !u.is_me && u.name == name);
+        let one = named.next().filter(|_| named.next().is_none())?;
+        Some((account.clone(), one.id.clone()))
+    })
+    .flatten()
+}
+
+/// How loud that person is for you was changed, or that they're muted.
+pub fn tell_volume(name: &str, volume: f32, muted: bool) {
+    if let Some((account, user)) = in_call_with(name) {
+        account_cmd(&account, AccountCommand::PersonVolume { user, volume, muted });
+    }
+}
+
 /// Back into the call you were in, if its channel is there; what's on screen stays. `true`: you
 /// are, or it's one Zeux doesn't join by itself (`own_sound`).
 pub fn rejoin(app: &mut App, ui: &AppWindow, (server, room): &(String, String)) -> bool {

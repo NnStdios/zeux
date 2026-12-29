@@ -136,7 +136,7 @@ impl Account {
     fn drop_call_jobs(&mut self) {
         self.jobs.retain(|j| !j.what.of_a_call());
         for (job, way) in self.doing.iter().map(|(j, _)| (j, &self.way)).chain(self.aside.iter().map(|(j, w)| (j, w))) {
-            if matches!(job.what, What::Join { .. } | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. }) {
+            if matches!(job.what, What::Join { .. } | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } | What::Loud { .. }) {
                 way.hurry.notify_one();
             }
         }
@@ -283,6 +283,19 @@ impl Account {
         self.first(Job::new("", String::new(), what.map_or(What::Unshare, |source| What::Share { source, sound })));
     }
 
+    /// The user makes somebody in the call louder or quieter for themself, or mutes them.
+    pub(super) fn loud(&mut self, user: String, volume: f32, muted: bool) {
+        let room = self.call.as_ref().filter(|c| c.there.is_some()).map(|c| c.room.clone());
+        let here = room.as_ref().is_some_and(|r| self.st.as_ref().is_some_and(|st| st.voice_in(r, &user).is_some()));
+        // (the id goes into a script)
+        if !here || user == self.me.id || !user.bytes().all(|b| b.is_ascii_digit()) {
+            return self.ctx.notice("How loud somebody is on Discord can be set while you're in a call with them.");
+        }
+        // (a slider that's still moving: only where it is now)
+        self.jobs.retain(|j| !matches!(&j.what, What::Loud { user: u, .. } if *u == user));
+        self.call_job(What::Loud { user, percent: (volume.clamp(0.0, 2.0) * 100.0).round() as u32, muted });
+    }
+
     /// The page's connection to Discord began anew: it goes back into the call by itself.
     pub(super) fn call_again(&mut self) {
         if let Some(call) = self.call.as_mut().filter(|c| c.there.is_some()) {
@@ -347,6 +360,10 @@ impl Account {
             }
             // (called off with the call)
             (What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. }, Some(why)) if why.is_empty() => {}
+            (What::Loud { user, .. }, Some(why)) if !why.is_empty() && self.call.is_some() => {
+                let name = self.st.as_ref().map(|st| st.user_name(&user)).unwrap_or_default();
+                self.ctx.notice(format!("How loud {name} is couldn't be changed: {why}."));
+            }
             (What::Watch { user, camera, .. }, why) => self.looked(page, user, camera, why.map_or(Ok(()), Err)),
             (What::Camera { on, .. }, why) if self.call.is_some() => self.turned(page, on, why.map_or(Ok(()), Err)),
             (What::Unwatch { user }, Some(_)) if self.call.is_some() => {

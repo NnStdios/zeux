@@ -27,6 +27,7 @@ server_mutes = true
 long_lists = true
 voice = true
 own_sound = true
+person_volumes = true
 dm_calls = true
 shares_screen = true
 picks_screen = true

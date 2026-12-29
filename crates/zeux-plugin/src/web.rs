@@ -314,7 +314,13 @@ impl Hand {
     /// Clicks there, in the page's own pixels from its corner. (The page has to be in front.)
     pub async fn click(self, x: f64, y: f64) -> Result<(), String> {
         let page = self.page;
-        done(ask(page, |ask| Ask::Click { page, ask, x, y }).await)
+        done(ask(page, |ask| Ask::Click { page, ask, x, y, menu: false }).await)
+    }
+
+    /// The same with the right button, for the menu of what's there.
+    pub async fn click_menu(self, x: f64, y: f64) -> Result<(), String> {
+        let page = self.page;
+        done(ask(page, |ask| Ask::Click { page, ask, x, y, menu: true }).await)
     }
 
     /// A video in the page is looked at from now on, or no longer (`None`): [`Ask::View`].

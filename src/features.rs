@@ -1193,7 +1193,8 @@ pub fn profile_for(app: &App, ui: &AppWindow, name: &str) -> UserProfile {
     };
     if crate::backend::is_real(app) && app.p == 0 {
         real_profile(app, ui, &mut u);
-        u.own_sound = crate::backend::caps(&u.protocol).own_sound;
+        // (one whose sound isn't Zeux's is set there, in a call with them)
+        u.own_sound = crate::backend::caps(&u.protocol).own_sound && crate::backend::in_call_with(name).is_none();
     }
     // removing them: only when the name is one person here (two may have the same)
     let all = if app.ws == 0 { crate::backend::open_members(app).unwrap_or_default() } else { app.prof().workspaces[app.ws].servers[app.server].members.clone() };
@@ -1481,6 +1482,7 @@ fn set_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)) -
 
 fn update_person(app: &mut App, ui: &AppWindow, f: impl FnOnce(&mut PersonPrefs)) {
     let pp = set_person(app, ui, f);
+    crate::backend::tell_volume(&app.x.user, pp.volume, pp.muted);
     let s = st(ui);
     let mut u = s.get_user();
     u.volume = pp.volume;

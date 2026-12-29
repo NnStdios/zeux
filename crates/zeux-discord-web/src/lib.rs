@@ -97,6 +97,7 @@ impl Connector for DiscordWeb {
             long_lists: true,
             voice: true,
             own_sound: true,
+            person_volumes: true,
             dm_calls: true,
             shares_screen: true,
             picks_screen: true,
@@ -1405,6 +1406,7 @@ impl Account {
             AccountCommand::Share { what, sound } => self.share(what, sound),
             AccountCommand::Camera { on } => self.camera(on),
             AccountCommand::See { user, camera, on } => self.watch(user, camera, on),
+            AccountCommand::PersonVolume { user, volume, muted } => self.loud(user, volume, muted),
             _ => {}
         }
     }
@@ -1731,7 +1733,7 @@ impl Account {
             }
             What::Read | What::ReadServer { .. } | What::Typing => return,
             // (what becomes of the call is said: `drop_call`)
-            What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } => return,
+            What::Join { .. } | What::Hush { .. } | What::Leave | What::Share { .. } | What::Unshare | What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } | What::Loud { .. } => return,
         };
         match what {
             Some(what) => self.ctx.notice(format!("Couldn't {what} on Discord: {why}.")),

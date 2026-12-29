@@ -1420,6 +1420,7 @@ impl Account {
             | AccountCommand::KeepChat { .. }
             | AccountCommand::MuteServer { .. }
             | AccountCommand::MoreMembers { .. }
+            | AccountCommand::PersonVolume { .. }
             | AccountCommand::OwnPage { .. }
             | AccountCommand::Profile(_)
             | AccountCommand::TellOrder { .. }

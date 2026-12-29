@@ -344,10 +344,11 @@ impl Reach {
         }
     }
 
-    /// Clicks there, as a mouse does.
-    pub fn click(self, x: f64, y: f64) -> impl Future<Output = Result<(), String>> + Send + 'static {
-        let event = |kind: &str, buttons: u8| json!({ "type": kind, "x": x, "y": y, "button": if buttons == 0 && kind == "mouseMoved" { "none" } else { "left" }, "buttons": buttons, "clickCount": u8::from(kind != "mouseMoved") });
-        let all = [event("mouseMoved", 0), event("mousePressed", 1), event("mouseReleased", 0)].map(|e| self.ask("Input.dispatchMouseEvent", e));
+    /// Clicks there, as a mouse does. `menu`: with the right button.
+    pub fn click(self, x: f64, y: f64, menu: bool) -> impl Future<Output = Result<(), String>> + Send + 'static {
+        let (name, held) = if menu { ("right", 2) } else { ("left", 1) };
+        let event = |kind: &str, buttons: u8| json!({ "type": kind, "x": x, "y": y, "button": if kind == "mouseMoved" { "none" } else { name }, "buttons": buttons, "clickCount": u8::from(kind != "mouseMoved") });
+        let all = [event("mouseMoved", 0), event("mousePressed", held), event("mouseReleased", 0)].map(|e| self.ask("Input.dispatchMouseEvent", e));
         async move {
             for one in all {
                 one.await?;
@@ -586,6 +587,8 @@ impl Key {
             ("Escape", _) => ("Escape".into(), 27, ""),
             ("Backspace", _) => ("Backspace".into(), 8, ""),
             ("Delete", _) => ("Delete".into(), 46, ""),
+            ("ArrowLeft", _) => ("ArrowLeft".into(), 37, ""),
+            ("ArrowRight", _) => ("ArrowRight".into(), 39, ""),
             ("+", _) => ("NumpadAdd".into(), 107, ""),
             ("'", _) => ("Quote".into(), 222, ""),
             (_, Some(c @ 'a'..='z')) => (format!("Key{}", c.to_ascii_uppercase()), u32::from(c.to_ascii_uppercase()), ""),

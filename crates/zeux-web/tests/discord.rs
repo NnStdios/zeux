@@ -644,6 +644,22 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
     speaks(p, json!([["201", false], [null, true]]));
     talks(z, &["203"], false);
     p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": null, "user_id": "203", "session_id": "theirs"}));
+    // how loud she is for the user, and that they don't hear her, in the page's own menu
+    let loud = |z: &Zeux, volume: f32, muted| send(z, AccountCommand::PersonVolume { user: ANA.into(), volume, muted });
+    loud(z, 0.5, false);
+    asked(seen, "GET /made-up/loud/50/false");
+    loud(z, 0.5, true);
+    asked(seen, "GET /made-up/loud/50/true");
+    // (more than once in a moment, as a slider does: only what it comes to counts)
+    (0..20).for_each(|i| loud(z, 1.0 + i as f32 / 20.0, false));
+    loud(z, 1.51, false);
+    let last = asked_like(seen, "GET /made-up/loud/");
+    if !last.starts_with("GET /made-up/loud/150/false") && !last.starts_with("GET /made-up/loud/152/false") {
+        asked(seen, "GET /made-up/loud/15");
+    }
+    // nobody who is there
+    send(z, AccountCommand::PersonVolume { user: "203".into(), volume: 1.0, muted: false });
+    z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("in a call with them")).then_some(()));
     shares(z, p, seen, account);
     shown(z, p, seen, account);
     // from there to a voice channel
@@ -1265,6 +1281,9 @@ fn an_account_from_its_sign_in_to_its_end() {
     z.wait(connected);
     send(&z, AccountCommand::Open { room: DM.into(), read: true });
     z.wait(|e| chat(e, DM).filter(|c| c.2 == "missed me?"));
+    // (what the next page isn't given, so it shows which of the two is on screen then)
+    p.message(GENERAL, &id(63), "since then");
+    z.wait(|e| matches!(e, Event::Servers { servers, .. } if servers[0].channels.iter().any(|c| c.id == GENERAL && c.unread)).then_some(()));
 
     // Zeux is closed and started again: still signed in
     drop(z);

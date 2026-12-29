@@ -2255,6 +2255,7 @@ async fn session(
                     | AccountCommand::StreamUrl { .. }
                     | AccountCommand::MuteServer { .. }
                     | AccountCommand::MoreMembers { .. }
+                    | AccountCommand::PersonVolume { .. }
                     | AccountCommand::OwnPage { .. }
                     | AccountCommand::Decline { .. }
                     | AccountCommand::Share { .. }

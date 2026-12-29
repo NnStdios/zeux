@@ -1283,6 +1283,10 @@ pub enum AccountCommand {
     /// Voice: what somebody in the call shows is on screen now, or no longer (`Event::Video`,
     /// `Capabilities::watches`). One at a time: another takes the place of the one before.
     See { user: String, camera: bool, on: bool },
+    /// Voice: how loud somebody in the call is for us (0 to 2, 1: as they are), or not heard at all, where
+    /// the platform's calls have the sound themselves (`Capabilities::person_volumes`). Elsewhere Zeux
+    /// does that ([`person_gain`]).
+    PersonVolume { user: String, volume: f32, muted: bool },
     /// Voice: the push-to-talk key went down or up. This and `VoiceConfig` stay in Zeux, which
     /// has the microphone (`voice`; but see `Capabilities::own_sound`): an account isn't sent them.
     Ptt(bool),
@@ -1692,6 +1696,8 @@ pub struct Capabilities {
     /// Zeux through `Ctx::call`: there is no push-to-talk in them, none of Zeux's voice settings
     /// apply, and one that ended by a crash isn't joined again by itself.
     pub own_sound: bool,
+    /// And somebody in such a call can be made louder or quieter for us, or muted (`PersonVolume`).
+    pub person_volumes: bool,
     /// A DM can be called (`AccountCommand::Join` with its room), and rings (`Event::Ring`).
     pub dm_calls: bool,
     /// A screen or a window can be shared in its calls (`AccountCommand::Share`).

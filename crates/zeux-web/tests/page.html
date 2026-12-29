@@ -84,7 +84,7 @@ function add(m, before) {
 }
 
 // a forum has no messages: its posts are asked for, then the first messages of those without one
-const FORUM = '140', THREADS = ['1240000000000000000', '1241000000000000000']
+const ANA = '201', FORUM = '140', THREADS = ['1240000000000000000', '1241000000000000000']
 async function posts() {
   await api(`/channels/${FORUM}/threads/search?archived=true&sort_by=last_message_time&sort_order=desc&limit=25&offset=0`)
   await api(`/channels/${FORUM}/post-data`, 'POST')
@@ -294,6 +294,7 @@ async function toggleMute() {
 async function enter(id) {
   if (call) return front.replaceChildren(make('div', { role: 'dialog', 'aria-modal': 'true' }, 'You are in another call'))
   call = id
+  tiles()
   const link = make('a', { href: `/channels/${VOICE[id] ? 100 : '@me'}/${id}` }, VOICE[id] ?? 'Ana'), noise = make('button', { type: 'button' }, 'Noise'), out = make('button', { type: 'button' }, 'Disconnect')
   noise.onclick = () => fetch('/made-up/wrong-button')
   out.onclick = () => { if (!stuck) leave() }
@@ -419,6 +420,7 @@ function tiles() {
     const e = make('div', { 'data-call-tile': '', 'data-selenium-video-tile': who }), v = make('video', {})
     e.style.cssText = 'width: 300px; height: 170px; display: inline-block'
     if (s) { v.srcObject = s; v.muted = true; v.width = 300; v.play().catch(() => {}); e.append(v) }
+    e.oncontextmenu = e => { if (e.isTrusted) { e.preventDefault(); about(who) } }
     return e
   }
   const all = make('div', { id: 'tiles' })
@@ -433,6 +435,22 @@ function tiles() {
   }
   all.append(tile('201', shows.camera && (hers.camera ??= moves(640, 360))), tile('200', film))
   document.body.prepend(all)
+}
+
+// somebody's menu: how loud they are for us, and whether they're heard
+const loud = {}, quiet = {}
+function about(who) {
+  const slider = make('div', { role: 'slider', tabindex: 0, 'aria-valuemin': 0, 'aria-valuemax': 200, 'aria-valuenow': loud[who] ?? 100 })
+  slider.onkeydown = e => {
+    const by = { ArrowLeft: -2, ArrowRight: 2 }[e.key]
+    if (!e.isTrusted || !by) return
+    slider.ariaValueNow = loud[who] = Math.max(0, Math.min(200, +slider.ariaValueNow + by))
+  }
+  const mute = make('div', { role: 'menuitemcheckbox', id: 'user-context-mute', 'aria-checked': String(!!quiet[who]), tabindex: -1 }, 'Mute')
+  mute.onclick = e => { if (e.isTrusted) mute.ariaChecked = String(quiet[who] = !quiet[who]) }
+  const wrong = make('div', { role: 'menuitemcheckbox', id: 'user-context-voice-mute', 'aria-checked': 'false' }, 'Server Mute')
+  wrong.onclick = () => fetch('/made-up/wrong-button')
+  front.replaceChildren(make('div', { role: 'menu', id: 'user-context' }, wrong, mute, make('div', { id: 'user-context-user-volume' }, slider)))
 }
 
 function menu() {
@@ -496,6 +514,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape') {
     if (field?.ariaExpanded === 'true') return field.ariaExpanded = 'false'
+    if (document.getElementById('user-context')) fetch(`/made-up/loud/${loud[ANA] ?? 100}/${!!quiet[ANA]}`)
     if (front.firstChild) return front.replaceChildren()
     if (field && field !== editor) return field.remove()
     if (replyTo) return drop()

@@ -105,8 +105,15 @@ pub enum Ask {
     /// Presses a key and lets go of it, by its name on the web, with what's held down before it:
     /// "Enter", "r", "Shift+Enter". A letter pressed is a shortcut: it isn't typed.
     Press { page: u64, ask: u64, keys: String },
-    /// Clicks there, in the page's own pixels from its corner.
-    Click { page: u64, ask: u64, x: f64, y: f64 },
+    /// Clicks there, in the page's own pixels from its corner. `menu`: with the right button.
+    Click {
+        page: u64,
+        ask: u64,
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        menu: bool,
+    },
     /// A video in the page is looked at from now on, for [`Ask::Picture`], or no longer (`None`).
     /// `which`: a function, which gives the `<video>`, or null while there is none; a new one
     /// takes the place of the one before. `view`: a number of the asker's, for each looked at.

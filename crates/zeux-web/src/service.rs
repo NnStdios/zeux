@@ -133,8 +133,8 @@ async fn work(root: PathBuf, peer: Peer, mut rx: mpsc::UnboundedReceiver<Ask>) {
                 let r = locked(&pages).get(&page).map(|p| p.reach().press(&keys));
                 answer(&peer, ask, r, |()| Answer::Done);
             }
-            Ask::Click { page, ask, x, y } => {
-                let r = locked(&pages).get(&page).map(|p| p.reach().click(x, y));
+            Ask::Click { page, ask, x, y, menu } => {
+                let r = locked(&pages).get(&page).map(|p| p.reach().click(x, y, menu));
                 answer(&peer, ask, r, |()| Answer::Done);
             }
             Ask::View { page, ask, view, which } => {
