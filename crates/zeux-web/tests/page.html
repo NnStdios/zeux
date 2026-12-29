@@ -27,7 +27,8 @@ const box = document.getElementById('chat'), list = box.firstChild
 // (the header says that the page asked, not something beside it)
 const api = (path, method = 'GET', body) => fetch('/api/v9' + path, { method, body: body && JSON.stringify(body), headers: { authorization: localStorage.token, 'x-page': '1' } })
 let ws, session = false, beats = []
-let chat = null, first = null, last = null, busy = false, loaded = false
+// (`lazy`: it doesn't mind that it's scrolled)
+let chat = null, first = null, last = null, busy = false, loaded = false, lazy = false
 const news = {}
 
 function signedOut() {
@@ -53,6 +54,7 @@ function connect() {
     const m = JSON.parse(e.data)
     session = true
     if (m.stuck) stuck = true
+    if ('lazy' in m) lazy = m.lazy
     if ('numb' in m) numb = m.numb
     if (m.talking) talking(m.talking)
     if ('others' in m) others = m.others
@@ -123,7 +125,7 @@ async function load(before, around) {
   if (!before) { last = got[0]?.id; box.scrollTop = box.scrollHeight; ack() }
   busy = false
 }
-box.onscroll = () => { if (box.scrollTop < 100 && first && !busy) load(first) }
+box.onscroll = () => { if (box.scrollTop < 100 && first && !busy && !lazy) load(first) }
 
 // who is in the channel: as far as it's scrolled
 const people = document.getElementById('list')

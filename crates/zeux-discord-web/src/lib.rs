@@ -20,6 +20,7 @@
 
 mod call;
 mod members;
+mod older;
 mod talk;
 mod watch;
 mod write;
@@ -408,8 +409,8 @@ struct Asked {
 #[derive(Debug, PartialEq)]
 enum Which {
     Latest,
-    /// Those before the ones that are there.
-    Older,
+    /// Those before this one.
+    Older(u64),
     /// The ones about a message: a thread opened for the first time is shown from its start, one with
     /// news from what was read last.
     Around(u64),
@@ -433,7 +434,7 @@ fn messages_of(url: &str) -> Option<Asked> {
     let limit = get("limit")?.parse().ok()?;
     let which = match (get("before"), get("around"), get("after")) {
         (None, None, None) => Which::Latest,
-        (Some(_), None, None) => Which::Older,
+        (Some(m), None, None) => Which::Older(m.parse().ok()?),
         (None, Some(m), None) => Which::Around(m.parse().ok()?),
         _ => return None,
     };
@@ -496,6 +497,8 @@ struct Account {
     unsent: HashMap<String, Job>,
     /// Older messages of the open chat are wanted, once the page is free.
     older: bool,
+    /// They were asked for in the page, and haven't come.
+    sought: Option<older::Sought>,
     /// The chat on screen has no messages yet: since when the user waits, and since when the page is
     /// there.
     waits: Option<(Instant, Option<Instant>)>,
@@ -605,6 +608,7 @@ impl Account {
             aside: None,
             unsent: HashMap::new(),
             older: false,
+            sought: None,
             waits: None,
             to_end: None,
             typed: None,
@@ -670,6 +674,7 @@ impl Account {
                 let flush_at = self.flush_at.unwrap_or_else(far);
                 let save_at = self.save_at.unwrap_or_else(far);
                 let (members_at, listed_at) = self.members.at();
+                let older_at = self.older_at();
                 let comes_at = self.waits.and_then(|w| w.1).map_or_else(far, |at| at + COMES);
                 let typing_at = self.typing.values().min().copied().unwrap_or_else(far);
                 tokio::select! {
@@ -736,6 +741,7 @@ impl Account {
                     _ = sleep_until(flush_at) => self.flush(),
                     _ = sleep_until(members_at) => self.say_members(),
                     _ = sleep_until(listed_at) => self.no_list(&page),
+                    _ = sleep_until(older_at) => self.older_missed(&page).await,
                     _ = sleep_until(save_at) => drop(self.keep()),
                     _ = sleep_until(comes_at) => self.nothing_came(&page).await,
                     _ = sleep_until(typing_at) => {
@@ -865,6 +871,11 @@ impl Account {
         true
     }
 
+    /// Something changed in a chat.
+    fn save_soon(&mut self) {
+        self.save_at.get_or_insert_with(|| Instant::now() + SAVES);
+    }
+
     /// The chats' last messages are kept, for the next time.
     fn keep(&mut self) -> tokio::task::JoinHandle<()> {
         self.save_at = None;
@@ -937,7 +948,7 @@ impl Account {
             }
             // (not let in there, or it's gone: what the page shows then is an empty chat)
             Seen::Answer { url, status, .. } => {
-                if let Some(asked) = messages_of(url).filter(|a| a.which != Which::Older) {
+                if let Some(asked) = messages_of(url).filter(|a| !matches!(a.which, Which::Older(_))) {
                     eprintln!("{}: Discord didn't give a chat's messages (HTTP {status})", self.ctx.id);
                     self.nothing_in(&asked.channel);
                 }
@@ -981,9 +992,11 @@ impl Account {
         let there = st.timelines.get(channel);
         let mut go_on = false;
         let at_start = match asked.which {
-            // (older ones of a chat whose latest weren't seen would leave a hole)
-            Which::Older if there.is_none() => return false,
-            Which::Latest | Which::Older => raw.len() < asked.limit,
+            Which::Latest => raw.len() < asked.limit,
+            Which::Older(before) => {
+                self.older_came(channel, before, &raw, raw.len() < asked.limit);
+                return false;
+            }
             Which::Around(message) => {
                 let last = st.last_of(channel);
                 let ids: Vec<u64> = raw.iter().filter_map(|m| m.get("id")?.as_str()?.parse().ok()).collect();
@@ -991,6 +1004,7 @@ impl Account {
                 let to_end = self.to_end.take_if(|t| t.0 == channel).is_some();
                 // (where the user is taken to an old message, the latest ones stay)
                 if there.is_some_and(|tl| !to_end && (tl.before == 0 || !at_end)) {
+                    self.around_came(channel, &raw, at_start);
                     return false;
                 }
                 // (once: whatever comes then is what there is)
@@ -1001,7 +1015,7 @@ impl Account {
                 at_start
             }
         };
-        st.add_page(channel, &raw, asked.which == Which::Older, at_start);
+        st.add_page(channel, &raw, false, at_start);
         if let Some((since, there)) = self.waits.take_if(|_| is_open) {
             let page = there.map_or(0, |t| (t - since).as_millis());
             eprintln!("{}: a chat's {} messages came after {} ms ({page} to go there)", self.ctx.id, raw.len(), since.elapsed().as_millis());
@@ -1013,11 +1027,14 @@ impl Account {
             copy(st, job);
             st.failed(channel, job.nonce().unwrap_or_default());
         }
-        self.save_at.get_or_insert_with(|| Instant::now() + SAVES);
-        if self.open.as_deref() == Some(channel) {
-            self.send_timeline(channel);
-        }
-        // what was asked for of the messages from before
+        self.save_soon();
+        self.now_there(channel);
+        go_on
+    }
+
+    /// Messages of a chat came: they're shown, and what was asked for of them is seen to.
+    fn now_there(&mut self, channel: &str) {
+        self.show(channel);
         let cards: Vec<String> = self.asked.iter().filter(|u| self.st.as_ref().is_some_and(|st| st.embeds.contains_key(*u))).cloned().collect();
         for url in cards {
             self.asked.remove(&url);
@@ -1030,7 +1047,6 @@ impl Account {
                 self.late.push((room, p));
             }
         }
-        go_on
     }
 
     /// The posts of the forum on screen, if there is one.
@@ -1114,7 +1130,7 @@ impl Account {
                     self.still_shown();
                 }
                 if c.timeline.is_some() {
-                    self.save_at.get_or_insert_with(|| Instant::now() + SAVES);
+                    self.save_soon();
                 }
                 if let Some(ch) = c.timeline.filter(|c| self.open.as_deref() == Some(c.as_str())) {
                     self.send_timeline(&ch);
@@ -1242,6 +1258,7 @@ impl Account {
         self.open = Some(room.clone());
         self.front = read;
         self.to_end = None;
+        self.sought = None;
         self.members.opened();
         self.say_members();
         if let Some(st) = self.st.as_mut() {
@@ -1389,18 +1406,6 @@ impl Account {
             AccountCommand::Camera { on } => self.camera(on),
             AccountCommand::See { user, camera, on } => self.watch(user, camera, on),
             _ => {}
-        }
-    }
-
-    /// Scrolls the page's chat up, which makes it load what's before.
-    async fn load_older(&self, page: &Page, room: &str) {
-        if self.st.as_ref().and_then(|s| s.timelines.get(room)).is_none_or(|t| t.at_start) {
-            return;
-        }
-        let script = "(() => { let e = document.querySelector('[data-list-id=\"chat-messages\"]'); while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement; if (!e) return false; e.scrollTop = e.scrollTop === 0 ? 1 : 0; return true })()";
-        match page.run(script).await {
-            Ok(Value::Bool(true)) => {}
-            r => eprintln!("{}: the page's chat couldn't be scrolled: {r:?}", self.ctx.id),
         }
     }
 
@@ -1882,7 +1887,7 @@ mod tests {
         let m = |u: &str| messages_of(&format!("https://discord.com/api/v9/{u}"));
         let asked = |which, limit| Some(Asked { channel: "12".into(), which, limit });
         assert_eq!(m("channels/12/messages?limit=10"), asked(Which::Latest, 10));
-        assert_eq!(m("channels/12/messages?before=99&limit=30"), asked(Which::Older, 30));
+        assert_eq!(m("channels/12/messages?before=99&limit=30"), asked(Which::Older(99), 30));
         assert_eq!(m("channels/12/messages?limit=50&around=99"), asked(Which::Around(99), 50));
         assert_eq!(m("channels/12/messages"), None);
         assert_eq!(m("channels/12/messages?after=99&limit=50"), None);

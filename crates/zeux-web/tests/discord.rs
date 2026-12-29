@@ -1212,8 +1212,17 @@ fn an_account_from_its_sign_in_to_its_end() {
     asked(&seen, &format!("GET /api/v9/channels/{}/messages?around={}", POSTS[1], POSTS[1]));
     asked(&seen, &format!("GET /api/v9/channels/{}/messages?around={}", POSTS[1], reply(80)));
     z.wait(|e| chat(e, &thread).filter(|c| c.2 == "answer 80" && !c.3));
+    // (a page that doesn't take the scrolling is taken to the oldest message there is)
+    let oldest = z.wait(|e| chat(e, &thread)).1;
+    p.ws.send(Frame::text(json!({"lazy": true}).to_string())).unwrap();
     send(&z, AccountCommand::LoadOlder { room: thread.clone() });
-    z.wait(|e| chat(e, &thread).filter(|c| c.0 > 40 && c.2 == "answer 80"));
+    asked(&seen, &format!("GET /api/v9/channels/{}/messages?around={}", POSTS[1], reply(oldest["answer ".len()..].parse().unwrap())));
+    let there = z.wait(|e| chat(e, &thread).filter(|c| c.1 != oldest));
+    assert_eq!((there.2.as_str(), there.3), ("answer 80", false));
+    // (and from there it's scrolled)
+    p.ws.send(Frame::text(json!({"lazy": false}).to_string())).unwrap();
+    send(&z, AccountCommand::LoadOlder { room: thread.clone() });
+    z.wait(|e| chat(e, &thread).filter(|c| c.0 > there.0 && c.2 == "answer 80"));
     let old = format!("{FORUM}{THREAD}{}", POSTS[0]);
     send(&z, AccountCommand::Open { room: old.clone(), read: true });
     z.wait(|e| chat(e, &old).and_then(is(1, "how do I?", "how do I?", true)));
