@@ -554,6 +554,8 @@ export struct Account {
     name: string,         // your display name there
     off: bool,            // turned off: not connecting (Settings → Accounts)
     own-page: bool,       // its site can be opened in a window, signed in as this account
+    profile: bool,        // your name and picture there can be changed from here
+    no-picture: string,   // why your picture can't be ("": it can)
 }
 
 // a Matrix room's or space's settings (its dialog); can-…: what you may change there

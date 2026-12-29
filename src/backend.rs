@@ -3322,6 +3322,23 @@ fn ui_account(i: usize, a: &AccountInfo) -> Account {
         name: a.display_name.clone().into(),
         off: a.off,
         own_page: caps(a.protocol).own_page,
+        profile: caps(a.protocol).profile,
+        no_picture: no_picture(a).into(),
+    }
+}
+
+/// Your picture there can be set from here. (A Mumble identity has a picture, and no other name.)
+fn takes_picture(protocol: &str) -> bool {
+    protocol == "mumble" || caps(protocol).profile
+}
+
+/// Why it can't, for whoever looks for it; "" where it can.
+fn no_picture(a: &AccountInfo) -> String {
+    let c = caps(a.protocol);
+    match (takes_picture(a.protocol), c.own_page) {
+        (true, _) => String::new(),
+        (false, true) => format!("{0} changes it only on its own site: Open {1} below, then your profile in its settings. Zeux shows the new one by itself.", c.name, a.server),
+        (false, false) => format!("{} has no pictures of people.", c.name),
     }
 }
 
@@ -4297,7 +4314,7 @@ fn rebuild(app: &mut App, ui: &AppWindow) {
         }
     }
     s.set_has_matrix(with_net(|n| n.accounts.iter().any(|a| a.protocol == "matrix")).unwrap_or(false));
-    let pictures = |here: bool| with_net(|n| n.accounts.iter().filter(|a| matches!(a.protocol, "matrix" | "mumble") && (!here || n.profiles.here(&a.id))).count()).unwrap_or(0) as i32;
+    let pictures = |here: bool| with_net(|n| n.accounts.iter().filter(|a| takes_picture(a.protocol) && (!here || n.profiles.here(&a.id))).count()).unwrap_or(0) as i32;
     s.set_picture_accounts(pictures(false));
     s.set_picture_accounts_here(pictures(true));
     show_accounts(app, ui);
@@ -8750,8 +8767,9 @@ pub fn account_action(action: &str, text: &str) {
 /// saying what each gets.
 pub fn picture_everywhere(ui: &AppWindow, path: String, here: bool) {
     let accounts = with_net(|n| n.accounts.iter().filter(|a| !here || n.profiles.here(&a.id)).cloned().collect::<Vec<_>>()).unwrap_or_default();
-    // (Matrix only takes it while it's connected; a Mumble identity keeps it for its servers)
-    let (to, not): (Vec<_>, Vec<_>) = accounts.into_iter().filter(|a| matches!(a.protocol, "matrix" | "mumble")).partition(|a| a.protocol == "mumble" || a.status == core::Status::Connected);
+    // (the others only take it while they're connected; a Mumble identity keeps it for its servers)
+    let (takes, never): (Vec<_>, Vec<_>) = accounts.into_iter().partition(|a| takes_picture(a.protocol));
+    let (to, not): (Vec<_>, Vec<_>) = takes.into_iter().partition(|a| a.protocol == "mumble" || a.status == core::Status::Connected);
     if to.is_empty() {
         return toast(ui, if here { "None of this profile's accounts is connected" } else { "None of your accounts is connected" });
     }
@@ -8759,10 +8777,16 @@ pub fn picture_everywhere(ui: &AppWindow, path: String, here: bool) {
         .iter()
         .map(|a| match a.protocol {
             "mumble" => format!("{} (Mumble): a small still, on every server of this identity", a.handle),
-            _ => format!("{}: up to 1024 px, moving if the file is", a.handle),
+            "matrix" => format!("{}: up to 1024 px, moving if the file is", a.handle),
+            p => format!("{} ({}): up to 512 px, moving if the file is and the server allows it", a.handle, caps(p).name),
         })
         .collect();
     body.extend(not.iter().map(|a| format!("{}: not now, it isn't connected", a.handle)));
+    // (said too, or they'd seem forgotten)
+    body.extend(never.iter().map(|a| match caps(a.protocol) {
+        c if c.own_page => format!("{} ({}): not from here, only on {}", a.handle, c.name, a.server),
+        c => format!("{} ({}): has no pictures", a.handle, c.name),
+    }));
     let name = std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
     body.insert(0, name);
     let body = body.join("\n");

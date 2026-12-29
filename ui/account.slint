@@ -219,8 +219,8 @@ export component AccountDialog inherits Glass {
             Toggle { controlled: true; checked: !a.off; toggled(on) => { AppState.account-action(on ? "on" : "off", ""); } }
         }
 
-        // ---------------- Matrix: how others see you ----------------
-        if a.protocol == "matrix" && a.status == "connected" && step == "idle": VerticalLayout {
+        // ---------------- how others see you ----------------
+        if a.profile && a.status == "connected" && step == "idle": VerticalLayout {
             spacing: 8px;
             Field {
                 label: "YOUR NAME";
@@ -234,10 +234,16 @@ export component AccountDialog inherits Glass {
                     alignment: start;
                     Button { text: a.avatar == "" ? "Add a picture…" : "Change picture…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture", ""); } }
                     if AppState.picture-accounts-here > 1 && AppState.picture-accounts-here < AppState.picture-accounts: Button { text: "For this profile…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-here", ""); } }
-                if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
+                    if AppState.picture-accounts > 1: Button { text: "For all accounts…"; kind: "secondary"; height: 34px; clicked => { AppState.account-action("picture-all", ""); } }
                     if a.avatar != "": Button { text: "Remove it"; kind: "ghost"; height: 34px; clicked => { AppState.account-action("no-picture", ""); } }
                 }
             }
+        }
+
+        if a.id != "" && a.no-picture != "": VerticalLayout {
+            spacing: 10px;
+            Label { text: "YOUR PICTURE"; }
+            Line { text: a.no-picture; }
         }
 
         // ---------------- Matrix: encryption ----------------
