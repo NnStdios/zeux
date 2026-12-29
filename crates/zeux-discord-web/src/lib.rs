@@ -19,6 +19,7 @@
 //!   ([`zeux_plugin::web::Files`]), and from nowhere else ([`zeux_discord::cdn::allowed`]).
 
 mod call;
+mod members;
 mod talk;
 mod watch;
 mod write;
@@ -56,6 +57,11 @@ const COMES: Duration = Duration::from_secs(8);
 const CARD_SIDE: u32 = 560;
 /// How long after a chat changed its last messages are saved, with whatever changed since.
 const SAVES: Duration = Duration::from_secs(20);
+/// A member list on screen follows what changes in it this often: a large server's changes many times
+/// a second.
+const LIST: Duration = Duration::from_millis(500);
+/// How long a server's member list may take to come, once the page is there.
+const LISTED: Duration = Duration::from_secs(5);
 /// Others are told that we type at most this often, as the client does it.
 const TYPING_EVERY: Duration = Duration::from_millis(9_500);
 /// Chats that are marked read by visiting each; more of them are a server's, or for the app.
@@ -87,6 +93,7 @@ impl Connector for DiscordWeb {
             spoilers: true,
             mentions_only: true,
             server_mutes: true,
+            long_lists: true,
             voice: true,
             own_sound: true,
             dm_calls: true,
@@ -463,6 +470,8 @@ struct Account {
     /// The chat is in front of the user.
     front: bool,
     flush_at: Option<Instant>,
+    /// Its member list changed; what Zeux has of it.
+    members: members::Beside,
     typing: HashMap<String, Instant>,
     /// Links Zeux asked a card for before Discord sent one.
     asked: HashSet<String>,
@@ -582,6 +591,7 @@ impl Account {
             thread_key: None,
             front: false,
             flush_at: None,
+            members: Default::default(),
             typing: HashMap::new(),
             asked: HashSet::new(),
             told_mute: false,
@@ -640,6 +650,7 @@ impl Account {
         'pages: loop {
             let (page, mut seen) = open(&self.ctx, HOME, None);
             self.anew = false;
+            self.members.page_is_new();
             self.files = Some(page.files());
             let started = Instant::now();
             let mut gateway = Gateway::default();
@@ -658,6 +669,7 @@ impl Account {
                 let back_at = self.back_at();
                 let flush_at = self.flush_at.unwrap_or_else(far);
                 let save_at = self.save_at.unwrap_or_else(far);
+                let (members_at, listed_at) = self.members.at();
                 let comes_at = self.waits.and_then(|w| w.1).map_or_else(far, |at| at + COMES);
                 let typing_at = self.typing.values().min().copied().unwrap_or_else(far);
                 tokio::select! {
@@ -722,6 +734,8 @@ impl Account {
                     _ = sleep_until(call_at) => self.look(&page),
                     _ = sleep_until(back_at) => self.go_back(&page),
                     _ = sleep_until(flush_at) => self.flush(),
+                    _ = sleep_until(members_at) => self.say_members(),
+                    _ = sleep_until(listed_at) => self.no_list(&page),
                     _ = sleep_until(save_at) => drop(self.keep()),
                     _ = sleep_until(comes_at) => self.nothing_came(&page).await,
                     _ = sleep_until(typing_at) => {
@@ -1108,8 +1122,8 @@ impl Account {
                 if c.posts {
                     self.lay_out_posts();
                 }
-                if let Some(room) = self.open.clone().filter(|_| c.members) {
-                    self.send_members(&room);
+                if let Some(list) = c.members {
+                    self.list_changed(&list);
                 }
                 for url in c.embeds {
                     if self.asked.remove(&url) {
@@ -1166,12 +1180,6 @@ impl Account {
         // (those of last time, until Discord is there)
         let Some(tl) = self.st.as_ref().map_or(&self.chats, |s| &s.timelines).get(room) else { return };
         self.ctx.send(Event::Timeline { account: self.ctx.id.clone(), room: self.key_of(room), messages: tl.msgs.iter().map(|m| m.info.clone()).collect(), at_start: tl.at_start });
-    }
-
-    fn send_members(&self, room: &str) {
-        let Some(st) = &self.st else { return };
-        let list = st.chan(room).filter(|(_, c)| c.is_thread()).and_then(|(_, c)| c.parent.clone()).unwrap_or_else(|| room.to_string());
-        self.ctx.send(Event::Members { account: self.ctx.id.clone(), room: self.key_of(room), members: st.members(&list), groups: st.mention_groups(room) });
     }
 
     fn send_typing(&self) {
@@ -1234,7 +1242,8 @@ impl Account {
         self.open = Some(room.clone());
         self.front = read;
         self.to_end = None;
-        self.send_members(&room);
+        self.members.opened();
+        self.say_members();
         if let Some(st) = self.st.as_mut() {
             st.lay_out_posts(&room);
         }
@@ -1277,6 +1286,7 @@ impl Account {
         if let Some((_, there @ None)) = &mut self.waits {
             *there = Some(Instant::now());
         }
+        self.wait_for_list();
         if std::mem::take(&mut self.older) {
             self.load_older(page, &room).await;
         }
@@ -1304,6 +1314,11 @@ impl Account {
                 self.older = self.open.as_deref() == Some(Self::channel_of(&room).as_str());
                 if let Some(page) = page {
                     self.settle(page).await;
+                }
+            }
+            AccountCommand::MoreMembers { room, have } => {
+                if let Some(page) = page.filter(|_| self.open.as_deref() == Some(Self::channel_of(&room).as_str())) {
+                    self.more_members(page, have as usize);
                 }
             }
             AccountCommand::Avatar { url } => {

@@ -1419,6 +1419,7 @@ impl Account {
             | AccountCommand::RemoveServer { .. }
             | AccountCommand::KeepChat { .. }
             | AccountCommand::MuteServer { .. }
+            | AccountCommand::MoreMembers { .. }
             | AccountCommand::OwnPage { .. }
             | AccountCommand::Profile(_)
             | AccountCommand::TellOrder { .. }

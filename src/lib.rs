@@ -3458,6 +3458,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_remove_pending(|i| with_app(|app, ui| backend::remove_pending(app, ui, i.max(0) as usize)));
     s.on_paste_image(|| with_app(backend::paste_image));
     s.on_load_older(|| with_app(backend::load_older));
+    s.on_more_members(|| with_app(backend::more_members));
     // the tools some options need (ffmpeg, cjxl, libmpv): looked for off the UI thread, so
     // the start doesn't wait for the PATH to be searched
     std::thread::spawn(|| {

@@ -1172,6 +1172,23 @@ fn an_account_from_its_sign_in_to_its_end() {
     p.event("TYPING_START", json!({"channel_id": GENERAL, "guild_id": "100", "user_id": ANA, "timestamp": 1766230000}));
     z.wait(|e| matches!(e, Event::Typing { names, .. } if names == ["Friend One"]).then_some(()));
 
+    // no member list comes: the page has it put away, and it's brought back
+    asked(&seen, "GET /made-up/list/true");
+    let list = |guild: &str, from: usize, n: usize| {
+        let who = |i: usize| json!({"member": {"user": {"id": (5000 + i).to_string(), "username": format!("person {i}")}, "presence": {"status": "online"}}});
+        let items: Vec<Value> = (from..from + n).map(|i| if i == 0 { json!({"group": {"id": "online", "count": 1000}}) } else { who(i) }).collect();
+        json!({"guild_id": guild, "id": "everyone", "member_count": 30000, "online_count": 1000, "groups": [{"id": "online", "count": 1000}], "ops": [{"op": "SYNC", "range": [from, from + 99], "items": items}]})
+    };
+    let there = |z: &mut Zeux, n: usize| z.wait(|e| matches!(e, Event::Members { room, members, .. } if room == GENERAL && members.len() == n).then_some(()));
+    p.event("GUILD_MEMBER_LIST_UPDATE", list("100", 0, 100));
+    there(&mut z, 99);
+    // a large one comes piece by piece, as it's scrolled; another server's is none of its business
+    p.event("GUILD_MEMBER_LIST_UPDATE", list("900", 0, 5));
+    send(&z, AccountCommand::MoreMembers { room: GENERAL.into(), have: 99 });
+    asked(&seen, "GET /made-up/list/at/4100");
+    p.event("GUILD_MEMBER_LIST_UPDATE", list("100", 100, 100));
+    there(&mut z, 199);
+
     // Zeux isn't looked at: what comes is shown, but nothing is marked read
     send(&z, AccountCommand::Close);
     std::thread::sleep(Duration::from_millis(500));

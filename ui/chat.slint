@@ -2456,6 +2456,9 @@ export component MembersPanel inherits Glass {
                     y: mglide.over;
                     width: parent.width;
                     height: parent.height;
+                    // (a large server's list comes piece by piece)
+                    property <bool> near-end: AppState.members.length > 0 && self.content-y < self.visible-height - self.content-height + 600px;
+                    changed near-end => { if (self.near-end) { AppState.more-members(); } }
                     for m[i] in AppState.members: HorizontalLayout {
                         padding-left: 6px;
                         padding-right: 6px;

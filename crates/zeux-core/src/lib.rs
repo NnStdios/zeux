@@ -1174,6 +1174,9 @@ pub enum AccountCommand {
     /// followed by `comment` if there is one.
     Forward { room: String, event: String, to: Vec<String>, comment: String },
     LoadOlder { room: String },
+    /// The open room's member list is scrolled to the end of the `have` people there are of it: more of
+    /// them (`Event::Members`, all of them), if there are (`Capabilities::long_lists`).
+    MoreMembers { room: String, have: u32 },
     /// Show the open room around this message, however old (`Event::Timeline`, as an
     /// open room's always are). `Open` goes back to its latest ones.
     OpenAt { room: String, event: String },
@@ -1679,6 +1682,8 @@ pub struct Capabilities {
     pub mentions_only: bool,
     /// A server can be muted whole (`MuteServer`), not only the rooms it has now.
     pub server_mutes: bool,
+    /// A long member list comes piece by piece, as it's scrolled (`MoreMembers`).
+    pub long_lists: bool,
     /// A chat with someone, or a room, can be started from its address (`StartChat`).
     pub start_chat: bool,
     /// Voice in Zeux's own calls (`AccountCommand::Voice`, `Ctx::call`).

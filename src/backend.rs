@@ -5745,6 +5745,19 @@ pub fn load_older(app: &mut App, ui: &AppWindow) {
     account_cmd(&account, AccountCommand::LoadOlder { room });
 }
 
+/// The member list is scrolled to its end: where it comes piece by piece, the next one.
+pub fn more_members(app: &mut App, ui: &AppWindow) {
+    let Some((account, room)) = room_key(app).filter(|_| caps(chat_protocol(app)).long_lists) else { return };
+    // (a filter's few rows end soon, and aren't the list)
+    if !st(ui).get_member_filter().is_empty() {
+        return;
+    }
+    let have = with_net(|n| n.members.get(&(account.clone(), room.clone())).map(Vec::len)).flatten().unwrap_or(0) as u32;
+    if have > 0 {
+        account_cmd(&account, AccountCommand::MoreMembers { room, have });
+    }
+}
+
 /// Ctrl+V in the composer: files copied in a file manager, or a picture (a screenshot, a
 /// browser's Copy Image), wait to be sent. `false`: nothing for us, paste text as usual.
 pub fn paste_image(app: &mut App, ui: &AppWindow) -> bool {

@@ -13,6 +13,8 @@
   <input type="file" multiple hidden>
 </form>
 <div id="front"></div>
+<!-- (put away at first, as somebody may have it) -->
+<div id="list" hidden style="height: 600px; overflow-y: auto"><div data-list-id="members-110" style="height: 20000px"></div></div>
 <ul id="channels"></ul>
 <section aria-label="you">
   <div id="rtc"></div>
@@ -122,6 +124,10 @@ async function load(before, around) {
   busy = false
 }
 box.onscroll = () => { if (box.scrollTop < 100 && first && !busy) load(first) }
+
+// who is in the channel: as far as it's scrolled
+const people = document.getElementById('list')
+people.onscroll = () => fetch(`/made-up/list/at/${Math.round(people.scrollTop)}`)
 
 // read is what somebody looks at
 let acked = null
@@ -467,6 +473,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault()
     return api(`/channels/${chat}/messages/pins?limit=50`)
   }
+  if (e.ctrlKey && e.key === 'u') { e.preventDefault(); people.hidden = !people.hidden; return fetch(`/made-up/list/${!people.hidden}`) }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyM') { e.preventDefault(); return numb || toggleMute() }
   if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); return numb || toggleDeaf() }
   if (e.ctrlKey && e.key === 'Backspace' && e.target.closest?.('#files')) { picks.value = ''; return files.replaceChildren() }

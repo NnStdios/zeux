@@ -6,6 +6,7 @@
 //! capabilities (docs.discord.food, Gateway Capabilities); both are read.
 
 use crate::marked::Mark;
+use crate::people::{self, Line, Op};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -517,20 +518,14 @@ impl Timeline {
     }
 }
 
-/// A member list row (GUILD_MEMBER_LIST_UPDATE): a group header or a member.
-#[derive(Clone, Debug)]
-pub enum ListItem {
-    Group,
-    Member(MemberInfo),
-}
-
 /// What an event changed, for the account to pass on.
 #[derive(Debug, Default, PartialEq)]
 pub struct Changed {
     pub sidebar: bool,
     /// A channel whose cached timeline changed.
     pub timeline: Option<String>,
-    pub members: bool,
+    /// The member list that changed.
+    pub members: Option<people::Key>,
     /// Someone started typing (channel, their name).
     pub typing: Option<(String, String)>,
     /// Our own account's name or picture changed.
@@ -620,8 +615,8 @@ pub struct State {
     pub timelines: HashMap<String, Timeline>,
     /// The last few messages that came in channels not opened yet.
     pub heard: HashMap<String, Vec<MessageInfo>>,
-    /// The member list of the guild on screen.
-    pub member_list: (String, Vec<ListItem>),
+    /// The member lists the page has had on screen.
+    pub lists: people::Lists,
     /// A custom emoji as reactions show it (":name:") → as the API names it ("name:id").
     pub emoji_ids: HashMap<String, String>,
     /// Link cards from messages read, by address.
@@ -1676,9 +1671,7 @@ impl State {
         match (g, self.dm(channel)) {
             (_, Some(d)) => people.extend(d.recipients.iter().cloned()),
             (Some(g), None) => {
-                if self.member_list.0 == g.id {
-                    people.extend(self.member_list.1.iter().filter_map(|i| if let ListItem::Member(m) = i { Some(m.id.clone()) } else { None }));
-                }
+                people.extend(self.lists.in_server(&g.id).map(|m| m.id.clone()));
                 people.extend(g.nicks.keys().cloned());
             }
             _ => {}
@@ -2127,21 +2120,20 @@ impl State {
                 }
             }
             "GUILD_MEMBER_LIST_UPDATE" => {
-                let gid = id_of(d, "guild_id");
-                if self.member_list.0 != gid {
-                    self.member_list = (gid, Vec::new());
-                }
+                let key = (id_of(d, "guild_id"), id_of(d, "id"));
                 for op in arr(d, "ops") {
-                    self.member_op(op);
+                    if let Some(op) = self.list_op(op) {
+                        self.lists.apply(&key, op);
+                    }
                 }
-                ch.members = true;
+                ch.members = Some(key);
             }
             _ => {}
         }
         ch
     }
 
-    fn list_item(&mut self, v: &Value) -> ListItem {
+    fn list_line(&mut self, v: &Value) -> Line {
         match v.get("member") {
             Some(m) => {
                 let u = m.get("user").and_then(User::from_json).unwrap_or_default();
@@ -2152,44 +2144,32 @@ impl State {
                 if !u.id.is_empty() {
                     self.users.entry(u.id.clone()).or_insert(u);
                 }
-                ListItem::Member(info)
+                Line::Member(info)
             }
-            None => ListItem::Group,
+            None => Line::Group,
         }
     }
 
-    fn member_op(&mut self, op: &Value) {
+    fn list_op(&mut self, op: &Value) -> Option<Op> {
         let index = op.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
-        match op.get("op").and_then(Value::as_str).unwrap_or("") {
-            "SYNC" => {
-                let start = op.pointer("/range/0").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let items: Vec<ListItem> = arr(op, "items").iter().map(|i| self.list_item(i)).collect();
-                let list = &mut self.member_list.1;
-                list.truncate(start);
-                list.extend(items);
-            }
-            "INSERT" => {
-                let item = self.list_item(op.get("item").unwrap_or(&Value::Null));
-                let list = &mut self.member_list.1;
-                list.insert(index.min(list.len()), item);
-            }
-            "UPDATE" => {
-                let item = self.list_item(op.get("item").unwrap_or(&Value::Null));
-                if let Some(x) = self.member_list.1.get_mut(index) {
-                    *x = item;
-                }
-            }
-            "DELETE" => {
-                if index < self.member_list.1.len() {
-                    self.member_list.1.remove(index);
-                }
-            }
-            "INVALIDATE" => {
-                let start = op.pointer("/range/0").and_then(Value::as_u64).unwrap_or(0) as usize;
-                self.member_list.1.truncate(start);
-            }
-            _ => {}
-        }
+        let range = |i: &str| op.pointer(i).and_then(Value::as_u64).unwrap_or(0) as usize;
+        let (from, to) = (range("/range/0"), range("/range/1"));
+        let mut item = || self.list_line(op.get("item").unwrap_or(&Value::Null));
+        Some(match op.get("op").and_then(Value::as_str)? {
+            "SYNC" => Op::Sync { from, to, lines: arr(op, "items").iter().map(|i| self.list_line(i)).collect() },
+            "INSERT" => Op::Insert(index, item()),
+            "UPDATE" => Op::Update(index, item()),
+            "DELETE" => Op::Delete(index),
+            "INVALIDATE" => Op::Forget { from, to },
+            _ => return None,
+        })
+    }
+
+    /// Which member list is beside a server's channel (a thread's is its channel's).
+    pub fn list_beside(&self, channel: &str) -> Option<people::Key> {
+        let (g, c) = self.chan(channel)?;
+        let c = c.parent.as_ref().filter(|_| c.is_thread()).and_then(|p| g.channels.iter().find(|x| x.id == *p)).unwrap_or(c);
+        self.lists.of(g, c)
     }
 
     /// The member list beside a guild channel; a DM's people.
@@ -2206,9 +2186,9 @@ impl State {
                 })
                 .collect();
         }
-        match self.guild_of(channel) {
-            Some(g) if g.id == self.member_list.0 => self.member_list.1.iter().filter_map(|i| if let ListItem::Member(m) = i { Some(m.clone()) } else { None }).collect(),
-            _ => Vec::new(),
+        match self.list_beside(channel) {
+            Some(key) => self.lists.members(&key).cloned().collect(),
+            None => Vec::new(),
         }
     }
 }
@@ -2961,6 +2941,9 @@ mod tests {
         let m = st.members("110");
         assert_eq!(m.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["F1", "two"]);
         assert_eq!(st.members("400").len(), 2);
+        // another server's list has its own events, also while this one is on screen
+        let c = st.apply("GUILD_MEMBER_LIST_UPDATE", &json!({"guild_id": "900", "id": "everyone", "ops": [{"op": "SYNC", "range": [0, 99], "items": [{"member": {"user": {"id": "203", "username": "three"}}}]}]}));
+        assert_eq!((c.members, st.members("110").len()), (Some(("900".into(), "everyone".into())), 2));
     }
 
     #[test]

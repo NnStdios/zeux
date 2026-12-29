@@ -24,6 +24,7 @@ markdown = true
 spoilers = true
 mentions_only = true
 server_mutes = true
+long_lists = true
 voice = true
 own_sound = true
 dm_calls = true

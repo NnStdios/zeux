@@ -985,6 +985,8 @@ export global AppState {
     in-out property <bool> history-start;
     // the chat was scrolled near its top: load older messages
     callback load-older();
+    // the member list is scrolled near the end of who there is in it
+    callback more-members();
     in-out property <[Member]> members;
     in-out property <int> member-count;
     in-out property <[InboxItem]> inbox;
