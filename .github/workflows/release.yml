@@ -71,7 +71,9 @@ jobs:
         run: |
           curl -fsSL -o uv.zip "$UV/uv-x86_64-pc-windows-msvc.zip"
           echo "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f  uv.zip" | sha256sum -c -
-          mkdir uv && unzip -q uv.zip -d uv
+          # (Windows' own tar: there's no unzip here, and Git's tar can't read a .zip)
+          mkdir uv && /c/Windows/System32/tar.exe -xf uv.zip -C uv
+          ls uv/uv.exe
           cygpath -w "$PWD/uv" >> "$GITHUB_PATH"
           rustup toolchain install 1.98 --profile minimal --no-self-update
 

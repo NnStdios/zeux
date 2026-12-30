@@ -5,6 +5,8 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $env:CARGO_INCREMENTAL = "0"
+# (aws-lc-sys has its assembly built already, for where there's no NASM, as on GitHub's Windows)
+$env:AWS_LC_SYS_PREBUILT_NASM = "1"
 if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 
 & "$PSScriptRoot\build-font.ps1"
