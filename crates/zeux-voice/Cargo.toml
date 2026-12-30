@@ -22,9 +22,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 # Audio devices. WASAPI on Windows. On Linux cpal would link ALSA, which the
 # cross-compiled build can't: there libpulse-simple is loaded at run time instead
-# (PulseAudio, or PipeWire through pipewire-pulse).
-[target.'cfg(windows)'.dependencies]
+# (PulseAudio, or PipeWire through pipewire-pulse). AAudio on Android (cpal, through oboe).
+[target.'cfg(any(windows, target_os = "android"))'.dependencies]
 cpal = "0.15"
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "android")))'.dependencies]
 libloading = "0.8"

@@ -135,7 +135,14 @@ pub struct Api {
 }
 
 fn clients() -> Result<(Client, Client), Fail> {
-    let build = |r: redirect::Policy| Client::builder().user_agent("Zeux").connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(40)).redirect(r).build().map_err(|e| Fail::new(short(&e)));
+    let build = |r: redirect::Policy| {
+        let b = Client::builder().user_agent("Zeux").connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(40)).redirect(r);
+        let b = match tls::roots() {
+            Some(r) => b.tls_certs_only(r.iter().filter_map(|c| reqwest::Certificate::from_der(c).ok())),
+            None => b,
+        };
+        b.build().map_err(|e| Fail::new(short(&e)))
+    };
     // a file's preview sends on to the file itself, on the same server; nothing goes further
     let same = redirect::Policy::custom(|a| {
         let from = a.previous().first().map(|u| u.origin());

@@ -19,6 +19,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jxl-oxide = { version = "0.12", features = ["image"] }
 blurhash = "0.2"
 
+# The system's certificates (src/tls.rs), as zeux-irc reads them.
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-native-certs = "0.8"
+
 # How glibc keeps freed memory (src/memory.rs); already in the tree.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

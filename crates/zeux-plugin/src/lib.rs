@@ -69,9 +69,6 @@ pub use zeux_core::*;
 use voice::{Audio, Back, Hear, Opening, Say, set_audio};
 use wire::{FromPlugin, ToPlugin};
 
-/// What Zeux asks of an account, as it comes.
-pub type Commands = mpsc::UnboundedReceiver<AccountCommand>;
-
 /// How long the accounts have to end once Zeux is gone (it kills the plugin after 3 s).
 const GOODBYE: Duration = Duration::from_secs(1);
 

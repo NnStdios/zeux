@@ -179,7 +179,11 @@ fn part_of(path: &Path) -> Result<(PathBuf, std::fs::File), String> {
 }
 
 fn builder() -> reqwest::ClientBuilder {
-    reqwest::Client::builder().user_agent(concat!("Zeux/", env!("CARGO_PKG_VERSION"))).redirect(reqwest::redirect::Policy::limited(4))
+    let b = reqwest::Client::builder().user_agent(concat!("Zeux/", env!("CARGO_PKG_VERSION"))).redirect(reqwest::redirect::Policy::limited(4));
+    match zeux_core::tls::roots() {
+        Some(r) => b.tls_certs_only(r.iter().filter_map(|c| reqwest::Certificate::from_der(c).ok())),
+        None => b,
+    }
 }
 
 /// The request with a share's header (reqwest leaves it out when it's sent on to another host).

@@ -28,6 +28,7 @@ pub mod search;
 pub mod spoiler;
 pub mod split;
 pub mod time;
+pub mod tls;
 pub mod process;
 pub mod voice;
 pub mod web;
@@ -1497,6 +1498,19 @@ static METERED: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
 
 /// The app's way to ask the system whether what's downloaded now is counted or paid for (it may
 /// take a moment: not on the UI's thread).
+/// How a file is opened with the system's app for it, where that isn't a program to start
+/// (Android: src/android/mod.rs).
+static OPEN: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+pub fn set_opener(open: fn(&str)) {
+    let _ = OPEN.set(open);
+}
+
+/// `false`: it's up to the caller.
+pub fn opened(path: &str) -> bool {
+    OPEN.get().map(|open| open(path)).is_some()
+}
+
 pub fn set_metered_check(f: fn() -> bool) {
     let _ = METERED.set(f);
 }
@@ -1761,12 +1775,15 @@ pub enum Uploads {
     Any,
 }
 
+/// What Zeux asks of an account, as it comes.
+pub type Commands = mpsc::UnboundedReceiver<AccountCommand>;
+
 /// One protocol. `run` lives as long as the account: it returns after a logout, a failed
 /// login, or when the hub shuts down (the runtime drops it).
 pub trait Connector: Send + Sync + 'static {
     fn protocol(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
-    fn run(&self, ctx: Ctx, start: Start, rx: mpsc::UnboundedReceiver<AccountCommand>) -> BoxFuture;
+    fn run(&self, ctx: Ctx, start: Start, rx: Commands) -> BoxFuture;
     /// Zeux is closing, and the accounts' commands have ended: done once nothing needs the
     /// runtime any more. It isn't waited for longer than [`CLOSING`].
     fn close(&self) -> BoxFuture {

@@ -114,7 +114,12 @@ pub struct Api {
 }
 
 fn client(r: redirect::Policy) -> Result<Client, Fail> {
-    Client::builder().user_agent("Zeux").connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(40)).redirect(r).build().map_err(|e| Fail::new(short(&e)))
+    let b = Client::builder().user_agent("Zeux").connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(40)).redirect(r);
+    let b = match tls::roots() {
+        Some(r) => b.tls_certs_only(r.iter().filter_map(|c| reqwest::Certificate::from_der(c).ok())),
+        None => b,
+    };
+    b.build().map_err(|e| Fail::new(short(&e)))
 }
 
 fn clients() -> Result<(Client, Client), Fail> {

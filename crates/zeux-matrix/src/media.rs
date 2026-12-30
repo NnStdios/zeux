@@ -158,7 +158,8 @@ async fn fetch_progressive_now(client: &Client, c: &Content, path: &str, ready: 
     let base = client.homeserver().as_str().trim_end_matches('/').to_string();
     let v1_11 = client.server_versions().await.map(|v| v.contains(&matrix_sdk::ruma::api::MatrixVersion::V1_11)).unwrap_or(true);
     let url = if v1_11 { format!("{base}/_matrix/client/v1/media/download/{server}/{id}") } else { format!("{base}/_matrix/media/v3/download/{server}/{id}") };
-    let mut resp = matrix_sdk::reqwest::Client::new()
+    let mut resp = crate::plain_client()
+        .map_err(|e| e.to_string())?
         .get(&url)
         .header("Authorization", format!("Bearer {token}"))
         .send()

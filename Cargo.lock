@@ -10719,6 +10719,7 @@ dependencies = [
  "image",
  "jxl-oxide",
  "libc",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "tokio",

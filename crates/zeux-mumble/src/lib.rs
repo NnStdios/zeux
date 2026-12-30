@@ -448,6 +448,9 @@ fn fitting(text: String, most: u32) -> Vec<String> {
 
 /// Opens a file with the app the system has for it.
 fn open_file(path: &str) -> std::io::Result<()> {
+    if zeux_core::opened(path) {
+        return Ok(());
+    }
     #[cfg(windows)]
     let mut c = std::process::Command::new("explorer");
     #[cfg(target_os = "macos")]

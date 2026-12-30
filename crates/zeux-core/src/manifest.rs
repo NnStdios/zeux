@@ -284,6 +284,17 @@ pub fn bundled(all: &[Bundled], beside: &Path, found: &[Manifest]) -> Vec<Manife
         .collect()
 }
 
+/// All of them, where they're part of Zeux's own program (Android).
+pub fn built_in(all: &[Bundled]) -> Vec<Manifest> {
+    all.iter()
+        .filter_map(|b| {
+            let mut m = Manifest::parse(b.manifest, Path::new("")).map_err(|e| eprintln!("zeux: a plugin of Zeux's own: {e}")).ok()?;
+            m.icon_svg = b.icon;
+            Some(m)
+        })
+        .collect()
+}
+
 /// The plugins in Zeux's folder, by folder name, and those that can't be used, with why. Of
 /// two with one protocol the first is taken.
 pub fn find(data_dir: &Path) -> (Vec<Manifest>, Vec<(PathBuf, String)>) {

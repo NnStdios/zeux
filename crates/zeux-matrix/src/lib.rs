@@ -126,6 +126,20 @@ fn server_of(user: &str) -> Option<&str> {
     user.strip_prefix('@').and_then(|u| u.split_once(':')).map(|(_, s)| s).filter(|s| !s.is_empty())
 }
 
+fn certificates(roots: &[Vec<u8>]) -> Vec<matrix_sdk::reqwest::Certificate> {
+    roots.iter().filter_map(|c| matrix_sdk::reqwest::Certificate::from_der(c).ok()).collect()
+}
+
+/// A client for a request the SDK has no call for.
+pub(crate) fn plain_client() -> Result<matrix_sdk::reqwest::Client, matrix_sdk::reqwest::Error> {
+    let b = matrix_sdk::reqwest::Client::builder();
+    match zeux_core::tls::roots() {
+        Some(r) => b.tls_certs_only(certificates(r)),
+        None => b,
+    }
+    .build()
+}
+
 async fn build_client(dir: &Path, homeserver: &str, passphrase: &str, discover: bool) -> matrix_sdk::Result<Client, matrix_sdk::ClientBuildError> {
     use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
     // (each of its four databases has up to a connection per core, each with a cache of its own:
@@ -140,6 +154,10 @@ async fn build_client(dir: &Path, homeserver: &str, passphrase: &str, discover: 
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
             auto_enable_backups: true,
         });
+    let b = match zeux_core::tls::roots() {
+        Some(r) => b.add_root_certificates(certificates(r)).disable_built_in_root_certificates(),
+        None => b,
+    };
     let b = if discover { b.server_name_or_homeserver_url(homeserver) } else { b.homeserver_url(homeserver) };
     b.build().await
 }
@@ -2236,6 +2254,9 @@ async fn next_diffs(open: &mut Option<Open>) -> Option<Vec<VectorDiff<Arc<Timeli
 
 /// Opens a file with the app the system has for it.
 fn open_file(path: &str) -> std::io::Result<()> {
+    if zeux_core::opened(path) {
+        return Ok(());
+    }
     #[cfg(windows)]
     let mut c = std::process::Command::new("explorer");
     #[cfg(target_os = "macos")]

@@ -528,7 +528,14 @@ pub fn device_names() -> (Vec<String>, Vec<String>) {
     devices::names()
 }
 
-#[cfg(windows)]
+/// Asked before the microphone is opened (Android: whether the user allows it).
+static MAY: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+pub fn ask_before_microphone(may: fn() -> bool) {
+    let _ = MAY.set(may);
+}
+
+#[cfg(any(windows, target_os = "android"))]
 mod devices {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -633,6 +640,9 @@ mod devices {
 
     /// The microphone, not started yet, and its rate.
     fn open_input(host: &cpal::Host, name: &Option<String>, tx: &std::sync::mpsc::Sender<Vec<f32>>) -> Result<(cpal::Stream, u32), String> {
+        if MAY.get().is_some_and(|may| !may()) {
+            return Err("Allow Zeux the microphone, then try again".into());
+        }
         let dev = find(host, name, true).ok_or("no microphone")?;
         let cfg = dev.default_input_config().map_err(|e| format!("microphone: {e}"))?;
         let c: cpal::StreamConfig = cfg.config();
@@ -703,7 +713,7 @@ mod devices {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 mod devices {
     use super::*;
     use std::ffi::{CStr, CString, c_char, c_int, c_void};
