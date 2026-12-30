@@ -602,6 +602,23 @@ impl Account {
                 });
             });
         }
+        // just signed in: whether this session is to be verified, asked right away. An account's
+        // first sync can take minutes, and nothing in it is needed to ask (nor for the recovery
+        // key; another session's answer comes with the sync after).
+        let mut asked = false;
+        if self.onboarding && recovery_key.trim().is_empty() {
+            let (c, tx) = (self.client.clone(), fetched_tx.clone());
+            tokio::spawn(async move {
+                c.encryption().wait_for_e2ee_initialization_tasks().await;
+                if let Some(me) = c.user_id() {
+                    let _ = c.encryption().request_user_identity(me).await;
+                }
+                let st = e2ee::status(&c).await;
+                if st.identity && !st.verified {
+                    let _ = tx.send("e2ee:verify".to_string());
+                }
+            });
+        }
         loop {
             tokio::select! {
                 Ok(()) = pres_rx.changed() => {
@@ -708,6 +725,11 @@ impl Account {
                     } else if let Some(n) = msg.strip_prefix("notice:") {
                         self.ctx.notice(n);
                     } else if let Some(w) = msg.strip_prefix("e2ee:") {
+                        if w == "verify" && std::mem::replace(&mut asked, true) {
+                            // (once is enough: it may be under way, or put off)
+                            self.keys_changed().await;
+                            continue;
+                        }
                         if w == "verify" {
                             // (most old messages can't be read before that)
                             self.index_keys(false);
