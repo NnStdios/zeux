@@ -4927,6 +4927,9 @@ export component SettingsView inherits Glass {
     popup: true;
     hole-key: "settings";
     covers-app: true;
+    // (a phone's: all of the window, its bars too)
+    lone: Theme.phone;
+    radius: Theme.phone ? 0px : Theme.r-lg;
     // a text field let go of the keyboard (Esc): the window's keys take it back
     callback leave-field();
     // on a phone the list of pages, or the page picked (AppState.settings-in), all of the window
@@ -4944,6 +4947,8 @@ export component SettingsView inherits Glass {
     }
     // its contents are clipped inside it, not the panel itself: the panel's shadow lies outside
     Rectangle {
+        y: Theme.phone ? Theme.safe-top : 0px;
+        height: parent.height - self.y - (Theme.phone ? Theme.safe-bottom : 0px);
         border-radius: Theme.corner-eq(root.radius);
         clip: true;
         // a click on nothing in particular lets go of a text field (it keeps what was typed)

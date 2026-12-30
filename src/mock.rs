@@ -983,6 +983,7 @@ pub fn keybinds() -> Vec<Keybind> {
         ("New line in a message (Enter sends)", "Shift Enter"),
         ("Edit your last message (↑ in an empty box; k too in vim normal mode), the one before / after", "↑ · Ctrl Shift ↑ ↓ · Ctrl Shift K J"),
         ("Move between panes: sidebar, chat, box, members", "Ctrl h j k l"),
+        ("The island you're in fills the window, and back", "F11"),
         ("In a pane: move, open", "j k · gg G · Enter"),
         ("Search the chat (in the chat pane)", "/ · Ctrl F · n N"),
         ("Filter the member list (in that pane)", "/"),

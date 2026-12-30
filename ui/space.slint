@@ -167,7 +167,8 @@ component JoinCard inherits Rectangle {
 }
 
 export component ServerHome inherits Glass {
-    radius: Theme.r-island;
+    lone: Theme.lone;
+    radius: Theme.lone ? 0px : Theme.r-island;
     clip: true;
     property <color> pc: Theme.proto(AppState.server-protocol);
     comes := PageIn { of: AppState.server-name + AppState.server-protocol; }

@@ -140,7 +140,11 @@ export component Glass inherits Rectangle {
     // an island over other islands for a moment (the title bar's notification): under it the
     // window background, as under any island, not what it covers
     in property <bool> lift;
-    property <bool> round: abs(Theme.rounding-power - 2) < 0.05;
+    // the only island on screen (a phone's page, one made to fill the window): no edge, corners
+    // or fill of its own, the app draws one behind it over the whole window (app.slint)
+    in property <bool> lone;
+    property <length> edge-w: root.lone ? 0px : Theme.border-w;
+    property <bool> round: root.lone || abs(Theme.rounding-power - 2) < 0.05;
     // xray on a see-through window where the renderer cuts holes: it clears what is under it
     // (the live app) and draws the window background there itself
     property <bool> punch: (popup && root.covers-app && Theme.xray-punch) || (root.lift && Theme.punch && Theme.translucent);
@@ -161,7 +165,7 @@ export component Glass inherits Rectangle {
         || (Theme.popup-style == "blur" && !Theme.backdrop-on)));
     property <color> tint: Theme.popup-tint.with-alpha(Theme.popup-alpha);
     property <bool> layered: root.blurred || root.live-blur || root.xray-fill || root.hole;
-    property <color> face: popup ? root.tint : (strong ? Theme.glass-strong : Theme.glass);
+    property <color> face: popup ? root.tint : root.lone ? transparent : (strong ? Theme.glass-strong : Theme.glass);
     property <color> body: root.layered ? transparent : root.face;
     property <color> edge: popup ? Theme.popup-border : Theme.glass-border;
     // clips and shadows can only be round: the round corner closest to the drawn one
@@ -171,7 +175,7 @@ export component Glass inherits Rectangle {
     background: root.round ? root.body : transparent;
     // a layered panel draws its edge over its fill (below), so the line lies on the same tint
     // as an island's does, not on whatever is behind the window
-    border-width: root.round && !root.layered ? Theme.border-w : 0px;
+    border-width: root.round && !root.layered ? root.edge-w : 0px;
     border-color: root.edge;
     border-radius: root.r-clip;
     // a popover comes in: it fades, and grows a little (`pop`: how much of its size it has;
@@ -207,7 +211,7 @@ export component Glass inherits Rectangle {
     // the whole panel and would darken a see-through one from inside, or show through a
     // popover that is a hole in the xray snapshot. An island that clips its content would clip
     // this too: the place that holds it draws one.
-    if (elevated ? Theme.shadow-popups : Theme.shadow-islands) && root.shade && !root.clip: Shade {
+    if (elevated ? Theme.shadow-popups : Theme.shadow-islands) && root.shade && !root.lone && !root.clip: Shade {
         r: root.r-clip;
     }
     if root.punch: Rectangle {
@@ -258,7 +262,7 @@ export component Glass inherits Rectangle {
     }
     if root.layered && root.round: Rectangle {
         border-radius: root.r-clip;
-        border-width: Theme.border-w;
+        border-width: root.edge-w;
         border-color: root.edge;
     }
     if !root.round: Path {
@@ -275,7 +279,7 @@ export component Glass inherits Rectangle {
         stroke-width: Theme.border-w;
         commands: Theme.corner-path(self.width / 1px, self.height / 1px, root.radius / 1px, Theme.border-w / 2px);
     }
-    Rectangle {
+    if !root.lone || root.popup: Rectangle {
         x: 0; y: 0;
         width: parent.width;
         height: min(parent.height, 90px);
@@ -284,7 +288,7 @@ export component Glass inherits Rectangle {
     }
     // inside the edge it darkens nothing behind the panel, so a popover that is a hole in the
     // app's snapshot (xray) gets it too
-    if elevated ? Theme.inner-shadow-popups : Theme.inner-shadow-islands: Shade {
+    if !root.lone && (elevated ? Theme.inner-shadow-popups : Theme.inner-shadow-islands): Shade {
         inner: true;
         r: root.r-clip;
         inset: Theme.border-w;

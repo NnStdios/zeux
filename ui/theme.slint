@@ -106,6 +106,17 @@ export global Theme {
     // a window as narrow as a phone's: the lists, the chat and the members are pages beside each
     // other (AppState.phone-page), each as wide as the window
     out property <bool> phone: win-w > 0px && win-w < 640px;
+    // one island fills the window (AppState.island-full, F11), the others out of sight
+    in-out property <bool> island-full;
+    // the chat, a page or the member list is alone on screen, a phone's page or a full island:
+    // no gaps round it, no edge and no outline
+    out property <bool> lone: phone || island-full;
+    // a phone: the room a row of a settings card has, from one side of it to the other, and how
+    // wide a control is that has `w` in a wider window (all of that room)
+    out property <length> row-w: win-w - 60px;
+    public pure function control-w(w: length) -> length {
+        return phone ? row-w : w;
+    }
     // what a phone's own bars take of the window at its top, and they or its keyboard at the
     // bottom (nothing on a computer)
     in-out property <length> safe-top;
@@ -190,13 +201,13 @@ export global Theme {
     // Layout: the chats column (a server's rooms, Home's DMs) and your bar at its foot, and the
     // member list. Both give way in a narrow window (half a screen, tiled), so the chat between
     // them keeps its room and nothing is pushed off the window's edge.
-    out property <length> sidebar-w: phone ? win-w - 74px - 2 * island-gap - island-step : clamp(win-w * 0.21, 232px, 300px);
-    out property <length> members-w: phone ? win-w - 2 * island-gap : clamp(win-w * 0.175, 196px, 248px);
+    out property <length> sidebar-w: island-full ? win-w : phone ? win-w - 74px - 2 * island-gap - max(0px, island-step) : clamp(win-w * 0.21, 232px, 300px);
+    out property <length> members-w: lone ? win-w : clamp(win-w * 0.175, 196px, 248px);
     // the member list has room beside the rail, the sidebar and a chat of 420 px (the padding
     // and the gaps round them all 50 px): in a narrower window (half a 1080p screen) it steps
     // aside, as the window's minimum can't keep a tiling window manager from going below it
     // (on a phone it is a page of its own)
-    out property <bool> members-fit: phone || win-w - 74px - sidebar-w - members-w - 5 * island-gap >= 420px;
+    out property <bool> members-fit: lone || win-w - 74px - sidebar-w - members-w - 5 * island-gap >= 420px;
 
     // Shape
     in-out property <length> radius: 14px;

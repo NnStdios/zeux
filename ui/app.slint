@@ -135,27 +135,41 @@ export component AppWindow inherits Window {
     changed home-overview => { AppState.inbox-on-screen(self.home-overview); }
     // the island right of the sidebar: Home's overview or friends, or a server's page; else a chat
     property <bool> paged: root.home-overview || root.home-friends || (!root.home && AppState.server-home);
-    // the pages of a phone: how far they are slid, the gap between two of them (as wide as
-    // both their margins, with the layout's own), and how far apart their islands are
+    // the pages of a phone: how far they are slid
     property <length> slid: Theme.phone ? -AppState.phone-page * root.width : 0px;
     animate slid { duration: Theme.phone ? Theme.anim * 1.4 : 0ms; easing: cubic-bezier(0.2, 0, 0, 1); }
-    property <length> page-gap: 2 * (Theme.island-gap - Theme.island-step);
-    property <length> apart: Theme.phone ? 2 * Theme.island-gap : Theme.island-step;
+    // (each page as wide as the window: the chat, a page and the members to its very edges, the
+    // lists with a gap round them)
+    property <length> gap: root.full != "" ? 0px : Theme.island-gap;
+    property <length> step: Theme.lone ? 0px : Theme.island-step;
+    // a full island: which of them ("" none, "sidebar", "main", "members")
+    property <bool> fills: AppState.island-full && !Theme.phone;
+    property <string> full: !root.fills ? "" : AppState.pane == "sidebar" ? "sidebar"
+        : AppState.pane == "members" && root.members-up ? "members" : "main";
+    changed fills => { Theme.island-full = self.fills; }
+    // (the rail and the title bar have nothing to fill it with)
+    property <string> on-pane: AppState.pane;
+    changed on-pane => {
+        if (self.on-pane == "rail" || self.on-pane == "top") {
+            AppState.island-full = false;
+        }
+    }
     // over the chat on a phone: its status bar and a margin. The lists have the title bar over
     // them besides.
-    property <length> above: Theme.safe-top + max(6px, Theme.island-gap);
+    property <length> above: root.full != "" ? 0px : Theme.safe-top + max(6px, Theme.island-gap);
     // a page's own bar on a phone, over its island: Back and what it is (a chat has its header)
     property <length> page-top: Theme.phone ? 44px : 0px;
     property <length> lists-y: Theme.phone ? Theme.safe-top + AppState.top-bar - root.above : 0px;
-    property <bool> members-shown: (Theme.phone ? AppState.phone-page == 2 || root.slid < -root.width - 1px : AppState.show-members) && Theme.members-fit && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
+    property <bool> members-shown: root.members-up && (root.full == "" || root.full == "members");
+    property <bool> members-up: (Theme.phone ? AppState.phone-page == 2 || root.slid < -root.width - 1px : AppState.show-members) && Theme.members-fit && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
     // across the window: where each thing on the title bar starts and how wide it is, and
     // where each column of panes starts and ends (the rail, the sidebar, the chat or page, the
     // member list). Ctrl+j / k between the bar and the panes go to what is most under or over
     // (features::pane_move).
     out property <[length]> top-spans: [tb.l0, tb.w0, tb.l1, tb.w1, tb.l2, tb.w2, tb.l3, tb.w3];
     out property <[length]> pane-cols: [rail.x, rail.x + rail.width, side.x, side.x + side.width,
-        side.x + side.width + Theme.island-step, root.width - Theme.island-gap - (root.members-shown ? Theme.members-w + Theme.island-step : 0px),
-        root.width - Theme.island-gap - Theme.members-w, root.width - Theme.island-gap];
+        side.x + side.width + root.step, root.width - root.gap - (root.members-shown ? Theme.members-w + root.step : 0px),
+        root.width - root.gap - Theme.members-w, root.width - root.gap];
     // a right-click menu covers the app as the other menus do, but not over the picture viewer:
     // a snapshot taken then holds the viewer's dimming, and the viewer dims it again on top
     property <bool> ctx-covers: AppState.show-ctx-menu && !AppState.show-image;
@@ -296,6 +310,11 @@ export component AppWindow inherits Window {
                 AppState.show-keys = !AppState.show-keys;
                 return accept;
             }
+            // F11: the island the keyboard is on fills the window, and back
+            if (e.text == Key.F11 && !Theme.phone) {
+                AppState.island-full = !AppState.island-full;
+                return accept;
+            }
             if (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && !AppState.show-settings
                 && (e.text == "/" || (!AppState.vim-enabled && !root.picking-emoji && (e.text == "k" || e.text == "K")))) {
                 AppState.show-switcher = !AppState.show-switcher;
@@ -424,8 +443,8 @@ export component AppWindow inherits Window {
                 // a left press in it selects it (AppState.island-press)
                 property <int> lp: AppState.left-release;
                 changed lp => { AppState.island-press("top", self.absolute-position, self.width, self.height); }
-                height: Theme.phone ? root.above : AppState.top-bar;
-                visible: !Theme.capture-shell;
+                height: root.full != "" ? 0px : Theme.phone ? root.above : AppState.top-bar;
+                visible: !Theme.capture-shell && root.full == "";
                 focus-on-click: false;
                 property <int> tick: AppState.pane-tick;
                 changed tick => {
@@ -485,15 +504,15 @@ export component AppWindow inherits Window {
             visible: !root.hole;
             // every island's shadow, in one layer under them all: one island's shadow never
             // falls on another's edge or outline (the islands draw none of their own)
-            if Theme.shadow-islands: shadows := Rectangle {
+            if Theme.shadow-islands && root.full == "": shadows := Rectangle {
                 property <length> r: Theme.corner-eq(Theme.r-island);
                 // (the title bar's keep the theme's corners)
                 property <length> tr: Theme.corner-eq(Theme.r-lg);
                 property <length> h: parent.height - Theme.island-gap;
                 property <length> ly: root.lists-y;
                 // the island right of the sidebar, and the message box's under a chat's
-                property <length> mx: side.x + side.width + root.apart;
-                property <length> mw: parent.width - Theme.island-gap - self.mx - (root.members-shown ? Theme.members-w + root.apart : 0px);
+                property <length> mx: side.x + side.width + root.step;
+                property <length> mw: parent.width - Theme.island-gap - self.mx - (root.members-shown ? Theme.members-w + root.step : 0px);
                 property <bool> split: !root.paged && AppState.composer-island;
                 // the title bar's, as an island: above this layer, 10 px from the window's edges
                 property <length> ty: root.lists-y - 10px - AppState.top-h;
@@ -504,21 +523,38 @@ export component AppWindow inherits Window {
                 if AppState.top-island && tb.win-w > 0: Shade { x: tb.win-x; y: parent.ty; width: tb.win-w; height: AppState.top-h; r: parent.tr; }
                 Shade { x: rail.x; y: parent.ly; width: rail.width; height: parent.h - parent.ly; r: parent.r; }
                 Shade { x: side.x; y: parent.ly; width: side.width; height: parent.h - parent.ly; r: parent.r; }
-                Shade { x: parent.mx; y: root.paged ? root.page-top : 0px; width: parent.mw; height: root.paged ? parent.h - self.y : parent.split ? AppState.chat-box-top - Theme.island-step : parent.h; r: parent.r; }
-                if shadows.split: Shade { x: parent.mx; y: AppState.chat-box-top; width: parent.mw; height: parent.h - AppState.chat-box-top; r: parent.r; }
-                if root.members-shown: Shade { x: parent.width - Theme.island-gap - Theme.members-w; y: root.page-top; width: Theme.members-w; height: parent.h - self.y; r: parent.r; }
+                // (a phone's pages have none)
+                if !Theme.phone: Shade { x: parent.mx; y: root.paged ? root.page-top : 0px; width: parent.mw; height: root.paged ? parent.h - self.y : parent.split ? AppState.chat-box-top - Theme.island-step : parent.h; r: parent.r; }
+                if shadows.split && !Theme.phone: Shade { x: parent.mx; y: AppState.chat-box-top; width: parent.mw; height: parent.h - AppState.chat-box-top; r: parent.r; }
+                if root.members-shown && !Theme.phone: Shade { x: parent.width - Theme.island-gap - Theme.members-w; y: root.page-top; width: Theme.members-w; height: parent.h - self.y; r: parent.r; }
+            }
+            // the island alone on screen (a full one, a phone's page): one fill to the window's
+            // edges, under a phone's bars too
+            if Theme.lone: Rectangle {
+                x: Theme.phone ? root.width : 0px;
+                y: -root.above;
+                width: parent.width - self.x;
+                height: root.height;
+                background: Theme.glass;
+                Rectangle {
+                    y: 0;
+                    height: min(parent.height, 90px);
+                    background: @linear-gradient(180deg, Theme.sheen 0%, transparent 100%);
+                }
             }
             HorizontalLayout {
-                padding: Theme.island-gap;
+                padding: Theme.phone ? 0px : root.gap;
+                padding-left: root.gap;
                 padding-top: 0px;
-                spacing: Theme.island-step;
+                spacing: root.step;
                 // the rail is a keyboard pane too: j / k, Enter (opens a server or a DM, toggles a
                 // filter), l back. Its order: Home, the DMs under it, the platforms, the servers.
                 rail := FocusScope {
                     // a left press in it selects it (AppState.island-press)
                     property <int> lp: AppState.left-release;
                     changed lp => { AppState.island-press("rail", self.absolute-position, self.width, self.height); }
-                    width: 74px;
+                    width: root.full != "" ? 0px : 74px;
+                    visible: root.full == "";
                     property <int> tick: AppState.pane-tick;
                     property <int> dms: AppState.rail-dms.length;
                     property <int> count: AppState.rail-ws.length + self.dms + AppState.servers.length;
@@ -582,7 +618,7 @@ export component AppWindow inherits Window {
                     }
                     Rail {
                         y: root.lists-y;
-                        height: parent.height - self.y;
+                        height: parent.height - self.y - (Theme.phone ? root.gap : 0px);
                         shade: false;
                         empty-clicked => { rail.focus(); }
                     }
@@ -590,12 +626,14 @@ export component AppWindow inherits Window {
                     // shows on the button inside
                     if AppState.pane == "rail" && !Theme.phone: IslandRing { radius: Theme.r-island; }
                 }
+                if Theme.phone: Rectangle { width: max(0px, Theme.island-step); }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {
                     // a left press in it selects it (AppState.island-press)
                     property <int> lp: AppState.left-release;
                     changed lp => { AppState.island-press("sidebar", self.absolute-position, self.width, self.height); }
-                    width: Theme.sidebar-w;
+                    width: root.full != "" && root.full != "sidebar" ? 0px : Theme.sidebar-w;
+                    visible: root.full == "" || root.full == "sidebar";
                     property <int> tick: AppState.pane-tick;
                     property <bool> w-pending;
                     changed tick => {
@@ -655,14 +693,14 @@ export component AppWindow inherits Window {
                     TouchArea {
                         clicked => { side.focus(); }
                     }
-                    if root.home: HomeSidebar { y: root.lists-y; height: parent.height - self.y; }
-                    if !root.home: ChannelSidebar { y: root.lists-y; height: parent.height - self.y; }
-                    if AppState.pane == "sidebar" && !Theme.phone: IslandRing { radius: Theme.r-island; }
+                    if root.home: HomeSidebar { y: root.lists-y; height: parent.height - self.y - (Theme.phone ? root.gap : 0px); }
+                    if !root.home: ChannelSidebar { y: root.lists-y; height: parent.height - self.y - (Theme.phone ? root.gap : 0px); }
+                    if AppState.pane == "sidebar" && !Theme.lone: IslandRing { radius: Theme.r-island; }
                 }
-                // (a page ends here: its own gap, and the next one's)
-                if Theme.phone: Rectangle { width: root.page-gap; }
+                // (a phone's first page ends here)
+                if Theme.phone: Rectangle { width: root.gap; }
                 // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
-                if root.paged: page := FocusScope {
+                if root.paged && (root.full == "" || root.full == "main"): page := FocusScope {
                     // a left press in it selects it (AppState.island-press)
                     property <int> lp: AppState.left-release;
                     changed lp => { AppState.island-press("page", self.absolute-position, self.width, self.height); }
@@ -730,10 +768,15 @@ export component AppWindow inherits Window {
                     if Theme.phone: PageBar {
                         text: root.home-overview ? "Home" : root.home-friends ? "Friends" : AppState.server-name;
                     }
-                    if AppState.pane == "page" && !Theme.phone: IslandRing { radius: Theme.r-island; }
+                    if AppState.pane == "page" && !Theme.lone: IslandRing { radius: Theme.r-island; }
                 }
-                if !root.paged: ChatPanel { horizontal-stretch: 1; min-width: 0px; }
-                if Theme.phone && root.members-shown: Rectangle { width: root.page-gap; }
+                // (out of sight behind a full island, not gone: it keeps its place and its draft)
+                if !root.paged: ChatPanel {
+                    visible: root.full == "" || root.full == "main";
+                    horizontal-stretch: self.visible ? 1 : 0;
+                    min-width: 0px;
+                    max-width: self.visible ? 100000px : 0px;
+                }
                 if root.members-shown: Rectangle {
                     width: Theme.members-w;
                     MembersPanel {
@@ -743,10 +786,20 @@ export component AppWindow inherits Window {
                     }
                     if Theme.phone: PageBar { text: "Members"; }
                     // outside the panel: it clips its content, and the outline with it
-                    if AppState.pane == "members" && !Theme.phone: IslandRing { radius: Theme.r-island; }
+                    if AppState.pane == "members" && !Theme.lone: IslandRing { radius: Theme.r-island; }
                 }
             }
             }
+        }
+
+        // a full island that isn't a chat (its header has the button): the way back
+        if root.full != "" && (root.full != "main" || root.paged): IconButton {
+            // (beside the button in the sidebar's corner)
+            x: parent.width - self.width - (root.full == "sidebar" ? 58px : 12px);
+            y: 12px;
+            icon: Icons.fullscreen-exit;
+            active: true;
+            clicked => { AppState.island-full = false; }
         }
 
         if root.hole: XrayFrame { }
@@ -793,10 +846,10 @@ export component AppWindow inherits Window {
             // Settings takes the keyboard from the pane under it (vim in the message box would
             // keep Esc for itself), so Esc closes it
             init => { keys.focus(); }
-            x: Theme.phone ? 6px : 48px;
-            y: Theme.phone ? Theme.safe-top + 6px : 52px;
+            x: Theme.phone ? 0px : 48px;
+            y: Theme.phone ? 0px : 52px;
             width: parent.width - 2 * self.x;
-            height: parent.height - (Theme.phone ? Theme.safe-top + 12px : 92px);
+            height: Theme.phone ? root.height : parent.height - 92px;
         }
         if AppState.show-add-account: Scrim {
             // (not while a sign-in goes on in another window, or on the phone: a click back in Zeux

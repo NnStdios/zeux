@@ -581,7 +581,8 @@ component SidebarFooter inherits VerticalLayout {
 }
 
 export component ChannelSidebar inherits Glass {
-    radius: Theme.r-island;
+    lone: Theme.island-full;
+    radius: Theme.island-full ? 0px : Theme.r-island;
     width: Theme.sidebar-w;
     clip: true;
     property <color> pc: Theme.proto(AppState.server-protocol);
@@ -943,7 +944,8 @@ component InviteRow inherits Rectangle {
 }
 
 export component HomeSidebar inherits Glass {
-    radius: Theme.r-island;
+    lone: Theme.island-full;
+    radius: Theme.island-full ? 0px : Theme.r-island;
     width: Theme.sidebar-w;
     clip: true;
     VerticalLayout {

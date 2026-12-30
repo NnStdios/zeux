@@ -2413,7 +2413,8 @@ component MemberRow inherits Rectangle {
 
 // The member list. Keyboard (Ctrl+W l from the chat): j / k, Enter opens the profile, / filters.
 export component MembersPanel inherits Glass {
-    radius: Theme.r-island;
+    lone: Theme.lone;
+    radius: Theme.lone ? 0px : Theme.r-island;
     width: Theme.members-w;
     clip: true;
     // bump: put the focus in the filter field (it may be open already)
@@ -2634,13 +2635,14 @@ component RecordBar inherits Rectangle {
 export component ChatPanel inherits Rectangle {
     property <color> pc: Theme.proto(AppState.server-protocol);
     // the message box as its own island under the chat's (Settings: Message box), or in it
-    property <bool> split: AppState.composer-island;
+    property <bool> split: AppState.composer-island && !Theme.lone;
     // where the message box begins (the chat's island ends a gap above it, split)
     property <length> box-top: cbox.y + composer.y;
     // (their shadows are in the app's layer under all the islands)
     changed box-top => { AppState.chat-box-top = self.box-top; }
     chat-bg := Glass {
-        radius: Theme.r-island;
+        lone: Theme.lone;
+        radius: Theme.lone ? 0px : Theme.r-island;
         shade: false;
         x: 0;
         y: 0;
@@ -3439,6 +3441,13 @@ export component ChatPanel inherits Rectangle {
                                 AppState.show-members = !AppState.show-members;
                             }
                         }
+                    }
+                    // (a phone's fills the window as it is)
+                    if !Theme.phone: IconButton {
+                        icon: Theme.island-full ? Icons.fullscreen-exit : Icons.fullscreen;
+                        active: Theme.island-full;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.island-full = !AppState.island-full; }
                     }
                     // a phone: the search's place is there once it's asked for
                     if Theme.phone && !root.seeking: IconButton {
@@ -4936,7 +4945,8 @@ export component ChatPanel inherits Rectangle {
     }
     // the keyboard in the chat (its header, messages, or the box in it): the chat's island
     // outlined, in its own shape; split, the message box's island lights up while you type in it
-    if AppState.pane == "header" || AppState.pane == "timeline" || (!root.split && AppState.pane == "composer"): IslandRing {
+    // (alone on screen there is no other to tell it from)
+    if !Theme.lone && (AppState.pane == "header" || AppState.pane == "timeline" || (!root.split && AppState.pane == "composer")): IslandRing {
         radius: Theme.r-island;
         x: 0;
         y: 0;
