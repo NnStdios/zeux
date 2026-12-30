@@ -63,6 +63,7 @@ mod screens;
 mod setfind;
 mod share;
 mod signin;
+mod sounds;
 mod splash;
 mod status;
 mod sysfont;
@@ -3774,6 +3775,31 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_new_above_done(|go| with_app(|app, ui| backend::new_above_done(app, ui, go)));
     s.on_go_to_reply(|i| with_app(|app, ui| backend::go_to_reply(app, ui, i.max(0) as usize)));
     s.on_back_to_reply(|go| with_app(|app, ui| backend::back_to_reply(app, ui, go)));
+    for ring in [false, true] {
+        let list = sounds::choices(ring);
+        let ids = model(list.iter().map(|c| c.0.into()).collect());
+        let names = model(list.iter().map(|c| c.1.into()).collect());
+        if ring {
+            s.set_ring_ids(ids);
+            s.set_ring_names(names);
+        } else {
+            s.set_sound_ids(ids);
+            s.set_sound_names(names);
+        }
+    }
+    s.on_sound_index(|picks, platform, ring| sounds::index(&picks, &platform, ring) as i32);
+    s.on_sound_pick(|platform, ring, id| {
+        let ui = ui();
+        let s = st(&ui);
+        s.set_sounds(sounds::pick(&s.get_sounds(), &platform, ring, &id).into());
+        s.invoke_caret_changed();
+        zeux_voice::stop_sound();
+        backend::sound(&s, &id, ring);
+    });
+    s.on_sound_try(|id, ring| {
+        zeux_voice::stop_sound();
+        backend::sound(&st(&ui()), &id, ring);
+    });
     s.on_quiet_means(|t| notify::quiet_means(&t).into());
     s.on_emoji_complete(|text, cursor| {
         let ui = ui();

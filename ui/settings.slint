@@ -2809,6 +2809,57 @@ component VoicePage inherits VerticalLayout {
 }
 
 // ---------------- Notifications ----------------
+// A platform's sound for a message, or (`ring`) for a call: picked from a list, which plays it.
+component SoundRow inherits SettingRow {
+    in property <string> platform;
+    in property <bool> ring;
+    property <[string]> ids: root.ring ? AppState.ring-ids : AppState.sound-ids;
+    property <[string]> names: root.ring ? AppState.ring-names : AppState.sound-names;
+    property <int> now: AppState.sound-index(AppState.sounds, root.platform, root.ring);
+    title: Theme.proto-name(root.platform);
+    off-default: root.now != AppState.sound-index("", root.platform, root.ring);
+    reset => { AppState.sound-pick(root.platform, root.ring, ""); }
+    IconButton {
+        icon: Icons.play;
+        icon-size: 16px;
+        visible: root.ids[root.now] != "none";
+        clicked => { AppState.sound-try(root.ids[root.now], root.ring); }
+    }
+    Dropdown {
+        options: root.ids;
+        labels: root.names;
+        value: root.ids[root.now];
+        text: root.names[root.now];
+        index: root.now;
+        picked(v) => { AppState.sound-pick(root.platform, root.ring, v); }
+    }
+}
+
+component SoundCard inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> ring;
+    spacing: 8px;
+    SectionLabel { text: root.title; }
+    if root.ring: Text {
+        text: "While somebody calls you in a direct message. Zeux gets such calls on Discord for now; the others ring once theirs come too.";
+        color: Theme.text-faint;
+        font-size: Theme.fs-xs;
+        wrap: word-wrap;
+    }
+    Card {
+        height: rows.preferred-height;
+        rows := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            for p[i] in AppState.login-platforms: VerticalLayout {
+                if i > 0: Divider { }
+                SoundRow { platform: p; ring: root.ring; }
+            }
+        }
+    }
+}
+
 component NotificationsPage inherits VerticalLayout {
     spacing: 18px;
     PageTitle {
@@ -2911,7 +2962,7 @@ component NotificationsPage inherits VerticalLayout {
                 }
             }
             Divider { }
-            SettingRow { title: "Sound"; desc: "A short sound with each one (the desktop's own sound stays off)"; Toggle { checked <=> AppState.notify-sound; toggled => { AppState.caret-changed(); } } }
+            SettingRow { title: "Sound"; desc: "A sound with each one, and while a call rings: pick them for each platform below (the desktop's own sound stays off)"; Toggle { checked <=> AppState.notify-sound; toggled => { AppState.caret-changed(); } } }
             Divider { }
             SettingRow { title: "Once per chat"; desc: AppState.notify-first ? "Only a chat's first new message: nothing more from it while that waits unread." : "Every new message, however many come."; Toggle { checked <=> AppState.notify-first; toggled => { AppState.caret-changed(); } } }
             Divider { }
@@ -2957,6 +3008,8 @@ component NotificationsPage inherits VerticalLayout {
             SettingRow { title: "Voice sounds"; desc: "A short sound when you mute, unmute, deafen or undeafen"; Toggle { checked <=> AppState.notify-sounds; toggled => { AppState.caret-changed(); } } }
         }
     }
+    if AppState.notify-sound: SoundCard { title: "SOUND OF A NEW MESSAGE"; }
+    if AppState.notify-sound: SoundCard { title: "RINGTONE"; ring: true; }
 }
 
 // ---------------- Keybinds (and Vim) ----------------

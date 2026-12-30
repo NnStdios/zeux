@@ -1186,8 +1186,14 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
     crate::overlay::notes(ui, &pops);
     // the pop-up and the sound each have their own setting
     if !pops.is_empty() && s.get_notify_sound() {
-        let out = s.get_output_device().to_string();
-        zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
+        let picks = s.get_sounds();
+        let id = pops.iter().map(|n| crate::sounds::of(&picks, n.account.split('/').next().unwrap_or(""), false)).find(|id| *id != zeux_voice::sounds::NONE);
+        // (a flood of messages isn't a flood of sounds)
+        let soon = SOUNDED.get().is_some_and(|t| t.elapsed() < SOUND_GAP);
+        if let Some(id) = id.filter(|_| !soon) {
+            SOUNDED.set(Some(std::time::Instant::now()));
+            sound(&s, id, false);
+        }
     }
     if !pops.is_empty() && s.get_notify_taskbar() {
         use crate::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
@@ -1199,6 +1205,21 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
         let keys: Vec<String> = s.get_recent_reactions().iter().take(n).map(|k| k.to_string()).collect();
         with_pictures(pops, keys, PICTURE_WAITS);
     }
+}
+
+thread_local! {
+    /// When a message last made a sound.
+    static SOUNDED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+const SOUND_GAP: Duration = Duration::from_millis(1500);
+
+/// Plays a message's sound or (`ring`) a call's, where the calls play.
+pub fn sound(s: &crate::AppState, id: &str, ring: bool) {
+    if zeux_voice::sounds::length(id, ring).is_zero() {
+        return;
+    }
+    let out = s.get_output_device().to_string();
+    zeux_voice::play_sound(id, ring, (!out.is_empty()).then_some(out));
 }
 
 /// How often it's looked whether a notification's picture came, and how long between.
@@ -7704,10 +7725,8 @@ fn into_call(ui: &AppWindow, account: &str, room: &str, server: Option<String>) 
 
 // ------------------------------------------------------------------ calls in DMs
 
-/// How often a call that comes in sounds.
-const RING: Duration = Duration::from_millis(2600);
-
 thread_local! {
+    /// A call that comes in sounds again.
     static RINGING: Timer = Timer::default();
 }
 
@@ -7821,7 +7840,7 @@ fn ring_in(ui: &AppWindow, account: String, room: String, on: bool) {
     if !new || hushed(&s, &key.0) {
         return;
     }
-    RINGING.with(|t| t.start(slint::TimerMode::Repeated, RING, ring_sound));
+    RINGING.with(|t| t.start(slint::TimerMode::Repeated, crate::sounds::every(ringtone(&s)), ring_sound));
     ring_sound();
     if ui.global::<crate::Theme>().get_focused() {
         return;
@@ -7849,16 +7868,27 @@ fn ring_sound() {
     let talks = with_net(|n| n.voice.clone()).flatten().is_some_and(|a| own_sound(&a));
     let quiet = with_net(|n| n.rings.last().map(|k| k.0.clone())).flatten().is_none_or(|a| hushed(&s, &a));
     if s.get_notify_sound() && !quiet && !talks {
-        let out = s.get_output_device().to_string();
-        zeux_voice::play_cue(zeux_voice::Cue::Ring, (!out.is_empty()).then_some(out));
+        sound(&s, ringtone(&s), true);
     }
+}
+
+/// The latest call's, by its platform.
+fn ringtone(s: &crate::AppState) -> &'static str {
+    let account = with_net(|n| n.rings.last().map(|k| k.0.clone())).flatten().unwrap_or_default();
+    crate::sounds::of(&s.get_sounds(), account.split('/').next().unwrap_or(""), true)
 }
 
 /// The card of the call that comes in: the latest one, if there are more.
 fn show_ring(ui: &AppWindow) {
     let s = st(ui);
     let Some(key) = with_net(|n| n.rings.last().cloned()).flatten() else {
-        RINGING.with(|t| t.stop());
+        // (its tune doesn't play on into the call)
+        if RINGING.with(|t| t.running()) {
+            RINGING.with(|t| t.stop());
+            zeux_voice::stop_sound();
+        }
+        #[cfg(windows)]
+        crate::toasts::call_over();
         return s.set_ringing(false);
     };
     let (name, avatar, user) = caller(&key);
@@ -7876,6 +7906,7 @@ fn show_ring(ui: &AppWindow) {
 pub fn answer(app: &mut App, ui: &AppWindow, yes: bool) {
     let Some((account, room)) = with_net(|n| n.rings.last().cloned()).flatten() else { return };
     if yes {
+        zeux_voice::stop_sound();
         crate::open_chat_of(app, ui, &account, &room);
         return call_dm(app, ui, &account, &room);
     }

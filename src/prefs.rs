@@ -330,6 +330,8 @@ pub struct Prefs {
     /// a notification lights up the taskbar button
     pub notify_taskbar: bool,
     pub notify_sound: bool,
+    /// which sound a message and a call make, by platform (src/sounds.rs)
+    pub sounds: String,
     pub notify_first: bool,
     /// no notifications between two times of the day
     pub notify_quiet: bool,
@@ -436,6 +438,7 @@ impl Default for Prefs {
             notify_taskbar: true,
             notify_popups: true,
             notify_sound: true,
+            sounds: String::new(),
             notify_quiet_hours: "22:00-8:00".into(),
             notify_words: String::new(),
             notify_quiet: false,
@@ -627,6 +630,7 @@ impl Prefs {
             put("notify_popups", self.notify_popups.to_string());
             put("notify_taskbar", self.notify_taskbar.to_string());
             put("notify_sound", self.notify_sound.to_string());
+            put("sounds", self.sounds.clone());
             put("notify_first", self.notify_first.to_string());
             put("notify_quiet", self.notify_quiet.to_string());
             put("notify_words", self.notify_words.clone());
@@ -942,6 +946,7 @@ impl Prefs {
                 "notify_popups" => self.notify_popups = b,
                 "notify_taskbar" => self.notify_taskbar = b,
                 "notify_sound" => self.notify_sound = b,
+                "sounds" => self.sounds = v.clone(),
                 "notify_first" => self.notify_first = b,
                 "notify_quiet" => self.notify_quiet = b,
                 "notify_words" => self.notify_words = v.clone(),

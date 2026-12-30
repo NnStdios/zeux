@@ -1292,6 +1292,16 @@ export global AppState {
     // a notification lights up the taskbar button
     in-out property <bool> notify-taskbar: true;
     in-out property <bool> notify-sound: true;
+    // which sound a message and a call (`ring`) make, by platform, as it's saved (src/sounds.rs);
+    // those there are; a platform's place among them; one picked ("": as it comes), and heard
+    in-out property <string> sounds;
+    in property <[string]> sound-ids;
+    in property <[string]> sound-names;
+    in property <[string]> ring-ids;
+    in property <[string]> ring-names;
+    pure callback sound-index(string, string, bool) -> int;
+    callback sound-pick(string, bool, string);
+    callback sound-try(string, bool);
     in-out property <bool> notify-first: true;
     // no notifications between two times of the day
     in-out property <bool> notify-quiet: false;
