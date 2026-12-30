@@ -155,58 +155,77 @@ component SettingRow inherits HorizontalLayout {
 // it for each stop. A click on the bar adds a stop there (its colour taken from the gradient),
 // a pin is picked by a click, moved by dragging (between its neighbours) and its colour opened
 // by a double click (`edit`); right-click removes one (one always stays: a solid colour).
+// A finger has larger pins and all the room round them: it takes the nearest one, drags it as
+// soon as it moves (the page stays), a tap on a pin removes it, and one held without moving is
+// only picked.
 component GradientRamp inherits Rectangle {
     in-out property <int> selected: 0;
     out property <int> picked: min(root.selected, Theme.grad-n - 1);
     callback edit(int);
+    property <length> bar-h: AppState.touch ? 30px : 22px;
+    property <length> pin: AppState.touch ? 24px : 14px;
     width: 300px;
-    height: 40px;
+    height: root.bar-h + root.pin + 4px;
     pure public function pos(i: int) -> float {
         return i == 0 ? Theme.grad-p1 : i == 1 ? Theme.grad-p2 : i == 2 ? Theme.grad-p3 : Theme.grad-p4;
     }
     pure public function stop-color(i: int) -> color {
         return i == 0 ? Theme.grad-c1 : i == 1 ? Theme.grad-c2 : i == 2 ? Theme.grad-c3 : Theme.grad-c4;
     }
+    function add(at: float) {
+        let i = AppState.grad-add(at);
+        if (i >= 0) {
+            root.selected = i;
+            AppState.theme-touched("accent_gradient");
+        }
+    }
+    function remove(i: int) {
+        root.selected = AppState.grad-remove(i);
+        AppState.theme-touched("accent_gradient");
+    }
+    // the pin nearest to a place along the bar
+    pure function near(at: float) -> int {
+        let a = abs(root.pos(0) - at);
+        let b = Theme.grad-n > 1 ? abs(root.pos(1) - at) : 9;
+        let c = Theme.grad-n > 2 ? abs(root.pos(2) - at) : 9;
+        let d = Theme.grad-n > 3 ? abs(root.pos(3) - at) : 9;
+        let m = min(a, b, c, d);
+        return m == a ? 0 : m == b ? 1 : m == c ? 2 : 3;
+    }
     bar := Rectangle {
-        x: 7px;
+        x: root.pin / 2;
         y: 0;
-        width: parent.width - 14px;
-        height: 22px;
+        width: parent.width - root.pin;
+        height: root.bar-h;
         IconShape {
-            r: Theme.icon-radius(22px);
+            r: Theme.icon-radius(root.bar-h);
             fill: Theme.accent-gradient-x;
             stroke: Theme.glass-border;
             stroke-width: 1px;
         }
-        TouchArea {
+        if !AppState.touch: TouchArea {
             mouse-cursor: Theme.grad-n < 4 ? copy : default;
-            clicked => {
-                let i = AppState.grad-add(self.mouse-x / self.width);
-                if (i >= 0) {
-                    root.selected = i;
-                    AppState.theme-touched("accent_gradient");
-                }
-            }
+            clicked => { root.add(self.mouse-x / self.width); }
         }
     }
     for i in [0, 1, 2, 3]: ColorDot {
         visible: i < Theme.grad-n;
         x: bar.x + bar.width * root.pos(i) - self.width / 2;
         y: bar.height + 3px;
-        width: 14px;
-        height: 14px;
+        width: root.pin;
+        height: root.pin;
         value: root.stop-color(i);
         on: root.picked == i;
-        hovered: pa.has-hover;
+        hovered: pa.has-hover || (fa.held == i && fa.moving);
         pa := TouchArea {
+            enabled: !AppState.touch;
             mouse-cursor: ew-resize;
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                     root.selected = i;
                 }
                 if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
-                    root.selected = AppState.grad-remove(i);
-                    AppState.theme-touched("accent_gradient");
+                    root.remove(i);
                 }
             }
             double-clicked => {
@@ -218,6 +237,59 @@ component GradientRamp inherits Rectangle {
                     AppState.grad-move(i, (parent.x + self.mouse-x - bar.x) / bar.width);
                     AppState.theme-touched("accent_gradient");
                 }
+            }
+        }
+    }
+    // a finger: over all of it and a little round it. Under the bar's middle the pins, above it
+    // the bar. (A press that starts here is its own from the first pixel: the page under it
+    // would take it to scroll, `finger-grabs`.)
+    fa := TouchArea {
+        property <int> held: -1;
+        property <bool> moving;
+        property <bool> long;
+        property <length> off;
+        enabled: AppState.touch;
+        x: -10px;
+        y: -8px;
+        width: parent.width + 20px;
+        height: parent.height + 16px;
+        pure function at(x: length) -> float {
+            return (x - 10px - bar.x) / bar.width;
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                AppState.finger-grabs();
+                let i = root.near(self.at(self.mouse-x));
+                self.moving = false;
+                self.long = false;
+                self.off = bar.width * root.pos(i) - bar.width * self.at(self.mouse-x);
+                self.held = abs(self.off) < 26px ? i : -1;
+                if (self.held >= 0) {
+                    root.selected = self.held;
+                }
+            }
+            if (e.kind == PointerEventKind.up) {
+                if (!self.moving && self.mouse-y - 8px < root.bar-h) {
+                    root.add(self.at(self.mouse-x));
+                } else if (!self.moving && self.held >= 0 && !self.long) {
+                    root.remove(self.held);
+                }
+            }
+            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                self.held = -1;
+                self.moving = false;
+            }
+        }
+        Timer {
+            interval: 450ms;
+            running: fa.held >= 0 && !fa.moving && !fa.long;
+            triggered => { fa.long = true; }
+        }
+        moved => {
+            if (self.held >= 0 && (self.moving || abs(self.mouse-x - self.pressed-x) > 6px)) {
+                self.moving = true;
+                AppState.grad-move(self.held, self.at(self.mouse-x + self.off));
+                AppState.theme-touched("accent_gradient");
             }
         }
     }
@@ -1449,7 +1521,8 @@ component AppearancePage inherits VerticalLayout {
                 SettingRow {
                     title: "Accent gradient";
                     theme-key: "accent_gradient";
-                    desc: "Click the bar to add a stop (up to 4), drag a pin to move it, double-click it (or the swatch) for its colour and position, right-click it to remove it. One stop is a solid colour.";
+                    desc: AppState.touch ? "Tap the bar to add a stop (up to 4), drag a pin to move it, tap it to remove it, hold it to pick it for the swatch (its colour and position). One stop is a solid colour."
+                        : "Click the bar to add a stop (up to 4), drag a pin to move it, double-click it (or the swatch) for its colour and position, right-click it to remove it. One stop is a solid colour.";
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: end;

@@ -2366,7 +2366,13 @@ enum GestureRecognitionState {
     #[default]
     Idle,
     /// 2 fingers down, waiting for movement to exceed threshold.
-    TwoFingersDown { finger_ids: (i32, i32), initial_distance: f32, last_angle: euclid::Angle<f32> },
+    TwoFingersDown {
+        finger_ids: (i32, i32),
+        initial_distance: f32,
+        last_angle: euclid::Angle<f32>,
+        /// Zeux: the place between them, two fingers moved together pan.
+        middle: LogicalPoint,
+    },
     /// Actively synthesizing PinchGesture/RotationGesture events.
     Pinching {
         finger_ids: (i32, i32),
@@ -2521,7 +2527,13 @@ impl TouchState {
                 finger_ids,
                 initial_distance,
                 last_angle,
+                middle: position,
             };
+            let mid = self.gesture_midpoint();
+            if let GestureRecognitionState::TwoFingersDown { middle, .. } = &mut self.gesture_state
+            {
+                *middle = mid.unwrap_or(position);
+            }
 
             events.push(MouseEvent::Released {
                 position: primary_pos,
@@ -2563,11 +2575,17 @@ impl TouchState {
                 finger_ids,
                 initial_distance,
                 last_angle,
+                middle,
             } if is_gesture_finger => {
                 if let Some((dist, angle)) = self.gesture_geometry() {
+                    let gone = self
+                        .gesture_midpoint()
+                        .map_or(0.0, |m| (m - middle).cast::<f32>().length());
                     let delta_dist = (dist - initial_distance).abs();
                     let delta_angle = (angle - last_angle).signed().to_degrees().abs();
-                    if delta_dist > Self::PINCH_THRESHOLD || delta_angle > Self::ROTATION_THRESHOLD
+                    if delta_dist > Self::PINCH_THRESHOLD
+                        || delta_angle > Self::ROTATION_THRESHOLD
+                        || gone > Self::PINCH_THRESHOLD
                     {
                         // Re-snapshot so the first gesture event starts from
                         // the current geometry rather than accumulating the
@@ -2602,7 +2620,10 @@ impl TouchState {
 
                     let current_scale =
                         if initial_distance > 0.0 { dist / initial_distance } else { 1.0 };
-                    let scale_delta = current_scale - last_scale;
+                    // Zeux: as a share of the last one, as whoever adds them up multiplies them
+                    // (the difference alone zoomed 2.7 times for fingers twice as far apart).
+                    let scale_delta =
+                        if last_scale > 0.0 { current_scale / last_scale - 1.0 } else { 0.0 };
 
                     // `.signed()` wraps to [-pi, pi] so crossing the ±180°
                     // atan2 boundary doesn't produce a full-revolution jump.

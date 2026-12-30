@@ -1917,7 +1917,8 @@ export component ImageViewer inherits Rectangle {
         root.oy = 0;
     }
     // fits the window (never enlarges)
-    property <float> fit: min(1, min((self.width - 120px) / max(1px, root.sw), (self.height - 140px) / max(1px, root.sh)));
+    // (a phone's screen is all for the picture: the buttons are over it)
+    property <float> fit: min(1, min((self.width - (Theme.phone ? 0px : 120px)) / max(1px, root.sw), (self.height - (Theme.phone ? 0px : 140px)) / max(1px, root.sh)));
     in-out property <float> zoom: root.fit;
     // image center relative to the view center
     in-out property <length> ox;
@@ -1927,7 +1928,24 @@ export component ImageViewer inherits Rectangle {
     property <bool> dragging;
     // the button went down beside the picture: no pan, its release closes the viewer
     property <bool> beside;
-    animate zoom, ox, oy { duration: root.dragging ? 0ms : Theme.anim; easing: Motion.ease; }
+    animate zoom, ox, oy { duration: root.dragging || pinch.active ? 0ms : Theme.anim; easing: Motion.ease; }
+    // two fingers: the zoom when they began, and what of the picture was between them (from its
+    // middle, at zoom 1): it stays between them
+    property <float> z0;
+    property <length> px0;
+    property <length> py0;
+    // let go of by a finger: a picture smaller than its place goes back to it, a larger one
+    // keeps its edges from coming in past the window's
+    function settle() {
+        if (root.zoom <= root.fit * 1.02) {
+            root.reset();
+            return;
+        }
+        let rx = max(0px, (root.sw * root.zoom - root.width) / 2);
+        let ry = max(0px, (root.sh * root.zoom - root.height) / 2);
+        root.ox = clamp(root.ox, -rx, rx);
+        root.oy = clamp(root.oy, -ry, ry);
+    }
     init => {
         keys.focus();
     }
@@ -2008,6 +2026,24 @@ export component ImageViewer inherits Rectangle {
             return accept;
         }
     }
+    pinch := ScaleRotateGestureHandler {
+        width: 100%;
+        height: 100%;
+        started => {
+            root.dragging = false;
+            root.beside = false;
+            root.z0 = root.zoom;
+            root.px0 = (self.center.x - root.width / 2 - root.ox) / root.zoom;
+            root.py0 = (self.center.y - root.height / 2 - root.oy) / root.zoom;
+        }
+        updated => {
+            root.zoom = clamp(root.z0 * self.scale, root.fit * 0.6, max(8, root.fit * 8));
+            root.ox = self.center.x - root.width / 2 - root.px0 * root.zoom;
+            root.oy = self.center.y - root.height / 2 - root.py0 * root.zoom;
+        }
+        ended => { root.settle(); }
+        cancelled => { root.settle(); }
+    }
     ta := TouchArea {
         mouse-cursor: root.dragging ? grabbing : root.on-picture(self.mouse-x, self.mouse-y) ? grab : default;
         scroll-event(e) => {
@@ -2031,6 +2067,13 @@ export component ImageViewer inherits Rectangle {
             } else if (e.kind == PointerEventKind.up && root.dragging) {
                 root.dragging = false;
                 AppState.cursor-now(root.on-picture(self.mouse-x, self.mouse-y) ? "grab" : "default");
+                if (AppState.touch) {
+                    root.settle();
+                }
+            } else if (e.kind == PointerEventKind.cancel) {
+                // (a second finger: the two of them zoom)
+                root.dragging = false;
+                root.beside = false;
             } else if (e.kind == PointerEventKind.up && root.beside && e.button == PointerEventButton.left) {
                 root.beside = false;
                 // a click beside the picture closes it, like everywhere else (not when let go
@@ -2047,7 +2090,15 @@ export component ImageViewer inherits Rectangle {
             }
         }
         double-clicked => {
-            if (abs(root.zoom - 1) < 0.01) {
+            if (AppState.touch) {
+                // in where it was tapped, and back
+                if (root.fitted) {
+                    root.zoom-at(root.fit * 2.5, self.mouse-x, self.mouse-y);
+                    root.settle();
+                } else {
+                    root.reset();
+                }
+            } else if (abs(root.zoom - 1) < 0.01) {
                 root.reset();
             } else {
                 root.zoom-at(1, self.mouse-x, self.mouse-y);
@@ -2067,7 +2118,9 @@ export component ImageViewer inherits Rectangle {
     // title
     Text {
         x: 24px;
-        y: 18px;
+        y: 18px + Theme.safe-top;
+        width: min(self.preferred-width, parent.width - 24px - 80px);
+        overflow: elide;
         text: AppState.viewer-title;
         color: #ffffffcc;
         font-size: Theme.fs-sm;
@@ -2075,7 +2128,7 @@ export component ImageViewer inherits Rectangle {
     }
     IconButton {
         x: parent.width - self.width - 18px;
-        y: 12px;
+        y: 12px + Theme.safe-top;
         icon: Icons.x;
         tint: #ffffffcc;
         clicked => { AppState.show-image = false; }
@@ -2083,7 +2136,7 @@ export component ImageViewer inherits Rectangle {
     // the sharper picture still coming: a quarter ring going round, beside the close button
     if AppState.viewer-loading: Spinner {
         x: parent.width - 18px - 32px - 12px - self.width;
-        y: 12px + (32px - self.height) / 2;
+        y: 12px + Theme.safe-top + (32px - self.height) / 2;
     }
     // toolbar
     Rectangle {
