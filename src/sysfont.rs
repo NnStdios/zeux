@@ -1,6 +1,7 @@
 //! The desktop's UI font, for "Use the system font" (`theme.font = system`).
 //!
 //! Windows: the message font from the system metrics (Segoe UI unless changed).
+//! Android: the font it draws its own apps in (src/android/mod.rs).
 //! Linux: KDE's `kdeglobals`, else GNOME's `font-name` setting, else fontconfig's `sans-serif`.
 //! [`watch`] checks again every few seconds while the option is on, and calls back on a change.
 
@@ -62,7 +63,14 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+mod imp {
+    pub fn current() -> Option<String> {
+        crate::android::system_font()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 mod imp {
     use std::process::Command;
 

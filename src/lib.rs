@@ -3990,9 +3990,19 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_stay_changed(|| {
         let s = ui();
         #[cfg(target_os = "android")]
-        android::stay(st(&s).get_stay_connected());
+        {
+            let on = st(&s).get_stay_connected();
+            android::stay(on);
+            // it can't without: Android cuts the connection once the phone lies still for a while
+            android::limits(&s);
+            if on && !st(&s).get_bg_unlimited() {
+                android::limits_open("ask");
+            }
+        }
         st(&s).invoke_caret_changed();
     });
+    #[cfg(target_os = "android")]
+    s.on_bg_open(|what| android::limits_open(&what));
     s.on_leave_app(|| {
         #[cfg(target_os = "android")]
         android::home();

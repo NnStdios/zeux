@@ -113,6 +113,10 @@ fn life(e: &PollEvent<'_>) {
             if let Some(ui) = ui() {
                 ui.global::<CaretFx>().set_window_active(on);
                 crate::set_focused(&ui, on);
+                // (back from Android's settings, maybe)
+                if on {
+                    limits(&ui);
+                }
                 if !on {
                     crate::voicemsg::held_away(&ui);
                 }
@@ -143,6 +147,7 @@ pub fn start(ui: &AppWindow) {
     if s.get_stay_connected() {
         stay(true);
     }
+    limits(ui);
     zeux_core::set_opener(open);
     zeux_voice::ask_before_microphone(microphone);
     came();
@@ -214,6 +219,46 @@ pub fn home() {
 /// The short shake that says a finger is held down.
 pub fn buzz() {
     tell(jni_str!("buzz"), jni_sig!(() -> void), &[]);
+}
+
+/// The phone's own font (`sysfont::current`), given to Slint the first time: its family's name.
+pub fn system_font() -> Option<String> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    NAME.get_or_init(|| {
+        use slint::fontique_012::{fontique, shared_collection};
+        ACTIVITY.get()?;
+        let dir = std::env::temp_dir().join("fonts");
+        let files = call(jni_str!("systemFont"), jni_sig!((JString) -> JString[]), &[&dir.to_string_lossy()], |env, v| {
+            let a = env.cast_local::<JObjectArray<JString>>(v.l()?)?;
+            paths(env, &a)
+        })?;
+        let mut fonts = shared_collection();
+        let mut name = None;
+        for f in &files {
+            let Ok(b) = std::fs::read(f) else { continue };
+            // under the first one's name, the weights of one font
+            let over = fontique::FontInfoOverride { family_name: name.as_deref(), ..Default::default() };
+            let ids = fonts.register_fonts(fontique::Blob::new(std::sync::Arc::new(b)), Some(over));
+            if name.is_none() {
+                name = ids.first().and_then(|(id, _)| fonts.family_name(*id).map(String::from));
+            }
+        }
+        name
+    })
+    .clone()
+}
+
+/// Whether it may go on in the background, for the rows under Stay connected.
+pub fn limits(ui: &AppWindow) {
+    let s = st(ui);
+    s.set_bg_unlimited(ask(jni_str!("unlimited")).unwrap_or(true));
+    s.set_bg_xiaomi(ask(jni_str!("xiaomi")).unwrap_or(false));
+}
+
+/// "ask": Android's question whether it may; "page": Zeux's page in the phone's settings.
+pub fn limits_open(what: &str) {
+    let name = if what == "ask" { jni_str!("askUnlimited") } else { jni_str!("appPage") };
+    tell(name, jni_sig!(() -> void), &[]);
 }
 
 /// Connected while it isn't on screen (`AppState.stay-connected`).

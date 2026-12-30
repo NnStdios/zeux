@@ -2978,6 +2978,32 @@ component NotificationsPage inherits VerticalLayout {
                 reset => { AppState.stay-connected = false; AppState.stay-changed(); }
                 Toggle { checked <=> AppState.stay-connected; toggled => { AppState.stay-changed(); } }
             }
+            if AppState.android && AppState.stay-connected: Divider { }
+            if AppState.android && AppState.stay-connected: SettingRow {
+                title: "Battery limits";
+                desc: AppState.bg-unlimited ? "None for Zeux: it stays connected while the phone lies still, too."
+                    : "Android cuts the connection once the phone has been lying still for a while. Without the limits Zeux stays connected.";
+                if !AppState.bg-unlimited: Button {
+                    text: "Turn off";
+                    clicked => { AppState.bg-open("ask"); }
+                }
+                if AppState.bg-unlimited: Image {
+                    source: Icons.check;
+                    width: 18px;
+                    height: 18px;
+                    colorize: Theme.success;
+                }
+            }
+            if AppState.android && AppState.stay-connected && AppState.bg-xiaomi: Divider { }
+            if AppState.android && AppState.stay-connected && AppState.bg-xiaomi: SettingRow {
+                title: "Xiaomi's own limits";
+                desc: "This phone closes apps in the background by rules of its own. On Zeux's page in its settings: Autostart on, and Battery saver on No restrictions.";
+                Button {
+                    text: "Open";
+                    kind: "secondary";
+                    clicked => { AppState.bg-open("page"); }
+                }
+            }
             if AppState.android: Divider { }
             SettingRow { title: "Pop-ups"; desc: AppState.android ? "A notification for each one, while Zeux isn't on screen" : "A desktop notification for each one, while Zeux hasn't the focus"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
             Divider { }

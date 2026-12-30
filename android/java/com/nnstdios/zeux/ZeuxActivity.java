@@ -15,12 +15,19 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
+import android.graphics.fonts.Font;
+import android.graphics.text.PositionedGlyphs;
+import android.graphics.text.TextRunShaper;
 import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.webkit.MimeTypeMap;
@@ -28,8 +35,11 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -285,6 +295,87 @@ public class ZeuxActivity extends NativeActivity {
                 Log.w(TAG, "can't stay connected", e);
             }
         });
+    }
+
+    /** Whether Zeux may go on in the background: Doze (the phone lying still) leaves it alone. */
+    public boolean unlimited() {
+        return getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    /** Android asks the user whether it may. */
+    public void askUnlimited() {
+        show(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", getPackageName(), null)));
+    }
+
+    /** Whether it is a Xiaomi, Redmi or POCO phone, whose system closes apps by rules of its own. */
+    public boolean xiaomi() {
+        return "xiaomi".equalsIgnoreCase(Build.MANUFACTURER);
+    }
+
+    /** Zeux's page in the phone's settings (a Xiaomi's has its Autostart and Battery saver). */
+    public void appPage() {
+        show(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null)));
+    }
+
+    private void show(Intent i) {
+        runOnUiThread(() -> {
+            try {
+                startActivity(i);
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Log.w(TAG, "can't open " + i.getAction(), e);
+            }
+        });
+    }
+
+    /**
+     * The files of the font the phone writes its own apps in, one for each weight Zeux uses (all
+     * the same one where a font has every weight in it). By what Android draws a text with: the
+     * lists of fonts it has name neither the one a phone's maker put in nor one picked in its
+     * settings. A font that isn't a file Zeux may read is copied to `dir`.
+     */
+    public String[] systemFont(String dir) {
+        List<String> files = new ArrayList<>();
+        if (Build.VERSION.SDK_INT < 31) {
+            return new String[0]; // (Android 11 can't say)
+        }
+        for (int weight : new int[] { 400, 600, 700, 800 }) {
+            try {
+                Paint p = new Paint();
+                p.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
+                PositionedGlyphs g = TextRunShaper.shapeTextRun("Zeux", 0, 4, 0, 4, 0, 0, false, p);
+                if (g.glyphCount() > 0) {
+                    String file = file(g.getFont(0), dir);
+                    if (!files.contains(file)) {
+                        files.add(file);
+                    }
+                }
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "can't read the phone's font", e);
+            }
+        }
+        return files.toArray(new String[0]);
+    }
+
+    private static String file(Font f, String dir) throws IOException {
+        File is = f.getFile();
+        if (is != null && is.canRead()) {
+            return is.getPath();
+        }
+        ByteBuffer b = f.getBuffer().duplicate();
+        b.rewind();
+        // (a font of the same length has other tables, so another start)
+        ByteBuffer head = b.duplicate();
+        head.limit(Math.min(b.limit(), 4096));
+        File copy = new File(dir, "phone-" + b.limit() + "-" + Integer.toHexString(head.hashCode()) + ".ttf");
+        if (copy.length() != b.limit()) {
+            new File(dir).mkdirs();
+            try (FileChannel out = new FileOutputStream(copy).getChannel()) {
+                while (b.hasRemaining()) {
+                    out.write(b);
+                }
+            }
+        }
+        return copy.getPath();
     }
 
     private NotificationManager notes() {

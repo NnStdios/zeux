@@ -921,7 +921,7 @@ pub fn default_mono() -> &'static str {
 
 /// The default UI font before the bundled one. Saved settings hold the font in use, so a saved
 /// one equal to this was most likely never picked: it becomes the new default.
-pub const LEGACY_FONT: &str = if cfg!(windows) { "Segoe UI" } else { "Inter" };
+pub const LEGACY_FONT: &str = if cfg!(windows) { "Segoe UI" } else if cfg!(target_os = "android") { "Roboto" } else { "Inter" };
 
 #[cfg(test)]
 mod tests {

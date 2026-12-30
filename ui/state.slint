@@ -2053,6 +2053,11 @@ export global AppState {
     // wants for that)
     in-out property <bool> stay-connected;
     callback stay-changed();
+    // Android lets Zeux go on in the background without its battery limits, and this phone has
+    // more of its own; "ask": Android's question about it, "page": Zeux's page in its settings
+    in-out property <bool> bg-unlimited: true;
+    in-out property <bool> bg-xiaomi;
+    callback bg-open(string);
     // how far the chat on screen is scrolled up from its bottom (px, kept up to date by the
     // chat), and where a chat being opened should be put back to (0: its bottom)
     in-out property <float> chat-from-bottom;
