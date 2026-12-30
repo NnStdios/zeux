@@ -3,6 +3,12 @@ fn main() {
     slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI compile failed");
     font();
     tachytome();
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "android") {
+        // what is missing (an NDK too old for Skia's libc++) fails here, not at the app's start;
+        // and phones with memory pages of 16 KB
+        println!("cargo:rustc-cdylib-link-arg=-Wl,--no-undefined");
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
+    }
 }
 
 /// The default font (Maple Mono) isn't kept in git: the first build makes it with

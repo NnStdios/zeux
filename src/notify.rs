@@ -811,6 +811,7 @@ pub fn seen(ui: &crate::AppWindow, account: &str, room: &str) {
 }
 
 /// Zeux's own picture as a file, for the desktop's notifications.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn logo() -> Option<std::path::PathBuf> {
     let dir = crate::prefs::config_dir()?.join("cache").join("notify");
     let path = dir.join("zeux.png");
@@ -825,7 +826,7 @@ fn logo() -> Option<std::path::PathBuf> {
 /// A click on one opens its chat and brings the window up; one whose message is known has
 /// `reactions` as actions too (dunst lists them in its context menu), each putting that
 /// reaction on it. Each waits for that on a thread of its own, until it's used or goes away.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
     if notes.is_empty() {
         return;
@@ -881,6 +882,15 @@ pub fn show(notes: Vec<Note>, reactions: Vec<String>) {
             let _ = shown;
         }
     });
+}
+
+/// Shows them: one for each chat, its newest. A tap opens the chat; read in Zeux, it goes.
+#[cfg(target_os = "android")]
+pub fn show(notes: Vec<Note>, _reactions: Vec<String>) {
+    for n in notes {
+        let picture = n.picture.as_ref().map(|p| p.to_string_lossy()).unwrap_or_default();
+        crate::android::note(&n.account, &n.room, &n.title, &n.body, &picture);
+    }
 }
 
 /// Shows them (off the UI thread: Windows can take a moment). A click on one opens its chat and

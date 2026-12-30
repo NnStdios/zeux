@@ -11,6 +11,9 @@ use zeux_core::{Connector, accounts_dir};
 /// The built-in platforms, `data` being Zeux's folder. `ZEUX_ONE_PROCESS`: all of them in
 /// Zeux itself (for a debugger).
 pub fn connectors(data: Option<&Path>) -> Vec<Box<dyn Connector>> {
+    // (Android has no program to start again, and ends an app's extra processes when it likes)
+    #[cfg(target_os = "android")]
+    let data = data.filter(|_| false);
     let apart = |c: Box<dyn Connector>| -> Box<dyn Connector> {
         let (Some(data), Some(program), None) = (data, program(), std::env::var_os("ZEUX_ONE_PROCESS")) else { return c };
         Box::new(ProcessConnector::new(Plugin {
@@ -27,6 +30,34 @@ pub fn connectors(data: Option<&Path>) -> Vec<Box<dyn Connector>> {
         }))
     };
     vec![apart(Box::new(zeux_matrix::MatrixConnector)), apart(Box::new(zeux_mumble::MumbleConnector))]
+}
+
+/// One that comes with Zeux and is a program of its own on a computer, run in Zeux itself:
+/// what it is like comes from its manifest, as for the program.
+#[cfg(target_os = "android")]
+pub fn inside(m: &zeux_core::manifest::Manifest) -> Option<Box<dyn Connector>> {
+    struct Inside(Box<dyn Connector>, zeux_core::Capabilities);
+    impl Connector for Inside {
+        fn protocol(&self) -> &'static str {
+            self.0.protocol()
+        }
+        fn capabilities(&self) -> zeux_core::Capabilities {
+            self.1.clone()
+        }
+        fn run(&self, ctx: zeux_core::Ctx, start: zeux_core::Start, rx: zeux_core::Commands) -> zeux_core::BoxFuture {
+            self.0.run(ctx, start, rx)
+        }
+        fn close(&self) -> zeux_core::BoxFuture {
+            self.0.close()
+        }
+    }
+    let c: Box<dyn Connector> = match m.protocol.as_str() {
+        "irc" => Box::new(zeux_irc::Irc),
+        "stoat" => Box::new(zeux_stoat::Stoat),
+        "fluxer" => Box::new(zeux_fluxer::Fluxer),
+        _ => return None,
+    };
+    Some(Box::new(Inside(c, m.capabilities.clone())))
 }
 
 /// This program. On Linux the very file that runs, also once an update has replaced it: the

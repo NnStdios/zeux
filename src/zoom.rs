@@ -7,7 +7,7 @@ use std::cell::Cell;
 
 use slint::platform::WindowEvent;
 use slint::ComponentHandle;
-use slint::winit_030::WinitWindowAccessor;
+use crate::winit_030::WinitWindowAccessor;
 
 use crate::{st, AppWindow};
 

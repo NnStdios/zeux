@@ -17,6 +17,10 @@ static FAMILY: OnceLock<Option<String>> = OnceLock::new();
 /// Where the bundled fonts are: `fonts/` next to the program, or in a development checkout
 /// `fonts/bundled/`. The folder counts only with its `family.txt` (written by the build script).
 fn dir() -> Option<PathBuf> {
+    // (Android: out of the app's package, src/android/mod.rs)
+    if cfg!(target_os = "android") {
+        return std::env::var_os("HOME").map(|h| PathBuf::from(h).join("fonts")).filter(|d| d.join("family.txt").is_file());
+    }
     let next_to_exe = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("fonts")));
     let checkout = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fonts").join("bundled"));
     [next_to_exe, checkout].into_iter().flatten().find(|d| d.join("family.txt").is_file())

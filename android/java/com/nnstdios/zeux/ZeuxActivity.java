@@ -1,0 +1,310 @@
+package com.nnstdios.zeux;
+
+import android.Manifest;
+import android.app.NativeActivity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
+import android.net.ConnectivityManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Log;
+import android.webkit.MimeTypeMap;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Zeux's window on Android. The app itself is Rust (libzeux_ui.so, android_main in
+ * src/android/mod.rs); this is what only Java can ask of the system. The methods without a
+ * comment of their own are called from src/android/mod.rs, on its thread.
+ */
+public class ZeuxActivity extends NativeActivity {
+    private static final String TAG = "zeux";
+    static final String CHAT = "chat";
+    private static final String ACCOUNT = "account";
+    private static final String ROOM = "room";
+    private static final int PICK = 1;
+    private static final int ASKED = 2;
+
+    static {
+        // (NativeActivity loads it too, but only a library loaded here finds the native methods)
+        System.loadLibrary("zeux_ui");
+    }
+
+    private ClipboardManager clipboard;
+
+    /** The files picked, as copies in Zeux's cache; none: nothing was. */
+    private static native void picked(String[] paths);
+
+    /** A notification of this chat was tapped. */
+    private static native void opened(String account, String room);
+
+    /** Text or files shared to Zeux from another app. */
+    private static native void shared(String text, String[] paths);
+
+    /** Back, pressed while nothing in Zeux had the keyboard. */
+    private static native void back();
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        clipboard = getSystemService(ClipboardManager.class);
+        // edge to edge: Zeux keeps clear of the bars itself (Slint's safe-area-insets)
+        getWindow().setDecorFitsSystemWindows(false);
+        NotificationChannel chats = new NotificationChannel(CHAT, "Messages", NotificationManager.IMPORTANCE_HIGH);
+        NotificationChannel stay = new NotificationChannel(StayService.CHANNEL, "Staying connected", NotificationManager.IMPORTANCE_MIN);
+        stay.setShowBadge(false);
+        notes().createNotificationChannel(chats);
+        notes().createNotificationChannel(stay);
+        if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASKED);
+        }
+        // (not again when Android opens the same activity anew)
+        if (state == null) {
+            read(getIntent());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        read(intent);
+    }
+
+    /** What Zeux was opened with: a notification's chat, or something shared to it. */
+    private void read(Intent i) {
+        if (i == null) {
+            return;
+        }
+        if (i.hasExtra(ROOM)) {
+            opened(i.getStringExtra(ACCOUNT), i.getStringExtra(ROOM));
+            return;
+        }
+        String action = i.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            return;
+        }
+        String text = i.getStringExtra(Intent.EXTRA_TEXT);
+        List<Uri> files = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri one = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (one != null) {
+                files.add(one);
+            }
+        } else {
+            List<Uri> many = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (many != null) {
+                files.addAll(many);
+            }
+        }
+        in(() -> shared(text == null ? "" : text, copies(files)));
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK) {
+            return;
+        }
+        List<Uri> uris = new ArrayList<>();
+        if (result == RESULT_OK && data != null) {
+            ClipData many = data.getClipData();
+            if (many != null) {
+                for (int i = 0; i < many.getItemCount(); i++) {
+                    uris.add(many.getItemAt(i).getUri());
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+        }
+        in(() -> picked(copies(uris)));
+    }
+
+    private static void in(Runnable work) {
+        new Thread(work, "zeux-files").start();
+    }
+
+    /** Copies in Zeux's cache: the rest of Zeux works with files, not with what others offer. */
+    private String[] copies(List<Uri> uris) {
+        List<String> out = new ArrayList<>();
+        int n = 0;
+        for (Uri u : uris) {
+            // (Zeux's own files are not another app's to hand it)
+            if (!"content".equals(u.getScheme()) || FileOut.AUTHORITY.equals(u.getAuthority())) {
+                continue;
+            }
+            File dir = new File(getCacheDir(), "picked/" + System.currentTimeMillis() + "-" + n++);
+            File to = new File(dir, name(u));
+            if (!dir.mkdirs()) {
+                continue;
+            }
+            try (InputStream from = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(to)) {
+                byte[] b = new byte[1 << 16];
+                for (int r; (r = from.read(b)) > 0;) {
+                    o.write(b, 0, r);
+                }
+                out.add(to.getPath());
+            } catch (Exception e) {
+                Log.w(TAG, "can't read what was picked", e);
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private String name(Uri u) {
+        String name = null;
+        try (Cursor c = getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                name = c.getString(0);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no name for what was picked", e);
+        }
+        // (a name another app gave: no folders in it)
+        name = name == null ? "" : name.replaceAll("[/\\\\\\x00-\\x1f]", "_").trim();
+        return name.isEmpty() || name.equals(".") || name.equals("..") ? "file" : name;
+    }
+
+    public void pick(boolean many, boolean pictures) {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType(pictures ? "image/*" : "*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
+            try {
+                startActivityForResult(i, PICK);
+            } catch (ActivityNotFoundException e) {
+                in(() -> picked(new String[0]));
+            }
+        });
+    }
+
+    /** A link in the browser, or a file of Zeux's in the app that opens its kind. */
+    public void open(String what) {
+        runOnUiThread(() -> {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            if (what.startsWith("/")) {
+                Uri u = FileOut.uri(new File(what));
+                i.setDataAndType(u, mime(what)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } else {
+                i.setData(Uri.parse(what));
+            }
+            try {
+                startActivity(i);
+            } catch (ActivityNotFoundException | SecurityException e) {
+                Toast.makeText(this, "Nothing here opens this", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    static String mime(String path) {
+        int dot = path.lastIndexOf('.');
+        String ext = dot < 0 ? "" : path.substring(dot + 1).toLowerCase(Locale.ROOT);
+        String m = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return m == null ? "application/octet-stream" : m;
+    }
+
+    public void copy(String text) {
+        ClipData c = ClipData.newPlainText("Zeux", text);
+        runOnUiThread(() -> clipboard.setPrimaryClip(c));
+    }
+
+    public void copyFile(String path) {
+        ClipData c = ClipData.newUri(getContentResolver(), "Zeux", FileOut.uri(new File(path)));
+        runOnUiThread(() -> clipboard.setPrimaryClip(c));
+    }
+
+    /** (Not through Java's own thread: that one may be waiting for Zeux's just then.) */
+    public String paste() {
+        ClipData c = clipboard.getPrimaryClip();
+        CharSequence s = c == null || c.getItemCount() == 0 ? null : c.getItemAt(0).getText();
+        return s == null ? "" : s.toString();
+    }
+
+    public boolean metered() {
+        return getSystemService(ConnectivityManager.class).isActiveNetworkMetered();
+    }
+
+    /** Whether Zeux may use the microphone; when not, it's asked for (the next try has it). */
+    public boolean microphone() {
+        if (has(Manifest.permission.RECORD_AUDIO)) {
+            return true;
+        }
+        runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, ASKED));
+        return false;
+    }
+
+    private boolean has(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Back while nothing in Zeux had the keyboard: the same as with it, never the end of Zeux. */
+    @Override
+    public void onBackPressed() {
+        back();
+    }
+
+    public void home() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
+    public void stay(boolean on) {
+        Intent i = new Intent(this, StayService.class);
+        runOnUiThread(() -> {
+            try {
+                if (on) {
+                    startForegroundService(i);
+                } else {
+                    stopService(i);
+                }
+            } catch (RuntimeException e) {
+                // (Android lets it start only while Zeux is on screen)
+                Log.w(TAG, "can't stay connected", e);
+            }
+        });
+    }
+
+    private NotificationManager notes() {
+        return getSystemService(NotificationManager.class);
+    }
+
+    /** One for each chat, `account` and `room` being whose; a newer one takes its place. */
+    public void note(String account, String room, String title, String body, String picture) {
+        Intent open = new Intent(this, ZeuxActivity.class).setAction(Intent.ACTION_MAIN)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(ACCOUNT, account).putExtra(ROOM, room);
+        String tag = account + "\n" + room;
+        PendingIntent tap = PendingIntent.getActivity(this, tag.hashCode(), open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder n = new Notification.Builder(this, CHAT).setSmallIcon(R.drawable.note)
+                .setContentTitle(title).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body))
+                .setCategory(Notification.CATEGORY_MESSAGE).setAutoCancel(true).setContentIntent(tap);
+        Bitmap face = picture.isEmpty() ? null : BitmapFactory.decodeFile(picture);
+        if (face != null) {
+            n.setLargeIcon(Icon.createWithBitmap(face));
+        }
+        notes().notify(tag, 1, n.build());
+    }
+
+    public void noteAway(String account, String room) {
+        notes().cancel(account + "\n" + room, 1);
+    }
+}

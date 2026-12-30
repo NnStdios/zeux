@@ -78,9 +78,9 @@ pub fn open_private(url: &str) -> bool {
         return false;
     }
     let Some(cmd) = imp::command_line().and_then(|l| private_command(&l, !cfg!(windows), url)) else { return false };
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     return crate::opener::start(&cmd);
-    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    #[cfg(not(all(unix, not(any(target_os = "macos", target_os = "android")))))]
     std::process::Command::new(&cmd[0]).args(&cmd[1..]).spawn().is_ok()
 }
 
@@ -107,7 +107,7 @@ mod imp {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod imp {
     use crate::opener::{desktop_file, said};
 
@@ -118,7 +118,8 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "macos")]
+// (Android has no way to ask a browser for one)
+#[cfg(any(target_os = "macos", target_os = "android"))]
 mod imp {
     pub fn command_line() -> Option<String> {
         None
@@ -127,7 +128,7 @@ mod imp {
 
 /// The program's own value of a key in a desktop file (its actions, "New Window", have theirs
 /// further on).
-#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+#[cfg_attr(not(all(unix, not(any(target_os = "macos", target_os = "android")))), allow(dead_code))]
 pub fn entry<'a>(desktop: &'a str, key: &str) -> Option<&'a str> {
     let own = desktop.split("[Desktop Entry]").nth(1)?;
     own.lines().take_while(|l| !l.starts_with('[')).find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim)

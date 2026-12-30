@@ -25,8 +25,18 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
 | `scripts\build-windows.ps1` | `dist\zeux-windows\`; `zeux.exe` and `zeux_ui.dll` have to stay together. `-Fast` takes less memory |
 | `scripts\build-linux.ps1` | `dist\zeux-linux-x86_64.tar.gz`, on Windows. Needs `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) on the PATH and Python |
 | `scripts\build-web.ps1` | The hidden browser and Discord. `-Install` puts them in Zeux's folder, `-Linux` makes the Linux archive, `-Test` runs the tests |
+| `scripts/build-android.sh` | `dist/zeux-<version>-android-arm64.apk`, on Linux. See below |
 | `scripts/release-linux.sh` | Both Linux archives, as a release has them |
 | `scripts\release-windows.ps1` | Both Windows archives, as a release has them |
+
+## Android
+
+`scripts/build-android.sh` makes an APK for Android 11 and later. It needs a JDK (17 or later) and the Android SDK with a platform, build-tools and an NDK; the top of the script says how to get them. `--fast` skips LTO, `--x86` makes one for an emulator on a computer. Without a key of yours (`ZEUX_KEYSTORE`) it signs with a debug key it makes once in `~/.android`; keep that one too, because Android updates an app only with the same key.
+
+- The app is the same `src/` and `ui/`. What only Android can do (the file picker, notifications, the clipboard, the microphone's permission) is in `src/android/` and the Java files in `android/`.
+- A window narrower than 640 px is laid out for a phone on any system (`Theme.phone`): the lists, the chat and the members are pages beside each other. `ZEUX_OFFSCREEN=400,860` or a narrow window shows it on a computer.
+- The platforms run inside the app: Android has no program to start again, and ends extra processes as it likes. Matrix, Mumble, IRC, Stoat and Fluxer are there. Discord needs the hidden browser, so it isn't.
+- `adb logcat -s RustStdoutStderr` shows what Zeux prints.
 
 ## Releases
 

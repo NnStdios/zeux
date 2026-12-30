@@ -913,7 +913,7 @@ pub fn emoji_font() -> &'static str {
 }
 
 pub fn default_mono() -> &'static str {
-    crate::fonts::family().unwrap_or(if cfg!(windows) { "Cascadia Mono" } else { "JetBrains Mono" })
+    crate::fonts::family().unwrap_or(if cfg!(windows) { "Cascadia Mono" } else if cfg!(target_os = "android") { "Droid Sans Mono" } else { "JetBrains Mono" })
 }
 
 /// The default UI font before the bundled one. Saved settings hold the font in use, so a saved

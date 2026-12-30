@@ -294,6 +294,8 @@ pub struct Prefs {
     pub show_joins: bool,
     /// Every file saved asks where; else pictures go to Pictures/Zeux, the rest to Downloads.
     pub ask_where: bool,
+    /// Android: connected while Zeux isn't on screen
+    pub stay_connected: bool,
     /// How far a wheel notch scrolls the chat, times the desktop's own setting (1: as set).
     pub scroll_speed: f32,
     /// the chat's smooth scroll: a glide's length (0: none) and its curve (src/easing.rs)
@@ -411,6 +413,7 @@ impl Default for Prefs {
             moving: "always".into(),
             show_seen: true,
             ask_where: false,
+            stay_connected: false,
             scroll_speed: 1.0,
             scroll_ms: 400,
             scroll_curve: "out-expo".into(),
@@ -600,6 +603,7 @@ impl Prefs {
             put("ctrl_enter_sends", self.ctrl_enter_sends.to_string());
             put("show_joins", self.show_joins.to_string());
             put("ask_where", self.ask_where.to_string());
+            put("stay_connected", self.stay_connected.to_string());
             put("wheel_speed", self.scroll_speed.to_string());
             put("scroll_ms", self.scroll_ms.to_string());
             put("scroll_curve", self.scroll_curve.clone());
@@ -924,6 +928,7 @@ impl Prefs {
                 "ctrl_enter_sends" => self.ctrl_enter_sends = b,
                 "show_joins" => self.show_joins = b,
                 "ask_where" => self.ask_where = b,
+                "stay_connected" => self.stay_connected = b,
                 "notify_matrix" => self.notify_matrix = b,
                 "notify_mumble" => self.notify_mumble = b,
                 "notify_sounds" => self.notify_sounds = b,

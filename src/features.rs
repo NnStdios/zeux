@@ -1515,17 +1515,17 @@ pub(crate) fn toast(ui: &AppWindow, text: &str) {
 // ------------------------------------------------------------------ clipboard and images
 
 thread_local! {
-    static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
+    static CLIPBOARD: std::cell::RefCell<Option<crate::arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The app's one clipboard, kept for its whole life: on Linux what was copied is served by it,
 /// so a clipboard dropped right after copying took the copy with it (pasting got nothing, only a
 /// clipboard manager's history had it).
-pub(crate) fn clipboard<R>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<R, arboard::Error>) -> Result<R, arboard::Error> {
+pub(crate) fn clipboard<R>(f: impl FnOnce(&mut crate::arboard::Clipboard) -> Result<R, crate::arboard::Error>) -> Result<R, crate::arboard::Error> {
     CLIPBOARD.with(|c| {
         let mut c = c.borrow_mut();
         if c.is_none() {
-            *c = Some(arboard::Clipboard::new()?);
+            *c = Some(crate::arboard::Clipboard::new()?);
         }
         f(c.as_mut().expect("just made"))
     })
@@ -1560,6 +1560,10 @@ fn paste_text() -> String {
 /// One of the desktop's folders ("PICTURES", "DOWNLOAD"), else `or` in the home folder.
 fn user_folder(what: &str, or: &str) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
+    // (the folders every app may put files in)
+    if cfg!(target_os = "android") {
+        return Some(PathBuf::from("/storage/emulated/0").join(if what == "PICTURES" { "Pictures" } else { "Download" }));
+    }
     let home = PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?);
     let key = format!("XDG_{what}_DIR");
     if let Some(d) = std::env::var_os(&key) {
@@ -1585,13 +1589,19 @@ fn folder_in(text: &str, key: &str, home: &std::path::Path) -> Option<std::path:
 /// (""; they said nowhere), else pictures in Pictures/Zeux and the rest in Downloads, never
 /// over a file that's there.
 pub fn save_to(ui: &AppWindow, name: &str, picture: bool) -> String {
-    if st(ui).get_ask_where() || std::env::var_os("ZEUX_TEST_FILES").is_some() {
+    if (st(ui).get_ask_where() && cfg!(not(target_os = "android"))) || std::env::var_os("ZEUX_TEST_FILES").is_some() {
         return backend::pick_file(true, name);
     }
     let dir = if picture { user_folder("PICTURES", "Pictures").map(|d| d.join("Zeux")) } else { user_folder("DOWNLOAD", "Downloads") };
     // (no such folder to be had: ask)
     let Some(dir) = dir.filter(|d| std::fs::create_dir_all(d).is_ok()) else { return backend::pick_file(true, name) };
     free_name(&dir, name).to_string_lossy().into_owned()
+}
+
+/// A free name for it in Downloads.
+#[cfg(target_os = "android")]
+pub fn in_downloads(name: &str) -> String {
+    user_folder("DOWNLOAD", "").map(|d| free_name(&d, name).to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// `name` in `dir`, or "name (2).ext" and so on when that's taken.
@@ -1640,7 +1650,7 @@ fn save_image(ui: &AppWindow) {
 fn copy_image(ui: &AppWindow) {
     let s = st(ui);
     let Some((w, h, data)) = rgba(&s.get_viewer_image()) else { return };
-    let img = arboard::ImageData { width: w as usize, height: h as usize, bytes: data.into() };
+    let img = crate::arboard::ImageData { width: w as usize, height: h as usize, bytes: data.into() };
     match clipboard(|c| c.set_image(img)) {
         Ok(()) => toast(ui, "Image copied"),
         Err(e) => toast(ui, &format!("Couldn't copy: {e}")),
@@ -2302,6 +2312,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.ctrl_enter_sends = s.get_ctrl_enter_sends();
     p.show_joins = s.get_show_joins();
     p.ask_where = s.get_ask_where();
+    p.stay_connected = s.get_stay_connected();
     p.scroll_speed = s.get_scroll_speed();
     p.scroll_ms = s.get_scroll_time().round().clamp(0.0, 2000.0) as u32;
     p.scroll_curve = crate::easing::normalize(&s.get_scroll_curve());
@@ -2553,6 +2564,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_show_joins(p.show_joins);
         zeux_core::time::set_twelve(p.clock_12);
         s.set_ask_where(p.ask_where);
+        s.set_stay_connected(p.stay_connected);
         s.set_scroll_speed(p.scroll_speed);
         s.set_scroll_time(p.scroll_ms as f32);
         s.set_scroll_curve(p.scroll_curve.clone().into());

@@ -1190,7 +1190,7 @@ fn notes_out(ui: &AppWindow, notes: Vec<crate::notify::Note>) {
         zeux_voice::play_cue(zeux_voice::Cue::Message, (!out.is_empty()).then_some(out));
     }
     if !pops.is_empty() && s.get_notify_taskbar() {
-        use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
+        use crate::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
         ui.window().with_winit_window(|w| w.request_user_attention(Some(UserAttentionType::Informational)));
     }
     if s.get_notify_popups() {
@@ -2144,6 +2144,10 @@ fn connectors() -> Vec<Box<dyn core::Connector>> {
 static PARTS: LazyLock<Arc<core::parts::Parts>> = LazyLock::new(Arc::default);
 
 fn connector(m: &Manifest, data: &Path) -> Box<dyn core::Connector> {
+    #[cfg(target_os = "android")]
+    if let Some(c) = crate::platforms::inside(m) {
+        return c;
+    }
     match m.part {
         true => PARTS.add(m.plugin(data)),
         false => Box::new(core::process::ProcessConnector::new(m.plugin(data)).with(&PARTS)),
@@ -2186,7 +2190,12 @@ fn found() -> &'static Found {
     if let Some(f) = *FOUND.read().unwrap() {
         return f;
     }
+    // (Android runs no programs from an app's folder: only what comes with Zeux)
+    #[cfg(target_os = "android")]
+    let all: Found = (core::manifest::built_in(&BUNDLED), Vec::new());
+    #[cfg(not(target_os = "android"))]
     let mut all = crate::prefs::config_dir().map(|d| core::manifest::find(&d)).unwrap_or_default();
+    #[cfg(not(target_os = "android"))]
     if let Some(beside) = std::env::current_exe().ok().as_deref().and_then(|p| p.parent()) {
         all.0.extend(core::manifest::bundled(&BUNDLED, beside, &all.0));
     }
@@ -2207,7 +2216,7 @@ pub fn unusable() -> &'static [(PathBuf, String)] {
 /// The plugins put in Zeux's folder since it started work from now on. One it had goes on as it
 /// was: what changed in it, or that it's gone, counts from the next start.
 pub fn find_new_plugins(app: &mut App, ui: &AppWindow) {
-    let Some(data) = crate::prefs::config_dir().filter(|_| !DEMO) else { return };
+    let Some(data) = crate::prefs::config_dir().filter(|_| !DEMO && cfg!(not(target_os = "android"))) else { return };
     let (had, had_bad) = found();
     let (now, bad) = core::manifest::find(&data);
     let new: Vec<Manifest> = now.into_iter().filter(|m| m.is_whole() && !had.iter().any(|h| h.protocol == m.protocol)).collect();
@@ -5334,7 +5343,7 @@ fn copy_file(ui: &AppWindow, path: &str) {
     let r = if is_picture {
         match core::media::decode(&bytes, 8192) {
             Ok(p) => {
-                let img = arboard::ImageData { width: p.width as usize, height: p.height as usize, bytes: p.rgba.to_vec().into() };
+                let img = crate::arboard::ImageData { width: p.width as usize, height: p.height as usize, bytes: p.rgba.to_vec().into() };
                 crate::features::clipboard(|c| c.set_image(img)).map(|_| "Image copied")
             }
             Err(_) => crate::features::clipboard(|c| c.set().file_list(&[path])).map(|_| "File copied"),
@@ -5510,11 +5519,16 @@ fn pick_files() -> Vec<String> {
         let names = std::env::var("ZEUX_TEST_ATTACH").unwrap_or_default();
         return names.split('|').filter(|n| !n.is_empty()).map(|n| std::path::PathBuf::from(&dir).join(n).to_string_lossy().into_owned()).collect();
     }
+    #[cfg(target_os = "android")]
+    return crate::android::pick(true, || with_app(attach));
+    #[cfg(not(target_os = "android"))]
+    {
     let mut d = rfd::FileDialog::new();
     if let Some(pics) = std::env::var_os("USERPROFILE").map(|h| std::path::PathBuf::from(h).join("Pictures")).filter(|p| p.is_dir()) {
         d = d.set_directory(pics);
     }
     d.pick_files().unwrap_or_default().into_iter().map(|p| p.display().to_string()).collect()
+    }
 }
 
 /// The chat on screen, if files can be sent to it (a Matrix room or DM); else says why.
@@ -5605,6 +5619,25 @@ pub fn attach(app: &mut App, ui: &AppWindow) {
     if upload_target(app, ui).is_some() {
         attach_files(app, ui, pick_files());
     }
+}
+
+/// Text or files another app shared to Zeux: into the open chat's message box, where they can
+/// still go to another chat (they aren't sent).
+#[cfg(target_os = "android")]
+pub fn shared_here(app: &mut App, ui: &AppWindow, text: &str, files: Vec<String>) {
+    if open_key(app).is_none() {
+        toast(ui, "Open a chat first, then share to Zeux again");
+        return;
+    }
+    if !text.is_empty() {
+        let s = st(ui);
+        let was = s.get_draft();
+        crate::put_draft(ui, &if was.is_empty() { text.to_string() } else { format!("{was}\n{text}") });
+    }
+    if !files.is_empty() {
+        attach_files(app, ui, files);
+    }
+    st(ui).set_phone_page(1);
 }
 
 /// These files, to send with the next Enter.
@@ -5869,6 +5902,8 @@ fn set_open(key: &(String, String)) {
     st(&crate::ui()).set_viewing_old(false);
     // what the title bar's island showed for it is seen
     crate::notify::seen(&crate::ui(), &key.0, &key.1);
+    #[cfg(target_os = "android")]
+    crate::android::note_away(&key.0, &key.1);
     if let Some(old) = old.filter(|o| o.0 != key.0) {
         account_cmd(&old.0, AccountCommand::Close);
     }
@@ -7788,7 +7823,7 @@ fn ring_in(ui: &AppWindow, account: String, room: String, on: bool) {
         return;
     }
     if s.get_notify_taskbar() {
-        use slint::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
+        use crate::winit_030::{WinitWindowAccessor, winit::window::UserAttentionType};
         ui.window().with_winit_window(|w| w.request_user_attention(Some(UserAttentionType::Critical)));
     }
     if s.get_notify_popups() {
@@ -8679,13 +8714,43 @@ fn e2ee_event(ui: &AppWindow, account: &str, status: core::E2eeStatus, step: E2e
     s.set_e2ee_emoji_names(model(names));
 }
 
-/// Opens or saves a file with the system's dialog; "" when cancelled.
+#[cfg(target_os = "android")]
+thread_local! {
+    /// What is being done, for a picker in the middle of it (`android::pick`).
+    static DOING: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+}
+
+/// Does `f`, which may ask for a file. On Android it's done again once one was picked.
+pub fn with_picker(f: impl Fn() + 'static) {
+    #[cfg(target_os = "android")]
+    {
+        let f: Rc<dyn Fn()> = Rc::new(f);
+        DOING.set(Some(f.clone()));
+        f();
+        DOING.take();
+    }
+    #[cfg(not(target_os = "android"))]
+    f();
+}
+
+/// Opens or saves a file with the system's dialog; "" when cancelled. (Android: asked for
+/// inside [`with_picker`]; saved to Downloads.)
 pub fn pick_file(save: bool, name: &str) -> String {
     // scripted tests: no native dialog (another window), the file named here instead
     if let Some(dir) = std::env::var_os("ZEUX_TEST_FILES") {
         let name = if name.is_empty() { "zeux-test-input" } else { name };
         return std::path::PathBuf::from(dir).join(name).to_string_lossy().into_owned();
     }
+    #[cfg(target_os = "android")]
+    {
+        if save {
+            return features::in_downloads(name);
+        }
+        let Some(doing) = DOING.with_borrow(|d| d.clone()) else { return String::new() };
+        return crate::android::pick(false, move || with_picker(move || doing())).pop().unwrap_or_default();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
     let mut d = rfd::FileDialog::new();
     if !name.is_empty() {
         d = d.set_file_name(name);
@@ -8695,6 +8760,7 @@ pub fn pick_file(save: bool, name: &str) -> String {
     }
     let r = if save { d.save_file() } else { d.pick_file() };
     r.map(|p| p.display().to_string()).unwrap_or_default()
+    }
 }
 
 /// The account dialog's buttons.

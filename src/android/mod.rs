@@ -1,0 +1,318 @@
+//! Zeux on a phone: Android starts it here, and what only Android can do goes through its Java
+//! half (android/java/com/nnstdios/zeux/ZeuxActivity.java).
+//!
+//! The window, touch, the on-screen keyboard and the system bars are Slint's own Android
+//! backend; the phone layout is the narrow window's on any system (`Theme.phone`). All of it is
+//! one process: the platforms run in it (src/platforms.rs), and when Android closes the window
+//! for good the process ends, so the next start is a clean one.
+
+pub mod clip;
+pub mod window;
+
+use crate::{AppWindow, CaretFx, backend, st, with_app};
+use jni::objects::{JObject, JObjectArray, JString, JValue};
+use jni::refs::Global;
+use jni::signature::MethodSignature;
+use jni::strings::JNIStr;
+use jni::{Env, EnvUnowned, JavaVM, jni_mangle, jni_sig, jni_str};
+use slint::ComponentHandle;
+use slint::android::AndroidApp;
+use slint::android::android_activity::{MainEvent, PollEvent};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+/// The activity (Zeux has one, for as long as the process lives).
+static ACTIVITY: OnceLock<Global<JObject<'static>>> = OnceLock::new();
+/// What came from Java before the app was there to take it (a notification tapped with Zeux
+/// closed), and since.
+static CAME: Mutex<Vec<Came>> = Mutex::new(Vec::new());
+
+enum Came {
+    Picked(Vec<String>),
+    Open(String, String),
+    Shared(String, Vec<String>),
+    Back,
+}
+
+thread_local! {
+    static UP: Cell<bool> = const { Cell::new(false) };
+    /// What asked for a file, to be done again once there is one (`pick`).
+    static AGAIN: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    static PICKED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+#[unsafe(no_mangle)]
+fn android_main(app: AndroidApp) {
+    // before anything reads them: where Zeux's files are, and the system's certificates (those
+    // the user added too, for a homeserver with its own)
+    let data = app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/data/com.nnstdios.zeux/files"));
+    let tmp = data.with_file_name("cache");
+    // SAFETY: Zeux's first lines; no thread of ours is there yet
+    unsafe {
+        std::env::set_var("HOME", &data);
+        std::env::set_var("XDG_CONFIG_HOME", &data);
+        std::env::set_var("TMPDIR", &tmp);
+        std::env::set_var("SSL_CERT_DIR", "/apex/com.android.conscrypt/cacerts:/system/etc/security/cacerts:/data/misc/user/0/cacerts-added");
+    }
+    fonts(&app, &data.join("fonts"));
+    // files picked or shared the last time were copies
+    let _ = std::fs::remove_dir_all(tmp.join("picked"));
+    // SAFETY: android-activity's pointers, good while the app runs
+    let kept = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.attach_current_thread(|env| {
+        let raw = app.activity_as_ptr().cast();
+        // SAFETY: the activity's global reference; only borrowed here
+        let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+        env.new_global_ref(activity.as_ref())
+    });
+    match kept {
+        Ok(a) => _ = ACTIVITY.set(a),
+        Err(e) => eprintln!("zeux: no activity: {e}"),
+    }
+    if let Err(e) = slint::android::init_with_event_listener(app, |e| life(e)) {
+        eprintln!("zeux: no window: {e}");
+        std::process::exit(1);
+    }
+    crate::run(crate::Launch::none());
+    // a new activity would start a second app in this process, over what this one left
+    std::process::exit(0);
+}
+
+/// The bundled fonts (src/fonts.rs), if the build had them: Slint reads them as files, so they
+/// come out of the package once per version. `assets/fonts/list.txt` names them, its first
+/// line being the version.
+fn fonts(app: &AndroidApp, dir: &std::path::Path) {
+    let read = |name: &str| {
+        let path = std::ffi::CString::new(format!("fonts/{name}")).ok()?;
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut app.asset_manager().open(&path)?, &mut b).ok()?;
+        Some(b)
+    };
+    let Some(list) = read("list.txt") else { return };
+    if std::fs::read(dir.join("list.txt")).is_ok_and(|have| have == list) {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::create_dir_all(dir);
+    // (the list last: it says the rest is there)
+    for name in String::from_utf8_lossy(&list).lines().skip(1).chain(["list.txt"]) {
+        if let Some(b) = read(name) {
+            let _ = std::fs::write(dir.join(name), b);
+        }
+    }
+}
+
+/// The activity comes and goes.
+fn life(e: &PollEvent<'_>) {
+    let PollEvent::Main(e) = e else { return };
+    let ui = || UP.get().then(crate::ui);
+    match e {
+        MainEvent::GainedFocus | MainEvent::LostFocus => {
+            let on = matches!(e, MainEvent::GainedFocus);
+            if let Some(ui) = ui() {
+                ui.global::<CaretFx>().set_window_active(on);
+                crate::set_focused(&ui, on);
+                if !on {
+                    crate::voicemsg::held_away(&ui);
+                }
+            }
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if UP.get() {
+                    backend::focus_changed(on);
+                }
+            });
+        }
+        // out of sight, Android may end Zeux at any moment without a word: all is kept now
+        MainEvent::Pause | MainEvent::Stop | MainEvent::SaveState { .. } => {
+            if let Some(ui) = ui() {
+                crate::save_look(&ui);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The app is there: what a computer's window tells it, and what came from Java meanwhile.
+pub fn start(ui: &AppWindow) {
+    UP.set(true);
+    let s = st(ui);
+    s.set_touch(true);
+    s.set_android(true);
+    s.set_any_size(true);
+    if s.get_stay_connected() {
+        stay(true);
+    }
+    zeux_core::set_opener(open);
+    zeux_voice::ask_before_microphone(microphone);
+    came();
+}
+
+// ------------------------------------------------------------------ to Java
+
+/// Calls a method of the activity. `None`: there is none, or it threw (said in the log).
+fn call<R>(name: &'static JNIStr, sig: MethodSignature<'static, 'static>, words: &[&str], f: impl FnOnce(&mut Env, jni::JValueOwned) -> jni::errors::Result<R>) -> Option<R> {
+    let activity = ACTIVITY.get()?;
+    let r = JavaVM::singleton().and_then(|vm| {
+        vm.attach_current_thread(|env| {
+            let words: Vec<JString> = words.iter().map(|w| env.new_string(w)).collect::<Result<_, _>>()?;
+            let args: Vec<JValue> = words.iter().map(|w| JValue::Object(w)).collect();
+            let r = env.call_method(activity.as_ref(), name, sig, &args);
+            if r.is_err() && env.exception_check() {
+                env.exception_describe();
+                env.exception_clear();
+            }
+            f(env, r?)
+        })
+    });
+    r.map_err(|e| eprintln!("zeux: {name:?} failed: {e}")).ok()
+}
+
+fn tell(name: &'static JNIStr, sig: MethodSignature<'static, 'static>, words: &[&str]) {
+    call(name, sig, words, |_, _| Ok(()));
+}
+
+fn ask(name: &'static JNIStr) -> Option<bool> {
+    call(name, jni_sig!(() -> jboolean), &[], |_, v| v.z())
+}
+
+/// A link, or a file by its path.
+pub fn open(what: &str) {
+    tell(jni_str!("open"), jni_sig!((JString) -> void), &[what]);
+}
+
+pub fn copy(text: &str) {
+    tell(jni_str!("copy"), jni_sig!((JString) -> void), &[text]);
+}
+
+pub fn copy_file(path: &str) {
+    tell(jni_str!("copyFile"), jni_sig!((JString) -> void), &[path]);
+}
+
+pub fn paste() -> String {
+    call(jni_str!("paste"), jni_sig!(() -> JString), &[], |env, v| {
+        let s = env.cast_local::<JString>(v.l()?)?;
+        s.try_to_string(env)
+    })
+    .unwrap_or_default()
+}
+
+pub fn metered() -> Option<bool> {
+    ask(jni_str!("metered"))
+}
+
+/// Whether the microphone may be used; if not, Android asks the user now.
+pub fn microphone() -> bool {
+    ask(jni_str!("microphone")).unwrap_or(false)
+}
+
+/// To the home screen, Zeux staying as it is.
+pub fn home() {
+    tell(jni_str!("home"), jni_sig!(() -> void), &[]);
+}
+
+/// Connected while it isn't on screen (`AppState.stay-connected`).
+pub fn stay(on: bool) {
+    let Some(activity) = ACTIVITY.get() else { return };
+    let _ = JavaVM::singleton().and_then(|vm| {
+        vm.attach_current_thread(|env| env.call_method(activity.as_ref(), jni_str!("stay"), jni_sig!((jboolean) -> void), &[JValue::Bool(on)]).map(|_| ()))
+    });
+}
+
+pub fn note(account: &str, room: &str, title: &str, body: &str, picture: &str) {
+    tell(jni_str!("note"), jni_sig!((JString, JString, JString, JString, JString) -> void), &[account, room, title, body, picture]);
+}
+
+/// The chat was read: its notification goes.
+pub fn note_away(account: &str, room: &str) {
+    tell(jni_str!("noteAway"), jni_sig!((JString, JString) -> void), &[account, room]);
+}
+
+/// Files picked with the system's picker. On a phone it is another screen, which closes and
+/// opens Zeux's: nothing can wait for it here. So the first time this says none and `again` is
+/// done once they are picked, when it has them.
+pub fn pick(many: bool, again: impl FnOnce() + 'static) -> Vec<String> {
+    let got = PICKED.take();
+    if !got.is_empty() {
+        return got;
+    }
+    AGAIN.set(Some(Box::new(again)));
+    let Some(activity) = ACTIVITY.get() else { return got };
+    let _ = JavaVM::singleton().and_then(|vm| {
+        vm.attach_current_thread(|env| {
+            let args = [JValue::Bool(many), JValue::Bool(false)];
+            env.call_method(activity.as_ref(), jni_str!("pick"), jni_sig!((jboolean, jboolean) -> void), &args).map(|_| ())
+        })
+    });
+    got
+}
+
+// ------------------------------------------------------------------ from Java
+
+fn take(c: Came) {
+    CAME.lock().unwrap().push(c);
+    let _ = slint::invoke_from_event_loop(came);
+}
+
+/// What came from Java, done once the app is there.
+fn came() {
+    if !UP.get() {
+        return;
+    }
+    let all = std::mem::take(&mut *CAME.lock().unwrap());
+    for c in all {
+        match c {
+            Came::Picked(files) => {
+                let again = AGAIN.take();
+                if let Some(again) = again.filter(|_| !files.is_empty()) {
+                    PICKED.set(files);
+                    again();
+                    PICKED.take();
+                }
+            }
+            // (the accounts' rooms come from the disk a moment after the start)
+            Came::Open(account, room) => open_room(account, room, 20),
+            Came::Back => crate::ui().invoke_back(),
+            Came::Shared(text, files) => with_app(|app, ui| backend::shared_here(app, ui, &text, files)),
+        }
+    }
+}
+
+fn open_room(account: String, room: String, tries: u32) {
+    let there = with_app(|app, ui| crate::open_chat_of(app, ui, &account, &room));
+    if !there && tries > 0 {
+        slint::Timer::single_shot(Duration::from_millis(250), move || open_room(account, room, tries - 1));
+    }
+}
+
+fn paths(env: &mut Env, a: &JObjectArray<JString>) -> jni::errors::Result<Vec<String>> {
+    (0..a.len(env)?).map(|i| a.get_element(env, i)?.try_to_string(env)).collect()
+}
+
+fn from_java<'l>(mut env: EnvUnowned<'l>, f: impl FnOnce(&mut Env<'l>) -> jni::errors::Result<Came>) {
+    env.with_env(|env| {
+        take(f(env)?);
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
+}
+
+#[jni_mangle("com.nnstdios.zeux.ZeuxActivity")]
+pub fn picked<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, files: JObjectArray<'l, JString<'l>>) {
+    from_java(env, |env| Ok(Came::Picked(paths(env, &files)?)));
+}
+
+#[jni_mangle("com.nnstdios.zeux.ZeuxActivity")]
+pub fn opened<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, account: JString<'l>, room: JString<'l>) {
+    from_java(env, |env| Ok(Came::Open(account.try_to_string(env)?, room.try_to_string(env)?)));
+}
+
+#[jni_mangle("com.nnstdios.zeux.ZeuxActivity")]
+pub fn back<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>) {
+    from_java(env, |_| Ok(Came::Back));
+}
+
+#[jni_mangle("com.nnstdios.zeux.ZeuxActivity")]
+pub fn shared<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, text: JString<'l>, files: JObjectArray<'l, JString<'l>>) {
+    from_java(env, |env| Ok(Came::Shared(text.try_to_string(env)?, paths(env, &files)?)));
+}

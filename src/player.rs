@@ -990,11 +990,17 @@ fn copy_config(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<
 /// Settings' "Pick a folder…": any folder as the mpv config (it becomes the one in use).
 pub fn pick_config_dir(ui: &AppWindow) {
     let st = ui.global::<AppState>();
-    let mut d = rfd::FileDialog::new().set_title("Your mpv config folder");
-    if let Some((_, p)) = config_dirs().into_iter().next() {
-        d = d.set_directory(p);
-    }
-    let Some(p) = d.pick_folder() else { return };
+    #[cfg(target_os = "android")]
+    let p: Option<PathBuf> = None;
+    #[cfg(not(target_os = "android"))]
+    let p = {
+        let mut d = rfd::FileDialog::new().set_title("Your mpv config folder");
+        if let Some((_, p)) = config_dirs().into_iter().next() {
+            d = d.set_directory(p);
+        }
+        d.pick_folder()
+    };
+    let Some(p) = p else { return };
     st.set_mpv_config_dir(p.to_string_lossy().into_owned().into());
     st.set_mpv_config(true);
     list_config_dirs(ui);

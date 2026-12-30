@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the version comes from Cargo.toml (scripts/build-android.sh) -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.nnstdios.zeux">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- no backup: the accounts' keys don't belong in one -->
+    <application android:label="Zeux" android:icon="@drawable/icon" android:theme="@style/Zeux" android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_backup" android:extractNativeLibs="true" android:hardwareAccelerated="true"
+        android:enableOnBackInvokedCallback="false">
+        <!-- (Back stays a key, as Slint takes it) -->
+        <!-- (one Zeux; it handles turning and resizing itself, so Android never makes it anew) -->
+        <activity android:name=".ZeuxActivity" android:exported="true" android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|touchscreen|mcc|mnc|fontWeightAdjustment">
+            <meta-data android:name="android.app.lib_name" android:value="zeux_ui" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <service android:name=".StayService" android:exported="false" android:foregroundServiceType="remoteMessaging" />
+        <provider android:name=".FileOut" android:authorities="com.nnstdios.zeux.files" android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

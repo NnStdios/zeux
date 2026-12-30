@@ -57,14 +57,19 @@ fn ask() -> Option<bool> {
 }
 
 /// NetworkManager's own answer (1 yes, 2 no, 3 and 4 its guess at the same).
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+fn ask() -> Option<bool> {
+    crate::android::metered()
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 fn ask() -> Option<bool> {
     let nm = "org.freedesktop.NetworkManager";
     let out = std::process::Command::new("busctl").args(["get-property", nm, "/org/freedesktop/NetworkManager", nm, "Metered"]).output().ok()?;
     metered_text(&String::from_utf8_lossy(&out.stdout))
 }
 
-#[cfg(any(not(windows), test))]
+#[cfg(any(not(any(windows, target_os = "android")), test))]
 fn metered_text(out: &str) -> Option<bool> {
     match out.trim().strip_prefix("u ")? {
         "1" | "3" => Some(true),

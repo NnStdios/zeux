@@ -2,6 +2,12 @@
 //! The real accounts come from the backend (src/backend.rs). The made-up profiles, chats and
 //! people of the UI prototype (src/mock.rs) are only in builds with `--features demo`.
 
+// (a phone has no window to drag, no second one and no files dropped on it: what does those is
+// left out of the wiring there, not out of every file)
+#![cfg_attr(target_os = "android", allow(dead_code))]
+
+#[cfg(target_os = "android")]
+mod android;
 mod away;
 mod backdrop;
 mod backend;
@@ -31,6 +37,10 @@ pub mod launch;
 mod material;
 mod menus;
 mod metered;
+#[cfg(not(target_os = "android"))]
+mod overlay;
+#[cfg(target_os = "android")]
+#[path = "android/overlay.rs"]
 mod overlay;
 mod convert;
 mod mictest;
@@ -77,6 +87,12 @@ pub use launch::Launch;
 pub(crate) const DEMO: bool = cfg!(feature = "demo");
 
 slint::include_modules!();
+
+/// The clipboard, and the window under Slint's: on Android stand-ins for them.
+#[cfg(target_os = "android")]
+pub(crate) use android::{clip as arboard, window as winit_030};
+#[cfg(not(target_os = "android"))]
+pub(crate) use {arboard, slint::winit_030};
 
 use mock::{c, model, ProfileData, Target};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -429,7 +445,7 @@ fn put_draft(ui: &AppWindow, text: &str) {
 
 /// A reaction picked on a desktop notification (its action): it goes on the message, and is
 /// one you used.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 fn react_from_popup(account: &str, room: &str, event: &str, key: &str) {
     with_app(|app, ui| {
         reacted(app, ui, key);
@@ -1215,8 +1231,12 @@ fn store_drafts(app: &mut App, ui: &AppWindow) {
 /// A notification was clicked: its chat opens (in the real profile) and the window comes up.
 fn open_room(account: &str, room: &str) {
     with_app(|app, ui| {
+        // (a phone's Settings cover it)
+        if ui.global::<Theme>().get_phone() {
+            st(ui).set_show_settings(false);
+        }
         open_chat_of(app, ui, account, room);
-        use slint::winit_030::WinitWindowAccessor;
+        use crate::winit_030::WinitWindowAccessor;
         ui.window().with_winit_window(|w| {
             w.set_minimized(false);
             w.focus_window();
@@ -1580,9 +1600,11 @@ pub fn run(launch: Launch) {
     let prefs = prefs::load();
     let system_titlebar = prefs.system_titlebar;
     // window.txt (what the loading screen showed) only when the settings have none
-    let translucent = std::env::var_os("ZEUX_OPAQUE").is_none()
+    let translucent = cfg!(not(target_os = "android")) && std::env::var_os("ZEUX_OPAQUE").is_none()
         && (blur || !cfg!(windows))
         && prefs.theme.translucent.unwrap_or(!launch.has_placement || launch.translucent);
+    // (on Android the activity made it: src/android/mod.rs)
+    #[cfg(not(target_os = "android"))]
     let _ = slint::BackendSelector::new()
         .with_winit_window_attributes_hook(move |a| {
             if overlay::making() {
@@ -1865,8 +1887,25 @@ pub fn run(launch: Launch) {
     }
     let weak = ui.as_weak();
     i_slint_core::window::on_touch(move |t, p| weak.upgrade().is_none_or(|ui| touched(&ui, t, p.x, p.y)));
+    #[cfg(target_os = "android")]
     {
-        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        let _ = (bench, close_splash, &splash_ms, &renderer_name, t_new, t_setup, t_entry);
+        android::start(&ui);
+        let weak = ui.as_weak();
+        // (the first frame is there by then)
+        Timer::single_shot(Duration::from_millis(400), move || {
+            watch::window_up(&crashed);
+            if let Some(ui) = weak.upgrade() {
+                st(&ui).set_startup_ms(format!("{:.0}", since_start()).into());
+                st(&ui).set_renderer("Skia".into());
+                zoom::apply(&ui, st(&ui).get_zoom().max(0) as u32);
+            }
+            scan_system_fonts(weak);
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use crate::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
         let weak = ui.as_weak();
         let done = std::cell::Cell::new(false);
         let bench = bench.clone();
@@ -1902,8 +1941,8 @@ pub fn run(launch: Launch) {
                 material::refresh_frame(win);
             }
             if let WindowEvent::MouseInput {
-                state: slint::winit_030::winit::event::ElementState::Pressed,
-                button: slint::winit_030::winit::event::MouseButton::Right,
+                state: crate::winit_030::winit::event::ElementState::Pressed,
+                button: crate::winit_030::winit::event::MouseButton::Right,
                 ..
             } = ev
             {
@@ -1935,8 +1974,8 @@ pub fn run(launch: Launch) {
                 away::seen();
             }
             if let WindowEvent::MouseInput {
-                state: slint::winit_030::winit::event::ElementState::Pressed,
-                button: slint::winit_030::winit::event::MouseButton::Left,
+                state: crate::winit_030::winit::event::ElementState::Pressed,
+                button: crate::winit_030::winit::event::MouseButton::Left,
                 ..
             } = ev
             {
@@ -1949,8 +1988,8 @@ pub fn run(launch: Launch) {
                 left_press_after(weak.clone());
             }
             if let WindowEvent::MouseInput {
-                state: slint::winit_030::winit::event::ElementState::Released,
-                button: slint::winit_030::winit::event::MouseButton::Left,
+                state: crate::winit_030::winit::event::ElementState::Released,
+                button: crate::winit_030::winit::event::MouseButton::Left,
                 ..
             } = ev
             {
@@ -2009,7 +2048,7 @@ pub fn run(launch: Launch) {
                     // The user started the app: bring its window to the front before the loading
                     // screen (which never takes the focus) goes away.
                     if let Some(ui) = weak.upgrade() {
-                        use slint::winit_030::WinitWindowAccessor;
+                        use crate::winit_030::WinitWindowAccessor;
                         ui.window().with_winit_window(|w| w.focus_window());
                         // the system may keep another window in front: then no event says that
                         // this one hasn't got the focus
@@ -2198,7 +2237,7 @@ fn memtest(file: String, again: bool) {
                 }
                 // another window in front (this one goes to the taskbar)
                 "away" => {
-                    use slint::winit_030::WinitWindowAccessor;
+                    use crate::winit_030::WinitWindowAccessor;
                     ui.window().with_winit_window(|w| w.set_minimized(true));
                 }
                 // a file on disk, in the player
@@ -3202,7 +3241,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_forward_search(|q| with_app(|_, ui| forward::search(ui, &q)));
     s.on_forward_toggle(|i| with_app(|_, ui| forward::toggle(ui, i.max(0) as usize)));
     s.on_forward_send(|note| with_app(|app, ui| forward::send(app, ui, &note)));
-    s.on_room_set(|what, v| with_app(|_, ui| backend::room_set(ui, &what, &v)));
+    s.on_room_set(|what, v| backend::with_picker(move || with_app(|_, ui| backend::room_set(ui, &what, &v))));
     s.on_room_permission(|what, level| with_app(|_, ui| backend::room_permission(ui, &what, level)));
     s.on_space_new_room(|| with_app(|app, ui| backend::open_new_room(app, ui, Some((app.ws, app.server)), false)));
     s.on_space_add_rooms(|| with_app(|app, ui| forward::open_rooms(app, ui, app.ws, app.server)));
@@ -3508,7 +3547,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_sign_in_again(|id| with_app(|app, ui| backend::sign_in_again(app, ui, &id)));
     s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, &backend::account_at(app, i).unwrap_or_default())));
     s.on_account_power(|i, on| with_app(|app, ui| backend::account_power(app, ui, &backend::account_at(app, i).unwrap_or_default(), on)));
-    s.on_account_action(|a, t| backend::account_action(&a, &t));
+    s.on_account_action(|a, t| backend::with_picker(move || backend::account_action(&a, &t)));
     s.on_start_account(|| with_app(backend::start_account));
     s.on_verify_session(|| with_app(|app, ui| backend::verify_session(app, ui)));
     s.on_answer_invite(|i, yes| with_app(|app, ui| backend::answer_invite(app, ui, i as usize, yes)));
@@ -3808,8 +3847,8 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_open_settings(|page| open_settings(&ui(), page));
 
     // window (frameless, so the title bar is our own)
-    use slint::winit_030::WinitWindowAccessor;
-    use slint::winit_030::winit;
+    use crate::winit_030::WinitWindowAccessor;
+    use crate::winit_030::winit;
     s.on_window_drag(|| {
         ui().window().with_winit_window(|w: &winit::window::Window| {
             let _ = w.drag_window();
@@ -3823,6 +3862,16 @@ fn wire_callbacks(win: &AppWindow) {
             _ => CursorIcon::Default,
         };
         ui().window().with_winit_window(|w: &winit::window::Window| w.set_cursor(Cursor::Icon(icon)));
+    });
+    s.on_stay_changed(|| {
+        let s = ui();
+        #[cfg(target_os = "android")]
+        android::stay(st(&s).get_stay_connected());
+        st(&s).invoke_caret_changed();
+    });
+    s.on_leave_app(|| {
+        #[cfg(target_os = "android")]
+        android::home();
     });
     s.on_window_minimize(|| {
         ui().window().with_winit_window(|w: &winit::window::Window| w.set_minimized(true));

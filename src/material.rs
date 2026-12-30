@@ -11,10 +11,10 @@ pub fn blur_supported() -> bool {
 
 /// Hook for the window attributes, before the window exists (so the first frame is right).
 pub fn window_attributes(
-    attrs: slint::winit_030::winit::window::WindowAttributes,
+    attrs: crate::winit_030::winit::window::WindowAttributes,
     translucent: bool,
     dark: bool,
-) -> slint::winit_030::winit::window::WindowAttributes {
+) -> crate::winit_030::winit::window::WindowAttributes {
     imp::window_attributes(attrs, translucent, dark)
 }
 
@@ -44,9 +44,9 @@ fn custom_frame() -> bool {
 
 #[cfg(windows)]
 mod imp {
-    use slint::winit_030::winit::platform::windows::{BackdropType, CornerPreference, WindowAttributesExtWindows, WindowExtWindows};
-    use slint::winit_030::winit::window::{Theme, WindowAttributes};
-    use slint::winit_030::WinitWindowAccessor;
+    use crate::winit_030::winit::platform::windows::{BackdropType, CornerPreference, WindowAttributesExtWindows, WindowExtWindows};
+    use crate::winit_030::winit::window::{Theme, WindowAttributes};
+    use crate::winit_030::WinitWindowAccessor;
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
     use windows_sys::Win32::UI::Controls::{MARGINS, SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -81,8 +81,8 @@ mod imp {
             .with_theme(Some(theme(dark)))
     }
 
-    fn hwnd(w: &slint::winit_030::winit::window::Window) -> Option<isize> {
-        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    fn hwnd(w: &crate::winit_030::winit::window::Window) -> Option<isize> {
+        use crate::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
         match w.window_handle().ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
             _ => None,
@@ -190,7 +190,7 @@ mod imp {
     }
 
     pub fn apply(window: &slint::Window, translucent: bool, dark: bool) {
-        use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use crate::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
         window.with_winit_window(|w| {
             w.set_theme(Some(theme(dark)));
             w.set_system_backdrop(backdrop(translucent));
@@ -209,7 +209,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    use slint::winit_030::winit::window::WindowAttributes;
+    use crate::winit_030::winit::window::WindowAttributes;
     pub fn blur_supported() -> bool {
         false
     }

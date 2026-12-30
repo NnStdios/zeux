@@ -163,7 +163,7 @@ pub fn log(text: &str) {
 pub fn gave_up(crashed: &Crashed) {
     log(&format!("Zeux ended by {}, {} times in a row; it stays closed", crashed.why(), crashed.times));
     eprintln!("zeux: it keeps crashing ({}); see logs/crash.log in its folder", crashed.why());
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "android")))]
     let _ = notify_rust::Notification::new().appname("Zeux").summary("Zeux keeps crashing").body("It stays closed for now. Why is in logs/crash.log in its folder.").show();
 }
 

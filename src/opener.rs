@@ -24,12 +24,17 @@ pub fn open(what: &str) {
     });
 }
 
+#[cfg(target_os = "android")]
+pub fn open(what: &str) {
+    crate::android::open(what);
+}
+
 #[cfg(target_os = "macos")]
 pub fn open(what: &str) {
     let _ = std::process::Command::new("open").arg(what).spawn();
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 pub fn open(what: &str) {
     let what = what.to_string();
     // (asking what opens it takes a few programs, a moment each)
@@ -40,10 +45,10 @@ pub fn open(what: &str) {
     });
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 pub use linux::{desktop_file, said, start};
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod linux {
     use crate::browser::{entry, words};
     #[cfg(target_os = "linux")]
@@ -137,10 +142,10 @@ mod linux {
     }
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 use linux::command as in_a_terminal;
 
-#[cfg(all(test, unix, not(target_os = "macos")))]
+#[cfg(all(test, unix, not(any(target_os = "macos", target_os = "android"))))]
 mod tests {
     use super::*;
 
