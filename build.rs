@@ -9,6 +9,19 @@ fn main() {
         println!("cargo:rustc-cdylib-link-arg=-Wl,--no-undefined");
         println!("cargo:rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
     }
+    release();
+}
+
+/// Built for a release on GitHub (.github/workflows/release.yml sets ZEUX_RELEASE to its tag):
+/// that is its version, whatever Cargo.toml says, and when it was built is kept too, as a release
+/// can be made anew with the same tag (src/update.rs).
+fn release() {
+    println!("cargo:rerun-if-env-changed=ZEUX_RELEASE");
+    let tag = std::env::var("ZEUX_RELEASE").unwrap_or_default();
+    let tag = tag.trim().trim_start_matches('v');
+    println!("cargo:rustc-env=ZEUX_VERSION={}", if tag.is_empty() { env!("CARGO_PKG_VERSION") } else { tag });
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    println!("cargo:rustc-env=ZEUX_RELEASED={}", if tag.is_empty() { 0 } else { now });
 }
 
 /// The default font (Maple Mono) isn't kept in git: the first build makes it with

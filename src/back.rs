@@ -136,7 +136,7 @@ pub fn log_panics() {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         let thread = std::thread::current();
-        log(&format!("Zeux {}, thread '{}': {p}", env!("CARGO_PKG_VERSION"), thread.name().unwrap_or("?")));
+        log(&format!("Zeux {}, thread '{}': {p}", env!("ZEUX_VERSION"), thread.name().unwrap_or("?")));
         hook(p);
     }));
 }
