@@ -29,7 +29,7 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
 
 ## Releases
 
-Publishing a release on Forgejo builds its tag for Linux and attaches `zeux-linux-x86_64.tar.gz` and `zeux-web-linux-x86_64.tar.gz` to it. The build runs on GitHub, where the repository is mirrored (`.github/workflows/release.yml`), and it needs the secret `FORGEJO_TOKEN` there. Pushes build nothing. The Windows build is made by hand.
+Publishing a release on GitHub builds its tag for Linux and puts `zeux-linux-x86_64.tar.gz` and `zeux-web-linux-x86_64.tar.gz` on it (`.github/workflows/release.yml`). Pushes build nothing. The Windows build is made by hand.
 
 ## Where things are
 

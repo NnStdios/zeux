@@ -1,129 +1,40 @@
-# Builds Zeux for Linux when a release is published on Forgejo, and attaches the archives to it.
-#
-# Forgejo mirrors this repository to GitHub, and a release's tag comes along: that's what starts
-# this. Pushes to branches start nothing, and a tag without a release builds nothing. It's built
-# here because compiling the app takes about 12 GB of memory: a public repository's machines have
-# 16 GB, a private one's only 8.
-#
-# Needs the secret FORGEJO_TOKEN: a Forgejo token that may write to the repository.
-#
-# Every release is built from scratch: GitHub doesn't let one tag use another tag's cache.
+# Builds Zeux for Linux when a release is published on GitHub, and puts the files on it.
+# Pushes build nothing.
 name: release
 
 on:
-  push:
-    tags: ['**']
+  release:
+    types: [published]
 
 permissions:
-  contents: read
-
-# (bash: a step fails when anything in a pipe does)
-defaults:
-  run:
-    shell: bash
-
-env:
-  API: https://git.nnstdios.com/api/v1/repos/nnstdios/zeux
-  TAG: ${{ github.ref_name }}
+  contents: write
 
 jobs:
-  # First, so a missing release or token shows at once and not after the build
-  release:
-    # (Forgejo reads .github/workflows too, and its machine is too small for this)
-    if: github.server_url == 'https://github.com'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      id: ${{ steps.find.outputs.id }}
-    steps:
-      - name: Find the release on Forgejo
-        id: find
-        env:
-          TOKEN: ${{ secrets.FORGEJO_TOKEN }}
-        run: |
-          [ -n "$TOKEN" ] || { echo "::error::The secret FORGEJO_TOKEN isn't set"; exit 1; }
-          tag=$(python3 -Ic 'import sys, urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$TAG")
-          # (the tag can get here a little before its release is there)
-          for _ in 1 2 3 4 5 6 7 8 9 10; do
-            status=$(curl -sS -o release.json -w '%{http_code}' -H "Authorization: token $TOKEN" "$API/releases/tags/$tag") || status=none
-            case $status in
-              200)
-                id=$(python3 -Ic 'import json; print(json.load(open("release.json"))["id"])')
-                echo "id=$id" >> "$GITHUB_OUTPUT"
-                echo "$TAG is release $id"
-                exit 0 ;;
-              401 | 403) echo "::error::Forgejo refused FORGEJO_TOKEN ($status)"; exit 1 ;;
-            esac
-            echo "No release for $TAG yet ($status)"
-            sleep 30
-          done
-          echo "::error::Forgejo has no release for the tag $TAG"
-          exit 1
-
   linux:
-    needs: release
     runs-on: ubuntu-latest
-    # Debian 11, for its glibc 2.31: what's built here runs on that and anything newer
-    container: docker.io/library/rust:1.98-bullseye
     env:
+      TAG: ${{ github.event.release.tag_name }}
+      REPO: ${{ github.repository }}
       UV: 0.14.0
       UV_SHA256: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+      - name: Get the source
+        run: git clone --depth 1 --branch "$TAG" "https://github.com/$REPO" zeux
 
-      # (builds the font; no apt here: Debian 11's mirrors no longer have all of it)
-      - name: uv
+      # (builds the font)
+      - name: Get uv
         run: |
-          curl -fsSL -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV/uv-x86_64-unknown-linux-gnu.tar.gz"
-          echo "$UV_SHA256  /tmp/uv.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1
+          curl -fsSL -o uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$UV_SHA256  uv.tar.gz" | sha256sum -c -
+          mkdir uv && tar -xzf uv.tar.gz -C uv --strip-components=1
 
+      # In Debian 11, for its glibc 2.31: what's built there runs on that and anything newer
       - name: Build
         run: |
-          # (the checkout belongs to another user than the container's)
-          git config --global --add safe.directory '*'
-          bash scripts/release-linux.sh
+          docker run --rm -v "$PWD/zeux:/zeux" -v "$PWD/uv:/uv:ro" -w /zeux docker.io/library/rust:1.98-bullseye \
+            bash -c 'git config --global --add safe.directory "*" && PATH="/uv:$PATH" bash scripts/release-linux.sh'
 
-      - name: Memory and disk used
-        if: always()
-        run: |
-          cat /sys/fs/cgroup/memory.peak 2>/dev/null || true
-          df -h .
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: linux
-          path: dist/*.tar.gz
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 7
-
-  # Its own job: if this fails, "Re-run failed jobs" attaches what was built, without building again
-  attach:
-    needs: [release, linux]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: linux
-          path: dist
-
-      - name: Attach to the release on Forgejo
+      - name: Put the files on the release
         env:
-          TOKEN: ${{ secrets.FORGEJO_TOKEN }}
-          RELEASE: ${{ needs.release.outputs.id }}
-        run: |
-          cd dist
-          for f in *.tar.gz; do
-            # (one from an earlier run of this release makes room)
-            curl -fsS -H "Authorization: token $TOKEN" "$API/releases/$RELEASE/assets" |
-              python3 -Ic 'import json, sys; [print(a["id"]) for a in json.load(sys.stdin) if a["name"] == sys.argv[1]]' "$f" |
-              while read -r id; do
-                curl -fsS -X DELETE -H "Authorization: token $TOKEN" "$API/releases/$RELEASE/assets/$id"
-              done
-            curl -fsS -H "Authorization: token $TOKEN" -F "attachment=@$f" "$API/releases/$RELEASE/assets?name=$f" |
-              python3 -Ic 'import json, sys; a = json.load(sys.stdin); print(a["name"], a["size"], "bytes")'
-          done
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" zeux/dist/*.tar.gz --clobber --repo "$REPO"

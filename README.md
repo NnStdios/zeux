@@ -35,7 +35,7 @@ Zeux is young and still changes a lot, so expect some rough edges.
 
 ### Linux
 
-Download `zeux-linux-x86_64.tar.gz` from [Releases](https://git.nnstdios.com/nnstdios/zeux/releases), then:
+Download `zeux-linux-x86_64.tar.gz` from [Releases](https://github.com/NnStdios/zeux/releases), then:
 
 ```sh
 tar -xzf zeux-linux-x86_64.tar.gz
@@ -105,7 +105,7 @@ windowrulev2 = float, pin, nofocus, noinitialfocus, noborder, noshadow, title:^(
 You need [Rust](https://rustup.rs), a C compiler, git, and Python 3.10+ or [uv](https://docs.astral.sh/uv/) for the font. Have about 12 GB of memory free: compiling the interface takes that much.
 
 ```sh
-git clone https://git.nnstdios.com/nnstdios/zeux
+git clone https://github.com/NnStdios/zeux
 cd zeux
 cargo run --profile fastrel
 ```
