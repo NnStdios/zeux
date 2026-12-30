@@ -1,6 +1,6 @@
 [package]
 name = "zeux"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 default-run = "zeux"
 description = "Zeux: brz, nativni multi-protokol chat klijent (Matrix, Mumble, Discord). UI prototip."
