@@ -636,9 +636,14 @@ fn apply_profile(app: &mut App, ui: &AppWindow) {
     let start = app.prof().start;
     if backend::start_ok(app) {
         open_target(app, ui, start);
+        // (a phone starts at the lists)
+        st(ui).set_phone_page(0);
     } else {
         // nothing to open yet (a real account still syncing): Home
         select_workspace(app, ui, 0);
+        // (a phone without an account: Home's page, which says how to add one)
+        let any = prefs::config_dir().and_then(|d| std::fs::read_dir(zeux_core::accounts_dir(&d)).ok()).is_some_and(|mut d| d.next().is_some());
+        st(ui).set_phone_page(i32::from(!any && !DEMO));
     }
 }
 
@@ -1250,6 +1255,7 @@ pub(crate) fn reply_from_notice(app: &mut App, ui: &AppWindow, account: &str, ro
 }
 
 fn open_target(app: &mut App, ui: &AppWindow, t: Target) {
+    st(ui).set_phone_page(1);
     match t {
         Target::Dm(i) => open_dm(app, ui, i),
         Target::Channel { ws, server, channel } => {
@@ -1614,6 +1620,7 @@ pub fn run(launch: Launch) {
     if let Ok(v) = std::env::var("ZEUX_OFFSCREEN") {
         let mut it = v.split(',').filter_map(|x| x.trim().parse::<u32>().ok());
         let (w, h) = (it.next().unwrap_or(1440), it.next().unwrap_or(900));
+        ui.global::<AppState>().set_any_size(true);
         ui.window().set_position(slint::PhysicalPosition::new(-32000, -32000));
         ui.window().set_size(slint::PhysicalSize::new(w, h));
     }
@@ -1856,6 +1863,8 @@ pub fn run(launch: Launch) {
             }
         });
     }
+    let weak = ui.as_weak();
+    i_slint_core::window::on_touch(move |t, p| weak.upgrade().is_none_or(|ui| touched(&ui, t, p.x, p.y)));
     {
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
         let weak = ui.as_weak();
@@ -2222,7 +2231,7 @@ fn memtest(file: String, again: bool) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "rclick" | "ctrl" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
+                "click" | "rclick" | "tap" | "hold" | "lift" | "swipe" | "ctrl" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -2454,6 +2463,28 @@ pub(crate) fn copy_messages(app: &App, ui: &AppWindow) -> bool {
     true
 }
 
+/// A finger on the screen, a computer's or a phone's (the vendored Slint core tells): counted
+/// as the mouse's buttons are, one held down as the right one. Whether a held one is.
+fn touched(ui: &AppWindow, t: i_slint_core::window::Touched, x: f32, y: f32) -> bool {
+    use i_slint_core::window::Touched;
+    away::seen();
+    if !st(ui).get_touch() {
+        st(ui).set_touch(true);
+    }
+    match t {
+        Touched::Down => {
+            note_press(ui, x, y);
+            drag_pressed(ui);
+            left_press_after(ui.as_weak());
+        }
+        // (the microphone held down records until it's let go)
+        Touched::Held if st(ui).get_rec_hold() => return false,
+        Touched::Held => right_press_after(ui.as_weak()),
+        Touched::Up => left_release_after(ui.as_weak(), y * ui.window().scale_factor()),
+    }
+    true
+}
+
 fn note_press(ui: &AppWindow, x: f32, y: f32) {
     let s = st(ui);
     s.set_press_x(x);
@@ -2510,7 +2541,7 @@ fn right_press_after(weak: slint::Weak<AppWindow>) {
 }
 
 /// A ZEUX_MEMSTEPS input step: `click:x,y` `rclick:x,y` `move:x,y` (logical px), `wheel:dy`, `type:text`,
-/// `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `ctrl:1` `ctrl:0` (held), `snap:file.png`, `active` (as if the window
+/// `tap:x,y` `hold:x,y` `lift:x,y` `swipe:x,y,dx,dy` (a finger's), `key:enter|shift-enter|esc|back|tab|backspace|up|down|left|right`, `ctrl:1` `ctrl:0` (held), `snap:file.png`, `active` (as if the window
 /// had the focus), `blur` (nothing has the keyboard).
 fn test_input(ui: &AppWindow, k: &str, v: &str) {
     use slint::platform::{Key, PointerEventButton, WindowEvent};
@@ -2570,6 +2601,33 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
                 left_release_after(ui.as_weak(), position.y * w.scale_factor());
             }
         }
+        // a finger: `tap:x,y`, `hold:x,y` (down, for a long press; `lift:x,y` ends it), and
+        // `swipe:x,y,dx,dy` over a tenth of a second
+        "tap" | "hold" | "lift" | "swipe" => {
+            use i_slint_core::{input::TouchPhase, platform::InternalEvent};
+            let touch = |phase, x: f32, y: f32| {
+                let position = i_slint_core::lengths::LogicalPoint::new(x, y);
+                w.dispatch_event(WindowEvent::internal(InternalEvent::Touch { id: 0, position, phase, event_time: None, history: Default::default() }));
+            };
+            let n: Vec<f32> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            let &[x, y, ref by @ ..] = &n[..] else { return };
+            match (k, by) {
+                ("lift", _) => touch(TouchPhase::Ended, x, y),
+                ("tap", _) => {
+                    touch(TouchPhase::Started, x, y);
+                    touch(TouchPhase::Ended, x, y);
+                }
+                ("swipe", [dx, dy]) => {
+                    touch(TouchPhase::Started, x, y);
+                    for i in 1..=10 {
+                        std::thread::sleep(Duration::from_millis(10));
+                        touch(TouchPhase::Moved, x + dx * i as f32 / 10.0, y + dy * i as f32 / 10.0);
+                    }
+                    touch(TouchPhase::Ended, x + dx, y + dy);
+                }
+                _ => touch(TouchPhase::Started, x, y),
+            }
+        }
         // Ctrl is held from now on (`ctrl:1`), or let go of
         "ctrl" => {
             let text = Key::Control.into();
@@ -2597,6 +2655,7 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
             let k = match v {
                 "enter" => Key::Return,
                 "esc" => Key::Escape,
+                "back" => Key::Back,
                 "tab" => Key::Tab,
                 "backspace" => Key::Backspace,
                 "up" => Key::UpArrow,
@@ -3809,6 +3868,7 @@ fn settings_go(ui: &AppWindow, i: usize) {
     s.set_settings_find(hit.title);
     s.set_settings_find_section(hit.section);
     s.set_settings_page(hit.page);
+    s.set_settings_in(true);
     let later = |ms: u64, f: fn(&AppState)| {
         let w = ui.as_weak();
         Timer::single_shot(Duration::from_millis(ms), move || {
@@ -3834,6 +3894,7 @@ fn built() -> Option<String> {
 fn open_settings(ui: &AppWindow, page: i32) {
     let s = st(ui);
     s.set_settings_page(page);
+    s.set_settings_in(true);
     // (a search from the last time is over)
     s.set_settings_query("".into());
     s.set_settings_find("".into());

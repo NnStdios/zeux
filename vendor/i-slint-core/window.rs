@@ -680,6 +680,56 @@ impl ImageOverlay {
     }
 }
 
+/// Zeux: what a single finger does, for `on_touch`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touched {
+    /// It is on the window.
+    Down,
+    /// It rested in one place. The function says whether that is a right click there.
+    Held,
+    /// It was lifted.
+    Up,
+}
+
+#[derive(Clone, Copy)]
+struct Finger {
+    id: i32,
+    from: LogicalPoint,
+    /// It was held down: what else it does is nothing.
+    held: bool,
+    /// There was no second one.
+    alone: bool,
+}
+
+type OnTouch = Rc<dyn Fn(Touched, LogicalPoint) -> bool>;
+
+crate::thread_local! {
+    static ON_TOUCH: RefCell<Option<OnTouch>> = const { RefCell::new(None) };
+    static FINGER: Cell<Option<Finger>> = const { Cell::new(None) };
+    static HOLD: crate::timers::Timer = crate::timers::Timer::default();
+}
+
+/// Zeux: `f` is told of the first finger on the window, before what is under it is.
+pub fn on_touch(f: impl Fn(Touched, LogicalPoint) -> bool + 'static) {
+    ON_TOUCH.with(|o| *o.borrow_mut() = Some(Rc::new(f)));
+}
+
+fn hold_in(after: core::time::Duration, f: impl FnOnce() + 'static) {
+    let f = Cell::new(Some(f));
+    HOLD.with(|t| {
+        t.start(crate::timers::TimerMode::SingleShot, after, move || {
+            if let Some(f) = f.take() {
+                f();
+            }
+        })
+    });
+}
+
+fn tell_touch(t: Touched, at: LogicalPoint) -> bool {
+    let f = ON_TOUCH.with(|o| o.borrow().clone());
+    f.is_none_or(|f| f(t, at))
+}
+
 /// Inner datastructure for the [`crate::api::Window`]
 pub struct WindowInner {
     window_adapter_weak: Weak<dyn WindowAdapter>,
@@ -1346,6 +1396,14 @@ impl WindowInner {
         event_time: Option<crate::animations::Instant>,
         history: TouchHistory,
     ) -> Option<MouseDispatchResult> {
+        if self.touch_seen(id, position, phase) {
+            // The rest of a finger that was held down: the item under it already had its click.
+            self.touch_state.borrow_mut().process(id, position, phase, event_time, history);
+            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                return self.process_mouse_input(MouseEvent::Exit);
+            }
+            return None;
+        }
         let events =
             self.touch_state.borrow_mut().process(id, position, phase, event_time, history);
         let mut aggregate: Option<MouseDispatchResult> = None;
@@ -1358,6 +1416,90 @@ impl WindowInner {
             }
         }
         aggregate
+    }
+
+    /// Zeux: a finger that rests in one place is the right mouse button, wherever it is but in
+    /// a text field that is written in (there the backend selects a word). True for what
+    /// comes of that finger afterwards. Tells `on_touch`'s function on the way.
+    fn touch_seen(&self, id: i32, position: LogicalPoint, phase: TouchPhase) -> bool {
+        /// How far a finger may move and still rest.
+        const REST: f32 = 10.0;
+        let now = FINGER.get();
+        match phase {
+            TouchPhase::Started if now.is_none() => {
+                FINGER.set(Some(Finger { id, from: position, held: false, alone: true }));
+                // The word the phone's keyboard is composing isn't the text's yet: a button that
+                // takes the text (Send) has to have it.
+                #[cfg(target_os = "android")]
+                let focused = self.focus_item.borrow().upgrade();
+                #[cfg(target_os = "android")]
+                if let Some(i) = focused
+                    && let Some(text) = i.downcast::<crate::items::TextInput>()
+                    && !LogicalRect::new(i.map_to_window(Default::default()), i.geometry().size)
+                        .contains(position)
+                {
+                    text.as_pin_ref().commit_preedit(&self.window_adapter(), &i);
+                }
+                tell_touch(Touched::Down, position);
+                #[cfg(target_os = "android")]
+                let hold = self.context().platform().long_press_interval(crate::InternalToken);
+                #[cfg(not(target_os = "android"))]
+                let hold = core::time::Duration::from_millis(500);
+                // A window busy for that long has the lift still waiting in its queue: what is
+                // in it comes first, a tap mustn't turn into a long press.
+                let window = self.window_adapter_weak.clone();
+                hold_in(hold, move || {
+                    hold_in(core::time::Duration::from_millis(30), move || {
+                        if let Some(w) = window.upgrade() {
+                            WindowInner::from_pub(w.window()).touch_held();
+                        }
+                    })
+                });
+                false
+            }
+            // two fingers: a pinch
+            TouchPhase::Started => {
+                HOLD.with(|t| t.stop());
+                FINGER.set(now.map(|f| Finger { alone: false, ..f }));
+                false
+            }
+            TouchPhase::Moved => {
+                let Some(f) = now.filter(|f| f.id == id) else { return false };
+                if !f.held && (position - f.from).cast::<f32>().length() > REST {
+                    HOLD.with(|t| t.stop());
+                }
+                f.held
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                let Some(f) = now.filter(|f| f.id == id) else { return false };
+                HOLD.with(|t| t.stop());
+                FINGER.set(None);
+                if f.alone {
+                    tell_touch(Touched::Up, position);
+                }
+                f.held
+            }
+        }
+    }
+
+    /// The finger rested where it is for long enough.
+    fn touch_held(&self) {
+        let Some(f) = FINGER.get().filter(|f| f.alone && !f.held) else { return };
+        let writing = self.focus_item.borrow().upgrade().is_some_and(|i| {
+            i.downcast::<crate::items::TextInput>().is_some()
+                && LogicalRect::new(i.map_to_window(Default::default()), i.geometry().size).contains(f.from)
+        });
+        if writing || !tell_touch(Touched::Held, f.from) {
+            return;
+        }
+        FINGER.set(Some(Finger { held: true, ..f }));
+        // what the finger pressed is let go of without a click
+        self.process_mouse_input(MouseEvent::Exit);
+        let button = PointerEventButton::Right;
+        let (position, touch_finger_id) = (f.from, f.id + 1);
+        self.process_mouse_input(MouseEvent::Moved { position, touch_finger_id, event_time: None, history: Default::default() });
+        self.process_mouse_input(MouseEvent::Pressed { position, button, click_count: 0, touch_finger_id, event_time: None });
+        self.process_mouse_input(MouseEvent::Released { position, button, click_count: 0, touch_finger_id, event_time: None });
     }
 
     /// Called by the input code's internal timer to send an event that was delayed

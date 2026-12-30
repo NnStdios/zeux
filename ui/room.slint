@@ -91,7 +91,7 @@ export component RoomDialog inherits Glass {
     popup: true;
     hole-key: "room";
     covers-app: true;
-    width: 620px;
+    width: min(620px, Theme.win-w - 16px);
     height: min(root.max-h, head.preferred-height + body.preferred-height + 1px);
     VerticalLayout {
         head := HorizontalLayout {
@@ -390,7 +390,7 @@ export component NewRoomDialog inherits Glass {
     popup: true;
     hole-key: "new-room";
     covers-app: true;
-    width: 480px;
+    width: min(480px, Theme.win-w - 16px);
     height: nl.preferred-height;
     property <bool> space: AppState.new-room-space;
     property <bool> inside: AppState.new-room-parent != "";
@@ -500,7 +500,7 @@ export component NewPollDialog inherits Glass {
     hole-key: "new-poll";
     covers-app: true;
     in property <length> max-h;
-    width: 480px;
+    width: min(480px, Theme.win-w - 16px);
     height: min(root.max-h, pl.preferred-height);
     property <bool> several;
     property <bool> hidden-votes;

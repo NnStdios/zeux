@@ -248,7 +248,7 @@ export component SharePicker inherits Glass {
             }
         }
         list := SoftScroll {
-            height: root.across == 1 ? 310px : max(150px, min(310px, Theme.win-h - (root.seen ? 540px : 420px)));
+            height: root.across == 1 ? 310px : max(150px, min(310px, Theme.free-h - (root.seen ? 540px : 420px)));
             content-height: ceil(root.count / root.across) * (root.tile-h + root.gap) - root.gap;
             for s[i] in AppState.stream-sources: ShareTile {
                 property <int> n: i - root.first;

@@ -1638,25 +1638,7 @@ impl Item for TextInput {
                 if !self.read_only() {
                     // commit the preedit text on android
                     #[cfg(target_os = "android")]
-                    {
-                        let preedit_text = self.preedit_text();
-                        if !preedit_text.is_empty() {
-                            let mut text = String::from(self.text());
-                            let cursor_position = self.cursor_position(&text);
-                            text.insert_str(cursor_position, &preedit_text);
-                            self.set_text_internal(text.into());
-                            let new_pos = (cursor_position + preedit_text.len()) as i32;
-                            self.anchor_position_byte_offset.set(new_pos);
-                            self.set_cursor_position(
-                                new_pos,
-                                false,
-                                TextChangeNotify::TriggerCallbacks,
-                                window_adapter,
-                                self_rc,
-                            );
-                            Self::FIELD_OFFSETS.edited().apply_pin(self).call(&());
-                        }
-                    }
+                    self.commit_preedit(window_adapter, self_rc);
                     self.preedit_text.set(Default::default());
                 }
             }
@@ -2105,6 +2087,35 @@ impl TextInput {
         }
     }
 
+    /// Zeux: the word a phone's keyboard is still composing becomes the text's, as when the
+    /// text loses the focus.
+    #[cfg(target_os = "android")]
+    pub fn commit_preedit(
+        self: Pin<&Self>,
+        window_adapter: &Rc<dyn WindowAdapter>,
+        self_rc: &ItemRc,
+    ) {
+        let preedit_text = self.preedit_text();
+        if preedit_text.is_empty() {
+            return;
+        }
+        self.preedit_text.set(Default::default());
+        let mut text = String::from(self.text());
+        let cursor_position = self.cursor_position(&text);
+        text.insert_str(cursor_position, &preedit_text);
+        self.set_text_internal(text.into());
+        let new_pos = (cursor_position + preedit_text.len()) as i32;
+        self.anchor_position_byte_offset.set(new_pos);
+        self.set_cursor_position(
+            new_pos,
+            false,
+            TextChangeNotify::TriggerCallbacks,
+            window_adapter,
+            self_rc,
+        );
+        Self::FIELD_OFFSETS.edited().apply_pin(self).call(&());
+    }
+
     /// Places the cursor at a text position (next-character affinity at a soft line break). Use
     /// [`Self::set_cursor_position_with_affinity`] for a position that came from a visual location.
     pub fn set_cursor_position(
@@ -2137,8 +2148,13 @@ impl TextInput {
         self.cursor_position_byte_offset.set(new_position);
         self.cursor_affinity.set(affinity);
         if new_position >= 0 {
+            // Zeux: in a word being composed it is where that has it, not before the word.
+            let composed = match self.preedit_selection().as_option() {
+                Some(s) if !self.preedit_text().is_empty() => s.end.max(0) as usize,
+                _ => 0,
+            };
             let cursor_rect = self.cursor_rect_for_byte_offset(
-                new_position as usize,
+                new_position as usize + composed,
                 affinity,
                 window_adapter,
                 self_rc,

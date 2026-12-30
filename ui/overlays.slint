@@ -135,7 +135,7 @@ export component QuickSwitcher inherits Glass {
     popup: true;
     hole-key: "switcher";
     covers-app: true;
-    width: 640px;
+    width: min(640px, Theme.win-w - 16px);
     height: ql.preferred-height;
     ql := SwitcherBody {
         padding: 12px;
@@ -169,7 +169,7 @@ export component AddAccountModal inherits Glass {
     popup: true;
     hole-key: "add-account";
     covers-app: true;
-    width: 560px;
+    width: min(560px, Theme.win-w - 16px);
     height: ml.preferred-height;
     property <string> p: AppState.add-account-protocol;
     property <string> handle;
@@ -210,7 +210,7 @@ export component AddAccountModal inherits Glass {
         }
         // four in a row at most: the names have to fit
         tiles := Rectangle {
-            property <int> across: min(4, max(1, AppState.login-platforms.length));
+            property <int> across: min(Theme.phone ? 3 : 4, max(1, AppState.login-platforms.length));
             property <length> tile: (self.width - (self.across - 1) * 10px) / self.across;
             height: ceil(AppState.login-platforms.length / self.across) * 84px - 10px;
             for pr[i] in AppState.login-platforms: Rectangle {
@@ -382,7 +382,8 @@ export component AddAccountModal inherits Glass {
                     height: 30px;
                     clicked => { root.extra = ""; }
                 }
-                Button {
+                // (Android's picker answers later: there it's in the account's dialog)
+                if !AppState.android: Button {
                     text: "Import .p12 / .pem…";
                     kind: root.extra != "" ? "secondary" : "ghost";
                     height: 30px;
@@ -607,7 +608,7 @@ export component UserProfileCard inherits Glass {
     popup: true;
     hole-key: "user";
     covers-app: true;
-    width: 720px;
+    width: min(720px, Theme.win-w - 16px);
     height: pl.preferred-height;
     radius: Theme.r-lg + 6px;
     property <UserProfile> u: AppState.user;
@@ -1190,7 +1191,8 @@ export component ContextMenu inherits Glass {
                         horizontal-stretch: 1;
                         overflow: elide;
                     }
-                    if item.hint != "": Text {
+                    // (a key: not on a phone)
+                    if item.hint != "" && !AppState.android: Text {
                         text: item.hint;
                         color: Theme.text-faint;
                         font-size: Theme.fs-xs;
@@ -1244,11 +1246,11 @@ export component ForwardDialog inherits Glass {
     popup: true;
     hole-key: "forward";
     covers-app: true;
-    width: 520px;
+    width: min(520px, Theme.win-w - 16px);
     height: fl.preferred-height;
     property <string> query;
     property <string> note;
-    property <length> list-max: max(132px, min(352px, Theme.win-h - 420px));
+    property <length> list-max: max(132px, min(352px, Theme.free-h - 420px));
     init => { field.grab(); }
     TouchArea { }
     function send() {
@@ -1490,10 +1492,10 @@ export component PinsPanel inherits Glass {
     popup: true;
     hole-key: "pins";
     covers-app: true;
-    width: 440px;
+    width: min(440px, Theme.win-w - 16px);
     height: pl.preferred-height;
     radius: Theme.r-md;
-    property <length> list-max: max(160px, Theme.win-h - 220px);
+    property <length> list-max: max(160px, Theme.free-h - 220px);
     TouchArea { }
     pl := VerticalLayout {
         padding: 8px;
@@ -1708,10 +1710,10 @@ export component ThreadsPanel inherits Glass {
     popup: true;
     hole-key: "threads";
     covers-app: true;
-    width: 440px;
+    width: min(440px, Theme.win-w - 16px);
     height: tl.preferred-height;
     radius: Theme.r-md;
-    property <length> list-max: max(160px, Theme.win-h - 220px);
+    property <length> list-max: max(160px, Theme.free-h - 220px);
     TouchArea { }
     tl := VerticalLayout {
         padding: 8px;

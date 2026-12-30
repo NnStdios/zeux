@@ -1,5 +1,6 @@
 // Zeux: what the window shows and what it can ask for. The Rust side (src/) fills these models and
 // answers these callbacks.
+import { Theme } from "theme.slint";
 
 // an entry of the font list in Settings
 export struct FontEntry {
@@ -1128,6 +1129,8 @@ export global AppState {
     in-out property <bool> show-settings;
     // Settings' page whose blocks have come in (-1: it was just opened)
     in-out property <int> settings-settled: -1;
+    // on a phone: one of its pages, not the list of them
+    in-out property <bool> settings-in;
     in-out property <int> settings-page: 1;
     // Settings → Voice & video → Hear yourself: 0 nothing, 1 listening (`left` seconds), 2 playing
     in-out property <int> mic-test;
@@ -1573,7 +1576,35 @@ export global AppState {
     // chat header's (-1 a DM's call, 0 threads, 1 pins, 2 notifications, 3 members, 4 search)
     in-out property <int> top-cursor: 1;
     in-out property <int> head-cursor: 4;
+    // a finger was on the window (src/lib.rs, touched), and it is Android's
+    in-out property <bool> touch;
+    in-out property <bool> android;
+    // the window has no smallest size (a phone's, or a test's)
+    in-out property <bool> any-size;
+    // Back with nothing left to close: to the phone's home screen
+    callback leave-app();
+    // the page a narrow window shows (Theme.phone): 0 the rail and the sidebar, 1 the chat or a
+    // page, 2 the members
+    in-out property <int> phone-page: 0;
+    // Back, on a phone: from the members to the chat, from it to the lists. `false`: there already
+    public function page-back() -> bool {
+        if (!Theme.phone || self.phone-page == 0) {
+            return false;
+        }
+        self.phone-page -= 1;
+        // (in none of the text fields that were on the page: the phone's keyboard goes)
+        self.pane = self.phone-page == 0 ? "sidebar" : "timeline";
+        self.pane-tick += 1;
+        return true;
+    }
     public function focus-pane(p: string) {
+        if (Theme.phone) {
+            if (p == "members") {
+                self.phone-page = 2;
+            } else if (p != "rail" && p != "sidebar" && p != "top") {
+                self.phone-page = 1;
+            }
+        }
         self.pane = p;
         self.pane-tick += 1;
     }
@@ -1988,6 +2019,10 @@ export global AppState {
     callback player-reveal();
     // saving a file asks where, every time
     in-out property <bool> ask-where;
+    // Android: connected while Zeux isn't on screen (a quiet notification says so, as Android
+    // wants for that)
+    in-out property <bool> stay-connected;
+    callback stay-changed();
     // how far the chat on screen is scrolled up from its bottom (px, kept up to date by the
     // chat), and where a chat being opened should be put back to (0: its bottom)
     in-out property <float> chat-from-bottom;

@@ -2,7 +2,7 @@
 import { Theme, Caret, CaretFx, CaretParticle } from "theme.slint";
 import { Icons } from "icons.slint";
 import { AppState } from "state.slint";
-import { Aurora, XrayFrame, Scrim, SearchField, IslandRing, Avatar, Shade } from "components.slint";
+import { Aurora, XrayFrame, Scrim, SearchField, IslandRing, Avatar, Shade, IconButton } from "components.slint";
 import { TitleBar, Rail, ProfileMenu } from "shell.slint";
 import { ChannelSidebar, HomeSidebar } from "sidebar.slint";
 import { ChatPanel, MembersPanel, EmojiPicker } from "chat.slint";
@@ -30,6 +30,33 @@ component ResizeEdge inherits TouchArea {
     }
 }
 
+// A phone's bar over a page that has none of its own: a page back, and what this one is.
+component PageBar inherits Rectangle {
+    in property <string> text;
+    x: 0;
+    y: 0;
+    height: 40px;
+    HorizontalLayout {
+        spacing: 4px;
+        IconButton {
+            icon: Icons.chevron-left;
+            size: 38px;
+            icon-size: 20px;
+            y: (parent.height - self.height) / 2;
+            clicked => { AppState.page-back(); }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.fs-lg;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     // how many direct messages and mentions wait (Home's count)
     property <int> waiting: AppState.workspaces.length > 0 && AppState.workspaces[0].kind == "home" ? AppState.workspaces[0].waiting : 0;
@@ -42,8 +69,9 @@ export component AppWindow inherits Window {
     preferred-height: 900px;
     // the rail, the sidebar and a chat beside them (the member list steps aside before this:
     // Theme.members-fit)
-    min-width: 900px;
-    min-height: 660px;
+    // (dragged; a phone's, or a tiled one, is as it is given)
+    min-width: AppState.any-size ? 0px : 900px;
+    min-height: AppState.any-size ? 0px : 660px;
     default-font-family: Theme.font-family;
     default-font-size: Theme.font-size;
     forward-focus: keys;
@@ -107,7 +135,19 @@ export component AppWindow inherits Window {
     changed home-overview => { AppState.inbox-on-screen(self.home-overview); }
     // the island right of the sidebar: Home's overview or friends, or a server's page; else a chat
     property <bool> paged: root.home-overview || root.home-friends || (!root.home && AppState.server-home);
-    property <bool> members-shown: AppState.show-members && Theme.members-fit && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
+    // the pages of a phone: how far they are slid, the gap between two of them (as wide as
+    // both their margins, with the layout's own), and how far apart their islands are
+    property <length> slid: Theme.phone ? -AppState.phone-page * root.width : 0px;
+    animate slid { duration: Theme.phone ? Theme.anim * 1.4 : 0ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    property <length> page-gap: 2 * (Theme.island-gap - Theme.island-step);
+    property <length> apart: Theme.phone ? 2 * Theme.island-gap : Theme.island-step;
+    // over the chat on a phone: its status bar and a margin. The lists have the title bar over
+    // them besides.
+    property <length> above: Theme.safe-top + max(6px, Theme.island-gap);
+    // a page's own bar on a phone, over its island: Back and what it is (a chat has its header)
+    property <length> page-top: Theme.phone ? 44px : 0px;
+    property <length> lists-y: Theme.phone ? Theme.safe-top + AppState.top-bar - root.above : 0px;
+    property <bool> members-shown: (Theme.phone ? AppState.phone-page == 2 || root.slid < -root.width - 1px : AppState.show-members) && Theme.members-fit && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
     // across the window: where each thing on the title bar starts and how wide it is, and
     // where each column of panes starts and ends (the rail, the sidebar, the chat or page, the
     // member list). Ctrl+j / k between the bar and the panes go to what is most under or over
@@ -146,6 +186,53 @@ export component AppWindow inherits Window {
         // closed: the snapshot (a copy of the whole window) is let go
         Theme.backdrop-wanted();
     }
+    // Esc (and a phone's Back): what is open over the app closes, the topmost of it
+    function escape() {
+        if (AppState.show-keys) { AppState.show-keys = false; return; }
+        if (AppState.react-for >= 0) { AppState.react-for = -1; return; }
+        if (root.player-over) { AppState.player-cmd("escape", 0); return; }
+        if (AppState.show-image) { AppState.show-image = false; return; }
+        if (AppState.show-upload) { AppState.show-upload = false; return; }
+        if (AppState.show-user-menu) { AppState.show-user-menu = false; return; }
+        if (AppState.show-ctx-menu) { AppState.show-ctx-menu = false; return; }
+        if (AppState.show-user) { AppState.show-user = false; return; }
+        if (AppState.show-pins) { AppState.show-pins = false; return; }
+        if (AppState.show-threads) { AppState.show-threads = false; return; }
+        if (AppState.show-forward) { AppState.show-forward = false; return; }
+        if (AppState.show-switcher) { AppState.show-switcher = false; return; }
+        if (AppState.show-account) { AppState.account-action("close", ""); return; }
+        if (AppState.show-prompt) { AppState.show-prompt = false; return; }
+        if (AppState.show-text-edit) { AppState.leave-text-edit(); return; }
+        if (AppState.show-new-room) { AppState.show-new-room = false; return; }
+        if (AppState.show-new-poll) { AppState.show-new-poll = false; return; }
+        if (AppState.show-room) { AppState.show-room = false; return; }
+        if (AppState.show-new-chat) { AppState.show-new-chat = false; return; }
+        if (AppState.show-add-account) { AppState.cancel-login(); AppState.show-add-account = false; return; }
+        if (AppState.show-stream-picker) { AppState.show-stream-picker = false; return; }
+        if (AppState.show-settings && Theme.phone && AppState.settings-in) { AppState.settings-in = false; return; }
+        if (AppState.show-settings) { AppState.show-settings = false; return; }
+        if (AppState.viewing-stream && AppState.stream-full) { AppState.stream-fullscreen(false); return; }
+        if (AppState.viewing-stream) { AppState.close-stream(); return; }
+        if (AppState.show-emoji || AppState.show-gif) {
+            AppState.show-emoji = false;
+            AppState.show-gif = false;
+            return;
+        }
+        AppState.show-profile-menu = false;
+    }
+    public function back() {
+        if (AppState.show-ctx-menu) {
+            AppState.show-ctx-menu = false;
+        } else if (AppState.overlay || root.player-over || AppState.viewing-stream || AppState.show-profile-menu) {
+            root.escape();
+        } else if (AppState.chat-search-open) {
+            AppState.chat-search = "";
+            AppState.chat-search-changed("");
+            AppState.chat-search-open = false;
+        } else if (!AppState.page-back()) {
+            AppState.leave-app();
+        }
+    }
     // closing Settings (or any overlay) took the focus with it: give it back to a pane, so the
     // keyboard keeps working without a click
     changed modal => {
@@ -157,6 +244,11 @@ export component AppWindow inherits Window {
     changed live => {
         if (self.live) { Theme.live-at = animation-tick() - Theme.held; } else { Theme.held = animation-tick() - Theme.live-at; }
     }
+    // a phone's bars and its keyboard are over the window: what is in it keeps clear of them
+    property <length> bars: max(self.safe-area-insets.bottom, self.virtual-keyboard-size.height > 0px ? self.height - self.virtual-keyboard-position.y : 0px);
+    changed bars => { Theme.safe-bottom = self.bars; }
+    property <length> head: self.safe-area-insets.top;
+    changed head => { Theme.safe-top = self.head; }
     changed width => { Theme.win-w = self.width; }
     changed height => { Theme.win-h = self.height; }
     init => {
@@ -164,9 +256,16 @@ export component AppWindow inherits Window {
         Theme.xray-dialog = self.xray-dialog;
         Theme.win-w = self.width;
         Theme.win-h = self.height;
+        Theme.safe-top = self.head;
+        Theme.safe-bottom = self.bars;
     }
 
+    // under all of it, a phone's bars too
+    Aurora { visible: !Theme.capture-shell; }
+
     keys := FocusScope {
+        y: 0;
+        height: root.height - Theme.safe-bottom;
         // a click on empty space (between the islands, a gap in one) leaves the keyboard on
         // the pane it was on: there is always one. In a dialog or menu over the app it takes
         // the keyboard, so Esc still closes it after a click on something that takes none.
@@ -186,6 +285,11 @@ export component AppWindow inherits Window {
         // Shift+7), and without vim Ctrl+K as well, as in other chat apps (with vim Ctrl+K is
         // the pane above); `/` in the rail, the sidebar or the title bar.
         capture-key-pressed(e) => {
+            // a phone's Back: what is open over the app closes, then a page back, then out
+            if (e.text == Key.Back) {
+                root.back();
+                return accept;
+            }
             // F1, Ctrl+?: the keyboard shortcuts, from anywhere
             if (e.text == Key.F1 || (e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && e.text == "?")) {
                 AppState.show-keys = !AppState.show-keys;
@@ -293,36 +397,7 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (e.text == Key.Escape) {
-                if (AppState.show-keys) { AppState.show-keys = false; return accept; }
-                if (AppState.react-for >= 0) { AppState.react-for = -1; return accept; }
-                if (root.player-over) { AppState.player-cmd("escape", 0); return accept; }
-                if (AppState.show-image) { AppState.show-image = false; return accept; }
-                if (AppState.show-upload) { AppState.show-upload = false; return accept; }
-                if (AppState.show-user-menu) { AppState.show-user-menu = false; return accept; }
-                if (AppState.show-ctx-menu) { AppState.show-ctx-menu = false; return accept; }
-                if (AppState.show-user) { AppState.show-user = false; return accept; }
-                if (AppState.show-pins) { AppState.show-pins = false; return accept; }
-                if (AppState.show-threads) { AppState.show-threads = false; return accept; }
-                if (AppState.show-forward) { AppState.show-forward = false; return accept; }
-                if (AppState.show-switcher) { AppState.show-switcher = false; return accept; }
-                if (AppState.show-account) { AppState.account-action("close", ""); return accept; }
-                if (AppState.show-prompt) { AppState.show-prompt = false; return accept; }
-                if (AppState.show-text-edit) { AppState.leave-text-edit(); return accept; }
-                if (AppState.show-new-room) { AppState.show-new-room = false; return accept; }
-                if (AppState.show-new-poll) { AppState.show-new-poll = false; return accept; }
-                if (AppState.show-room) { AppState.show-room = false; return accept; }
-                if (AppState.show-new-chat) { AppState.show-new-chat = false; return accept; }
-                if (AppState.show-add-account) { AppState.cancel-login(); AppState.show-add-account = false; return accept; }
-                if (AppState.show-stream-picker) { AppState.show-stream-picker = false; return accept; }
-                if (AppState.show-settings) { AppState.show-settings = false; return accept; }
-                if (AppState.viewing-stream && AppState.stream-full) { AppState.stream-fullscreen(false); return accept; }
-                if (AppState.viewing-stream) { AppState.close-stream(); return accept; }
-                if (AppState.show-emoji || AppState.show-gif) {
-                    AppState.show-emoji = false;
-                    AppState.show-gif = false;
-                    return accept;
-                }
-                AppState.show-profile-menu = false;
+                root.escape();
                 return accept;
             }
             // a key nothing took (no pane has the focus): the first one puts it back in one. Not a
@@ -338,8 +413,6 @@ export component AppWindow inherits Window {
             return reject;
         }
 
-        Aurora { visible: !Theme.capture-shell; }
-
         VerticalLayout {
             // the title bar is a keyboard pane too (Ctrl+k from a pane under it): h / l along the
             // profile, the search, Home's inbox and Settings, Enter opens, j to the pane under.
@@ -350,7 +423,7 @@ export component AppWindow inherits Window {
                 // a left press in it selects it (AppState.island-press)
                 property <int> lp: AppState.left-release;
                 changed lp => { AppState.island-press("top", self.absolute-position, self.width, self.height); }
-                height: AppState.top-bar;
+                height: Theme.phone ? root.above : AppState.top-bar;
                 visible: !Theme.capture-shell;
                 focus-on-click: false;
                 property <int> tick: AppState.pane-tick;
@@ -396,9 +469,18 @@ export component AppWindow inherits Window {
                     }
                     return accept;
                 }
-                tb := TitleBar { win-h: root.height; }
+                // (on a phone it is over the lists, and goes with them)
+                tb := TitleBar {
+                    x: Theme.phone ? root.slid : 0px;
+                    y: Theme.phone ? Theme.safe-top : 0px;
+                    width: root.width;
+                    win-h: keys.height - self.y;
+                }
             }
+            // the panes side by side; on a phone pages of the window's width, slid to one
             Rectangle {
+            x: root.slid;
+            width: Theme.phone ? (root.members-shown ? 3 : 2) * root.width : root.width;
             visible: !root.hole;
             // every island's shadow, in one layer under them all: one island's shadow never
             // falls on another's edge or outline (the islands draw none of their own)
@@ -407,21 +489,23 @@ export component AppWindow inherits Window {
                 // (the title bar's keep the theme's corners)
                 property <length> tr: Theme.corner-eq(Theme.r-lg);
                 property <length> h: parent.height - Theme.island-gap;
+                property <length> ly: root.lists-y;
                 // the island right of the sidebar, and the message box's under a chat's
-                property <length> mx: side.x + side.width + Theme.island-step;
-                property <length> mw: parent.width - Theme.island-gap - self.mx - (root.members-shown ? Theme.members-w + Theme.island-step : 0px);
+                property <length> mx: side.x + side.width + root.apart;
+                property <length> mw: parent.width - Theme.island-gap - self.mx - (root.members-shown ? Theme.members-w + root.apart : 0px);
                 property <bool> split: !root.paged && AppState.composer-island;
                 // the title bar's, as an island: above this layer, 10 px from the window's edges
-                if AppState.top-island: Shade { x: tb.left-x; y: -10px - AppState.top-h; width: tb.left-w; height: AppState.top-h; r: parent.tr; }
-                if AppState.top-island && tb.mid-w > 0 && !tb.mid-lifted: Shade { x: tb.mid-x; y: -10px - AppState.top-h; width: tb.mid-w; height: AppState.top-h; r: parent.tr; }
-                if AppState.top-island: Shade { x: tb.inbox-x; y: -10px - AppState.top-h; width: tb.sq; height: AppState.top-h; r: parent.tr; }
-                if AppState.top-island: Shade { x: tb.settings-x; y: -10px - AppState.top-h; width: tb.sq; height: AppState.top-h; r: parent.tr; }
-                if AppState.top-island && tb.win-w > 0: Shade { x: tb.win-x; y: -10px - AppState.top-h; width: tb.win-w; height: AppState.top-h; r: parent.tr; }
-                Shade { x: rail.x; y: 0; width: rail.width; height: parent.h; r: parent.r; }
-                Shade { x: side.x; y: 0; width: side.width; height: parent.h; r: parent.r; }
-                Shade { x: parent.mx; y: 0; width: parent.mw; height: parent.split ? AppState.chat-box-top - Theme.island-step : parent.h; r: parent.r; }
+                property <length> ty: root.lists-y - 10px - AppState.top-h;
+                if AppState.top-island: Shade { x: tb.left-x; y: parent.ty; width: tb.left-w; height: AppState.top-h; r: parent.tr; }
+                if AppState.top-island && tb.mid-w > 0 && !tb.mid-lifted: Shade { x: tb.mid-x; y: parent.ty; width: tb.mid-w; height: AppState.top-h; r: parent.tr; }
+                if AppState.top-island: Shade { x: tb.inbox-x; y: parent.ty; width: tb.sq; height: AppState.top-h; r: parent.tr; }
+                if AppState.top-island: Shade { x: tb.settings-x; y: parent.ty; width: tb.sq; height: AppState.top-h; r: parent.tr; }
+                if AppState.top-island && tb.win-w > 0: Shade { x: tb.win-x; y: parent.ty; width: tb.win-w; height: AppState.top-h; r: parent.tr; }
+                Shade { x: rail.x; y: parent.ly; width: rail.width; height: parent.h - parent.ly; r: parent.r; }
+                Shade { x: side.x; y: parent.ly; width: side.width; height: parent.h - parent.ly; r: parent.r; }
+                Shade { x: parent.mx; y: root.paged ? root.page-top : 0px; width: parent.mw; height: root.paged ? parent.h - self.y : parent.split ? AppState.chat-box-top - Theme.island-step : parent.h; r: parent.r; }
                 if shadows.split: Shade { x: parent.mx; y: AppState.chat-box-top; width: parent.mw; height: parent.h - AppState.chat-box-top; r: parent.r; }
-                if root.members-shown: Shade { x: parent.width - Theme.island-gap - Theme.members-w; y: 0; width: Theme.members-w; height: parent.h; r: parent.r; }
+                if root.members-shown: Shade { x: parent.width - Theme.island-gap - Theme.members-w; y: root.page-top; width: Theme.members-w; height: parent.h - self.y; r: parent.r; }
             }
             HorizontalLayout {
                 padding: Theme.island-gap;
@@ -496,12 +580,14 @@ export component AppWindow inherits Window {
                         return accept;
                     }
                     Rail {
+                        y: root.lists-y;
+                        height: parent.height - self.y;
                         shade: false;
                         empty-clicked => { rail.focus(); }
                     }
                     // the whole island shows it's the pane (as the sidebar does), the cursor
                     // shows on the button inside
-                    if AppState.pane == "rail": IslandRing { radius: Theme.r-island; }
+                    if AppState.pane == "rail" && !Theme.phone: IslandRing { radius: Theme.r-island; }
                 }
                 // the sidebar is a keyboard pane too: j / k, Enter, / to filter, l to the chat
                 side := FocusScope {
@@ -568,10 +654,12 @@ export component AppWindow inherits Window {
                     TouchArea {
                         clicked => { side.focus(); }
                     }
-                    if root.home: HomeSidebar { }
-                    if !root.home: ChannelSidebar { }
-                    if AppState.pane == "sidebar": IslandRing { radius: Theme.r-island; }
+                    if root.home: HomeSidebar { y: root.lists-y; height: parent.height - self.y; }
+                    if !root.home: ChannelSidebar { y: root.lists-y; height: parent.height - self.y; }
+                    if AppState.pane == "sidebar" && !Theme.phone: IslandRing { radius: Theme.r-island; }
                 }
+                // (a page ends here: its own gap, and the next one's)
+                if Theme.phone: Rectangle { width: root.page-gap; }
                 // Home's overview or a server's page: a keyboard pane too (j / k, Enter, h back)
                 if root.paged: page := FocusScope {
                     // a left press in it selects it (AppState.island-press)
@@ -624,28 +712,37 @@ export component AppWindow inherits Window {
                         clicked => { page.focus(); }
                     }
                     if root.home-overview: HomeDashboard {
+                        y: root.page-top;
                         width: parent.width;
-                        height: parent.height;
+                        height: parent.height - self.y;
                     }
                     if root.home-friends: FriendsPage {
+                        y: root.page-top;
                         width: parent.width;
-                        height: parent.height;
+                        height: parent.height - self.y;
                     }
                     if !root.home && AppState.server-home: ServerHome {
+                        y: root.page-top;
                         width: parent.width;
-                        height: parent.height;
+                        height: parent.height - self.y;
                     }
-                    if AppState.pane == "page": IslandRing { radius: Theme.r-island; }
+                    if Theme.phone: PageBar {
+                        text: root.home-overview ? "Home" : root.home-friends ? "Friends" : AppState.server-name;
+                    }
+                    if AppState.pane == "page" && !Theme.phone: IslandRing { radius: Theme.r-island; }
                 }
-                if !root.paged: ChatPanel { horizontal-stretch: 1; }
+                if !root.paged: ChatPanel { horizontal-stretch: 1; min-width: 0px; }
+                if Theme.phone && root.members-shown: Rectangle { width: root.page-gap; }
                 if root.members-shown: Rectangle {
                     width: Theme.members-w;
                     MembersPanel {
+                        y: root.page-top;
                         width: parent.width;
-                        height: parent.height;
+                        height: parent.height - self.y;
                     }
+                    if Theme.phone: PageBar { text: "Members"; }
                     // outside the panel: it clips its content, and the outline with it
-                    if AppState.pane == "members": IslandRing { radius: Theme.r-island; }
+                    if AppState.pane == "members" && !Theme.phone: IslandRing { radius: Theme.r-island; }
                 }
             }
             }
@@ -655,10 +752,10 @@ export component AppWindow inherits Window {
 
         // ---- overlays ----
         if AppState.viewing-stream && !AppState.demo: CallViewer {
-            x: AppState.stream-full ? 0px : 94px;
-            y: AppState.stream-full ? 0px : 50px;
-            width: parent.width - (AppState.stream-full ? 0px : 104px);
-            height: parent.height - (AppState.stream-full ? 0px : 60px);
+            x: AppState.stream-full || Theme.phone ? 0px : 94px;
+            y: AppState.stream-full ? 0px : Theme.phone ? Theme.safe-top : 50px;
+            width: parent.width - (self.x > 0px ? self.x + 10px : 0px);
+            height: parent.height - (AppState.stream-full ? 0px : self.y + 10px);
         }
         if AppState.viewing-stream && AppState.demo: StreamViewer {
             x: 94px;
@@ -673,8 +770,8 @@ export component AppWindow inherits Window {
         if AppState.show-profile-menu: ProfileMenu {
             // under the profile chip (as an island: its right edge at the island's, so it opens
             // away from the search and the notifications that grow out of it)
-            x: AppState.top-island ? max(10px, tb.left-x + tb.left-w - self.width) : 96px;
-            y: AppState.top-island ? AppState.top-bar - 6px : AppState.top-bar - 2px;
+            x: Theme.phone ? 8px : AppState.top-island ? max(10px, tb.left-x + tb.left-w - self.width) : 96px;
+            y: tb.y + (AppState.top-island ? AppState.top-bar - 6px : AppState.top-bar - 2px);
         }
         if AppState.show-stream-picker: Scrim {
             dismiss => { AppState.show-stream-picker = false; }
@@ -695,10 +792,10 @@ export component AppWindow inherits Window {
             // Settings takes the keyboard from the pane under it (vim in the message box would
             // keep Esc for itself), so Esc closes it
             init => { keys.focus(); }
-            x: 48px;
-            y: 52px;
-            width: parent.width - 96px;
-            height: parent.height - 92px;
+            x: Theme.phone ? 6px : 48px;
+            y: Theme.phone ? Theme.safe-top + 6px : 52px;
+            width: parent.width - 2 * self.x;
+            height: parent.height - (Theme.phone ? Theme.safe-top + 12px : 92px);
         }
         if AppState.show-add-account: Scrim {
             // (not while a sign-in goes on in another window, or on the phone: a click back in Zeux
@@ -760,7 +857,7 @@ export component AppWindow inherits Window {
             dismiss => { AppState.leave-text-edit(); }
         }
         if AppState.show-text-edit: TextEditDialog {
-            width: min(720px, parent.width - 80px);
+            width: min(720px, parent.width - (Theme.phone ? 16px : 80px));
             height: min(560px, parent.height - 80px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -776,7 +873,7 @@ export component AppWindow inherits Window {
             dismiss => { AppState.show-keys = false; }
         }
         if AppState.show-keys: KeysDialog {
-            width: min(620px, parent.width - 40px);
+            width: min(620px, parent.width - (Theme.phone ? 16px : 40px));
             max-h: parent.height - 80px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -794,7 +891,7 @@ export component AppWindow inherits Window {
         }
         if AppState.switcher-dialog: QuickSwitcher {
             x: (parent.width - self.width) / 2;
-            y: 90px;
+            y: Theme.phone ? Theme.safe-top + 10px : 90px;
         }
         if AppState.show-user-menu: Scrim {
             background: transparent;
@@ -813,7 +910,7 @@ export component AppWindow inherits Window {
             // the card takes the keyboard from the pane under it (the menu it was picked from
             // leaves it with nothing), so Esc closes it
             init => { keys.focus(); }
-            width: min(640px, parent.width - 32px);
+            width: min(640px, parent.width - (Theme.phone ? 16px : 32px));
             x: (parent.width - self.width) / 2;
             y: max(40px, (parent.height - self.height) / 2 - 20px);
         }
@@ -846,7 +943,7 @@ export component AppWindow inherits Window {
             y: AppState.react-y + self.height + 8px <= parent.height ? AppState.react-y : max(8px, AppState.react-y - self.height - 46px);
         }
         // the rail's hover label, beside the button
-        if AppState.rail-tip != "" && !root.modal && !AppState.show-profile-menu: Rectangle {
+        if AppState.rail-tip != "" && !AppState.touch && !root.modal && !AppState.show-profile-menu: Rectangle {
             x: 92px;
             y: AppState.rail-tip-y - self.height / 2;
             width: tipl.preferred-width;
@@ -944,7 +1041,7 @@ export component AppWindow inherits Window {
         if root.player-over: PlayerView { }
         if AppState.ringing: RingCard {
             x: (parent.width - self.width) / 2;
-            y: 64px;
+            y: Theme.phone ? Theme.safe-top + 10px : 64px;
         }
         Toast {
             x: (parent.width - self.width) / 2;

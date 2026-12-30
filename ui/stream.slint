@@ -229,7 +229,7 @@ export component StreamPicker inherits Glass {
     popup: true;
     hole-key: "stream-picker";
     covers-app: true;
-    width: 680px;
+    width: min(680px, Theme.win-w - 16px);
     height: pl.preferred-height;
     property <int> tab: 0;
     property <int> picked: 0;

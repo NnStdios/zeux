@@ -1254,7 +1254,7 @@ component MessageRow inherits Rectangle {
                             return floor(t / 60) + ":" + (sec < 10 ? "0" : "") + sec;
                         }
                         Rectangle {
-                            width: min(fc.audio && !m.voice ? 560px : 400px, max(280px, root.card-room));
+                            width: min(fc.audio && !m.voice ? 560px : 400px, max(Theme.phone ? 200px : 280px, root.card-room));
                             height: 64px;
                             border-radius: Theme.r-md;
                             background: Theme.glass-strong;
@@ -1318,6 +1318,7 @@ component MessageRow inherits Rectangle {
                                             : m.file-size + (m.zeux-cloud ? " · Zeux Cloud · no size limit" : "");
                                         color: Theme.text-faint;
                                         font-size: Theme.fs-xs;
+                                        overflow: elide;
                                     }
                                     if fc.audio: HorizontalLayout {
                                         spacing: 8px;
@@ -1677,7 +1678,7 @@ component MessageRow inherits Rectangle {
         }
         // hover toolbar: at the message's top, inside it when it is tall enough, else it
         // stands up over the one before (so the last message's, by the message box, isn't cut)
-        if (ta.has-hover || root.bar-hover) && !m.system && !m.failed && !m.waiting && !root.volume-up && !(root.names-shown && m.seen != ""): Rectangle {
+        if (ta.has-hover || root.bar-hover) && !AppState.touch && !m.system && !m.failed && !m.waiting && !root.volume-up && !(root.names-shown && m.seen != ""): Rectangle {
             // (it can stand outside the message: while the pointer is on it, it stays)
             init => { root.bar-hover = false; }
             x: parent.width - self.width - 20px - root.marks;
@@ -1765,6 +1766,8 @@ component SkeletonRow inherits HorizontalLayout {
     in property <length> w1: 120px;
     in property <length> w2: 380px;
     in property <bool> image;
+    // beside the picture, on a phone with the room a message leaves too
+    in property <length> room: 1000px;
     padding-left: 18px;
     padding-top: 14px;
     spacing: 14px;
@@ -1781,15 +1784,15 @@ component SkeletonRow inherits HorizontalLayout {
             height: 12px;
         }
         Skeleton {
-            width: root.w2;
+            width: min(root.w2, root.room);
             height: 12px;
         }
         Skeleton {
-            width: root.w2 * 0.6;
+            width: min(root.w2 * 0.6, root.room);
             height: 12px;
         }
         if image: Skeleton {
-            width: 320px;
+            width: min(320px, root.room);
             height: 180px;
             border-radius: Theme.r-md;
         }
@@ -1822,7 +1825,7 @@ component EmojiCell inherits Rectangle {
 
 export component EmojiPicker inherits Glass {
     popup: true;
-    width: 432px;
+    width: min(432px, Theme.win-w - 16px);
     height: 440px;
     // a reaction to message `react-to`, else an emoji for the message being typed
     in property <int> react-to: -1;
@@ -1832,7 +1835,7 @@ export component EmojiPicker inherits Glass {
     // the recent ones are the first group: the keyboard's first stop from the search
     property <[EmojiCategory]> cats: AppState.emoji-groups(root.recent, root.react-to >= 0, AppState.emoji-tone);
     property <int> cols: AppState.emoji-cols;
-    property <length> cell: 40px;
+    property <length> cell: min(40px, (root.width - 72px) / root.cols);
     property <length> head: 28px;
     // no search: every group in one list, each under its name (the sidebar jumps to one);
     // a search: its results
@@ -2208,7 +2211,7 @@ export component EmojiPicker inherits Glass {
 
 export component GifPicker inherits Glass {
     popup: true;
-    width: 420px;
+    width: min(420px, Theme.win-w - 16px);
     height: 460px;
     property <string> query;
     VerticalLayout {
@@ -2600,7 +2603,7 @@ export component ChatPanel inherits Rectangle {
     // a click on the chat's empty space (under everything: beside the box, in a gap) puts the
     // keyboard in the message box: the island stays selected
     TouchArea {
-        clicked => { input.focus(); }
+        clicked => { if (!Theme.phone) { input.focus(); } }
     }
     property <int> tick: AppState.scroll-tick;
     changed tick => {
@@ -2957,6 +2960,8 @@ export component ChatPanel inherits Rectangle {
             root.want-older();
         }
     }
+    // nothing in the message box, nor a word a phone's keyboard is still composing
+    property <bool> unwritten: AppState.draft == "" && input.preedit-text == "";
     property <int> focus-tick: AppState.focus-composer;
     changed focus-tick => {
         root.focus-box();
@@ -2964,7 +2969,10 @@ export component ChatPanel inherits Rectangle {
     // the keyboard to the message box: its text, or the recorder in its place
     property <int> rec-focus;
     function focus-box() {
-        if (root.recording) {
+        // on a phone the keyboard comes up over the chat: only for something to write
+        if (Theme.phone && AppState.reply-to == "" && !AppState.editing && !root.recording) {
+            timeline.focus();
+        } else if (root.recording) {
             root.rec-focus += 1;
         } else {
             input.focus();
@@ -2993,6 +3001,10 @@ export component ChatPanel inherits Rectangle {
     // on any island (AppState.island-press): the box may have had the keyboard already
     property <int> lp: AppState.left-release;
     changed lp => {
+        // (on a phone only its text brings the keyboard up, by itself: not its buttons)
+        if (Theme.phone) {
+            return;
+        }
         AppState.island-press("composer", { x: self.absolute-position.x, y: self.absolute-position.y + root.box-top }, self.width, self.height - root.box-top);
     }
     property <int> ptick: AppState.pane-tick;
@@ -3006,7 +3018,7 @@ export component ChatPanel inherits Rectangle {
     init => {
         AppState.chat-box-top = self.box-top;
         if (AppState.focus-composer > 0 || AppState.pane == "composer") {
-            input.focus();
+            self.focus-box();
         }
     }
     // the timeline is scrolling toward the selected message (-1 up, 1 down, 0 no)
@@ -3165,6 +3177,9 @@ export component ChatPanel inherits Rectangle {
         AppState.open-threads(thb.absolute-position.x + thb.width, thb.absolute-position.y + thb.height + 6px);
     }
     property <bool> can-call: AppState.channel-kind == "dm" && AppState.server-caps.calls;
+    // a phone's header: larger buttons, and in their place the search while there is one
+    property <length> head-btn: Theme.phone ? 36px : 32px;
+    property <bool> seeking: Theme.phone && (AppState.chat-search-open || AppState.chat-search != "");
     // the keyboard along the header's buttons, past those this platform has nothing for
     function head-go(d: int) {
         let by = d == 0 ? 1 : d;
@@ -3238,9 +3253,17 @@ export component ChatPanel inherits Rectangle {
                 // (which takes those on the chat's empty space)
                 TouchArea { }
                 HorizontalLayout {
-                    padding-left: 18px;
-                    padding-right: 12px;
-                    spacing: 10px;
+                    padding-left: Theme.phone ? 6px : 18px;
+                    padding-right: Theme.phone ? 6px : 12px;
+                    spacing: Theme.phone ? 4px : 10px;
+                    // a phone: back to the lists
+                    if Theme.phone && AppState.thread-root == "": IconButton {
+                        icon: Icons.chevron-left;
+                        size: 38px;
+                        icon-size: 20px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { AppState.page-back(); }
+                    }
                     // in a thread: back to the chat it is in
                     if AppState.thread-root != "": IconButton {
                         icon: Icons.chevron-left;
@@ -3249,7 +3272,7 @@ export component ChatPanel inherits Rectangle {
                         y: (parent.height - self.height) / 2;
                         clicked => { AppState.close-thread(); }
                     }
-                    Image {
+                    if !root.seeking: Image {
                         source: AppState.channel-kind == "dm" ? Icons.message : AppState.channel-kind == "voice" ? Icons.volume : AppState.channel-kind == "announce" ? Icons.megaphone : Icons.hash;
                         width: 20px;
                         height: 20px;
@@ -3257,7 +3280,7 @@ export component ChatPanel inherits Rectangle {
                         colorize: Theme.text-muted;
                     }
                     // a narrow chat: the name elides (the topic before it, the search narrows)
-                    Text {
+                    if !root.seeking: Text {
                         text: AppState.channel-name;
                         min-width: min(self.preferred-width, 64px);
                         color: Theme.text;
@@ -3289,21 +3312,21 @@ export component ChatPanel inherits Rectangle {
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if AppState.channel-topic != "" && AppState.thread-root == "": Rectangle {
+                    if AppState.channel-topic != "" && AppState.thread-root == "" && !Theme.phone: Rectangle {
                         width: 1px;
                         height: 20px;
                         y: (parent.height - self.height) / 2;
                         background: Theme.divider;
                     }
                     if AppState.thread-root == "": Text {
-                        text: AppState.channel-topic;
+                        text: Theme.phone ? "" : AppState.channel-topic;
                         horizontal-stretch: 1;
                         color: Theme.text-faint;
                         font-size: Theme.fs-sm;
                         vertical-alignment: center;
                         overflow: elide;
                     }
-                    if AppState.chat-e2ee && AppState.thread-root == "": Chip {
+                    if AppState.chat-e2ee && AppState.thread-root == "" && !Theme.phone: Chip {
                         text: "E2EE";
                         tone: Theme.success;
                         icon: Icons.lock;
@@ -3323,8 +3346,8 @@ export component ChatPanel inherits Rectangle {
                     // (not there on a platform without them; its place stays known, for the panel)
                     thb := IconButton {
                         icon: Icons.thread;
-                        visible: AppState.server-caps.threads;
-                        size: self.visible ? 32px : 0px;
+                        visible: AppState.server-caps.threads && !root.seeking;
+                        size: self.visible ? root.head-btn : 0px;
                         active: AppState.show-threads || AppState.thread-root != "";
                         kb: head.has-focus && AppState.head-cursor == 0;
                         y: (parent.height - self.height) / 2;
@@ -3332,8 +3355,8 @@ export component ChatPanel inherits Rectangle {
                     }
                     pinb := IconButton {
                         icon: Icons.pin;
-                        visible: AppState.server-caps.pins;
-                        size: self.visible ? 32px : 0px;
+                        visible: AppState.server-caps.pins && !root.seeking;
+                        size: self.visible ? root.head-btn : 0px;
                         active: AppState.show-pins && !AppState.pins-found && !AppState.pins-edits && !AppState.pins-saved;
                         kb: head.has-focus && AppState.head-cursor == 1;
                         y: (parent.height - self.height) / 2;
@@ -3341,16 +3364,33 @@ export component ChatPanel inherits Rectangle {
                     }
                     bellb := IconButton {
                         icon: AppState.chat-notify == "mute" ? Icons.bell-off : AppState.chat-notify == "mentions" ? Icons.at : Icons.bell;
+                        // (a phone has it in the chat's menu in the sidebar)
+                        visible: !Theme.phone;
+                        size: self.visible ? 32px : 0px;
                         kb: head.has-focus && AppState.head-cursor == 2;
                         y: (parent.height - self.height) / 2;
                         clicked => { root.open-notify(); }
                     }
-                    IconButton {
+                    if !root.seeking: IconButton {
                         icon: Icons.users;
-                        active: AppState.show-members && Theme.members-fit;
+                        size: root.head-btn;
+                        active: AppState.show-members && !Theme.phone && Theme.members-fit;
                         kb: head.has-focus && AppState.head-cursor == 3;
                         y: (parent.height - self.height) / 2;
-                        clicked => { AppState.show-members = !AppState.show-members; }
+                        clicked => {
+                            if (Theme.phone) {
+                                AppState.focus-pane("members");
+                            } else {
+                                AppState.show-members = !AppState.show-members;
+                            }
+                        }
+                    }
+                    // a phone: the search's place is there once it's asked for
+                    if Theme.phone && !root.seeking: IconButton {
+                        icon: Icons.search;
+                        size: root.head-btn;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.open-search(); }
                     }
                     if AppState.chat-search-info != "": Text {
                         text: AppState.chat-search-info;
@@ -3359,7 +3399,7 @@ export component ChatPanel inherits Rectangle {
                         vertical-alignment: center;
                     }
                     if AppState.chat-search != "": Button {
-                        text: "Whole chat";
+                        text: Theme.phone ? "All" : "Whole chat";
                         kind: "secondary";
                         height: 28px;
                         y: (parent.height - self.height) / 2;
@@ -3367,12 +3407,13 @@ export component ChatPanel inherits Rectangle {
                     }
                     search := SearchField {
                         island: "header";
+                        visible: !Theme.phone || root.seeking;
                         // small until it's used, then with room for a filter or two (from:ana
                         // has:file); a wide chat doesn't widen it
                         property <bool> used: search.focused || AppState.chat-search != "";
                         horizontal-stretch: 0;
-                        min-width: AppState.chat-search != "" ? 170px : 96px;
-                        preferred-width: self.used ? 220px : 110px;
+                        min-width: !self.visible ? 0px : AppState.chat-search != "" ? 170px : 96px;
+                        preferred-width: !self.visible ? 0px : self.used ? 220px : 110px;
                         max-width: self.preferred-width;
                         height: 30px;
                         y: (parent.height - self.height) / 2;
@@ -3677,10 +3718,10 @@ export component ChatPanel inherits Rectangle {
             if AppState.loading && AppState.chat-stopped == "": VerticalLayout {
                 alignment: end;
                 padding-bottom: 12px;
-                SkeletonRow { w1: 110px; w2: 420px; }
-                SkeletonRow { w1: 90px; w2: 300px; image: true; }
-                SkeletonRow { w1: 140px; w2: 520px; }
-                SkeletonRow { w1: 80px; w2: 260px; }
+                SkeletonRow { w1: 110px; w2: 420px; room: root.width - 120px; }
+                SkeletonRow { w1: 90px; w2: 300px; image: true; room: root.width - 120px; }
+                SkeletonRow { w1: 140px; w2: 520px; room: root.width - 120px; }
+                SkeletonRow { w1: 80px; w2: 260px; room: root.width - 120px; }
             }
             // scrolled up: the way back to the newest message, and how many came in since
             Rectangle {
@@ -4165,7 +4206,7 @@ export component ChatPanel inherits Rectangle {
                             vertical-alignment: center;
                         }
                         Text {
-                            text: "Enter to save · Esc to cancel";
+                            text: Theme.phone ? "" : "Enter to save · Esc to cancel";
                             color: Theme.text-faint;
                             font-size: Theme.fs-xs;
                             vertical-alignment: center;
@@ -4199,7 +4240,7 @@ export component ChatPanel inherits Rectangle {
                             overflow: elide;
                         }
                         Text {
-                            text: "Esc to cancel";
+                            text: Theme.phone ? "" : "Esc to cancel";
                             color: Theme.text-faint;
                             font-size: Theme.fs-xs;
                             vertical-alignment: center;
@@ -4239,7 +4280,7 @@ export component ChatPanel inherits Rectangle {
                         box := Rectangle {
                             horizontal-stretch: 1;
                             property <length> line-h: input.font-size * 1.36;
-                            property <length> max-h: max(self.line-h * 8 + 16px, Theme.win-h * 0.4);
+                            property <length> max-h: max(self.line-h * 8 + 16px, Theme.free-h * 0.4);
                             property <length> want: max(36px, input.preferred-height + 16px);
                             height: min(self.want, self.max-h);
                             animate height { duration: Theme.animations ? 140ms : 0ms; easing: ease-out; }
@@ -4484,8 +4525,8 @@ export component ChatPanel inherits Rectangle {
                             }
                             caret := SmoothCaret {
                                 spill-outside: true;
-                                target-x: input.x + (AppState.draft == "" ? 0px : root.caret-x);
-                                target-y: input.y + (AppState.draft == "" ? 0px : root.caret-y) + (self.line-height - input.font-size * 1.36) / -2;
+                                target-x: input.x + (root.unwritten ? 0px : root.caret-x);
+                                target-y: input.y + (root.unwritten ? 0px : root.caret-y) + (self.line-height - input.font-size * 1.36) / -2;
                                 line-height: input.font-metrics.ascent - input.font-metrics.descent;
                                 char-width: input.font-size * 0.58;
                                 // a selection hides it, except vim's visual modes (the caret is vim's cursor)
@@ -4506,23 +4547,26 @@ export component ChatPanel inherits Rectangle {
                                 ink-size: input.font-size;
                                 ink-family: input.font-family;
                             }
-                            if AppState.draft == "": Text {
+                            if root.unwritten: Text {
                                 x: 6px;
                                 y: 8px;
                                 text: AppState.server-caps.read-only && AppState.server-caps.reads-first ? "Only reading: turn on Settings → Accounts → Write to Discord" : AppState.server-caps.read-only ? "Zeux only reads here: write in its own app" : AppState.thread-root != "" ? "Reply in the thread" : AppState.channel-kind == "dm" ? "Message " + AppState.channel-name : "Message #" + AppState.channel-name;
                                 color: Theme.text-faint;
                                 font-size: Theme.fs-md;
+                                width: parent.width - 8px;
+                                overflow: elide;
                             }
                         }
                         // a poll, where there are such (as the microphone, until you type)
-                        if AppState.server-caps.polls && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: IconButton {
+                        // (nor on a phone, whose box is narrow: the + held down has it)
+                        if AppState.server-caps.polls && !Theme.phone && root.unwritten && AppState.pending-files.length == 0 && !AppState.editing: IconButton {
                             icon: Icons.poll;
                             size: 36px;
                             icon-size: 19px;
                             y: parent.height - self.height - 7px;
                             clicked => { AppState.open-new-poll(); }
                         }
-                        if AppState.gifs.length > 0 && !AppState.server-caps.read-only: Rectangle {
+                        if AppState.gifs.length > 0 && !(Theme.phone && AppState.draft != "") && !AppState.server-caps.read-only: Rectangle {
                             width: 40px;
                             height: 36px;
                             y: parent.height - self.height - 7px;
@@ -4561,7 +4605,7 @@ export component ChatPanel inherits Rectangle {
                             }
                         }
                         // a voice message, where there are such (its place is the text's once you type)
-                        if AppState.server-caps.voice-messages && AppState.draft == "" && AppState.pending-files.length == 0 && !AppState.editing: mic := IconButton {
+                        if AppState.server-caps.voice-messages && root.unwritten && AppState.pending-files.length == 0 && !AppState.editing: mic := IconButton {
                             icon: Icons.mic;
                             size: 36px;
                             icon-size: 19px;
@@ -4581,7 +4625,8 @@ export component ChatPanel inherits Rectangle {
                                 }
                             }
                         }
-                        if !AppState.server-caps.read-only: IconButton {
+                        // (a phone: once there is something to send, in the microphone's place)
+                        if !AppState.server-caps.read-only && !(Theme.phone && root.unwritten && AppState.pending-files.length == 0 && AppState.server-caps.voice-messages): IconButton {
                             icon: Icons.send;
                             size: 36px;
                             icon-size: 18px;
@@ -4592,7 +4637,10 @@ export component ChatPanel inherits Rectangle {
                                 if (AppState.draft != "" || AppState.pending-files.length > 0) {
                                     AppState.send-message(AppState.draft);
                                 }
-                                input.focus();
+                                // (a phone's keyboard stays as it is, up or not)
+                                if (!Theme.phone) {
+                                    input.focus();
+                                }
                             }
                         }
                     }

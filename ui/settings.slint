@@ -41,6 +41,31 @@ component Card inherits Rectangle {
     border-color: Theme.glass-border;
 }
 
+// A setting's name and what it does.
+component RowWords inherits VerticalLayout {
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> found;
+    spacing: 2px;
+    HorizontalLayout {
+        alignment: start;
+        spacing: 6px;
+        Text {
+            text: root.title;
+            color: root.found ? Theme.accent : Theme.text;
+            font-size: Theme.fs-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    if root.desc != "": Text {
+        text: root.desc;
+        color: Theme.text-faint;
+        font-size: Theme.fs-xs;
+        wrap: word-wrap;
+    }
+}
+
 // A setting: its name and what it does on the left, the control on the right. Away from its
 // default it shows a reset button right after the control: give it the cursor setting (`caret-key`,
 // comma-separated when it is several), the theme value (`theme-key`), or say so (`off-default`)
@@ -64,33 +89,19 @@ component SettingRow inherits HorizontalLayout {
     property <bool> modified: (root.caret-key != "" && AppState.caret-differs(root.caret-key, AppState.settings-rev))
         || (root.theme-key != "" && AppState.theme-overridden(root.theme-key, AppState.settings-rev))
         || root.off-default;
+    // on a phone a wide control has no room beside its name: it goes under it (`over`, whose
+    // width goes by the window's: by the row's its height would go round in a circle)
+    property <bool> under: Theme.phone && control.preferred-width > 130px;
     spacing: 16px;
-    padding-top: 8px;
+    padding-top: root.under ? 14px + over.preferred-height : 8px;
     padding-bottom: 8px;
     VerticalLayout {
         horizontal-stretch: 1;
         alignment: center;
-        spacing: 2px;
-        HorizontalLayout {
-            alignment: start;
-            spacing: 6px;
-            Text {
-                text: root.title;
-                color: root.found ? Theme.accent : Theme.text;
-                font-size: Theme.fs-sm;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-        }
-        if root.desc != "": Text {
-            text: root.desc;
-            color: Theme.text-faint;
-            font-size: Theme.fs-xs;
-            wrap: word-wrap;
-        }
+        if !root.under: RowWords { title: root.title; desc: root.desc; found: root.found; }
     }
     // the control in the middle of a row its text makes taller, as the reset button is
-    VerticalLayout {
+    control := VerticalLayout {
         alignment: center;
         HorizontalLayout {
             spacing: 16px;
@@ -98,8 +109,18 @@ component SettingRow inherits HorizontalLayout {
         }
     }
     // right after the control, in a slot every row keeps so the controls stay lined up
-    Rectangle {
+    slot := Rectangle {
         width: 30px;
+        over := RowWords {
+            x: -slot.x;
+            y: 8px - slot.y;
+            width: Theme.win-w - 92px;
+            height: self.preferred-height;
+            visible: root.under;
+            title: root.title;
+            desc: root.desc;
+            found: root.found;
+        }
         if root.modified: Rectangle {
             width: 30px;
             height: 30px;
@@ -413,7 +434,8 @@ component AccountRow inherits Rectangle {
                     overflow: elide;
                 }
             }
-            Chip {
+            // (a phone has no room for it beside the switch)
+            if !Theme.phone: Chip {
                 y: (parent.height - self.height) / 2;
                 text: root.a.off ? "Off" : root.a.status == "connected" ? "Connected" : root.a.status == "connecting" ? "Connecting…" : "Offline";
                 tone: root.a.off ? Theme.text-faint : root.a.status == "connected" ? Theme.success : root.a.status == "connecting" ? Theme.warning : Theme.text-faint;
@@ -1009,8 +1031,9 @@ component MediaPage inherits VerticalLayout {
             }
         }
     }
-    SectionLabel { text: "SAVING"; }
-    Card {
+    // (Android's apps have those folders and no way to ask for a place in them)
+    if !AppState.android: SectionLabel { text: "SAVING"; }
+    if !AppState.android: Card {
         height: svl.preferred-height;
         svl := VerticalLayout {
             padding-left: 16px;
@@ -1474,7 +1497,7 @@ component AppearancePage inherits VerticalLayout {
                 padding: 16px;
                 padding-top: 6px;
                 padding-bottom: 6px;
-                SettingRow {
+                if !AppState.android: SettingRow {
                     title: "Translucent window";
                     off-default: !Theme.translucent;
                     reset => { AppState.set-translucent(true); }
@@ -1487,8 +1510,8 @@ component AppearancePage inherits VerticalLayout {
                         toggled(on) => { AppState.set-translucent(on); }
                     }
                 }
-                Divider { }
-                SettingRow {
+                if !AppState.android: Divider { }
+                if !AppState.android: SettingRow {
                     title: "Window tint";
                     theme-key: "window_alpha";
                     desc: Theme.translucent
@@ -1501,7 +1524,7 @@ component AppearancePage inherits VerticalLayout {
                         changed(v) => { Theme.window-alpha = v / 100; AppState.theme-touched("window_alpha"); }
                     }
                 }
-                Divider { }
+                if !AppState.android: Divider { }
                 SettingRow {
                     title: "Panel color";
                     theme-key: "panel";
@@ -2790,7 +2813,7 @@ component NotificationsPage inherits VerticalLayout {
     spacing: 18px;
     PageTitle {
         title: "Notifications";
-        subtitle: "A desktop notification for a new direct message or a mention, from the accounts turned on here. Muted rooms stay quiet, and so does the chat you're looking at.";
+        subtitle: (AppState.android ? "A" : "A desktop") + " notification for a new direct message or a mention, from the accounts turned on here. Muted rooms stay quiet, and so does the chat you're looking at.";
     }
     Card {
         height: nl.preferred-height;
@@ -2802,10 +2825,18 @@ component NotificationsPage inherits VerticalLayout {
             Divider { }
             SettingRow { title: "Mumble"; desc: "Direct messages and mentions"; Toggle { checked <=> AppState.notify-mumble; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Pop-ups"; desc: "A desktop notification for each one, while Zeux hasn't the focus"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
+            if AppState.android: SettingRow {
+                title: "Stay connected";
+                desc: "Messages arrive while Zeux isn't on screen too. It uses more of the battery, and Android shows a quiet notification for as long as it's on. Off: Android stops Zeux some time after you leave it.";
+                off-default: AppState.stay-connected;
+                reset => { AppState.stay-connected = false; AppState.stay-changed(); }
+                Toggle { checked <=> AppState.stay-connected; toggled => { AppState.stay-changed(); } }
+            }
+            if AppState.android: Divider { }
+            SettingRow { title: "Pop-ups"; desc: AppState.android ? "A notification for each one, while Zeux isn't on screen" : "A desktop notification for each one, while Zeux hasn't the focus"; Toggle { checked <=> AppState.notify-popups; toggled => { AppState.caret-changed(); } } }
             Divider { }
-            SettingRow { title: "Light up the taskbar"; desc: "Zeux's button in the taskbar or dock asks for a look, until you come back"; Toggle { checked <=> AppState.notify-taskbar; toggled => { AppState.caret-changed(); } } }
-            Divider { }
+            if !AppState.android: SettingRow { title: "Light up the taskbar"; desc: "Zeux's button in the taskbar or dock asks for a look, until you come back"; Toggle { checked <=> AppState.notify-taskbar; toggled => { AppState.caret-changed(); } } }
+            if !AppState.android: Divider { }
             SettingRow {
                 title: "In the title bar";
                 desc: !AppState.notify-island ? "While Zeux has the focus, nothing shows (the desktop's pop-ups are only for when it hasn't)."
@@ -4325,11 +4356,15 @@ component AboutPage inherits VerticalLayout {
             }
         }
     }
-    HorizontalLayout {
-        spacing: 14px;
+    // (one under the other on a phone)
+    two := Rectangle {
+        property <length> w: Theme.phone ? self.width : (self.width - 14px) / 2;
+        height: Theme.phone ? 294px : 140px;
         Card {
+            x: 0;
+            y: 0;
+            width: two.w;
             height: 140px;
-            horizontal-stretch: 1;
             VerticalLayout {
                 padding: 18px;
                 spacing: 4px;
@@ -4360,8 +4395,10 @@ component AboutPage inherits VerticalLayout {
             }
         }
         Card {
+            x: two.width - self.width;
+            y: two.height - self.height;
+            width: two.w;
             height: 140px;
-            horizontal-stretch: 1;
             VerticalLayout {
                 padding: 18px;
                 spacing: 6px;
@@ -4399,8 +4436,8 @@ component AboutPage inherits VerticalLayout {
         al := VerticalLayout {
             padding: 18px;
             spacing: 8px;
-            Text { text: "Protocols: Matrix (matrix-rust-sdk) · Mumble (own Rust impl) · Discord (its own web client, a plugin)"; color: Theme.text-muted; font-size: Theme.fs-sm; }
-            Text { text: "Planned: sharing the screen (native capture, hardware encoding, QUIC), video calls, plugins"; color: Theme.text-muted; font-size: Theme.fs-sm; }
+            Text { text: "Protocols: Matrix (matrix-rust-sdk) · Mumble (own Rust impl) · Discord (its own web client, a plugin)"; color: Theme.text-muted; font-size: Theme.fs-sm; wrap: word-wrap; }
+            Text { text: "Planned: sharing the screen (native capture, hardware encoding, QUIC), video calls, plugins"; color: Theme.text-muted; font-size: Theme.fs-sm; wrap: word-wrap; }
             Text { text: "Plan & architecture: docs/PLAN.md"; color: Theme.text-muted; font-size: Theme.fs-sm; }
         }
     }
@@ -4710,6 +4747,10 @@ export component SettingsView inherits Glass {
     covers-app: true;
     // a text field let go of the keyboard (Esc): the window's keys take it back
     callback leave-field();
+    // on a phone the list of pages, or the page picked (AppState.settings-in), all of the window
+    property <bool> list: !Theme.phone || !AppState.settings-in;
+    property <bool> page: !Theme.phone || AppState.settings-in;
+    property <length> nav-w: !root.list ? 0px : Theme.phone ? root.width : 250px;
     // the row the search went to: near the top of the page
     property <int> found: AppState.settings-found-tick;
     changed found => { sfl.glide(sfl.absolute-position.y + 140px - AppState.settings-find-y); }
@@ -4729,9 +4770,13 @@ export component SettingsView inherits Glass {
         }
         HorizontalLayout {
             Rectangle {
-                width: 250px;
-                background: Theme.hover;
-                VerticalLayout {
+                width: root.nav-w;
+                visible: root.list;
+                background: Theme.phone ? transparent : Theme.hover;
+                nav := SoftScroll {
+                content-height: ncol.preferred-height;
+                ncol := VerticalLayout {
+                    width: nav.width;
                     padding: 16px;
                     padding-top: 22px;
                     spacing: 2px;
@@ -4798,33 +4843,43 @@ export component SettingsView inherits Glass {
                     if AppState.settings-query == "": VerticalLayout {
                     spacing: 2px;
                     SectionLabel { text: "USER"; }
-                    NavItem { text: "Accounts & profiles"; icon: Icons.users; selected: AppState.settings-page == 0; clicked => { AppState.settings-page = 0; } }
+                    NavItem { text: "Accounts & profiles"; icon: Icons.users; selected: AppState.settings-page == 0; clicked => { AppState.settings-page = 0; AppState.settings-in = true; } }
                     Rectangle { height: 10px; }
                     SectionLabel { text: "APP"; }
-                    NavItem { text: "Appearance"; icon: Icons.palette; selected: AppState.settings-page == 1; clicked => { AppState.settings-page = 1; } }
-                    NavItem { text: "Voice & video"; icon: Icons.mic; selected: AppState.settings-page == 2; clicked => { AppState.settings-page = 2; } }
-                    NavItem { text: "Media"; icon: Icons.video; selected: AppState.settings-page == 9; clicked => { AppState.settings-page = 9; } }
-                    NavItem { text: "Notifications"; icon: Icons.bell; selected: AppState.settings-page == 3; clicked => { AppState.settings-page = 3; } }
-                    NavItem { text: "Keybinds & vim"; icon: Icons.keyboard; selected: AppState.settings-page == 4; clicked => { AppState.settings-page = 4; } }
-                    NavItem { text: "Cursor"; icon: Icons.cursor; selected: AppState.settings-page == 7; clicked => { AppState.settings-page = 7; } }
-                    NavItem { text: "Share settings"; icon: Icons.share; selected: AppState.settings-page == 8; clicked => { AppState.settings-page = 8; AppState.make-share-code(); } }
+                    NavItem { text: "Appearance"; icon: Icons.palette; selected: AppState.settings-page == 1; clicked => { AppState.settings-page = 1; AppState.settings-in = true; } }
+                    NavItem { text: "Voice & video"; icon: Icons.mic; selected: AppState.settings-page == 2; clicked => { AppState.settings-page = 2; AppState.settings-in = true; } }
+                    NavItem { text: "Media"; icon: Icons.video; selected: AppState.settings-page == 9; clicked => { AppState.settings-page = 9; AppState.settings-in = true; } }
+                    NavItem { text: "Notifications"; icon: Icons.bell; selected: AppState.settings-page == 3; clicked => { AppState.settings-page = 3; AppState.settings-in = true; } }
+                    NavItem { text: "Keybinds & vim"; icon: Icons.keyboard; selected: AppState.settings-page == 4; clicked => { AppState.settings-page = 4; AppState.settings-in = true; } }
+                    NavItem { text: "Cursor"; icon: Icons.cursor; selected: AppState.settings-page == 7; clicked => { AppState.settings-page = 7; AppState.settings-in = true; } }
+                    NavItem { text: "Share settings"; icon: Icons.share; selected: AppState.settings-page == 8; clicked => { AppState.settings-page = 8; AppState.settings-in = true; AppState.make-share-code(); } }
                     Rectangle { height: 10px; }
                     SectionLabel { text: "EXTEND"; }
-                    NavItem { text: "Plugins"; icon: Icons.puzzle; selected: AppState.settings-page == 5; clicked => { AppState.settings-page = 5; } }
+                    NavItem { text: "Plugins"; icon: Icons.puzzle; selected: AppState.settings-page == 5; clicked => { AppState.settings-page = 5; AppState.settings-in = true; } }
                     Rectangle { height: 10px; }
                     SectionLabel { text: "ZEUX"; }
-                    NavItem { text: "About"; icon: Icons.info; selected: AppState.settings-page == 6; clicked => { AppState.settings-page = 6; } }
+                    NavItem { text: "About"; icon: Icons.info; selected: AppState.settings-page == 6; clicked => { AppState.settings-page = 6; AppState.settings-in = true; } }
                     }
+                }
+                }
+                if Theme.phone: IconButton {
+                    x: parent.width - 48px;
+                    y: 10px;
+                    icon: Icons.x;
+                    size: 38px;
+                    clicked => { AppState.show-settings = false; }
                 }
             }
             Rectangle {
-                width: root.width - 250px;
+                width: root.width - root.nav-w;
+                visible: root.page;
                 sfl := SoftScroll {
                     content-height: pcol.preferred-height;
                     pcol := VerticalLayout {
                         width: sfl.width;
-                        padding: 36px;
-                        padding-right: 70px;
+                        padding: Theme.phone ? 14px : 36px;
+                        padding-top: Theme.phone ? 54px : 36px;
+                        padding-right: Theme.phone ? 14px : 70px;
                         alignment: start;
                         if AppState.settings-page == 0: AccountsPage { }
                         if AppState.settings-page == 1: AppearancePage { }
@@ -4842,11 +4897,26 @@ export component SettingsView inherits Glass {
                 }
                 if AppState.settings-page == 7: CursorTestBar {
                     leave => { root.leave-field(); }
-                    x: 36px;
-                    width: parent.width - 106px;
+                    x: Theme.phone ? 8px : 36px;
+                    width: parent.width - (Theme.phone ? 16px : 106px);
                     y: parent.height - self.height - 16px;
                 }
-                VerticalLayout {
+                // a phone: back to the list of pages
+                if Theme.phone: Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: 38px;
+                    height: 38px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.popup;
+                    IconButton {
+                        icon: Icons.chevron-left;
+                        icon-size: 20px;
+                        size: 38px;
+                        clicked => { AppState.settings-in = false; }
+                    }
+                }
+                if !Theme.phone: VerticalLayout {
                     x: parent.width - 64px;
                     y: 22px;
                     width: 44px;

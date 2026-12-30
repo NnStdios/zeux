@@ -497,8 +497,8 @@ export component HomeDashboard inherits Glass {
         empty-clicked => { AppState.focus-pane("page"); }
         hcol := VerticalLayout {
             width: hfl.width;
-            padding: 28px;
-            padding-top: 24px;
+            padding: Theme.phone ? 14px : 28px;
+            padding-top: Theme.phone ? 14px : 24px;
             spacing: 22px;
             alignment: start;
             // what's waiting, at a glance
@@ -787,7 +787,7 @@ component FriendRow inherits Rectangle {
             }
         }
         // the account they're a friend of (with more than one)
-        if AppState.accounts.length > 1: HorizontalLayout {
+        if AppState.accounts.length > 1 && !Theme.phone: HorizontalLayout {
             horizontal-stretch: 0;
             spacing: 6px;
             Image {
@@ -839,12 +839,13 @@ export component FriendsPage inherits Glass {
     VerticalLayout {
         y: comes.rise;
         opacity: comes.level;
-        padding: 24px;
+        padding: Theme.phone ? 12px : 24px;
         padding-bottom: 12px;
         spacing: 14px;
         HorizontalLayout {
             spacing: 12px;
-            Text {
+            // (a phone has it over the page, and New chat beside the chats)
+            if !Theme.phone: Text {
                 text: "Friends";
                 color: Theme.text;
                 font-size: Theme.fs-xl;
@@ -852,7 +853,7 @@ export component FriendsPage inherits Glass {
                 vertical-alignment: center;
             }
             Segmented {
-                width: 300px;
+                width: Theme.phone ? 190px : 300px;
                 y: (parent.height - self.height) / 2;
                 options: ["All", "Online", AppState.friends-pending > 0 ? "Pending (\{AppState.friends-pending})" : "Pending"];
                 selected: AppState.friends-tab == "online" ? 1 : AppState.friends-tab == "pending" ? 2 : 0;
@@ -861,15 +862,17 @@ export component FriendsPage inherits Glass {
                     AppState.friends-tab-changed();
                 }
             }
-            Rectangle { horizontal-stretch: 1; }
+            if !Theme.phone: Rectangle { horizontal-stretch: 1; }
             SearchField {
                 island: "page";
-                width: 260px;
+                min-width: Theme.phone ? 90px : 260px;
+                max-width: 260px;
+                horizontal-stretch: 1;
                 placeholder: "Search friends";
                 text <=> AppState.friend-filter;
                 edited(t) => { AppState.friend-filter-changed(t); }
             }
-            Button {
+            if !Theme.phone: Button {
                 text: "New chat";
                 has-icon: true;
                 icon: Icons.plus;

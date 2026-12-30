@@ -98,14 +98,14 @@ component SearchPill inherits Rectangle {
             colorize: Theme.text-faint;
         }
         Text {
-            text: "Jump to any room, channel, person…";
+            text: Theme.phone ? "Search" : "Jump to any room, channel, person…";
             horizontal-stretch: 1;
             color: Theme.text-faint;
             font-size: Theme.fs-sm;
             vertical-alignment: center;
             overflow: elide;
         }
-        Kbd { text: AppState.vim-enabled ? "Ctrl /" : "Ctrl K"; y: (parent.height - self.height) / 2; }
+        if !Theme.phone: Kbd { text: AppState.vim-enabled ? "Ctrl /" : "Ctrl K"; y: (parent.height - self.height) / 2; }
     }
     sta := TouchArea {
         mouse-cursor: pointer;
@@ -134,7 +134,7 @@ component TopActions inherits HorizontalLayout {
             icon: Icons.settings;
             kb: root.kb && AppState.top-cursor == 3;
             y: (parent.height - self.height) / 2;
-            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
+            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); AppState.settings-in = false; }
         }
     }
     if AppState.system-titlebar: Rectangle { width: 6px; }
@@ -280,7 +280,7 @@ export component TitleBar inherits Rectangle {
     // on the right, each its own island: Home's inbox and Settings (squares), then the
     // window's buttons (unless the system draws them), which keep to the window's corner
     out property <length> sq: root.h;
-    out property <length> win-w: AppState.system-titlebar ? 0px : 3 * 46px;
+    out property <length> win-w: AppState.system-titlebar || Theme.phone ? 0px : 3 * 46px;
     out property <length> win-x: root.width - root.m - root.win-w;
     property <length> r-end: root.win-w > 0 ? root.win-x - root.gap : root.width - root.m;
     property <length> acts-w: 2 * root.sq + root.gap;
@@ -290,7 +290,7 @@ export component TitleBar inherits Rectangle {
     out property <length> mid-x: clamp((root.width - root.mid-w) / 2, root.m + root.left-w + root.gap, root.r-end - root.acts-w - root.gap - root.mid-w);
     // what is on each side keeps to the search, not to the window's edge: as far from it as
     // a notification needs to grow into (less only when the window is too narrow for that)
-    property <length> dock: 28px;
+    property <length> dock: Theme.phone ? root.gap : 28px;
     out property <length> left-x: max(root.m, root.mid-x - root.dock - root.left-w);
     out property <length> inbox-x: min(root.r-end - root.acts-w, root.mid-x + root.mid-w + root.dock);
     out property <length> settings-x: root.inbox-x + root.sq + root.gap;
@@ -373,6 +373,8 @@ export component TitleBar inherits Rectangle {
     // where the search was; the notifications wait (unless it opens in the middle of the
     // window: AppState.search-centered). Without islands it grows out of the bar's search.
     property <bool> seek: AppState.show-switcher && !AppState.search-centered;
+    // on a phone it takes the whole bar, the other islands' places too
+    property <bool> seek-wide: root.seek && Theme.phone;
     property <bool> notice: AppState.top-island && AppState.notice-on && root.mid-w > 0 && !AppState.show-profile-menu && !root.seek;
     // where the search is: its island, or the bar's pill
     property <length> bx: AppState.top-island ? root.mid-x : root.l1;
@@ -381,8 +383,8 @@ export component TitleBar inherits Rectangle {
     property <length> bh: AppState.top-island ? root.h : 30px;
     property <length> first-h: root.h + 34px;
     // between the islands on either side (or the window's edges)
-    property <length> lo: AppState.top-island ? root.left-x + root.left-w + 6px : 8px;
-    property <length> hi: AppState.top-island ? root.inbox-x - 6px : root.width - 8px;
+    property <length> lo: AppState.top-island && !Theme.phone ? root.left-x + root.left-w + 6px : 8px;
+    property <length> hi: AppState.top-island && !Theme.phone ? root.inbox-x - 6px : root.width - 8px;
     property <length> sw: min(max(root.bw + 40px, 600px), root.hi - root.lo);
     property <length> nw: root.seek ? root.sw : root.notice ? min(root.mid-w + 40px, root.inbox-x - root.left-x - root.left-w - 12px) : root.bw;
     property <length> nx: root.seek || root.notice ? max(root.lo, min(root.hi - root.nw, root.bx - (root.nw - root.bw) / 2)) : root.bx;
@@ -475,7 +477,7 @@ export component TitleBar inherits Rectangle {
         }
     }
     // (a button that is its island: its hover in the island's shape)
-    if AppState.top-island: Glass {
+    if AppState.top-island && !root.seek-wide: Glass {
         x: root.inbox-x;
         y: root.m;
         width: root.sq;
@@ -488,7 +490,7 @@ export component TitleBar inherits Rectangle {
             clicked => { AppState.top-cursor = 2; AppState.select-workspace(0); AppState.go-home-overview(); AppState.focus-pane("page"); }
         }
     }
-    if AppState.top-island: Glass {
+    if AppState.top-island && !root.seek-wide: Glass {
         x: root.settings-x;
         y: root.m;
         width: root.sq;
@@ -498,7 +500,7 @@ export component TitleBar inherits Rectangle {
             icon: Icons.settings;
             size: root.sq;
             border-radius: Theme.corner-eq(Theme.r-lg);
-            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); }
+            clicked => { AppState.top-cursor = 3; AppState.open-settings(1); AppState.settings-in = false; }
         }
     }
     // the window's buttons: in their island's corners they keep to its rounding
@@ -523,7 +525,7 @@ export component TitleBar inherits Rectangle {
         x: root.left-x;
         y: root.m;
         height: root.h;
-        visible: AppState.top-island;
+        visible: AppState.top-island && !root.seek-wide;
         // (no logo: it is Home's, just under it)
         ProfileChip { island: true; kb: root.kb && AppState.top-cursor == 0; }
     }
@@ -861,7 +863,7 @@ component ServerButton inherits Rectangle {
         }
         // rows are 46px apart from the next by 10px: which row the pointer is over, and where
         moved => {
-            if (self.pressed && root.index >= 0 && (root.dragged || abs(self.mouse-y - root.press-y) > 8px)) {
+            if (self.pressed && !AppState.touch && root.index >= 0 && (root.dragged || abs(self.mouse-y - root.press-y) > 8px)) {
                 root.dragged = true;
                 AppState.rail-tip = "";
                 AppState.rail-drag = root.index;
@@ -920,7 +922,10 @@ export component Rail inherits Glass {
                                 AppState.rail-cursor = self.at;
                                 if (wi == 0) {
                                     AppState.select-workspace(0);
-                                    AppState.focus-pane("page");
+                                    // (a phone stays at the lists)
+                                    if (!Theme.phone) {
+                                        AppState.focus-pane("page");
+                                    }
                                 } else {
                                     AppState.toggle-filter(wi);
                                     AppState.focus-pane("rail");
@@ -1057,7 +1062,7 @@ export component Rail inherits Glass {
                                 AppState.select-server(i);
                                 // opened: its chat's text box (or its page); a folder only
                                 // opens or closes
-                                if (!s.folder) {
+                                if (!s.folder && !Theme.phone) {
                                     AppState.pane-move("composer");
                                 }
                             }
@@ -1107,7 +1112,7 @@ export component ProfileMenu inherits Glass {
     popup: true;
     hole-key: "profile-menu";
     covers-app: true;
-    width: 360px;
+    width: min(360px, Theme.win-w - 16px);
     height: pl.preferred-height;
     pl := VerticalLayout {
         padding: 10px;

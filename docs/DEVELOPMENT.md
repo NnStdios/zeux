@@ -72,5 +72,6 @@ These are environment variables.
 
 `ZEUX_MEMTEST=path.tsv` goes through the app by a script (spaces, chats, DMs, Settings and its pages) and after every step writes the memory (Task Manager, committed, working set), then quits the app. For comparing builds and renderers.
 - `ZEUX_MEMSTEPS` gives its own list of steps instead of the default, separated by commas (or `;` when a step has a comma): `ws:N`, `chat:N`, `dm:N`, `settings:N`, `close`, `idle`, `view:<like ZEUX_VIEW>`.
+- A finger's: `tap:x,y`, `hold:x,y` (`idle` for a moment makes it a long press, `lift:x,y` ends it), `swipe:x,y,dx,dy`; and `key:back`, a phone's Back.
 - Input from inside the app (Slint events, without OS focus, nothing else on the screen gets it): `click:x,y`, `down:x,y` and `up:x,y` (press and release separately, for dragging), `move:x,y` (logical px), `wheel:dy`, `type:text`, `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `active` (as if the window had focus) and `snap:file.png` (a picture of the window).
 - `ZEUX_MEMSTEP_MS` is the gap between steps (1500 by default).

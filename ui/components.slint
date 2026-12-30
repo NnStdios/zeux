@@ -1349,7 +1349,7 @@ export component LineInput inherits Rectangle {
         }
     }
     changed width => { root.follow(); }
-    if root.text == "" && root.placeholder != "": Text {
+    if root.text == "" && input.preedit-text == "" && root.placeholder != "": Text {
         x: 0;
         width: parent.width;
         height: parent.height;
@@ -1367,6 +1367,8 @@ export component LineInput inherits Rectangle {
         text <=> root.text;
         enabled: root.enabled;
         input-type: root.input-type;
+        // (names, addresses, searches: a phone's keyboard leaves them as they're typed)
+        input-method-hints: { capitalization: CapitalizationMode.none, auto-correct: false, auto-complete: false };
         color: Theme.text;
         font-size: root.font-size;
         font-family: root.font-family;
@@ -1399,7 +1401,7 @@ export component LineInput inherits Rectangle {
         }
     }
     if input.has-focus || root.held: SmoothCaret {
-        target-x: input.x + (root.text == "" && root.horizontal-alignment == TextHorizontalAlignment.left ? 0px : root.cx);
+        target-x: input.x + (root.text == "" && input.preedit-text == "" && root.horizontal-alignment == TextHorizontalAlignment.left ? 0px : root.cx);
         target-y: (parent.height - self.line-height) / 2;
         line-height: input.font-metrics.ascent - input.font-metrics.descent;
         char-width: input.font-size * 0.58;
@@ -2564,24 +2566,33 @@ export component SoftScroll inherits Rectangle {
             root.content-y = max(root.lowest, min(0px, root.content-y));
         }
     }
-    TouchArea {
-        clicked => { root.empty-clicked(); }
-        pointer-event(e) => {
-            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
-                root.empty-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+    // (a finger drags it as any list; the mouse has the wheel, which the area under the rows
+    // takes before the Flickable does)
+    Flickable {
+        mouse-drag-pan-enabled: false;
+        content-width: self.width;
+        content-height: max(root.height, root.content-height);
+        content-y <=> root.content-y;
+        flicked => { g.stop(); }
+        TouchArea {
+            clicked => { root.empty-clicked(); }
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.right && e.kind == PointerEventKind.down) {
+                    root.empty-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            scroll-event(e) => {
+                if (g.wheel(e.delta-y)) {
+                    return accept;
+                }
+                return reject;
             }
         }
-        scroll-event(e) => {
-            if (g.wheel(e.delta-y)) {
-                return accept;
-            }
-            return reject;
+        Rectangle {
+            y: g.over;
+            height: root.content-height;
+            @children
         }
-    }
-    Rectangle {
-        y: root.content-y + g.over;
-        height: root.content-height;
-        @children
     }
 }
 

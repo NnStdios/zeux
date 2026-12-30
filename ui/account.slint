@@ -153,7 +153,7 @@ export component AccountDialog inherits Glass {
     popup: true;
     hole-key: "account";
     covers-app: true;
-    width: 580px;
+    width: min(580px, Theme.win-w - 16px);
     height: dl.preferred-height;
     property <Account> a: AppState.account-shown;
     property <string> step: AppState.e2ee-step;
@@ -599,7 +599,7 @@ export component NewChatDialog inherits Glass {
     popup: true;
     hole-key: "new-chat";
     covers-app: true;
-    width: 480px;
+    width: min(480px, Theme.win-w - 16px);
     height: nl.preferred-height;
     property <string> target;
     init => {
@@ -716,7 +716,7 @@ export component PromptDialog inherits Glass {
     popup: true;
     hole-key: "prompt";
     covers-app: true;
-    width: 400px;
+    width: min(400px, Theme.win-w - 16px);
     height: pl.preferred-height;
     init => {
         if (AppState.prompt-confirm) {

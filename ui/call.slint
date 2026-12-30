@@ -179,7 +179,7 @@ export component OwnPreview inherits Rectangle {
 
 export component CallPanel inherits Rectangle {
     // (small pictures where there's little room for the messages under it)
-    property <bool> small: Theme.win-h < 640px || root.people.length > 8;
+    property <bool> small: Theme.free-h < 640px || root.people.length > 8;
     property <[CallPerson]> people: AppState.chat-people;
     property <bool> mine: AppState.chat-call == "in";
     property <length> size: root.small ? 48px : 76px;
@@ -192,7 +192,7 @@ export component CallPanel inherits Rectangle {
     // what you share and your camera, over the faces
     property <bool> shares: root.mine && AppState.streaming && AppState.share-picture.width > 0;
     property <bool> films: root.mine && AppState.camera-on && AppState.camera-picture.width > 0;
-    property <length> share-h: Theme.win-h < 640px ? 90px : 150px;
+    property <length> share-h: Theme.free-h < 640px ? 90px : 150px;
     property <length> top: 14px + (root.shares || root.films ? root.share-h + 6px : 0px);
     height: root.top + root.faces-h + 24px + 44px + 16px;
     clip: true;

@@ -864,6 +864,19 @@ pub(crate) fn pane_move(app: &App, ui: &AppWindow, dir: &str) {
     if matches!(cur.as_str(), "timeline" | "composer") && next != cur {
         crate::leave_chat_pane(app, ui, &cur, next);
     }
+    // a phone shows one of them at a time (an overlay that closed changes nothing), and its
+    // keyboard comes up only for something to write
+    let next = if ui.global::<Theme>().get_phone() {
+        match next {
+            "members" if dir != "refocus" => s.set_phone_page(2),
+            "rail" | "sidebar" | "top" => {}
+            _ if dir != "refocus" => s.set_phone_page(1),
+            _ => {}
+        }
+        if next == "composer" && s.get_reply_to().is_empty() && !s.get_editing() { "timeline" } else { next }
+    } else {
+        next
+    };
     s.set_pane(next.into());
     s.set_pane_tick(s.get_pane_tick() + 1);
 }

@@ -131,7 +131,8 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # on a link with nothing selected is a click on it. And in styled_text.rs, plain text with colours
 # on ranges of it (`from_plain_text_colored`, a code block's highlighting). And in
 # textlayout/sharedparley/pictures.rs, a picture in place of a character (the `@` of somebody a
-# text names, src/pfp.rs). Same version as slint: raise both together.
+# text names, src/pfp.rs). And in window.rs, a finger held down is a right click (`on_touch`,
+# `touch_held`). Same version as slint: raise both together.
 i-slint-core = { path = "vendor/i-slint-core" }
 
 [build-dependencies]
