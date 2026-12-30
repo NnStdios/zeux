@@ -33,6 +33,15 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
 
 `scripts/build-android.sh` makes an APK for Android 11 and later. It needs a JDK (17 or later) and the Android SDK with a platform, build-tools and an NDK; the top of the script says how to get them. `--fast` skips LTO, `--x86` makes one for an emulator on a computer. Without a key of yours (`ZEUX_KEYSTORE`) it signs with a debug key it makes once in `~/.android`; keep that one too, because Android updates an app only with the same key.
 
+- GitHub makes the APK with each release, as it does the Linux and Windows files (`.github/workflows/release.yml`), signed with the key in two of the repository's secrets. Until they are set the Android job makes nothing and says so. To make a key and set them, once (Settings > Secrets and variables > Actions on GitHub does the same as `gh`):
+
+  ```sh
+  keytool -genkeypair -keystore zeux.keystore -alias zeux -keyalg RSA -keysize 4096 -validity 10000 -dname CN=Zeux
+  base64 -w0 zeux.keystore | gh secret set ZEUX_KEYSTORE_BASE64
+  gh secret set ZEUX_KEYSTORE_PASS
+  ```
+
+  Keep the file and its password somewhere safe, outside the repository: without them no later APK installs over the ones signed with it. For an APK of your own that does, build with `ZEUX_KEYSTORE=…/zeux.keystore ZEUX_KEYSTORE_PASS=…`.
 - The app is the same `src/` and `ui/`. What only Android can do (the file picker, notifications, the clipboard, the microphone's permission) is in `src/android/` and the Java files in `android/`.
 - A window narrower than 640 px is laid out for a phone on any system (`Theme.phone`): the lists, the chat and the members are pages beside each other. `ZEUX_OFFSCREEN=400,860` or a narrow window shows it on a computer.
 - The platforms run inside the app: Android has no program to start again, and ends extra processes as it likes. Matrix, Mumble, IRC, Stoat and Fluxer are there. Discord needs the hidden browser, so it isn't.
@@ -40,12 +49,13 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
 
 ## Releases
 
-Publishing a release on GitHub builds its tag for Linux and Windows and puts the files on it (`.github/workflows/release.yml`). Pushes build nothing.
+Publishing a release on GitHub builds its tag for Linux, Windows and Android (once its key is set, see above) and puts the files on it (`.github/workflows/release.yml`). Pushes build nothing.
 
 | File | What it is |
 |---|---|
 | `zeux-linux-x86_64.tar.gz`, `zeux-windows-x86_64.zip` | Zeux, with the font and the plugins that come with it |
 | `zeux-windows-setup.exe` | The installer (`scripts/zeux.iss`, with Inno Setup), with what's in the Windows .zip |
+| `zeux-android-arm64.apk` | Zeux for a phone, Android 11 and later. Zeux only says there is a new one there: Android installs it |
 | `zeux-web-linux-x86_64.tar.gz`, `zeux-web-windows-x86_64.zip` | The hidden browser, and Discord |
 
 The version is the release's tag (`ZEUX_RELEASE`, read by `build.rs`), and Zeux updates itself from here (`src/update.rs`): it takes the newest release whose files are there, by these names, and checks them against GitHub's SHA-256. So a new version is a new tag; don't rename the files. `ZEUX_UPDATE_API` points it at another server's list, to try an update out.

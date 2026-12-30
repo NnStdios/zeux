@@ -50,10 +50,12 @@ mkdir -p "$out/classes" "$out/lib/$abi" "$out/assets" dist
 cp "${CARGO_TARGET_DIR:-target}/$target/$profile/libzeux_ui.so" "$out/lib/$abi/"
 "$bin/llvm-strip" "$out/lib/$abi/libzeux_ui.so"
 
-version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+# (a release's version is its tag: build.rs)
+version="${ZEUX_RELEASE:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}"
+version="${version#v}"
 # 1.2.3 is 10203
 IFS=. read -r major minor patch <<<"${version%%-*}"
-code=$((major * 10000 + minor * 100 + patch))
+code=$((major * 10000 + ${minor:-0} * 100 + ${patch:-0}))
 
 # the bundled font, if it was built (scripts/build-font.sh); Android's own otherwise
 if [ -f fonts/bundled/family.txt ]; then

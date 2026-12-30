@@ -1,8 +1,12 @@
-# Builds Zeux for Linux and Windows when a release is published on GitHub, and puts the files on it.
+# Builds Zeux for Linux, Windows and Android when a release is published on GitHub, and puts the files on it.
 # Pushes build nothing.
 #
 # By hand (Actions, release, Run workflow) it builds the branch as it is now, and puts the files on
 # the release named there.
+#
+# The Android app is signed with the key in the repository's secrets (docs/DEVELOPMENT.md,
+# "Android"): a phone installs an update only over an app with the same key. Without one there,
+# that job says so and builds nothing.
 name: release
 
 on:
@@ -55,6 +59,61 @@ jobs:
 
       - name: Put the files on the release
         run: gh release upload "$TAG" zeux/dist/*.tar.gz --clobber --repo "$REPO"
+
+  android:
+    if: ${{ !inputs.windows_only }}
+    runs-on: ubuntu-latest
+    env:
+      KEY: ${{ secrets.ZEUX_KEYSTORE_BASE64 }}
+    steps:
+      - name: Get the key
+        id: key
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::No Android app: the secrets ZEUX_KEYSTORE_BASE64 and ZEUX_KEYSTORE_PASS aren't set (docs/DEVELOPMENT.md, Android)"
+            exit 0
+          fi
+          (umask 077; base64 -d <<<"$KEY" > "$RUNNER_TEMP/zeux.keystore")
+          echo "there=yes" >> "$GITHUB_OUTPUT"
+
+      - name: Get the source
+        if: steps.key.outputs.there
+        run: |
+          git init -q zeux && cd zeux
+          git fetch -q --depth 1 "https://github.com/$REPO" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      # (the SDK itself and a JDK are on GitHub's machine)
+      - name: Get uv, Rust and the NDK
+        if: steps.key.outputs.there
+        run: |
+          curl -fsSL -o uv.tar.gz "$UV/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9  uv.tar.gz" | sha256sum -c -
+          mkdir uv && tar -xzf uv.tar.gz -C uv --strip-components=1
+          echo "$PWD/uv" >> "$GITHUB_PATH"
+          rustup toolchain install 1.98 --profile minimal --no-self-update --target aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-36" "build-tools;36.1.0" "ndk;30.0.16248370" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        if: steps.key.outputs.there
+        env:
+          RUSTUP_TOOLCHAIN: "1.98"
+          ZEUX_KEYSTORE_PASS: ${{ secrets.ZEUX_KEYSTORE_PASS }}
+        run: |
+          cd zeux
+          bash scripts/build-font.sh
+          # (no LTO, as scripts/release-linux.sh: it takes more memory than there is)
+          CARGO_INCREMENTAL=0 ZEUX_KEYSTORE="$RUNNER_TEMP/zeux.keystore" bash scripts/build-android.sh --fast
+
+      - name: Put the file on the release
+        if: steps.key.outputs.there
+        run: |
+          mv zeux/dist/*.apk zeux-android-arm64.apk
+          gh release upload "$TAG" zeux-android-arm64.apk --clobber --repo "$REPO"
 
   windows:
     runs-on: windows-latest
