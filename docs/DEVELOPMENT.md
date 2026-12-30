@@ -1,0 +1,68 @@
+# Developing Zeux
+
+The rules for changes are in [AGENTS.md](../AGENTS.md), and the plan and the list of what's left in [PLAN.md](PLAN.md).
+
+## Building and testing
+
+- `cargo build --profile fastrel` is the everyday build: no LTO, and a change to a small crate takes seconds.
+- `cargo test --profile fastrel --workspace` runs the tests.
+- `cargo run --profile fastrel --features demo` adds made-up profiles, chats and people (`src/mock.rs`), to work on the interface without an account.
+- `--features skia` uses the Skia renderer instead of OpenGL. Experimental.
+
+The app crate takes about 12 GB of memory to compile with `fastrel`, because Slint turns the interface into one very large piece of Rust. With `release` (LTO, one codegen unit) it takes more.
+
+## The font
+
+Maple Mono is built from the `fonts/maple-font` submodule, a fork with its settings in `config.json`. The first `cargo build` does it, which takes a few minutes. If it fails, the error is in `fonts/build-font.log` and Zeux uses the system font; delete that file to try again. `ZEUX_NO_FONT_BUILD=1` skips it.
+
+By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (`scripts\build-font.ps1` on Windows). `--cjk` / `-Cjk` adds Chinese glyphs, which makes the files much larger. The result, `fonts/bundled/`, is copied next to the program by the packaging scripts.
+
+## Packages
+
+| Script | Makes |
+|---|---|
+| `scripts/build-linux.sh` | `dist/zeux-linux/`, on Linux |
+| `scripts\build-windows.ps1` | `dist\zeux-windows\`; `zeux.exe` and `zeux_ui.dll` have to stay together |
+| `scripts\build-linux.ps1` | `dist\zeux-linux-x86_64.tar.gz`, on Windows. Needs `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) on the PATH and Python |
+| `scripts\build-web.ps1` | The hidden browser and Discord. `-Install` puts them in Zeux's folder, `-Linux` makes the Linux archive, `-Test` runs the tests |
+| `scripts/release-linux.sh` | Both Linux archives, as a release has them |
+
+## Releases
+
+Publishing a release on Forgejo builds its tag for Linux and attaches `zeux-linux-x86_64.tar.gz` and `zeux-web-linux-x86_64.tar.gz` to it. The build runs on GitHub, where the repository is mirrored (`.github/workflows/release.yml`), and it needs the secret `FORGEJO_TOKEN` there. Pushes build nothing. The Windows build is made by hand.
+
+## Where things are
+
+| Folder | What's in it |
+|---|---|
+| `ui/` | The interface, in Slint. `state.slint` is what it shares with the Rust side, `theme.slint` the theme's tokens |
+| `src/` | The app: windows, navigation, settings, vim, themes, the player. Each file starts with what it's for |
+| `crates/zeux-core` | What every platform has in common: the model, commands and events |
+| `crates/zeux-voice` | Microphone, speakers, Opus, noise suppression |
+| `crates/zeux-matrix`, `zeux-mumble` | The built-in platforms |
+| `crates/zeux-plugin` | For writing a platform as a plugin |
+| `crates/zeux-irc`, `zeux-stoat`, `zeux-fluxer` | Plugins that come with Zeux |
+| `crates/zeux-web`, `zeux-discord-web`, `zeux-discord` | The hidden browser, and Discord through it |
+| `crates/zeux-cloud` | Cards for Nextcloud, OpenCloud and ownCloud links |
+| `vendor/` | Patched copies of dependencies, and Tachytome |
+
+Each platform runs in a process of its own, so one that crashes is started again without taking the window down. How plugins work is in [PLAN.md](PLAN.md), section 9.
+
+## The start screen on Windows
+
+The GPU driver can take up to a second before a window shows anything. So a small `zeux.exe` first draws an outline of the app without the GPU, then loads the interface from `zeux_ui.dll`, whose window opens in the same place. `ZEUX_NO_SPLASH=1` turns it off, and `ZEUX_SPLASH_ONLY=1` shows only that for 4 seconds. Linux has no start screen.
+
+## Test switches
+
+These are environment variables.
+
+`ZEUX_VIEW` opens Zeux at a given screen; several can be combined with commas. Some need the `demo` feature. Values: `home`, `matrix`, `mumble`, `discord`, `voice`, `stream`, `picker`, `emoji`, `gif`, `switcher`, `add`, `profile`, `settings`, `accounts`, `voicesettings`, `plugins`, `about`, `keybinds`, `cursor`, `share`, `work`, `light`, `opaque`, `vim`.
+
+`ZEUX_OPAQUE=1` turns the translucent window off.
+
+`ZEUX_BENCH=path.txt` writes to the file the time to the live UI's first frame and the time the start screen appeared (both in ms from process creation), plus a timeline of events, then quits the app.
+
+`ZEUX_MEMTEST=path.tsv` goes through the app by a script (spaces, chats, DMs, Settings and its pages) and after every step writes the memory (Task Manager, committed, working set), then quits the app. For comparing builds and renderers.
+- `ZEUX_MEMSTEPS` gives its own list of steps instead of the default, separated by commas (or `;` when a step has a comma): `ws:N`, `chat:N`, `dm:N`, `settings:N`, `close`, `idle`, `view:<like ZEUX_VIEW>`.
+- Input from inside the app (Slint events, without OS focus, nothing else on the screen gets it): `click:x,y`, `down:x,y` and `up:x,y` (press and release separately, for dragging), `move:x,y` (logical px), `wheel:dy`, `type:text`, `key:enter|shift-enter|esc|tab|backspace|up|down|left|right`, `active` (as if the window had focus) and `snap:file.png` (a picture of the window).
+- `ZEUX_MEMSTEP_MS` is the gap between steps (1500 by default).

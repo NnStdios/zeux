@@ -1,0 +1,18 @@
+# Vim mode
+
+**Settings → Keybinds & vim → Vim mode** turns on modal typing in the message field (multi-line; `Shift+Enter` is a new line without vim too). The mode, a command in progress, `recording @a` and the `:` command line sit in the status line under the field, not in it.
+- Motions, operators (`d c y g~ gu gU > <`), text objects (`iw a" i( ip`...), counts, registers (`"a`, `"A`, `"+` = clipboard), `.` repeat, `u` / `Ctrl+R`, `Ctrl+A/X`.
+- **Visual block** (`Ctrl+V`): `d x y c I A r ~ u U p o O $` on a block; `I`, `A` and `c` write the same text into every line of the block (`A` pads shorter lines with spaces). The app draws the block over the field. **Replace** mode: `R`.
+- **Clipboard like in a terminal**: with vim, `Ctrl+Shift+C` copies the selection, `Ctrl+Shift+V` pastes (in insert at the cursor, in normal before the cursor, in visual over the selection, in the `:` line into it). `Ctrl+V` is visual block in normal mode; in insert it pastes, like everywhere else in the app (`Ctrl+Q` inserts the next key literally, Vim's other key for that).
+- **`:s` live preview** (like Neovim's `inccommand`): while you type `:%s/d`, what the pattern matches is highlighted; after the second `/` the text already looks the way it will (the matches disappear and the replacement appears, highlighted), and `/g` changes everything on the line instead of only the first. Esc restores the text, Enter applies it.
+- **Vim patterns**: `/`, `?`, `n`, `N` and `:s` work with real vim patterns: `\v \m \M \V`, `\c \C`, `\( \)` and `\1`…, `\| \+ \? \= \{n,m} \{-}`, `\< \>`, `\zs \ze`, classes (`\d \w \s \a`…), `[...]`, and **`\%V`** (only inside the last visual selection, block too: `:'<,'>s/\%Va/d/g`). Replacement: `&`, `\0`–`\9`, `\n \r \t`, `\u \l \U \L \e`. `ignorecase` and `smartcase`, and the `i` / `I` flags. A bad pattern reports an error (e.g. `E54`) and changes nothing.
+- **`:` from visual mode** keeps the selection (as Neovim does) and adds `'<,'>`; the cursor moves to the command line under the field and blinks there, not over the text. The highlights stay even when the window loses focus.
+- `dd` on an empty line doesn't touch the registers or the clipboard (`p` after it still pastes the last real text); into a named register (`"add`) it goes as usual.
+- **Macros**: `qa ... q`, `@a`, `@@`. Recorded macros are saved right away and show in **Settings → Keybinds & vim**, where they can be edited, added and deleted.
+- **Search in the text**: `/ ? n N * #`.
+- **`:` commands**: `:s/a/b/g`, `:d`, `:y`, `:j`, `:norm`, `:sort`, `:m`, `:t`, `:noh`, `:reg`, `:set`, `:let`, the `:map` family, `:w` (sends), `:q`... and app commands: `:e name` (open a room/person), `:theme name`, `:settings`, `:search text`, `:reply`, `:mute`, `:deafen`, `:me`, `:profile name`, `:filter matrix`, `:set titlebar=system`.
+- **Your vim/nvim config** (optional, toggle "Use my vim / nvim config"): reads `init.vim` / `init.lua` / `.vimrc` and takes the mappings (`map`, `noremap`, `vim.keymap.set`, `nvim_set_keymap`), `mapleader` and a few `set` options, also from the files of yours it reads (`source`, `require`, `plugin/`). The rest (plugins, autocmd, Lua functions) is quietly skipped.
+
+## Panes
+
+Like `Ctrl+W` in vim: `Ctrl+h/j/k/l` (or `Ctrl+W h/j/k/l`) moves between the server rail, the sidebar, the chat, the message field and the member list. On the rail: `j k` select, `Enter` opens a server or turns on a filter, `l` goes back. In a panel: `j k gg G Enter`; `/` searches that panel (chat: message search with `n N`; members: filter; sidebar: the quick switcher). In the chat, `r` replies, `y` copies, `o` opens an image or a profile, `i` goes back to the field.

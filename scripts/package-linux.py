@@ -4,7 +4,7 @@ import io, os, sys, tarfile, time
 
 binary, themes, out = sys.argv[1:4]
 fonts = sys.argv[4] if len(sys.argv) > 4 else None
-README = """Zeux (UI prototype, mock data) for Linux x86_64
+README = """Zeux for Linux x86_64
 
 Run:   ./zeux
 Needs: glibc 2.31+ (Ubuntu 20.04, Debian 11, Fedora 32 or newer), OpenGL/EGL drivers (Mesa or
