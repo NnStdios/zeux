@@ -87,3 +87,12 @@ jobs:
 
       - name: Put the files on the release
         run: gh release upload "$TAG" zeux/dist/*.zip --clobber --repo "$REPO"
+
+      # (last, so that a problem with it leaves the rest there)
+      - name: Make the installer
+        run: |
+          iscc() { ls "/c/Program Files (x86)/Inno Setup "*/ISCC.exe "/c/Program Files/Inno Setup "*/ISCC.exe 2>/dev/null | head -1; }
+          [ -n "$(iscc)" ] || choco install innosetup -y --no-progress
+          # (Git Bash would take /D for a folder)
+          MSYS2_ARG_CONV_EXCL='*' "$(iscc)" "/DVersion=${TAG#v}" 'zeux\scripts\zeux.iss'
+          gh release upload "$TAG" zeux/dist/zeux-windows-setup.exe --clobber --repo "$REPO"

@@ -10,6 +10,7 @@ fn main() {
         println!("cargo:rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
     }
     release();
+    icon();
 }
 
 /// Built for a release on GitHub (.github/workflows/release.yml sets ZEUX_RELEASE to its tag):
@@ -22,6 +23,44 @@ fn release() {
     println!("cargo:rustc-env=ZEUX_VERSION={}", if tag.is_empty() { env!("CARGO_PKG_VERSION") } else { tag });
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     println!("cargo:rustc-env=ZEUX_RELEASED={}", if tag.is_empty() { 0 } else { now });
+}
+
+/// zeux.exe's icon on Windows. The linker takes resources as they are in a .res file (no resource
+/// compiler needed): each picture of the .ico, and the list of them.
+fn icon() {
+    const ICO: &str = "ui/icons/zeux.ico";
+    println!("cargo:rerun-if-changed={ICO}");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        return;
+    }
+    let ico = std::fs::read(ICO).unwrap();
+    // (kind, name, data): RT_ICON is 3, RT_GROUP_ICON 14
+    let add = |res: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]| {
+        res.extend((data.len() as u32).to_le_bytes());
+        res.extend(32u32.to_le_bytes());
+        for n in [0xffff, kind, 0xffff, name, 0, 0, 0x1010, 0x409] {
+            res.extend(n.to_le_bytes());
+        }
+        res.extend([0; 8]);
+        res.extend(data);
+        res.resize(res.len().next_multiple_of(4), 0);
+    };
+    let mut res = vec![];
+    // (it starts with an empty one)
+    add(&mut res, 0, 0, &[]);
+    res[20..24].fill(0);
+    let mut list = ico[..6].to_vec();
+    for i in 0..u16::from_le_bytes([ico[4], ico[5]]) {
+        let e = &ico[6 + i as usize * 16..][..16];
+        let at = |k: usize| u32::from_le_bytes(e[k..k + 4].try_into().unwrap()) as usize;
+        add(&mut res, 3, i + 1, &ico[at(12)..][..at(8)]);
+        list.extend(&e[..12]);
+        list.extend((i + 1).to_le_bytes());
+    }
+    add(&mut res, 14, 1, &list);
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("zeux.res");
+    std::fs::write(&out, res).unwrap();
+    println!("cargo:rustc-link-arg-bins={}", out.display());
 }
 
 /// The default font (Maple Mono) isn't kept in git: the first build makes it with
