@@ -5969,6 +5969,10 @@ pub fn screen_changed(app: &App, ui: &AppWindow) {
 /// Zeux got or lost the focus: the chat on screen is read as messages come only while it has
 /// it; back in front, what came meanwhile is read (an `Open` of the same room).
 pub fn focus_changed(focused: bool) {
+    #[cfg(windows)]
+    if focused {
+        crate::toasts::seen();
+    }
     let Some(Some(key)) = with_net(|n| n.open.clone()) else { return };
     // older messages are on screen: they stay, and nothing is read by looking at them
     if with_net(|n| n.at_old).unwrap_or(false) {
@@ -7828,7 +7832,7 @@ fn ring_in(ui: &AppWindow, account: String, room: String, on: bool) {
     }
     if s.get_notify_popups() {
         let (name, avatar, _) = caller(&key);
-        let note = crate::notify::Note { title: name.clone(), body: "is calling you".into(), account: key.0, room: key.1, avatar, name, popup: true, fresh: true, ..Default::default() };
+        let note = crate::notify::Note { title: name.clone(), body: "is calling you".into(), account: key.0, room: key.1, avatar, name, popup: true, fresh: true, call: true, ..Default::default() };
         with_pictures(vec![note], vec![], PICTURE_WAITS);
     }
 }

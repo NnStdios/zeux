@@ -97,8 +97,6 @@ notify-rust = "=4.11.7"
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-# the same (what notify-rust uses on Windows, without what it leaves out: a round picture, a click)
-tauri-winrt-notification = "0.7"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
@@ -119,8 +117,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# (COM, for the programs that play something: src/screens.rs; Slint has it too)
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+# (COM, for the programs that play something: src/screens.rs; Slint has it too. And the
+# notifications: src/toasts.rs)
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications", "Win32_Media_Audio", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
 
 [features]
 # Skia renderer (Direct3D on Windows, OpenGL/Vulkan on Linux). Experimental here: see docs/PLAN.md.

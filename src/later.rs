@@ -281,6 +281,7 @@ pub fn tick(ui: &AppWindow) {
                     popup: true,
                     fresh: true,
                     late: None,
+                    call: false,
                 });
             }
         }

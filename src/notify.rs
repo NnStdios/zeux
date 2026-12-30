@@ -41,6 +41,8 @@ pub struct Note {
     /// said before (the text a note waiting for it has), and whether it may be a line of its
     /// own (a DM's; a room's last line needn't be the mention)
     pub late: Option<(String, bool)>,
+    /// a call that rings, not a message
+    pub call: bool,
 }
 
 /// How the notifications read (Settings → Notifications).
@@ -81,6 +83,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 popup: false,
                 fresh: true,
                 late: Some((short(was, 300), !d.mentions_only)),
+                call: false,
             });
         }
         if new {
@@ -101,6 +104,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                 popup: !(o.first_only && waited),
                 fresh: !text || said.is_empty() || moved,
                 late: None,
+                call: false,
             });
         }
     }
@@ -132,6 +136,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     popup: false,
                     fresh: true,
                     late: Some((short(was, 300), !ch.mentions_only)),
+                    call: false,
                 });
             }
             if new {
@@ -154,6 +159,7 @@ pub fn changes(old: Option<(&[ServerInfo], &[DmInfo])>, servers: &[ServerInfo], 
                     popup: !(o.first_only && waited),
                     fresh: !text || said.is_empty() || moved,
                     late: None,
+                    call: false,
                 });
             }
         }
@@ -202,6 +208,7 @@ pub fn with_words(old: Option<&[ServerInfo]>, servers: &[ServerInfo], words: &[S
                 popup: true,
                 fresh: true,
                 late: None,
+                call: false,
             });
         }
     }
@@ -893,44 +900,23 @@ pub fn show(notes: Vec<Note>, _reactions: Vec<String>) {
     }
 }
 
-/// Shows them (off the UI thread: Windows can take a moment). A click on one opens its chat and
-/// brings the window up.
+/// Shows them, one for a chat at most (src/toasts.rs). A click on one opens its chat and brings
+/// the window up.
 #[cfg(windows)]
 pub fn show(notes: Vec<Note>, _reactions: Vec<String>) {
-    use tauri_winrt_notification::{IconCrop, Toast};
-    if notes.is_empty() {
-        return;
-    }
-    std::thread::spawn(move || {
-        static KNOWN: std::sync::Once = std::sync::Once::new();
-        KNOWN.call_once(introduce);
-        for n in notes {
-            let (account, room) = (n.account, n.room);
-            // (the sound is the app's own: Settings → Notifications → Sound)
-            let mut t = Toast::new(WINDOWS_ID).title(&plain(&n.title)).text1(&plain(&n.body)).sound(None).on_activated(move |_| {
-                let (account, room) = (account.clone(), room.clone());
-                let _ = slint::invoke_from_event_loop(move || crate::open_room(&account, &room));
-                Ok(())
-            });
-            if let Some(p) = &n.picture {
-                t = t.icon(p, IconCrop::Circular, &plain(&n.name));
-            }
-            if let Err(e) = t.show() {
-                eprintln!("zeux: couldn't show a notification: {e}");
-                return;
-            }
-        }
-    });
+    let (calls, notes): (Vec<_>, Vec<_>) = notes.into_iter().partition(|n| n.call);
+    calls.into_iter().for_each(crate::toasts::call);
+    crate::toasts::show(notes);
 }
 
 /// Who Zeux is to Windows' notifications.
 #[cfg(windows)]
-const WINDOWS_ID: &str = "Zeux";
+pub const WINDOWS_ID: &str = "Zeux";
 
 /// Windows shows a notification only from a program it knows, by the name and with the picture
 /// that are written down here (there's no installer that would have done it).
 #[cfg(windows)]
-fn introduce() {
+pub fn introduce() {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let key = wide(&format!("Software\\Classes\\AppUserModelId\\{WINDOWS_ID}"));
@@ -947,7 +933,7 @@ fn introduce() {
 
 /// A text without what XML can't have (control characters: Windows would show nothing at all).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn plain(t: &str) -> String {
+pub fn plain(t: &str) -> String {
     t.chars().filter(|c| !c.is_control() || *c == '\n').collect()
 }
 
@@ -1100,6 +1086,7 @@ mod tests {
             popup: true,
             fresh: true,
             late: None,
+            call: false,
         }
     }
 

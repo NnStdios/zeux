@@ -72,6 +72,8 @@ mod pfp;
 mod theme;
 mod threads;
 mod zoom;
+#[cfg(windows)]
+mod toasts;
 mod typefx;
 mod update;
 mod vim;
@@ -2132,6 +2134,8 @@ pub fn run(launch: Launch) {
     closing();
     voicemsg::quit();
     mictest::quit();
+    #[cfg(windows)]
+    toasts::quit();
     // the network thread ends before the process does
     backend::shutdown();
     // (a new version that waits: its files, once nothing of this one works any longer)
@@ -2253,7 +2257,7 @@ fn memtest(file: String, again: bool) {
                 // new messages in the call overlay, one a line: `note:name|text`
                 "note" => {
                     let (name, body) = v.split_once('|').unwrap_or((v.as_str(), ""));
-                    let n = notify::Note { title: name.into(), body: body.into(), room: name.into(), event: String::new(), account: "test".into(), avatar: String::new(), picture: None, name: name.into(), mention: name.contains('·'), popup: true, fresh: true, late: None };
+                    let n = notify::Note { title: name.into(), body: body.into(), room: name.into(), event: String::new(), account: "test".into(), avatar: String::new(), picture: None, name: name.into(), mention: name.contains('·'), popup: true, fresh: true, late: None, call: false };
                     overlay::notes(ui, &[n]);
                 }
                 // a notification in the title bar's island (`notice:room|name|text`), and with a
@@ -2262,7 +2266,7 @@ fn memtest(file: String, again: bool) {
                     let mut it = v.splitn(5, '|').map(str::to_string);
                     let (room, name, body) = (it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default());
                     let (event, key) = (it.next().unwrap_or_default(), it.next().unwrap_or_default());
-                    let n = notify::Note { title: name.clone(), body: body.clone(), room, event: event.clone(), account: "test".into(), avatar: String::new(), picture: None, name: name.clone(), mention: false, popup: false, fresh: true, late: None };
+                    let n = notify::Note { title: name.clone(), body: body.clone(), room, event: event.clone(), account: "test".into(), avatar: String::new(), picture: None, name: name.clone(), mention: false, popup: false, fresh: true, late: None, call: false };
                     notify::island(ui, vec![n]);
                     if !event.is_empty() {
                         let reactions = if key.is_empty() { vec![] } else { vec![Reaction { emoji: key.into(), pic: "".into(), count: 1, mine: false, who: "".into() }] };

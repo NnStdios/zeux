@@ -10735,7 +10735,6 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
- "tauri-winrt-notification",
  "toml",
  "windows 0.62.2",
  "windows-sys 0.59.0",
