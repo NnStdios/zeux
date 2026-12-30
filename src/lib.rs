@@ -1570,6 +1570,7 @@ pub fn run(launch: Launch) {
     // with a compositor, no blur yet); a choice saved in the settings wins. Older Windows and
     // ZEUX_OPAQUE: opaque.
     let blur = material::blur_supported();
+    profiles::first_is_main();
     let prefs = prefs::load();
     let system_titlebar = prefs.system_titlebar;
     // window.txt (what the loading screen showed) only when the settings have none

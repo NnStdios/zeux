@@ -54,8 +54,8 @@ impl State {
         let (people, linked) = load_people();
         State {
             // the real profile's, which opens first
-            filters: p.shown.get("Me").map(|v| v.filters.clone()).unwrap_or_default(),
-            accounts_shown: p.shown.get("Me").map(|v| v.accounts.clone()).unwrap_or_default(),
+            filters: p.shown.get(crate::profiles::FIRST).map(|v| v.filters.clone()).unwrap_or_default(),
+            accounts_shown: p.shown.get(crate::profiles::FIRST).map(|v| v.accounts.clone()).unwrap_or_default(),
             prefs: p.clone(),
             startup_theme: p.theme.preset.clone(),
             order: crate::rail::load(),

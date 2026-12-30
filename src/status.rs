@@ -148,7 +148,7 @@ mod tests {
     fn the_first_profile_with_its_own() {
         let is = |state: &str| Status { state: state.into(), ..Default::default() };
         let one = |accounts: Option<&[&str]>, state: Option<&str>| One { accounts: accounts.map(|a| a.iter().map(|x| x.to_string()).collect()), status: state.map(is), ..Default::default() };
-        let mut p = Profiles { active: 0, list: vec![one(None, None), one(Some(&["a", "b"]), Some("dnd")), one(Some(&["b", "c"]), Some("idle")), one(Some(&["d"]), None)] };
+        let mut p = Profiles { active: 0, list: vec![one(None, None), one(Some(&["a", "b"]), Some("dnd")), one(Some(&["b", "c"]), Some("idle")), one(Some(&["d"]), None)], ..Default::default() };
         let own = |v: &[(&str, &str)]| v.iter().map(|(a, s)| (a.to_string(), is(s))).collect::<Vec<_>>();
         assert_eq!(split(&is("online"), &p), (is("online"), own(&[("a", "dnd"), ("b", "dnd"), ("c", "idle")])));
         // one that shows every account: all but those before it go by it

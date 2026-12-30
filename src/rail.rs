@@ -614,7 +614,7 @@ mod tests {
     fn a_profile_can_have_an_order_of_its_own() {
         let shown = ids(&["a", "b", "c"]);
         let mut o = Order::default();
-        o.open("Me");
+        o.open("Main");
         o.to_top(&shown, "c");
         o.set_own("Work", true);
         assert_eq!(flat(&o.arrange(&shown)), "c,a,b");
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(flat(&read.arrange(&shown)), "c,a,b");
         read.open("Work");
         assert_eq!(flat(&read.arrange(&shown)), "b,c,[1 a]");
-        o.open("Me");
+        o.open("Main");
         assert_eq!(flat(&o.arrange(&shown)), "c,a,b");
         // renamed, it keeps it; back to the shared one, it's gone
         o.profile_named("Work", Some("Job"));

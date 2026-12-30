@@ -1,7 +1,7 @@
 //! The real accounts (docs/PLAN.md §10): runs the `zeux-core` hub with the Matrix and Mumble
 //! adapters, and maps what they report onto the UI's model.
 //!
-//! Profile 0 is the real one ("Me"). In demo builds (`--features demo`) it only exists once
+//! Profile 0 is the real one ("Main"). In demo builds (`--features demo`) it only exists once
 //! there is an account, and the made-up profiles follow it. Its workspaces are Home, Matrix and Mumble; Matrix spaces and Mumble
 //! servers are its servers, Matrix DMs are its DMs. Everything here runs on the UI thread: the
 //! hub wakes it with `invoke_from_event_loop` and [`pump`] takes the batch.
@@ -1671,7 +1671,7 @@ pub fn start(app: &mut App) {
 
 fn empty_profile() -> ProfileData {
     ProfileData {
-        profile: Profile { name: "Me".into(), description: "Your accounts".into(), initials: "M".into(), color: c(0x56d8f5), accounts: 0 },
+        profile: Profile { name: crate::profiles::FIRST.into(), description: "Your accounts".into(), initials: "M".into(), color: c(0x56d8f5), accounts: 0 },
         accounts: vec![],
         workspaces: vec![
             WorkspaceData { kind: "home", name: "Home", servers: vec![] },

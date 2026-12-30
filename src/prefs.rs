@@ -841,8 +841,8 @@ impl Prefs {
                 // was "profile_click", when the profile was the default
                 "titlebar_drag" => self.titlebar_drag = b,
                 // before each profile had its own, one set for all: the real profile's
-                "filters" => self.shown.entry("Me".into()).or_default().filters = list(&v),
-                "accounts_shown" => self.shown.entry("Me".into()).or_default().accounts = list(&v),
+                "filters" => self.shown.entry(crate::profiles::FIRST.into()).or_default().filters = list(&v),
+                "accounts_shown" => self.shown.entry(crate::profiles::FIRST.into()).or_default().accounts = list(&v),
                 _ if k.starts_with("shown.") => {
                     if let Some((name, what)) = k["shown.".len()..].rsplit_once('.') {
                         let e = self.shown.entry(name.to_string()).or_default();
@@ -1475,7 +1475,7 @@ mod tests {
         p.macros = vec![('a', "ciwhi<Esc>\nx=1".into())];
         p.caret.vfx = "railgun".into();
         p.theme.preset = Some("Frost".into());
-        p.shown.insert("Me".into(), Shown { filters: vec!["matrix".into(), "discord".into()], accounts: vec!["@nn:matrix.org".into()] });
+        p.shown.insert("Main".into(), Shown { filters: vec!["matrix".into(), "discord".into()], accounts: vec!["@nn:matrix.org".into()] });
         p.shown.insert("Work.bots".into(), Shown { filters: vec!["mumble".into()], accounts: vec![] });
         let mut q = Prefs::default();
         q.merge_text(&p.to_text());
@@ -1505,7 +1505,7 @@ mod tests {
         p.theme.font_size = Some(16.0);
         p.theme.selection = Some("#56d8f559".into());
         p.theme.mention = Some("#7dd3fc".into());
-        p.shown.insert("Me".into(), Shown { filters: vec!["matrix".into()], accounts: vec![] });
+        p.shown.insert("Main".into(), Shown { filters: vec!["matrix".into()], accounts: vec![] });
         let text = p.to_toml();
         // typed values in [tables], text stays text
         assert!(text.contains("[caret]") && text.contains("opacity = 0.8") && text.contains("blink_ms = 800"), "{text}");
@@ -1522,7 +1522,7 @@ mod tests {
         // from before each profile had its own: the real profile's
         let mut r = Prefs::default();
         r.merge_toml("filters = \"matrix,discord\"\naccounts_shown = \"\"\n").unwrap();
-        assert_eq!(r.shown.get("Me").map(|v| v.filters.len()), Some(2));
+        assert_eq!(r.shown.get("Main").map(|v| v.filters.len()), Some(2));
     }
 
     #[test]

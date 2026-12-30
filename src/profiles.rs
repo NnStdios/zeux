@@ -7,8 +7,18 @@ use crate::status::Status;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// The first profile's name, until you give it another.
+pub const FIRST: &str = "Main";
+/// What it was called in files from before version 1.
+const FIRST_BEFORE: &str = "Me";
+/// The file's layout.
+const VERSION: u32 = 1;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profiles {
+    /// The layout of the file it's from (0: before there was one).
+    #[serde(default)]
+    pub version: u32,
     /// The open one.
     #[serde(default)]
     pub active: usize,
@@ -41,7 +51,7 @@ pub struct One {
 
 impl Default for Profiles {
     fn default() -> Self {
-        Profiles { active: 0, list: vec![One { name: "Me".into(), ..Default::default() }] }
+        Profiles { version: VERSION, active: 0, list: vec![One { name: FIRST.into(), ..Default::default() }] }
     }
 }
 
@@ -78,7 +88,42 @@ pub fn save(o: &Profiles) {
     }
 }
 
+/// Once, before anything reads the settings: the first profile was called "Me" and is "Main"
+/// now, and so is what's kept by its name (its filters, its rail's order, a status that waits).
+pub fn first_is_main() {
+    let saved = path().is_some_and(|p| p.is_file());
+    let mut o = load();
+    // (never saved: it had the old name without a file that says so)
+    let renamed = if saved { o.moved_on() } else { Some(true) };
+    let Some(renamed) = renamed else { return };
+    if renamed {
+        let mut prefs = crate::prefs::load();
+        if let Some(shown) = prefs.shown.remove(FIRST_BEFORE) {
+            prefs.shown.entry(FIRST.into()).or_insert(shown);
+            crate::prefs::save(&prefs);
+        }
+        let mut order = crate::rail::load();
+        if order.has_own(FIRST_BEFORE) {
+            order.profile_named(FIRST_BEFORE, Some(FIRST));
+            crate::rail::save(&order);
+        }
+        crate::later::renamed(FIRST_BEFORE, FIRST);
+    }
+    save(&o);
+}
+
 impl Profiles {
+    /// From an older file to this version: whether "Me" became "Main" (not if there's a "Main"
+    /// already). None: it's this version's, where "Me" is a name you gave.
+    fn moved_on(&mut self) -> Option<bool> {
+        if self.version >= VERSION {
+            return None;
+        }
+        self.version = VERSION;
+        let i = self.list.iter().position(|p| p.name == FIRST_BEFORE);
+        Some(i.is_some_and(|i| self.rename(i, FIRST).is_ok()))
+    }
+
     /// At least one, and the open one among them.
     fn checked(mut self) -> Self {
         if self.list.is_empty() {
@@ -214,6 +259,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn me_is_main_once() {
+        let old = "active = 1\n[[profile]]\nname = \"Me\"\n[[profile]]\nname = \"Work\"\n";
+        let mut p = toml::from_str::<Profiles>(old).unwrap();
+        assert_eq!((p.moved_on(), p.list[0].name.as_str(), p.active), (Some(true), "Main", 1));
+        // called "Me" by hand after that, it stays
+        assert!(p.rename(0, "Me").is_ok());
+        let mut p = toml::from_str::<Profiles>(&toml::to_string(&p).unwrap()).unwrap();
+        assert_eq!((p.moved_on(), p.list[0].name.as_str()), (None, "Me"));
+        // another one has the name already
+        let mut p = toml::from_str::<Profiles>(&old.replace("Work", "main")).unwrap();
+        assert_eq!((p.moved_on(), p.list[0].name.as_str()), (Some(false), "Me"));
+    }
+
+    #[test]
     fn profiles() {
         let mut p = Profiles::default();
         assert!(p.here("a") && p.elsewhere("a").is_none());
@@ -222,7 +281,7 @@ mod tests {
         assert_eq!(p.list[0].accounts, None);
         assert_eq!(p.add(" Bots "), Ok(1));
         assert!(p.add("bots").is_err() && p.add("  ").is_err());
-        assert!(p.rename(1, "me").is_err() && p.rename(1, "BOTS") == Ok("Bots".into()));
+        assert!(p.rename(1, "main").is_err() && p.rename(1, "BOTS") == Ok("Bots".into()));
         p.active = 1;
         assert!(!p.here("a") && p.elsewhere("a") == Some(0));
         p.set_here("a", true, &[]);
