@@ -46,7 +46,9 @@ It runs on Wayland and X11, on Ubuntu 20.04, Debian 11, Fedora 32 or anything ne
 
 ### Windows
 
-If a release has no Windows download, [build it yourself](#building). The translucent window needs Windows 11 22H2 or newer.
+Download `zeux-windows-x86_64.zip` from [Releases](https://github.com/NnStdios/zeux/releases), extract it and run `zeux.exe`. Keep the files in that folder together.
+
+The program isn't signed, so Windows may warn you the first time: choose **More info → Run anyway**. The translucent window needs Windows 11 22H2 or newer.
 
 ### Discord
 
@@ -66,7 +68,7 @@ cd ~/.config/zeux/plugins/web/browser
 sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox
 ```
 
-On Windows, close Zeux and run `scripts\build-web.ps1 -Install` from this repository (it needs Rust and [Python](https://www.python.org)).
+On Windows, get `zeux-web-windows-x86_64.zip`, and with Zeux closed, extract it into `%LOCALAPPDATA%\Zeux\plugins` (make that folder if it isn't there). It should then hold the folders `web` and `discord-web`.
 
 Then start Zeux, choose **Add account → Discord** and sign in on Discord's own page. Zeux never sees your password. At first it only reads: to send messages and join calls, turn on **Settings → Accounts & profiles → Write to Discord**.
 

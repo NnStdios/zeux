@@ -1,31 +1,48 @@
-# Builds Zeux for Linux when a release is published on GitHub, and puts the files on it.
+# Builds Zeux for Linux and Windows when a release is published on GitHub, and puts the files on it.
 # Pushes build nothing.
+#
+# By hand (Actions, release, Run workflow) it builds the branch as it is now, and puts the files on
+# the release named there.
 name: release
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to put the files on
+        required: true
+      windows_only:
+        description: Only build for Windows
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ github.token }}
+  # (builds the font)
+  UV: https://github.com/astral-sh/uv/releases/download/0.14.0
+
 jobs:
   linux:
+    if: ${{ !inputs.windows_only }}
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ github.event.release.tag_name }}
-      REPO: ${{ github.repository }}
-      UV: 0.14.0
-      UV_SHA256: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
     steps:
       - name: Get the source
-        run: git clone --depth 1 --branch "$TAG" "https://github.com/$REPO" zeux
+        run: |
+          git init -q zeux && cd zeux
+          git fetch -q --depth 1 "https://github.com/$REPO" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
 
-      # (builds the font)
       - name: Get uv
         run: |
-          curl -fsSL -o uv.tar.gz "https://github.com/astral-sh/uv/releases/download/$UV/uv-x86_64-unknown-linux-gnu.tar.gz"
-          echo "$UV_SHA256  uv.tar.gz" | sha256sum -c -
+          curl -fsSL -o uv.tar.gz "$UV/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9  uv.tar.gz" | sha256sum -c -
           mkdir uv && tar -xzf uv.tar.gz -C uv --strip-components=1
 
       # In Debian 11, for its glibc 2.31: what's built there runs on that and anything newer
@@ -35,6 +52,34 @@ jobs:
             bash -c 'git config --global --add safe.directory "*" && PATH="/uv:$PATH" bash scripts/release-linux.sh'
 
       - name: Put the files on the release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" zeux/dist/*.tar.gz --clobber --repo "$REPO"
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the source
+        run: |
+          git config --global core.longpaths true
+          git init -q zeux && cd zeux
+          git fetch -q --depth 1 "https://github.com/$REPO" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Get uv and Rust
+        run: |
+          curl -fsSL -o uv.zip "$UV/uv-x86_64-pc-windows-msvc.zip"
+          echo "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f  uv.zip" | sha256sum -c -
+          mkdir uv && unzip -q uv.zip -d uv
+          cygpath -w "$PWD/uv" >> "$GITHUB_PATH"
+          rustup toolchain install 1.98 --profile minimal --no-self-update
+
+      - name: Build
+        shell: pwsh
+        env:
+          RUSTUP_TOOLCHAIN: "1.98"
+        run: zeux\scripts\release-windows.ps1
+
+      - name: Put the files on the release
+        run: gh release upload "$TAG" zeux/dist/*.zip --clobber --repo "$REPO"

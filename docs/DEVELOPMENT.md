@@ -22,14 +22,22 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
 | Script | Makes |
 |---|---|
 | `scripts/build-linux.sh` | `dist/zeux-linux/`, on Linux |
-| `scripts\build-windows.ps1` | `dist\zeux-windows\`; `zeux.exe` and `zeux_ui.dll` have to stay together |
+| `scripts\build-windows.ps1` | `dist\zeux-windows\`; `zeux.exe` and `zeux_ui.dll` have to stay together. `-Fast` takes less memory |
 | `scripts\build-linux.ps1` | `dist\zeux-linux-x86_64.tar.gz`, on Windows. Needs `rustup target add x86_64-unknown-linux-gnu`, [zig](https://ziglang.org) on the PATH and Python |
 | `scripts\build-web.ps1` | The hidden browser and Discord. `-Install` puts them in Zeux's folder, `-Linux` makes the Linux archive, `-Test` runs the tests |
 | `scripts/release-linux.sh` | Both Linux archives, as a release has them |
+| `scripts\release-windows.ps1` | Both Windows archives, as a release has them |
 
 ## Releases
 
-Publishing a release on GitHub builds its tag for Linux and puts `zeux-linux-x86_64.tar.gz` and `zeux-web-linux-x86_64.tar.gz` on it (`.github/workflows/release.yml`). Pushes build nothing. The Windows build is made by hand.
+Publishing a release on GitHub builds its tag for Linux and Windows and puts the files on it (`.github/workflows/release.yml`). Pushes build nothing.
+
+| File | What it is |
+|---|---|
+| `zeux-linux-x86_64.tar.gz`, `zeux-windows-x86_64.zip` | Zeux, with the font and the plugins that come with it |
+| `zeux-web-linux-x86_64.tar.gz`, `zeux-web-windows-x86_64.zip` | The hidden browser, and Discord |
+
+To build again for a release that's already out: Actions → release → Run workflow, with the release's tag. That builds the branch as it is now, and replaces files of the same name.
 
 ## Where things are
 
