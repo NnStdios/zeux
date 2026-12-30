@@ -334,10 +334,13 @@ pub fn builtin() -> Vec<ThemeSpec> {
             accent_2 = "#6d5dfc""##),
         t(r##"name = "OLED Black"
             bg = "#000000"
-            aurora = ["#0b1a12", "#101010", "#0a1418"]
-            aurora_strength = 0.9
-            panel = "#ffffff0a"
-            popup = "#0a0a0a"
+            aurora = ["#000000", "#000000", "#000000"]
+            aurora_strength = 0
+            panel = "#00000000"
+            popup = "#000000"
+            popup_alpha = 1
+            sheen = "#00000000"
+            shadow = "#00000000"
             accent = "#a3e635"
             accent_2 = "#22d3ee""##),
         t(r##"name = "Sakura Night"

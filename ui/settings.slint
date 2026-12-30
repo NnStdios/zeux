@@ -66,6 +66,27 @@ component RowWords inherits VerticalLayout {
     }
 }
 
+// Back to a setting's default.
+component ResetButton inherits Rectangle {
+    callback clicked();
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    background: rta.has-hover ? Theme.accent.with-alpha(0.22) : Theme.hover;
+    border-width: 1px;
+    border-color: rta.has-hover ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+    Image {
+        source: Icons.reset;
+        width: 14px;
+        height: 14px;
+        colorize: rta.has-hover ? Theme.accent : Theme.text-muted;
+    }
+    rta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 // A setting: its name and what it does on the left, the control on the right. Away from its
 // default it shows a reset button right after the control: give it the cursor setting (`caret-key`,
 // comma-separated when it is several), the theme value (`theme-key`), or say so (`off-default`)
@@ -89,64 +110,63 @@ component SettingRow inherits HorizontalLayout {
     property <bool> modified: (root.caret-key != "" && AppState.caret-differs(root.caret-key, AppState.settings-rev))
         || (root.theme-key != "" && AppState.theme-overridden(root.theme-key, AppState.settings-rev))
         || root.off-default;
-    // on a phone a wide control has no room beside its name: it goes under it (`over`, whose
-    // width goes by the window's: by the row's its height would go round in a circle)
-    property <bool> under: Theme.phone && control.preferred-width > 130px;
-    spacing: 16px;
-    padding-top: root.under ? 14px + over.preferred-height : 8px;
+    // on a phone a wide control has no room beside its name: it goes under it, as wide as the row
+    // (`over`, whose width goes by the window's: by the row's its height would go round in a
+    // circle). Every control there ends at the row's edge; the reset button is before it, or
+    // beside the name of one that goes under it.
+    property <bool> under: Theme.phone && kids.preferred-width > 130px;
+    function put-back() {
+        if (root.caret-key != "") {
+            AppState.caret-reset-key(root.caret-key);
+        } else if (root.theme-key != "") {
+            AppState.theme-reset-key(root.theme-key);
+        } else {
+            root.reset();
+        }
+    }
+    spacing: Theme.phone ? 0px : 16px;
+    padding-top: root.under ? 16px + over.preferred-height : 8px;
     padding-bottom: 8px;
     VerticalLayout {
-        horizontal-stretch: 1;
+        horizontal-stretch: root.under ? 0 : 1;
+        padding-right: Theme.phone && !root.under ? 14px : 0px;
         alignment: center;
         if !root.under: RowWords { title: root.title; desc: root.desc; found: root.found; }
     }
     // the control in the middle of a row its text makes taller, as the reset button is
-    control := VerticalLayout {
+    VerticalLayout {
         alignment: center;
+        horizontal-stretch: root.under ? 1 : 0;
         HorizontalLayout {
-            spacing: 16px;
-            @children
+            spacing: Theme.phone ? 10px : 16px;
+            alignment: root.under ? start : end;
+            if Theme.phone && !root.under && root.modified: ResetButton {
+                y: (parent.height - self.height) / 2;
+                clicked => { root.put-back(); }
+            }
+            kids := HorizontalLayout {
+                spacing: Theme.phone ? 10px : 16px;
+                @children
+            }
         }
     }
     // right after the control, in a slot every row keeps so the controls stay lined up
     slot := Rectangle {
-        width: 30px;
+        width: Theme.phone ? 0px : 30px;
         over := RowWords {
-            x: -slot.x;
+            x: Theme.phone ? -slot.x : 0px;
             y: 8px - slot.y;
-            width: Theme.win-w - 92px;
+            width: Theme.row-w - (root.modified ? 40px : 0px);
             height: self.preferred-height;
             visible: root.under;
             title: root.title;
             desc: root.desc;
             found: root.found;
         }
-        if root.modified: Rectangle {
-            width: 30px;
-            height: 30px;
-            y: (parent.height - self.height) / 2;
-            border-radius: 15px;
-            background: rta.has-hover ? Theme.accent.with-alpha(0.22) : Theme.hover;
-            border-width: 1px;
-            border-color: rta.has-hover ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-            Image {
-                source: Icons.reset;
-                width: 14px;
-                height: 14px;
-                colorize: rta.has-hover ? Theme.accent : Theme.text-muted;
-            }
-            rta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    if (root.caret-key != "") {
-                        AppState.caret-reset-key(root.caret-key);
-                    } else if (root.theme-key != "") {
-                        AppState.theme-reset-key(root.theme-key);
-                    } else {
-                        root.reset();
-                    }
-                }
-            }
+        if root.modified && (!Theme.phone || root.under): ResetButton {
+            x: Theme.phone ? -30px : 0px;
+            y: Theme.phone ? 5px - slot.y : (parent.height - self.height) / 2;
+            clicked => { root.put-back(); }
         }
     }
 }
@@ -352,7 +372,7 @@ component DeviceSelect inherits VerticalLayout {
     in property <[string]> options;
     callback picked(string);
     property <bool> open;
-    width: 280px;
+    width: Theme.control-w(280px);
     spacing: 4px;
     Rectangle {
         height: 34px;
@@ -894,7 +914,7 @@ component AccountsPage inherits VerticalLayout {
                 off-default: AppState.status-msg != "";
                 reset => { AppState.status-msg = ""; AppState.privacy-changed(); }
                 SearchField {
-                    width: 220px;
+                    width: Theme.control-w(220px);
                     show-icon: false;
                     placeholder: "What are you up to?";
                     text: AppState.status-msg;
@@ -1292,7 +1312,7 @@ component MediaPage inherits VerticalLayout {
                 off-default: AppState.cloud-hosts != "";
                 reset => { AppState.cloud-hosts = ""; AppState.caret-changed(); }
                 SearchField {
-                    width: 240px;
+                    width: Theme.control-w(240px);
                     show-icon: false;
                     placeholder: "cloud.example.com";
                     text: AppState.cloud-hosts;
@@ -1393,6 +1413,8 @@ component PresetCard inherits Rectangle {
                 font-size: Theme.fs-sm;
                 font-weight: 600;
                 horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
             }
             if selected: Image {
                 source: Icons.check;
@@ -1458,12 +1480,11 @@ component FontRowLook inherits Rectangle {
             border-radius: 13px;
             background: root.can-remove && xta.has-hover ? Theme.hover-strong : transparent;
             opacity: root.can-remove ? 1 : 0.3;
-            Text {
-                text: "✕";
-                color: Theme.text-muted;
-                font-size: Theme.fs-sm;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            Image {
+                source: Icons.x;
+                width: 13px;
+                height: 13px;
+                colorize: Theme.text-muted;
             }
             xta := TouchArea {
                 enabled: root.can-remove;
@@ -1527,6 +1548,7 @@ component AppearancePage inherits VerticalLayout {
                         spacing: 8px;
                         alignment: end;
                         ramp := GradientRamp {
+                            width: Theme.control-w(300px) - (Theme.phone ? 8px + stop-swatch.width : 0px);
                             y: (parent.height - self.height) / 2;
                             edit => { stop-swatch.open(); }
                         }
@@ -1635,7 +1657,7 @@ component AppearancePage inherits VerticalLayout {
                     title: "Title bar";
                     desc: "Zeux's own (search and profile in the bar) or the system's frame and buttons, on every platform.";
                     Segmented {
-                        width: 200px;
+                        width: Theme.control-w(200px);
                         options: ["Zeux", "System"];
                         selected: AppState.system-titlebar ? 1 : 0;
                         picked(i) => { AppState.set-titlebar(i == 1); }
@@ -1835,7 +1857,7 @@ component AppearancePage inherits VerticalLayout {
                     off-default: AppState.search-centered;
                     reset => { AppState.search-centered = false; AppState.caret-changed(); }
                     Segmented {
-                        width: 240px;
+                        width: Theme.control-w(240px);
                         options: ["In the title bar", "In the middle"];
                         selected: AppState.search-centered ? 1 : 0;
                         picked(i) => { AppState.search-centered = i == 1; AppState.caret-changed(); }
@@ -1950,7 +1972,7 @@ component AppearancePage inherits VerticalLayout {
                     theme-key: "shadow_where";
                     desc: !Theme.shadow-islands && !Theme.shadow-popups ? "No shadow round islands or popovers." : "Round " + (Theme.shadow-islands && Theme.shadow-popups ? "islands and popovers." : Theme.shadow-islands ? "islands (the panes, and Settings, profiles and other dialogs over the app)." : "popovers (menus, pickers).");
                     Segmented {
-                        width: 300px;
+                        width: Theme.control-w(300px);
                         options: ["Off", "Islands", "Popovers", "Both"];
                         selected: (Theme.shadow-islands ? 1 : 0) + (Theme.shadow-popups ? 2 : 0);
                         picked(i) => {
@@ -1996,7 +2018,7 @@ component AppearancePage inherits VerticalLayout {
                     theme-key: "inner_shadow_where";
                     desc: !Theme.inner-shadow-islands && !Theme.inner-shadow-popups ? "No shadow inside the edge of islands or popovers." : "Inside the edge of " + (Theme.inner-shadow-islands && Theme.inner-shadow-popups ? "islands and popovers." : Theme.inner-shadow-islands ? "islands (the panes, and Settings, profiles and other dialogs over the app)." : "popovers (menus, pickers).");
                     Segmented {
-                        width: 300px;
+                        width: Theme.control-w(300px);
                         options: ["Off", "Islands", "Popovers", "Both"];
                         selected: (Theme.inner-shadow-islands ? 1 : 0) + (Theme.inner-shadow-popups ? 2 : 0);
                         picked(i) => {
@@ -2610,7 +2632,7 @@ component VoicePage inherits VerticalLayout {
                 desc: AppState.call-own-sound ? "In this call the platform itself decides when your voice is sent. The bar shows how loud your microphone is." : AppState.ptt ? "Push to talk is on: the mic opens only while you hold the key." : "Your voice is sent when the bar passes the line. The bar moves while you're in voice.";
                 VerticalLayout {
                     spacing: 6px;
-                    width: 280px;
+                    width: Theme.control-w(280px);
                     Rectangle {
                         // the line sits where voice detection opens: −60 dBFS + (1 − sensitivity) × 45 dB
                         property <float> mark: 0.75 * (1 - AppState.input-sensitivity);
@@ -2793,7 +2815,7 @@ component VoicePage inherits VerticalLayout {
                 off-default: AppState.overlay-strength != 0.6;
                 reset => { AppState.overlay-strength = 0.6; AppState.overlay-changed(); }
                 FSlider {
-                    width: 280px;
+                    width: Theme.control-w(280px);
                     controlled: true;
                     value: AppState.overlay-strength;
                     changed(v) => { AppState.overlay-strength = v; }
@@ -2838,7 +2860,7 @@ component VoicePage inherits VerticalLayout {
                 title: "Encoder";
                 desc: "Hardware encoding, zero-copy from capture";
                 Segmented {
-                    width: 360px;
+                    width: Theme.control-w(360px);
                     options: ["Auto", "NVENC", "AMF", "QSV", "VAAPI"];
                     selected <=> AppState.stream-encoder-choice;
                 }
@@ -2848,7 +2870,7 @@ component VoicePage inherits VerticalLayout {
                 title: "Preferred codec";
                 desc: "AV1 > HEVC > H.264, negotiated with viewers";
                 Segmented {
-                    width: 360px;
+                    width: Theme.control-w(360px);
                     options: ["Auto", "AV1", "HEVC", "H.264"];
                     selected <=> AppState.stream-codec-choice;
                 }
@@ -2857,7 +2879,7 @@ component VoicePage inherits VerticalLayout {
             SettingRow {
                 title: "Frame rate";
                 Segmented {
-                    width: 360px;
+                    width: Theme.control-w(360px);
                     options: ["30", "60", "120", "144"];
                     selected <=> AppState.stream-fps-choice;
                 }
@@ -2867,7 +2889,7 @@ component VoicePage inherits VerticalLayout {
                 title: "Max bitrate";
                 desc: "\{round(5 + AppState.stream-bitrate * 75)} Mbps · simulcast low layer is added automatically";
                 FSlider {
-                    width: 360px;
+                    width: Theme.control-w(360px);
                     value <=> AppState.stream-bitrate;
                 }
             }
@@ -2968,7 +2990,7 @@ component NotificationsPage inherits VerticalLayout {
                     + " the search island grows into each new message for a moment (with the title bar as islands), by chat, every one, whatever Once per chat says. A click opens its chat."
                     + (AppState.notify-island-focused ? " In the background it doesn't (nothing drawn for it), and the desktop's pop-ups say it." : "");
                 Segmented {
-                    width: 300px;
+                    width: Theme.control-w(300px);
                     options: ["Off", "While focused", "Always"];
                     selected: !AppState.notify-island ? 0 : AppState.notify-island-focused ? 1 : 2;
                     picked(i) => {
@@ -3047,7 +3069,7 @@ component NotificationsPage inherits VerticalLayout {
                 off-default: AppState.notify-words != "";
                 reset => { AppState.notify-words = ""; AppState.caret-changed(); }
                 SearchField {
-                    width: 260px;
+                    width: Theme.control-w(260px);
                     show-icon: false;
                     placeholder: "zeux, release";
                     text <=> AppState.notify-words;
@@ -3190,6 +3212,7 @@ component KeybindsPage inherits VerticalLayout {
     HorizontalLayout {
         SectionLabel {
             text: "MACROS · RECORD WITH q{a–z} … q, RUN WITH @{a–z}. THEY'RE KEPT ACROSS RESTARTS.";
+            wrap: word-wrap;
             horizontal-stretch: 1;
         }
     }
@@ -3245,6 +3268,8 @@ component KeybindsPage inherits VerticalLayout {
                     }
                     if nk.text == "" && !nk.has-focus: Text {
                         x: 10px;
+                        width: parent.width - 20px;
+                        overflow: elide;
                         text: "New macro, e.g. A 👍<Esc>  (Enter to save)";
                         color: Theme.text-faint;
                         font-size: Theme.fs-sm;
@@ -3278,11 +3303,14 @@ component KeybindsPage inherits VerticalLayout {
                 HorizontalLayout {
                     padding-top: 10px;
                     padding-bottom: 10px;
+                    spacing: 10px;
                     Text {
                         text: k.action;
                         color: Theme.text;
                         font-size: Theme.fs-sm;
                         horizontal-stretch: 1;
+                        min-width: 0px;
+                        wrap: word-wrap;
                     }
                     Kbd { text: k.keys; }
                 }
@@ -3640,7 +3668,7 @@ component CursorPage inherits VerticalLayout {
                     title: "Letters you type";
                     desc: "In the message box: a letter pops, or slides into place. Try it in the field below.";
                     Segmented {
-                        width: 240px;
+                        width: Theme.control-w(240px);
                         options: ["Off", "Pop", "Slide"];
                         selected: AppState.type-in;
                         picked(i) => { AppState.type-in = i; AppState.caret-changed(); }
@@ -3651,7 +3679,7 @@ component CursorPage inherits VerticalLayout {
                     title: "Text you delete";
                     desc: "A letter, a word, a line or all of it.";
                     Segmented {
-                        width: 300px;
+                        width: Theme.control-w(300px);
                         options: ["Off", "Fade", "Fall", "Scatter"];
                         selected: AppState.type-out;
                         picked(i) => { AppState.type-out = i; AppState.caret-changed(); }
@@ -4215,7 +4243,9 @@ component PluginCard inherits Rectangle {
                     font-weight: 700;
                 }
                 Text {
-                    text: "v" + p.version + " · " + p.author + (store ? " · " + p.downloads + " installs" : "");
+                    text: "v" + p.version + " · " + p.author + (store && !Theme.phone ? " · " + p.downloads + " installs" : "");
+                    min-width: 0px;
+                    overflow: elide;
                     color: Theme.text-faint;
                     font-size: Theme.fs-xs;
                     vertical-alignment: center;
@@ -4227,7 +4257,7 @@ component PluginCard inherits Rectangle {
                 font-size: Theme.fs-sm;
                 wrap: word-wrap;
             }
-            HorizontalLayout {
+            if !Theme.phone: HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
                 padding-top: 2px;
@@ -4237,6 +4267,15 @@ component PluginCard inherits Rectangle {
                     icon: Icons.lock;
                     has-icon: true;
                 }
+            }
+            if Theme.phone && p.permissions.length > 0: Text {
+                property <string> all: (p.permissions.length > 0 ? p.permissions[0] : "") + (p.permissions.length > 1 ? " · " + p.permissions[1] : "")
+                    + (p.permissions.length > 2 ? " · " + p.permissions[2] : "") + (p.permissions.length > 3 ? " · " + p.permissions[3] : "")
+                    + (p.permissions.length > 4 ? " and \{p.permissions.length - 4} more" : "");
+                text: "May: " + self.all;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                wrap: word-wrap;
             }
         }
         if !store: Toggle {
@@ -4541,7 +4580,7 @@ component AboutPage inherits VerticalLayout {
     // (one under the other on a phone)
     two := Rectangle {
         property <length> w: Theme.phone ? self.width : (self.width - 14px) / 2;
-        height: Theme.phone ? 294px : 140px;
+        height: Theme.phone ? 312px : 140px;
         Card {
             x: 0;
             y: 0;
@@ -4580,7 +4619,7 @@ component AboutPage inherits VerticalLayout {
             x: two.width - self.width;
             y: two.height - self.height;
             width: two.w;
-            height: 140px;
+            height: Theme.phone ? 158px : 140px;
             VerticalLayout {
                 padding: 18px;
                 spacing: 6px;
@@ -4601,6 +4640,7 @@ component AboutPage inherits VerticalLayout {
                 }
                 Text {
                     text: "Memory: " + parent.mem;
+                    wrap: word-wrap;
                     color: Theme.text-muted;
                     font-size: Theme.fs-sm;
                 }
@@ -4621,6 +4661,33 @@ component AboutPage inherits VerticalLayout {
             Text { text: "Protocols: Matrix (matrix-rust-sdk) · Mumble (own Rust impl) · Discord (its own web client, a plugin)"; color: Theme.text-muted; font-size: Theme.fs-sm; wrap: word-wrap; }
             Text { text: "Planned: sharing the screen (native capture, hardware encoding, QUIC), video calls, plugins"; color: Theme.text-muted; font-size: Theme.fs-sm; wrap: word-wrap; }
             Text { text: "Plan & architecture: docs/PLAN.md"; color: Theme.text-muted; font-size: Theme.fs-sm; }
+        }
+    }
+}
+
+// The modes of the test box, to pick one.
+component ModeChips inherits HorizontalLayout {
+    in property <string> mode;
+    callback picked(string);
+    spacing: 6px;
+    alignment: start;
+    for m[i] in ["insert", "normal", "visual", "replace", "command"]: Rectangle {
+        width: ml.preferred-width + 16px;
+        height: 24px;
+        border-radius: 12px;
+        background: root.mode == m ? Theme.accent.with-alpha(0.2) : mta.has-hover ? Theme.hover : transparent;
+        border-width: 1px;
+        border-color: root.mode == m ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
+        ml := Text {
+            text: ["Typing", "Normal", "Visual", "Replace", "Command"][i];
+            color: root.mode == m ? Theme.text : Theme.text-muted;
+            font-size: Theme.fs-xs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        mta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(m); }
         }
     }
 }
@@ -4725,6 +4792,14 @@ component CursorTestBar inherits Rectangle {
     tl := VerticalLayout {
         padding: 12px;
         spacing: 8px;
+        if Theme.phone: ModeChips {
+            mode: root.mode;
+            picked(m) => {
+                root.demo = false;
+                root.mode = m;
+                box.focus();
+            }
+        }
         HorizontalLayout {
             spacing: 6px;
             Text {
@@ -4767,27 +4842,12 @@ component CursorTestBar inherits Rectangle {
                 }
             }
             Rectangle { horizontal-stretch: 1; }
-            for m[i] in ["insert", "normal", "visual", "replace", "command"]: Rectangle {
-                width: ml.preferred-width + 16px;
-                height: 24px;
-                border-radius: 12px;
-                background: root.mode == m ? Theme.accent.with-alpha(0.2) : mta.has-hover ? Theme.hover : transparent;
-                border-width: 1px;
-                border-color: root.mode == m ? Theme.accent.with-alpha(0.6) : Theme.glass-border;
-                ml := Text {
-                    text: ["Typing", "Normal", "Visual", "Replace", "Command"][i];
-                    color: root.mode == m ? Theme.text : Theme.text-muted;
-                    font-size: Theme.fs-xs;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                mta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.demo = false;
-                        root.mode = m;
-                        box.focus();
-                    }
+            if !Theme.phone: ModeChips {
+                mode: root.mode;
+                picked(m) => {
+                    root.demo = false;
+                    root.mode = m;
+                    box.focus();
                 }
             }
             Rectangle { width: 8px; }

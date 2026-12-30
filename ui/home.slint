@@ -478,6 +478,19 @@ component FavoritesSection inherits VerticalLayout {
     }
 }
 
+// Where a first account is added from: Matrix, Mumble, or the other platforms.
+component FirstButton inherits Button {
+    in property <int> of;
+    text: root.of == 0 ? "Sign in to Matrix" : root.of == 1 ? "Connect to Mumble" : "More platforms";
+    kind: root.of == 0 ? "primary" : "secondary";
+    has-icon: root.of < 2;
+    icon: root.of == 0 ? Icons.proto-matrix : Icons.proto-mumble;
+    clicked => {
+        AppState.add-account-protocol = root.of == 0 ? "matrix" : root.of == 1 ? "mumble" : AppState.login-platforms[2];
+        AppState.show-add-account = true;
+    }
+}
+
 export component HomeDashboard inherits Glass {
     lone: Theme.lone;
     radius: Theme.lone ? 0px : Theme.r-island;
@@ -565,37 +578,21 @@ export component HomeDashboard inherits Glass {
                         font-size: Theme.fs-sm;
                         wrap: word-wrap;
                     }
-                    HorizontalLayout {
+                    // (beside each other, or on a phone under each other)
+                    if !Theme.phone: HorizontalLayout {
                         spacing: 10px;
                         alignment: start;
                         padding-top: 4px;
-                        Button {
-                            text: "Sign in to Matrix";
-                            has-icon: true;
-                            icon: Icons.proto-matrix;
-                            clicked => {
-                                AppState.add-account-protocol = "matrix";
-                                AppState.show-add-account = true;
-                            }
-                        }
-                        Button {
-                            text: "Connect to Mumble";
-                            kind: "secondary";
-                            has-icon: true;
-                            icon: Icons.proto-mumble;
-                            clicked => {
-                                AppState.add-account-protocol = "mumble";
-                                AppState.show-add-account = true;
-                            }
-                        }
-                        if AppState.login-platforms.length > 2: Button {
-                            text: "More platforms";
-                            kind: "secondary";
-                            clicked => {
-                                AppState.add-account-protocol = AppState.login-platforms[2];
-                                AppState.show-add-account = true;
-                            }
-                        }
+                        FirstButton { of: 0; }
+                        FirstButton { of: 1; }
+                        if AppState.login-platforms.length > 2: FirstButton { of: 2; }
+                    }
+                    if Theme.phone: VerticalLayout {
+                        spacing: 8px;
+                        padding-top: 4px;
+                        FirstButton { of: 0; }
+                        FirstButton { of: 1; }
+                        if AppState.login-platforms.length > 2: FirstButton { of: 2; }
                     }
                 }
             }

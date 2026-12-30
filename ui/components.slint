@@ -1470,7 +1470,7 @@ export component NumSlider inherits HorizontalLayout {
         root.changed(max(root.hard-min, min(root.hard-max, v)));
     }
     FSlider {
-        width: root.slider-width;
+        width: Theme.phone ? Theme.row-w - root.box-width - 8px : root.slider-width;
         enabled: root.enabled;
         controlled: true;
         overshoot: true;
