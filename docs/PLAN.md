@@ -13,7 +13,7 @@ This document covers:
 7. the protocols (Matrix, Mumble, Discord) and the risk of a Discord ban,
 8. screenshare research and a recommendation,
 9. the plugin system,
-10. the backend architecture (for whoever writes it),
+10. the architecture,
 11. the roadmap.
 
 ---
@@ -178,7 +178,7 @@ font_size = 14
 
 **Fonts:**
 - **System fonts:** the list is made with `fontdb`. This already works in the prototype, where Settings → Appearance lists the fonts installed on the system.
-- **Google Fonts:** search, download and cache in `data/fonts`. In the prototype it is UI only; the backend does the downloading.
+- **Google Fonts:** search and download from Settings; they are kept in `fonts/` in Zeux's folder.
 - **Your own .ttf/.otf:** drag the file into settings.
 
 Themes can be shared as `.toml` and as part of plugins.
@@ -527,44 +527,14 @@ it doesn't look like a browser; notifications always come; Linux too.
 
 ---
 
-## 10. Architecture (for the backend developer)
+## 10. Architecture
 
-**Cargo workspace (proposal):**
-```
-crates/
-  zeux-app        ← this UI (Slint) + glue; does NOT contain protocol logic
-  zeux-core       ← state store, event bus, a single model (Account, Workspace, Server, Channel, Message, VoiceState)
-  zeux-store      ← SQLite cache (rusqlite): the last layout and lists for an instant start
-  zeux-matrix     ← adapter around matrix-rust-sdk
-  zeux-mumble     ← Mumble protocol + voice
-  zeux-discord    ← what Discord's events mean (its connection is a plugin, §9.2)
-  zeux-audio      ← capture/playback, Opus, DSP
-  zeux-media      ← image and animation decoding, texture cache
-  zeux-stream     ← screenshare (capture/encode/transport/decode)
-  zeux-plugins    ← wasmtime host
-server/
-  zeux-home       ← uploads (large files), stream relay, profile/theme sync
-```
+The app is `src/` (Rust) and `ui/` (Slint). What every platform has in common is in `crates/zeux-core`, and each platform has a crate of its own: the folders are listed in [DEVELOPMENT.md](DEVELOPMENT.md).
 
-**Threads:** the Slint event loop on the main thread is only for drawing and input. Networking and processing run on a `tokio` runtime. Adapters send `CoreEvent`s to `zeux-core`, and the core merges the changes and once per frame calls `slint::invoke_from_event_loop` to update the models (a `VecModel` diff, not replacing the whole list).
-
-**The contract between the UI and the backend:** the Slint structs in `ui/state.slint` (`Workspace`, `Server`, `Channel`, `Message`, `Member`, `VoiceUser`, `InboxItem`, `Account`, `Profile`, `Plugin`) are **exactly what the UI expects**. The mock data in `src/mock.rs` shows the shape. The backend should fill the same models and implement the callbacks from `AppWindow` (`select-channel`, `send-message`, `toggle-reaction`, `join-voice`, `start-stream`…).
-
-**A sketch of the protocol interface:**
-```rust
-#[async_trait]
-pub trait ProtocolAdapter: Send + Sync {
-    fn kind(&self) -> Protocol;                       // Matrix | Mumble | Discord
-    async fn connect(&self, account: &AccountId) -> Result<()>;
-    async fn servers(&self) -> Result<Vec<Server>>;  // spaces / guilds / mumble server
-    async fn channels(&self, server: &ServerId) -> Result<Vec<Channel>>;
-    async fn history(&self, ch: &ChannelId, before: Option<MsgId>, limit: u32) -> Result<Vec<Message>>;
-    async fn send(&self, ch: &ChannelId, msg: OutgoingMessage) -> Result<MsgId>;
-    async fn react(&self, msg: &MsgId, emoji: &str, on: bool) -> Result<()>;
-    async fn join_voice(&self, ch: &ChannelId) -> Result<VoiceSession>;
-    fn events(&self) -> BoxStream<'static, CoreEvent>; // real-time updates
-}
-```
+- **Platforms:** each implements `Connector` (`zeux-core`) and runs in a process of its own, the built-in ones too (§9.1). It takes `AccountCommand`s (send, react, join voice…) and tells what happened with `Event`s (rooms, messages, who talks…).
+- **The app's side:** `src/backend.rs` runs the platforms and keeps the models and callbacks of `ui/state.slint` in step with them.
+- **Threads:** the main thread is only for drawing and input. The network and other slow work run off it, and reach the window through Slint's event loop.
+- **Later:** a Zeux home server (large uploads, stream relay, profile and theme sync) and screen sharing of our own (§8).
 
 **Startup: what was measured.** Measured on Windows 11, i9-9900K, RTX 2080 Ti, 2160×1350, from process creation:
 
@@ -956,9 +926,9 @@ Seen on a made-up Discord (the test runs on Linux now, see the last point) and i
 ### Voice and audio
 - **Voice messages** (nn, Dec 13): done for Matrix in code; seen in the demo with a made-up microphone, not yet recorded with a real one nor sent on a real account. The microphone in the message box (empty) records: a timer, the live level, stop, listen and seek, throw away, send (Enter sends, Space stops and plays, Esc stops and then throws away). Opening another chat stops it and it waits in its own. Recording is apart from a call (`crates/zeux-voice/src/clip.rs`, the OGG file in `ogg.rs`), with the noise suppression and gain from the settings, 15 minutes at most. Sent as `m.audio` with `org.matrix.msc3245.voice` and the waveform; received ones show as a waveform card that seeks. Held, the microphone button records until it's let go and sends (dragged up, it keeps the recording to listen to; Dec 22, tried on a made-up homeserver with a made-up microphone). Left: Discord (a voice message flag on an OGG/Opus file; Mumble has none). Quality (nn, Dec 22): Settings → Voice & video, a slider over all that Opus has, 6 to 510 kbit/s, 64 the default (nn, Dec 22: 32 at first, but the files stay small); it snaps to the usual ones (16, 32, 64, 96, 128…), and any other can be typed.
 - **Voice messages at a variable bitrate** (nn, Dec 22: if it's widely supported): they are at a constant one now. Every Opus decoder has to play variable-rate packets (RFC 6716; the 20 ms packets and the OGG file stay as they are), so it should play in any Matrix client, Discord, Telegram and WhatsApp. It gives a smaller file for the same sound, silence above all. One switch in the encoder (`OPUS_SET_VBR`, only for messages: calls on Mumble stay constant). To check first: a message made that way, played in Element, on Discord and on a phone.
-- ~~**Backend: deafen without mute**~~: done (Ctrl+click or right-click on the headphones; a plain deafen afterwards restores the microphone as it was). On Mumble it is local, because the server mutes anyone who is deafened.
+- ~~**Deafen without mute**~~: done (Ctrl+click or right-click on the headphones; a plain deafen afterwards restores the microphone as it was). On Mumble it is local, because the server mutes anyone who is deafened.
 - ~~Per-person voice volume and notes are only in memory~~: done in round 12, in `people.toml` next to the settings (src/people.rs), by name as before, and voice gets the volumes at start; seen in the demo (a volume kept over a restart). Not in `zeux-store` per account: a name on two platforms shares one entry. It was: Per-person voice volume and notes are only in memory; store them in `zeux-store` with the account.
-- **Backend: choosing the audio source for screenshare** as in Equibop: the whole system, one application (per process), or no audio; on Windows through WASAPI process loopback, on Linux through PipeWire nodes. Done for calls in a hidden page (§9.2); not for Zeux's own streams, which don't exist yet.
+- **Choosing the audio source for screenshare** as in Equibop: the whole system, one application (per process), or no audio; on Windows through WASAPI process loopback, on Linux through PipeWire nodes. Done for calls in a hidden page (§9.2); not for Zeux's own streams, which don't exist yet.
 - ~~**Automatic microphone gain**~~: done in code (tests on made-up signals), not yet tried in a call. Settings → Voice → Automatic gain, off by default. `crates/zeux-voice/src/agc.rs`: after noise suppression and before the encoder, it brings speech to about −20 dBFS (24 dB up at most, 18 down), learns only while you speak, so pauses aren't raised, and rounds off peaks. The system microphone volume is never touched.
 - **Noise suppression, research**: a stronger setting is in (Dec 22, Settings → Voice → Stronger, off by default; `crates/zeux-voice/src/denoise.rs`): RNNoise twice, and the sound closes between words, 30 ms later. Measured with a computer's voice and made-up key presses: RNNoise alone takes 4 dB off the keys between words, this 19 dB, and leaves the voice as it was; keys pressed while you speak still come through. Not yet tried with a real keyboard and microphone. Next candidate (Dec 23, read about, not tried): DeepFilterNet3, a small neural network (MIT/Apache) made for sounds like keys while you speak; it runs in Rust (`tract`), about a fifth of one laptop core in its paper, and needs its model (about 8 MB) bundled. RNNoise's newer 0.2 has a reported step back on keyboards, so no gain there. The rest of the request: more options and combinations of them (Mumble had Speex + RNNoise together: no thumps and no noise). Look at newer models (DeepFilterNet, newer RNNoise, NVIDIA/Krisp-like open models), their CPU cost and latency, then offer a choice in Settings → Voice. **Dec 24:** DeepFilterNet3 is in as the third strength (Off / Standard / Stronger / Strongest; the model is in the build, run by `tract`, which must be 0.22 or newer: 0.21.10 ran the network but cleaned next to nothing). Measured on made-up noise only: keys from −45 to about −100 dB, the voice kept, 2–4 % of a core. Not yet judged by ear on a real microphone: Settings → Voice → Hear yourself plays the strengths back to compare.
 - **Voice on Linux**: the PulseAudio "simple" API, loaded at startup (it also works on PipeWire through pipewire-pulse). The device list comes from `pactl`; without it, only the default.

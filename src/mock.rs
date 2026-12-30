@@ -1,5 +1,5 @@
 #![cfg_attr(not(feature = "demo"), allow(dead_code))]
-//! Mock data. Shows the exact shape of the data the UI expects from the backend.
+//! Made-up profiles, chats and people, for builds with `--features demo`, and a few helpers every build uses.
 //! Nothing here talks to the network: everything is generated locally and deterministically.
 
 use crate::*;
