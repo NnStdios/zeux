@@ -4356,6 +4356,62 @@ component AboutPage inherits VerticalLayout {
             }
         }
     }
+    Card {
+        height: ul.preferred-height;
+        ul := VerticalLayout {
+            padding: 16px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            SettingRow {
+                title: "Update";
+                desc: AppState.update-state == "checking" ? "Asking GitHub…"
+                    : AppState.update-state == "newest" ? "This is the newest version."
+                    : AppState.update-state == "found" ? "Zeux " + AppState.update-version + " is out."
+                    : AppState.update-state == "building" || AppState.update-state == "manual" ? "Zeux " + AppState.update-version + " is out. " + AppState.update-note
+                    : AppState.update-state == "getting" ? "Getting Zeux " + AppState.update-version + ": " + round(AppState.update-part * 100) + " % of " + AppState.update-size
+                    : AppState.update-state == "ready" ? "Zeux " + AppState.update-version + " is ready: it's there the next time Zeux starts." + (AppState.in-voice ? " A restart now ends your call." : "")
+                    : AppState.update-state == "failed" ? AppState.update-note
+                    : AppState.update-source ? "This Zeux was built from source, so it only looks when you ask it to."
+                    : "New versions come from Zeux's releases on GitHub.";
+                if (AppState.update-state == "found" || AppState.update-state == "building" || AppState.update-state == "manual" || AppState.update-state == "ready"): Button {
+                    text: AppState.update-state == "manual" ? "Open its page" : "What's new";
+                    kind: "secondary";
+                    clicked => { AppState.open-link(AppState.update-page); }
+                }
+                if AppState.update-state == "ready": Button {
+                    text: "Restart";
+                    clicked => { AppState.update-restart(); }
+                }
+                if AppState.update-state == "found": Button {
+                    text: "Update";
+                    clicked => { AppState.update-get(); }
+                }
+                if AppState.update-state != "ready" && AppState.update-state != "found" && AppState.update-state != "getting": Button {
+                    text: "Check now";
+                    kind: "secondary";
+                    enabled: AppState.update-state != "checking";
+                    clicked => { AppState.update-check(); }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "New versions";
+                desc: AppState.updates == "ask" ? "Zeux looks when it starts and every few hours, and asks you before it updates."
+                    : AppState.updates == "background" ? "Zeux looks when it starts and every few hours, gets a new version by itself, and is that one the next time it starts."
+                    : "Zeux only looks when you click Check now.";
+                off-default: AppState.updates != "ask";
+                reset => { AppState.updates = "ask"; AppState.caret-changed(); }
+                Dropdown {
+                    options: ["ask", "background", "off"];
+                    labels: ["Ask me first", "In the background", "Don't look"];
+                    value: AppState.updates;
+                    text: self.labels[self.index];
+                    index: AppState.updates == "ask" ? 0 : AppState.updates == "background" ? 1 : 2;
+                    picked(v) => { AppState.updates = v; AppState.caret-changed(); }
+                }
+            }
+        }
+    }
     // (one under the other on a phone)
     two := Rectangle {
         property <length> w: Theme.phone ? self.width : (self.width - 14px) / 2;

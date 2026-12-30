@@ -783,6 +783,82 @@ export component PromptDialog inherits Glass {
     }
 }
 
+// A newer Zeux is out (src/update.rs): one click gets it and opens it.
+export component UpdateDialog inherits Glass {
+    property <bool> busy: AppState.update-state == "getting" || AppState.update-state == "ready";
+    property <bool> failed: AppState.update-state == "failed";
+    transform-scale: root.pop;
+    popup: true;
+    hole-key: "update";
+    covers-app: true;
+    width: min(420px, Theme.win-w - 16px);
+    height: ul.preferred-height;
+    ul := VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                Image {
+                    source: Icons.logo;
+                    width: 44px;
+                    height: 44px;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.busy ? "Updating to Zeux " + AppState.update-version : root.failed ? "The update didn't work" : "Zeux " + AppState.update-version + " is out";
+                    color: Theme.text;
+                    font-size: Theme.fs-lg;
+                    font-weight: 750;
+                    overflow: elide;
+                }
+                Text {
+                    text: AppState.update-state == "ready" ? "Opening it…"
+                        : root.busy && AppState.update-part >= 1 ? "Unpacking…"
+                        : root.busy ? round(AppState.update-part * 100) + " % of " + AppState.update-size
+                        : root.failed ? AppState.update-note
+                        : "You have " + AppState.version + "." + (AppState.in-voice ? " Zeux opens again by itself, but your call ends." : " Zeux opens again by itself.");
+                    color: Theme.text-muted;
+                    font-size: Theme.fs-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        if root.busy: Rectangle {
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.hover-strong;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(AppState.update-part, 0, 1);
+                border-radius: 3px;
+                background: Theme.accent;
+                animate width { duration: Theme.anim; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "What's new"; kind: "ghost"; clicked => { AppState.open-link(AppState.update-page); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button {
+                text: root.busy ? "In the background" : "Later";
+                kind: "secondary";
+                clicked => { AppState.show-update = false; }
+            }
+            if !root.busy: Button {
+                text: root.failed ? "Try again" : "Update";
+                clicked => { AppState.update-get(); }
+            }
+        }
+    }
+}
+
 // A small text file to edit (Zeux's mpv.conf). Esc or a click beside it closes it only when
 // nothing would be lost; else it says so by its buttons.
 export component TextEditDialog inherits Glass {

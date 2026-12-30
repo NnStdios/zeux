@@ -45,7 +45,10 @@ Publishing a release on GitHub builds its tag for Linux and Windows and puts the
 | File | What it is |
 |---|---|
 | `zeux-linux-x86_64.tar.gz`, `zeux-windows-x86_64.zip` | Zeux, with the font and the plugins that come with it |
+| `zeux-windows-setup.exe` | The installer (`scripts/zeux.iss`, with Inno Setup), with what's in the Windows .zip |
 | `zeux-web-linux-x86_64.tar.gz`, `zeux-web-windows-x86_64.zip` | The hidden browser, and Discord |
+
+The version is the release's tag (`ZEUX_RELEASE`, read by `build.rs`), and Zeux updates itself from here (`src/update.rs`): it takes the newest release whose files are there, by these names, and checks them against GitHub's SHA-256. So a new version is a new tag; don't rename the files. `ZEUX_UPDATE_API` points it at another server's list, to try an update out.
 
 To build again for a release that's already out: Actions → release → Run workflow, with the release's tag. That builds the branch as it is now, and replaces files of the same name.
 

@@ -15,6 +15,7 @@
 //! - Seafile (`/f/<token>`, `/d/<token>`): the file's own headers, and its list of a folder.
 
 pub mod fonts;
+pub mod release;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

@@ -11,4 +11,6 @@ zeux-core = { path = "../zeux-core" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 roxmltree = "0.21"
 serde_json = "1"
+# (a release's files are checked: src/release.rs)
+sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }

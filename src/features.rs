@@ -2271,6 +2271,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.status_msg = status.message;
     p.private_receipts = s.get_private_receipts();
     p.auto_away = s.get_auto_away();
+    p.updates = s.get_updates().into();
     p.send_typing = s.get_send_typing();
     p.search_index = s.get_search_index();
     p.discord_writing = s.get_discord_writing();
@@ -2513,6 +2514,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_tell_order(p.tell_order);
         s.set_private_receipts(p.private_receipts);
         s.set_auto_away(p.auto_away);
+        s.set_updates(p.updates.as_str().into());
         s.set_send_typing(p.send_typing);
         crate::status::set_shared(status_of(p));
         crate::status::show(ui);

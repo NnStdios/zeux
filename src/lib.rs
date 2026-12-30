@@ -73,6 +73,7 @@ mod theme;
 mod threads;
 mod zoom;
 mod typefx;
+mod update;
 mod vim;
 mod vimre;
 mod voicemsg;
@@ -1597,6 +1598,10 @@ pub fn run(launch: Launch) {
     // ZEUX_OPAQUE: opaque.
     let blur = material::blur_supported();
     profiles::first_is_main();
+    // (a new version that was fetched is put in place, and opens instead of this one)
+    if update::at_start() {
+        return closing();
+    }
     let prefs = prefs::load();
     let system_titlebar = prefs.system_titlebar;
     // window.txt (what the loading screen showed) only when the settings have none
@@ -1688,7 +1693,7 @@ pub fn run(launch: Launch) {
         s.set_me_initials("?".into());
     }
     s.set_themes_dir(theme::user_dir().map(|p| p.display().to_string()).unwrap_or_default().into());
-    s.set_version(env!("CARGO_PKG_VERSION").into());
+    s.set_version(env!("ZEUX_VERSION").into());
     s.set_built(built().unwrap_or_default().into());
     s.set_system_blur_supported(blur);
     s.set_system_titlebar(system_titlebar);
@@ -2118,6 +2123,7 @@ pub fn run(launch: Launch) {
     if let Ok(view) = std::env::var("ZEUX_VIEW") {
         apply_start_view(&view);
     }
+    update::start(&ui);
     if let Ok(file) = std::env::var("ZEUX_MEMTEST") {
         memtest(file, crashed.times > 0);
     }
@@ -2128,6 +2134,8 @@ pub fn run(launch: Launch) {
     mictest::quit();
     // the network thread ends before the process does
     backend::shutdown();
+    // (a new version that waits: its files, once nothing of this one works any longer)
+    update::finish();
 }
 
 /// Zeux is closed on purpose: it's not opened again, and opens at its start the next time.
@@ -3544,6 +3552,9 @@ fn wire_callbacks(win: &AppWindow) {
             backend::server_link(app, ui, ws, sv, &what);
         })
     });
+    s.on_update_check(update::check);
+    s.on_update_get(update::get);
+    s.on_update_restart(|| update::restart(&ui()));
     s.on_sign_in_again(|id| with_app(|app, ui| backend::sign_in_again(app, ui, &id)));
     s.on_account_open(|i| with_app(|app, ui| backend::account_open(app, ui, &backend::account_at(app, i).unwrap_or_default())));
     s.on_account_power(|i, on| with_app(|app, ui| backend::account_power(app, ui, &backend::account_at(app, i).unwrap_or_default(), on)));

@@ -46,9 +46,13 @@ It runs on Wayland and X11, on Ubuntu 20.04, Debian 11, Fedora 32 or anything ne
 
 ### Windows
 
-Download `zeux-windows-x86_64.zip` from [Releases](https://github.com/NnStdios/zeux/releases), extract it and run `zeux.exe`. Keep the files in that folder together.
+Download `zeux-windows-setup.exe` from [Releases](https://github.com/NnStdios/zeux/releases) and run it: it installs Zeux for you alone, without an administrator, and opens it. (Without installing: extract `zeux-windows-x86_64.zip` and run `zeux.exe`. Keep the files in that folder together.)
 
 The program isn't signed, so Windows may warn you the first time: choose **More info → Run anyway**. The translucent window needs Windows 11 22H2 or newer.
+
+### Updates
+
+When Zeux starts it looks whether there's a newer release, and offers it. **Update** does the rest: Zeux gets it, puts it in place and opens again. **Settings → About** can also have it done in the background, without asking, or turn it off. This is there from 0.0.3 on; an older one has to be replaced by hand once.
 
 ### Discord
 
