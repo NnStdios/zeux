@@ -411,6 +411,10 @@ fn message_items(app: &App, ui: &AppWindow, mi: usize) -> Vec<MenuItem> {
     }
     if !m.pending {
         if caps.reactions {
+            // (a finger has no toolbar to pass on its way to the menu)
+            if st(ui).get_touch() {
+                v.push(MenuItem { hint: "msg:react-with:".into(), ..item("quick-react", "-") });
+            }
             v.push(icon(item("msg:react", "Add reaction…"), "smile"));
         }
         if caps.edits && crate::editable(&m) && backend::real_chat(app) {
@@ -1162,6 +1166,7 @@ fn message_pick(app: &mut App, ui: &AppWindow, what: &str) {
     let mi = OPEN_MSG.with(|o| o.get());
     let Some(m) = app.messages.row_data(mi) else { return };
     match what {
+        _ if what.starts_with("react-with:") => s.invoke_quick_react(mi as i32, what[11..].into()),
         "reply" => crate::reply_to(app, ui, mi),
         "quote" => {
             let (text, caret) = quoted(&m.text, &s.get_draft());

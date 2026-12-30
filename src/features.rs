@@ -692,6 +692,7 @@ fn chat_search_step(app: &mut App, ui: &AppWindow, d: i32) {
 pub fn messages_changed(app: &mut App, ui: &AppWindow) {
     let s = st(ui);
     s.set_cursor_msg(-1);
+    s.set_bar_msg(-1);
     let q = s.get_chat_search().to_string();
     if q.is_empty() {
         app.x.hits.clear();

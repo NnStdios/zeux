@@ -1288,7 +1288,8 @@ impl FlickableData {
             }
             MouseEvent::Moved { position, .. } => {
                 let do_intercept = inner.capture_events.is_some()
-                    || inner.pressed_mouse_state.is_some_and(
+                    || !crate::window::finger_grabbed()
+                        && inner.pressed_mouse_state.is_some_and(
                         |(pressed_time, pressed_mouse_position)| {
                             let mouse_delta = *position - pressed_mouse_position;
 

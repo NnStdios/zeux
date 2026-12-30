@@ -264,7 +264,7 @@ component ChannelRow inherits VerticalLayout {
                 }
             }
             moved => {
-                if (self.pressed && !AppState.touch && AppState.rooms-move && (parent.dragged || abs(self.mouse-y - parent.press-y) > 8px)) {
+                if (self.pressed && AppState.drags && AppState.rooms-move && (parent.dragged || abs(self.mouse-y - parent.press-y) > 8px)) {
                     if (!parent.dragged) {
                         parent.dragged = true;
                         AppState.room-to = -1;

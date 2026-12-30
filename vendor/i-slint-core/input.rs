@@ -1501,7 +1501,7 @@ pub struct MouseInputState {
 
 impl MouseInputState {
     /// Return the item in the top of the stack
-    fn top_item(&self) -> Option<ItemRc> {
+    pub(crate) fn top_item(&self) -> Option<ItemRc> {
         self.item_stack.last().and_then(|x| x.0.upgrade())
     }
 
@@ -2343,6 +2343,15 @@ impl TouchEventBuffer {
         }
     }
 
+    /// Zeux: a press that ends here ends without a click.
+    pub(crate) fn no_clicks(&mut self) {
+        for e in self.events.iter_mut().flatten() {
+            if matches!(e, MouseEvent::Released { .. }) {
+                *e = MouseEvent::Exit;
+            }
+        }
+    }
+
     /// Returns an iterator over the buffered events.
     pub(crate) fn into_iter(self) -> impl Iterator<Item = MouseEvent> {
         let len = self.len;
@@ -2391,6 +2400,11 @@ impl Default for TouchState {
 }
 
 impl TouchState {
+    /// Zeux: no finger is on the window.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.active_touches.len() == 0
+    }
+
     /// Minimum movement (in logical pixels) before two fingers are recognized as a pinch.
     const PINCH_THRESHOLD: f32 = 8.0;
 

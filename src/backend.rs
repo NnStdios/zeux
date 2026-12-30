@@ -6420,6 +6420,9 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
             if s.get_cursor_msg() >= 0 {
                 s.set_cursor_msg(s.get_cursor_msg() + k as i32);
             }
+            if s.get_bar_msg() >= 0 {
+                s.set_bar_msg(s.get_bar_msg() + k as i32);
+            }
             if s.get_player_message() >= 0 {
                 s.set_player_message(s.get_player_message() + k as i32);
             }
@@ -6468,6 +6471,9 @@ fn show_messages(app: &mut App, ui: &AppWindow, msgs: Vec<Message>) {
             let c = s.get_cursor_msg();
             if c > i || (c == i && c >= msgs.len() as i32) {
                 s.set_cursor_msg(c - 1);
+            }
+            if s.get_bar_msg() >= i {
+                s.set_bar_msg(-1);
             }
             let p = s.get_player_message();
             if p > i {

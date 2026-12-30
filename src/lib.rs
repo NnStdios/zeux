@@ -1138,6 +1138,7 @@ fn switch_draft(app: &mut App, ui: &AppWindow, key: String) {
     let next = PICKED.with(|p| p.borrow().get(&key).map(|x| x.0.clone())).unwrap_or_default();
     PICK_NEXT.with(|p| *p.borrow_mut() = next);
     s.set_cursor_msg(-1);
+    s.set_bar_msg(-1);
     if let Some(old) = app.chat_key.take() {
         let d = current_draft(app, ui);
         // a `:` line being typed ends with the chat (as if Esc)
@@ -2283,7 +2284,7 @@ fn memtest(file: String, again: bool) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "rclick" | "tap" | "hold" | "lift" | "swipe" | "ctrl" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
+                "click" | "rclick" | "tap" | "hold" | "drag" | "lift" | "swipe" | "pinch" | "ctrl" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -2516,25 +2517,78 @@ pub(crate) fn copy_messages(app: &App, ui: &AppWindow) -> bool {
 }
 
 /// A finger on the screen, a computer's or a phone's (the vendored Slint core tells): counted
-/// as the mouse's buttons are, one held down as the right one. Whether a held one is.
+/// as the mouse's buttons are. Held down in one place and lifted there it is the right one, held
+/// and moved the left one that drags. Whether it is a hold.
 fn touched(ui: &AppWindow, t: i_slint_core::window::Touched, x: f32, y: f32) -> bool {
     use i_slint_core::window::Touched;
     away::seen();
-    if !st(ui).get_touch() {
-        st(ui).set_touch(true);
+    let s = st(ui);
+    if !s.get_touch() {
+        s.set_touch(true);
     }
     match t {
         Touched::Down => {
+            s.set_held_drag(false);
             note_press(ui, x, y);
-            drag_pressed(ui);
             left_press_after(ui.as_weak());
+            count_after(ui.as_weak(), |s| s.set_copy_bar(s.get_text_kept() || s.get_cross_sel()));
         }
         // (the microphone held down records until it's let go)
-        Touched::Held if st(ui).get_rec_hold() => return false,
-        Touched::Held => right_press_after(ui.as_weak()),
-        Touched::Up => left_release_after(ui.as_weak(), y * ui.window().scale_factor()),
+        Touched::Held if s.get_rec_hold() => return false,
+        Touched::Held => {
+            #[cfg(target_os = "android")]
+            android::buzz();
+            s.set_bar_msg(-1);
+            count_after(ui.as_weak(), |s| s.set_holds(s.get_holds().wrapping_add(1)));
+        }
+        Touched::Drag => {
+            s.set_held_drag(true);
+            drag_pressed(ui);
+        }
+        Touched::Menu => right_press_after(ui.as_weak()),
+        Touched::Tap { text } => {
+            drag_pressed(ui);
+            count_after(ui.as_weak(), move |s| {
+                s.set_tap_text(text);
+                s.set_taps(s.get_taps().wrapping_add(1));
+            });
+        }
+        Touched::Up => {
+            left_release_after(ui.as_weak(), y * ui.window().scale_factor());
+            count_after(ui.as_weak(), |s| {
+                s.set_held_drag(false);
+                // what a finger selected is copied with a button, there's no Ctrl+C
+                s.set_copy_bar(s.get_text_kept() || s.get_cross_sel());
+            });
+        }
     }
     true
+}
+
+/// Does `f` once Slint has handled what is going on.
+fn count_after(weak: slint::Weak<AppWindow>, f: impl FnOnce(AppState) + 'static) {
+    Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            f(st(&ui));
+        }
+    });
+}
+
+/// Copies the text selected in the chat, of one message or across several; then it is let go of.
+fn copy_selected(app: &App, ui: &AppWindow) {
+    if !copy_messages(app, ui) {
+        let window = i_slint_core::window::WindowInner::from_pub(ui.window());
+        let focus = window.focus_item.borrow().upgrade();
+        if let Some(i) = focus
+            && let Some(t) = i.downcast::<i_slint_core::items::StyledTextItem>()
+        {
+            t.as_pin_ref().copy(&window.window_adapter(), &i);
+            t.as_pin_ref().clear_selection();
+            features::toast(ui, "Copied");
+        }
+    }
+    let_go_messages(ui);
+    st(ui).set_copy_bar(false);
 }
 
 fn note_press(ui: &AppWindow, x: f32, y: f32) {
@@ -2655,19 +2709,45 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
         }
         // a finger: `tap:x,y`, `hold:x,y` (down, for a long press; `lift:x,y` ends it), and
         // `swipe:x,y,dx,dy` over a tenth of a second
-        "tap" | "hold" | "lift" | "swipe" => {
+        "tap" | "hold" | "drag" | "lift" | "swipe" | "pinch" => {
             use i_slint_core::{input::TouchPhase, platform::InternalEvent};
-            let touch = |phase, x: f32, y: f32| {
+            let finger = |id, phase, x: f32, y: f32| {
                 let position = i_slint_core::lengths::LogicalPoint::new(x, y);
-                w.dispatch_event(WindowEvent::internal(InternalEvent::Touch { id: 0, position, phase, event_time: None, history: Default::default() }));
+                w.dispatch_event(WindowEvent::internal(InternalEvent::Touch { id, position, phase, event_time: None, history: Default::default() }));
             };
+            let touch = |phase, x, y| finger(0, phase, x, y);
             let n: Vec<f32> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
             let &[x, y, ref by @ ..] = &n[..] else { return };
             match (k, by) {
                 ("lift", _) => touch(TouchPhase::Ended, x, y),
+                // (with a number: so many, one right after another)
                 ("tap", _) => {
-                    touch(TouchPhase::Started, x, y);
-                    touch(TouchPhase::Ended, x, y);
+                    for _ in 0..by.first().map_or(1, |n| *n as usize) {
+                        touch(TouchPhase::Started, x, y);
+                        touch(TouchPhase::Ended, x, y);
+                    }
+                }
+                // two fingers side by side round (x, y), from so far apart to so far, the place
+                // between them going by (dx, dy)
+                ("pinch", [from, to, dx, dy]) => {
+                    let both = |phase, at: f32| {
+                        let (x, y, half) = (x + dx * at, y + dy * at, (from + (to - from) * at) / 2.0);
+                        finger(0, phase, x - half, y);
+                        finger(1, phase, x + half, y);
+                    };
+                    both(TouchPhase::Started, 0.0);
+                    for i in 1..=20 {
+                        std::thread::sleep(Duration::from_millis(5));
+                        both(TouchPhase::Moved, i as f32 / 20.0);
+                    }
+                    both(TouchPhase::Ended, 1.0);
+                }
+                // (of a finger that is down already)
+                ("drag", [dx, dy]) => {
+                    for i in 1..=10 {
+                        std::thread::sleep(Duration::from_millis(10));
+                        touch(TouchPhase::Moved, x + dx * i as f32 / 10.0, y + dy * i as f32 / 10.0);
+                    }
                 }
                 ("swipe", [dx, dy]) => {
                     touch(TouchPhase::Started, x, y);
@@ -3664,6 +3744,8 @@ fn wire_callbacks(win: &AppWindow) {
             backend::play_media(app, ui, i.max(0) as usize);
         })
     });
+    s.on_finger_grabs(i_slint_core::window::finger_grabs);
+    s.on_copy_selected(|| with_app(|app, ui| copy_selected(app, ui)));
     s.on_copy_messages(|| with_app(|app, ui| copy_messages(app, ui)));
     s.on_let_go_messages(|| with_app(|_, ui| let_go_messages(ui)));
     s.on_copy_media(|i| {

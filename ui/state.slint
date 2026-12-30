@@ -1588,6 +1588,22 @@ export global AppState {
     in-out property <int> head-cursor: 4;
     // a finger was on the window (src/lib.rs, touched), and it is Android's
     in-out property <bool> touch;
+    // a finger held down is moved now: it drags as the mouse does (`drags`: what can be dragged
+    // follows the pointer; a finger that wasn't held scrolls)
+    in-out property <bool> held-drag;
+    out property <bool> drags: !self.touch || self.held-drag;
+    // a finger was held down, it tapped (on a message's text, which takes the press): counted
+    // once Slint is done with it, where it was is press-x / press-y
+    in-out property <int> holds;
+    in-out property <int> taps;
+    in-out property <bool> tap-text;
+    // the message whose quick buttons a tap brought up (-1: none)
+    in-out property <int> bar-msg: -1;
+    // text a finger selected: a button to copy it
+    in-out property <bool> copy-bar;
+    // what the finger pressed keeps it until it's lifted: nothing scrolls, no menu comes
+    callback finger-grabs();
+    callback copy-selected();
     in-out property <bool> android;
     // the window has no smallest size (a phone's, or a test's)
     in-out property <bool> any-size;

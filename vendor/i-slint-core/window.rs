@@ -685,20 +685,50 @@ impl ImageOverlay {
 pub enum Touched {
     /// It is on the window.
     Down,
-    /// It rested in one place. The function says whether that is a right click there.
+    /// It rested in one place. The function says whether that is a hold (see `touch_seen`).
     Held,
+    /// Held, it moved: from here on it is the mouse with its left button down.
+    Drag,
+    /// Held, it was lifted where it was: a right click comes.
+    Menu,
+    /// It is lifted after a tap (`text`: on a text that can be selected, which takes the press).
+    Tap {
+        /// it was on one
+        text: bool,
+    },
     /// It was lifted.
     Up,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    /// not (yet) held down
+    No,
+    /// held where it was put down
+    Rests,
+    /// held, and moved since
+    Drags,
 }
 
 #[derive(Clone, Copy)]
 struct Finger {
     id: i32,
     from: LogicalPoint,
-    /// It was held down: what else it does is nothing.
-    held: bool,
+    hold: Hold,
+    /// It left the place it was put down at, before it was held.
+    moved: bool,
     /// There was no second one.
     alone: bool,
+}
+
+/// Zeux: where and when a finger was put down last, on what, and how many taps came there before.
+/// (`ClickState` starts over whenever the pointer leaves, and a finger does when it's lifted: a
+/// double tap was never a double click.)
+struct LastTap {
+    at: crate::animations::Instant,
+    from: LogicalPoint,
+    item: Option<crate::item_tree::ItemWeak>,
+    count: u8,
 }
 
 type OnTouch = Rc<dyn Fn(Touched, LogicalPoint) -> bool>;
@@ -707,6 +737,41 @@ crate::thread_local! {
     static ON_TOUCH: RefCell<Option<OnTouch>> = const { RefCell::new(None) };
     static FINGER: Cell<Option<Finger>> = const { Cell::new(None) };
     static HOLD: crate::timers::Timer = crate::timers::Timer::default();
+    /// Two fingers are, or were just, on the window: none of them clicks when it's lifted.
+    static SEVERAL: Cell<bool> = const { Cell::new(false) };
+    /// A finger is being lifted after a tap, and whether a text took it.
+    static TAPPED: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The last tap, to count those that come one after another.
+    static LAST_TAP: RefCell<Option<LastTap>> = const { RefCell::new(None) };
+    /// What the finger pressed keeps it until it is lifted.
+    static GRABBED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Zeux: called by what a finger pressed: it keeps the finger until it's lifted, nothing round
+/// it scrolls and it isn't held down for a menu.
+pub fn finger_grabs() {
+    GRABBED.set(FINGER.get().is_some());
+}
+
+pub(crate) fn finger_grabbed() -> bool {
+    GRABBED.get()
+}
+
+/// Zeux: a click on a text that can be selected, not on a link in it.
+pub(crate) fn text_clicked() {
+    if TAPPED.get().is_some() {
+        TAPPED.set(Some(true));
+    }
+}
+
+/// Zeux: whether the finger being lifted tapped: it was the only one and stayed where it was.
+pub(crate) fn finger_taps() -> bool {
+    TAPPED.get().is_some()
+}
+
+/// Zeux: whether the button that is down is a finger held down and moved.
+pub fn finger_drags() -> bool {
+    FINGER.get().is_some_and(|f| f.hold == Hold::Drags)
 }
 
 /// Zeux: `f` is told of the first finger on the window, before what is under it is.
@@ -999,6 +1064,11 @@ impl WindowInner {
 
         // handle multiple press release
         event = self.click_state.check_repeat(event, self.context());
+        if let MouseEvent::Released { click_count, .. } = &mut event
+            && finger_taps()
+        {
+            *click_count = LAST_TAP.with_borrow(|t| t.as_ref().map_or(0, |t| t.count));
+        }
 
         let window_adapter = self.window_adapter();
         let mut mouse_input_state = self.mouse_input_state.take();
@@ -1397,15 +1467,20 @@ impl WindowInner {
         history: TouchHistory,
     ) -> Option<MouseDispatchResult> {
         if self.touch_seen(id, position, phase) {
-            // The rest of a finger that was held down: the item under it already had its click.
+            // The rest of a finger that was held down.
             self.touch_state.borrow_mut().process(id, position, phase, event_time, history);
-            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                return self.process_mouse_input(MouseEvent::Exit);
-            }
             return None;
         }
-        let events =
+        let mut events =
             self.touch_state.borrow_mut().process(id, position, phase, event_time, history);
+        // Zeux: of several fingers none clicks (the first one's press is over once a second
+        // comes, and the last one lifted has only pinched)
+        if SEVERAL.get() || phase == TouchPhase::Cancelled {
+            events.no_clicks();
+            if self.touch_state.borrow().is_empty() {
+                SEVERAL.set(false);
+            }
+        }
         let mut aggregate: Option<MouseDispatchResult> = None;
         for event in events.into_iter() {
             if let Some(r) = self.process_mouse_input(event) {
@@ -1415,19 +1490,28 @@ impl WindowInner {
                 agg.drag_action = r.drag_action;
             }
         }
+        if phase == TouchPhase::Started && FINGER.get().is_some_and(|f| f.alone) {
+            self.count_tap(position);
+        }
+        if let Some(text) = TAPPED.take() {
+            tell_touch(Touched::Tap { text }, position);
+        }
         aggregate
     }
 
-    /// Zeux: a finger that rests in one place is the right mouse button, wherever it is but in
-    /// a text field that is written in (there the backend selects a word). True for what
-    /// comes of that finger afterwards. Tells `on_touch`'s function on the way.
+    /// Zeux: a finger that rests in one place is held, wherever it is but in a text field that
+    /// is written in (there the backend selects a word). Lifted there, it is a right click. Moved
+    /// from there, it is the mouse with its left button down: it selects text, or takes along
+    /// what can be moved, and scrolls nothing. True for what comes of a held finger. Tells
+    /// `on_touch`'s function on the way.
     fn touch_seen(&self, id: i32, position: LogicalPoint, phase: TouchPhase) -> bool {
         /// How far a finger may move and still rest.
         const REST: f32 = 10.0;
         let now = FINGER.get();
         match phase {
-            TouchPhase::Started if now.is_none() => {
-                FINGER.set(Some(Finger { id, from: position, held: false, alone: true }));
+            TouchPhase::Started if now.is_none() && !SEVERAL.get() => {
+                GRABBED.set(false);
+                FINGER.set(Some(Finger { id, from: position, hold: Hold::No, moved: false, alone: true }));
                 // The word the phone's keyboard is composing isn't the text's yet: a button that
                 // takes the text (Send) has to have it.
                 #[cfg(target_os = "android")]
@@ -1457,49 +1541,164 @@ impl WindowInner {
                 });
                 false
             }
-            // two fingers: a pinch
+            // two fingers: a pinch (not while the first one drags something)
             TouchPhase::Started => {
                 HOLD.with(|t| t.stop());
-                FINGER.set(now.map(|f| Finger { alone: false, ..f }));
+                match now {
+                    Some(f) if f.hold == Hold::Drags => return true,
+                    // (held, it isn't pressed any more: the pinch begins without it)
+                    Some(f) => FINGER.set(Some(Finger { alone: false, hold: Hold::No, ..f })),
+                    None => {}
+                }
+                SEVERAL.set(true);
                 false
             }
             TouchPhase::Moved => {
-                let Some(f) = now.filter(|f| f.id == id) else { return false };
-                if !f.held && (position - f.from).cast::<f32>().length() > REST {
-                    HOLD.with(|t| t.stop());
+                let Some(f) = now else { return false };
+                if f.id != id {
+                    return f.hold == Hold::Drags;
                 }
-                f.held
+                let far = (position - f.from).cast::<f32>().length() > REST;
+                match f.hold {
+                    Hold::No => {
+                        if far && !f.moved {
+                            HOLD.with(|t| t.stop());
+                            FINGER.set(Some(Finger { moved: true, ..f }));
+                        }
+                        false
+                    }
+                    Hold::Rests if !far => true,
+                    Hold::Rests => {
+                        FINGER.set(Some(Finger { hold: Hold::Drags, ..f }));
+                        tell_touch(Touched::Drag, f.from);
+                        self.finger_as_mouse(PointerEventButton::Left, true, f.from);
+                        self.finger_moves(position);
+                        true
+                    }
+                    Hold::Drags => {
+                        self.finger_moves(position);
+                        true
+                    }
+                }
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
-                let Some(f) = now.filter(|f| f.id == id) else { return false };
-                HOLD.with(|t| t.stop());
-                FINGER.set(None);
-                if f.alone {
-                    tell_touch(Touched::Up, position);
+                let Some(f) = now else { return false };
+                if f.id != id {
+                    return f.hold == Hold::Drags;
                 }
-                f.held
+                HOLD.with(|t| t.stop());
+                let lifted = phase == TouchPhase::Ended;
+                match f.hold {
+                    Hold::No => {
+                        FINGER.set(None);
+                        TAPPED.set((f.alone && lifted && !f.moved).then_some(false));
+                        if !finger_taps() {
+                            LAST_TAP.set(None);
+                        }
+                        if f.alone {
+                            tell_touch(Touched::Up, position);
+                        }
+                        false
+                    }
+                    Hold::Rests => {
+                        FINGER.set(None);
+                        if lifted {
+                            tell_touch(Touched::Menu, f.from);
+                            self.finger_as_mouse(PointerEventButton::Right, true, f.from);
+                            self.finger_as_mouse(PointerEventButton::Right, false, f.from);
+                        }
+                        tell_touch(Touched::Up, position);
+                        self.finger_gone();
+                        true
+                    }
+                    Hold::Drags => {
+                        // (`finger_drags` for the release too)
+                        if lifted {
+                            self.finger_as_mouse(PointerEventButton::Left, false, position);
+                        }
+                        FINGER.set(None);
+                        tell_touch(Touched::Up, position);
+                        self.finger_gone();
+                        true
+                    }
+                }
             }
         }
     }
 
+    /// A finger was put down: it may be the second tap in one place, on the same item.
+    fn count_tap(&self, from: LogicalPoint) {
+        /// A finger doesn't come back to quite the same place.
+        const NEAR: f32 = 30.0;
+        let at = crate::animations::Instant::now(self.context());
+        let state = self.mouse_input_state.take();
+        let item = state.top_item().map(|i| i.downgrade());
+        self.mouse_input_state.set(state);
+        let interval = self.context().platform().click_interval();
+        LAST_TAP.with_borrow_mut(|last| {
+            let again = last.as_ref().filter(|t| {
+                at - t.at < interval
+                    && (from - t.from).cast::<f32>().length() < NEAR
+                    && t.item == item
+            });
+            let count = again.map_or(0, |t| t.count.wrapping_add(1));
+            *last = Some(LastTap { at, from, item, count });
+        });
+    }
+
+    fn finger_as_mouse(&self, button: PointerEventButton, down: bool, position: LogicalPoint) {
+        let (click_count, touch_finger_id, event_time) = (0, 0, None);
+        self.process_mouse_input(if down {
+            MouseEvent::Pressed { position, button, click_count, touch_finger_id, event_time }
+        } else {
+            MouseEvent::Released { position, button, click_count, touch_finger_id, event_time }
+        });
+    }
+
+    fn finger_moves(&self, position: LogicalPoint) {
+        self.process_mouse_input(MouseEvent::Moved {
+            position,
+            touch_finger_id: 0,
+            event_time: None,
+            history: Default::default(),
+        });
+    }
+
+    /// The finger that was the mouse isn't there any more, once the app has seen where it was
+    /// (what is under a right click is found by its hover).
+    fn finger_gone(&self) {
+        let window = self.window_adapter_weak.clone();
+        hold_in(core::time::Duration::from_millis(30), move || {
+            if let Some(w) = window.upgrade()
+                && FINGER.get().is_none()
+            {
+                WindowInner::from_pub(w.window()).process_mouse_input(MouseEvent::Exit);
+            }
+        });
+    }
+
     /// The finger rested where it is for long enough.
     fn touch_held(&self) {
-        let Some(f) = FINGER.get().filter(|f| f.alone && !f.held) else { return };
+        let Some(f) = FINGER.get().filter(|f| f.alone && f.hold == Hold::No && !f.moved) else { return };
+        if finger_grabbed() {
+            return;
+        }
         let writing = self.focus_item.borrow().upgrade().is_some_and(|i| {
             i.downcast::<crate::items::TextInput>().is_some()
                 && LogicalRect::new(i.map_to_window(Default::default()), i.geometry().size).contains(f.from)
         });
-        if writing || !tell_touch(Touched::Held, f.from) {
+        if writing {
             return;
         }
-        FINGER.set(Some(Finger { held: true, ..f }));
-        // what the finger pressed is let go of without a click
+        // what the finger pressed is let go of without a click, and it hovers instead
+        let was = Finger { hold: Hold::Rests, ..f };
+        FINGER.set(Some(was));
+        if !tell_touch(Touched::Held, f.from) {
+            FINGER.set(Some(f));
+            return;
+        }
         self.process_mouse_input(MouseEvent::Exit);
-        let button = PointerEventButton::Right;
-        let (position, touch_finger_id) = (f.from, f.id + 1);
-        self.process_mouse_input(MouseEvent::Moved { position, touch_finger_id, event_time: None, history: Default::default() });
-        self.process_mouse_input(MouseEvent::Pressed { position, button, click_count: 0, touch_finger_id, event_time: None });
-        self.process_mouse_input(MouseEvent::Released { position, button, click_count: 0, touch_finger_id, event_time: None });
+        self.finger_moves(f.from);
     }
 
     /// Called by the input code's internal timer to send an event that was delayed

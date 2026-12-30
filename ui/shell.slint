@@ -863,7 +863,7 @@ component ServerButton inherits Rectangle {
         }
         // rows are 46px apart from the next by 10px: which row the pointer is over, and where
         moved => {
-            if (self.pressed && !AppState.touch && root.index >= 0 && (root.dragged || abs(self.mouse-y - root.press-y) > 8px)) {
+            if (self.pressed && AppState.drags && root.index >= 0 && (root.dragged || abs(self.mouse-y - root.press-y) > 8px)) {
                 root.dragged = true;
                 AppState.rail-tip = "";
                 AppState.rail-drag = root.index;

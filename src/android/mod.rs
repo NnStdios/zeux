@@ -211,6 +211,11 @@ pub fn home() {
     tell(jni_str!("home"), jni_sig!(() -> void), &[]);
 }
 
+/// The short shake that says a finger is held down.
+pub fn buzz() {
+    tell(jni_str!("buzz"), jni_sig!(() -> void), &[]);
+}
+
 /// Connected while it isn't on screen (`AppState.stay-connected`).
 pub fn stay(on: bool) {
     let Some(activity) = ACTIVITY.get() else { return };

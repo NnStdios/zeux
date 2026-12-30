@@ -22,6 +22,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.view.HapticFeedbackConstants;
 import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 
@@ -260,6 +261,10 @@ public class ZeuxActivity extends NativeActivity {
     @Override
     public void onBackPressed() {
         back();
+    }
+
+    public void buzz() {
+        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS));
     }
 
     public void home() {

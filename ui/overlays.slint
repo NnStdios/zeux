@@ -1150,14 +1150,14 @@ export component ContextMenu inherits Glass {
                 alignment: start;
                 for e[qi] in AppState.recent-reactions: Rectangle {
                     visible: qi < min(6, AppState.quick-reactions);
-                    width: self.visible ? 32px : 0px;
-                    height: 32px;
+                    width: self.visible ? (AppState.touch ? 42px : 32px) : 0px;
+                    height: AppState.touch ? 42px : 32px;
                     border-radius: Theme.r-sm;
                     background: qta.has-hover ? Theme.hover-strong : transparent;
                     Text {
                         text: e;
                         font-family: Theme.emoji-family;
-                        font-size: 18px;
+                        font-size: AppState.touch ? 22px : 18px;
                     }
                     qta := TouchArea {
                         mouse-cursor: pointer;
@@ -1169,7 +1169,7 @@ export component ContextMenu inherits Glass {
                 }
             }
             if item.label != "" && item.id != "person-volume" && item.id != "quick-react": Rectangle {
-                height: 30px;
+                height: AppState.touch ? 40px : 30px;
                 border-radius: Theme.r-sm;
                 background: cta.has-hover ? (item.danger ? Theme.danger.with-alpha(0.16) : Theme.hover-strong) : transparent;
                 HorizontalLayout {
@@ -1192,7 +1192,7 @@ export component ContextMenu inherits Glass {
                         overflow: elide;
                     }
                     // (a key: not on a phone)
-                    if item.hint != "" && !AppState.android: Text {
+                    if item.hint != "" && !AppState.touch: Text {
                         text: item.hint;
                         color: Theme.text-faint;
                         font-size: Theme.fs-xs;

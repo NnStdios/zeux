@@ -407,6 +407,8 @@ impl Item for StyledTextItem {
                 if let Some(link) = find_link(position) {
                     *cursor = super::MouseCursorInner::BuiltIn(super::BuiltInMouseCursor::Pointer);
                     Self::FIELD_OFFSETS.link_clicked().apply_pin(self).call(&(link.into(),));
+                } else {
+                    crate::window::text_clicked();
                 }
                 InputEventResult::EventAccepted
             }
@@ -675,7 +677,12 @@ impl StyledTextItem {
                 let offset = offset_at(position)?;
                 let styled = self.text();
                 let offset = crate::styled_text::clamp_byte_offset(&styled, offset as i32);
-                let unit = SelectionUnit::for_click_count(*click_count);
+                // Zeux: a finger held down and moved selects by the word (it covers the letters)
+                let unit = if crate::window::finger_drags() {
+                    SelectionUnit::Word
+                } else {
+                    SelectionUnit::for_click_count(*click_count)
+                };
                 // Zeux: a press lets go of a selection that ran across texts
                 cross_selection::clear();
                 self.mouse_selection.set(Some(unit).into());
@@ -708,6 +715,10 @@ impl StyledTextItem {
                     *cursor = selectable_text_cursor(find_link(position).is_some());
                     return Some(InputEventResult::EventAccepted);
                 };
+                // Zeux: a finger that wasn't held down scrolls, or would where there's more
+                if event.is_from_touch() {
+                    return Some(InputEventResult::GrabMouse);
+                }
                 *cursor = selectable_text_cursor(false);
                 if let Some(offset) = offset_at(position) {
                     let styled = self.text();
@@ -725,6 +736,11 @@ impl StyledTextItem {
             }
             MouseEvent::Released { position, button: PointerEventButton::Left, .. } => {
                 *cursor = selectable_text_cursor(find_link(position).is_some());
+                // Zeux: a finger that moved doesn't click where it's lifted
+                if event.is_from_touch() && !crate::window::finger_taps() {
+                    self.mouse_selection.take();
+                    return Some(InputEventResult::EventAccepted);
+                }
                 // A press released with nothing selected is a click, left to the link handling
                 // in `input_event`. (A Shift-click extends the selection without moving.)
                 let clicked = self.mouse_selection.take().get() == Some(SelectionUnit::Character)

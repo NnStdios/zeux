@@ -566,6 +566,12 @@ component MessageRow inherits Rectangle {
     }
     // the pointer is on the hover toolbar
     property <bool> bar-hover;
+    // where a finger's toolbar is in the window
+    property <length> bar-top: -100px;
+    // a tap on the message (a phone has no pointer to be on it): its toolbar, or away with it
+    function tapped() {
+        AppState.bar-msg = AppState.bar-msg == root.index || m.system ? -1 : root.index;
+    }
     // the names of who has read it are shown, in the toolbar's place
     property <bool> names-shown;
     // reactions and replies (Mumble has neither)
@@ -701,12 +707,38 @@ component MessageRow inherits Rectangle {
         y: root.top + (1 - root.here) * (1 - root.here) * 8px;
         height: root.height - root.top;
         opacity: 0.1 + 0.9 * root.here;
-        clicked => { root.picked(); }
+        clicked => {
+            root.picked();
+            // (not one that was held down and dragged)
+            if (AppState.touch && !AppState.held-drag) {
+                root.tapped();
+            }
+        }
+        // a finger: a tap on its text is one on the message, one beside it takes the toolbar away
+        property <int> taps: AppState.taps;
+        changed taps => {
+            let in = AppState.press-y >= self.absolute-position.y && AppState.press-y < self.absolute-position.y + self.height
+                && AppState.press-x >= self.absolute-position.x && AppState.press-x < self.absolute-position.x + self.width;
+            if (in && AppState.tap-text) {
+                root.text-pressed();
+                root.tapped();
+            } else if (!in && AppState.bar-msg == root.index && !(AppState.press-y >= root.bar-top && AppState.press-y < root.bar-top + 48px)) {
+                AppState.bar-msg = -1;
+            }
+        }
+        // held down on it: it's the timeline's, before its menu comes
+        property <int> holds: AppState.holds;
+        changed holds => {
+            if (self.has-hover && !m.system && !AppState.overlay) {
+                root.text-pressed();
+            }
+        }
         // a left press anywhere on the message, its text too (which takes the press itself, to
         // select): the message becomes the timeline's
         property <int> left-press: AppState.left-press;
         changed left-press => {
-            if (self.has-hover && !m.system && !AppState.overlay) {
+            // (a finger may be there to scroll: `taps` and `holds`)
+            if (self.has-hover && !m.system && !AppState.overlay && !AppState.touch) {
                 root.text-pressed();
             }
         }
@@ -1678,13 +1710,22 @@ component MessageRow inherits Rectangle {
         }
         // hover toolbar: at the message's top, inside it when it is tall enough, else it
         // stands up over the one before (so the last message's, by the message box, isn't cut)
-        if (ta.has-hover || root.bar-hover) && !AppState.touch && !m.system && !m.failed && !m.waiting && !root.volume-up && !(root.names-shown && m.seen != ""): Rectangle {
+        // (a finger: a tap brings it up, its buttons as big as a finger)
+        if (AppState.touch ? AppState.bar-msg == root.index : ta.has-hover || root.bar-hover) && !m.system && !m.failed && !m.waiting && !root.volume-up && !(root.names-shown && m.seen != ""): tb := Rectangle {
             // (it can stand outside the message: while the pointer is on it, it stays)
             init => { root.bar-hover = false; }
-            x: parent.width - self.width - 20px - root.marks;
-            y: min(2px, ta.height - self.height - 2px);
+            x: parent.width - self.width - (AppState.touch ? 8px : 20px + root.marks);
+            // (a finger's: over the message before, its own text stays in sight, but at the
+            // chat's top)
+            y: !AppState.touch ? min(2px, ta.height - self.height - 2px)
+                : ta.absolute-position.y > Theme.safe-top + 110px ? -self.height + 4px : 2px;
+            property <length> size: AppState.touch ? 40px : 30px;
+            property <length> at: self.absolute-position.y;
+            changed at => { root.bar-top = self.at; }
+            // how many emoji there is room for beside the other buttons (four at most, and more)
+            property <int> room: AppState.touch ? floor((ta.width - 16px - 6 * self.size) / self.size) : 100;
             width: tl.preferred-width;
-            height: 34px;
+            height: self.size + 4px;
             border-radius: Theme.r-sm + 2px;
             background: Theme.popup.with-alpha(0.96);
             border-width: 1px;
@@ -1699,27 +1740,31 @@ component MessageRow inherits Rectangle {
                     if root.caps.reactions: HorizontalLayout {
                         // the first few recent ones (Settings → Quick reactions); the rest take no room
                         for e[qi] in AppState.recent-reactions: Rectangle {
-                            visible: qi < AppState.quick-reactions;
-                            width: self.visible ? 30px : 0px;
+                            visible: qi < min(AppState.quick-reactions, tb.room);
+                            width: self.visible ? tb.size : 0px;
                             border-radius: Theme.r-sm;
                             background: qta.has-hover ? Theme.hover-strong : transparent;
                             Text {
                                 text: e;
                                 font-family: Theme.emoji-family;
-                                font-size: 17px;
+                                font-size: AppState.touch ? 21px : 17px;
                             }
                             qta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { AppState.quick-react(root.index, e); }
+                                clicked => {
+                                    AppState.bar-msg = -1;
+                                    AppState.quick-react(root.index, e);
+                                }
                             }
                         }
                     }
                     if root.caps.reactions: IconButton {
                         icon: Icons.smile;
-                        size: 30px;
-                        icon-size: 16px;
+                        size: tb.size;
+                        icon-size: AppState.touch ? 19px : 16px;
                         active: AppState.react-for == root.index;
                         clicked => {
+                            AppState.bar-msg = -1;
                             AppState.react-x = self.absolute-position.x + self.width;
                             AppState.react-y = self.absolute-position.y + self.height + 6px;
                             AppState.react-for = root.index;
@@ -1731,28 +1776,38 @@ component MessageRow inherits Rectangle {
                     }
                     if root.caps.replies: IconButton {
                         icon: Icons.reply;
-                        size: 30px;
-                        icon-size: 16px;
-                        clicked => { AppState.reply(root.index); }
+                        size: tb.size;
+                        icon-size: AppState.touch ? 19px : 16px;
+                        clicked => {
+                            AppState.bar-msg = -1;
+                            AppState.reply(root.index);
+                        }
                     }
                     // its thread (threads don't nest: none inside one)
                     if root.caps.threads && (root.caps.new-threads || m.thread-count > 0 || m.thread-time != "") && AppState.thread-root == "" && !m.pending: IconButton {
                         icon: Icons.thread;
-                        size: 30px;
-                        icon-size: 16px;
-                        clicked => { AppState.open-thread(root.index); }
+                        size: tb.size;
+                        icon-size: AppState.touch ? 19px : 16px;
+                        clicked => {
+                            AppState.bar-msg = -1;
+                            AppState.open-thread(root.index);
+                        }
                     }
                     if root.caps.edits && m.own && !m.pending && m.media-kind == "" && m.poll-state == "": IconButton {
                         icon: Icons.edit;
-                        size: 30px;
-                        icon-size: 15px;
-                        clicked => { AppState.edit-message(root.index); }
+                        size: tb.size;
+                        icon-size: AppState.touch ? 18px : 15px;
+                        clicked => {
+                            AppState.bar-msg = -1;
+                            AppState.edit-message(root.index);
+                        }
                     }
                     IconButton {
                         icon: Icons.more;
-                        size: 30px;
-                        icon-size: 16px;
+                        size: tb.size;
+                        icon-size: AppState.touch ? 19px : 16px;
                         clicked => {
+                            AppState.bar-msg = -1;
                             AppState.open-ctx-menu("message", root.index, self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                         }
                     }
@@ -3722,6 +3777,45 @@ export component ChatPanel inherits Rectangle {
                 SkeletonRow { w1: 90px; w2: 300px; image: true; room: root.width - 120px; }
                 SkeletonRow { w1: 140px; w2: 520px; room: root.width - 120px; }
                 SkeletonRow { w1: 80px; w2: 260px; room: root.width - 120px; }
+            }
+            // text selected with a finger: copied from here
+            if AppState.copy-bar: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - 12px;
+                width: cbl.preferred-width;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.55);
+                drop-shadow-blur: 12px;
+                drop-shadow-color: #00000055;
+                Rectangle {
+                    border-radius: parent.border-radius;
+                    background: cba.has-hover ? Theme.hover-strong : transparent;
+                }
+                cbl := HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 18px;
+                    spacing: 8px;
+                    Image {
+                        source: Icons.copy;
+                        width: 15px;
+                        height: 15px;
+                        y: (parent.height - self.height) / 2;
+                        colorize: Theme.accent;
+                    }
+                    Text {
+                        text: "Copy";
+                        color: Theme.text;
+                        font-size: Theme.fs-md;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                cba := TouchArea {
+                    clicked => { AppState.copy-selected(); }
+                }
             }
             // scrolled up: the way back to the newest message, and how many came in since
             Rectangle {
