@@ -133,6 +133,10 @@ demo = []
 # one to a .slint file shows as soon as it's saved. Slower to start and to draw, and the program
 # needs this folder: never for a release. `cargo live` (.cargo/config.toml).
 live = ["slint/live-preview"]
+# An empty Zeux, for the scripts in scripts/: `cargo build --lib --features libraries` builds what
+# the app needs, exactly as it needs it, on every core. The app itself comes after that, alone: it
+# is the one that takes the memory.
+libraries = []
 
 # Parley (Slint's text layout) with one line changed, in vendor/parley/src/shape/mod.rs: a
 # cluster that asks for emoji (☠️, ❤️, 😀) tries the emoji font before the text fonts, so it is in

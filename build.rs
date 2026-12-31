@@ -1,4 +1,7 @@
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_LIBRARIES").is_some() {
+        return;
+    }
     if std::env::var_os("CARGO_FEATURE_LIVE").is_some() {
         // SAFETY: nothing else runs in this program yet
         unsafe { std::env::set_var("SLINT_LIVE_PREVIEW", "1") };

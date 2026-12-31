@@ -12,12 +12,7 @@ if (Test-Path dist) { Remove-Item dist -Recurse -Force }
 & "$PSScriptRoot\build-font.ps1"
 if (-not (Test-Path fonts\bundled\family.txt)) { throw "the font wasn't built" }
 
-# The plugins first and the app alone after them, as it takes the most memory
-cargo build --profile fastrel --locked -p zeux-irc -p zeux-stoat -p zeux-fluxer
-if ($LASTEXITCODE) { throw "building the plugins failed" }
-$env:CARGO_BUILD_JOBS = "1"
 & "$PSScriptRoot\build-windows.ps1" -Fast
-Remove-Item Env:CARGO_BUILD_JOBS
 
 & "$PSScriptRoot\build-web.ps1"
 if (-not (Test-Path target\web\dist\web\browser\zeux-browser.exe)) { throw "the browser plugins weren't built" }

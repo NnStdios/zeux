@@ -63,7 +63,9 @@ t="${target//-/_}"
 export ANDROID_HOME="$sdk" ANDROID_NDK_HOME="$ndk" ANDROID_NDK_ROOT="$ndk"
 export "CC_$t=$bin/$target$min-clang" "CXX_$t=$bin/$target$min-clang++" "AR_$t=$bin/llvm-ar"
 export "CARGO_TARGET_${t^^}_LINKER=$bin/$target$min-clang"
-cargo build --lib --locked --profile "$profile" --target "$target"
+# (what the app needs first, on every core, then the app alone: it takes all the memory)
+cargo build --lib --locked --profile "$profile" --target "$target" --features libraries
+cargo build --lib --locked --profile "$profile" --target "$target" -j 1
 
 out="${CARGO_TARGET_DIR:-target}/android-$abi"
 rm -rf "$out"

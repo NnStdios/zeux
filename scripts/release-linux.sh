@@ -22,9 +22,12 @@ fi
 export CARGO_INCREMENTAL=0
 built=target/fastrel
 # The app last and alone: it's the one that needs the memory, and beside the plugins it needs more.
-cargo build --profile fastrel --locked -p zeux-irc -p zeux-stoat -p zeux-fluxer -p zeux-discord-web
+# Everything else first, on every core (Cargo.toml, `libraries`). The same packages are named both
+# times: what's named decides how the libraries are built, and they'd be built again.
+build="cargo build --profile fastrel --locked -p zeux -p zeux-irc -p zeux-stoat -p zeux-fluxer -p zeux-discord-web"
+$build --features libraries --lib --bin zeux-irc --bin zeux-stoat --bin zeux-fluxer --bin zeux-discord-web
 CARGO_TARGET_DIR="$PWD/target/web" cargo build --release --locked --manifest-path crates/zeux-web/Cargo.toml --bin zeux-web
-cargo build --profile fastrel --locked -p zeux --bin zeux -j 1
+$build --bin zeux -j 1
 
 rm -rf dist && mkdir -p dist
 python3 -I scripts/package-linux.py "$built/zeux" themes dist/zeux-linux-x86_64.tar.gz fonts/bundled

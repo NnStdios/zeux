@@ -5,6 +5,8 @@
 // (a phone has no window to drag, no second one and no files dropped on it: what does those is
 // left out of the wiring there, not out of every file)
 #![cfg_attr(target_os = "android", allow(dead_code))]
+// (only what it needs is built, not Zeux: Cargo.toml, `libraries`)
+#![cfg(not(feature = "libraries"))]
 
 #[cfg(target_os = "android")]
 mod android;
