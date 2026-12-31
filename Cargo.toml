@@ -147,7 +147,10 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # on ranges of it (`from_plain_text_colored`, a code block's highlighting). And in
 # textlayout/sharedparley/pictures.rs, a picture in place of a character (the `@` of somebody a
 # text names, src/pfp.rs). And in window.rs, a finger held down is a right click (`on_touch`,
-# `touch_held`). Same version as slint: raise both together.
+# `touch_held`), one that moves sideways goes to Zeux (`Touched::Slide`), lists give at their
+# ends under one (`finger_bounces`), and Zeux can ask which list the pointer is over
+# (`list_under_pointer`). And in items/text.rs, the ends of a selection can be asked for and
+# moved (`cross_selection::ends`, `drag`). Same version as slint: raise both together.
 i-slint-core = { path = "vendor/i-slint-core" }
 
 [build-dependencies]

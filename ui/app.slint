@@ -1126,6 +1126,35 @@ export component AppWindow inherits Window {
             y: parent.height - self.height - (AppState.show-image ? 86px : 28px);
         }
 
+        // a scroll with the middle button: where it began, and nothing under it is hovered
+        if AppState.auto-scroll: TouchArea {
+            mouse-cursor: ns-resize;
+            Rectangle {
+                x: AppState.auto-x - self.width / 2;
+                y: AppState.auto-y - self.height / 2;
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                for up in [true, false]: Path {
+                    width: 8px;
+                    height: 4px;
+                    y: up ? 5px : parent.height - self.height - 5px;
+                    commands: up ? "M 0 4 L 4 0 L 8 4" : "M 0 0 L 4 4 L 8 0";
+                    stroke: Theme.text-muted;
+                    stroke-width: 1.5px;
+                }
+                Rectangle {
+                    width: 4px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.text-muted;
+                }
+            }
+        }
+
         // ---- resize edges for the frameless window ----
         if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: 0; y: 6px; width: 5px; height: parent.height - 12px; dir: "w"; mouse-cursor: ew-resize; }
         if !AppState.maximized && !AppState.system-titlebar: ResizeEdge { x: parent.width - 5px; y: 6px; width: 5px; height: parent.height - 12px; dir: "e"; mouse-cursor: ew-resize; }

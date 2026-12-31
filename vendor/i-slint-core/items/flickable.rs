@@ -1522,6 +1522,41 @@ impl FlickableData {
     }
 }
 
+/// Zeux: whether `item` is a list with more in it than it shows.
+pub(crate) fn scrolls(item: &ItemRc) -> bool {
+    item.downcast::<Flickable>().is_some_and(|f| {
+        let (f, size) = (f.as_pin_ref(), item.geometry().size);
+        f.content_height().get() > size.height + 1 as Coord
+            || f.content_width().get() > size.width + 1 as Coord
+    })
+}
+
+/// Zeux: moves the content of the `Flickable` `item` by so much, as far as it goes, and says so
+/// as a scroll by hand does (`flicked`). Whether there is still such an item.
+pub fn scroll_by(item: &ItemWeak, by: LogicalVector) -> bool {
+    let Some(rc) = item.upgrade() else { return false };
+    let Some(flick) = rc.downcast::<Flickable>() else { return false };
+    let flick = flick.as_pin_ref();
+    let geo = Flickable::geometry_without_virtual_keyboard(&rc);
+    let was = LogicalPoint::from_lengths(flick.content_x(), flick.content_y());
+    let to = ensure_in_bound(flick, was + by, &geo, false, false);
+    if to != was {
+        flick.data.inner.borrow_mut().running_animation = None;
+        for (dimension, from, to) in [
+            (Dimension::X, was.x_length(), to.x_length()),
+            (Dimension::Y, was.y_length(), to.y_length()),
+        ] {
+            if from != to {
+                let content = flick.content(dimension);
+                content.remove_binding();
+                content.set(to);
+            }
+        }
+        (Flickable::FIELD_OFFSETS.flicked()).apply_pin(flick).call(&());
+    }
+    true
+}
+
 fn abs(l: LogicalLength) -> LogicalLength {
     LogicalLength::new(l.get().abs())
 }

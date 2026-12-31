@@ -1505,6 +1505,11 @@ impl MouseInputState {
         self.item_stack.last().and_then(|x| x.0.upgrade())
     }
 
+    /// Zeux: what the pointer is over, from the window down to the top item.
+    pub(crate) fn items(&self) -> Vec<ItemRc> {
+        self.item_stack.iter().filter_map(|x| x.0.upgrade()).collect()
+    }
+
     /// Arm the in-window drag: seed `drag_data`/`drag_source` from `drag_area` at `seed_position`
     /// and mark it dragging.
     pub(crate) fn arm_in_window_drag(

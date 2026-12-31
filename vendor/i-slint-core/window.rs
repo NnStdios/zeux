@@ -1671,6 +1671,19 @@ impl WindowInner {
         }
     }
 
+    /// Zeux: the list under the pointer (the innermost that has more than it shows), for a scroll
+    /// with the middle button. None over a text field, which pastes with that button.
+    pub fn list_under_pointer(&self) -> Option<ItemWeak> {
+        let state = self.mouse_input_state.take();
+        let (over, top) = (state.items(), state.top_item());
+        self.mouse_input_state.set(state);
+        let writes = top.and_then(|i| i.downcast::<crate::items::TextInput>());
+        if writes.is_some_and(|t| !t.as_pin_ref().read_only()) {
+            return None;
+        }
+        over.iter().rev().find(|i| crate::items::scrolls(i)).map(|i| i.downgrade())
+    }
+
     /// Whether what is at `at` takes a finger that goes sideways: a slider, a text field that is
     /// being written in, something that scrolls that way. A popup does too.
     fn goes_sideways(&self, at: LogicalPoint) -> bool {

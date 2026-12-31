@@ -8,6 +8,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod autoscroll;
 mod away;
 mod backdrop;
 mod backend;
@@ -1983,6 +1984,40 @@ pub fn run(launch: Launch) {
             if let WindowEvent::CursorMoved { position, .. } = ev {
                 pointer.set((position.x as f32, position.y as f32));
                 away::seen();
+                if autoscroll::active()
+                    && let Some(ui) = weak.upgrade()
+                {
+                    let k = ui.window().scale_factor().max(0.1);
+                    autoscroll::moved(position.x as f32 / k, position.y as f32 / k);
+                }
+            }
+            // the middle button scrolls the list under the pointer; whatever else is pressed
+            // while it does ends that, and does nothing else
+            if let Some(ui) = weak.upgrade() {
+                use crate::winit_030::winit::event::{ElementState, MouseButton};
+                let taken = match ev {
+                    WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } => {
+                        let ((x, y), k) = (pointer.get(), ui.window().scale_factor().max(0.1));
+                        autoscroll::pressed(&ui, x / k, y / k)
+                    }
+                    WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Middle, .. } => autoscroll::released(&ui),
+                    WindowEvent::MouseInput { state: ElementState::Pressed, .. } | WindowEvent::MouseWheel { .. } if autoscroll::active() => {
+                        autoscroll::stop(&ui);
+                        true
+                    }
+                    WindowEvent::KeyboardInput { event, .. } if autoscroll::active() && event.state.is_pressed() => {
+                        autoscroll::stop(&ui);
+                        event.logical_key == crate::winit_030::winit::keyboard::Key::Named(crate::winit_030::winit::keyboard::NamedKey::Escape)
+                    }
+                    WindowEvent::Focused(false) => {
+                        autoscroll::stop(&ui);
+                        false
+                    }
+                    _ => false,
+                };
+                if taken {
+                    return EventResult::PreventDefault;
+                }
             }
             if let WindowEvent::MouseInput {
                 state: crate::winit_030::winit::event::ElementState::Pressed,
@@ -2286,7 +2321,7 @@ fn memtest(file: String, again: bool) {
                 }
                 // input from inside (Slint's own events: no OS focus, nothing else on screen
                 // gets it) and pictures of the window
-                "click" | "rclick" | "tap" | "hold" | "drag" | "lift" | "swipe" | "pinch" | "ctrl" | "down" | "up" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
+                "click" | "rclick" | "tap" | "hold" | "drag" | "lift" | "swipe" | "pinch" | "ctrl" | "down" | "up" | "middle" | "middleup" | "move" | "wheel" | "attach" | "type" | "key" | "snap" | "active" | "blur" => {
                     let (k, v) = (k.clone(), v.clone());
                     let weak = ui.as_weak();
                     slint::Timer::single_shot(Duration::ZERO, move || {
@@ -2740,7 +2775,14 @@ fn test_input(ui: &AppWindow, k: &str, v: &str) {
         }
         "move" => {
             w.dispatch_event(WindowEvent::PointerMoved { position: at() });
+            autoscroll::moved(at().x, at().y);
         }
+        // the middle button: pressed, and let go of
+        "middle" => {
+            w.dispatch_event(WindowEvent::PointerMoved { position: at() });
+            eprintln!("middle taken: {}", autoscroll::pressed(ui, at().x, at().y));
+        }
+        "middleup" => _ = autoscroll::released(ui),
         // a press and a release on their own (a drag: down, moves, up)
         "down" => {
             let position = at();
