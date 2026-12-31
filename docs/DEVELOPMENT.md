@@ -4,6 +4,7 @@ The rules for changes are in [AGENTS.md](../AGENTS.md), and the plan and the lis
 
 ## Building and testing
 
+- `cargo live` is for working on Zeux: it builds in seconds with 1-2 GB of memory and runs it. The program reads `ui/*.slint` as it runs, so a change to one shows when it's saved, with no build. It starts and draws slower than the real one and needs this folder. `cargo live --features demo` has the made-up chats too.
 - `cargo build --profile fastrel` is the everyday build: no LTO, and a change to a small crate takes seconds.
 - `cargo test --profile fastrel --workspace` runs the tests.
 - `cargo run --profile fastrel --features demo` adds made-up profiles, chats and people (`src/mock.rs`), to work on the interface without an account.

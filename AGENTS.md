@@ -14,6 +14,9 @@ Notes for anyone (people and coding agents) changing this repository.
 
 ## Building and testing
 
+- While working on it: `cargo live`. It builds in seconds with 1-2 GB of memory, and reads
+  `ui/*.slint` as it runs, so a change there shows when it's saved. `cargo live --features demo` for
+  made-up chats. Check what you finish with the build below too: it's the one people get.
 - Day-to-day build: `cargo build --profile fastrel` (our protocol crates build at a lower
   optimisation level there, so a change to `zeux-core` rebuilds in seconds, not minutes).
 - Tests: `cargo test --profile fastrel --workspace`.

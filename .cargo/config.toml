@@ -1,0 +1,3 @@
+[alias]
+# Zeux for working on it: builds in seconds, reads ui/*.slint as it runs (Cargo.toml, `live`)
+live = "run --profile fastrel --features live --bin zeux"
