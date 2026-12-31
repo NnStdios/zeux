@@ -262,6 +262,10 @@ pub struct Prefs {
     /// New messages in it too.
     pub overlay_notes: bool,
     pub voice_input: String,
+    /// How good a shared screen's picture is, as far as the call allows it: its height, and how many
+    /// there are a second.
+    pub share_height: u32,
+    pub share_fps: u32,
     pub voice_output: String,
     /// The account the last chat or room was started from.
     pub chat_account: String,
@@ -399,6 +403,8 @@ impl Default for Prefs {
             overlay_talking: false,
             overlay_notes: false,
             voice_input: String::new(),
+            share_height: 720,
+            share_fps: 30,
             voice_output: String::new(),
             chat_account: String::new(),
             upload_mp4: false,
@@ -587,6 +593,8 @@ impl Prefs {
                 put("overlay_talking", self.overlay_talking.to_string());
                 put("overlay_notes", self.overlay_notes.to_string());
                 put("voice_input", self.voice_input.clone());
+                put("share_height", self.share_height.to_string());
+                put("share_fps", self.share_fps.to_string());
                 put("voice_output", self.voice_output.clone());
                 put("chat_account", self.chat_account.clone());
             }
@@ -914,6 +922,8 @@ impl Prefs {
                 "overlay_talking" => self.overlay_talking = b,
                 "overlay_notes" => self.overlay_notes = b,
                 "voice_input" => self.voice_input = v.clone(),
+                "share_height" => self.share_height = v.parse().unwrap_or(self.share_height),
+                "share_fps" => self.share_fps = v.parse().unwrap_or(self.share_fps),
                 "voice_output" => self.voice_output = v.clone(),
                 "chat_account" => self.chat_account = v.clone(),
                 "upload_mp4" => self.upload_mp4 = b,

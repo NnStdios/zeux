@@ -5,8 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, Timer, TimerMode};
-use zeux_core::AccountCommand;
 use zeux_core::web::Sound;
+use zeux_core::{AccountCommand, Capabilities, ShareQuality};
 
 use crate::mock::model;
 use crate::compose::{self, Composed, Which};
@@ -18,7 +18,13 @@ const ANEW: Duration = Duration::from_secs(1);
 /// How long a picture put together here waits for the call to take it.
 const TAKES: Duration = Duration::from_secs(40);
 
+/// What the picture can be: how high, and how often it comes. (The last is as large as it is.)
+const HEIGHTS: [(u32, &str); 5] = [(480, "480p"), (720, "720p"), (1080, "1080p"), (1440, "1440p"), (2160, "Source")];
+const RATES: [(u32, &str); 3] = [(15, "15 fps"), (30, "30 fps"), (60, "60 fps")];
+
 thread_local! {
+    /// The most this call takes, and why not more.
+    static MOST: RefCell<(ShareQuality, String)> = RefCell::default();
     static PICKER: RefCell<Picker> = RefCell::default();
     /// What was picked last, as `AccountCommand::Share` has it.
     static SHARED: RefCell<String> = RefCell::default();
@@ -190,14 +196,64 @@ fn names(all: &[Program], v: &[usize]) -> String {
     }
 }
 
-/// Zeux's own picker, with what's there to share as soon as it's looked at. `picks`: the platform can
-/// share one screen or window; `sound`: what the computer plays, too.
-pub fn pick(ui: &AppWindow, picks: bool, sound: bool) {
+/// The most a shared picture may be in the user's call, and why not more.
+pub fn allows(most: ShareQuality, why: String) {
+    MOST.replace((most, why));
+}
+
+/// Those of them that aren't more than `most` (0: all), and the place of the best that isn't more than
+/// `want`.
+fn offered(all: &[(u32, &str)], most: u32, want: u32) -> (Vec<slint::SharedString>, i32) {
+    let there: Vec<_> = all.iter().filter(|(n, _)| most == 0 || *n <= most).collect();
+    let at = there.iter().rposition(|(n, _)| *n <= want).unwrap_or(0);
+    (there.iter().map(|(_, name)| (*name).into()).collect(), at as i32)
+}
+
+/// What the picker offers of it.
+pub fn qualities(ui: &AppWindow, there: bool) {
+    let s = st(ui);
+    let (most, why) = MOST.with_borrow(Clone::clone);
+    let (heights, height) = offered(&HEIGHTS, most.height, s.get_share_height().max(0) as u32);
+    let (rates, rate) = offered(&RATES, most.fps, s.get_share_fps().max(0) as u32);
+    s.set_share_heights(model(if there { heights } else { vec![] }));
+    s.set_share_rates(model(if there { rates } else { vec![] }));
+    s.set_share_height_at(height);
+    s.set_share_rate_at(rate);
+    s.set_share_note(why.into());
+}
+
+/// Another one was picked, by its place (-1: as it was). It stays so for the next time.
+pub fn quality_picked(ui: &AppWindow, height: i32, rate: i32) {
+    let s = st(ui);
+    if let Some((n, _)) = HEIGHTS.get(height as usize) {
+        s.set_share_height(*n as i32);
+    }
+    if let Some((n, _)) = RATES.get(rate as usize) {
+        s.set_share_fps(*n as i32);
+    }
+    qualities(ui, true);
+    s.invoke_caret_changed();
+}
+
+/// As it was picked, for a call that lets it be.
+fn quality(ui: &AppWindow) -> ShareQuality {
+    let s = st(ui);
+    if s.get_share_heights().row_count() == 0 {
+        return ShareQuality::default();
+    }
+    ShareQuality { height: s.get_share_height().max(0) as u32, fps: s.get_share_fps().max(0) as u32 }.within(MOST.with_borrow(|m| m.0))
+}
+
+/// Zeux's own picker, with what's there to share as soon as it's looked at. The platform can share one
+/// screen or window (`picks_screen`), and what the computer plays, too (`shares_sound`).
+pub fn pick(ui: &AppWindow, can: &Capabilities) {
+    let (picks, sound) = (can.picks_screen, can.shares_sound);
     if cfg!(not(windows)) && !sound {
         // the system asks for it itself
-        return begin(String::new(), Sound::None);
+        return begin(String::new(), Sound::None, ShareQuality::default());
     }
     to_pick(ui, vec![], None, vec![]);
+    qualities(ui, can.share_quality);
     let s = st(ui);
     s.set_stream_looking(true);
     s.set_show_stream_picker(true);
@@ -306,10 +362,10 @@ pub fn this(ui: &AppWindow, i: usize) {
     if let Some(x) = st(ui).get_stream_sources().row_data(i) {
         let (which, sound) = PICKER.with_borrow(|p| (p.which(i), p.sound(i)));
         match which.map(|w| compose::of(&x.id, w)) {
-            None => begin(x.id.into(), sound),
+            None => begin(x.id.into(), sound, quality(ui)),
             Some(Some(c)) => {
                 let id = c.id.clone();
-                begin(id.clone(), sound);
+                begin(id.clone(), sound, quality(ui));
                 COMPOSED.set(Some(c));
                 // (one the call doesn't take isn't kept)
                 let weak = ui.as_weak();
@@ -327,18 +383,18 @@ pub fn this(ui: &AppWindow, i: usize) {
     to_pick(ui, vec![], None, vec![]);
 }
 
-fn begin(what: String, sound: Sound) {
+fn begin(what: String, sound: Sound, quality: ShareQuality) {
     if let Some(account) = backend::call_account() {
         SHARED.replace(what.clone());
         COMPOSED.set(None);
-        backend::account_cmd(&account, AccountCommand::Share { what: Some(what), sound });
+        backend::account_cmd(&account, AccountCommand::Share { what: Some(what), sound, quality });
     }
 }
 
 /// Nothing is shared any longer. (That it isn't, the platform says: `VoiceStatus::sharing`.)
 pub fn end() {
     if let Some(account) = backend::call_account() {
-        backend::account_cmd(&account, AccountCommand::Share { what: None, sound: Sound::None });
+        backend::account_cmd(&account, AccountCommand::Share { what: None, sound: Sound::None, quality: ShareQuality::default() });
     }
 }
 
@@ -398,6 +454,20 @@ mod tests {
         // (Zeux can be seen, but isn't heard)
         let views = [("Firefox", 11), ("Notes", 20), ("Zeux", 21), ("Game", 13)].map(|(n, id)| Program { id, name: n.into() });
         Picker::new(&[source(false, 0), source(true, 11), source(true, 99)], Some(programs), views.into())
+    }
+
+    #[test]
+    fn only_what_the_call_takes_is_offered() {
+        let names = |v: (Vec<slint::SharedString>, i32)| (v.0.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" "), v.1);
+        assert_eq!(names(offered(&HEIGHTS, 720, 1080)), ("480p 720p".into(), 1));
+        assert_eq!(names(offered(&HEIGHTS, 1080, 480)), ("480p 720p 1080p".into(), 0));
+        assert_eq!(names(offered(&HEIGHTS, 0, 2160)), ("480p 720p 1080p 1440p Source".into(), 4));
+        assert_eq!(names(offered(&RATES, 30, 60)), ("15 fps 30 fps".into(), 1));
+        assert_eq!(names(offered(&RATES, 60, 0)), ("15 fps 30 fps 60 fps".into(), 0));
+        let most = ShareQuality { height: 720, fps: 30 };
+        assert_eq!(ShareQuality { height: 2160, fps: 15 }.within(most), ShareQuality { height: 720, fps: 15 });
+        assert_eq!(ShareQuality::default().within(most), ShareQuality::default());
+        assert_eq!(most.within(ShareQuality::default()), most);
     }
 
     #[test]

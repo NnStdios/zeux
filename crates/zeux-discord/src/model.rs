@@ -114,6 +114,9 @@ pub struct User {
     pub global_name: Option<String>,
     pub avatar: Option<String>,
     pub discriminator: Option<String>,
+    /// Which Nitro they have, as far as Discord says it (it does of ourselves): 1 Classic, 2 Nitro,
+    /// 3 Basic.
+    pub nitro: Option<u64>,
 }
 
 impl User {
@@ -122,7 +125,7 @@ impl User {
         if id.is_empty() {
             return None;
         }
-        Some(User { id, username: s(v, "username").unwrap_or_default(), global_name: s(v, "global_name"), avatar: s(v, "avatar"), discriminator: s(v, "discriminator").filter(|d| d != "0") })
+        Some(User { id, username: s(v, "username").unwrap_or_default(), global_name: s(v, "global_name"), avatar: s(v, "avatar"), discriminator: s(v, "discriminator").filter(|d| d != "0"), nitro: v.get("premium_type").and_then(Value::as_u64) })
     }
 
     pub fn name(&self) -> String {
@@ -281,6 +284,8 @@ pub struct Guild {
     pub nicks: HashMap<String, String>,
     /// Its own custom emoji.
     pub emojis: Vec<GuildEmoji>,
+    /// The level its boosts give it, 0 to 3.
+    pub boosted: u64,
 }
 
 /// A server's custom emoji, for `:name:` typed in its channels.
@@ -320,6 +325,7 @@ impl Guild {
             joined_ms: time_of(g, "joined_at"),
             member_count: g.get("member_count").and_then(Value::as_u64).unwrap_or(0),
             default_mentions_only: p.get("default_message_notifications").and_then(Value::as_u64) == Some(1),
+            boosted: p.get("premium_tier").and_then(Value::as_u64).unwrap_or(0),
             ..Default::default()
         };
         guild.set_roles(arr(g, "roles"));
@@ -775,6 +781,22 @@ impl State {
 
     pub fn guild_of(&self, channel: &str) -> Option<&Guild> {
         self.guilds.iter().find(|g| g.channels.iter().any(|c| c.id == channel))
+    }
+
+    /// The most the picture of a shared screen may have in this call, as in Discord's own client: how
+    /// high it is, and how many there are a second. More comes with Nitro, or with a server's boosts.
+    pub fn share_most(&self, room: &str) -> (u32, u32) {
+        let own = match self.me.nitro {
+            Some(1) => (1080, 60),
+            Some(2) => (2160, 60),
+            _ => (720, 30),
+        };
+        let there = match self.guild_of(room).map_or(0, |g| g.boosted) {
+            0 => (720, 30),
+            1 => (720, 60),
+            _ => (1080, 60),
+        };
+        (own.0.max(there.0), own.1.max(there.1))
     }
 
     pub fn chan(&self, channel: &str) -> Option<(&Guild, &Chan)> {
@@ -1984,6 +2006,7 @@ impl State {
                         g.name = n;
                     }
                     g.icon = s(p, "icon");
+                    g.boosted = p.get("premium_tier").and_then(Value::as_u64).unwrap_or(g.boosted);
                     if !id_of(p, "owner_id").is_empty() {
                         g.owner = id_of(p, "owner_id");
                     }
@@ -2105,7 +2128,8 @@ impl State {
                 ch.sidebar = true;
             }
             "USER_UPDATE" => {
-                if let Some(u) = User::from_json(d).filter(|u| u.id == me) {
+                if let Some(mut u) = User::from_json(d).filter(|u| u.id == me) {
+                    u.nitro = u.nitro.or(self.me.nitro);
                     self.me = u;
                     ch.me = true;
                 }
@@ -2439,6 +2463,24 @@ mod tests {
         // a chat that isn't there
         st.set_notify("999", true, None);
         assert_eq!(st.own_notify.len(), 0);
+    }
+
+    #[test]
+    fn how_good_a_shared_screen_may_be() {
+        let most = |nitro: u64, boosted: u64, room: &str| {
+            let mut d = ready();
+            d["user"]["premium_type"] = nitro.into();
+            let mut st = State::from_ready(&d);
+            st.apply("GUILD_UPDATE", &json!({"id": "100", "properties": {"name": "S", "premium_tier": boosted}}));
+            // (its other changes leave it as it is, and ours too)
+            st.apply("GUILD_UPDATE", &json!({"id": "100", "properties": {"name": "S"}}));
+            st.apply("USER_UPDATE", &json!({"id": "200", "username": "me"}));
+            st.share_most(room)
+        };
+        assert_eq!([0, 1, 2, 3].map(|b| most(0, b, "110")), [(720, 30), (720, 60), (1080, 60), (1080, 60)]);
+        // (in a DM it's only our own)
+        assert_eq!((most(0, 3, "400"), most(3, 0, "400")), ((720, 30), (720, 30)));
+        assert_eq!((most(1, 0, "400"), most(2, 0, "110")), ((1080, 60), (2160, 60)));
     }
 
     #[test]

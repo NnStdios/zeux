@@ -191,7 +191,9 @@ export component SharePicker inherits Glass {
     property <bool> heard: AppState.stream-sound && !AppState.stream-looking;
     // a screen can be shared with only some programs in the picture
     property <bool> seen: !root.windows && AppState.stream-views.length > 0 && !AppState.stream-looking;
-    property <int> rows: root.seen && root.heard ? 2 : 3;
+    // how good its picture is can be picked
+    property <bool> good: AppState.share-heights.length > 0;
+    property <int> rows: root.good && Theme.free-h < 680px ? 1 : root.seen && root.heard ? 2 : 3;
     // what's under the pointer, and what Ctrl does there
     property <string> tip;
     property <bool> tip-seen;
@@ -248,7 +250,7 @@ export component SharePicker inherits Glass {
             }
         }
         list := SoftScroll {
-            height: root.across == 1 ? 310px : max(150px, min(310px, Theme.free-h - (root.seen ? 540px : 420px)));
+            height: root.across == 1 ? 310px : max(150px, min(310px, Theme.free-h - (root.seen ? 540px : 420px) - (root.good ? 50px : 0px)));
             content-height: ceil(root.count / root.across) * (root.tile-h + root.gap) - root.gap;
             for s[i] in AppState.stream-sources: ShareTile {
                 property <int> n: i - root.first;
@@ -334,6 +336,34 @@ export component SharePicker inherits Glass {
                 font-size: Theme.fs-xs;
                 overflow: elide;
                 min-width: 0px;
+            }
+        }
+        if root.good: HorizontalLayout {
+            spacing: 10px;
+            SectionLabel {
+                text: "QUALITY";
+                vertical-alignment: center;
+            }
+            Text {
+                text: AppState.share-note;
+                color: Theme.text-faint;
+                font-size: Theme.fs-xs;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+                min-width: 0px;
+            }
+            Segmented {
+                width: AppState.share-heights.length * 68px;
+                options: AppState.share-heights;
+                selected: AppState.share-height-at;
+                picked(i) => { AppState.share-quality(i, -1); }
+            }
+            Segmented {
+                width: AppState.share-rates.length * 68px;
+                options: AppState.share-rates;
+                selected: AppState.share-rate-at;
+                picked(i) => { AppState.share-quality(-1, i); }
             }
         }
         HorizontalLayout {

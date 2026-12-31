@@ -8118,6 +8118,7 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
     }
     s.set_voice_waiting(status.waiting);
     s.set_ping(status.ping_ms as i32);
+    crate::share::allows(status.share_most, status.share_note);
     crate::share::shown(ui, status.sharing);
     crate::callview::filmed(ui, status.camera);
 }
@@ -8585,7 +8586,7 @@ pub fn share(ui: &AppWindow, video: bool) {
         return crate::callview::camera(ui);
     }
     match call_account().and_then(|a| a.split('/').next().map(caps)).filter(|c| c.shares_screen) {
-        Some(c) => crate::share::pick(ui, c.picks_screen, c.shares_sound),
+        Some(c) => crate::share::pick(ui, &c),
         None => toast(ui, "Sharing the screen isn't built yet"),
     }
 }
@@ -9083,7 +9084,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             with_net(|n| n.accounts[0].status = core::Status::Offline("signed out by the server".into()));
             rebuild(app, ui);
         }
-        // the picker of what to share, with made-up screens and windows
+        // the picker of what to share, with made-up screens and windows (`all`: in any quality)
         "fake-share" => {
             s.set_show_stream_picker(true);
             let picture = |i: u32| core::media::Picture { width: 320, height: 180, rgba: (0..320 * 180).flat_map(|n| [40 + i as u8 * 20, (n % 320 / 2) as u8, (n / 320) as u8, 255]).collect::<Vec<u8>>().into() };
@@ -9092,6 +9093,9 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             let programs = ["mpv", "Some game", "Firefox"].iter().zip(7..).map(|(n, id)| Program { id, name: n.to_string() }).chain((20..40).map(|id| Program { id, name: format!("Program {id}") }));
             let views = [("Firefox", 9), ("Notes", 10), ("Zeux", 11), ("Some game", 8)].map(|(n, id)| Program { id, name: n.into() });
             crate::share::to_pick(ui, found, Some(programs.collect()), views.into());
+            let (most, why) = if v == "all" { Default::default() } else { (core::ShareQuality { height: 720, fps: 30 }, "More needs Nitro or a boosted server") };
+            crate::share::allows(most, why.into());
+            crate::share::qualities(ui, true);
         }
         // a call you're in that shares a made-up picture
         "fake-sharing" => {

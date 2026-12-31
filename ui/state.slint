@@ -1213,6 +1213,16 @@ export global AppState {
     in-out property <int> stream-fps-choice: 2;
     in-out property <int> stream-res-choice: 0;
     in-out property <float> stream-bitrate: 0.55;
+    // how good a shared screen's picture is to be (saved), and what there is to pick from in this
+    // call (empty: nothing), which of it is picked, and why there isn't more
+    in-out property <int> share-height: 720;
+    in-out property <int> share-fps: 30;
+    in property <[string]> share-heights;
+    in property <[string]> share-rates;
+    in property <int> share-height-at;
+    in property <int> share-rate-at;
+    in property <string> share-note;
+    callback share-quality(int, int);
     in-out property <bool> app-audio-only: true;
     in-out property <bool> noise-suppression: true;
     /// 0 normal, 1 stronger, 2 the network (DeepFilterNet3)

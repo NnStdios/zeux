@@ -975,6 +975,27 @@ pub struct VoiceStatus {
     pub sharing: bool,
     /// Our camera is on in it (`AccountCommand::Camera`).
     pub camera: bool,
+    /// The most the picture of a shared screen may have in this call, for this account
+    /// (`Capabilities::share_quality`), and why not more, for the user ("": nothing to say).
+    pub share_most: ShareQuality,
+    pub share_note: String,
+}
+
+/// How high the picture of a shared screen is at most, in pixels (it's as wide as 16:9 has it), and
+/// how many there are a second. 0: as the platform has it by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShareQuality {
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl ShareQuality {
+    /// The same, but nothing of it over `most`.
+    pub fn within(self, most: ShareQuality) -> ShareQuality {
+        let least = |a: u32, b: u32| if b == 0 { a } else { a.min(b) };
+        ShareQuality { height: least(self.height, most.height), fps: least(self.fps, most.fps) }
+    }
 }
 
 /// How voice behaves; the same for every account.
@@ -1273,11 +1294,14 @@ pub enum AccountCommand {
     /// Voice: share what the user picked in the call, or stop (`Capabilities::shares_screen`). A
     /// screen is "screen:<its number>:0", a window "window:<its handle>:0"; "" is everything there is
     /// (on Linux whatever the system then asks for). `sound` goes along with it
-    /// (`Capabilities::shares_sound`).
+    /// (`Capabilities::shares_sound`), and the picture is as good as `quality`
+    /// (`Capabilities::share_quality`).
     Share {
         what: Option<String>,
         #[serde(default)]
         sound: web::Sound,
+        #[serde(default)]
+        quality: ShareQuality,
     },
     /// Voice: our camera, on or off in the call (`Capabilities::camera`).
     Camera { on: bool },
@@ -1720,6 +1744,8 @@ pub struct Capabilities {
     pub picks_screen: bool,
     /// And what the computer plays goes along, all or one program's.
     pub shares_sound: bool,
+    /// And how good the picture is can be picked, up to `VoiceStatus::share_most`.
+    pub share_quality: bool,
     /// What others in its calls show, their screens and cameras, can be watched
     /// (`AccountCommand::See`).
     pub watches: bool,

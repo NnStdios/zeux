@@ -3480,6 +3480,7 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_stream_mark(|i, window, hear| with_app(|_, ui| share::mark(ui, i, window, hear)));
     s.on_stream_view(|i, see| with_app(|_, ui| share::view(ui, i, see)));
     s.on_stream_view_all(|| with_app(|_, ui| share::view_all(ui)));
+    s.on_share_quality(|height, rate| with_app(|_, ui| share::quality_picked(ui, height, rate)));
     s.on_stop_stream(|| {
         with_app(|app, ui| {
             let s = st(ui);

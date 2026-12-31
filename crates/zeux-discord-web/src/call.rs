@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 use zeux_discord::write as may;
 use zeux_plugin::web::{Page, Sound};
-use zeux_plugin::{Event, VoiceStatus};
+use zeux_plugin::{Event, ShareQuality, VoiceStatus};
 
 use super::write::{Failed, Job, What};
 use super::{Account, address, far};
@@ -118,7 +118,16 @@ impl Account {
     pub(super) fn say_call(&self) {
         let there = self.call.as_ref().is_some_and(|c| c.there.is_some());
         let (sharing, camera) = self.call.as_ref().map_or((false, false), |c| (c.shares, c.camera));
-        self.voice(VoiceStatus { on: there, udp: there, waiting: !there, sharing, camera, ..Default::default() });
+        let share_most = self.share_most();
+        let share_note = if share_most.height < 2160 { "More needs Nitro or a boosted server".into() } else { String::new() };
+        self.voice(VoiceStatus { on: there, udp: there, waiting: !there, sharing, camera, share_most, share_note, ..Default::default() });
+    }
+
+    /// The most Discord lets the user share in this call.
+    fn share_most(&self) -> ShareQuality {
+        let room = self.call.as_ref().map_or("", |c| c.room.as_str());
+        let (height, fps) = self.st.as_ref().map_or((720, 30), |st| st.share_most(room));
+        ShareQuality { height, fps }
     }
 
     fn enter(&mut self, page: Option<&Page>) {
@@ -269,7 +278,7 @@ impl Account {
     }
 
     /// The user picked what to share in the call, or shares nothing any longer.
-    pub(super) fn share(&mut self, what: Option<String>, sound: Sound) {
+    pub(super) fn share(&mut self, what: Option<String>, sound: Sound, quality: ShareQuality) {
         if !self.call.as_ref().is_some_and(|c| c.there.is_some()) {
             if what.is_some() {
                 self.ctx.notice("The screen can be shared once you're in the call.");
@@ -279,8 +288,9 @@ impl Account {
         if what.as_deref().is_some_and(|w| !w.is_empty() && !is_source(w)) {
             return;
         }
+        let quality = quality.within(self.share_most());
         self.jobs.retain(|j| !matches!(j.what, What::Share { .. } | What::Unshare));
-        self.first(Job::new("", String::new(), what.map_or(What::Unshare, |source| What::Share { source, sound })));
+        self.first(Job::new("", String::new(), what.map_or(What::Unshare, |source| What::Share { source, sound, quality })));
     }
 
     /// The user makes somebody in the call louder or quieter for themself, or mutes them.

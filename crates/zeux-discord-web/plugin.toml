@@ -32,6 +32,7 @@ dm_calls = true
 shares_screen = true
 picks_screen = true
 shares_sound = true
+share_quality = true
 watches = true
 camera = true
 own_page = true

@@ -703,7 +703,8 @@ fn direct_calls(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &st
 /// The screen in the call: all of it, one screen of it, and with somebody else's there. (Runs only
 /// where there is a screen.)
 fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
-    let share_with = |z: &Zeux, what: Option<&str>, sound| z.0.send(Command::Account { account: account.into(), cmd: AccountCommand::Share { what: what.map(Into::into), sound } });
+    let share_as = |z: &Zeux, what: Option<&str>, sound, height, fps| z.0.send(Command::Account { account: account.into(), cmd: AccountCommand::Share { what: what.map(Into::into), sound, quality: ShareQuality { height, fps } } });
+    let share_with = |z: &Zeux, what: Option<&str>, sound| share_as(z, what, sound, 0, 0);
     let share = |z: &Zeux, what| share_with(z, what, Sound::None);
     let shared = |z: &mut Zeux, so: bool| call(z, |s| s.on && s.sharing == so);
     // what the page got: what it's called, its size, whether it has sound, whether its own function
@@ -729,6 +730,20 @@ fn shares(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     share(z, None);
     p.voice();
     shared(z, false);
+
+    // as good as it was picked, but never more than Discord gives this account (it has no Nitro)
+    let high = |line: &str| line.rsplit('/').nth(3).and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
+    for (what, height, box_of) in [("screen:0:0", 480, (854, 480)), ("screen:0:0", 2160, (1280, 720)), ("", 480, (854, 480))] {
+        share_as(z, Some(what), Sound::None, height, 60);
+        let line = got(seen);
+        let (w, h) = high(&line).expect("a size");
+        assert!(w <= box_of.0 && h <= box_of.1 && (w + 2 >= box_of.0 || h + 2 >= box_of.1), "{line}");
+        p.voice();
+        call(z, |s| s.on && s.sharing && s.share_most == ShareQuality { height: 720, fps: 30 } && !s.share_note.is_empty());
+        share(z, None);
+        p.voice();
+        shared(z, false);
+    }
 
     // somebody else shares theirs: there's a menu first
     p.ws.send(Frame::text(json!({"others": true}).to_string())).unwrap();

@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep, timeout_at};
 use zeux_discord::write::{Reaction, wants_the_user};
+use zeux_plugin::ShareQuality;
 use zeux_plugin::web::{Hand, Sound};
 
 /// How long Discord may take to answer what the page sent.
@@ -67,8 +68,8 @@ pub enum What {
     /// Out of the call.
     Leave,
     /// Shares this in the page's call: a screen, a window, or "" for all there is, and what is heard
-    /// with it.
-    Share { source: String, sound: Sound },
+    /// with it, with a picture as good as that.
+    Share { source: String, sound: Sound, quality: ShareQuality },
     Unshare,
     /// The camera in the page's call, on or off. `view`: the number its own picture is looked at by.
     Camera { on: bool, me: String, view: u32 },
@@ -240,9 +241,13 @@ fn names_of(emoji: &str) -> Vec<String> {
 /// The next time the page asks the browser for the screen it gets what the user picked (as in
 /// Discord's own app, where that is how it asks). Once: before anything else the page has its browser
 /// back as it was. A function, which gets the track of the sound that goes along, or null; it comes to
-/// null, or to why it didn't work.
-fn picks(source: &str) -> String {
+/// null, or to why it didn't work. The picture is as good as the page asks for, or as the user picked.
+fn picks(source: &str, quality: ShareQuality) -> String {
     let id = json!(source);
+    let or_its = |n: u32, its: &str| if n == 0 { its.to_string() } else { n.to_string() };
+    let width = or_its((quality.height * 16).div_ceil(9), "n(v.width, 1280)");
+    let height = or_its(quality.height, "n(v.height, 720)");
+    let fps = or_its(quality.fps, "n(v.frameRate, 30)");
     format!(
         "sound => new Promise(done => {{
   const m = navigator.mediaDevices, over = why => {{ clearTimeout(late); delete m.getDisplayMedia; done(why) }}
@@ -250,9 +255,10 @@ fn picks(source: &str) -> String {
   m.getDisplayMedia = async want => {{
     delete m.getDisplayMedia
     const n = (v, or) => typeof v === 'number' ? v : v?.ideal ?? v?.max ?? or, v = want?.video ?? {{}}
-    const video = {{ mandatory: {{ chromeMediaSource: 'desktop', chromeMediaSourceId: {id}, maxWidth: n(v.width, 1280), maxHeight: n(v.height, 720), maxFrameRate: n(v.frameRate, 30) }} }}
+    const w = {width}, h = {height}, f = {fps}
+    const video = {{ mandatory: {{ chromeMediaSource: 'desktop', chromeMediaSourceId: {id}, maxWidth: w, maxHeight: h, maxFrameRate: f }} }}
     try {{
-      const s = await ({id} ? m.getUserMedia({{ audio: false, video }}) : m.getDisplayMedia({{ ...want, audio: false }}))
+      const s = await ({id} ? m.getUserMedia({{ audio: false, video }}) : m.getDisplayMedia({{ ...want, audio: false, video: {{ ...v, width: {{ max: w }}, height: {{ max: h }}, frameRate: {{ max: f }} }} }}))
       if (sound) s.addTrack(sound)
       over(null)
       return s
@@ -340,7 +346,7 @@ pub async fn run(job: Job, hand: Hand, answers: mpsc::UnboundedReceiver<Answered
         What::Join { mute, deaf } => desk.join(*mute, *deaf).await,
         What::Hush { mute, deaf } => desk.hush(*mute, *deaf).await,
         What::Leave => desk.leave(Duration::from_millis(800)).await,
-        What::Share { source, sound } => desk.share(source, sound.clone()).await,
+        What::Share { source, sound, quality } => desk.share(source, sound.clone(), *quality).await,
         What::Unshare => desk.unshare().await,
         What::Camera { .. } | What::Watch { .. } | What::Unwatch { .. } | What::Loud { .. } => desk.video(&job.what).await,
         What::Decline => desk.decline().await,
@@ -991,7 +997,7 @@ impl Desk {
     ///
     /// The browser alone would give all there is, every screen at once. A page can't say which one the
     /// user picked, so for this one time it's put to the browser for it ([`picks`]).
-    async fn share(&mut self, source: &str, sound: Sound) -> Result<Value, Failed> {
+    async fn share(&mut self, source: &str, sound: Sound, quality: ShareQuality) -> Result<Value, Failed> {
         self.hand.front(true);
         self.clear().await?;
         match self.until(Duration::from_secs(3), "return !picture ? null : picture.disabled || picture.ariaDisabled === 'true' ? 'no' : picture.ariaPressed === 'true' ? 'on' : 'yes'").await?.as_ref().and_then(Value::as_str) {
@@ -1010,12 +1016,14 @@ impl Desk {
         let silent = self.hand.sound(sound).await.err();
         let heard = with && silent.is_none();
         self.hand.share();
-        let (hand, script) = (self.hand, picks(source));
+        // (all there is, as the page itself asks for it)
+        let plain = source.is_empty() && quality == ShareQuality::default();
+        let (hand, script) = (self.hand, picks(source, quality));
         let picked = async {
             if heard {
                 return hand.run_with_sound(&script).await;
             }
-            if source.is_empty() {
+            if plain {
                 return std::future::pending().await;
             }
             hand.run(&format!("({script})(null)")).await
@@ -1054,7 +1062,7 @@ impl Desk {
             if heard {
                 let _ = self.hand.sound(Sound::None).await;
             }
-            if heard || !source.is_empty() {
+            if heard || !plain {
                 let _ = self.hand.run("delete navigator.mediaDevices.getDisplayMedia; null").await;
             }
         }
