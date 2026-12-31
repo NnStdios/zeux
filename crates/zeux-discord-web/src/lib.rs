@@ -1413,7 +1413,8 @@ impl Account {
             AccountCommand::SelfState { mute, deaf } => self.hush(mute, deaf),
             AccountCommand::Decline { room } => self.decline(room),
             AccountCommand::Share { what, sound, quality } => self.share(what, sound, quality),
-            AccountCommand::Camera { on } => self.camera(on),
+            AccountCommand::Camera { on, name } => self.camera(on, name),
+            AccountCommand::Cameras => self.cameras(page),
             AccountCommand::See { user, camera, on } => self.watch(user, camera, on),
             AccountCommand::PersonVolume { user, volume, muted } => self.loud(user, volume, muted),
             _ => {}

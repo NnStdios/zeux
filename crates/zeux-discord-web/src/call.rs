@@ -38,6 +38,8 @@ pub(super) struct Call {
     shares: bool,
     /// And our camera is on.
     camera: bool,
+    /// The one that is, or is about to be, as the user picked it ("": the usual one).
+    pub(super) films: Option<String>,
     /// Then it's given up.
     until: Option<Instant>,
     /// Then it's looked at, after so many looks.
@@ -94,7 +96,7 @@ impl Account {
         }
         match self.check(|st| may::join(st, &room).and_then(|_| address(st, &room).ok_or_else(|| "That voice channel isn't there any more".into()))) {
             Ok(path) => {
-                self.call = Some(Call { room, path, begun: false, there: None, shares: false, camera: false, until: None, look: None, looks: 0, told: false });
+                self.call = Some(Call { room, path, begun: false, there: None, shares: false, camera: false, films: None, until: None, look: None, looks: 0, told: false });
                 if on {
                     self.enter(page);
                 }
@@ -252,8 +254,11 @@ impl Account {
         if (shared, filmed) != shows || new {
             self.say_call();
         }
-        if filmed && !shows.1 {
+        if filmed && !shows.1 && !self.camera_begins() {
             // (Discord may turn it off itself)
+            if let Some(call) = &mut self.call {
+                call.films = None;
+            }
             page.hand().camera(false);
             self.no_camera();
         }

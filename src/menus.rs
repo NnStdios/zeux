@@ -710,6 +710,11 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
             items.push(divider());
             items.push(icon(item("voice-settings", "Voice settings"), "settings"));
         }
+        "camera" => {
+            crate::callview::ask_cameras();
+            title = "Your camera".into();
+            items = camera_items(ui);
+        }
         "deafen" => {
             let (deaf, muted) = (s.get_deafened(), s.get_mic_muted());
             items.push(MenuItem { checked: deaf && muted, hint: "Click".into(), ..icon(item(if deaf { "undeafen" } else { "deafen" }, "Deafen and mute"), "headphones-off") });
@@ -860,6 +865,35 @@ pub fn open(app: &mut App, ui: &AppWindow, what: &str, i: i32, x: f32, y: f32) {
     s.set_show_ctx_menu(true);
 }
 
+/// The camera button's menu: on or off, and which one it is.
+fn camera_items(ui: &AppWindow) -> Vec<MenuItem> {
+    let s = st(ui);
+    let on = s.get_camera_on();
+    let mut items = vec![icon(item("camera", if on { "Turn camera off" } else { "Turn camera on" }), if on { "video-off" } else { "video" }), divider()];
+    items.extend(camera_choices(crate::callview::cameras(), &s.get_camera_name()).into_iter().map(|(id, label, checked)| MenuItem { checked, ..item(&id, &label) }));
+    items
+}
+
+/// The cameras to pick from (id, name, picked). One that was picked stays in it while it isn't there.
+fn camera_choices(there: Option<Vec<String>>, picked: &str) -> Vec<(String, String, bool)> {
+    let known = there.is_some();
+    let mut all = vec![(String::new(), if known { "Default camera".to_string() } else { "Default camera (looking for others…)".into() })];
+    let there = there.unwrap_or_default();
+    all.extend(there.iter().map(|n| (n.clone(), n.clone())));
+    if !picked.is_empty() && !there.iter().any(|n| n == picked) {
+        all.push((picked.into(), if known { format!("{picked} (not connected)") } else { picked.into() }));
+    }
+    all.into_iter().map(|(name, label)| (format!("camera:{name}"), label, name == picked)).collect()
+}
+
+/// Which cameras there are is known now: the menu that's open has them.
+pub fn cameras_came(ui: &AppWindow) {
+    let s = st(ui);
+    if s.get_show_ctx_menu() && OPEN.with(|o| o.borrow().0 == "camera") {
+        show_items(&s, camera_items(ui));
+    }
+}
+
 thread_local! {
     /// The mic was muted when a regular deafen began (undeafening puts it back).
     static MUTED_BEFORE_DEAFEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -957,6 +991,8 @@ pub fn pick(app: &mut App, ui: &AppWindow, id: &str) {
             }
         }
         "voice-settings" => open_settings(ui, 2),
+        "camera" => crate::callview::camera(ui),
+        _ if id.starts_with("camera:") => crate::callview::take_camera(ui, &id[7..]),
         _ if id.starts_with("msg:") => message_pick(app, ui, &id[4..]),
         _ if id.starts_with("nt:") => notice_pick(app, ui, &id[3..]),
         "rail:rename" => {
@@ -1359,6 +1395,14 @@ fn refresh_after(app: &mut App, ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cameras_to_pick_from() {
+        let all = |there: Option<&[&str]>, picked: &str| camera_choices(there.map(|t| t.iter().map(|n| n.to_string()).collect()), picked).into_iter().map(|(id, label, on)| format!("{id}|{label}{}", if on { "|on" } else { "" })).collect::<Vec<_>>();
+        assert_eq!(all(None, ""), ["camera:|Default camera (looking for others…)|on"]);
+        assert_eq!(all(Some(&["A", "B"]), "B"), ["camera:|Default camera", "camera:A|A", "camera:B|B|on"]);
+        assert_eq!(all(Some(&["A"]), "B"), ["camera:|Default camera", "camera:A|A", "camera:B|B (not connected)|on"]);
+    }
 
     #[test]
     fn links_in_a_message() {

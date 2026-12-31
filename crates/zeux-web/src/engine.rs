@@ -682,8 +682,8 @@ pub const SWITCHES: [(&str, &str); 7] = [
 fn only_this_computer() -> [String; 3] {
     let port = std::env::var("ZEUX_WEB_FAKE").ok().and_then(|p| p.parse::<u16>().ok());
     let rule = port.map_or("MAP * ~NOTFOUND".into(), |p| format!("MAP * 127.0.0.1:{p}"));
-    // (nor does it have a real microphone: a made-up one beeps)
-    [format!("--host-resolver-rules={rule}"), "--ignore-certificate-errors".into(), "--use-fake-device-for-media-stream".into()]
+    // (nor does it have a real microphone: a made-up one beeps; and two made-up cameras)
+    [format!("--host-resolver-rules={rule}"), "--ignore-certificate-errors".into(), "--use-fake-device-for-media-stream=device-count=2".into()]
 }
 
 /// Where the browser is: `browser/` beside this program.

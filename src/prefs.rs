@@ -266,6 +266,8 @@ pub struct Prefs {
     /// there are a second.
     pub share_height: u32,
     pub share_fps: u32,
+    /// Your camera in calls, by its name (empty: the usual one).
+    pub camera: String,
     pub voice_output: String,
     /// The account the last chat or room was started from.
     pub chat_account: String,
@@ -405,6 +407,7 @@ impl Default for Prefs {
             voice_input: String::new(),
             share_height: 720,
             share_fps: 30,
+            camera: String::new(),
             voice_output: String::new(),
             chat_account: String::new(),
             upload_mp4: false,
@@ -595,6 +598,7 @@ impl Prefs {
                 put("voice_input", self.voice_input.clone());
                 put("share_height", self.share_height.to_string());
                 put("share_fps", self.share_fps.to_string());
+                put("camera", self.camera.clone());
                 put("voice_output", self.voice_output.clone());
                 put("chat_account", self.chat_account.clone());
             }
@@ -923,6 +927,7 @@ impl Prefs {
                 "overlay_notes" => self.overlay_notes = b,
                 "voice_input" => self.voice_input = v.clone(),
                 "share_height" => self.share_height = v.parse().unwrap_or(self.share_height),
+                "camera" => self.camera = v.clone(),
                 "share_fps" => self.share_fps = v.parse().unwrap_or(self.share_fps),
                 "voice_output" => self.voice_output = v.clone(),
                 "chat_account" => self.chat_account = v.clone(),

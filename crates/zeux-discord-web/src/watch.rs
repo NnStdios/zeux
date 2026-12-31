@@ -144,16 +144,41 @@ impl Account {
         }
     }
 
-    /// The user turns their camera on in the call, or off.
-    pub(super) fn camera(&mut self, on: bool) {
-        if !self.call.as_ref().is_some_and(|c| c.is_there()) {
+    /// The user turns their camera on in the call, or off, or takes another one.
+    pub(super) fn camera(&mut self, on: bool, name: String) {
+        let Some(call) = self.call.as_mut().filter(|c| c.is_there()) else {
             if on {
                 self.ctx.notice("The camera can be turned on once you're in the call.");
             }
             return;
+        };
+        let anew = on && call.films.as_ref().is_some_and(|f| *f != name);
+        call.films = on.then(|| name.clone());
+        if anew {
+            // (what is looked at is the old one's picture)
+            self.no_camera();
         }
         self.jobs.retain(|j| !matches!(j.what, What::Camera { .. }));
-        self.call_job(What::Camera { on, me: self.me.id.clone(), view: OURS });
+        self.call_job(What::Camera { on, name, anew, me: self.me.id.clone(), view: OURS });
+    }
+
+    /// Which cameras the page can have, by name.
+    pub(super) fn cameras(&self, page: Option<&Page>) {
+        let Some(page) = page.filter(|_| self.call.as_ref().is_some_and(|c| c.is_there())) else { return };
+        let (ctx, hand) = (self.ctx.clone(), page.hand());
+        tokio::spawn(async move {
+            let there = hand.run("navigator.mediaDevices.enumerateDevices().then(all => all.filter(d => d.kind === 'videoinput' && d.label).map(d => d.label))").await;
+            let mut names: Vec<String> = there.ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+            let mut seen = std::collections::HashSet::new();
+            names.retain(|n| seen.insert(n.clone()));
+            ctx.send(Event::Cameras { account: ctx.id.clone(), names });
+        });
+    }
+
+    /// It's being turned on right now (another one in its place: it's off for a moment).
+    pub(super) fn camera_begins(&self) -> bool {
+        let on = |j: &Job| matches!(j.what, What::Camera { on: true, .. });
+        self.jobs.iter().any(on) || self.doing.iter().any(|(j, _)| on(j)) || self.aside.iter().any(|(j, _)| on(j))
     }
 
     /// The page looks at it now, or it didn't work.
@@ -186,6 +211,9 @@ impl Account {
             (true, Ok(())) => self.mirror = Some(Frames::of(&self.ctx, page.hand(), OURS, String::new(), true)),
             (true, Err(why)) => {
                 page.hand().camera(false);
+                if let Some(call) = &mut self.call {
+                    call.films = None;
+                }
                 self.ctx.notice(format!("Your camera isn't on: {why}."));
                 self.say_call();
             }

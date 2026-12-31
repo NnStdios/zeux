@@ -864,7 +864,7 @@ fn shown(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     there(z, false, true);
 
     // ours: the page asks first, and Zeux has a small picture of it
-    send(z, AccountCommand::Camera { on: true });
+    send(z, AccountCommand::Camera { on: true, name: String::new() });
     asked(seen, "GET /made-up/camera/on");
     p.voice();
     filmed(z, true);
@@ -873,10 +873,44 @@ fn shown(z: &mut Zeux, p: &mut Peer, seen: &Receiver<Asked>, account: &str) {
     watch(z, true, true);
     come(z, ANA, true, (640, 360), 10);
     come(z, "", true, (480, 270), 10);
-    send(z, AccountCommand::Camera { on: false });
+    send(z, AccountCommand::Camera { on: false, name: String::new() });
     p.voice();
     filmed(z, false);
     over(z, "", true);
+    // the other camera, as the user picked it; and then the first one in its place
+    send(z, AccountCommand::Cameras);
+    let names = z.wait(|e| match e {
+        Event::Cameras { names, .. } => Some(names),
+        _ => None,
+    });
+    let [first, second] = &names[..] else { panic!("{names:?}") };
+    let film = |z: &Zeux, name: &str| send(z, AccountCommand::Camera { on: true, name: name.into() });
+    film(z, second);
+    assert_eq!(asked_like(seen, "GET /made-up/camera/on"), format!("GET /made-up/camera/on/{second}/true"));
+    p.voice();
+    filmed(z, true);
+    come(z, "", true, (480, 270), 3);
+    film(z, first);
+    over(z, "", true);
+    p.voice();
+    filmed(z, false);
+    assert_eq!(asked_like(seen, "GET /made-up/camera/on"), format!("GET /made-up/camera/on/{first}/true"));
+    p.voice();
+    filmed(z, true);
+    come(z, "", true, (480, 270), 3);
+    // one that isn't there: none is on, and nothing else is taken for it
+    film(z, "made-up camera");
+    over(z, "", true);
+    p.voice();
+    z.wait(|e| matches!(e, Event::Notice { text, .. } if text.contains("“made-up camera” isn't connected")).then_some(()));
+    // the usual one again, as the page has it by itself
+    film(z, "");
+    assert!(asked_like(seen, "GET /made-up/camera/on").ends_with("/false"));
+    p.voice();
+    filmed(z, true);
+    send(z, AccountCommand::Camera { on: false, name: String::new() });
+    p.voice();
+    filmed(z, false);
     // she leaves the call
     p.event("VOICE_STATE_UPDATE", json!({"guild_id": null, "channel_id": null, "user_id": ANA, "session_id": "hers"}));
     over(z, ANA, true);

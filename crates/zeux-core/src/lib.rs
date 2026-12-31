@@ -947,6 +947,8 @@ pub enum Event {
     /// Somebody calls the user in a DM (`on`), or doesn't any longer: they gave up, or it was
     /// answered or declined, here or elsewhere (`Capabilities::dm_calls`).
     Ring { account: String, room: String, on: bool },
+    /// The cameras there are, by their names (asked for with `AccountCommand::Cameras`).
+    Cameras { account: String, names: Vec<String> },
     /// The next picture (a JPEG) of what somebody in the call shows, their screen or their camera
     /// (`AccountCommand::See`), or of our own camera while it's on (`user` is empty
     /// then). An empty picture: it's over.
@@ -1303,8 +1305,15 @@ pub enum AccountCommand {
         #[serde(default)]
         quality: ShareQuality,
     },
-    /// Voice: our camera, on or off in the call (`Capabilities::camera`).
-    Camera { on: bool },
+    /// Voice: our camera, on or off in the call (`Capabilities::camera`). `name`: which one, of those
+    /// there are (`Cameras`; "": the usual one). With one on already, another takes its place.
+    Camera {
+        on: bool,
+        #[serde(default)]
+        name: String,
+    },
+    /// Voice: which cameras there are, for the call the user is in (`Event::Cameras`).
+    Cameras,
     /// Voice: what somebody in the call shows is on screen now, or no longer (`Event::Video`,
     /// `Capabilities::watches`). One at a time: another takes the place of the one before.
     See { user: String, camera: bool, on: bool },

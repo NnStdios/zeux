@@ -1213,6 +1213,9 @@ export global AppState {
     in-out property <int> stream-fps-choice: 2;
     in-out property <int> stream-res-choice: 0;
     in-out property <float> stream-bitrate: 0.55;
+    // your call's platform takes a camera, and which one (saved; "": the usual one)
+    in property <bool> call-films;
+    in-out property <string> camera-name;
     // how good a shared screen's picture is to be (saved), and what there is to pick from in this
     // call (empty: nothing), which of it is picked, and why there isn't more
     in-out property <int> share-height: 720;

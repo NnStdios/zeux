@@ -23,6 +23,7 @@ struct Of {
 
 thread_local! {
     static WATCHED: RefCell<Option<Of>> = const { RefCell::new(None) };
+    static CAMERAS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
 }
 
 /// The next picture to be made ready, of what is watched and of your own camera.
@@ -181,7 +182,40 @@ pub fn camera(ui: &AppWindow) {
     if on {
         backend::toast(ui, "Turning your camera on…");
     }
-    backend::account_cmd(&account, AccountCommand::Camera { on });
+    backend::account_cmd(&account, AccountCommand::Camera { on, name: st(ui).get_camera_name().into() });
+}
+
+/// Which cameras there are is asked for, for the camera button's menu; until they come it has those
+/// that were there the last time.
+pub fn ask_cameras() {
+    if let Some(account) = backend::call_account() {
+        backend::account_cmd(&account, AccountCommand::Cameras);
+    }
+}
+
+/// They came.
+pub fn cameras_are(ui: &AppWindow, account: &str, names: Vec<String>) {
+    if backend::call_account().as_deref() == Some(account) && CAMERAS.replace(Some(names.clone())).as_ref() != Some(&names) {
+        crate::menus::cameras_came(ui);
+    }
+}
+
+/// Those there are, once it's known.
+pub fn cameras() -> Option<Vec<String>> {
+    CAMERAS.with_borrow(Clone::clone)
+}
+
+/// This one from now on ("": the usual one), also in place of another that is on.
+pub fn take_camera(ui: &AppWindow, name: &str) {
+    let s = st(ui);
+    if s.get_camera_name() == name {
+        return;
+    }
+    s.set_camera_name(name.into());
+    s.invoke_caret_changed();
+    if let Some(account) = backend::call_account().filter(|_| s.get_camera_on()) {
+        backend::account_cmd(&account, AccountCommand::Camera { on: true, name: name.into() });
+    }
 }
 
 /// It's on, or it isn't, as the platform says.

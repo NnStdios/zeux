@@ -433,13 +433,37 @@ export component VoiceCard inherits Rectangle {
                     }
                 }
             }
-            IconButton {
-                icon: Icons.video;
-                size: 32px;
-                active: AppState.camera-on;
-                clicked => {
-                    if (!AppState.demo) {
-                        AppState.start-stream(-2);
+            HorizontalLayout {
+                IconButton {
+                    icon: AppState.camera-on ? Icons.video : Icons.video-off;
+                    size: 32px;
+                    active: AppState.camera-on;
+                    clicked => {
+                        if (!AppState.demo) {
+                            AppState.start-stream(-2);
+                        }
+                    }
+                    right-clicked(x, y) => {
+                        if (AppState.call-films) {
+                            AppState.open-ctx-menu("camera", 0, x, y);
+                        }
+                    }
+                }
+                // (which camera)
+                if AppState.call-films: Rectangle {
+                    width: 16px;
+                    height: 32px;
+                    border-radius: Theme.r-sm;
+                    background: cta.has-hover ? Theme.hover : transparent;
+                    Image {
+                        source: Icons.chevron-down;
+                        width: 11px;
+                        height: 11px;
+                        colorize: cta.has-hover ? Theme.text : Theme.text-muted;
+                    }
+                    cta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.open-ctx-menu("camera", 0, self.absolute-position.x, self.absolute-position.y + self.height + 4px); }
                     }
                 }
             }

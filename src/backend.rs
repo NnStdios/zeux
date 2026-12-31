@@ -2924,6 +2924,7 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                 crate::calls::show(app, ui);
             }
             Event::Ring { account, room, on } => ring_in(ui, account, room, on),
+            Event::Cameras { account, names } => crate::callview::cameras_are(ui, &account, names),
             Event::Video { account, user, camera, picture } => crate::callview::comes(ui, account, user, camera, picture),
             Event::StreamUrl { event, url, header, .. } => {
                 let Some((id, mi)) = with_net(|n| n.to_play.clone()).flatten() else { continue };
@@ -8112,6 +8113,7 @@ fn voice_in(ui: &AppWindow, account: &str, status: core::VoiceStatus) {
         return;
     }
     let s = st(ui);
+    s.set_call_films(caps(account.split('/').next().unwrap_or("")).camera);
     if !status.on && !status.error.is_empty() {
         call_over(ui, account);
         return;
@@ -9124,6 +9126,7 @@ pub fn test_step(app: &mut App, ui: &AppWindow, k: &str, v: &str) {
             });
             s.set_in_voice(true);
             s.set_camera_on(true);
+            s.set_call_films(true);
             let mut c = s.get_server_caps();
             c.calls = true;
             s.set_server_caps(c);

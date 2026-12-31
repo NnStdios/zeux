@@ -120,7 +120,11 @@ component CallButton inherits Rectangle {
     in property <bool> off;
     in property <bool> on;
     in property <bool> ends;
+    // it has a menu too: a small arrow in its corner, and a right click
+    in property <bool> menu;
     callback clicked();
+    // (where, in the window)
+    callback opens(length, length);
     width: 44px;
     height: 44px;
     border-radius: 22px;
@@ -140,6 +144,35 @@ component CallButton inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (root.menu && e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.opens(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    if root.menu: Rectangle {
+        x: 28px;
+        y: 28px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        Rectangle {
+            border-radius: 9px;
+            background: ma.has-hover ? Theme.hover-strong : transparent;
+        }
+        Image {
+            source: Icons.chevron-down;
+            width: 11px;
+            height: 11px;
+            colorize: Theme.text;
+        }
+        ma := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.opens(self.absolute-position.x, self.absolute-position.y + self.height + 4px); }
+        }
     }
 }
 
@@ -256,9 +289,11 @@ export component CallPanel inherits Rectangle {
             clicked => { AppState.toggle-deafen(); }
         }
         if root.mine: CallButton {
-            icon: Icons.video;
+            icon: AppState.camera-on ? Icons.video : Icons.video-off;
             on: AppState.camera-on;
+            menu: AppState.call-films;
             clicked => { AppState.start-stream(-2); }
+            opens(x, y) => { AppState.open-ctx-menu("camera", 0, x, y); }
         }
         if root.mine: CallButton {
             icon: Icons.screen;

@@ -1469,6 +1469,7 @@ impl Account {
             | AccountCommand::Decline { .. }
             | AccountCommand::Share { .. }
             | AccountCommand::Camera { .. }
+            | AccountCommand::Cameras
             | AccountCommand::See { .. }
             | AccountCommand::Ptt(_)
             | AccountCommand::VoiceConfig(_) => {}

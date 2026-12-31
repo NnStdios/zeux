@@ -71,8 +71,9 @@ pub enum What {
     /// with it, with a picture as good as that.
     Share { source: String, sound: Sound, quality: ShareQuality },
     Unshare,
-    /// The camera in the page's call, on or off. `view`: the number its own picture is looked at by.
-    Camera { on: bool, me: String, view: u32 },
+    /// The camera in the page's call, on or off: the one of this name ("": whichever the page takes),
+    /// `anew` when another one is on. `view`: the number its own picture is looked at by.
+    Camera { on: bool, name: String, anew: bool, me: String, view: u32 },
     /// What somebody in the page's call shows, their screen or their camera, is looked at (`view`).
     Watch { user: String, camera: bool, view: u32 },
     /// Their screen isn't any longer.
@@ -267,6 +268,27 @@ fn picks(source: &str, quality: ShareQuality) -> String {
 }})"
     )
 }
+
+/// Whenever the page asks the browser for a camera, it gets the one of this name, until `ANY_CAMERA`.
+/// Comes to whether there is one.
+fn films(name: &str) -> String {
+    format!(
+        "(async () => {{
+  const m = navigator.mediaDevices, its = async () => (await m.enumerateDevices()).find(d => d.kind === 'videoinput' && d.label === {name})
+  delete m.getUserMedia
+  if (!await its()) return false
+  m.getUserMedia = async want => {{
+    const v = want?.video, d = v && !v.mandatory ? await its() : null
+    const all = d ? {{ ...want, video: {{ ...(v === true ? {{}} : v), deviceId: {{ exact: d.deviceId }} }} }} : want
+    return MediaDevices.prototype.getUserMedia.call(m, all)
+  }}
+  return true
+}})()",
+        name = json!(name)
+    )
+}
+
+const ANY_CAMERA: &str = "delete navigator.mediaDevices.getUserMedia; null";
 
 /// Whether the browser can send video as H.264.
 const MAKES_H264: &str = "return !!RTCRtpSender.getCapabilities('video')?.codecs.some(c => c.mimeType.toLowerCase() === 'video/h264')";
@@ -1092,7 +1114,13 @@ impl Desk {
         let way = self.way.clone();
         let does = async {
             match what {
-                What::Camera { on, me, view } => self.camera(*on, me, *view).await,
+                What::Camera { on, name, anew, me, view } => {
+                    let r = self.camera(*on, name, *anew, me, *view).await;
+                    if !on || r.is_err() {
+                        let _ = self.hand.run(ANY_CAMERA).await;
+                    }
+                    r
+                }
                 What::Watch { user, camera, view } => self.watch(user, *camera, *view).await,
                 What::Unwatch { user } => self.unwatch(user).await,
                 What::Loud { user, percent, muted } => {
@@ -1114,21 +1142,28 @@ impl Desk {
 
     /// The call's own button for it. Discord may show the user first how they look, in a dialog, which
     /// is answered with a yes: they pressed Zeux's button for it.
-    async fn camera(&mut self, on: bool, me: &str, view: u32) -> Result<Value, Failed> {
+    async fn camera(&mut self, on: bool, name: &str, anew: bool, me: &str, view: u32) -> Result<Value, Failed> {
         self.hand.front(true);
         self.clear().await?;
-        match self.until(Duration::from_secs(3), "return !camera ? null : camera.ariaPressed === 'true' ? 'on' : camera.disabled || camera.ariaDisabled === 'true' ? 'no' : 'off'").await?.as_ref().and_then(Value::as_str) {
-            Some("on") if on => {}
-            Some("no" | "off") if !on => return Ok(Value::Null),
-            Some("no") => return Err("Discord doesn't let you turn it on in this channel, or finds no camera".into()),
-            Some(_) if !on => {
-                self.press_on("camera").await?;
-                return match self.until(SHARE, "return camera?.ariaPressed !== 'true'").await? {
-                    Some(_) => Ok(Value::Null),
-                    None => Err("Discord's page still has it on".into()),
-                };
+        const HOW: &str = "return !camera ? null : camera.ariaPressed === 'true' ? 'on' : camera.disabled || camera.ariaDisabled === 'true' ? 'no' : 'off'";
+        let mut how = self.until(Duration::from_secs(3), HOW).await?;
+        if how.as_ref().is_some_and(|h| h == "on") && (!on || anew) {
+            self.press_on("camera").await?;
+            if self.until(SHARE, "return camera?.ariaPressed !== 'true'").await?.is_none() {
+                return Err("Discord's page still has it on".into());
             }
+            how = self.until(Duration::from_secs(3), HOW).await?;
+        }
+        match how.as_ref().and_then(Value::as_str) {
+            Some("on") => {}
+            Some(_) if !on => return Ok(Value::Null),
+            Some("no") => return Err("Discord doesn't let you turn it on in this channel, or finds no camera".into()),
             Some(_) => {
+                if name.is_empty() {
+                    let _ = self.hand.run(ANY_CAMERA).await;
+                } else if self.hand.run(&films(name)).await.map_err(Failed::No)? != true {
+                    return Err(Failed::No(format!("“{name}” isn't connected. Pick another one in the camera button's menu")));
+                }
                 self.hand.camera(true);
                 self.press_on("camera").await?;
                 self.camera_comes().await?;

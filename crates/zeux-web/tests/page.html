@@ -384,7 +384,8 @@ async function preview() {
     close()
     film = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } })
     document.getElementById('camera').ariaPressed = 'true'
-    fetch('/made-up/camera/on')
+    const own = Object.hasOwn(navigator.mediaDevices, 'getUserMedia')
+    fetch(`/made-up/camera/on/${film.getVideoTracks()[0].label}/${own}`)
     shown()
     tiles()
   }
