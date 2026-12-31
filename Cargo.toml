@@ -56,6 +56,9 @@ zeux-cloud = { path = "crates/zeux-cloud" }
 zeux-voice = { path = "crates/zeux-voice" }
 # libmpv, loaded at run time when something plays (src/player.rs); already in the tree.
 libloading = "0.8"
+# (KeePassXC's messages: src/keepass.rs; what `pactl` says plays: src/screens.rs)
+serde_json = "1"
+base64 = "0.22"
 # Every emoji with its name, group and :shortcodes:, for the pickers and their search.
 emojis = "0.9"
 
@@ -68,6 +71,8 @@ slint = { version = "1.19.1", features = ["unstable-winit-030", "unstable-fontiq
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 # Native open / save dialogs (room keys, recovery key, Mumble certificate).
 rfd = "0.18"
+# KeePassXC's protocol for browsers (src/keepass.rs): NaCl boxes, in JSON.
+crypto_box = "0.9"
 
 # A phone (docs/DEVELOPMENT.md, Android): Slint in an Android activity, drawn with Skia. The
 # clipboard, the file picker, notifications and links go through android/java (src/android).
@@ -91,10 +96,6 @@ libc = "0.2"
 # desktop notifications (4.11: on the zbus 5 the file dialogs already use)
 [target.'cfg(not(any(windows, target_os = "android")))'.dependencies]
 notify-rust = "=4.11.7"
-
-[target.'cfg(not(windows))'.dependencies]
-# (what `pactl` says plays: src/screens.rs)
-serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

@@ -158,6 +158,7 @@ export component AccountDialog inherits Glass {
     property <Account> a: AppState.account-shown;
     property <string> step: AppState.e2ee-step;
     property <string> key-in;
+    init => { AppState.look-for-logins(); }
     property <string> passphrase;
     property <string> cert-password;
     property <bool> confirm-out;
@@ -292,6 +293,7 @@ export component AccountDialog inherits Glass {
                     spacing: 8px;
                     alignment: end;
                     Button { text: "Later"; kind: "ghost"; clicked => { AppState.account-action("idle", ""); } }
+                    if AppState.login-fill == "KeePassXC": Button { text: "Key from KeePassXC"; kind: "secondary"; enabled: !AppState.login-fill-busy; clicked => { AppState.account-action("find-key", ""); } }
                     Button { text: "Verify with another session"; kind: "secondary"; clicked => { AppState.account-action("verify-device", ""); } }
                 }
             }
@@ -323,6 +325,7 @@ export component AccountDialog inherits Glass {
                     spacing: 8px;
                     alignment: end;
                     Button { text: "Copy"; kind: "secondary"; clicked => { AppState.copy-text(AppState.e2ee-text); } }
+                    if AppState.login-fill == "KeePassXC": Button { text: "Save in KeePassXC"; kind: "secondary"; enabled: !AppState.login-fill-busy; clicked => { AppState.account-action("keep-key", AppState.e2ee-text); } }
                     Button { text: "Save to file…"; kind: "secondary"; clicked => { AppState.account-action("save-key", AppState.e2ee-text); } }
                     Button { text: "I saved it"; clicked => { AppState.account-action("idle", ""); } }
                 }

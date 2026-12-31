@@ -28,6 +28,7 @@ Zeux is young and still changes a lot, so expect some rough edges.
 - **Keyboard:** get anywhere without the mouse, with an optional [vim mode](docs/VIM.md) that can read your own vim/nvim mappings.
 - **Voice:** noise suppression, push to talk, a volume for each person, and an overlay that shows who's talking.
 - **Media:** animated pictures, and video and audio right in the chat, with [mpv](https://mpv.io) (on a computer it needs `libmpv` installed; without it, files open in your usual player. The Android app has it inside).
+- **Password managers:** sign in with an entry from [KeePassXC](https://keepassxc.org), and keep a Matrix recovery key in it. On Android, whichever one fills your other apps.
 - **Cursor:** shape, glow, trails and effects for the text cursor, in the style of Neovide.
 - **Sharing your setup:** copy your theme, cursor, macros and layout as one code, and paste it on another computer.
 

@@ -8415,6 +8415,8 @@ pub fn pick_login_method(protocol: &str, i: usize) {
     s.set_login_note(way.note.into());
     s.set_login_fields(model(way.fields.into_iter().map(|f| crate::LoginField { label: f.label.into(), placeholder: f.placeholder.into(), secret: f.secret, value: f.value.into() }).collect()));
     s.set_login_error("".into());
+    crate::logins::look(&ui);
+    s.set_login_fits(ways.is_empty() || ways.get(i).is_some_and(crate::logins::fits));
 }
 
 thread_local! {
@@ -8471,6 +8473,7 @@ pub fn cancel_login() {
     let ui = ui();
     let s = st(&ui);
     s.set_login_fields(Default::default());
+    crate::logins::forget(&ui);
     if s.get_login_busy() {
         with_net(|n| n.switch_on_login = false);
     }
@@ -9017,6 +9020,16 @@ pub fn account_action(action: &str, text: &str) {
                     Ok(()) => toast(&ui, &format!("Saved to {path}")),
                     Err(e) => toast(&ui, &format!("Couldn't save: {e}")),
                 }
+            }
+        }
+        // the recovery key, from KeePassXC or into it
+        #[cfg(not(target_os = "android"))]
+        "find-key" | "keep-key" => {
+            let Some((user, server)) = with_net(|n| n.accounts.iter().find(|a| a.id == id).map(|a| (a.handle.clone(), a.server.clone()))).flatten() else { return };
+            if action == "find-key" {
+                crate::logins::find_key(&ui, user, &server, |_, key| account_action("recover", &key));
+            } else if !text.trim().is_empty() {
+                crate::logins::keep_key(&ui, user, &server, text.to_string());
             }
         }
         "export-keys" => {

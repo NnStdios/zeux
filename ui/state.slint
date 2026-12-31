@@ -192,6 +192,21 @@ export struct Reactor {
     color: color,
 }
 
+// a login a password manager has for the server (`at`: its place there)
+export struct LoginFound {
+    at: int,
+    name: string,
+    user: string,
+}
+
+// what it filled in (`on`: it did); `key`: a Matrix recovery key
+export struct LoginFilled {
+    on: bool,
+    user: string,
+    password: string,
+    key: string,
+}
+
 // a field of a plugin's sign-in (its manifest's), and what is typed in it
 export struct LoginField {
     label: string,
@@ -2344,6 +2359,19 @@ export global AppState {
     in-out property <[LoginField]> login-fields;
     in-out property <string> login-note;
     callback pick-login-method(string, int);
+    // what a sign-in can be filled from ("KeePassXC"; "": nothing), and whether this way to sign
+    // in has a password at all
+    in-out property <string> login-fill;
+    in-out property <bool> login-fits;
+    // it's being asked
+    in-out property <bool> login-fill-busy;
+    // several entries to pick from
+    in-out property <[LoginFound]> login-found;
+    in-out property <LoginFilled> login-filled;
+    callback look-for-logins();
+    // (platform, server, user name)
+    callback login-fill-ask(string, string, string);
+    callback login-fill-pick(int);
     // sign in to a plugin's platform with what is in the fields
     callback connect-platform(string);
     in-out property <bool> login-busy;

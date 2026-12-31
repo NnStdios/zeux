@@ -33,7 +33,10 @@ mod linkcheck;
 mod hop;
 mod images;
 mod lastroom;
+#[cfg(not(target_os = "android"))]
+mod keepass;
 mod later;
+mod logins;
 mod marks;
 pub mod launch;
 mod material;
@@ -3746,6 +3749,9 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_cancel_login(|| backend::cancel_login());
     s.on_pick_login_method(|p, i| backend::pick_login_method(&p, i.max(0) as usize));
     s.on_connect_platform(|p| backend::connect_platform(&p));
+    s.on_look_for_logins(|| logins::look(&ui()));
+    s.on_login_fill_ask(|p, server, user| logins::ask(&ui(), &p, &server, &user));
+    s.on_login_fill_pick(|at| logins::pick(&ui(), at));
     s.on_add_mumble_server(|server, password| backend::add_mumble_server(&server, &password));
     s.on_server_link(|what| {
         with_app(|app, ui| {

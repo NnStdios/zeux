@@ -36,6 +36,8 @@ enum Came {
     Back,
     /// Its battery limits may be others now.
     Limits,
+    /// A user name and password from Android's dialog for them.
+    Login(String, String),
 }
 
 thread_local! {
@@ -365,6 +367,7 @@ fn came() {
             Came::Open(account, room) => open_room(account, room, 20),
             Came::Back => crate::ui().invoke_back(),
             Came::Limits => limits(&crate::ui()),
+            Came::Login(user, password) => crate::logins::came(&crate::ui(), vec![crate::logins::Login { user, password, ..Default::default() }]),
             Came::Shared(text, files) => with_app(|app, ui| backend::shared_here(app, ui, &text, files)),
         }
     }
@@ -407,6 +410,22 @@ pub fn back<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>) {
 #[jni_mangle("com.nnstdios.zeux.ZeuxActivity", "limitsChanged")]
 pub fn limits_changed<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>) {
     from_java(env, |_| Ok(Came::Limits));
+}
+
+#[jni_mangle("com.nnstdios.zeux.ZeuxActivity", "signIn")]
+pub fn sign_in<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, user: JString<'l>, password: JString<'l>) {
+    from_java(env, |env| Ok(Came::Login(user.try_to_string(env)?, password.try_to_string(env)?)));
+}
+
+/// A password manager is set to fill other apps' fields.
+pub fn autofills() -> bool {
+    ask(jni_str!("autofills")).unwrap_or(false)
+}
+
+/// Android's own dialog for a user name and password, which that password manager fills
+/// (`Came::Login`).
+pub fn ask_login(server: &str) {
+    tell(jni_str!("askLogin"), jni_sig!((JString) -> void), &[server]);
 }
 
 #[jni_mangle("com.nnstdios.zeux.ZeuxActivity")]

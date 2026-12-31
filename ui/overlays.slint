@@ -189,6 +189,24 @@ export component AddAccountModal inherits Glass {
         AppState.look-for-plugins();
     }
     changed p => { AppState.login-protocol(root.p); }
+    property <bool> filled: AppState.login-filled.on;
+    changed filled => {
+        if (root.filled) {
+            if (AppState.login-filled.user != "" && !root.server-step) {
+                root.handle = AppState.login-filled.user;
+                if (root.p == "matrix" && root.server == "") {
+                    root.auto-server = AppState.login-server-of(root.handle);
+                    root.server = root.auto-server;
+                }
+            }
+            root.password = AppState.login-filled.password;
+            if (root.p == "matrix" && AppState.login-filled.key != "") {
+                root.extra = AppState.login-filled.key;
+            }
+            // (the fields have it now)
+            AppState.login-filled = { on: false, user: "", password: "", key: "" };
+        }
+    }
     ml := VerticalLayout {
         padding: 22px;
         spacing: 16px;
@@ -485,6 +503,50 @@ export component AddAccountModal inherits Glass {
                 color: Theme.text-faint;
                 font-size: Theme.fs-xs;
                 wrap: word-wrap;
+            }
+        }
+        // (a new Mumble identity has no password)
+        if AppState.login-fill != "" && AppState.login-fits && AppState.login-step == "" && (root.p != "mumble" || root.server-step): VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: start;
+                Button {
+                    text: AppState.login-fill-busy ? "Waiting for " + AppState.login-fill + "…" : "Fill from " + AppState.login-fill;
+                    kind: "secondary";
+                    height: 30px;
+                    enabled: !AppState.login-fill-busy && !AppState.login-busy;
+                    clicked => { AppState.login-fill-ask(root.p, root.server, root.handle); }
+                }
+            }
+            if AppState.login-found.length > 0: Rectangle {
+                height: min(AppState.login-found.length, 4) * 34px + 8px;
+                border-radius: Theme.r-lg;
+                border-width: 1px;
+                border-color: Theme.glass-border;
+                background: Theme.glass;
+                clip: true;
+                ListView {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height - 8px;
+                    for l in AppState.login-found: Rectangle {
+                        height: 34px;
+                        border-radius: Theme.r-sm;
+                        background: lta.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 10px;
+                            Text { text: l.user; color: Theme.text; font-size: Theme.fs-sm; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            Text { text: l.name; color: Theme.text-faint; font-size: Theme.fs-xs; vertical-alignment: center; overflow: elide; }
+                        }
+                        lta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { AppState.login-fill-pick(l.at); }
+                        }
+                    }
+                }
             }
         }
         if AppState.login-error != "": Text {

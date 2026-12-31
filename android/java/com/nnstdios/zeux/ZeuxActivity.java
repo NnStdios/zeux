@@ -1,6 +1,7 @@
 package com.nnstdios.zeux;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -30,9 +31,14 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.text.InputType;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
+import android.view.View;
+import android.view.autofill.AutofillManager;
 import android.webkit.MimeTypeMap;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import java.io.File;
@@ -77,6 +83,9 @@ public class ZeuxActivity extends NativeActivity {
 
     /** Back, pressed while nothing in Zeux had the keyboard. */
     private static native void back();
+
+    /** A user name and password, from the dialog askLogin opened. */
+    private static native void signIn(String user, String password);
 
     /** Android's list of apps without battery limits is another now. */
     private static native void limitsChanged();
@@ -219,6 +228,50 @@ public class ZeuxActivity extends NativeActivity {
         // (a name another app gave: no folders in it)
         name = name == null ? "" : name.replaceAll("[/\\\\\\x00-\\x1f]", "_").trim();
         return name.isEmpty() || name.equals(".") || name.equals("..") ? "file" : name;
+    }
+
+    public boolean autofills() {
+        AutofillManager m = getSystemService(AutofillManager.class);
+        return m != null && m.isEnabled();
+    }
+
+    // Zeux draws its own text fields, and a password manager fills only Android's
+    public void askLogin(String server) {
+        runOnUiThread(() -> {
+            EditText user = field("User name", View.AUTOFILL_HINT_USERNAME, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            EditText password = field("Password", View.AUTOFILL_HINT_PASSWORD, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            LinearLayout both = new LinearLayout(this);
+            both.setOrientation(LinearLayout.VERTICAL);
+            int side = (int) (20 * getResources().getDisplayMetrics().density);
+            both.setPadding(side, side / 2, side, 0);
+            both.addView(user);
+            both.addView(password);
+            AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Sign in to " + server)
+                .setView(both)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Fill in", (x, y) -> {
+                    String u = user.getText().toString(), p = password.getText().toString();
+                    in(() -> signIn(u, p));
+                })
+                .create();
+            d.setOnShowListener(x -> {
+                user.requestFocus();
+                getSystemService(AutofillManager.class).requestAutofill(user);
+            });
+            // (a tap beside it, with the keyboard moving it about, would lose what is typed)
+            d.setCanceledOnTouchOutside(false);
+            d.show();
+        });
+    }
+
+    private EditText field(String label, String hint, int type) {
+        EditText e = new EditText(this);
+        e.setHint(label);
+        e.setInputType(type);
+        e.setAutofillHints(hint);
+        e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+        return e;
     }
 
     public void pick(boolean many, boolean pictures) {
