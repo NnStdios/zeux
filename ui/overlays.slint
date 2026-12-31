@@ -710,6 +710,24 @@ export component UserProfileCard inherits Glass {
                             tone: root.u.role-color == transparent ? Theme.accent : root.u.role-color;
                             y: (parent.height - self.height) / 2;
                         }
+                        // compared emoji with them (Matrix), or not yet
+                        if AppState.user-trust == "verified": Chip {
+                            text: "Verified";
+                            tone: Theme.success;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        if AppState.user-trust == "changed": Chip {
+                            text: "New keys";
+                            tone: Theme.warning;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        if AppState.user-trust == "new" || AppState.user-trust == "changed": Button {
+                            text: AppState.user-trust == "new" ? "Verify…" : "Verify again…";
+                            kind: "ghost";
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            clicked => { AppState.user-verify(); }
+                        }
                     }
                     if root.u.handle != root.u.name: HorizontalLayout {
                         spacing: 7px;
@@ -1060,6 +1078,34 @@ export component UserMenu inherits Glass {
         if AppState.user.may-remove || AppState.user.may-ban: Divider { }
         if AppState.user.may-remove: RemoveLine { }
         if AppState.user.may-ban: RemoveLine { ban: true; }
+        if AppState.user-trust == "new" || AppState.user-trust == "changed": Divider { }
+        if AppState.user-trust == "new" || AppState.user-trust == "changed": Rectangle {
+            height: 30px;
+            border-radius: Theme.r-sm;
+            background: vta.has-hover ? Theme.hover-strong : transparent;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 12px;
+                spacing: 10px;
+                Image {
+                    source: Icons.shield;
+                    width: 15px;
+                    height: 15px;
+                    y: (parent.height - self.height) / 2;
+                    colorize: AppState.user-trust == "changed" ? Theme.warning : Theme.text-muted;
+                }
+                Text {
+                    text: AppState.user-trust == "changed" ? "Verify again…" : "Verify…";
+                    color: Theme.text;
+                    font-size: Theme.fs-sm;
+                    vertical-alignment: center;
+                }
+            }
+            vta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.user-verify(); }
+            }
+        }
         if AppState.user-block != 0: Divider { }
         if AppState.user-block != 0: RemoveLine { block: true; }
         // their voice volume, for you only (0–200 %)

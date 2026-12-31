@@ -307,6 +307,7 @@ export component AccountDialog inherits Glass {
                     border-color: Theme.glass-border;
                     kt := TextInput {
                         x: 12px;
+                        y: 10px;
                         width: parent.width - 24px;
                         text: AppState.e2ee-text;
                         read-only: true;
@@ -349,12 +350,17 @@ export component AccountDialog inherits Glass {
 
             if step == "sas": VerticalLayout {
                 spacing: 12px;
-                Line { text: "Do these emoji show on the other session, in the same order?"; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: center;
-                    for e in AppState.e2ee-emojis: VerticalLayout {
-                        width: 70px;
+                Line { text: AppState.e2ee-with == "" ? "Do these emoji show on the other session, in the same order?" : "Do the same emoji show for " + AppState.e2ee-with + ", in the same order? Ask them another way than in this chat: in person, or in a call."; }
+                // seven in a row, or four and three where they don't fit
+                emojis := Rectangle {
+                    property <int> across: Theme.phone ? 4 : 7;
+                    property <length> cell: self.width / self.across;
+                    height: ceil(AppState.e2ee-emojis.length / self.across) * 66px;
+                    for e[i] in AppState.e2ee-emojis: VerticalLayout {
+                        x: mod(i, emojis.across) * emojis.cell;
+                        y: floor(i / emojis.across) * 66px;
+                        width: emojis.cell;
+                        height: 60px;
                         spacing: 4px;
                         Text {
                             text: e;
@@ -364,19 +370,12 @@ export component AccountDialog inherits Glass {
                             vertical-alignment: center;
                             height: 40px;
                         }
-                    }
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: center;
-                    for e in AppState.e2ee-emoji-names: Text {
-                        width: 70px;
-                        text: e;
-                        font-family: Theme.emoji-family;
-                        color: Theme.text-muted;
-                        font-size: Theme.fs-xs;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
+                        Text {
+                            text: AppState.e2ee-emoji-names[i];
+                            color: Theme.text-muted;
+                            font-size: Theme.fs-xs;
+                            horizontal-alignment: center;
+                        }
                     }
                 }
                 HorizontalLayout {

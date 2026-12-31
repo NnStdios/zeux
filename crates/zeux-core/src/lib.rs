@@ -941,7 +941,16 @@ pub enum Event {
     /// A short note for the user (a toast).
     Notice { account: String, text: String },
     /// Where an account's encryption stands, or a step of setting it up / verifying.
-    E2ee { account: String, status: E2eeStatus, step: E2eeStep },
+    /// `with`: somebody else being verified, by name ("": the account's own sessions).
+    E2ee {
+        account: String,
+        status: E2eeStatus,
+        step: E2eeStep,
+        #[serde(default)]
+        with: String,
+    },
+    /// Whether somebody is who they say (`E2eeAction::TrustOf`; again once they were verified).
+    Trust { account: String, user: String, trust: Trust },
     /// The account was just added (login worked): the UI can close its login dialog.
     LoggedIn { account: String },
     /// A chat the user asked for is ready: open it (once it is in the sidebar).
@@ -1086,6 +1095,19 @@ pub enum AfterSave {
     View,
 }
 
+/// What an account knows of somebody else's encryption identity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trust {
+    /// They have none, or it isn't known: nothing to verify.
+    #[default]
+    Unknown,
+    /// Never compared.
+    New,
+    Verified,
+    /// They were verified, and have another one now.
+    Changed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum E2eeStep {
     /// Nothing going on: just the status.
@@ -1116,6 +1138,10 @@ pub enum E2eeAction {
     Recover(String),
     /// Ask the account's other sessions to verify this one.
     VerifyWithDevice,
+    /// Ask somebody else to compare emojis (in the direct chat with them).
+    VerifyUser(String),
+    /// Whether somebody else is verified (`Event::Trust`).
+    TrustOf(String),
     AcceptIncoming,
     SasConfirm,
     SasMismatch,

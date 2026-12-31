@@ -2893,6 +2893,7 @@ pub fn wire(win: &AppWindow) {
         })
     });
     s.on_user_block_ask(|| with_app(|app, ui| crate::backend::ask_block(app, ui)));
+    s.on_user_verify(|| with_app(|app, ui| crate::backend::verify_user(app, ui)));
     s.on_unblock(|user| with_app(|app, _| crate::backend::block(app, &user, false)));
     s.on_user_remove(|ban| with_app(|app, ui| crate::backend::ask_remove(app, ui, ban)));
     s.on_user_profile(|| {

@@ -2827,7 +2827,21 @@ fn apply_events(app: &mut App, ui: &AppWindow, events: Vec<Event>) {
                     st(ui).set_media_fetching("".into());
                 }
             }
-            Event::E2ee { account, status, step } => e2ee_event(ui, &account, status, step),
+            Event::E2ee { account, status, step, with } => {
+                st(ui).set_e2ee_with(with.into());
+                e2ee_event(ui, &account, status, step)
+            }
+            Event::Trust { user, trust, .. } => {
+                let s = st(ui);
+                if s.get_user().handle == user.as_str() {
+                    s.set_user_trust(match trust {
+                        core::Trust::Unknown => "",
+                        core::Trust::New => "new",
+                        core::Trust::Verified => "verified",
+                        core::Trust::Changed => "changed",
+                    }.into());
+                }
+            }
             Event::ChatReady { account, room } => {
                 let s = st(ui);
                 s.set_new_chat_busy(false);
@@ -3860,6 +3874,35 @@ pub fn block_state(app: &App, ui: &AppWindow) {
         true if s.get_blocked().iter().any(|b| b == u.handle) => 2,
         true => 1,
     });
+    // whether they are verified, for the same people
+    s.set_user_trust("".into());
+    if can && let Some(a) = verifier(app) {
+        account_cmd(&a, AccountCommand::E2ee(E2eeAction::TrustOf(u.handle.to_string())));
+    }
+}
+
+/// The Matrix account that verifies people: the open chat's, else this profile's first.
+fn verifier(app: &App) -> Option<String> {
+    let all = matrix_accounts();
+    room_key(app).map(|k| k.0).filter(|a| all.contains(a)).or_else(|| all.into_iter().next())
+}
+
+/// Asks whoever the open menu or card is about to compare emojis; the account's dialog shows how
+/// it goes.
+pub fn verify_user(app: &App, ui: &AppWindow) {
+    let s = st(ui);
+    let who = s.get_user().handle.to_string();
+    let Some(id) = verifier(app) else { return };
+    let Some(row) = with_net(|n| n.accounts.iter().position(|a| a.id == id).map(|i| ui_account(i, &n.accounts[i]))).flatten() else { return };
+    s.set_show_user(false);
+    s.set_show_user_menu(false);
+    with_net(|n| n.dialog = Some(id.clone()));
+    s.set_account_shown(row);
+    s.set_e2ee_with(s.get_user().name);
+    s.set_e2ee_step("waiting".into());
+    s.set_e2ee_text(format!("Asking {who}…").into());
+    s.set_show_account(true);
+    account_cmd(&id, AccountCommand::E2ee(E2eeAction::VerifyUser(who)));
 }
 
 /// Block (after asking) or unblock whoever the open menu is about.
@@ -8947,7 +8990,8 @@ pub fn account_action(action: &str, text: &str) {
         "confirm" => {
             e2ee(E2eeAction::SasConfirm);
             s.set_e2ee_step("confirmed".into());
-            s.set_e2ee_text("Waiting for the other session to confirm…".into());
+            let with = s.get_e2ee_with();
+            s.set_e2ee_text(format!("Waiting for {} to confirm…", if with.is_empty() { "the other session" } else { with.as_str() }).into());
         }
         // a check nobody looks at any longer ends on the other side too, unless our part is done
         "close" => {

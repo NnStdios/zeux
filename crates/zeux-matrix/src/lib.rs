@@ -558,10 +558,28 @@ impl Account {
         let mut republish: Option<Pin<Box<tokio::time::Sleep>>> = None;
         // verification requests from the account's other sessions
         let (req_tx, mut req_rx) = mpsc::unbounded_channel();
+        let tx = req_tx.clone();
         self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent, client: Client| {
-            let tx = req_tx.clone();
+            let tx = tx.clone();
             async move {
                 if let Some(r) = client.encryption().get_verification_request(&ev.sender, &ev.content.transaction_id).await {
+                    let _ = tx.send(r);
+                }
+            }
+        });
+        // and from other people, which come as messages of a chat with them
+        let (tx, me) = (req_tx, self.me.clone());
+        self.client.add_event_handler(move |ev: matrix_sdk::ruma::events::room::message::OriginalSyncRoomMessageEvent, client: Client| {
+            let (tx, me) = (tx.clone(), me.clone());
+            async move {
+                let MessageType::VerificationRequest(r) = &ev.content.msgtype else { return };
+                if ev.sender == me || r.to != me {
+                    return;
+                }
+                // (one that was answered, given up or is too old isn't there any more)
+                if let Some(r) = client.encryption().get_verification_request(&ev.sender, &ev.event_id).await
+                    && !r.is_done() && !r.is_cancelled() && !r.is_ready()
+                {
                     let _ = tx.send(r);
                 }
             }
@@ -1547,7 +1565,7 @@ impl Account {
         if st.verified && st.recovery {
             self.index_keys(true);
         }
-        self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status });
+        self.ctx.send(Event::E2ee { account: self.ctx.id.clone(), status: st, step: E2eeStep::Status, with: String::new() });
         self.retry_all();
     }
 
@@ -1635,6 +1653,22 @@ impl Account {
                     Ok(req) => self.start_flow(req),
                     Err(e) => spawn_step(step(E2eeStep::Error(format!("Couldn't ask: {e}")))).await,
                 }
+            }
+            E2eeAction::VerifyUser(user) => {
+                let Ok(user) = OwnedUserId::try_from(user) else { return };
+                spawn_step(step(E2eeStep::Waiting(format!("Asking {user}…")))).await;
+                match e2ee::ask(&self.client, &user).await {
+                    Ok(req) => self.start_flow(req),
+                    Err(e) => spawn_step(step(E2eeStep::Error(e))).await,
+                }
+            }
+            E2eeAction::TrustOf(user) => {
+                let Ok(user) = OwnedUserId::try_from(user) else { return };
+                let (c, ev, account) = (self.client.clone(), self.ctx.events.clone(), self.ctx.id.clone());
+                tokio::spawn(async move {
+                    let trust = e2ee::trust_of(&c, &user).await;
+                    ev.send(Event::Trust { account, user: user.to_string(), trust });
+                });
             }
             E2eeAction::AcceptIncoming => {
                 if let Some(tx) = &self.verify {
@@ -2578,6 +2612,8 @@ async fn threads(r: Room, room: String, ev: Events, account: String) {
     }
 }
 
+const ASKS_TO_VERIFY: &str = "🛡️ Asked to verify each other by comparing emoji";
+
 /// What a message of this type says: its text, or its file and caption.
 fn fill_from(m: &mut MessageInfo, kind: &MessageType) {
     match kind {
@@ -2619,6 +2655,8 @@ fn fill_from(m: &mut MessageInfo, kind: &MessageType) {
             m.media = media::info_of(&media::Content::Msg(kind.clone()));
         }
         MessageType::Location(l) => m.text = location_text(&l.body, &l.geo_uri),
+        // (its own text is for apps that don't know this)
+        MessageType::VerificationRequest(_) => m.text = ASKS_TO_VERIFY.into(),
         other => m.text = other.body().to_string(),
     }
 }
@@ -3552,6 +3590,7 @@ fn preview_of(t: &MessageType) -> String {
         MessageType::Video(f) => media(f.caption(), MediaKind::Video, false, false, &f.filename, &f.body),
         MessageType::Audio(f) => media(f.caption(), MediaKind::Audio, false, f.voice.is_some(), &f.filename, &f.body),
         MessageType::Location(_) => "📍 Location".into(),
+        MessageType::VerificationRequest(_) => ASKS_TO_VERIFY.into(),
         other => shown_text(other.body(), html_of(other)),
     };
     strip_reply_fallback(&text).to_string()
