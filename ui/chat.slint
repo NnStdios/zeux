@@ -2,7 +2,7 @@
 import { ListView } from "std-widgets.slint";
 import { Theme, Motion } from "theme.slint";
 import { Icons } from "icons.slint";
-import { AppState, Message, TextBlock, Embed, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory, Caps } from "state.slint";
+import { AppState, Message, TextBlock, Embed, CloudItem, Reaction, Reactor, Member, GifItem, VimMark, PendingFile, EmojiCategory, Caps, SelEnd } from "state.slint";
 import { Glass, Avatar, EmojiPic, IconButton, Badge, Chip, SectionLabel, Divider, Skeleton, SearchField, Kbd, SmoothCaret, CaretSpill, VimMarks, TypeGhosts, Button, FSlider, Waveform, SoftScroll, Glide, IslandRing, SelectFlash, Spinner } from "components.slint";
 import { InlinePlayer, SpeedButton, VolumePop } from "overlays.slint";
 import { CallPanel } from "call.slint";
@@ -3877,6 +3877,85 @@ export component ChatPanel inherits Rectangle {
                 SkeletonRow { w1: 90px; w2: 300px; image: true; room: root.width - 120px; }
                 SkeletonRow { w1: 140px; w2: 520px; room: root.width - 120px; }
                 SkeletonRow { w1: 80px; w2: 260px; room: root.width - 120px; }
+            }
+            // text selected with a finger: a handle at either end of it (they may pass each
+            // other), which follows the list and is moved by a finger on it
+            if AppState.copy-bar && AppState.touch: handles := Rectangle {
+                // where the finger is, seen from the line's middle it holds on to
+                property <length> off-x;
+                property <length> off-y;
+                property <length> at-x;
+                property <length> at-y;
+                function move() {
+                    AppState.handle-drag(handles.at-x - handles.off-x, handles.at-y - handles.off-y);
+                    AppState.place-handles();
+                }
+                init => { AppState.place-handles(); }
+                Timer {
+                    interval: 16ms;
+                    running: true;
+                    triggered => {
+                        // near the top or the bottom the list goes along
+                        let y = handles.at-y - handles.absolute-position.y;
+                        let push = !AppState.sel-grabbed ? 0
+                            : y < 48px ? clamp((48px - y) / 48px, 0, 1)
+                            : y > handles.height - 48px ? -clamp((y - handles.height + 48px) / 48px, 0, 1) : 0;
+                        if (push != 0) {
+                            let from = list.content-y;
+                            list.content-y = clamp(from + push * 10px, min(0px, list.visible-height - list.content-height), 0px);
+                            if (list.content-y != from) {
+                                root.by-hand();
+                                handles.move();
+                            }
+                        }
+                        AppState.place-handles();
+                    }
+                }
+                // (counted, not one for each end: those change as it's dragged, and new ones would be
+                // made in place of the one the finger has)
+                for i in 2: Rectangle {
+                    property <SelEnd> end: i == 0 ? AppState.sel-a : AppState.sel-b;
+                    property <length> px: end.x - handles.absolute-position.x;
+                    property <length> py: end.y + end.h - handles.absolute-position.y;
+                    // a drop hanging from the line, its corner at the text
+                    visible: AppState.sel-ends && self.py > 0px && self.py < handles.height + 4px;
+                    x: self.px - self.width / 2;
+                    y: self.py - 4px;
+                    width: 44px;
+                    height: 40px;
+                    Rectangle {
+                        x: i == 0 ? parent.width / 2 - self.width : parent.width / 2;
+                        y: 4px;
+                        width: 20px;
+                        height: 20px;
+                        border-radius: 10px;
+                        border-top-right-radius: i == 0 ? 0px : 10px;
+                        border-top-left-radius: i == 0 ? 10px : 0px;
+                        background: Theme.accent;
+                    }
+                    TouchArea {
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                                AppState.finger-grabs();
+                                AppState.sel-grabbed = AppState.handle-grab(i == 0);
+                                handles.at-x = self.absolute-position.x + self.mouse-x;
+                                handles.at-y = self.absolute-position.y + self.mouse-y;
+                                handles.off-x = handles.at-x - end.x;
+                                handles.off-y = handles.at-y - end.y - end.h / 2;
+                            }
+                            if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                AppState.sel-grabbed = false;
+                            }
+                        }
+                        moved => {
+                            if (AppState.sel-grabbed) {
+                                handles.at-x = self.absolute-position.x + self.mouse-x;
+                                handles.at-y = self.absolute-position.y + self.mouse-y;
+                                handles.move();
+                            }
+                        }
+                    }
+                }
             }
             // text selected with a finger: copied from here
             if AppState.copy-bar: Rectangle {

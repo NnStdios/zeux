@@ -3070,6 +3070,109 @@ pub mod cross_selection {
         position: LogicalPoint,
         window_adapter: &Rc<dyn WindowAdapter>,
     ) {
+        let p = origin_rc.map_to_window(origin_rc.geometry().origin + position.to_vector());
+        run_to(origin, origin_rc, origin.anchor_position_byte_offset(), p, window_adapter);
+    }
+
+    /// An end of the selection a finger moves: the other one, which stays (`grab`).
+    struct Held {
+        text: ItemWeak,
+        offset: i32,
+    }
+    crate::thread_local!(static HELD: RefCell<Option<Held>> = const { RefCell::new(None) });
+
+    /// The selection's two ends in the order of the text: the texts they are in and the offsets.
+    fn ends_at(window: &WindowInner) -> Option<[(ItemRc, i32); 2]> {
+        let across = CROSS.with(|c| c.borrow().clone());
+        let (first, last) = match (across.first(), across.last()) {
+            (Some(a), Some(b)) => (a.upgrade()?, b.upgrade()?),
+            _ => {
+                let i = window.focus_item.borrow().upgrade()?;
+                (i.clone(), i)
+            }
+        };
+        let start = first.downcast::<StyledTextItem>()?.as_pin_ref().selection_range()?.start;
+        let end = last.downcast::<StyledTextItem>()?.as_pin_ref().selection_range()?.end;
+        Some([(first, start as i32), (last, end as i32)])
+    }
+
+    /// Where the selection starts and ends in the window, each as the line's height there (no
+    /// width). `None` with nothing selected.
+    pub fn ends(window: &crate::api::Window) -> Option<[LogicalRect; 2]> {
+        use crate::items::TextCursorAffinity::{NextCharacter, PreviousCharacter};
+        let inner = WindowInner::from_pub(window);
+        let adapter = inner.window_adapter();
+        let scale = crate::lengths::ScaleFactor::new(inner.scale_factor());
+        let at = |(it, offset): &(ItemRc, i32), affinity| {
+            let t = it.downcast::<StyledTextItem>()?;
+            let r = window_rect(it);
+            let caret = crate::textlayout::sharedparley::caret_rect(
+                scale,
+                t.as_pin_ref(),
+                it,
+                r.size,
+                *offset as usize,
+                affinity,
+                window,
+                adapter.renderer().text_layout_cache(),
+            )?;
+            Some(caret.translate(r.origin.to_vector()))
+        };
+        let [a, b] = ends_at(inner)?;
+        Some([at(&a, NextCharacter)?, at(&b, PreviousCharacter)?])
+    }
+
+    /// A finger takes hold of the selection's first (or its last) end: `drag` moves that one.
+    pub fn grab(window: &crate::api::Window, first: bool) -> bool {
+        let stays = ends_at(WindowInner::from_pub(window)).map(|[a, b]| if first { b } else { a });
+        let held = stays.map(|(it, offset)| Held { text: it.downgrade(), offset });
+        let is = held.is_some();
+        HELD.with(|h| *h.borrow_mut() = held);
+        is
+    }
+
+    /// The end taken hold of goes to `p` (in the window), by the character. It may pass the
+    /// other one; a selection of nothing isn't made.
+    pub fn drag(window: &crate::api::Window, p: LogicalPoint) {
+        let held = HELD.with(|h| {
+            h.borrow().as_ref().and_then(|h| Some((h.text.upgrade()?, h.offset)))
+        });
+        let Some((it, offset)) = held else { return };
+        let Some(t) = it.downcast::<StyledTextItem>() else { return };
+        run_to(t.as_pin_ref(), &it, offset, p, &WindowInner::from_pub(window).window_adapter());
+        let t = t.as_pin_ref();
+        if !active() {
+            // within the one text, which then holds the selection as the one with the focus does
+            let window = WindowInner::from_pub(window);
+            let adapter = window.window_adapter();
+            let r = window_rect(&it);
+            let local = LogicalPoint::new(p.x - r.origin.x, p.y - r.origin.y);
+            let scale = crate::lengths::ScaleFactor::new(window.scale_factor());
+            let to = crate::textlayout::sharedparley::byte_offset_under_cursor(
+                scale,
+                t,
+                &it,
+                r.size,
+                local * scale,
+                adapter.window(),
+                adapter.renderer().text_layout_cache(),
+            );
+            if let Some(to) = to.map(|o| o as i32).filter(|o| *o != offset) {
+                window.set_focus_item(&it, true, crate::input::FocusReason::PointerClick);
+                t.set_selection_offsets(offset, to);
+            }
+        }
+    }
+
+    /// Selects from `anchor` in `origin` to `p` (in the window) if that is in another text;
+    /// what is selected within `origin` alone is up to the caller.
+    fn run_to(
+        origin: Pin<&StyledTextItem>,
+        origin_rc: &ItemRc,
+        anchor: i32,
+        p: LogicalPoint,
+        window_adapter: &Rc<dyn WindowAdapter>,
+    ) {
         let mut list = origin_rc.parent_item(ParentItemTraversalMode::StopAtPopups);
         while let Some(l) = &list {
             if l.downcast::<crate::items::Flickable>().is_some() {
@@ -3078,7 +3181,6 @@ pub mod cross_selection {
             list = l.parent_item(ParentItemTraversalMode::StopAtPopups);
         }
         let Some(list) = list else { return };
-        let p = origin_rc.map_to_window(origin_rc.geometry().origin + position.to_vector());
         let mut texts: Vec<(ItemRc, LogicalRect)> = Vec::new();
         list.visit_descendants_impl(&mut |it: &ItemRc| {
             if it.downcast::<StyledTextItem>().is_some_and(|t| t.as_pin_ref().selectable()) {
@@ -3109,7 +3211,6 @@ pub mod cross_selection {
         let below = texts.iter().rposition(|(_, r)| r.min_y() <= p.y).filter(|&t| t > ia);
         let above = texts.iter().position(|(_, r)| r.max_y() > p.y).filter(|&t| t < ia);
         let mut sel: Vec<(usize, i32, i32)> = Vec::new();
-        let anchor = origin.anchor_position_byte_offset();
         if let Some(t) = below {
             sel.push((ia, anchor, len(origin)));
             for k in ia + 1..t {

@@ -390,6 +390,24 @@ pub fn byte_offset_under_cursor(
     })
 }
 
+/// Zeux: where the caret would be at `byte_offset` in the raw text, in the item's coordinates.
+#[cfg(feature = "std")]
+pub fn caret_rect(
+    scale_factor: ScaleFactor,
+    text: Pin<&dyn crate::item_rendering::RenderText>,
+    item_rc: &crate::item_tree::ItemRc,
+    size: LogicalSize,
+    byte_offset: usize,
+    affinity: crate::items::TextCursorAffinity,
+    window: &crate::api::Window,
+    cache: Option<&TextLayoutCache>,
+) -> Option<LogicalRect> {
+    with_render_text_layout(scale_factor, text, Some(item_rc), size, window, cache, |layout| {
+        layout.cursor_rect_for_byte_offset(byte_offset, affinity, PhysicalLength::new(1.0))
+            / scale_factor
+    })
+}
+
 /// Fills the highlight behind `range` and returns what recolors its glyphs.
 /// `None` when nothing of the range is on a drawn line.
 fn draw_selection_background<'a, R: GlyphRenderer>(

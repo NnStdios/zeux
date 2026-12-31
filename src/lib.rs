@@ -2570,6 +2570,8 @@ fn touched(ui: &AppWindow, t: i_slint_core::window::Touched, x: f32, y: f32) -> 
             f.moves(x, Instant::now());
             s.invoke_slide_end(if lifted { f.goes(ui.window().size().width as f32 / ui.window().scale_factor().max(0.1)) } else { 0 });
         }
+        // (on a handle of the selection: it stays)
+        Touched::Tap { .. } if s.get_sel_grabbed() => {}
         Touched::Tap { text } => {
             drag_pressed(ui);
             count_after(ui.as_weak(), move |s| {
@@ -3820,6 +3822,28 @@ fn wire_callbacks(win: &AppWindow) {
     s.on_finger_bounces(i_slint_core::window::finger_bounces);
     // (the window was made before that was there to be called)
     i_slint_core::window::finger_bounces(s.get_soft_ends() > 0.0);
+    // the ends of a selection a finger made (chat.slint's handles)
+    let weak = ui().as_weak();
+    s.on_place_handles(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = st(&ui);
+        match i_slint_core::items::cross_selection::ends(ui.window()) {
+            Some([a, b]) => {
+                s.set_sel_a(SelEnd { x: a.origin.x, y: a.origin.y, h: a.size.height });
+                s.set_sel_b(SelEnd { x: b.origin.x, y: b.origin.y, h: b.size.height });
+                s.set_sel_ends(true);
+            }
+            None => s.set_sel_ends(false),
+        }
+    });
+    let weak = ui().as_weak();
+    s.on_handle_grab(move |first| weak.upgrade().is_some_and(|ui| i_slint_core::items::cross_selection::grab(ui.window(), first)));
+    let weak = ui().as_weak();
+    s.on_handle_drag(move |x, y| {
+        if let Some(ui) = weak.upgrade() {
+            i_slint_core::items::cross_selection::drag(ui.window(), i_slint_core::lengths::LogicalPoint::new(x, y));
+        }
+    });
     s.on_copy_selected(|| with_app(|app, ui| copy_selected(app, ui)));
     s.on_copy_messages(|| with_app(|app, ui| copy_messages(app, ui)));
     s.on_let_go_messages(|| with_app(|_, ui| let_go_messages(ui)));

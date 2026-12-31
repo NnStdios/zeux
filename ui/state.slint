@@ -870,6 +870,8 @@ export struct CommonChat {
     place: string,
 }
 
+// An end of the text a finger selected, in the window: `h` is how tall its line is.
+export struct SelEnd { x: length, y: length, h: length }
 export struct UserProfile {
     name: string,
     avatar: string,       // see AppState.avatar-of
@@ -1642,6 +1644,15 @@ export global AppState {
     callback finger-grabs();
     // whether a list a finger drags past its end stretches (Soft ends)
     callback finger-bounces(bool);
+    // the ends of that text, each where its line is in the window, and a finger on one of the
+    // handles there: it takes hold of the first or the last end, and moves it
+    in-out property <bool> sel-ends;
+    in-out property <SelEnd> sel-a;
+    in-out property <SelEnd> sel-b;
+    in-out property <bool> sel-grabbed;
+    callback place-handles();
+    callback handle-grab(bool) -> bool;
+    callback handle-drag(length, length);
     callback copy-selected();
     in-out property <bool> android;
     // the window has no smallest size (a phone's, or a test's)
