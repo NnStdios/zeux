@@ -9,10 +9,11 @@
 # ~/Android/Sdk) with a platform, build-tools and an NDK, the newest of each being used:
 #   sdkmanager "platforms;android-36" "build-tools;36.1.0" "ndk;30.0.16248370"
 # (NDK 30 or later: Skia is built with its libc++.) No Gradle: it is one library and three Java
-# classes.
+# classes, and libmpv for the player, which is downloaded once (its hash is checked).
 #
 # The bundled font (scripts/build-font.sh) goes in too, and is built if it isn't there yet;
-# $ZEUX_NO_FONT=1 leaves it out (Zeux uses the phone's then).
+# $ZEUX_NO_FONT=1 leaves it out (Zeux uses the phone's then). $ZEUX_NO_MPV=1 leaves out libmpv
+# (videos open in another app then).
 #
 # Signing: $ZEUX_KEYSTORE (with $ZEUX_KEYSTORE_PASS, and $ZEUX_KEY_ALIAS if it has several), or a
 # debug key made once in ~/.android. Android installs an update only over an app with the same
@@ -43,6 +44,18 @@ if [ ! -f fonts/bundled/family.txt ] && [ "${ZEUX_NO_FONT:-}" != 1 ]; then
   bash scripts/build-font.sh
 fi
 
+# libmpv with its FFmpeg, built for Android by the Findroid project (GPL 3 or later; sources:
+# https://github.com/jarnedemeulemeester/libmpv-android)
+mpv_version=1.1.0
+mpv_sum=20fd972e70d8e73bf8900d911f3ae0eeae354606baeb0fe58caa1a6380e196aa
+mpv="${CARGO_TARGET_DIR:-target}/libmpv/libmpv-$mpv_version.aar"
+if [ "${ZEUX_NO_MPV:-}" != 1 ] && ! echo "$mpv_sum  $mpv" | sha256sum -c --quiet - 2>/dev/null; then
+  mkdir -p "$(dirname "$mpv")"
+  curl -fsSL -o "$mpv.part" "https://repo1.maven.org/maven2/dev/jdtech/mpv/libmpv/$mpv_version/libmpv-$mpv_version.aar"
+  echo "$mpv_sum  $mpv.part" | sha256sum -c --quiet -
+  mv "$mpv.part" "$mpv"
+fi
+
 target="$arch-linux-android"
 rustup target add "$target" >/dev/null 2>&1 || true
 bin="$ndk/toolchains/llvm/prebuilt/$(ls "$ndk/toolchains/llvm/prebuilt" | head -n 1)/bin"
@@ -57,6 +70,16 @@ rm -rf "$out"
 mkdir -p "$out/classes" "$out/lib/$abi" "$out/assets" dist
 cp "${CARGO_TARGET_DIR:-target}/$target/$profile/libzeux_ui.so" "$out/lib/$abi/"
 "$bin/llvm-strip" "$out/lib/$abi/libzeux_ui.so"
+
+# (all of it but libplayer.so, the Java side's)
+[ "${ZEUX_NO_MPV:-}" = 1 ] || python3 -I - "$mpv" "$abi" "$out/lib/$abi" <<'PY'
+import sys, zipfile
+aar, abi, out = sys.argv[1:]
+with zipfile.ZipFile(aar) as z:
+    for n in z.namelist():
+        if n.startswith(f"jni/{abi}/") and n.endswith(".so") and not n.endswith("/libplayer.so"):
+            open(f"{out}/{n.rsplit('/', 1)[1]}", "wb").write(z.read(n))
+PY
 
 # (a release's version is its tag: build.rs)
 version="${ZEUX_RELEASE:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}"

@@ -27,7 +27,7 @@ Zeux is young and still changes a lot, so expect some rough edges.
 - **Looks:** 8 built-in themes, and nearly everything can be changed: colours, transparency, blur, corners, shadows, fonts, animations. Themes are plain files that apply as you save them.
 - **Keyboard:** get anywhere without the mouse, with an optional [vim mode](docs/VIM.md) that can read your own vim/nvim mappings.
 - **Voice:** noise suppression, push to talk, a volume for each person, and an overlay that shows who's talking.
-- **Media:** animated pictures, and video and audio right in the chat, with [mpv](https://mpv.io) (it needs `libmpv` installed; without it, files open in your usual player).
+- **Media:** animated pictures, and video and audio right in the chat, with [mpv](https://mpv.io) (on a computer it needs `libmpv` installed; without it, files open in your usual player. The Android app has it inside).
 - **Cursor:** shape, glow, trails and effects for the text cursor, in the style of Neovide.
 - **Sharing your setup:** copy your theme, cursor, macros and layout as one code, and paste it on another computer.
 
@@ -122,4 +122,4 @@ More for contributors, such as tests, packaging and releases: [docs/DEVELOPMENT.
 
 ## License
 
-MIT or Apache-2.0, whichever you prefer.
+MIT or Apache-2.0, whichever you prefer. The Android app comes with [libmpv](https://github.com/jarnedemeulemeester/libmpv-android), which is under the GPL 3 or later, so that download as a whole is too.

@@ -42,6 +42,7 @@ By hand: `git submodule update --init --depth 1`, then `scripts/build-font.sh` (
   ```
 
   Keep the file and its password somewhere safe, outside the repository: without them no later APK installs over the ones signed with it. For an APK of your own that does, build with `ZEUX_KEYSTORE=…/zeux.keystore ZEUX_KEYSTORE_PASS=…`.
+- The video player is libmpv there too: the script downloads the build of [libmpv-android](https://github.com/jarnedemeulemeester/libmpv-android) from Maven Central once (`target/libmpv/`, its checksum is in the script) and puts its libraries beside Zeux's. That build has FFmpeg with GPL parts, so an APK with it is under the GPL 3 as a whole. `ZEUX_NO_MPV=1` leaves it out: videos then open in another app.
 - Zeux's font has to be in `fonts/bundled` to come with the APK. The script builds it if it isn't there; `ZEUX_NO_FONT=1` goes on without it.
 - The app is the same `src/` and `ui/`. What only Android can do (the file picker, notifications, the clipboard, the microphone's permission) is in `src/android/` and the Java files in `android/`.
 - A window narrower than 640 px is laid out for a phone on any system (`Theme.phone`): the lists, the chat and the members are pages beside each other. `ZEUX_OFFSCREEN=400,860` or a narrow window shows it on a computer.

@@ -2285,8 +2285,9 @@ export component Toast inherits Rectangle {
             root.shown = false;
         }
     }
-    width: tl.preferred-width + 28px;
-    height: 36px;
+    // a long one wraps (a phone's window is narrower than most errors)
+    width: min(tl.preferred-width + 28px, Theme.win-w - 24px, 640px);
+    height: max(36px, tl.preferred-height + 18px);
     border-radius: 18px;
     background: Theme.popup.with-alpha(0.97);
     border-width: 1px;
@@ -2298,9 +2299,12 @@ export component Toast inherits Rectangle {
     // not in the snapshot an xray dialog keeps of the app (it stayed there, stuck)
     visible: !Theme.capturing;
     tl := Text {
+        x: 14px;
+        width: parent.width - 28px;
         text: AppState.toast;
         color: Theme.text;
         font-size: Theme.fs-sm;
+        wrap: word-wrap;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -2600,7 +2604,7 @@ export component PlayerView inherits Rectangle {
     // a word in the middle at the top for a moment: the bars' mode, after DEL
     property <string> note;
     // a box over the app, or the whole window (fullscreen is the whole window too)
-    property <bool> boxed: AppState.player-mode == 0 && !AppState.player-fullscreen;
+    property <bool> boxed: AppState.player-mode == 0 && !AppState.player-fullscreen && !Theme.phone;
     // "1:05", "1:02:03"
     pure function clock(s: float) -> string {
         let t = max(0, floor(s));
@@ -2766,11 +2770,22 @@ export component PlayerView inherits Rectangle {
             }
             changed mouse-x => { if (self.has-hover) { self.hovered(); } }
             changed mouse-y => { if (self.has-hover) { self.hovered(); } }
+            // a finger brings the bars up first, and pauses with them there
+            property <bool> was-on;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.was-on = root.ui-on;
+                }
+            }
             // on the picture: pause; beside it (the bars around an upright video), a maximized
             // or fullscreen player goes back to its box
             clicked => {
+                if (AppState.touch && !self.was-on) {
+                    root.poke();
+                    return;
+                }
                 let beside = AppState.player-has-frame && (self.mouse-x < vid.x || self.mouse-x > vid.x + vid.width || self.mouse-y < vid.y || self.mouse-y > vid.y + vid.height);
-                if (beside && !root.boxed) {
+                if (beside && !root.boxed && !Theme.phone) {
                     AppState.player-cmd("mode", 0);
                 } else {
                     AppState.player-cmd("pause", 0);
@@ -2790,7 +2805,7 @@ export component PlayerView inherits Rectangle {
         }
         // the top: title and close
         Rectangle {
-            y: 0;
+            y: root.boxed ? 0px : Theme.safe-top;
             height: 64px;
             opacity: root.ui-on ? 1 : 0;
             animate opacity { duration: Theme.anim-slow; }
@@ -2960,7 +2975,8 @@ export component PlayerView inherits Rectangle {
                         Rectangle { horizontal-stretch: 1; }
                         // on the right, in groups with a small gap between them: cut, then the
                         // file (save, link, copy), then the window
-                        if AppState.player-tachytome: IconButton {
+                        // (a phone has room for the file's and for the way back)
+                        if AppState.player-tachytome && !Theme.phone: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.scissors;
                             tint: #ffffffdd;
@@ -2973,32 +2989,32 @@ export component PlayerView inherits Rectangle {
                             tint: #ffffffdd;
                             clicked => { AppState.save-media(AppState.player-message); }
                         }
-                        if AppState.player-message >= 0: IconButton {
+                        if AppState.player-message >= 0 && !Theme.phone: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.link;
                             tint: #ffffffdd;
                             clicked => { AppState.copy-link(AppState.player-message); }
                         }
-                        if AppState.player-message >= 0 && !AppState.player-link: IconButton {
+                        if AppState.player-message >= 0 && !AppState.player-link && !Theme.phone: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.copy;
                             tint: #ffffffdd;
                             clicked => { AppState.copy-media(AppState.player-message); }
                         }
                         if AppState.player-tachytome || AppState.player-message >= 0: Rectangle { width: 8px; }
-                        if AppState.player-can-inline && !AppState.player-fullscreen: IconButton {
+                        if AppState.player-can-inline && (!AppState.player-fullscreen || Theme.phone): IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: Icons.minimize-2;
                             tint: #ffffffdd;
                             clicked => { AppState.player-cmd("inline", 1); }
                         }
-                        if !AppState.player-fullscreen: IconButton {
+                        if !AppState.player-fullscreen && !Theme.phone: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: AppState.player-mode == 0 ? Icons.maximize : Icons.restore;
                             tint: #ffffffdd;
                             clicked => { AppState.player-cmd("mode", AppState.player-mode == 0 ? 1 : 0); }
                         }
-                        IconButton {
+                        if !Theme.phone: IconButton {
                             y: (parent.height - self.height) / 2;
                             icon: AppState.player-fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
                             tint: #ffffffdd;
@@ -3036,7 +3052,13 @@ export component InlinePlayer inherits Rectangle {
     // as in the big player: DEL cycles auto, always, never
     property <bool> show-ui: AppState.player-ui-mode == 1 ? true
         : AppState.player-ui-mode == 2 ? false
-        : ta.has-hover || AppState.player-paused || AppState.player-error != "";
+        : ta.has-hover || touch-up.running || AppState.player-paused || AppState.player-error != "";
+    // a finger doesn't hover: its tap brings the controls up for a while
+    touch-up := Timer {
+        interval: 3000ms;
+        running: false;
+        triggered => { self.running = false; }
+    }
     property <length> fw: AppState.player-frame.width * 1phx;
     property <length> fh: AppState.player-frame.height * 1phx;
     property <float> fit: min(root.width / max(1px, root.fw), root.height / max(1px, root.fh));
@@ -3181,8 +3203,22 @@ export component InlinePlayer inherits Rectangle {
         }
         changed mouse-x => { if (self.has-hover) { self.hovered(); } }
         changed mouse-y => { if (self.has-hover) { self.hovered(); } }
+        property <bool> was-on;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                // (`has-hover` is there already)
+                self.was-on = touch-up.running || AppState.player-paused || AppState.player-error != "" || AppState.player-ended;
+            }
+        }
         clicked => {
             root.grab-keys();
+            if (AppState.touch && AppState.player-ui-mode == 0) {
+                touch-up.start();
+                touch-up.restart();
+                if (!self.was-on) {
+                    return;
+                }
+            }
             AppState.player-cmd("pause", 0);
         }
         double-clicked => { AppState.player-cmd("inline", 0); }
@@ -3280,7 +3316,7 @@ export component InlinePlayer inherits Rectangle {
                         clicked => { AppState.copy-media(AppState.player-message); }
                     }
                     if AppState.player-message >= 0: Rectangle { width: 6px; }
-                    IconButton {
+                    if !Theme.phone: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3289,7 +3325,7 @@ export component InlinePlayer inherits Rectangle {
                         clicked => { AppState.player-cmd("inline", 0); }
                     }
                     // the whole window, not the screen; back into the chat after
-                    IconButton {
+                    if !Theme.phone: IconButton {
                         y: (parent.height - self.height) / 2;
                         size: 28px;
                         icon-size: 14px;
@@ -3358,7 +3394,7 @@ export component InlinePlayer inherits Rectangle {
                     tint: #ffffffe0;
                     clicked => { AppState.copy-link(AppState.player-message); }
                 }
-                if root.width >= 240px: IconButton {
+                if root.width >= 240px && !Theme.phone: IconButton {
                     y: (parent.height - self.height) / 2;
                     size: 28px;
                     icon-size: 14px;

@@ -107,6 +107,33 @@ fn fonts(app: &AndroidApp, dir: &std::path::Path) {
     }
 }
 
+/// Where the app's own libraries are (libmpv beside Zeux's): the folder this one was loaded from.
+pub fn lib_dir() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+        let path = maps.lines().find(|l| l.ends_with("/libzeux_ui.so"))?;
+        Some(PathBuf::from(&path[path.find('/')?..]).parent()?.to_path_buf())
+    })
+    .clone()
+}
+
+/// Tells mpv's FFmpeg where Java is: Android's sound output (AudioTrack) and its hardware
+/// decoders are reached through it. Before mpv starts.
+pub fn ffmpeg_vm() {
+    let Some(lib) = lib_dir().map(|d| d.join("libavcodec.so")) else { return };
+    let Ok(vm) = JavaVM::singleton() else { return };
+    // SAFETY: FFmpeg's `int av_jni_set_java_vm(void *vm, void *log_ctx)`; the library stays
+    // loaded (mpv needs it), and the VM is there as long as the app
+    unsafe {
+        let Ok(lib) = libloading::Library::new(lib) else { return };
+        if let Ok(set) = lib.get::<unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void) -> i32>(b"av_jni_set_java_vm\0") {
+            set(vm.get_raw().cast(), std::ptr::null_mut());
+        }
+        std::mem::forget(lib);
+    }
+}
+
 /// The activity comes and goes.
 fn life(e: &PollEvent<'_>) {
     let PollEvent::Main(e) = e else { return };

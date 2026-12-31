@@ -109,6 +109,9 @@ struct Api {
 /// Where libmpv may be: next to zeux.exe, ZEUX_LIBMPV, the PATH, mpv.net, next to mpv.
 fn candidates() -> Vec<PathBuf> {
     let mut v = Vec::new();
+    // (it comes with the app there, scripts/build-android.sh)
+    #[cfg(target_os = "android")]
+    v.extend(crate::android::lib_dir().map(|d| d.join("libmpv.so")));
     if let Some(p) = std::env::var_os("ZEUX_LIBMPV") {
         v.push(PathBuf::from(p));
     }
@@ -154,6 +157,8 @@ fn load_lib(p: &PathBuf) -> Option<libloading::Library> {
 fn api() -> Option<&'static Api> {
     static API: OnceLock<Option<Api>> = OnceLock::new();
     API.get_or_init(|| {
+        #[cfg(target_os = "android")]
+        crate::android::ffmpeg_vm();
         let lib = candidates().iter().filter(|p| p.is_file()).find_map(load_lib)?;
         unsafe {
             macro_rules! sym {
@@ -799,7 +804,8 @@ fn builtin_dir() -> Option<PathBuf> {
 
 /// The bundled Tachytome, written out if this version isn't yet.
 fn tachytome_dir() -> Option<PathBuf> {
-    if tachytome::FILES.is_empty() {
+    // (it cuts with the FFmpeg program, which a phone doesn't have)
+    if tachytome::FILES.is_empty() || cfg!(target_os = "android") {
         return None;
     }
     let d = builtin_dir()?.join("bundled").join("tachytome");

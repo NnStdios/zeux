@@ -1251,8 +1251,8 @@ component MediaPage inherits VerticalLayout {
                     }
                 }
             }
-            Divider { }
-            SettingRow {
+            if !AppState.android: Divider { }
+            if !AppState.android: SettingRow {
                 title: "Tachytome";
                 desc: "Cut clips in the player: T, or the scissors in its controls (Tachytome " + AppState.tachytome-version + ", built in; needs ffmpeg). With your own config, its copy of Tachytome is used when it has one.";
                 off-default: !AppState.mpv-tachytome;

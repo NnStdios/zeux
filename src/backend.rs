@@ -5403,12 +5403,8 @@ pub fn play_media(app: &mut App, ui: &AppWindow, mi: usize) {
         return;
     }
     with_net(|n| n.to_play = Some((m.id.to_string(), mi as i32)));
-    // a sound's card says it's loading itself (the player clears it once it has the file)
-    if m.media_kind == "audio" {
-        st(ui).set_media_fetching(m.id.clone());
-    } else {
-        toast(ui, "Loading…");
-    }
+    // its card or picture says it's loading (the player clears it once it has the file)
+    st(ui).set_media_fetching(m.id.clone());
     account_cmd(&account, AccountCommand::StreamUrl { room, event: m.id.to_string(), path });
 }
 
