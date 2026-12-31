@@ -1651,6 +1651,24 @@ export global AppState {
     // the page a narrow window shows (Theme.phone): 0 the rail and the sidebar, 1 the chat or a
     // page, 2 the members
     in-out property <int> phone-page: 0;
+    // a finger that goes sideways takes the pages along: whether it may now (app.slint), that it
+    // does, and how far. Lifted, it goes on to the next page (1), the one before (-1) or stays.
+    in-out property <bool> can-slide;
+    in-out property <bool> sliding;
+    in-out property <length> slide-x;
+    // the page right of the chat is there (a chat with members)
+    in-out property <bool> members-page;
+    // the pane of the middle page: the chat, or a page
+    in-out property <string> page-pane: "timeline";
+    public function slide-end(to: int) {
+        self.sliding = false;
+        self.slide-x = 0px;
+        if (to < 0) {
+            self.page-back();
+        } else if (to > 0 && self.phone-page < (self.members-page ? 2 : 1)) {
+            self.focus-pane(self.phone-page == 0 ? self.page-pane : "members");
+        }
+    }
     // Back, on a phone: from the members to the chat, from it to the lists. `false`: there already
     public function page-back() -> bool {
         if (!Theme.phone || self.phone-page == 0) {

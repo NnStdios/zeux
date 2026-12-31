@@ -698,6 +698,11 @@ pub enum Touched {
     },
     /// It was lifted.
     Up,
+    /// It goes sideways, over nothing that takes that. The function says whether something goes
+    /// along: then every move comes as one more of these, and nothing under it is pressed.
+    Slide,
+    /// Lifted after a `Slide` (`true`), or the system took it away.
+    Slid(bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -708,6 +713,8 @@ enum Hold {
     Rests,
     /// held, and moved since
     Drags,
+    /// not held, and the app goes along with it sideways
+    Slides,
 }
 
 #[derive(Clone, Copy)]
@@ -1556,7 +1563,7 @@ impl WindowInner {
             TouchPhase::Started => {
                 HOLD.with(|t| t.stop());
                 match now {
-                    Some(f) if f.hold == Hold::Drags => return true,
+                    Some(f) if matches!(f.hold, Hold::Drags | Hold::Slides) => return true,
                     // (held, it isn't pressed any more: the pinch begins without it)
                     Some(f) => FINGER.set(Some(Finger { alone: false, hold: Hold::No, ..f })),
                     None => {}
@@ -1567,14 +1574,31 @@ impl WindowInner {
             TouchPhase::Moved => {
                 let Some(f) = now else { return false };
                 if f.id != id {
-                    return f.hold == Hold::Drags;
+                    return matches!(f.hold, Hold::Drags | Hold::Slides);
                 }
                 let far = (position - f.from).cast::<f32>().length() > REST;
                 match f.hold {
                     Hold::No => {
                         if far && !f.moved {
                             HOLD.with(|t| t.stop());
-                            FINGER.set(Some(Finger { moved: true, ..f }));
+                            let f = Finger { moved: true, ..f };
+                            FINGER.set(Some(f));
+                            let by = (position - f.from).cast::<f32>();
+                            if f.alone
+                                && by.x.abs() > 1.5 * by.y.abs()
+                                && !finger_grabbed()
+                                && !self.goes_sideways(f.from)
+                                && tell_touch(Touched::Slide, position)
+                            {
+                                FINGER.set(Some(Finger { hold: Hold::Slides, ..f }));
+                                // what it pressed is let go of without a click, and what it
+                                // was about to press isn't pressed any more
+                                let mut state = self.mouse_input_state.take();
+                                state.drop_delayed_event();
+                                self.mouse_input_state.set(state);
+                                self.process_mouse_input(MouseEvent::Exit);
+                                return true;
+                            }
                         }
                         false
                     }
@@ -1590,12 +1614,16 @@ impl WindowInner {
                         self.finger_moves(position);
                         true
                     }
+                    Hold::Slides => {
+                        tell_touch(Touched::Slide, position);
+                        true
+                    }
                 }
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 let Some(f) = now else { return false };
                 if f.id != id {
-                    return f.hold == Hold::Drags;
+                    return matches!(f.hold, Hold::Drags | Hold::Slides);
                 }
                 HOLD.with(|t| t.stop());
                 let lifted = phase == TouchPhase::Ended;
@@ -1622,6 +1650,12 @@ impl WindowInner {
                         self.finger_gone();
                         true
                     }
+                    Hold::Slides => {
+                        FINGER.set(None);
+                        LAST_TAP.set(None);
+                        tell_touch(Touched::Slid(lifted), position);
+                        true
+                    }
                     Hold::Drags => {
                         // (`finger_drags` for the release too)
                         if lifted {
@@ -1635,6 +1669,31 @@ impl WindowInner {
                 }
             }
         }
+    }
+
+    /// Whether what is at `at` takes a finger that goes sideways: a slider, a text field that is
+    /// being written in, something that scrolls that way. A popup does too.
+    fn goes_sideways(&self, at: LogicalPoint) -> bool {
+        if !self.active_popups.borrow().is_empty() {
+            return true;
+        }
+        let Some(tree) = self.try_component() else { return true };
+        let focus = self.focus_item.borrow().upgrade();
+        ItemRc::new_root(tree)
+            .visit_descendants(|i| {
+                let takes = i.accessible_role() == crate::items::AccessibleRole::Slider
+                    || i.downcast::<crate::items::TextInput>().is_some() && focus.as_ref() == Some(i)
+                    || i.downcast::<crate::items::Flickable>().is_some_and(|f| {
+                        let f = f.as_pin_ref();
+                        f.interactive() && f.content_width().get() > i.geometry().width() + 1 as crate::Coord
+                    });
+                let here = takes
+                    && i.is_visible()
+                    && LogicalRect::new(i.map_to_window(i.geometry().origin), i.geometry().size)
+                        .contains(at);
+                if here { core::ops::ControlFlow::Break(()) } else { core::ops::ControlFlow::Continue(()) }
+            })
+            .is_some()
     }
 
     /// A finger was put down: it may be the second tap in one place, on the same item.

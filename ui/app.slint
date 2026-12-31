@@ -136,11 +136,22 @@ export component AppWindow inherits Window {
     // the island right of the sidebar: Home's overview or friends, or a server's page; else a chat
     property <bool> paged: root.home-overview || root.home-friends || (!root.home && AppState.server-home);
     // the pages of a phone: how far they are slid
-    property <length> slid: Theme.phone ? -AppState.phone-page * root.width : 0px;
-    animate slid { duration: Theme.phone ? Theme.anim * 1.4 : 0ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    property <length> slid: Theme.phone ? -AppState.phone-page * root.width + root.pulled : 0px;
+    animate slid { duration: Theme.phone && !AppState.sliding ? Theme.anim * 1.4 : 0ms; easing: cubic-bezier(0.2, 0, 0, 1); }
+    // a finger that goes sideways takes them along; past the first or the last page a little
+    property <bool> at-end: AppState.slide-x > 0 ? AppState.phone-page == 0 : AppState.phone-page >= (AppState.members-page ? 2 : 1);
+    property <length> pulled: !AppState.sliding ? 0px
+        : root.at-end ? (AppState.soft-ends > 0 ? AppState.slide-x / 6 : 0px)
+        : clamp(AppState.slide-x, -root.width, root.width);
+    property <bool> may-slide: Theme.phone && !root.modal && !AppState.show-emoji && !AppState.show-gif && AppState.react-for < 0;
+    changed may-slide => { AppState.can-slide = self.may-slide; }
+    property <bool> members-page: Theme.phone && root.members-there;
+    changed members-page => { AppState.members-page = self.members-page; }
     // lists stretch under a finger as they do under the wheel
     property <bool> soft: AppState.soft-ends > 0;
     changed soft => { AppState.finger-bounces(self.soft); }
+    property <string> page-pane: root.paged ? "page" : "timeline";
+    changed page-pane => { AppState.page-pane = self.page-pane; }
     // (each page as wide as the window: the chat, a page and the members to its very edges, the
     // lists with a gap round them)
     property <length> gap: root.full != "" ? 0px : Theme.island-gap;
@@ -164,7 +175,8 @@ export component AppWindow inherits Window {
     property <length> page-top: Theme.phone ? 44px : 0px;
     property <length> lists-y: Theme.phone ? Theme.safe-top + AppState.top-bar - root.above : 0px;
     property <bool> members-shown: root.members-up && (root.full == "" || root.full == "members");
-    property <bool> members-up: (Theme.phone ? AppState.phone-page == 2 || root.slid < -root.width - 1px : AppState.show-members) && Theme.members-fit && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
+    property <bool> members-up: (Theme.phone ? AppState.phone-page == 2 || root.slid < -root.width - 1px : AppState.show-members) && root.members-there;
+    property <bool> members-there: Theme.members-fit && (root.home ? !root.home-overview && !root.home-friends && AppState.members.length > 0 : !AppState.server-home);
     // across the window: where each thing on the title bar starts and how wide it is, and
     // where each column of panes starts and ends (the rail, the sidebar, the chat or page, the
     // member list). Ctrl+j / k between the bar and the panes go to what is most under or over
@@ -270,6 +282,9 @@ export component AppWindow inherits Window {
     changed width => { Theme.win-w = self.width; }
     changed height => { Theme.win-h = self.height; }
     init => {
+        AppState.can-slide = root.may-slide;
+        AppState.members-page = root.members-page;
+        AppState.page-pane = root.page-pane;
         Theme.holes-open(self.open-holes);
         Theme.xray-dialog = self.xray-dialog;
         Theme.win-w = self.width;

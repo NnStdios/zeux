@@ -2548,6 +2548,28 @@ fn touched(ui: &AppWindow, t: i_slint_core::window::Touched, x: f32, y: f32) -> 
             drag_pressed(ui);
         }
         Touched::Menu => right_press_after(ui.as_weak()),
+        // sideways: a phone's pages go along (AppState.slide-x), and one of them stays
+        Touched::Slide => {
+            if !s.get_sliding() {
+                if !s.get_can_slide() {
+                    return false;
+                }
+                // (from here on: it has gone some pixels already, they'd be a jump)
+                SLIDE.set(Slide { from: x, last: x, at: Instant::now(), speed: 0.0 });
+                s.set_slide_x(0.0);
+                s.set_sliding(true);
+                return true;
+            }
+            let mut f = SLIDE.get();
+            f.moves(x, Instant::now());
+            SLIDE.set(f);
+            s.set_slide_x(x - f.from);
+        }
+        Touched::Slid(lifted) => {
+            let mut f = SLIDE.get();
+            f.moves(x, Instant::now());
+            s.invoke_slide_end(if lifted { f.goes(ui.window().size().width as f32 / ui.window().scale_factor().max(0.1)) } else { 0 });
+        }
         Touched::Tap { text } => {
             drag_pressed(ui);
             count_after(ui.as_weak(), move |s| {
@@ -2565,6 +2587,47 @@ fn touched(ui: &AppWindow, t: i_slint_core::window::Touched, x: f32, y: f32) -> 
         }
     }
     true
+}
+
+/// A finger that slides a phone's pages: where it began, where and when it was last, how fast it
+/// went there (px/ms).
+#[derive(Clone, Copy)]
+struct Slide {
+    from: f32,
+    last: f32,
+    at: Instant,
+    speed: f32,
+}
+
+thread_local! {
+    static SLIDE: std::cell::Cell<Slide> = std::cell::Cell::new(Slide { from: 0.0, last: 0.0, at: Instant::now(), speed: 0.0 });
+}
+
+impl Slide {
+    fn moves(&mut self, x: f32, now: Instant) {
+        let ms = now.duration_since(self.at).as_secs_f32() * 1000.0;
+        // (it rested where it was: what it did before doesn't count)
+        let old = if ms > 80.0 { 0.0 } else { self.speed };
+        if ms >= 1.0 {
+            self.speed = old * 0.4 + (x - self.last) / ms * 0.6;
+            (self.last, self.at) = (x, now);
+        }
+    }
+
+    /// Which page it leads to on a window so wide: the next (1), the one before (-1), or none (0).
+    /// A flick does wherever it ends, a slow one from a third of the page on.
+    fn goes(&self, width: f32) -> i32 {
+        let by = self.last - self.from;
+        let flick = self.speed.abs() > 0.35 && self.speed * by > 0.0;
+        let back = self.speed.abs() > 0.35 && self.speed * by < 0.0;
+        if back || !flick && by.abs() < width / 3.0 {
+            0
+        } else if by < 0.0 {
+            1
+        } else {
+            -1
+        }
+    }
 }
 
 /// Does `f` once Slint has handled what is going on.

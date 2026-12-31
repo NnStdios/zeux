@@ -788,6 +788,9 @@ export component Waveform inherits Rectangle {
 }
 
 export component FSlider inherits Rectangle {
+    // (a finger on it going sideways is its own: the vendored core's `goes_sideways`)
+    accessible-role: slider;
+    accessible-value: Math.round(root.value * 100);
     in-out property <float> value: 0.5;
     in property <bool> enabled: true;
     // the owner keeps `value` (it only hears `changed`)

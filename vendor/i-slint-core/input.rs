@@ -1542,6 +1542,11 @@ impl MouseInputState {
         self.delayed.is_some()
     }
 
+    /// Zeux: a press a Flickable still holds back never comes (the finger slides a page).
+    pub(crate) fn drop_delayed_event(&mut self) {
+        self.delayed = None;
+    }
+
     /// The action negotiated with the `DropArea` that accepted the most recent
     /// `DragMove`/`Drop`, or `None` if none accepted.
     pub fn drop_target_action(&self) -> Option<crate::items::DragAction> {
