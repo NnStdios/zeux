@@ -2324,6 +2324,7 @@ fn collect(app: &App, ui: &AppWindow) -> Prefs {
     p.island_gap = ui.global::<Theme>().get_island_gap().round().clamp(0.0, 40.0) as u32;
     p.soft_ends = s.get_soft_ends().round().clamp(0.0, 200.0) as u32;
     p.quick_reactions = s.get_quick_reactions().clamp(1, 16) as u32;
+    p.tap_bar = s.get_tap_bar();
     p.zoom = crate::zoom::clamp(s.get_zoom().max(0) as u32);
     p.composer_island = s.get_composer_island();
     p.top_island = s.get_top_island();
@@ -2581,6 +2582,7 @@ pub fn apply_prefs(app: &mut App, ui: &AppWindow, p: &Prefs, seen: Sections, sta
         s.set_soft_ends(p.soft_ends as f32);
         ui.global::<Theme>().set_island_gap(p.island_gap as f32);
         s.set_quick_reactions(p.quick_reactions as i32);
+        s.set_tap_bar(p.tap_bar);
         if s.get_zoom() != p.zoom as i32 {
             s.set_zoom(p.zoom as i32);
             if !startup {

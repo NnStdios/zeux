@@ -1172,6 +1172,8 @@ export global AppState {
     in-out property <[string]> recent-reactions: ["💀", "👍", "☝️", "👀", "😭", "😂", "🔥", "👎"];
     // how many of the recent reactions the hover toolbar on a message offers (Settings)
     in-out property <int> quick-reactions: 8;
+    // a finger's tap on a message brings its toolbar up (else only the menu, held down)
+    in-out property <bool> tap-bar: true;
     // the interface size, in percent of the screen's own scale (Ctrl + / Ctrl − / Ctrl 0)
     in-out property <int> zoom: 100;
     callback zoom-press(int);

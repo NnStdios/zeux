@@ -315,6 +315,8 @@ pub struct Prefs {
     pub island_gap: u32,
     /// how many recent reactions the hover toolbar offers
     pub quick_reactions: u32,
+    /// a finger's tap on a message brings its toolbar up
+    pub tap_bar: bool,
     /// the interface size, in percent of the screen's own
     pub zoom: u32,
     pub composer_island: bool,
@@ -435,6 +437,7 @@ impl Default for Prefs {
             soft_ends: 20,
             island_gap: 10,
             quick_reactions: 8,
+            tap_bar: true,
             zoom: 100,
             composer_island: false,
             top_island: true,
@@ -630,6 +633,7 @@ impl Prefs {
             put("soft_end_px", self.soft_ends.to_string());
             put("island_gap", self.island_gap.to_string());
             put("quick_reactions", self.quick_reactions.to_string());
+            put("tap_bar", self.tap_bar.to_string());
             put("zoom", self.zoom.to_string());
             put("composer_island", self.composer_island.to_string());
             put("top_island", self.top_island.to_string());
@@ -986,6 +990,7 @@ impl Prefs {
                 // ("soft_ends" was zeux-7's, kept for everyone at its 48 px default: dropped)
                 "island_gap" => self.island_gap = u.unwrap_or(self.island_gap).min(40),
                 "soft_end_px" => self.soft_ends = u.unwrap_or(self.soft_ends).min(200),
+                "tap_bar" => self.tap_bar = b,
                 "quick_reactions" => self.quick_reactions = u.unwrap_or(self.quick_reactions).clamp(1, 16),
                 "zoom" => self.zoom = u.unwrap_or(self.zoom).clamp(67, 200),
                 "composer_island" => self.composer_island = b,

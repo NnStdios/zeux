@@ -2373,6 +2373,15 @@ component AppearancePage inherits VerticalLayout {
                     }
                 }
                 Divider { }
+                if AppState.touch: SettingRow {
+                    title: "Quick menu on a tap";
+                    desc: AppState.tap-bar ? "A tap on a message brings up its reactions and buttons. Held down, it has its whole menu either way."
+                        : "A tap on a message does nothing. Hold it down for its menu.";
+                    off-default: !AppState.tap-bar;
+                    reset => { AppState.tap-bar = true; AppState.caret-changed(); }
+                    Toggle { checked <=> AppState.tap-bar; toggled => { AppState.caret-changed(); } }
+                }
+                if AppState.touch: Divider { }
                 SettingRow {
                     title: "Scroll speed";
                     desc: "How far a notch of the wheel moves the chat, times what the desktop is set to (\{AppState.wheel-lines} lines here).";

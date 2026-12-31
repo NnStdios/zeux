@@ -604,7 +604,7 @@ component MessageRow inherits Rectangle {
     property <length> bar-top: -100px;
     // a tap on the message (a phone has no pointer to be on it): its toolbar, or away with it
     function tapped() {
-        AppState.bar-msg = AppState.bar-msg == root.index || m.system ? -1 : root.index;
+        AppState.bar-msg = !AppState.tap-bar || AppState.bar-msg == root.index || m.system ? -1 : root.index;
     }
     // the names of who has read it are shown, in the toolbar's place
     property <bool> names-shown;
