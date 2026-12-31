@@ -514,7 +514,7 @@ pub struct Timeline {
 impl Timeline {
     /// The ID of the last message that Discord has.
     pub fn newest(&self) -> u64 {
-        self.msgs.iter().rev().find(|m| !m.info.pending && !m.info.failed).map_or(0, |m| sf_str(&m.info.id))
+        self.msgs.iter().filter(|m| !m.info.pending && !m.info.failed).map(|m| sf_str(&m.info.id)).max().unwrap_or(0)
     }
 }
 
