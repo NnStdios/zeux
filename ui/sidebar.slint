@@ -786,6 +786,18 @@ export component ChannelSidebar inherits Glass {
     }
 }
 
+// a badge in a line of text, which is as high as it is without it
+component LineBadge inherits Rectangle {
+    in property <int> count;
+    width: b.width;
+    min-height: 0px;
+    preferred-height: 0px;
+    b := Badge {
+        count: root.count;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
 component DmRow inherits Rectangle {
     in property <DmItem> dm;
     in property <bool> selected;
@@ -844,39 +856,32 @@ component DmRow inherits Rectangle {
                     accessible-role: image;
                     accessible-label: "Draft";
                 }
+                if dm.unread > 0 && !AppState.chat-previews: LineBadge { count: dm.unread; }
                 Text {
                     text: dm.time;
                     color: Theme.text-faint;
                     font-size: 10px;
                 }
             }
-            // (a draft in place of the last message, as Telegram has it)
-            if AppState.chat-previews && root.draft == "": Text {
-                text: dm.preview;
-                color: Theme.text-faint;
-                font-size: Theme.fs-xs;
-                overflow: elide;
-            }
-            if AppState.chat-previews && root.draft != "": HorizontalLayout {
+            // (a draft in place of the last message, as Telegram has it). How many are unread is at
+            // this line's end, under the time: the times stay under each other
+            if AppState.chat-previews: HorizontalLayout {
                 spacing: 4px;
-                Text {
+                if root.draft != "": Text {
                     text: "Draft:";
                     color: Theme.accent;
                     font-size: Theme.fs-xs;
                     font-weight: 650;
                 }
                 Text {
-                    text: root.draft;
+                    text: root.draft != "" ? root.draft : dm.preview;
                     color: Theme.text-faint;
                     font-size: Theme.fs-xs;
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                if dm.unread > 0: LineBadge { count: dm.unread; }
             }
-        }
-        if dm.unread > 0: Badge {
-            count: dm.unread;
-            y: (parent.height - self.height) / 2;
         }
     }
     ta := TouchArea {

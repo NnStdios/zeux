@@ -72,12 +72,6 @@ component RoomRow inherits Rectangle {
             font-size: Theme.fs-xs;
             vertical-alignment: center;
         }
-        if room.time != "": Text {
-            text: room.time;
-            color: Theme.text-faint;
-            font-size: Theme.fs-xs;
-            vertical-alignment: center;
-        }
         if room.mentions > 0: Badge {
             count: room.mentions;
             y: (parent.height - self.height) / 2;
@@ -88,6 +82,13 @@ component RoomRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             border-radius: 4px;
             background: Theme.accent;
+        }
+        // (last, so the times stay under each other)
+        if room.time != "": Text {
+            text: room.time;
+            color: Theme.text-faint;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
         }
     }
     ta := TouchArea {
