@@ -34,6 +34,8 @@ enum Came {
     Open(String, String),
     Shared(String, Vec<String>),
     Back,
+    /// Its battery limits may be others now.
+    Limits,
 }
 
 thread_local! {
@@ -115,7 +117,7 @@ fn life(e: &PollEvent<'_>) {
                 crate::set_focused(&ui, on);
                 // (back from Android's settings, maybe)
                 if on {
-                    limits(&ui);
+                    limits_soon();
                 }
                 if !on {
                     crate::voicemsg::held_away(&ui);
@@ -127,6 +129,8 @@ fn life(e: &PollEvent<'_>) {
                 }
             });
         }
+        // (a question of Android's over Zeux answered: the focus may have been back before that)
+        MainEvent::Resume { .. } if UP.get() => limits_soon(),
         // out of sight, Android may end Zeux at any moment without a word: all is kept now
         MainEvent::Pause | MainEvent::Stop | MainEvent::SaveState { .. } => {
             if let Some(ui) = ui() {
@@ -255,6 +259,14 @@ pub fn limits(ui: &AppWindow) {
     s.set_bg_xiaomi(ask(jni_str!("xiaomi")).unwrap_or(false));
 }
 
+/// Looks now and a few times more: the phone's settings may be closed before what was picked in
+/// them counts (a Xiaomi's take a moment).
+fn limits_soon() {
+    for ms in [0, 400, 1200, 3000, 6000, 12000] {
+        slint::Timer::single_shot(Duration::from_millis(ms), || limits(&crate::ui()));
+    }
+}
+
 /// "ask": Android's question whether it may; "page": Zeux's page in the phone's settings.
 pub fn limits_open(what: &str) {
     let name = if what == "ask" { jni_str!("askUnlimited") } else { jni_str!("appPage") };
@@ -323,6 +335,7 @@ fn came() {
             // (the accounts' rooms come from the disk a moment after the start)
             Came::Open(account, room) => open_room(account, room, 20),
             Came::Back => crate::ui().invoke_back(),
+            Came::Limits => limits(&crate::ui()),
             Came::Shared(text, files) => with_app(|app, ui| backend::shared_here(app, ui, &text, files)),
         }
     }
@@ -360,6 +373,11 @@ pub fn opened<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>, account: JSt
 #[jni_mangle("com.nnstdios.zeux.ZeuxActivity")]
 pub fn back<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>) {
     from_java(env, |_| Ok(Came::Back));
+}
+
+#[jni_mangle("com.nnstdios.zeux.ZeuxActivity", "limitsChanged")]
+pub fn limits_changed<'l>(env: EnvUnowned<'l>, _: jni::objects::JClass<'l>) {
+    from_java(env, |_| Ok(Came::Limits));
 }
 
 #[jni_mangle("com.nnstdios.zeux.ZeuxActivity")]

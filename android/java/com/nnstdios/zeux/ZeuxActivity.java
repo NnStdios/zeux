@@ -7,10 +7,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -76,6 +78,16 @@ public class ZeuxActivity extends NativeActivity {
     /** Back, pressed while nothing in Zeux had the keyboard. */
     private static native void back();
 
+    /** Android's list of apps without battery limits is another now. */
+    private static native void limitsChanged();
+
+    private final BroadcastReceiver limits = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            limitsChanged();
+        }
+    };
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -90,10 +102,23 @@ public class ZeuxActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {
             requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASKED);
         }
+        // (sent by the system alone; its name isn't in the SDK)
+        IntentFilter changed = new IntentFilter("android.os.action.POWER_SAVE_WHITELIST_CHANGED");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(limits, changed, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(limits, changed);
+        }
         // (not again when Android opens the same activity anew)
         if (state == null) {
             read(getIntent());
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceiver(limits);
+        super.onDestroy();
     }
 
     @Override
